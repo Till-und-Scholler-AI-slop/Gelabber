@@ -45,7 +45,6 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::UserFrame;
 use crate::i18n::Starter;
 use crate::json::Body;
-use crate::knows::Knows;
 use crate::limits;
 use crate::path::Id;
 use crate::state::{AppState, Worker};
@@ -255,13 +254,10 @@ impl Row {
 }
 
 /// The scheduled messages of `author_id`, or only `id`, by their time.
-/// Without `forums` (a client that does not know them, `crate::knows`;
-/// remove in v0.33) none for a post.
 pub(crate) async fn load(
     db: &PgPool,
     author_id: Uuid,
     id: Option<Uuid>,
-    forums: bool,
 ) -> Result<Vec<Scheduled>, ApiError> {
     let rows = sqlx::query_as::<_, Row>(
         "SELECT s.id, s.channel_id, seen.server_id, \
@@ -291,12 +287,10 @@ pub(crate) async fn load(
              AND m.channel_id = s.channel_id AND m.user_id <> s.author_id \
          LEFT JOIN users peer ON peer.id = m.user_id \
          WHERE s.author_id = $1 AND ($2::uuid IS NULL OR s.id = $2) \
-           AND ($3 OR seen.forum_name IS NULL) \
          ORDER BY s.send_at, s.created_at, s.id",
     )
     .bind(author_id)
     .bind(id)
-    .bind(forums)
     .fetch_all(db)
     .await?;
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
@@ -311,7 +305,7 @@ pub(crate) async fn load(
 }
 
 async fn load_one(db: &PgPool, author_id: Uuid, id: Uuid) -> Result<Scheduled, ApiError> {
-    load(db, author_id, Some(id), true)
+    load(db, author_id, Some(id))
         .await?
         .pop()
         .ok_or(ApiError::NotFound)
@@ -326,10 +320,9 @@ struct ScheduledList {
 async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
 ) -> Result<Json<ScheduledList>, ApiError> {
     Ok(Json(ScheduledList {
-        messages: load(&state.db, user.id, None, knows.forums).await?,
+        messages: load(&state.db, user.id, None).await?,
         max: MAX,
     }))
 }

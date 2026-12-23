@@ -58,6 +58,12 @@ const SERVER: ServerDetail = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -76,6 +82,8 @@ const SERVER: ServerDetail = {
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 };
 
@@ -190,6 +198,7 @@ it("filters the members as one types into the search (GEL-166)", async () => {
     server_avatar_url: null,
     joined_at: "2026-09-13T00:00:00Z",
     deactivated: false,
+    bot: false,
     role: "member" as const,
     role_ids: [],
   });
@@ -221,7 +230,7 @@ function stubSafety(answer: (body: unknown) => [number, unknown]) {
       const path = new URL(String(input), location.href).pathname;
       let status = 200;
       let body: unknown = { csrf_token: "csrf" };
-      if (path === "/api/servers/s1/invites") body = [];
+      if (/\/(invites|bots|webhooks)$/.test(path)) body = [];
       if (path === "/api/servers/s1/safety")
         if (init.method === "PUT") {
           const sent: unknown = JSON.parse(String(init.body));
@@ -300,7 +309,7 @@ it("saves the default notifications at once, Alle Nachrichten as all (GEL-203)",
     vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
       const path = new URL(String(input), location.href).pathname;
       let body: unknown = { csrf_token: "csrf" };
-      if (path === "/api/servers/s1/invites") body = [];
+      if (/\/(invites|bots|webhooks)$/.test(path)) body = [];
       if (path === "/api/servers/s1/safety")
         body = {
           mention_limit: null,
@@ -360,7 +369,7 @@ describe("the server's accent colour (GEL-232)", () => {
       vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
         const path = new URL(String(input), location.href).pathname;
         let body: unknown = { csrf_token: "csrf" };
-        if (path === "/api/servers/s1/invites") body = [];
+        if (/\/(invites|bots|webhooks)$/.test(path)) body = [];
         if (path === "/api/servers/s1/safety")
           body = {
             mention_limit: null,
@@ -399,15 +408,6 @@ describe("the server's accent colour (GEL-232)", () => {
     await remove().click();
     await expect.element(remove()).not.toBeInTheDocument();
     expect(patches.at(-1)).toEqual({ accent: "" });
-  });
-
-  it("has no field on a v0.31 server, which has none", async () => {
-    stubPatches();
-    await open({ ...manager, accent: undefined });
-    await expect
-      .element(page.getByRole("textbox", { name: "Servername" }))
-      .toBeVisible();
-    await expect.element(hex()).not.toBeInTheDocument();
   });
 });
 
@@ -505,7 +505,7 @@ function stubApi(route: (call: Call) => [number, unknown] | undefined) {
             ? [200, SAFETY]
             : path === "/api/servers/s1/flags"
               ? [200, { total: 0, flags: [] }]
-              : /\/(bans|invites|join-requests|joins)$/.test(path)
+              : /\/(bans|invites|join-requests|joins|bots|webhooks)$/.test(path)
                 ? [200, []]
                 : [200, { csrf_token: "csrf" }]);
       return Promise.resolve(
@@ -546,6 +546,7 @@ const person = (user_id: string, name: string, role_ids: string[] = []) =>
     server_avatar_url: null,
     joined_at: "2026-09-13T00:00:00Z",
     deactivated: false,
+    bot: false,
     role: user_id === "lena" ? "owner" : "member",
     role_ids,
   }) satisfies Member;
@@ -966,7 +967,8 @@ it("writes the welcome text with a preview, saves and removes it (GEL-156)", asy
   await open({ ...server });
   const form = page.getByRole("region", { name: "Allgemein" });
   const field = form.getByRole("combobox", { name: "Willkommenstext" });
-  const save = form.getByRole("button", { name: "Speichern" });
+  // After the name's, before the accent colour's.
+  const save = form.getByRole("button", { name: "Speichern" }).nth(1);
   await field.fill("**Hallo** @Tom, schau in #lounge");
   const preview = () => document.querySelector(".server-text__preview");
   await expect
@@ -975,7 +977,7 @@ it("writes the welcome text with a preview, saves and removes it (GEL-156)", asy
   expect(preview()?.textContent).toContain("@Tom, schau in");
   await expect.element(form.getByText(/^\d+ \/ 2000 Zeichen$/)).toBeVisible();
 
-  await save.last().click();
+  await save.click();
   await expect
     .poll(() => sent)
     .toEqual([`**Hallo** @Tom, schau in <#${LOUNGE}>`]);
@@ -985,7 +987,7 @@ it("writes the welcome text with a preview, saves and removes it (GEL-156)", asy
     .not.toBeInTheDocument();
 
   await field.fill("");
-  await save.last().click();
+  await save.click();
   await expect.poll(() => sent.at(-1)).toBe("");
   await expect.poll(preview).toBeNull();
 });
@@ -1002,7 +1004,7 @@ it("does not send a welcome text over 2000 characters (GEL-156)", async () => {
   await field.fill("a".repeat(2001));
   await expect.element(field).toHaveAttribute("aria-invalid", "true");
   await expect.element(form.getByText("2001 / 2000 Zeichen")).toBeVisible();
-  await form.getByRole("button", { name: "Speichern" }).last().click();
+  await form.getByRole("button", { name: "Speichern" }).nth(1).click();
   await expect.element(field).toHaveFocus();
   expect(sent).toEqual([]);
 

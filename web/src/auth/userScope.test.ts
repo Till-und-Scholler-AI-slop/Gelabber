@@ -54,6 +54,7 @@ const bob: User = {
 const secretDm: DirectMessage = {
   id: "dm-secret",
   kind: "dm",
+  callable: true,
   created_at: "2026-09-13T00:00:00Z",
   peer: { id: "peer-a", name: "secret-from-a", avatar_url: null },
 };
@@ -71,6 +72,12 @@ const secretServer: Server = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "srv-a",
   name: "secret-server-a",
   owner_id: ada.id,

@@ -195,10 +195,12 @@ describe("an account's conversations", () => {
     unread_count: 0,
     mention_count: 0,
     suppress_everyone: false,
+    content_hidden: false,
   });
   const dm = (id: string, more: object = {}): Conversation => ({
     id,
     kind: "dm",
+    callable: true,
     created_at: "2026-01-01T00:00:00.000Z",
     peer: { id: "bea", name: "Bea", avatar_url: null } as never,
     ...more,
@@ -232,6 +234,12 @@ describe("an account's conversations", () => {
     join_message_required: false,
     needs_rules: false,
     rail_folder: null,
+    stats_since: "2026-12-21T00:00:00Z",
+    adult: false,
+    adult_notice: false,
+    accent: null,
+    whiteboard: true,
+    webhooks: true,
     categories: [],
     channels: channels.map((channel) => ({
       id: "c1",
@@ -245,6 +253,7 @@ describe("an account's conversations", () => {
       user_limit: null,
       audio_quality: "standard",
       topic: null,
+      content_warning: null,
       ...channel,
     })),
     members: [],
@@ -252,6 +261,8 @@ describe("an account's conversations", () => {
     emoji: [],
     welcome: null,
     directory_join_mode: null,
+    channel_notices: [],
+    forums: true,
     rules: null,
     ...more,
   });

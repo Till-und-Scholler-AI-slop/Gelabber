@@ -57,6 +57,7 @@ const created_at = "2026-12-01T00:00:00Z";
 const dm = (id: string, peer: string): DirectMessage => ({
   id,
   kind: "dm",
+  callable: true,
   created_at,
   peer: { id: peer.toLowerCase(), name: peer, avatar_url: null },
 });
@@ -70,6 +71,7 @@ const card = (
   avatar_url: null,
   created_at,
   deactivated: false,
+  bot: false,
   can_message: true,
   can_friend: true,
   friends_since: null,
@@ -311,10 +313,6 @@ describe("the call of a direct message", () => {
 
   it("offers „Anrufen“ only where the server says a call is possible", async () => {
     await show("d1");
-    await expect.element(toggle()).toBeVisible();
-    // A server before v0.32 says nothing about calls.
-    expect(start().query()).toBeNull();
-    set({ callable: true });
     await expect.element(start()).toBeVisible();
     await start().click();
     expect(joinCall.mock.calls).toEqual([

@@ -636,6 +636,7 @@ describe("the conversation's keys (GEL-213)", () => {
         unread_count: 39,
         mention_count: 0,
         suppress_everyone: false,
+        content_hidden: false,
       },
     ];
     const screen = await renderPane("Nachricht 161");

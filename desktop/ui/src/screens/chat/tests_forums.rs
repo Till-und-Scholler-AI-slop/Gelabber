@@ -69,7 +69,7 @@ fn read_row(post: &Value) -> Value {
         "read_message_id": null, "read_at": null, "read_order": null,
         "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
         "unread_count": post["unread_count"], "mention_count": post["unread_count"],
-        "suppress_everyone": false,
+        "suppress_everyone": false, "content_hidden": false,
     })
 }
 
@@ -84,8 +84,6 @@ pub(crate) struct Board {
     pub writes: Vec<(String, Value)>,
     /// Answered to a new post instead of taking it.
     pub refuse: Option<Reply>,
-    /// False: the detail of a v0.31 server.
-    pub has_forums: bool,
     /// The forum's content notice waits to be confirmed.
     pub unconfirmed: bool,
     /// This many members besides those the server has.
@@ -121,7 +119,6 @@ impl Board {
             rows: Vec::new(),
             writes: Vec::new(),
             refuse: None,
-            has_forums: true,
             unconfirmed: false,
             crowd: 0,
             uploads: Arc::default(),
@@ -315,15 +312,12 @@ impl Board {
                 members.push(member);
             }
         }
-        if self.has_forums
-            && let Some(channels) = server.get_mut("channels")
-        {
+        if let Some(channels) = server.get_mut("channels") {
             let channels = channels.as_array_mut().unwrap();
             for channel in channels.iter_mut() {
                 channel["topic"] = Value::Null;
             }
             channels.extend(Some(self.forum.clone()).filter(|f| !f.is_null()));
-            server["forums"] = json!(true);
             if self.unconfirmed {
                 server["channel_notices"] = json!([HILFE]);
             }

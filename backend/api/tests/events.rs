@@ -3,8 +3,6 @@
 
 use crate::common;
 
-use std::net::SocketAddr;
-
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, TimeDelta, Utc};
 use common::ws::{self, Ws, connect_to, until};
@@ -152,11 +150,6 @@ async fn hours_later(pool: &PgPool, event: &str, hours: i32) {
     .execute(pool)
     .await
     .unwrap();
-}
-
-/// A socket of a client that knows events.
-async fn socket(addr: SocketAddr, client: &Client) -> Ws {
-    connect_to(addr, "/ws?knows=events", Some(&client.jar[SESSION]), None).await
 }
 
 async fn notice(ws: &mut Ws) -> Value {
@@ -419,8 +412,8 @@ async fn an_event_is_seen_where_its_channel_is(pool: PgPool) {
     let hidden = send(&mut bob, Method::PUT, &format!("/api/events/{id}/going")).await;
     assert_eq!(hidden.status, StatusCode::NOT_FOUND);
 
-    let mut bobs = socket(addr, &bob).await;
-    let mut cleos = socket(addr, &cleo).await;
+    let mut bobs = ws::connect(addr, &bob).await;
+    let mut cleos = ws::connect(addr, &cleo).await;
     hours_later(&pool, &id, 1).await;
     start_due(&state).await.unwrap();
     assert_eq!(notice(&mut cleos).await["event"], id.as_str());
@@ -496,11 +489,9 @@ async fn a_start_is_announced_once_to_those_going(pool: PgPool) {
     let id = plan(&mut ada, &server, game_night(&lounge, ahead(1))).await;
     go(&mut ada, &id).await;
     go(&mut bob, &id).await;
-    let mut adas = socket(addr, &ada).await;
-    let mut bobs = socket(addr, &bob).await;
-    let mut cleos = socket(addr, &cleo).await;
-    // A client of v0.31 hears nothing of events.
-    let mut old = ws::connect(addr, &bob).await;
+    let mut adas = ws::connect(addr, &ada).await;
+    let mut bobs = ws::connect(addr, &bob).await;
+    let mut cleos = ws::connect(addr, &cleo).await;
 
     start_due(&state).await.unwrap();
     assert!(
@@ -527,8 +518,6 @@ async fn a_start_is_announced_once_to_those_going(pool: PgPool) {
     assert_eq!(news["q"], Value::Null);
     assert_eq!(notices_so_far(&state, &mut adas, &ada).await.len(), 1);
     assert!(notices_so_far(&state, &mut cleos, &cleo).await.is_empty());
-    let late = notices_so_far(&state, &mut old, &bob).await;
-    assert!(late.is_empty(), "{late:?}");
 }
 
 /// Do not disturb and a muted server let the notice through without a sound.
@@ -552,8 +541,8 @@ async fn a_start_is_quiet_for_whoever_does_not_want_to_be_disturbed(pool: PgPool
     for client in [&mut bob, &mut cleo] {
         go(client, &id).await;
     }
-    let mut bobs = socket(addr, &bob).await;
-    let mut cleos = socket(addr, &cleo).await;
+    let mut bobs = ws::connect(addr, &bob).await;
+    let mut cleos = ws::connect(addr, &cleo).await;
     hours_later(&pool, &id, 1).await;
     start_due(&state).await.unwrap();
     for ws in [&mut bobs, &mut cleos] {
@@ -577,8 +566,8 @@ async fn those_going_hear_of_a_moved_and_a_cancelled_event(pool: PgPool) {
     let id = plan(&mut ada, &server, game_night(&lounge, ahead(1))).await;
     go(&mut ada, &id).await;
     go(&mut bob, &id).await;
-    let mut adas = socket(addr, &ada).await;
-    let mut bobs = socket(addr, &bob).await;
+    let mut adas = ws::connect(addr, &ada).await;
+    let mut bobs = ws::connect(addr, &bob).await;
     let event = format!("/api/events/{id}");
 
     let mut body = game_night(&lounge, ahead(1));
@@ -625,7 +614,7 @@ async fn a_cancelled_event_never_starts(pool: PgPool) {
     } = world(&state).await;
     let id = plan(&mut ada, &server, game_night(&lounge, ahead(1))).await;
     go(&mut bob, &id).await;
-    let mut bobs = socket(addr, &bob).await;
+    let mut bobs = ws::connect(addr, &bob).await;
     hours_later(&pool, &id, 1).await;
     // Deleting the voice channel cancels what was planned there.
     let gone = send(&mut ada, Method::DELETE, &format!("/api/channels/{lounge}")).await;
@@ -638,10 +627,10 @@ async fn a_cancelled_event_never_starts(pool: PgPool) {
 }
 
 /// Whoever follows the server hears that its events changed, and nothing
-/// that would tell of one in a channel they do not see. A client of v0.31
-/// hears nothing, neither live nor when it catches up.
+/// that would tell of one in a channel they do not see, live or when they
+/// catch up.
 #[sqlx::test]
-async fn a_change_reaches_the_clients_that_know_events(pool: PgPool) {
+async fn a_change_reaches_whoever_follows_the_server(pool: PgPool) {
     let state = by_hand(common::ws_state(pool));
     let addr = common::serve_ws_state(state.clone()).await;
     let World {
@@ -651,28 +640,23 @@ async fn a_change_reaches_the_clients_that_know_events(pool: PgPool) {
         lounge,
         ..
     } = world(&state).await;
-    let mut new = socket(addr, &bob).await;
-    let mut old = ws::connect(addr, &bob).await;
-    let mut start = Value::Null;
-    for ws in [&mut new, &mut old] {
-        ws::send(ws, json!({ "op": "s", "s": server })).await;
-        start = until(ws, |f| f["op"] == "ok").await;
-    }
+    let mut live = ws::connect(addr, &bob).await;
+    ws::send(&mut live, json!({ "op": "s", "s": server })).await;
+    let start = until(&mut live, |f| f["op"] == "ok").await;
     plan(&mut ada, &server, game_night(&lounge, ahead(1))).await;
     let changed = json!({ "k": "ev" });
-    let seen = ws::server_deltas(&state, &mut new, uuid(&server)).await;
+    let seen = ws::server_deltas(&state, &mut live, uuid(&server)).await;
     assert_eq!(seen, std::slice::from_ref(&changed));
-    let seen = ws::server_deltas(&state, &mut old, uuid(&server)).await;
-    assert!(!seen.contains(&changed), "{seen:?}");
 
-    // Both missed it and subscribe again from where they were.
-    for (path, told) in [("/ws?knows=events", true), ("/ws", false)] {
+    // Clients up to v0.33 name in the query what they know: it changes
+    // nothing.
+    for path in ["/ws", "/ws?knows=events,forums"] {
         let mut back = connect_to(addr, path, Some(&bob.jar[SESSION]), None).await;
         let again = json!({ "op": "s", "s": server, "n": start["n"], "ep": start["ep"] });
         ws::send(&mut back, again).await;
         let (_, before) = ws::until_skipping(&mut back, |f| f["op"] == "ok").await;
         let replayed = before.iter().any(|f| f["op"] == "e" && f["d"] == changed);
-        assert_eq!(replayed, told, "{path}: {before:?}");
+        assert!(replayed, "{path}: {before:?}");
     }
 }
 

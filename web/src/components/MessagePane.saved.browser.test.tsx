@@ -84,6 +84,7 @@ beforeEach(() => {
         body = [
           {
             suppress_everyone: false,
+            content_hidden: false,
             channel_id: "c1",
             server_id: "s1",
             read_message_id: `m${lastRead}`,

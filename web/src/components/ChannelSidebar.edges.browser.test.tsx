@@ -53,6 +53,7 @@ const channel = (id: string): Channel => ({
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
 });
 // 30 text channels, far more than the 300 px column holds.
 const long: ServerDetail = {
@@ -68,6 +69,12 @@ const long: ServerDetail = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -86,6 +93,8 @@ const long: ServerDetail = {
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 };
 

@@ -118,7 +118,7 @@ mod tests {
             role
         };
         let mut member = json!({
-            "user_id": id(LENA), "name": "Lena", "username": "lena", "deactivated": false,
+            "user_id": id(LENA), "name": "Lena", "username": "lena", "deactivated": false, "bot": false,
             "avatar_url": null, "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null, "role": "member",
             "role_ids": roles.iter().map(|r| id(*r)).collect::<Vec<_>>(),
@@ -133,6 +133,7 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": [], "member_permissions": [], "blocked": false,
             "categories": [], "channels": [], "members": [member], "emoji": [],
             "roles": [

@@ -1425,10 +1425,9 @@ fn channel_dialog(
         access.talk = chosen.and_then(|x| List::Talk.of_category(x));
     }
     tags.takes_escape(&ctx);
-    // Whoever manages the server; a v0.31 one has none (remove in v0.33).
-    let mut webhooks = webhooks.filter(|_| {
-        detail.webhooks && detail.server.can(gelabber_client::Permission::ManageServer)
-    });
+    // Whoever manages the server.
+    let mut webhooks =
+        webhooks.filter(|_| detail.server.can(gelabber_client::Permission::ManageServer));
     if let Some(webhooks) = webhooks.as_deref_mut() {
         webhooks.poll(ui, app, server);
     }
@@ -1464,11 +1463,8 @@ fn channel_dialog(
                     ui.spacing_mut().item_spacing.y = 6.0;
                     text::label(ui, servers::channel_kind_legend(), text::UI, c.text);
                     kind_cards(ui, [ChannelKind::Text, ChannelKind::Voice], kind);
-                    // A v0.31 server has neither (remove in v0.33).
-                    if detail.forums {
-                        ui.add_space(2.0);
-                        kind_cards(ui, [ChannelKind::Forum, ChannelKind::Media], kind);
-                    }
+                    ui.add_space(2.0);
+                    kind_cards(ui, [ChannelKind::Forum, ChannelKind::Media], kind);
                 });
             }
             let voice = *kind == ChannelKind::Voice;
@@ -1517,9 +1513,7 @@ fn channel_dialog(
                     category,
                 )
             });
-            if detail.knows_warnings() {
-                warning_field(ui, warning_id, &mut warning.value);
-            }
+            warning_field(ui, warning_id, &mut warning.value);
             let mut submit = field.submitted;
             // A copy that is made another kind of channel has none of them.
             let mut voice_edit = voice_edit.filter(|_| voice);
@@ -2821,7 +2815,7 @@ mod tests {
             let person = |n: u8, name: &str| {
                 serde_json::json!({
                     "user_id": format!("00000000-0000-4000-8000-00000000007{n}"),
-                    "name": name, "username": name.to_lowercase(), "deactivated": false,
+                    "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
                     "avatar_url": null,
                     "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                     "accent_color": null, "avatar_decoration": null, "role": "member",
@@ -2830,7 +2824,7 @@ mod tests {
             };
             if (method, path) == ("POST", "/dms") || path == format!("/dms/{DM}") {
                 return Some(Reply::json(serde_json::json!({
-                    "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                    "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                     "peer": {"id": "00000000-0000-4000-8000-000000000071",
                              "name": "Jonas", "avatar_url": null}
                 })));
@@ -3876,7 +3870,7 @@ mod tests {
                     (ADA, "Ada", serde_json::json!([])),
                 ] {
                     members.push(serde_json::json!({
-                        "user_id": user, "name": name, "username": name.to_lowercase(), "deactivated": false,
+                        "user_id": user, "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
                         "avatar_url": null,
                         "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null, "role": "member",
@@ -3983,5 +3977,56 @@ mod tests {
             .clone();
         assert_eq!(location.path, format!("/s/{HOME}/settings"));
         assert_eq!(location.fragment, "server-settings-rollen");
+    }
+
+    /// The server takes 200 single members: the dialog says so and offers
+    /// nobody more until one of them goes.
+    #[test]
+    fn the_channel_dialog_says_when_no_more_single_members_fit() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        use crate::app::testkit::{FakeApi, HOME, SPIELE, launcher, wait_for_label, workspace};
+        use crate::platform::paths::testing::TempConfig;
+
+        const MAX: &str = "Höchstens 200 einzelne Mitglieder.";
+        let _config = TempConfig::new("channel-members-max");
+        let user = |n: u128| Uuid::from_u128(0x5000 + n);
+        let api = FakeApi::start(true, move |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", &format!("/servers/{HOME}")) {
+                let members = reply.body["members"].as_array_mut().expect("members");
+                members.push(serde_json::json!({
+                    "user_id": user(0), "name": "Ada", "username": "ada", "deactivated": false, "bot": false,
+                    "avatar_url": null, "joined_at": "2026-01-01T00:00:00Z",
+                    "status_text": null, "accent_color": null, "avatar_decoration": null,
+                    "role": "member", "role_ids": []
+                }));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        harness.set_size(egui::vec2(1280.0, 1200.0));
+        wait_for_label(&mut harness, "musik");
+        let spiele: Channel = serde_json::from_value(serde_json::json!({
+            "id": SPIELE, "server_id": HOME, "category_id": null, "name": "spiele",
+            "kind": "text", "created_at": "2026-01-01T00:00:00Z", "limited": true,
+            "role_ids": [], "member_ids": (0..200).map(user).collect::<Vec<_>>(),
+        }))
+        .expect("channel");
+        let home: Uuid = HOME.parse().expect("id");
+        open_channel(&harness.ctx.clone(), home, Some(&spiele), None);
+        wait_for_label(&mut harness, MAX);
+        let full = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.get_by_role_and_label(Role::Button, "Mitglied hinzufügen")
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(full(&harness));
+
+        click_role(&mut harness, Role::Button, "Ada entfernen");
+        harness.run_steps(4);
+        assert!(harness.query_by_label(MAX).is_none());
+        assert!(!full(&harness));
     }
 }

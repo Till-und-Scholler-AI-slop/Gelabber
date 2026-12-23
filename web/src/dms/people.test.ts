@@ -20,6 +20,12 @@ const server = (id: string, name: string, members: Member[]): ServerDetail => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id,
   name,
   owner_id: "me",
@@ -38,11 +44,14 @@ const server = (id: string, name: string, members: Member[]): ServerDetail => ({
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 });
 const dm = (id: string, peer: string): DirectMessage => ({
   id,
   kind: "dm",
+  callable: true,
   created_at,
   peer: { id: peer, name: peer, avatar_url: null },
 });

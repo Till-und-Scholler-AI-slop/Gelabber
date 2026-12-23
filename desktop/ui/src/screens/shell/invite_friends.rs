@@ -317,7 +317,7 @@ mod tests {
                 ("POST", "/dms") => {
                     assert_eq!(body(), json!({"user_id": JONAS}));
                     Some(Reply::json(json!({
-                        "id": DM, "kind": "dm", "created_at": "2026-12-01T12:00:00Z",
+                        "id": DM, "kind": "dm", "callable": false, "created_at": "2026-12-01T12:00:00Z",
                         "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null},
                     })))
                 }

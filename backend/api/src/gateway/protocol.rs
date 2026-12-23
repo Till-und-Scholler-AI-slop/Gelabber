@@ -1179,8 +1179,7 @@ pub enum ServerFrame {
     /// How the ring of the account's own call in `c` goes (GEL-322).
     #[serde(rename = "cs")]
     CallStatus(CallStatus),
-    /// News of a server event the account is going to (GEL-280). Only to
-    /// sockets that know events ([`crate::knows`]).
+    /// News of a server event the account is going to (GEL-280).
     #[serde(rename = "ev")]
     ServerEvent { n: EventNotice },
     /// The server's whiteboard changed (GEL-284). Only to the sockets that
@@ -1391,18 +1390,6 @@ impl ServerFrame {
         }
     }
 
-    /// Whether it is about server events, for `crate::knows`. remove in
-    /// v0.33.
-    pub fn is_server_events(&self) -> bool {
-        match self {
-            Self::ServerEvent { .. } => true,
-            Self::Event { c: None, d, .. } => d
-                .as_ref()
-                .is_some_and(|d| d.get("k").is_some_and(|k| k == "ev")),
-            _ => false,
-        }
-    }
-
     pub fn subscribed(server_id: Uuid, channel_id: Option<Uuid>, n: u64) -> Self {
         Self::Ok {
             s: server_id,
@@ -1571,18 +1558,22 @@ impl ServerFrame {
 
     /// Whether a bot's socket gets the frame (GEL-292): what happens in its
     /// server, and the answers to its own frames. No presence, no typing, no
-    /// voice, and nothing an account's devices tell each other.
+    /// voice, nothing an account's devices tell each other, and no change of
+    /// the server's events (GEL-280), which no route shows a bot.
     pub fn open_to_bots(&self) -> bool {
-        matches!(
-            self,
+        match self {
+            Self::Event { c: None, d, .. } => d
+                .as_ref()
+                .is_none_or(|d| d.get("k").is_none_or(|k| k != "ev")),
             Self::Resync
-                | Self::Heartbeat
-                | Self::Ok { .. }
-                | Self::Event { .. }
-                | Self::Gap { .. }
-                | Self::Err { .. }
-                | Self::Pin { .. }
-        )
+            | Self::Heartbeat
+            | Self::Ok { .. }
+            | Self::Event { .. }
+            | Self::Gap { .. }
+            | Self::Err { .. }
+            | Self::Pin { .. } => true,
+            _ => false,
+        }
     }
 
     /// The frame as `user` may read it, whom `blockers` block (GEL-316):
@@ -1872,9 +1863,9 @@ pub enum LiveFrame {
     },
 }
 
-/// A message of a post the account does not follow mentions it (GEL-272):
-/// its clients hold no such post, so the frame says what a notification
-/// shows.
+/// A message of a post whose topic the account's clients do not have
+/// (GEL-272): it names the account in one it does not follow, or wakes one
+/// it follows. The frame says what a notification shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PostMention {
     pub s: Uuid,
@@ -1882,8 +1873,19 @@ pub struct PostMention {
     pub c: Uuid,
     /// The post's title.
     pub t: String,
-    /// The message, as the post's event stream has it.
+    /// The message, as the post's event stream has it, without what it
+    /// answers.
     pub d: Value,
+    /// It names the account personally (`names_personally`), not only
+    /// through `@everyone` or `@here`. An API of v0.32 beside this one sends
+    /// none, as its clients take every mention in the frame for such a one
+    /// (remove in v0.34).
+    #[serde(default = "named")]
+    pub p: bool,
+}
+
+fn named() -> bool {
+    true
 }
 
 /// News of a friend or message request for its popup (GEL-242), on `fr`
@@ -3290,8 +3292,7 @@ mod tests {
         }
     }
 
-    /// GEL-280: news of an event, and which frames only a client that knows
-    /// events gets.
+    /// GEL-280: news of an event.
     #[test]
     fn server_event_frames_wire_format() {
         let frame = UserFrame::ServerEvent {
@@ -3316,7 +3317,6 @@ mod tests {
             sent.to_json().unwrap(),
             r#"{"op":"ev","n":{"id":"00000000-0000-0000-0000-000000000001","k":"started","event":"00000000-0000-0000-0000-000000000002","server":"00000000-0000-0000-0000-000000000003","channel":"00000000-0000-0000-0000-000000000004","title":"Game night","server_name":"Club","voice":"Lounge","starts_at":"1970-01-01T00:00:00Z","at":"1970-01-01T00:00:00Z"}}"#
         );
-        assert!(sent.is_server_events());
     }
 
     /// Only the join that moves the call here carries `x`; older clients'

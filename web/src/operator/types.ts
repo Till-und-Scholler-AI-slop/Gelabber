@@ -270,8 +270,10 @@ export type MessageReportSnapshot = {
   edited_at: string | null;
   /** `null` in a DM. */
   server: { id: string; name: string } | null;
-  /** `name` is `null` in a DM. */
-  channel: { id: string; name: string | null };
+  /** `name` is `null` in a DM. Of a post (GEL-272) it is the title, empty
+   * without one, and `forum_name` its forum's; reports from before v0.33
+   * lack that. */
+  channel: { id: string; name: string | null; forum_name?: string };
 };
 
 /** A profile card as it was when reported. */

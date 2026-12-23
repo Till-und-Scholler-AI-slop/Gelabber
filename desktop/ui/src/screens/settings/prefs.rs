@@ -880,13 +880,9 @@ impl Prefs {
         put("messageDisplay", json!(self.message_display.key()));
         put("messageScale", json!(self.message_scale.key()));
         put("density", json!(self.density.key()));
-        // For an app up to v0.30 on this device (remove in v0.33).
-        put("compactRooms", json!(self.density == Density::Compact));
         put("participantNames", json!(self.participant_names));
         put("saturation", json!(self.saturation.key()));
         put("motion", json!(self.motion.key()));
-        // For an app up to v0.30 on this device (remove in v0.33).
-        put("reducedMotion", json!(self.motion == Motion::Reduce));
         put("appIcon", json!(self.app_icon.key()));
         put("dmPreview", json!(self.dm_preview));
         put("emoticons", json!(self.emoticons));
@@ -1574,50 +1570,48 @@ mod tests {
         assert_eq!(p.message_scale, MessageScale::Percent100);
     }
 
-    /// GEL-252: the switch of v0.30 and before is taken over, and what is
-    /// stored still tells such an app the same.
+    /// GEL-252: the switch of v0.30 and before is taken over, and no longer
+    /// stored.
     #[test]
     fn the_motion_choice_takes_over_the_older_switch() {
-        for (stored, motion, switch) in [
-            (json!({}), Motion::System, false),
-            (json!({"reducedMotion": false}), Motion::System, false),
-            (json!({"reducedMotion": true}), Motion::Reduce, true),
-            (json!({"motion": "reduce"}), Motion::Reduce, true),
-            (json!({"motion": "slow"}), Motion::System, false),
+        for (stored, motion) in [
+            (json!({}), Motion::System),
+            (json!({"reducedMotion": false}), Motion::System),
+            (json!({"reducedMotion": true}), Motion::Reduce),
+            (json!({"motion": "reduce"}), Motion::Reduce),
+            (json!({"motion": "slow"}), Motion::System),
             (
                 json!({"motion": "full", "reducedMotion": true}),
                 Motion::Full,
-                false,
             ),
         ] {
             let p = Prefs::from_json(&stored);
             assert_eq!(p.motion, motion, "{stored}");
             let written = p.to_json();
-            assert_eq!(written["reducedMotion"], json!(switch), "{stored}");
+            assert_eq!(written.get("reducedMotion"), None, "{stored}");
             assert_eq!(Prefs::from_json(&written).motion, motion, "{stored}");
         }
     }
 
-    /// GEL-236: the switch of v0.30 and before is taken over, and what is
-    /// stored still tells such an app the same.
+    /// GEL-236: the switch of v0.30 and before is taken over, and no longer
+    /// stored.
     #[test]
     fn the_density_takes_over_the_older_switch() {
-        for (stored, density, switch) in [
-            (json!({}), Density::Comfortable, false),
-            (json!({"compactRooms": false}), Density::Comfortable, false),
-            (json!({"compactRooms": true}), Density::Compact, true),
-            (json!({"density": "compact"}), Density::Compact, true),
-            (json!({"density": "tiny"}), Density::Comfortable, false),
+        for (stored, density) in [
+            (json!({}), Density::Comfortable),
+            (json!({"compactRooms": false}), Density::Comfortable),
+            (json!({"compactRooms": true}), Density::Compact),
+            (json!({"density": "compact"}), Density::Compact),
+            (json!({"density": "tiny"}), Density::Comfortable),
             (
                 json!({"density": "spacious", "compactRooms": true}),
                 Density::Spacious,
-                false,
             ),
         ] {
             let p = Prefs::from_json(&stored);
             assert_eq!(p.density, density, "{stored}");
             let written = p.to_json();
-            assert_eq!(written["compactRooms"], json!(switch), "{stored}");
+            assert_eq!(written.get("compactRooms"), None, "{stored}");
             assert_eq!(Prefs::from_json(&written).density, density, "{stored}");
         }
     }

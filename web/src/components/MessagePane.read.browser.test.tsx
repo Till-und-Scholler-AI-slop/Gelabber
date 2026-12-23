@@ -42,6 +42,7 @@ const history = [
 ];
 const read = (order: number): ReadState => ({
   suppress_everyone: false,
+  content_hidden: false,
   channel_id: "c1",
   server_id: "s1",
   read_message_id: `m${order}`,
@@ -66,6 +67,12 @@ const spieleabend: Server = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u2",

@@ -67,9 +67,8 @@ fn voice_channels(detail: &ServerDetail) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Draws the section `gap` under `y`; nothing on a server without events
-/// (v0.31, remove in v0.33) or with none planned for someone who may create
-/// none. Returns the bottom.
+/// Draws the section `gap` under `y`; nothing until the events are read, or
+/// with none planned for someone who may create none. Returns the bottom.
 pub fn show(
     ui: &mut Ui,
     app: &mut AppCtx,

@@ -137,10 +137,8 @@ function CallButton({
   const t = useT(texts);
   const { id } = conversation;
   const running = useCallCount(id) > 0;
-  // A v0.31 server says nothing about calls and has none (remove in v0.33).
-  const callable = conversation.callable === true;
   const blocked = conversation.kind === "dm" && conversation.blocked === true;
-  if (!callable || blocked || running) return null;
+  if (!conversation.callable || blocked || running) return null;
   return (
     <button
       type="button"

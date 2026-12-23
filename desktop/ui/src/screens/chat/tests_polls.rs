@@ -128,7 +128,7 @@ impl Room {
     /// A message request of Lena's.
     fn dm(&self) -> Value {
         json!({
-            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null},
             "last_message": null,
             "request": {"incoming": false, "remaining": 3},

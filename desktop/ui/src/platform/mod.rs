@@ -1630,7 +1630,7 @@ mod tests {
                 "server_id": crate::app::testkit::HOME,
                 "read_message_id": null, "read_at": null, "read_order": 0,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
-                "suppress_everyone": false,
+                "suppress_everyone": false, "content_hidden": false,
                 "unread_count": 3, "mention_count": 0, "level": "all",
                 "muted": false, "muted_until": null
             }]))),
@@ -1733,7 +1733,7 @@ mod tests {
                     "edited_at": null, "revision": 1, "created_order": 1, "mentions": [],
                 })),
                 r: None,
-                personal: false,
+                personal: gelabber_client::Personal::No,
             });
             let mut input = egui::RawInput::default();
             input

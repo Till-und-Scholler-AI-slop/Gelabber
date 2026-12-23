@@ -20,6 +20,7 @@ import {
   createMessageNotices,
   mentionEvent,
   type MessageDevice,
+  type NamedPost,
 } from "./useMessageToasts.ts";
 
 const event = (s: string, c: string): ChatEvent => ({
@@ -214,7 +215,7 @@ describe("a new message", () => {
       open,
       notified,
       /** Hands the event in and waits for a notification's answer. */
-      async hear(heard: ChatEvent, named?: { forumId: string; title: string }) {
+      async hear(heard: ChatEvent, named?: NamedPost) {
         handle(heard, named);
         await settled;
         await Promise.resolve();
@@ -705,6 +706,7 @@ describe("a new message", () => {
             muted: false,
             muted_until: null,
             suppress_everyone: false,
+            content_hidden: false,
             forum_id: "hilfe",
             title: "Wie richte ich mein Mikrofon ein?",
             following: true,
@@ -845,6 +847,28 @@ describe("a new message", () => {
         title: "Ada · hilfe › Regelfrage · Runde",
       });
     });
+
+    // GEL-207: `@here` lists who ignores it too, and only the frame knows
+    // whether the reply answers a message of theirs.
+    it.each([
+      ["@here noch aktuell?", false, true, false],
+      ["@here noch aktuell?", false, false, true],
+      ["Geht jetzt", true, true, true],
+    ])(
+      "tells `%s` there from a mention by name (personal: %s, @here ignored: %s)",
+      async (content, personal, suppress_everyone, mentioned) => {
+        const w = world();
+        follows(w, { suppress_everyone });
+        const written = created("srv", "frage", { content, mentions: ["me"] });
+        await w.hear(
+          mentionEvent("srv", written.d as { channel_id: string }, "me"),
+          { forumId: "hilfe", title: "Regelfrage", personal },
+        );
+        expect(w.toast).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ mentioned }),
+        );
+      },
+    );
 
     it("announces a mention that an edit adds there", async () => {
       const w = world(away);

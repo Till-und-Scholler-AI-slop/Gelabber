@@ -103,6 +103,7 @@ const dm = (id: string, name: string, avatar: string | null) =>
   ({
     id,
     kind: "dm",
+    callable: true,
     created_at: "2026-11-23T00:00:00Z",
     peer: { id: `peer-${id}`, name, avatar_url: avatar },
   }) satisfies DirectMessage;

@@ -25,6 +25,7 @@ async function renderRow(client = new QueryClient()) {
         dm={{
           id: "dm-1",
           kind: "dm",
+          callable: true,
           created_at: "2026-09-13T00:00:00Z",
           peer: { id: "u-jonas", name: "Jonas", avatar_url: null },
         }}

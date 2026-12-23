@@ -21,6 +21,7 @@ const dm = (
 ): DirectMessage => ({
   id: "dm-1",
   kind: "dm",
+  callable: true,
   created_at: "2026-12-01T00:00:00Z",
   peer: {
     id: JONAS,

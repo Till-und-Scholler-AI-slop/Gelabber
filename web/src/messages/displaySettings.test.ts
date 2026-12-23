@@ -51,10 +51,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows everything and offers no switches on a v0.31 server", async () => {
-  server.api.mockRejectedValue(new ApiError("not_found", 404, ""));
+it("shows everything and offers no switches before the server answered", async () => {
+  server.api.mockRejectedValue(new ApiError("internal", 500, ""));
   await loadDisplaySettings();
-  expect(shown()).toEqual({ ...ON, supported: false });
+  expect(shown()).toEqual({ ...ON, known: false });
 });
 
 it("shows a change at once and sends only that", async () => {
@@ -98,7 +98,7 @@ it("keeps each account's last answer for the next visit", async () => {
   server.api.mockResolvedValueOnce({ ...ON, link_previews: false });
   await loadDisplaySettings();
   releaseUserScope("u-b");
-  expect(shown()).toEqual({ ...ON, supported: false });
+  expect(shown()).toEqual({ ...ON, known: false });
   releaseUserScope("u-a");
-  expect(shown()).toMatchObject({ link_previews: false, supported: true });
+  expect(shown()).toMatchObject({ link_previews: false, known: true });
 });

@@ -91,6 +91,7 @@ const read: ReadState = {
   unread_count: 0,
   mention_count: 0,
   suppress_everyone: false,
+  content_hidden: false,
 };
 
 /** What the server says of unread messages. */
@@ -392,7 +393,11 @@ describe("the Saved list", () => {
 
   // GEL-264
   it("names only the forum of a post whose content warning is not confirmed", async () => {
-    unread = [read, { ...read, channel_id: "f1", content_hidden: true }];
+    unread = [
+      read,
+      { ...read, channel_id: "f1", content_hidden: true },
+      { ...read, channel_id: "f2" },
+    ];
     rows = [
       row("m1", {
         saved: {

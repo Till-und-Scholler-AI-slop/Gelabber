@@ -36,7 +36,7 @@ pub enum SystemMessage {
         /// alone (`crate::messages::workflows`).
         missed: Vec<Uuid>,
         /// The line as a sentence in the caller's language, for `content`
-        /// only: a v0.31 client shows that.
+        /// only, which the search and the data export read.
         #[serde(skip)]
         text: String,
     },

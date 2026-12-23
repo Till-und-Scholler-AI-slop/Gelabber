@@ -731,13 +731,13 @@ mod tests {
         json!({
             "channel_id": channel, "server_id": server, "read_message_id": null,
             "read_at": null, "read_order": 0, "membership_at": "2026-01-01T00:00:00Z",
-            "suppress_everyone": false,
+            "suppress_everyone": false, "content_hidden": false,
             "latest_order": unread, "unread_count": unread, "mention_count": mentions,
         })
     }
 
     fn jonas_dm() -> Value {
-        json!({"id": JONAS_DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+        json!({"id": JONAS_DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null}})
     }
 
@@ -988,6 +988,7 @@ mod tests {
                 "default_notify_level": "all", "afk_timeout_s": 900,
                 "description": "", "join_approval": false, "join_message_required": false,
                 "role_choice": false, "needs_rules": false,
+                "adult": false, "adult_notice": false, "channel_notices": [],
                 "permissions": [], "blocked": false, "member_permissions": []}),
         );
         let mut muted = read_row(SPIELE, Some(HOME), 4, 2);

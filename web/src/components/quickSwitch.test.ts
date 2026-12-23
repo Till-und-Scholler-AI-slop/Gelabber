@@ -30,6 +30,7 @@ const channel = (id: string, kind: Channel["kind"] = "text"): Channel => ({
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
 });
 const server: ServerDetail = {
   default_notify_level: "all",
@@ -44,6 +45,12 @@ const server: ServerDetail = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -62,11 +69,14 @@ const server: ServerDetail = {
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 };
 const dm: DirectMessage = {
   id: "d1",
   kind: "dm",
+  callable: true,
   created_at,
   peer: { id: "u2", name: "Mia", avatar_url: null },
 };
@@ -124,6 +134,7 @@ describe("quick switcher entries", () => {
       muted: false,
       muted_until: null,
       suppress_everyone: false,
+      content_hidden: false,
       forum_id: "hilfe",
       title: `Frage ${channel_id}`,
       following: true,

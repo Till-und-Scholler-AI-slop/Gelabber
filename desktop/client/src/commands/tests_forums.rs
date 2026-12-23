@@ -1,8 +1,9 @@
 use super::tests::{routes, signed_in, wait};
 use super::*;
 use crate::forums::tests::{card, detail, followed};
-use crate::forums::{NewPost, PostCard, PostPatch};
+use crate::forums::{NewPost, PostCard, PostPatch, PostQuery, PostSort};
 use crate::gateway::GatewayEvent;
+use crate::models::Personal;
 
 const SERVER: Uuid = Uuid::from_u128(6);
 const FORUM: Uuid = Uuid::from_u128(20);
@@ -131,6 +132,57 @@ fn a_forum_opened_again_keeps_the_pages_loaded_before() {
     });
 }
 
+/// A list of three pages is read again, and by another sort before the
+/// second page is there: the third is not asked for.
+#[test]
+fn a_newer_read_of_a_forum_ends_the_one_before() {
+    static SECOND: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let (url, seen) = routes(|line| {
+        if !line.starts_with(&format!("GET /api/channels/{FORUM}/posts")) {
+            return posts(line);
+        }
+        let (post, next) = if line.contains("before=2026%7Cx ") {
+            drop(SECOND.lock());
+            (card(2, "Zwei", 20), "2026|y")
+        } else if line.contains("before=") {
+            (card(3, "Drei", 10), "2026|z")
+        } else {
+            (card(1, "Eins", 30), "2026|x")
+        };
+        let page = serde_json::json!({"pinned": [], "posts": [post], "next": next});
+        ("200 OK", page.to_string())
+    });
+    let client = client(&url);
+    client.write(|s| {
+        let list = s.post_lists.entry(FORUM).or_default();
+        list.posts = [1, 2, 3].map(Uuid::from_u128).to_vec();
+        list.loaded = true;
+    });
+    let page = |sort: &str, before: &str| {
+        let line = format!("GET /api/channels/{FORUM}/posts?sort={sort}&limit=30{before} ");
+        count(&seen, &line)
+    };
+    let held = SECOND.lock();
+    let (this, epoch) = (client.clone(), client.epoch());
+    let read = client
+        .runtime()
+        .spawn(async move { this.read_posts(FORUM, epoch).await });
+    wait("the second page", || {
+        page("activity", "&before=2026%7Cx") == 1
+    });
+    let query = PostQuery {
+        sort: PostSort::Newest,
+        ..PostQuery::default()
+    };
+    client.set_post_query(FORUM, query);
+    drop(held);
+    client.runtime().block_on(read).unwrap();
+    assert_eq!(page("activity", "&before=2026%7Cy"), 0);
+    wait("the list by its new sort", || {
+        client.with_state(|s| s.post_lists[&FORUM].posts == [Uuid::from_u128(1)])
+    });
+}
+
 /// From its forum, whose list has the card, while the card alone cannot be
 /// read again.
 #[test]
@@ -224,9 +276,13 @@ fn naming() -> serde_json::Value {
     })
 }
 
-fn mention() -> GatewayEvent {
-    let frame =
+/// `named`: what the server says of it.
+fn mention(named: Option<bool>) -> GatewayEvent {
+    let mut frame =
         serde_json::json!({"op": "mp", "s": SERVER, "c": FORUM, "t": "Grüße", "d": naming()});
+    if let Some(named) = named {
+        frame["p"] = named.into();
+    }
     GatewayEvent::Frame(serde_json::from_value(frame).unwrap())
 }
 
@@ -240,16 +296,39 @@ fn a_mention_in_a_post_not_followed_is_announced_with_its_place() {
     client.set_event_tap(Some(std::sync::Arc::new(move |event: &EventFrame| {
         taps.lock().push((event.c, event.personal));
     })));
-    client.on_gateway(mention());
+    client.on_gateway(mention(Some(true)));
     let notices = client.take_notices();
     assert!(
-        matches!(&notices[..], [Notice::Message { server: SERVER, message, personal: true }]
-            if message.content == "Schau mal"),
+        matches!(
+            &notices[..],
+            [Notice::Message { server: SERVER, message, personal: Personal::Named }]
+                if message.content == "Schau mal"
+        ),
         "{notices:?}"
     );
-    assert_eq!(*tapped.lock(), [(Some(POST), true)]);
+    assert_eq!(*tapped.lock(), [(Some(POST), Personal::Named)]);
     let place = client.with_state(|s| s.post_place(POST)).unwrap();
     assert_eq!((place.forum, place.title.as_str()), (FORUM, "Grüße"));
+}
+
+/// Through `@here` in a followed post that was quiet. A v0.32 server does
+/// not say which it is (remove in v0.34).
+#[test]
+fn a_mention_of_everyone_in_a_post_is_not_one_of_the_account() {
+    let (url, _) = routes(posts);
+    for (named, said) in [
+        (Some(false), Personal::Reply),
+        (Some(true), Personal::Named),
+        (None, Personal::Named),
+    ] {
+        let client = client(&url);
+        client.on_gateway(mention(named));
+        let notices = client.take_notices();
+        assert!(
+            matches!(&notices[..], [Notice::Message { personal, .. }] if *personal == said),
+            "{named:?}: {notices:?}"
+        );
+    }
 }
 
 /// While it is open its topic brings every reply; only a mention is said.
@@ -446,11 +525,11 @@ fn a_message_from_mp_and_from_the_posts_topic_is_announced_once() {
     let client = client(&url);
     let event = serde_json::json!({"t": "c", "s": SERVER, "c": POST, "n": 7, "d": naming()});
     let event = || GatewayEvent::Event(serde_json::from_value(event.clone()).unwrap());
-    client.on_gateway(mention());
+    client.on_gateway(mention(Some(true)));
     client.write(|s| s.apply_read_states(vec![followed(1, 1, 5)]));
     client.on_gateway(event());
     assert_eq!(client.take_notices().len(), 1);
-    client.on_gateway(mention());
+    client.on_gateway(mention(Some(true)));
     assert_eq!(client.take_notices(), []);
 }
 

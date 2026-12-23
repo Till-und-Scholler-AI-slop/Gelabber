@@ -101,6 +101,7 @@ const channel = (
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
   send_limited: send !== null,
   send_role_ids: send ?? [],
 });
@@ -117,6 +118,12 @@ const server = (channels: Channel[]): ServerDetail => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -135,6 +142,8 @@ const server = (channels: Channel[]): ServerDetail => ({
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 });
 // "termine" matches Planung; "lager" is open, "laut" lets only Stammgäste
@@ -646,7 +655,7 @@ describe("the content warning (GEL-264)", () => {
   };
 
   it("sends what the channel warns of", async () => {
-    const { screen } = await open_({ ...server([]), adult: false });
+    const { screen } = await open_(server([]));
     const field = screen.getByLabelText("Inhaltswarnung");
     await expect.element(field).toHaveValue("");
     await userEvent.selectOptions(field, "18+");
@@ -658,13 +667,6 @@ describe("the content warning (GEL-264)", () => {
         content_warning: "adult",
       }),
     );
-  });
-
-  // remove in v0.33
-  it("is not offered on a v0.31 server, which knows none", async () => {
-    const { screen } = await open_(server([]));
-    await expect.element(screen.getByLabelText("Name")).toBeVisible();
-    expect(screen.getByLabelText("Inhaltswarnung").query()).toBeNull();
   });
 });
 
@@ -772,10 +774,10 @@ describe("a forum (GEL-272)", () => {
       { id: "t2", name: "Regeln", emoji: null },
     ],
   };
-  const create = (forums: boolean) =>
+  const create = () =>
     open(
       <ChannelDialog
-        server={{ ...server([]), forums }}
+        server={server([])}
         state={{ mode: "create", categoryId: null }}
         onClose={() => {}}
       />,
@@ -785,22 +787,11 @@ describe("a forum (GEL-272)", () => {
   const tagNames = (screen: Screen) =>
     screen.getByRole("textbox", { name: "Name des Tags" });
 
-  // remove in v0.33
-  it("is offered only by a server that has them", async () => {
-    const { screen } = await create(false);
-    await expect
-      .element(screen.getByRole("radio", { name: /^Text/ }))
-      .toBeVisible();
-    expect(kind(screen).query()).toBeNull();
-    const { screen: newer } = await create(true);
-    await expect.element(kind(newer).last()).toBeVisible();
-  });
-
   it("is created with its guideline, then gets its tags and the switch", async () => {
     fixture.createChannel.mockResolvedValue({ ...hilfe, tags: [] });
     fixture.updateChannel.mockResolvedValue(hilfe);
     fixture.createTag.mockResolvedValue(hilfe.tags![0]);
-    const { screen } = await create(true);
+    const { screen } = await create();
     await userEvent.click(kind(screen));
     await userEvent.fill(
       screen.getByLabelText("Name", { exact: true }),
@@ -862,7 +853,7 @@ describe("a forum (GEL-272)", () => {
   it("asks the server for a tag on each post when it is created so", async () => {
     const bodies = await patches();
     fixture.createChannel.mockResolvedValue(hilfe);
-    const { screen } = await create(true);
+    const { screen } = await create();
     await userEvent.click(kind(screen));
     await userEvent.fill(
       screen.getByLabelText("Name", { exact: true }),
@@ -984,13 +975,12 @@ describe("Integrationen in the channel dialog (GEL-337)", () => {
     created_by: null,
     created_at,
   });
-  const edit = (channel: Channel, webhooks?: boolean) =>
+  const edit = (channel: Channel) =>
     open(
       <ChannelDialog
         server={{
           ...server([channel]),
           permissions: ["manage_channels", "manage_server"],
-          webhooks,
         }}
         state={{ mode: "edit", channel }}
         onClose={() => {}}
@@ -1005,7 +995,7 @@ describe("Integrationen in the channel dialog (GEL-337)", () => {
       webhook("w1", "lager", "Build"),
       webhook("w2", "laut", "Wetter"),
     ]);
-    const { screen } = await edit(lager, true);
+    const { screen } = await edit(lager);
     const section = screen.getByRole("region", { name: "Integrationen" });
     await expect.element(section.getByText("1 von 10")).toBeVisible();
     await expect
@@ -1014,18 +1004,12 @@ describe("Integrationen in the channel dialog (GEL-337)", () => {
     expect(section.getByText("Wetter").query()).toBeNull();
   });
 
-  it("offers none for a voice channel or on a v0.31 server", async () => {
-    for (const [one, webhooks] of [
-      [{ ...lager, kind: "voice" as const }, true],
-      [lager, undefined],
-    ] as const) {
-      const { screen } = await edit(one, webhooks);
-      await expect
-        .element(screen.getByRole("button", { name: "Speichern" }))
-        .toBeVisible();
-      expect(screen.getByText("Integrationen").query()).toBeNull();
-      await screen.unmount();
-    }
+  it("offers none for a voice channel", async () => {
+    const { screen } = await edit({ ...lager, kind: "voice" });
+    await expect
+      .element(screen.getByRole("button", { name: "Speichern" }))
+      .toBeVisible();
+    expect(screen.getByText("Integrationen").query()).toBeNull();
     expect(fixture.listWebhooks).not.toHaveBeenCalled();
   });
 });

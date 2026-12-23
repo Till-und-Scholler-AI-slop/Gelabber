@@ -58,7 +58,23 @@ describe("the layout of the server list", () => {
   it("shows a server left alone in its folder as a server", () => {
     const [a, b] = listOf(parse("(a b)"));
     expect(print(layoutOf([a!]))).toBe("a");
-    expect(print(layoutOf([a!, { ...b!, rail_folder: null }]))).toBe("a b");
+    expect(
+      print(
+        layoutOf([
+          a!,
+          {
+            ...b!,
+            rail_folder: null,
+            stats_since: "2026-12-21T00:00:00Z",
+            adult: false,
+            adult_notice: false,
+            accent: null,
+            whiteboard: true,
+            webhooks: true,
+          },
+        ]),
+      ),
+    ).toBe("a b");
   });
 
   it("puts a server the layout does not name last, in no folder", () => {

@@ -10,7 +10,6 @@ import { notifiedName } from "../components/personName.ts";
 import { conversationName } from "../dms/group.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
-import { contentNotice } from "../servers/contentWarning.ts";
 import { knownChannels } from "../servers/knownChannels.ts";
 import { readPlace, serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail, ServerEmoji } from "../servers/types.ts";
@@ -46,6 +45,7 @@ import {
   readableMentions,
   type MentionMember,
 } from "./mentions.ts";
+import { contentHidden } from "./hiddenContent.ts";
 import { plainText } from "./markdown.ts";
 import { plainLine } from "./system.ts";
 import { wantsNotification } from "./notifyLevel.ts";
@@ -226,9 +226,7 @@ export function placeLabel(
     post &&
     channelOf(client, userId, generation, { s: place.s, c: post.forumId });
   const title =
-    post && !contentHidden(client, stamp, place, post.forumId)
-      ? post.title
-      : "";
+    post && !hiddenAt(client, stamp, place, post.forumId) ? post.title : "";
   const where = forum
     ? postName(titlePart(forum.name), titlePart(title))
     : titlePart(title || channelLabel(client, userId, generation, place, dm));
@@ -308,33 +306,21 @@ export function eventLooks(
   return members ? serverLooks(members) : null;
 }
 
-/** Whether the user still has to confirm the content warning of the place's
- * `listed` channel, a post's forum, or of its server (GEL-264), as cached. A
- * channel that is not known here counts as hidden, unless nothing in its
- * server is. */
-function contentHidden(
+/** {@link contentHidden} for the place's `listed` channel, a post's forum, as
+ * cached. */
+function hiddenAt(
   client: QueryClient,
   stamp: ScopeStamp,
   place: Place,
   listed: string,
 ): boolean {
-  const detail = client.getQueryData<ServerDetail>(
-    serverKeys.detail(stamp.userId, stamp.generation, place.s),
-  );
-  if (detail && contentNotice(detail, listed)) return true;
-  const rows = client.getQueryData<ReadState[]>(readKey(stamp));
-  const row = rows?.find((current) => current.channel_id === listed);
-  if (row) return row.content_hidden === true;
-  // What this device kept of the server may be from before the warning.
-  if (detail && !detail.saved)
-    return (
-      !detail.channels.some((channel) => channel.id === listed) &&
-      (detail.channel_notices ?? []).length > 0
-    );
-  return (
-    rows?.some(
-      (current) => current.server_id === place.s && current.content_hidden,
-    ) ?? true
+  return contentHidden(
+    place.s,
+    listed,
+    client.getQueryData<ServerDetail>(
+      serverKeys.detail(stamp.userId, stamp.generation, place.s),
+    ),
+    client.getQueryData<ReadState[]>(readKey(stamp)),
   );
 }
 
@@ -406,6 +392,14 @@ export type MessageNoticeDeps = {
   addressed: () => void;
 };
 
+/** The post an `mp` frame names, and its `p`. */
+export type NamedPost = {
+  forumId: string;
+  title: string;
+  /** Absent from a v0.32 server (remove in v0.34). */
+  personal?: boolean | undefined;
+};
+
 export type MessageNoticeMemory = {
   first: ReturnType<typeof createNotificationDedupe>;
   pacing: ReturnType<typeof createNotificationPacing>;
@@ -433,7 +427,7 @@ export function createMessageNoticeMemory(): MessageNoticeMemory {
 export function createMessageNotices(
   deps: MessageNoticeDeps,
   memory: MessageNoticeMemory = createMessageNoticeMemory(),
-): (event: ChatEvent, named?: { forumId: string; title: string }) => void {
+): (event: ChatEvent, named?: NamedPost) => void {
   const { client, userId, generation } = deps;
   // Once for a burst, never on a phone (its notifications sound as the
   // device is set) and never into a deafened call. And once for all
@@ -487,10 +481,11 @@ export function createMessageNotices(
       );
     // Where `@everyone` and `@here` are ignored, only a personal mention
     // counts (GEL-207); an edit that adds no other is no news. An `mp` frame
-    // leaves out whom the message answers, but lists them as mentioned.
+    // leaves out whom the message answers, but says that it is personal.
     const mentioned =
       !own &&
-      ((named !== undefined && message.mentions.includes(userId)) ||
+      ((named !== undefined &&
+        (named.personal ?? message.mentions.includes(userId))) ||
         countsAsMention(
           message,
           userId,
@@ -572,12 +567,7 @@ export function createMessageNotices(
     const author = shownPerson(message.author, nicknamesOf(userId), looks);
     const unconfirmed =
       !dm &&
-      contentHidden(
-        client,
-        { userId, generation },
-        event,
-        post?.forumId ?? event.c,
-      );
+      hiddenAt(client, { userId, generation }, event, post?.forumId ?? event.c);
     if (decision.toast)
       deps.toast({
         // On its stage, with the chat closed: the preview there.
@@ -772,6 +762,7 @@ export function useMessageToastsBridge(): void {
         announce(mentionEvent(frame.s, frame.d, userId), {
           forumId: frame.c,
           title: frame.t,
+          personal: frame.p,
         });
       }),
     ];

@@ -38,6 +38,7 @@ function placeMember(
     role: "member",
     role_ids: [],
     deactivated: false,
+    bot: false,
     nickname: null,
     server_avatar_url: null,
   };
@@ -81,6 +82,12 @@ export function conversationPlace(
     join_message_required: false,
     needs_rules: false,
     rail_folder: null,
+    stats_since: "2026-12-21T00:00:00Z",
+    adult: false,
+    adult_notice: false,
+    accent: null,
+    whiteboard: true,
+    webhooks: true,
     categories: [],
     channels: [
       {
@@ -95,6 +102,7 @@ export function conversationPlace(
         user_limit: null,
         audio_quality: "standard",
         topic: null,
+        content_warning: null,
       },
     ],
     members: [me, ...others].map((person) => placeMember(person, created_at)),
@@ -102,6 +110,8 @@ export function conversationPlace(
     emoji: [],
     welcome: null,
     directory_join_mode: null,
+    channel_notices: [],
+    forums: true,
     rules: null,
   };
 }

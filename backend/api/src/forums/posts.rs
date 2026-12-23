@@ -22,7 +22,6 @@ use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{PostMention, UserFrame};
 use crate::json::Body;
-use crate::knows::Knows;
 use crate::messages::replies::Reader;
 use crate::messages::validate::Cursor;
 use crate::messages::{
@@ -252,10 +251,8 @@ async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(forum_id): Id,
-    knows: Knows,
     Query(params): Query<ListParams>,
 ) -> Result<Json<Page>, ApiError> {
-    knows.require_forums()?;
     let access = forum(&state.db, forum_id, user.id).await?;
     let mut errors = FieldErrors::new();
     let before = match validate::cursor(params.before.as_deref(), "before", &mut errors) {
@@ -403,9 +400,7 @@ async fn read(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(post_id): Id,
-    knows: Knows,
 ) -> Result<Json<Card>, ApiError> {
-    knows.require_forums()?;
     let access = post(&state.db, post_id, user.id).await?;
     Ok(Json(
         card(&state.db, post_id, access.reader(user.id)).await?,
@@ -460,11 +455,9 @@ async fn create(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(forum_id): Id,
-    knows: Knows,
     headers: HeaderMap,
     Body(body): Body<NewPostBody>,
 ) -> Result<Response, ApiError> {
-    knows.require_forums()?;
     let access = forum(&state.db, forum_id, user.id).await?;
     access.require_post()?;
     let MessagingChannel::Server { channel, .. } = &access else {
@@ -787,7 +780,7 @@ pub(crate) async fn follows_changed(state: &AppState, follows: &Follows) {
 }
 
 async fn publish_user(state: &AppState, user: Uuid, frame: &UserFrame) {
-    if let Err(err) = state.gateway.publish_post_user(user, frame).await {
+    if let Err(err) = state.gateway.publish_user(user, frame).await {
         warn!(error = err.code(), "post frame not published");
     }
 }
@@ -880,21 +873,27 @@ async fn mention_strangers(
     if named.is_empty() && !follows.woken {
         return Ok(());
     }
-    let strangers: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM unnest($2::uuid[]) AS n(id) WHERE NOT EXISTS ( \
-             SELECT 1 FROM post_follows f \
-             WHERE f.post_id = $1 AND f.user_id = n.id AND f.following) \
-         UNION \
-         SELECT f.user_id FROM post_follows f \
-         WHERE $3 AND f.post_id = $1 AND f.following AND f.user_id <> $4 \
-           AND channel_visible_to($1, f.user_id) \
-           AND NOT EXISTS (SELECT 1 FROM user_blocks b \
-                            WHERE b.blocker_id = f.user_id AND b.blocked_id = $4)",
+    let strangers: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT id, id = ANY($5) AND names_personally($6, $7, $8, id) FROM ( \
+             SELECT id FROM unnest($2::uuid[]) AS n(id) WHERE NOT EXISTS ( \
+                 SELECT 1 FROM post_follows f \
+                 WHERE f.post_id = $1 AND f.user_id = n.id AND f.following) \
+             UNION \
+             SELECT f.user_id FROM post_follows f \
+             WHERE $3 AND f.post_id = $1 AND f.following AND f.user_id <> $4 \
+               AND channel_visible_to($1, f.user_id) \
+               AND NOT EXISTS (SELECT 1 FROM user_blocks b \
+                                WHERE b.blocker_id = f.user_id AND b.blocked_id = $4) \
+         ) AS strangers(id)",
     )
     .bind(post.id)
     .bind(&named)
     .bind(follows.woken)
     .bind(message.author.id)
+    .bind(&message.mentions)
+    .bind(&message.content)
+    .bind(&message.mention_roles)
+    .bind(message.reply.as_ref().map(|reply| reply.id))
     .fetch_all(&state.db)
     .await?;
     if strangers.is_empty() {
@@ -906,13 +905,15 @@ async fn mention_strangers(
         nonce: None,
         ..message.clone()
     };
-    let frame = UserFrame::MentionedInPost(Box::new(PostMention {
-        s: post.server,
-        c: post.forum,
-        t: post.title.to_owned(),
-        d: serde_json::to_value(shown).map_err(|err| ApiError::Internal(err.to_string()))?,
-    }));
-    for user in strangers {
+    let shown = serde_json::to_value(shown).map_err(|err| ApiError::Internal(err.to_string()))?;
+    for (user, personal) in strangers {
+        let frame = UserFrame::MentionedInPost(Box::new(PostMention {
+            s: post.server,
+            c: post.forum,
+            t: post.title.to_owned(),
+            d: shown.clone(),
+            p: personal,
+        }));
         publish_user(state, user, &frame).await;
     }
     Ok(())
@@ -936,10 +937,8 @@ async fn update(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(post_id): Id,
-    knows: Knows,
     Body(body): Body<UpdateBody>,
 ) -> Result<Json<Card>, ApiError> {
-    knows.require_forums()?;
     let access = post(&state.db, post_id, user.id).await?;
     let place = access.post().ok_or(ApiError::NotFound)?;
     let mut errors = FieldErrors::new();
@@ -1044,9 +1043,7 @@ async fn remove(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(post_id): Id,
-    knows: Knows,
 ) -> Result<StatusCode, ApiError> {
-    knows.require_forums()?;
     post(&state.db, post_id, user.id)
         .await?
         .require_manage_messages()?;
@@ -1159,28 +1156,24 @@ async fn follow(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(post_id): Id,
-    knows: Knows,
 ) -> Result<StatusCode, ApiError> {
-    set_following(&state, knows, post_id, user.id, true).await
+    set_following(&state, post_id, user.id, true).await
 }
 
 async fn unfollow(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(post_id): Id,
-    knows: Knows,
 ) -> Result<StatusCode, ApiError> {
-    set_following(&state, knows, post_id, user.id, false).await
+    set_following(&state, post_id, user.id, false).await
 }
 
 async fn set_following(
     state: &AppState,
-    knows: Knows,
     post_id: Uuid,
     user: Uuid,
     on: bool,
 ) -> Result<StatusCode, ApiError> {
-    knows.require_forums()?;
     post(&state.db, post_id, user).await?;
     let mut tx = state.db.begin().await?;
     lock_access(&mut tx, post_id, user).await?;

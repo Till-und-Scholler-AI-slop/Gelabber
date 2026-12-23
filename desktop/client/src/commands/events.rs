@@ -118,15 +118,12 @@ impl State {
         self.view.server.filter(|_| self.view.channel.is_none())
     }
 
-    fn show_events(&mut self, read: u64, server: Uuid, events: Option<Vec<ServerEvent>>) {
+    fn show_events(&mut self, read: u64, server: Uuid, events: Vec<ServerEvent>) {
         if read <= self.event_read_written {
             return;
         }
         self.event_read_written = read;
-        match events {
-            Some(events) => self.events.insert(server, events),
-            None => self.events.remove(&server),
-        };
+        self.events.insert(server, events);
     }
 
     /// The event as the server answered to a change.

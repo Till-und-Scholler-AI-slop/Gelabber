@@ -35,7 +35,7 @@ pub(super) fn signed_in(client: &Client, dm: Uuid) {
         s.session = Session::Authenticated(Box::new(
             serde_json::from_value(serde_json::json!({
                 "id": Uuid::from_u128(1), "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
-                "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+                "created_at": "2026-10-01T00:00:00Z", "locale": "de", "time_format": "auto",
             }))
             .unwrap(),
         ));
@@ -210,7 +210,7 @@ fn read_row(channel: u128, read: Option<i64>, joined: &str) -> serde_json::Value
         "read_message_id": read.map(|r| Uuid::from_u128(1000 + r as u128)),
         "read_at": "2026-12-17T10:00:00Z", "read_order": read,
         "membership_at": joined, "latest_order": 10,
-        "suppress_everyone": false,
+        "suppress_everyone": false, "content_hidden": false,
         "unread_count": read.map_or(10, |r| 10 - r), "mention_count": 0,
     })
 }
@@ -377,6 +377,7 @@ fn a_blocked_server_is_marked_with_one_notice() {
                 "default_notify_level": "all", "afk_timeout_s": 900,
                 "description": "", "join_approval": false, "join_message_required": false,
                 "role_choice": false, "needs_rules": false,
+                "adult": false, "adult_notice": false, "channel_notices": [],
                 "permissions": [], "blocked": false, "member_permissions": [],
             }))
             .unwrap(),
@@ -426,6 +427,7 @@ fn a_removal_notice_names_the_server() {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -588,6 +590,7 @@ fn listed(id: Uuid, name: &str) -> serde_json::Value {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "permissions": [], "blocked": false, "member_permissions": [],
     })
 }
@@ -846,7 +849,7 @@ fn a_blocked_author_raises_no_notice() {
             "mention_everyone": true, "revision": 1, "created_order": n,
         })),
         r: None,
-        personal: false,
+        personal: crate::Personal::No,
     };
     client.on_gateway(GatewayEvent::Event(created(1, blocked)));
     assert!(client.take_notices().is_empty());
@@ -883,7 +886,7 @@ fn an_edit_that_mentions_me_anew_raises_a_notice() {
             "mentioned_now": now,
         })),
         r: None,
-        personal: false,
+        personal: crate::Personal::No,
     };
     client.on_gateway(GatewayEvent::Event(edited(1, &[Uuid::from_u128(4)])));
     assert!(client.take_notices().is_empty());
@@ -912,7 +915,7 @@ fn an_ownership_move_reads_the_server_again() {
         i: None,
         d: Some(serde_json::json!({"k": k, "owner_id": Uuid::from_u128(1)})),
         r: None,
-        personal: false,
+        personal: crate::Personal::No,
     };
     client.on_gateway(GatewayEvent::Event(event("o")));
     let detail = format!("GET /api/servers/{home} HTTP/1.1");
@@ -1123,6 +1126,7 @@ fn a_role_order_is_in_the_detail_when_its_op_is_done() {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [], "members": [],
         "roles": ([2u128, 3].map(|n| serde_json::json!({
@@ -1181,6 +1185,7 @@ fn a_duplicate_is_in_the_detail_below_its_source() {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [], "members": [],
         "roles": ([2u128, 3].map(|n| serde_json::json!({
@@ -1228,7 +1233,7 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
     let role = Uuid::from_u128(2);
     let member = |n: u128, roles: &[u128]| {
         serde_json::json!({
-            "user_id": Uuid::from_u128(n), "name": format!("m{n}"), "username": format!("m{n}"), "deactivated": false,
+            "user_id": Uuid::from_u128(n), "name": format!("m{n}"), "username": format!("m{n}"), "deactivated": false, "bot": false,
             "avatar_url": null,
             "joined_at": "2026-10-01T00:00:00Z", "status_text": null, "accent_color": null,
             "avatar_decoration": null, "role": "member",
@@ -1241,6 +1246,7 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [],
         "members": [member(11, &[]), member(12, &[3]), member(13, &[2, 3])],
@@ -1666,7 +1672,7 @@ fn a_profile_changed_while_it_is_read_is_read_again() {
         i: Some(Uuid::from_u128(2)),
         d: Some(serde_json::json!({"k": "m", "profile": change})),
         r: None,
-        personal: false,
+        personal: crate::Personal::No,
     }));
 }
 
@@ -1737,7 +1743,7 @@ fn a_reconnect_reads_the_account_again() {
         if request.starts_with("GET /api/me ") {
             (
                 "200 OK",
-                r#"{"id":"00000000-0000-0000-0000-000000000001","email":"ich@example.test","name":"Ich","username":"ich","username_chosen":true,"created_at":"2026-10-01T00:00:00Z","locale":"de","status_text":"Im Bus","status_emoji":"🚌","status_until":null}"#
+                r#"{"id":"00000000-0000-0000-0000-000000000001","email":"ich@example.test","name":"Ich","username":"ich","username_chosen":true,"created_at":"2026-10-01T00:00:00Z","locale":"de","time_format":"auto","status_text":"Im Bus","status_emoji":"🚌","status_until":null}"#
                     .to_owned(),
             )
         } else {
@@ -2234,6 +2240,7 @@ fn a_moderator_taking_the_seat_sends_no_leave_and_says_so() {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "members": [], "roles": [],
         "channels": [voice(sofa, "Sofa"), voice(kino, "Kino")], "emoji": [],
@@ -2307,6 +2314,7 @@ fn an_idle_move_goes_away_and_says_why() {
         "default_notify_level": "all", "afk_channel_id": pause, "afk_timeout_s": 300,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "permissions": [], "member_permissions": [], "blocked": false,
     }))
     .unwrap();
@@ -3193,6 +3201,7 @@ fn a_created_server_is_listed_before_its_operation_is_done() {
             "created_at": "2026-12-22T00:00:00Z", "role": "owner", "default_notify_level": "all",
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "afk_timeout_s": 900, "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [], "channels": [], "members": [], "emoji": [],
         });

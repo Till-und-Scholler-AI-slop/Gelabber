@@ -60,7 +60,6 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, delivery, publish_server};
 use crate::i18n::layouts::StarterLayout;
 use crate::json::Body;
-use crate::knows::Knows;
 use crate::messages::{self, validate::CONTENT_MAX};
 use crate::notifications;
 use crate::operator::measure::Measure;
@@ -202,14 +201,12 @@ pub struct ServerView {
     pub join_request_prompt: Option<String>,
     pub join_message_required: bool,
     /// The whole server is marked "18+" (GEL-264), and whether the caller
-    /// still has to confirm its notice. A server of v0.31 lacks both and takes
-    /// no change of the mark (remove in v0.33).
+    /// still has to confirm its notice.
     pub adult: bool,
     pub adult_notice: bool,
     /// The accent colour clients show in the server in place of that of the
     /// caller's theme (GEL-232), unless the caller switched it off
-    /// ([`crate::themes`]). A server of v0.31 lacks the field and takes none
-    /// (remove in v0.33).
+    /// ([`crate::themes`]).
     pub accent: Option<String>,
     pub role: Role,
     /// The caller's effective flags, as their roles grant them: a timeout
@@ -239,18 +236,16 @@ pub struct ServerView {
     /// The server's active pause of joins (GEL-157), for callers holding
     /// `manage_server` or `moderate_members`; `None` for everyone else.
     pub joins_pause: Option<safety::JoinsPause>,
-    /// Since when the server's statistics count (GEL-288, [`stats`]). A
-    /// server of v0.31 lacks the field and has none (remove in v0.33).
+    /// Since when the server's statistics count (GEL-288, [`stats`]).
     pub stats_since: DateTime<Utc>,
     /// The folder the caller put the server in on their rail (GEL-192,
     /// [`rail`]). The list is in the caller's order (GEL-189), a folder's
     /// servers one after another.
     pub rail_folder: Option<rail::RailFolder>,
-    /// The server has a whiteboard (GEL-284): every one does since v0.32. A
-    /// v0.31 server lacks the field (remove in v0.33).
+    /// The server has a whiteboard (GEL-284): every one does since v0.32.
     pub whiteboard: bool,
     /// The server's text channels take webhooks (GEL-337): every server's do
-    /// since v0.32. A v0.31 server lacks the field (remove in v0.33).
+    /// since v0.32.
     pub webhooks: bool,
 }
 
@@ -317,8 +312,7 @@ pub struct MemberRow {
     pub timeout_until: Option<DateTime<Utc>>,
     /// Its owner deactivated the account (GEL-287): the list labels it.
     pub deactivated: bool,
-    /// A bot (GEL-292): the list labels it. A server of v0.31 lacks the
-    /// field and has no bots (remove in v0.33).
+    /// A bot (GEL-292): the list labels it.
     pub bot: bool,
 }
 
@@ -353,10 +347,8 @@ pub struct ServerDetail {
     /// Those of `channels` whose content warning the caller still has to
     /// confirm (GEL-264).
     pub channel_notices: Vec<Uuid>,
-    /// Always true, and only for a client that knows forums: it offers to
-    /// create one where a server says this. remove in v0.33: every
-    /// supported server then has them.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// Always true: a v0.32 client offers to create a forum only where a
+    /// server says this. remove in v0.34.
     pub forums: bool,
 }
 
@@ -466,7 +458,6 @@ async fn list_servers(
 async fn create_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Body(body): Body<CreateServerBody>,
 ) -> Result<Response, ApiError> {
     let mut errors = FieldErrors::new();
@@ -510,7 +501,7 @@ async fn create_server(
         warn!(error = err.code(), server_id = %server.id, "creator's presence not announced");
     }
 
-    let detail = load_detail(&state, Membership::base(server, user.id), knows).await?;
+    let detail = load_detail(&state, Membership::base(server, user.id)).await?;
     Ok((StatusCode::CREATED, Json(detail)).into_response())
 }
 
@@ -518,19 +509,12 @@ async fn get_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
-    knows: Knows,
 ) -> Result<Json<ServerDetail>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
-    Ok(Json(load_detail(&state, member, knows).await?))
+    Ok(Json(load_detail(&state, member).await?))
 }
 
-/// Without its forums for a client that does not know them ([`Knows`], remove
-/// in v0.33).
-async fn load_detail(
-    state: &AppState,
-    member: Membership,
-    knows: Knows,
-) -> Result<ServerDetail, ApiError> {
+async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetail, ApiError> {
     let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
@@ -555,8 +539,7 @@ async fn load_detail(
         rules::load(db, server_id),
         content_warning::unconfirmed_channels(db, server_id, member.user_id),
     )?;
-    let (categories, mut channels) = visible_to(&member, categories, channels);
-    channels.retain(|channel| knows.forums || !channel.kind.holds_posts());
+    let (categories, channels) = visible_to(&member, categories, channels);
     channel_notices.retain(|id| channels.iter().any(|channel| channel.id == *id));
     let moderates = member.can(Permission::ModerateMembers);
     let members = members
@@ -585,7 +568,7 @@ async fn load_detail(
         )
         .collect();
     Ok(ServerDetail {
-        forums: knows.forums,
+        forums: true,
         server: member.into(),
         categories,
         channels,

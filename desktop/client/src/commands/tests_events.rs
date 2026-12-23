@@ -86,17 +86,6 @@ fn a_change_of_the_server_reads_its_events_again() {
     assert_eq!(reads(), 2);
 }
 
-/// A v0.31 server has no such route: nothing of events shows.
-#[test]
-fn a_server_without_events_leaves_none() {
-    let (url, _) = routes(|_| ("404 Not Found", r#"{"error":"not_found"}"#.into()));
-    let client = client(&url);
-    client.load_events(SERVER);
-    settled(&client);
-    assert_eq!(titles(&client), None);
-    assert!(client.take_notices().is_empty());
-}
-
 /// The mark shows at once; refused, what the server has shows again and a
 /// notice says why.
 #[test]

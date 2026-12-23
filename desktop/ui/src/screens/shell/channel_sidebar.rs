@@ -2293,6 +2293,7 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": categories, "channels": channels, "members": [], "emoji": []
         }))
@@ -2710,14 +2711,14 @@ mod tests {
                 "channel_id": "00000000-0000-4000-8000-0000000000c4", "server_id": HOME,
                 "read_message_id": null, "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
-                "suppress_everyone": false,
+                "suppress_everyone": false, "content_hidden": false,
                 "unread_count": 0, "mention_count": 0, "level": "all",
                 "muted": true, "muted_until": null
             }, {
                 "channel_id": "00000000-0000-4000-8000-0000000000c2", "server_id": HOME,
                 "read_message_id": null, "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
-                "suppress_everyone": false,
+                "suppress_everyone": false, "content_hidden": false,
                 "unread_count": 0, "mention_count": 0, "level": "all",
                 "muted": true, "muted_until": null
             }]))),
@@ -2779,7 +2780,7 @@ mod tests {
                     "channel_id": MUSIK, "server_id": HOME, "read_message_id": null,
                     "read_at": null, "read_order": null,
                     "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
-                    "suppress_everyone": false, "unread_count": count, "mention_count": 0
+                    "suppress_everyone": false, "content_hidden": false, "unread_count": count, "mention_count": 0
                 }])
             };
             FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
@@ -3016,7 +3017,7 @@ mod tests {
                 "channel_id": SPIELE, "server_id": HOME, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
-                "suppress_everyone": false,
+                "suppress_everyone": false, "content_hidden": false,
                 "unread_count": 1, "mention_count": 1
             }]))),
             _ => workspace(method, path),
@@ -3069,7 +3070,9 @@ mod tests {
                 }
                 if (method, path) == ("GET", "/me/themes/v2") {
                     return Some(Reply::json(serde_json::json!({
-                        "version": 1, "revision": 0, "active": id, "customThemes": []
+                        "version": 2, "revision": 0, "active": id,
+                        "system": {"light": "light", "dark": "dark"},
+                        "useServerAccents": true, "customThemes": []
                     })));
                 }
                 let mut reply = workspace(method, path)?;
@@ -3124,7 +3127,7 @@ mod tests {
                 "channel_id": MUSIK, "server_id": HOME, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
-                "suppress_everyone": false,
+                "suppress_everyone": false, "content_hidden": false,
                 "unread_count": 3, "mention_count": 3
             }]))),
             _ => workspace(method, path),
@@ -3170,7 +3173,7 @@ mod tests {
                         "channel_id": id(n), "server_id": HOME, "read_message_id": null,
                         "read_at": null, "read_order": null,
                         "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
-                        "suppress_everyone": false,
+                        "suppress_everyone": false, "content_hidden": false,
                         "unread_count": 1, "mention_count": mentions
                     })
                 };

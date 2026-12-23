@@ -22,6 +22,7 @@ import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
 import { IconButton } from "../../components/ui/IconButton.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { topicName } from "../../discover/topics.ts";
+import { postName } from "../../forums/postName.ts";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import { formatDate, formatFromNow } from "../../i18n/format.ts";
@@ -334,12 +335,17 @@ function ReportTarget({ report }: { report: Report }) {
             avatarUrl={author.avatar_url}
           />
           <span className="operator-report-place operator-muted">
-            {server
-              ? t("reports.place.channel", {
-                  server: server.name,
-                  channel: channel.name ?? "",
-                })
-              : t("reports.place.dm")}
+            {!server
+              ? t("reports.place.dm")
+              : channel.forum_name === undefined
+                ? t("reports.place.channel", {
+                    server: server.name,
+                    channel: channel.name ?? "",
+                  })
+                : t("reports.place.post", {
+                    server: server.name,
+                    post: postName(channel.forum_name, channel.name ?? ""),
+                  })}
           </span>
         </>
       );

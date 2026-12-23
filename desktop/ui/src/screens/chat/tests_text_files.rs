@@ -192,7 +192,7 @@ fn a_text_file_expands_and_opens_on_the_overview() {
             "channel_id": ALLGEMEIN, "server_id": HOME, "read_message_id": null,
             "read_at": null, "read_order": null,
             "membership_at": "2026-01-01T00:00:00Z", "latest_order": 1,
-            "suppress_everyone": false, "unread_count": 1, "mention_count": 0,
+            "suppress_everyone": false, "content_hidden": false, "unread_count": 1, "mention_count": 0,
         }]))),
         ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
             let messages = [message(1, "", Some((LAST, "neu.txt")))];

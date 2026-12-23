@@ -115,13 +115,6 @@ impl ConnTable {
             op: String,
             c: Uuid,
         }
-        /// A user frame that concerns a post says so
-        /// ([`Gateway::publish_post_user`]).
-        #[derive(serde::Deserialize)]
-        struct Concerns {
-            #[serde(default)]
-            post: bool,
-        }
         if channel == RECHECK_CHANNEL {
             match serde_json::from_str::<Recheck>(raw) {
                 Ok(target) => {
@@ -191,9 +184,6 @@ impl ConnTable {
                     let Some(frame) = frame.for_sockets() else {
                         return;
                     };
-                    // remove in v0.33: a socket that does not know forums
-                    // hears nothing about a post (`crate::knows`).
-                    let post = serde_json::from_str::<Concerns>(raw).is_ok_and(|c| c.post);
                     for socket in self
                         .inner
                         .sockets
@@ -201,7 +191,6 @@ impl ConnTable {
                         .await
                         .values()
                         .filter(|socket| socket.user_id == user)
-                        .filter(|socket| socket.knows.forums || !post)
                     {
                         socket.send(frame.clone());
                     }
@@ -320,10 +309,7 @@ impl ConnTable {
                     socket.topics.contains(&Topic::Channel(channel_id))
                 }
             };
-            // Only a deleted post comes to a socket without the post's or the
-            // forum's topic. remove in v0.33 (`crate::knows`).
-            let known = socket.knows.forums || !matches!(frame, ServerFrame::Post { .. });
-            if want && known {
+            if want {
                 socket.send(frame.clone());
             }
         }

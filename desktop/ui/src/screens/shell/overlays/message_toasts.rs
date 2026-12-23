@@ -12,7 +12,8 @@ use std::time::Instant;
 use egui::{Id, Order, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::store::{OpenRing, RequestKind};
 use gelabber_client::{
-    Attachment, ChannelKind, FriendAction, Message, Notice, NotificationLevel, RequestEvent, State,
+    Attachment, ChannelKind, FriendAction, Message, Notice, NotificationLevel, Personal,
+    RequestEvent, State,
 };
 use gelabber_i18n::{chat, shell, voice};
 use uuid::Uuid;
@@ -1008,7 +1009,7 @@ fn live_toasts(
 
 /// Whether and how a message shows (`wantsNotification`, `channelLabel`).
 /// `personal`: as [`gelabber_client::EventFrame::personal`].
-fn incoming(app: &AppCtx, server: Uuid, message: &Message, personal: bool) -> Option<Incoming> {
+fn incoming(app: &AppCtx, server: Uuid, message: &Message, personal: Personal) -> Option<Incoming> {
     let channel = message.channel_id;
     let at = app.client.http().server_now();
     app.client.with_state(|s| {
@@ -1029,9 +1030,9 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message, personal: bool) -> Op
             }
         };
         let roles = crate::platform::notify::rules::my_roles(s, server, me);
-        let mentioned = (personal && message.mentions.contains(&me))
+        let mentioned = personal == Personal::Named
             || rules::mentions_me(message, me, suppress_everyone, roles);
-        let addressed = mentioned || personal || rules::followed_post(s, channel);
+        let addressed = mentioned || personal != Personal::No || rules::followed_post(s, channel);
         let wanted = !muted
             && match level {
                 NotificationLevel::None => false,
@@ -2067,7 +2068,7 @@ mod tests {
                     Some(Reply::status(204, Value::Null))
                 }
                 ("POST", p) if p == format!("/dms/{DM}/accept") => Some(Reply::json(json!({
-                    "id": DM, "kind": "dm", "created_at": "2026-12-16T10:00:00Z", "peer": jonas(),
+                    "id": DM, "kind": "dm", "callable": false, "created_at": "2026-12-16T10:00:00Z", "peer": jonas(),
                 }))),
                 _ => workspace(method, path),
             });

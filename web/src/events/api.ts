@@ -2,7 +2,7 @@
 // (GEL-280, protocol-rest-auth §4.9). An event is known to whoever sees its
 // voice channel; one that is over is gone.
 
-import { ApiError, api } from "../api/client.ts";
+import { api } from "../api/client.ts";
 import {
   count,
   flag,
@@ -74,22 +74,14 @@ const isEvent: Check<ServerEvent> = (value): value is ServerEvent =>
 
 const one = (value: unknown) => whole(value, isEvent, "event");
 
-/** The server's events by start; `null` from a v0.31 server, which has none
- * (remove in v0.33). */
+/** The server's events by start. */
 export async function listEvents(
   serverId: string,
   signal?: AbortSignal,
-): Promise<ServerEvent[] | null> {
-  try {
-    const answer = await api<unknown>(`/servers/${serverId}/events`, {
-      signal,
-    });
-    if (!record(answer)) throw malformed("event list", answer);
-    return wholeRows(answer.events, isEvent, "event");
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null;
-    throw error;
-  }
+): Promise<ServerEvent[]> {
+  const answer = await api<unknown>(`/servers/${serverId}/events`, { signal });
+  if (!record(answer)) throw malformed("event list", answer);
+  return wholeRows(answer.events, isEvent, "event");
 }
 
 export const createEvent = (serverId: string, plan: EventPlan) =>

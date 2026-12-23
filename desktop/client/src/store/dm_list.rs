@@ -150,7 +150,7 @@ mod tests {
 
     fn dm(channel: u128, peer: u128, last: Option<(u128, i64)>) -> DirectMessage {
         serde_json::from_value(json!({
-            "id": id(channel), "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+            "id": id(channel), "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
             "peer": {"id": id(peer), "name": "peer", "avatar_url": null},
         }))
         .map(|mut dm: DirectMessage| {
@@ -188,7 +188,7 @@ mod tests {
             i: Some(m.id),
             d: (t != EventKind::D).then(|| serde_json::to_value(m).unwrap()),
             r: None,
-            personal: false,
+            personal: crate::Personal::No,
         }
     }
 

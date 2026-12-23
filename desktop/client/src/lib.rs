@@ -886,13 +886,13 @@ mod tests {
             s.session = Session::Authenticated(Box::new(
                 serde_json::from_value(serde_json::json!({
                     "id": me, "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
-                    "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+                    "created_at": "2026-10-01T00:00:00Z", "locale": "de", "time_format": "auto",
                 }))
                 .unwrap(),
             ));
             s.dms = vec![
                 serde_json::from_value(serde_json::json!({
-                    "id": dm, "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+                    "id": dm, "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
                     "peer": {"id": uuid::Uuid::from_u128(2), "name": "Lena"},
                 }))
                 .unwrap(),
@@ -921,7 +921,7 @@ mod tests {
             i: Some(uuid::Uuid::from_u128(9)),
             d: Some(message),
             r: None,
-            personal: false,
+            personal: crate::Personal::No,
         }));
         // Longer than the old 750 ms debounce.
         std::thread::sleep(std::time::Duration::from_millis(1_200));
@@ -973,7 +973,7 @@ mod tests {
             i: None,
             d: Some(serde_json::json!({"k": k})),
             r: None,
-            personal: false,
+            personal: crate::Personal::No,
         };
         let fetches = || {
             let seen = seen.lock();
@@ -1028,7 +1028,7 @@ mod tests {
                 i: None,
                 d: Some(serde_json::json!({"k": "a"})),
                 r: None,
-                personal: false,
+                personal: crate::Personal::No,
             }));
         }
         settle(&client);
@@ -1068,7 +1068,7 @@ mod tests {
                 i: None,
                 d: Some(d),
                 r: None,
-                personal: false,
+                personal: crate::Personal::No,
             })
         };
         let listed = |channel: uuid::Uuid| {
@@ -1110,7 +1110,7 @@ mod tests {
         client.write(|s| {
             s.dms = vec![
                 serde_json::from_value(serde_json::json!({
-                    "id": dm, "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+                    "id": dm, "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
                     "peer": {"id": peer, "name": "Lena", "avatar_url": null},
                 }))
                 .unwrap(),
@@ -1282,7 +1282,7 @@ mod tests {
     #[test]
     fn a_themes_frame_reads_themes_that_are_not_here_yet() {
         let (url, seen) = recording_server(
-            r#"{"version":2,"revision":3,"active":"nord","system":{"light":"light","dark":"dark"},"customThemes":[]}"#,
+            r#"{"version":2,"revision":3,"active":"nord","system":{"light":"light","dark":"dark"},"useServerAccents":true,"customThemes":[]}"#,
         );
         let client = Client::new(&url).unwrap();
         let frame = |json: &str| {

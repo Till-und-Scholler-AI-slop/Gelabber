@@ -20,16 +20,6 @@ enum Mode {
     Dark,
 }
 
-impl Mode {
-    /// The Gelabber theme of this mode.
-    fn default_theme(self) -> &'static str {
-        match self {
-            Self::Light => "light",
-            Self::Dark => "dark",
-        }
-    }
-}
-
 /// "System" takes one theme for each mode ([`SystemPair`]).
 const SYSTEM: &str = "system";
 
@@ -91,7 +81,7 @@ struct Colors {
 }
 
 /// Where the colour of an area runs into a second one (GEL-229); at least one
-/// of the three. A client that knows no gradients draws the first colour.
+/// of the three.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Gradients {
@@ -134,8 +124,8 @@ struct SystemPair {
 impl Default for SystemPair {
     fn default() -> Self {
         Self {
-            light: Mode::Light.default_theme().into(),
-            dark: Mode::Dark.default_theme().into(),
+            light: "light".into(),
+            dark: "dark".into(),
         }
     }
 }
@@ -236,13 +226,13 @@ impl ThemeDocument {
         })
     }
 
-    fn validate(&self, version: u8) -> Result<(), ApiError> {
+    fn validate(&self) -> Result<(), ApiError> {
         let mut ids = HashSet::new();
         let pair_fits = self.system.as_ref().is_none_or(|pair| {
             self.mode_of(&pair.light) == Some(Mode::Light)
                 && self.mode_of(&pair.dark) == Some(Mode::Dark)
         });
-        let valid = self.version == version
+        let valid = self.version == 2
             && (0..9_007_199_254_740_991).contains(&self.revision)
             && self.custom_themes.len() <= 50
             && self
@@ -255,73 +245,8 @@ impl ThemeDocument {
     }
 }
 
-/// What clients from before version 2 read and write at `/api/me/themes`:
-/// version 1 of the document. They refuse every field and id they do not
-/// know (remove in v0.33).
-mod v1 {
-    use super::*;
-
-    /// The built-ins that came with version 2.
-    const UNKNOWN: &[&str] = &[
-        "light-dark-sidebars",
-        "high-contrast-light",
-        "high-contrast-dark",
-    ];
-
-    /// The mode of a built-in that version 1 clients do not know.
-    pub(super) fn unknown_builtin(id: &str) -> Option<Mode> {
-        builtin_mode(id).filter(|_| UNKNOWN.contains(&id))
-    }
-
-    /// `doc` without what version 1 has no place for.
-    pub(super) fn view(mut doc: ThemeDocument) -> ThemeDocument {
-        doc.version = 1;
-        doc.system = None;
-        doc.use_server_accents = None;
-        if let Some(mode) = unknown_builtin(&doc.active) {
-            doc.active = mode.default_theme().into();
-        }
-        for theme in &mut doc.custom_themes {
-            theme.version = 1;
-            theme.colors.sidebar_text = None;
-            theme.colors.sidebar_muted = None;
-            theme.gradients = None;
-        }
-        doc
-    }
-
-    /// `sent`, a version 1 document, as the successor of `stored`: what its
-    /// client was not shown stays, as far as it still fits.
-    pub(super) fn merge(mut sent: ThemeDocument, stored: ThemeDocument) -> ThemeDocument {
-        sent.version = 2;
-        for theme in &mut sent.custom_themes {
-            if let Some(old) = stored.custom_themes.iter().find(|t| t.id == theme.id) {
-                theme.version = old.version;
-                theme.colors.sidebar_text = old.colors.sidebar_text.clone();
-                theme.colors.sidebar_muted = old.colors.sidebar_muted.clone();
-                theme.gradients = old.gradients.clone();
-            }
-        }
-        // The client deleted a theme of the pair, or changed its mode.
-        let mut pair = stored.system.clone().unwrap_or_default();
-        for (id, mode) in [(&mut pair.light, Mode::Light), (&mut pair.dark, Mode::Dark)] {
-            if sent.mode_of(id) != Some(mode) {
-                *id = mode.default_theme().into();
-            }
-        }
-        sent.system = Some(pair);
-        sent.use_server_accents = stored.use_server_accents;
-        let active = stored.active.clone();
-        if sent.active == view(stored).active {
-            sent.active = active;
-        }
-        sent
-    }
-}
-
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/me/themes", get(read_v1).put(write_v1))
         .route("/api/me/themes/v2", get(read).put(write))
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
@@ -339,39 +264,8 @@ async fn write(
     Body(mut doc): Body<ThemeDocument>,
 ) -> Result<Json<ThemeDocument>, ApiError> {
     doc.fill();
-    doc.validate(2)?;
+    doc.validate()?;
     Ok(Json(save(&state, user.id, doc).await?))
-}
-
-async fn read_v1(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-) -> Result<Json<ThemeDocument>, ApiError> {
-    Ok(Json(v1::view(load(&state, user.id).await?)))
-}
-
-async fn write_v1(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-    Body(doc): Body<ThemeDocument>,
-) -> Result<Json<ThemeDocument>, ApiError> {
-    // Version 1 has no pair, no switch for server accents, no sidebar colours,
-    // no gradients and not the newer built-ins.
-    if doc.system.is_some()
-        || doc.use_server_accents.is_some()
-        || v1::unknown_builtin(&doc.active).is_some()
-        || doc.custom_themes.iter().any(|t| t.version != 1)
-    {
-        return Err(invalid());
-    }
-    doc.validate(1)?;
-    let stored = load(&state, user.id).await?;
-    if stored.revision != doc.revision {
-        return Err(ApiError::ThemeConflict);
-    }
-    // `save` compares the revision again, so what was merged is what it replaces.
-    let saved = save(&state, user.id, v1::merge(doc, stored)).await?;
-    Ok(Json(v1::view(saved)))
 }
 
 async fn load(state: &AppState, user_id: Uuid) -> Result<ThemeDocument, ApiError> {

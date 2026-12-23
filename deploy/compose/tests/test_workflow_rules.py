@@ -4,7 +4,7 @@ on every job that runs steps, and runners named by version, never `-latest`,
 so that an image change is a reviewed change. Rust comes from
 rust-toolchain.toml through the runner's rustup (GEL-545), as its only
 toolchain. Dependabot's pull requests, which are never merged, start no
-build or test (GEL-578)."""
+build or test (GEL-578). Service containers come from ghcr.io only (GEL-752)."""
 import json
 import os
 from pathlib import Path
@@ -44,6 +44,16 @@ class WorkflowRulesTest(unittest.TestCase):
         latest = [f'{name}: {job_id}: {job["runs-on"]}' for name, job_id, job in jobs()
                   if re.search(r'-latest\b', str(job.get('runs-on', '')))]
         self.assertEqual(latest, [], 'Name runners by version (ubuntu-26.04), never -latest.')
+
+    def test_service_containers_come_from_ghcr(self):
+        # The runner pulls them before the first step, from the one registry
+        # named: when that refuses, the job fails before any test (GEL-752).
+        found = [f'{name}: {job_id}: {service["image"]}' for name, job_id, job in jobs()
+                 for service in job.get('services', {}).values()
+                 if not service['image'].startswith('ghcr.io/')]
+        self.assertEqual(found, [], 'Docker Hub and public.ecr.aws limit the runners. Start the service in a step '
+                                    'that pulls with .github/workflows/scripts/pull-official-images.sh, as '
+                                    'start-databases.sh does.')
 
     def test_rust_comes_from_rust_toolchain_toml(self):
         # An action's pin goes stale when its upstream branch is rebuilt, and

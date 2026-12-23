@@ -28,7 +28,7 @@ const TOGGLE: &str = "Profilspalte";
 
 fn dm(channel: &str, peer: &str, name: &str, deleted: bool) -> Value {
     json!({
-        "id": channel, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+        "id": channel, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
         "peer": {"id": peer, "name": name, "avatar_url": null, "deleted": deleted},
     })
 }
@@ -88,7 +88,7 @@ fn routes(
                         "channel_id": channel, "server_id": null, "read_message_id": null,
                         "read_at": null, "read_order": null,
                         "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
-                        "suppress_everyone": false, "unread_count": 0, "mention_count": 0,
+                        "suppress_everyone": false, "content_hidden": false, "unread_count": 0, "mention_count": 0,
                     }),
                     Some((_, "pins")) => json!({"unseen": false, "pins": []}),
                     Some((channel, "messages")) => json!({"messages": [{

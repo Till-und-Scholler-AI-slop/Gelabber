@@ -746,7 +746,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 status: status_line(m.status_emoji.as_deref(), m.status_text.as_deref()),
                 avatar_decoration: m.avatar_decoration.clone(),
                 deactivated: m.deactivated,
-                bot: m.is_bot(),
+                bot: m.bot,
                 ..CardPerson::default()
             },
             m.role == Role::Owner,
@@ -793,7 +793,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }),
             dm: s.dm_with(m.user_id).map(|x| x.id),
             // Offered until the profile is read.
-            can_message: !m.is_bot() && card.is_none_or(|p| p.can_message),
+            can_message: !m.bot && card.is_none_or(|p| p.can_message),
         })
     });
     // Gone from the detail (kicked, left): the dialog closes.
@@ -1491,7 +1491,7 @@ mod tests {
                 ("GET", p) if p == format!("/servers/{HOME}") => {
                     let mut detail = base(method, path)?.body;
                     detail["members"].as_array_mut()?.push(json!({
-                        "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                        "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false, "bot": false,
                         "avatar_url": null,
                         "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null, "role": "member",
@@ -2096,7 +2096,7 @@ mod tests {
             ("GET", p) if p == format!("/servers/{HOME}") => {
                 let mut detail = workspace(method, path)?.body;
                 detail["members"].as_array_mut()?.push(json!({
-                    "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                    "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false, "bot": false,
                     "avatar_url": null,
                     "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
                     "accent_color": null, "avatar_decoration": null, "role": "member",

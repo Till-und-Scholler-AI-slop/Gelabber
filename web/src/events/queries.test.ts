@@ -7,7 +7,6 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
   api: server.api,
 }));
 
-import { ApiError } from "../api/client.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
 import { listEvents } from "./api.ts";
 import { attachEventsRefresh, eventsKey } from "./queries.ts";
@@ -73,11 +72,4 @@ it("leaves them alone on messages, joins, profiles and other servers", () => {
   on.event(change({ d: { k: "m" } }));
   on.event(change({ s: "s2", d: { k: "ev" } }));
   expect(client.isFetching()).toBe(0);
-});
-
-it("knows no events on a v0.31 server, and any other failure is one", async () => {
-  server.api.mockRejectedValueOnce(new ApiError("not_found", 404, "not_found"));
-  expect(await listEvents("s1")).toBeNull();
-  server.api.mockRejectedValueOnce(new ApiError("internal", 500, "internal"));
-  await expect(listEvents("s1")).rejects.toThrow();
 });

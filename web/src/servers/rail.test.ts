@@ -44,6 +44,12 @@ const server = (id: string): Server => ({
   waiting_until: null,
   joins_pause: null,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
 });
 const json = (body: unknown, status = 200) =>
   new Response(body === null ? null : JSON.stringify(body), {

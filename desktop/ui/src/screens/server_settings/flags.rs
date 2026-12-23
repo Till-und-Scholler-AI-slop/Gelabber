@@ -206,8 +206,8 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, f: &mut Flags, detail: &Ser
 }
 
 /// One flag in a box: "Gemeldet von Kai · Spam · vor 2 Stunden", the
-/// details, what the reporter saw ("Jonas · #allgemein" over the text and
-/// its files), then the buttons. The button pressed, if one was.
+/// details, what the reporter saw ("Jonas · #allgemein", or "Jonas · hilfe ›
+/// Wer kommt?" from a post, over the text and its files), then the buttons. The button pressed, if one was.
 fn row(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -244,9 +244,14 @@ fn row(
         }
         // What the reporter saw.
         let snapshot = &flag.snapshot;
-        let place = match &snapshot.channel.name {
-            Some(channel) => format!("{} · #{channel}", snapshot.author.name),
-            None => snapshot.author.name.clone(),
+        let author = &snapshot.author.name;
+        let place = match (&snapshot.channel.forum_name, &snapshot.channel.name) {
+            (Some(forum), title) => {
+                let title = title.as_deref().unwrap_or_default();
+                format!("{author} · {}", gelabber_i18n::forums::place(forum, title))
+            }
+            (None, Some(channel)) => format!("{author} · #{channel}"),
+            (None, None) => author.clone(),
         };
         let quote = egui::Frame::new()
             .fill(c.surface)
@@ -339,6 +344,25 @@ mod tests {
     const FLAG: &str = "00000000-0000-4000-8000-0000000000f1";
     const MESSAGE: &str = "00000000-0000-4000-8000-0000000000f2";
 
+    /// Kai's flag of a message Jonas wrote in `channel`.
+    fn flagged(channel: serde_json::Value, created_at: &str) -> serde_json::Value {
+        json!({
+            "id": FLAG, "message_id": MESSAGE, "channel_id": channel["id"],
+            "reporter": {"id": "00000000-0000-4000-8000-000000000044", "name": "Kai"},
+            "reason": "spam", "details": "Schon wieder.",
+            "created_at": created_at, "message_exists": true,
+            "snapshot": {
+                "message_id": MESSAGE,
+                "author": {"id": "00000000-0000-4000-8000-00000000007c",
+                           "name": "Jonas", "avatar_url": null},
+                "content": "Kauft billige Uhren!", "attachments": [],
+                "created_at": "2026-11-11T09:00:00Z", "edited_at": null,
+                "server": {"id": HOME, "name": "Wohnzimmer"},
+                "channel": channel
+            }
+        })
+    }
+
     /// The owner of Wohnzimmer opens "Gemeldete Nachrichten": Kai's flag
     /// shows who flagged it and what Jonas wrote. "Nachricht löschen" asks
     /// as the chat does, then deletes the message through the chat's route
@@ -355,21 +379,7 @@ mod tests {
             }))),
             ("GET", p) if p == format!("/servers/{HOME}/flags") => Some(Reply::json(json!({
                 "total": 1,
-                "flags": [{
-                    "id": FLAG, "message_id": MESSAGE, "channel_id": ALLGEMEIN,
-                    "reporter": {"id": "00000000-0000-4000-8000-000000000044", "name": "Kai"},
-                    "reason": "spam", "details": "Schon wieder.",
-                    "created_at": flagged_at, "message_exists": true,
-                    "snapshot": {
-                        "message_id": MESSAGE,
-                        "author": {"id": "00000000-0000-4000-8000-00000000007c",
-                                   "name": "Jonas", "avatar_url": null},
-                        "content": "Kauft billige Uhren!", "attachments": [],
-                        "created_at": "2026-11-11T09:00:00Z", "edited_at": null,
-                        "server": {"id": HOME, "name": "Wohnzimmer"},
-                        "channel": {"id": ALLGEMEIN, "name": "allgemein"}
-                    }
-                }]
+                "flags": [flagged(json!({"id": ALLGEMEIN, "name": "allgemein"}), &flagged_at)]
             }))),
             ("DELETE", p) if p == format!("/messages/{MESSAGE}") => {
                 Some(Reply::status(204, serde_json::Value::Null))
@@ -398,5 +408,44 @@ mod tests {
         wait_for(&mut harness, "the flag to leave", |h| {
             h.query_by_label("Schon wieder.").is_none()
         });
+    }
+
+    /// A message from a post says which forum and post it is from (GEL-755);
+    /// a picture's post has no title (GEL-276).
+    #[test]
+    fn a_flag_from_a_post_names_the_forum_and_the_post() {
+        let _config = TempConfig::new("flags-post");
+        let post = "00000000-0000-4000-8000-0000000000f3";
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(json!({
+                "user": lena(), "csrf_token": "csrf",
+                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
+            }))),
+            ("GET", p) if p == format!("/servers/{HOME}/flags") => {
+                let from = |id: &str, title: &str, forum: &str| {
+                    let channel = json!({"id": post, "name": title, "forum_name": forum});
+                    let mut flag = flagged(channel, "2026-11-11T09:05:00Z");
+                    flag["id"] = json!(id);
+                    flag
+                };
+                Some(Reply::json(json!({
+                    "total": 2,
+                    "flags": [
+                        from(FLAG, "Wer kommt?", "hilfe"),
+                        from("00000000-0000-4000-8000-0000000000f4", "", "fotos"),
+                    ]
+                })))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-gemeldet"),
+        );
+        wait_for(&mut harness, "both flags", |h| {
+            h.query_all_by_label("Kauft billige Uhren!").count() == 2
+        });
+        harness.get_by_label("Jonas · hilfe › Wer kommt?");
+        harness.get_by_label("Jonas · fotos");
     }
 }

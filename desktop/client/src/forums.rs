@@ -316,9 +316,8 @@ impl State {
         };
         match detail.channels.iter().find(|c| c.id == channel) {
             Some(c) if c.kind.holds_posts() => Holds::Posts,
-            // A v0.31 server has no posts (remove in v0.33).
-            None if detail.forums => Holds::MaybeReplies,
-            _ => Holds::Messages,
+            Some(_) => Holds::Messages,
+            None => Holds::MaybeReplies,
         }
     }
 

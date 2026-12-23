@@ -43,13 +43,9 @@ pub(super) struct Bots {
     token: Option<(String, Pending<Result<BotToken, ApiError>>)>,
     deleting: Load<()>,
     dialog: Option<Dialog>,
+    /// Pictures still on their way when their dialog closed.
+    pictures: Vec<Pending<Result<Bot, ApiError>>>,
     secret: Option<Secret>,
-}
-
-/// Whether the server knows bots: each member row says whether it is one.
-/// A v0.31 server's do not (remove in v0.33).
-pub(super) fn known(detail: &ServerDetail) -> bool {
-    detail.members.iter().any(|m| m.bot.is_some())
 }
 
 /// Whether the actor may change a bot: one without roles, or one they
@@ -102,6 +98,16 @@ impl Bots {
                 }
                 Some(Err(e)) if e.code() == "permission_not_held" => {
                     self.status.error(ui, texts::bots_token_refused());
+                }
+                Some(Err(e)) => self.refused(ui, &e),
+            }
+        }
+        for pending in std::mem::take(&mut self.pictures) {
+            match pending.take() {
+                None => self.pictures.push(pending),
+                Some(Ok(_)) => {
+                    self.reload(app, server);
+                    app.client.refresh_server(server);
                 }
                 Some(Err(e)) => self.refused(ui, &e),
             }
@@ -159,11 +165,12 @@ impl Bots {
                         self.dialog = Some(dialog);
                     }
                     Next::Done(made) => {
+                        self.pictures.extend(dialog.picture);
                         self.secret = made.map(|made| secret(dialog.form.name(), made));
                         self.reload(app, server);
                         app.client.refresh_server(server);
                     }
-                    Next::Close => {}
+                    Next::Close => self.pictures.extend(dialog.picture),
                 }
             }
         }
@@ -517,7 +524,7 @@ mod tests {
 
     use crate::app::testkit::{
         FakeApi, HOME, LENA, Reply, click, click_last, click_node, id_of, launcher, wait_for,
-        wait_for_label, wait_for_text, workspace,
+        wait_for_label, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
@@ -569,6 +576,10 @@ mod tests {
                         bots[0]["name"] = name();
                         Reply::json(bots[0].clone())
                     }
+                    ("DELETE", one) if one.ends_with("/avatar") => {
+                        bots[0]["avatar_url"] = Value::Null;
+                        Reply::json(bots[0].clone())
+                    }
                     ("DELETE", _) => {
                         bots.clear();
                         Reply::status(204, Value::Null)
@@ -580,7 +591,6 @@ mod tests {
             let mut reply = workspace(method, path)?;
             if (method, path) == ("GET", format!("/servers/{HOME}").as_str()) {
                 let members = reply.body["members"].as_array_mut()?;
-                members[0]["bot"] = false.into();
                 members.extend(bots.lock().iter().map(|b| {
                     json!({
                         "user_id": b["user_id"], "name": b["name"], "username": "bot",
@@ -690,6 +700,36 @@ mod tests {
         );
     }
 
+    /// Closed before the server answered: the list still learns of it.
+    #[test]
+    fn a_picture_saved_after_its_dialog_closed_reaches_the_list() {
+        let _config = TempConfig::new("server-bots-picture");
+        let sent: Sent = Arc::default();
+        let mut pictured = bot(WETTER, "Wetter");
+        pictured["avatar_url"] = "/api/avatars/bot".into();
+        let api = api(&sent, vec![pictured]);
+        let mut harness = launcher(&api, &settings());
+        let removable = |h: &Harness<'_, Launcher>| {
+            h.query_by_role_and_label(Role::Button, "Entfernen")
+                .is_some()
+        };
+        wait_for_label(&mut harness, &format!("Wetter {ABOUT}"));
+        click_far(&mut harness, "Wetter bearbeiten");
+        wait_for(&mut harness, "the picture", removable);
+        // The stand-in answers once it can note the request.
+        let held = sent.lock();
+        click_last(&mut harness, Role::Button, "Entfernen");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the dialog to close", |h| {
+            h.query_by_label("Bot bearbeiten").is_none()
+        });
+        drop(held);
+        click_far(&mut harness, "Wetter bearbeiten");
+        wait_for_label(&mut harness, "Bot bearbeiten");
+        wait_for(&mut harness, "no picture", |h| !removable(h));
+    }
+
     /// Both end the bot's token, so both ask first.
     #[test]
     fn a_new_token_and_deleting_ask_first() {
@@ -758,16 +798,5 @@ mod tests {
         );
         let create = harness.get_by_label("Bot erstellen");
         assert!(create.accesskit_node().is_disabled());
-    }
-
-    /// Its member rows do not say who is a bot (remove in v0.33).
-    #[test]
-    fn a_v031_server_has_no_bots_section() {
-        let _config = TempConfig::new("server-bots-v031");
-        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, &settings());
-        wait_for_text(&mut harness, "von 50");
-        assert!(harness.query_by_label("Bots").is_none());
-        assert!(!api.saw(&format!("GET /servers/{HOME}/bots")));
     }
 }

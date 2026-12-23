@@ -241,13 +241,6 @@ impl Layout {
         })
     }
 
-    /// What a client that does not know forums reads of it
-    /// ([`crate::knows`], remove in v0.33).
-    pub fn without_forums(mut self) -> Self {
-        self.channels.retain(|channel| !channel.kind.holds_posts());
-        self
-    }
-
     /// A stored snapshot, if this server would still make it.
     pub fn parse(snapshot: Value) -> Option<Self> {
         serde_json::from_value::<Self>(snapshot).ok()?.check().ok()

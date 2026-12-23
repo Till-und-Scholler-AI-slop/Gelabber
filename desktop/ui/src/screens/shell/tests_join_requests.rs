@@ -83,7 +83,7 @@ fn api(sent: &Sent) -> FakeApi {
                 "mutual_friends": {"items": [], "more": 0}
             }))),
             ("POST", "/dms") => Some(Reply::json(json!({
-                "id": DM, "kind": "dm", "created_at": "2026-12-16T10:00:00Z",
+                "id": DM, "kind": "dm", "callable": false, "created_at": "2026-12-16T10:00:00Z",
                 "peer": {"id": KAI, "name": "Kai", "username": "kai", "avatar_url": null}
             }))),
             _ => workspace(method, path),

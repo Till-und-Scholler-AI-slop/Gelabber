@@ -37,7 +37,7 @@ enum Lena {
 
 fn member(id: &str, name: &str, role: &str, roles: Value) -> Value {
     json!({
-        "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+        "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
         "avatar_url": null,
         "joined_at": "2026-02-01T00:00:00Z", "status_text": null,
         "accent_color": null, "avatar_decoration": null,
@@ -138,7 +138,7 @@ fn api(lena_is: Lena, sent: Sent) -> FakeApi {
 /// The settings at Mitglieder, once the rows are in.
 fn members_page(api: &FakeApi) -> Harness {
     let mut harness = launcher(api, &format!("/s/{HOME}/settings"));
-    harness.set_size(egui::vec2(1280.0, 1400.0));
+    harness.set_size(egui::vec2(1600.0, 1400.0));
     wait_for_label(&mut harness, "Aktionen für Mia");
     click_role(&mut harness, Role::Link, "Mitglieder");
     wait_until_idle(&mut harness);
@@ -273,7 +273,7 @@ fn the_ban_section_explains_and_revokes_every_link() {
     let sent = Sent::default();
     let api = api(Lena::Owner, sent.clone());
     let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
-    harness.set_size(egui::vec2(1280.0, 1400.0));
+    harness.set_size(egui::vec2(1600.0, 1400.0));
     wait_for_label(&mut harness, "Entsperren");
     click_role(&mut harness, Role::Link, "Sperren");
     wait_until_idle(&mut harness);

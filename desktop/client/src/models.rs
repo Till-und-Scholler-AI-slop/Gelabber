@@ -172,10 +172,8 @@ pub struct User {
     pub card: CardStyle,
     /// The account's language, `de` or `en`.
     pub locale: String,
-    /// The clock it reads times on, `auto`, `h12` or `h23` (GEL-260). A
-    /// v0.31 server has none (remove in v0.33).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub time_format: Option<String>,
+    /// The clock it reads times on, `auto`, `h12` or `h23` (GEL-260).
+    pub time_format: String,
 }
 
 impl User {
@@ -362,7 +360,6 @@ pub struct MailStatus {
 pub struct LocaleBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
-    /// Not in a v0.31 server's answer (remove in v0.33).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_format: Option<String>,
 }
@@ -763,16 +760,10 @@ pub struct ThemeDocument {
     pub version: u8,
     pub revision: i64,
     pub active: String,
-    /// Absent in version 1, which [`Http::themes`](crate::Http::themes)
-    /// reads from an older server.
-    #[serde(default)]
     pub system: SystemPair,
     /// Whether a server's accent colour replaces the theme's while the
-    /// account is in it (GEL-232). `None` from version 1, which has no place
-    /// for it (remove in v0.33); read it through
-    /// [`ThemeDocument::server_accents`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub use_server_accents: Option<bool>,
+    /// account is in it (GEL-232).
+    pub use_server_accents: bool,
     pub custom_themes: Vec<Theme>,
 }
 
@@ -799,16 +790,9 @@ impl Default for ThemeDocument {
             revision: 0,
             active: "dark".into(),
             system: SystemPair::default(),
-            use_server_accents: Some(true),
+            use_server_accents: true,
             custom_themes: Vec::new(),
         }
-    }
-}
-
-impl ThemeDocument {
-    /// Whether servers' accent colours are drawn: until switched off.
-    pub fn server_accents(&self) -> bool {
-        self.use_server_accents.unwrap_or(true)
     }
 }
 
@@ -1060,31 +1044,18 @@ pub struct Server {
         skip_serializing_if = "Option::is_none"
     )]
     pub rail_folder: Option<RailFolder>,
-    /// Since when the statistics count (GEL-288). `None` from a v0.31
-    /// server, which has none (remove in v0.33).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stats_since: Option<Timestamp>,
-    /// An 18+ server (GEL-264). `None` from a v0.31 server, which keeps no
-    /// content warnings (remove in v0.33).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adult: Option<bool>,
+    /// An 18+ server (GEL-264).
+    pub adult: bool,
     /// The caller still has to confirm the server's notice; read it through
     /// [`crate::State::content_notice`].
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adult_notice: bool,
-    /// The accent colour the server suggests (GEL-232), `#rrggbb`,
-    /// `Some(None)` for none. `None` from a v0.31 server, which takes none
-    /// (remove in v0.33).
+    /// The accent colour the server suggests (GEL-232), `#rrggbb`.
     #[serde(
         default,
-        deserialize_with = "present",
+        deserialize_with = "lenient_opt",
         skip_serializing_if = "Option::is_none"
     )]
-    pub accent: Option<Option<String>>,
-    /// The server has a whiteboard (GEL-284). Never from a v0.31 server
-    /// (remove in v0.33).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub whiteboard: bool,
+    pub accent: Option<String>,
 }
 
 /// A folder of servers on the account's rail (GEL-192).
@@ -1315,16 +1286,7 @@ pub struct ServerDetail {
     pub rules: Option<Rules>,
     /// The marked channels whose warning the caller still has to confirm
     /// (GEL-264).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub channel_notices: Vec<Uuid>,
-    /// Whether the server has forums (GEL-272); a v0.31 one creates none
-    /// (remove in v0.33).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub forums: bool,
-    /// Whether the server has webhooks (GEL-337); a v0.31 one has none
-    /// (remove in v0.33).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub webhooks: bool,
 }
 
 /// The rules of a server (GEL-160), in the formatting of messages.
@@ -1490,19 +1452,13 @@ pub fn same_reaction(a: &str, b: &str) -> bool {
 }
 
 impl ServerDetail {
-    /// Whether the server keeps content warnings (GEL-264); a v0.31 one
-    /// would drop what the dialogs send (remove in v0.33).
-    pub fn knows_warnings(&self) -> bool {
-        self.server.adult.is_some()
-    }
-
     pub fn role(&self, id: Uuid) -> Option<&ServerRole> {
         self.roles.iter().find(|r| r.id == id)
     }
 
     /// How many people the server has: its members without its bots.
     pub fn people(&self) -> usize {
-        self.members.iter().filter(|m| !m.is_bot()).count()
+        self.members.iter().filter(|m| !m.bot).count()
     }
 
     /// Whether `me`, the signed-in user, talks in `channel` (GEL-92, the
@@ -2191,17 +2147,11 @@ pub struct Member {
     /// of [`Self::avatar_url`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_avatar_url: Option<String>,
-    /// A bot of this server (GEL-292). `None` from a v0.31 server, which
-    /// has none (remove in v0.33).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bot: Option<bool>,
+    /// A bot of this server (GEL-292).
+    pub bot: bool,
 }
 
 impl Member {
-    pub fn is_bot(&self) -> bool {
-        self.bot == Some(true)
-    }
-
     /// The name everyone in the server sees: the nickname there, else the
     /// account's. The viewer's own nickname for them comes on top
     /// ([`crate::State::shown_member`]).
@@ -2829,9 +2779,7 @@ pub struct DirectMessage {
     /// How many servers both are members of, those named included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_server_count: Option<usize>,
-    /// "Anrufen" is offered (GEL-322). A v0.31 server never says so
-    /// (the default: remove in v0.33).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// "Anrufen" is offered (GEL-322).
     pub callable: bool,
 }
 
@@ -2857,8 +2805,7 @@ pub struct Group {
     pub last_message: Option<LastMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_at: Option<Timestamp>,
-    /// As [`DirectMessage::callable`] (its default: remove in v0.33).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// As [`DirectMessage::callable`].
     pub callable: bool,
 }
 
@@ -4400,7 +4347,6 @@ pub struct ReadState {
     pub suppress_everyone: bool,
     /// The user has not confirmed the channel's or its server's content
     /// notice (GEL-264): its previews say nothing.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub content_hidden: bool,
     /// The forum of a post (GEL-272), and its title. In one the account
     /// follows every unread reply counts as a mention.
@@ -5086,12 +5032,16 @@ pub struct Named {
     pub name: String,
 }
 
-/// The channel of a message snapshot; a DM's has no name.
+/// The channel of a message snapshot; a DM's has no name. A post's
+/// (GEL-272) is its title, empty without one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotChannel {
     pub id: Uuid,
     #[serde(default)]
     pub name: Option<String>,
+    /// The name of the post's forum. Snapshots from before v0.33 lack it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_name: Option<String>,
 }
 
 /// A reported or flagged message as the reporter read it (GEL-131): it
@@ -6625,6 +6575,10 @@ pub enum ServerFrame {
         c: Uuid,
         t: String,
         d: serde_json::Value,
+        /// It names the account personally, not only through `@everyone` or
+        /// `@here`. A v0.32 server does not say (remove in v0.34).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        p: Option<bool>,
     },
     #[serde(other)]
     Unknown,
@@ -6673,11 +6627,22 @@ pub struct EventFrame {
     pub d: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r: Option<i64>,
-    /// It came as `mp` (GEL-272): meant for the account, as a mention where
-    /// `mentions` lists it, else as the first reply after a quiet time in a
-    /// post it follows.
     #[serde(skip)]
-    pub personal: bool,
+    pub personal: Personal,
+}
+
+/// Whether an event came as `mp` (GEL-272), meant for the account.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Personal {
+    /// Its topic brought it.
+    #[default]
+    No,
+    /// The first reply after a quiet time in a post the account follows. It
+    /// may still mention it through `@everyone` or `@here`.
+    Reply,
+    /// It names the account itself, also where nothing in the message says
+    /// so (a reply to it).
+    Named,
 }
 
 impl EventFrame {
@@ -7231,6 +7196,7 @@ mod tests {
             "created_at": "2026-01-01T00:00:00Z", "role": "member", "permissions": [],
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "default_notify_level": "all", "afk_timeout_s": 900, "blocked": false, "member_permissions": [], "categories": [],
             "channels": [], "members": [], "roles": [], "emoji": []
         });
@@ -7283,7 +7249,7 @@ mod tests {
     #[test]
     fn a_dm_names_its_last_message_and_the_peers_status() {
         let with = serde_json::json!({
-            "id": "00000000-0000-4000-8000-0000000000d1", "kind": "dm",
+            "id": "00000000-0000-4000-8000-0000000000d1", "kind": "dm", "callable": false,
             "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas",
                      "avatar_url": null, "status_text": "im Urlaub"},
@@ -7315,7 +7281,7 @@ mod tests {
 
     fn group(name: Option<&str>, members: Vec<serde_json::Value>) -> serde_json::Value {
         let mut group = serde_json::json!({
-            "id": Uuid::from_u128(0x61), "kind": "group",
+            "id": Uuid::from_u128(0x61), "kind": "group", "callable": false,
             "created_at": "2026-12-01T00:00:00Z", "members": members,
         });
         if let Some(name) = name {
@@ -7329,7 +7295,7 @@ mod tests {
     #[test]
     fn the_dm_list_reads_dms_and_groups_and_skips_unknown_kinds() {
         let dm = serde_json::json!({
-            "id": Uuid::from_u128(0x60), "kind": "dm", "created_at": "2026-12-01T00:00:00Z",
+            "id": Uuid::from_u128(0x60), "kind": "dm", "callable": false, "created_at": "2026-12-01T00:00:00Z",
             "peer": {"id": Uuid::from_u128(2), "name": "Anna", "avatar_url": null},
         });
         let wander = group(

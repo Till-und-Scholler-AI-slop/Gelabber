@@ -14,7 +14,6 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
-use crate::knows::Knows;
 use crate::path::Id;
 use crate::servers::audit::{self, Action, Changes, Entry};
 use crate::servers::channel::{self, Channel};
@@ -65,10 +64,8 @@ async fn create(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(forum_id): Id,
-    knows: Knows,
     Body(body): Body<CreateBody>,
 ) -> Result<(StatusCode, Json<Tag>), ApiError> {
-    knows.require_forums()?;
     let mut errors = FieldErrors::new();
     let name = name(&body.name, &mut errors);
     let emoji = body
@@ -103,10 +100,8 @@ async fn update(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(tag_id): Id,
-    knows: Knows,
     Body(body): Body<UpdateBody>,
 ) -> Result<Json<Tag>, ApiError> {
-    knows.require_forums()?;
     let forum_id = forum_of(&state, tag_id).await?;
     let mut errors = FieldErrors::new();
     let name = body.name.and_then(|raw| name(&raw, &mut errors));
@@ -145,9 +140,7 @@ async fn remove(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(tag_id): Id,
-    knows: Knows,
 ) -> Result<StatusCode, ApiError> {
-    knows.require_forums()?;
     let forum_id = forum_of(&state, tag_id).await?;
     let mut tx = state.db.begin().await?;
     let forum = lock_forum(&mut tx, forum_id, user.id).await?;

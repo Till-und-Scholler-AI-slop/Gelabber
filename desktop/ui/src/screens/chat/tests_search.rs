@@ -53,7 +53,7 @@ fn page(hits: &[Value], has_more: bool) -> Option<Reply> {
 fn api() -> FakeApi {
     FakeApi::start(true, |method, path, _| {
         let dm = |id: &str, peer: u8| {
-            json!({"id": id, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            json!({"id": id, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                    "peer": person(peer)})
         };
         match (method, path) {

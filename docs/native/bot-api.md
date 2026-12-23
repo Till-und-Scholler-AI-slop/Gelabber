@@ -82,23 +82,20 @@ An error answers with its status and `{"error": "<code>", "message": "…"}`,
 
 A forum (`kind` `forum`) and a media channel (`kind` `media`) hold posts. A
 post is a channel of its own with the `kind` `post`, and its replies are the
-messages of that channel. All three stay hidden from a program that does not
-say that it knows them. Send this header with every request, and open
-the gateway at `/ws?knows=forums`:
+messages of that channel. `GET /api/servers/{id}` lists the forums and media
+channels the bot sees.
 
-```
-X-Gelabber-Knows: forums
-```
-
-- Without the header, `GET /api/servers/{id}` leaves out forums and media
-  channels, and a channel route answers `404 not_found` for a forum, a media
-  channel or a post.
-- With the header, a bot reads and writes the messages of a post like those
-  of any channel, as long as it sees the forum. A bot cannot open, list or
-  change posts: it needs the post's id, for example from a link.
+- A bot reads and writes the messages of a post like those of any channel, as
+  long as it sees the forum. A bot cannot open, list or change posts: it needs
+  the post's id, for example from a link.
 - A message to the forum or media channel itself answers `403 forbidden`.
   Write in one of its posts instead.
 - A message to a closed post answers `409 post_closed`.
+
+A v0.32 server hides all three from a program that does not send the header
+`X-Gelabber-Knows: forums` with every request and open the gateway at
+`/ws?knows=forums`. From v0.33 the server reads neither. A program may still
+send both.
 
 ## Gateway
 

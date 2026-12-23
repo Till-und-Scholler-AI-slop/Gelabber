@@ -31,6 +31,7 @@ const member = (id: string, name: string) => ({
 const group = (id: string, name?: string): Group => ({
   id,
   kind: "group",
+  callable: true,
   created_at: "2026-12-20T00:00:00Z",
   members: [
     member(USER, "Lena"),

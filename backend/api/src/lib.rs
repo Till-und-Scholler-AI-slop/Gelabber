@@ -23,7 +23,6 @@ pub mod health;
 pub mod i18n;
 pub mod image_size;
 pub mod json;
-pub mod knows;
 pub mod limits;
 pub mod mail;
 pub mod media;
@@ -124,10 +123,6 @@ pub fn app(state: AppState) -> Router {
         .merge(feedback::router())
         // CSRF runs first: a refused cross-site post must not use up the
         // visitor's address window (the outer layer runs first).
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            knows::hide_forums,
-        ))
         .layer(middleware::from_fn_with_state(state.clone(), limits::gate))
         .layer(middleware::from_fn(csrf::require));
 

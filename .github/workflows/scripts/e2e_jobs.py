@@ -40,9 +40,10 @@ from mutation_web import newest_version_branch  # noqa: E402
 
 WORKFLOW = ('.github/workflows/e2e-extended.yml', '.github/workflows/scripts/e2e_jobs.py',
             '.github/workflows/scripts/changes.py', '.github/workflows/scripts/apt-install.sh',
-            # Both jobs start their MinIO and browsers through these.
+            # Both jobs start their databases, MinIO and browsers through these.
+            '.github/workflows/scripts/start-databases.sh', '.github/workflows/scripts/pull-official-images.sh',
             '.github/workflows/scripts/start-minio.sh', '.github/workflows/scripts/playwright-browsers.sh',
-            # The MinIO both jobs start is pinned there.
+            # The Postgres, Redis and MinIO both jobs start are pinned there.
             'deploy/compose/compose.yaml',
             # Both jobs' cargo builds follow it.
             'rust-toolchain.toml')

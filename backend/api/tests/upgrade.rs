@@ -20,7 +20,9 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 
+use axum::http::header::AUTHORIZATION;
 use axum::http::{Method, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -32,6 +34,8 @@ use common::{Client, SESSION, authenticator};
 use gelabber_api::attachments::cleanup;
 use gelabber_api::auth::two_factor::{key::TotpKey, totp};
 use gelabber_api::directory::{requests, tags};
+use gelabber_api::dms::calls;
+use gelabber_api::servers::events;
 use gelabber_api::state::AppState;
 
 const PASSWORD: &str = "correct horse";
@@ -39,19 +43,31 @@ const PASSWORD: &str = "correct horse";
 // Ada owns the server, is an operator, signs in with an authenticator app or
 // a passkey, is moving to another address, takes friend requests only from
 // people she shares a server with, shows her card only to friends, wears
-// the server's tag and keeps it in a folder with a second server of hers; Bob is a member with a role and a nickname who still has
-// to choose from the roles members pick themselves; Cara signed up through a
+// the server's tag, keeps it in a folder with a second server of hers, which
+// is marked 18+, reads a 12-hour clock and switched off GIFs that play, link
+// previews and reactions; Bob is a member with a role and a nickname who still
+// has to choose from the roles members pick themselves; Cara signed up through a
 // provider, has no password, came in through the directory, picked such a
 // role and is timed out; Dora asked to join through a link of Bob's that is
 // gone, and is disabled; Eve was declined once, is banned and blocked; Finn's
 // account is being deleted; Gus asked to delete his and has two weeks to
 // change his mind.
+//
+// In the server's forum Bob asked a question, which Ada answered, pinned and
+// closed; in its media channel she shows a stool. The Stammtisch was marked
+// 18+ when Ada confirmed its notice and is a spoiler since; Bob confirmed
+// neither. Two evenings are planned in the living room, and one of them has
+// begun. Ada and Bob drew on the whiteboard. A bot of Ada's is a member, and
+// a timber merchant posts through a webhook. Cara called the group: Ada is in
+// the call, Bob did not answer.
 const ADA: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 const CARA: &str = "00000000-0000-4000-8000-00000000000c";
 const DORA: &str = "00000000-0000-4000-8000-00000000000d";
 const EVE: &str = "00000000-0000-4000-8000-00000000000e";
 const GUS: &str = "00000000-0000-4000-8000-000000000010";
+const BOT: &str = "00000000-0000-4000-8000-000000000011";
+const WEBHOOK: &str = "00000000-0000-4000-8000-000000000012";
 const SERVER: &str = "00000000-0000-4000-8000-000000000101";
 const GARDEN: &str = "00000000-0000-4000-8000-00000000010d";
 const RAIL_FOLDER: &str = "00000000-0000-4000-8000-00000000010e";
@@ -66,6 +82,12 @@ const DM: &str = "00000000-0000-4000-8000-000000000107";
 const REQUEST_DM: &str = "00000000-0000-4000-8000-000000000108";
 const AFK: &str = "00000000-0000-4000-8000-000000000109";
 const GROUP: &str = "00000000-0000-4000-8000-00000000010a";
+const FORUM: &str = "00000000-0000-4000-8000-00000000010f";
+const GALLERY: &str = "00000000-0000-4000-8000-000000000110";
+const QUESTION_POST: &str = "00000000-0000-4000-8000-000000000111";
+const STOOL_POST: &str = "00000000-0000-4000-8000-000000000112";
+const QUESTION_TAG: &str = "00000000-0000-4000-8000-000000000e01";
+const TIP_TAG: &str = "00000000-0000-4000-8000-000000000e02";
 const GREETING: &str = "00000000-0000-4000-8000-000000000201";
 const PLAN: &str = "00000000-0000-4000-8000-000000000202";
 const GIF: &str = "00000000-0000-4000-8000-000000000203";
@@ -83,11 +105,16 @@ const GROUP_QUESTION: &str = "00000000-0000-4000-8000-00000000020f";
 const GROUP_ADDED: &str = "00000000-0000-4000-8000-000000000210";
 const GROUP_LEFT: &str = "00000000-0000-4000-8000-000000000211";
 const CARA_JOINED: &str = "00000000-0000-4000-8000-000000000212";
+const QUESTION: &str = "00000000-0000-4000-8000-000000000213";
+const ANSWER: &str = "00000000-0000-4000-8000-000000000214";
+const DELIVERY: &str = "00000000-0000-4000-8000-000000000216";
+const CALL_LINE: &str = "00000000-0000-4000-8000-000000000217";
 // Deleted before the upgrade.
 const GONE_MESSAGE: &str = "00000000-0000-4000-8000-0000000002ff";
 const FILE: &str = "00000000-0000-4000-8000-000000000301";
 const SCHEDULED_FILE: &str = "00000000-0000-4000-8000-000000000303";
 const FORWARDED_FILE: &str = "00000000-0000-4000-8000-000000000304";
+const STOOL_PICTURE: &str = "00000000-0000-4000-8000-000000000305";
 // The client's id for the send attempt that wrote Bob's plan.
 const PLAN_NONCE: &str = "00000000-0000-4000-8000-000000000601";
 const IDEA: &str = "00000000-0000-4000-8000-000000000501";
@@ -103,14 +130,24 @@ const EMOJI: &str = "00000000-0000-4000-8000-000000000b01";
 const SCHEDULED: &str = "00000000-0000-4000-8000-000000000c01";
 const SCHEDULED_DM: &str = "00000000-0000-4000-8000-000000000c02";
 const SCHEDULED_FAILED: &str = "00000000-0000-4000-8000-000000000c03";
+const BEGUN_EVENT: &str = "00000000-0000-4000-8000-000000000f01";
+const NEXT_EVENT: &str = "00000000-0000-4000-8000-000000000f02";
+const STROKE: &str = "00000000-0000-4000-8000-000000000f11";
+const NOTE: &str = "00000000-0000-4000-8000-000000000f12";
+const ERASED: &str = "00000000-0000-4000-8000-000000000f13";
 /// The link that moves Ada to her new address.
 const EMAIL_TOKEN: &str = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1";
+/// What the programme behind the bot signs in with.
+const BOT_TOKEN: &str = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0";
+/// The end of the webhook's address.
+const WEBHOOK_TOKEN: &str = "c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4";
 /// What Ada's authenticator app holds.
 const TOTP_SECRET: &[u8] = b"12345678901234567890";
 
 /// The rows, in the previous release's schema. `{hash}` is the accounts'
 /// password hash, `{session}` the hash of Ada's session token,
-/// `{email_token}` the hash of [`EMAIL_TOKEN`] and `{totp_secret}`
+/// `{email_token}`, `{bot_token}` and `{webhook_token}` those of
+/// [`EMAIL_TOKEN`], [`BOT_TOKEN`] and [`WEBHOOK_TOKEN`], and `{totp_secret}`
 /// [`TOTP_SECRET`] sealed with the test key of `API_TOTP_KEY`. Every table
 /// of that schema gets a row (`every_table_of_the_previous_release_gets_a_row`).
 ///
@@ -130,13 +167,13 @@ INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, bi
                    username_changed_at, terms_accepted_at, age_confirmed_at, typing_style,
                    message_requests, friend_requests_from, card_friends_only, status_emoji,
                    status_until, name_font, name_color, profile_effect, card_frame,
-                   card_tinted)
+                   card_tinted, time_format)
 VALUES ('00000000-0000-4000-8000-00000000000a', 'ada@example.test', 'Ada', '{hash}', now(), 'en',
         'Baut Möbel', 'sie/ihr', 'In der Werkstatt', '#336699', '#996633', 'ring', 'ABCD-EFGH',
         'dnd', now() + interval '1 hour', true, 'all', false, 'ada', true,
         ARRAY[now() - interval '2 days'], now() - interval '90 days', now() - interval '90 days',
         'pulse', false, 'servers', true, '🔨', now() + interval '1 hour', 'italic', 'violet',
-        'stars', 'double', true);
+        'stars', 'double', true, 'h12');
 INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, username, bio)
 VALUES ('00000000-0000-4000-8000-00000000000b', 'bob@example.test', 'Bob', '{hash}', now(), 'de',
         'bob1', repeat('Hobel', 60));
@@ -198,6 +235,8 @@ VALUES ('google', 'cara-sub', '00000000-0000-4000-8000-00000000000c', 'cara@exam
 INSERT INTO account_themes (user_id, revision, document)
 VALUES ('00000000-0000-4000-8000-00000000000a', 3,
         '{"version":1,"revision":3,"active":"light","customThemes":[]}');
+INSERT INTO user_display_settings (user_id, autoplay_gifs, link_previews, reactions)
+VALUES ('00000000-0000-4000-8000-00000000000a', false, false, false);
 INSERT INTO gif_favourites (user_id, slug, gif)
 VALUES ('00000000-0000-4000-8000-00000000000a', 'saw',
         '{"provider":"klipy","slug":"saw","title":"Säge","url":"https://static.klipy.com/saw.webp","still":"https://static.klipy.com/saw.jpg","width":220,"height":124}');
@@ -214,13 +253,16 @@ VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-0000000
 INSERT INTO servers (id, name, owner_id, member_permissions, created_at, delisted_at,
                      delisted_reason, delisted_until, default_notify_level, banner_url,
                      description, join_approval, join_request_prompt, join_message_required,
-                     welcome_text, welcome_updated_at, rules_text, rules_required, rules_version)
+                     welcome_text, welcome_updated_at, rules_text, rules_required, rules_version,
+                     accent, stats_since)
 VALUES ('00000000-0000-4000-8000-000000000101', 'Werkstatt', '00000000-0000-4000-8000-00000000000a', 261180,
         now() - interval '60 days', now(), 'Werbung', now() + interval '7 days',
         'mentions',
         '/api/server-banners/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-000000000d05',
         'Holz und Metall', true, 'Was baust du?', true, E'**Willkommen!**\nBitte aufräumen.',
-        '2026-12-20T08:00:00Z', 'Seid **nett**.', true, 2);
+        '2026-12-20T08:00:00Z', 'Seid **nett**.', true, 2, '#8a5a2b',
+        -- A Tuesday: this week is the third one counted.
+        date_trunc('week', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '13 days');
 INSERT INTO server_members (server_id, user_id, joined_at, joined_via, invite_code, invited_by,
                             last_active_at, nickname, rules_accepted_version,
                             rules_accepted_at) VALUES
@@ -237,9 +279,9 @@ SET avatar_url = '/api/server-avatars/00000000-0000-4000-8000-000000000101/00000
     bio = 'Hobelt hier', pronouns = 'er/ihm', role_choice = true
 WHERE user_id = '00000000-0000-4000-8000-00000000000b';
 -- Ada put the server she joined last first.
-INSERT INTO servers (id, name, owner_id, member_permissions)
+INSERT INTO servers (id, name, owner_id, member_permissions, adult)
 VALUES ('00000000-0000-4000-8000-00000000010d', 'Garten', '00000000-0000-4000-8000-00000000000a',
-        261180);
+        261180, true);
 INSERT INTO rail_folders (user_id, id, name, color)
 VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000010e', 'Zuhause',
         'lime');
@@ -285,12 +327,28 @@ INSERT INTO channels (id, server_id, category_id, name, kind, limited, position)
   ('00000000-0000-4000-8000-000000000105', '00000000-0000-4000-8000-000000000101',
    NULL, 'Stammtisch', 'text', true, 0),
   ('00000000-0000-4000-8000-000000000109', '00000000-0000-4000-8000-000000000101',
-   NULL, 'Pause', 'voice', false, 3);
+   NULL, 'Pause', 'voice', false, 3),
+  ('00000000-0000-4000-8000-00000000010f', '00000000-0000-4000-8000-000000000101',
+   NULL, 'fragen', 'forum', false, 4),
+  ('00000000-0000-4000-8000-000000000110', '00000000-0000-4000-8000-000000000101',
+   NULL, 'galerie', 'media', false, 5);
 UPDATE channels SET send_limited = true, user_limit = 8, audio_quality = 'music',
                     starter_key = 'living_room'
 WHERE id = '00000000-0000-4000-8000-000000000104';
 UPDATE channels SET topic = 'Was gerade auf der **Werkbank** liegt'
 WHERE id = '00000000-0000-4000-8000-000000000103';
+UPDATE channels SET topic = 'Erst suchen, dann **fragen**', require_tag = true
+WHERE id = '00000000-0000-4000-8000-00000000010f';
+INSERT INTO forum_tags (id, forum_id, name, emoji, position) VALUES
+  ('00000000-0000-4000-8000-000000000e01', '00000000-0000-4000-8000-00000000010f', 'Frage', '❓', 1),
+  ('00000000-0000-4000-8000-000000000e02', '00000000-0000-4000-8000-00000000010f', 'Tipp', NULL, 0);
+UPDATE channels SET content_warning = 'spoiler'
+WHERE id = '00000000-0000-4000-8000-000000000105';
+INSERT INTO content_acknowledgements (user_id, channel_id, server_id, content_warning) VALUES
+  ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-000000000105', NULL,
+   'adult'),
+  ('00000000-0000-4000-8000-00000000000a', NULL, '00000000-0000-4000-8000-00000000010d',
+   NULL);
 UPDATE servers SET afk_channel_id = '00000000-0000-4000-8000-000000000109', afk_timeout_s = 1800,
                    system_channel_id = '00000000-0000-4000-8000-000000000103'
 WHERE id = '00000000-0000-4000-8000-000000000101';
@@ -307,6 +365,79 @@ INSERT INTO server_member_roles (server_id, user_id, role_id) VALUES
    '00000000-0000-4000-8000-000000000106'),
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000c',
    '00000000-0000-4000-8000-00000000010b');
+INSERT INTO users (id, kind, bot_server_id, email, name, username, webhook) VALUES
+  ('00000000-0000-4000-8000-000000000011', 'bot', '00000000-0000-4000-8000-000000000101',
+   'bot-00000000-0000-4000-8000-000000000011@bot.invalid', 'Leimuhr', 'leimuhr4711', false),
+  ('00000000-0000-4000-8000-000000000012', 'bot', '00000000-0000-4000-8000-000000000101',
+   'bot-00000000-0000-4000-8000-000000000012@bot.invalid', 'Holzhandel', 'holzhandel4712',
+   true);
+INSERT INTO server_members (server_id, user_id, joined_at)
+VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000011',
+        now() - interval '5 days');
+INSERT INTO server_member_roles (server_id, user_id, role_id)
+VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000011',
+        '00000000-0000-4000-8000-00000000010b');
+INSERT INTO bot_tokens (bot_id, token_hash, created_by, created_at, last_used_at)
+VALUES ('00000000-0000-4000-8000-000000000011', '\x{bot_token}',
+        '00000000-0000-4000-8000-00000000000a', now() - interval '5 days', now() - interval '1 hour');
+INSERT INTO webhooks (id, channel_id, token_hash, token_end, allow_mentions, created_by, created_at)
+VALUES ('00000000-0000-4000-8000-000000000012', '00000000-0000-4000-8000-000000000103',
+        '\x{webhook_token}', 'c4c4', true, '00000000-0000-4000-8000-00000000000a',
+        now() - interval '4 days');
+INSERT INTO server_events (id, server_id, channel_id, title, description, starts_at, ends_at,
+                           created_by, created_at, notified_at) VALUES
+  ('00000000-0000-4000-8000-000000000f01', '00000000-0000-4000-8000-000000000101',
+   '00000000-0000-4000-8000-000000000104', 'Werkzeug schärfen', '', now() - interval '30 minutes',
+   NULL, '00000000-0000-4000-8000-00000000000a', now() - interval '3 days',
+   now() - interval '30 minutes'),
+  ('00000000-0000-4000-8000-000000000f02', '00000000-0000-4000-8000-000000000101',
+   '00000000-0000-4000-8000-000000000104', 'Drechselabend', 'Bringt **Holz** mit',
+   now() + interval '2 days', now() + interval '51 hours',
+   '00000000-0000-4000-8000-00000000000a', now() - interval '3 days', NULL);
+INSERT INTO server_event_going (event_id, server_id, user_id, created_at) VALUES
+  ('00000000-0000-4000-8000-000000000f02', '00000000-0000-4000-8000-000000000101',
+   '00000000-0000-4000-8000-00000000000a', now() - interval '1 day'),
+  ('00000000-0000-4000-8000-000000000f02', '00000000-0000-4000-8000-000000000101',
+   '00000000-0000-4000-8000-00000000000b', now() - interval '2 days');
+-- The first element (revision 1) was erased (2) and is forgotten. Ada drew a
+-- stroke (3), Bob wrote a note (4) and changed it (5), Ada drew an arrow (6)
+-- and erased it (7).
+INSERT INTO server_whiteboards (server_id, revision, floor)
+VALUES ('00000000-0000-4000-8000-000000000101', 7, 2);
+INSERT INTO whiteboard_elements (server_id, id, author_id, kind, data, z, revision, created_at,
+                                 deleted_at) VALUES
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000f11',
+   '00000000-0000-4000-8000-00000000000a', 'pen',
+   '{"color":"accent","size":"m","points":[0,0,40,30]}', 3, 3, now() - interval '3 hours', NULL),
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000f12',
+   '00000000-0000-4000-8000-00000000000b', 'note',
+   '{"color":"amber","x":120,"y":-40,"text":"Leim kaufen"}', 4, 5, now() - interval '2 hours',
+   NULL),
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000f13',
+   '00000000-0000-4000-8000-00000000000a', 'arrow', NULL, 6, 7, now() - interval '20 minutes',
+   now() - interval '10 minutes');
+-- Last week and this one. One of the three who were active last week deleted
+-- the account since; Eve was active until she was banned.
+INSERT INTO server_stats_weekly (server_id, week, joins, leaves, requests, active_members)
+SELECT '00000000-0000-4000-8000-000000000101',
+       date_trunc('week', now() AT TIME ZONE 'UTC')::date - ago, joins, leaves, requests, active
+FROM (VALUES (7, 4, 2, 5, 3), (0, 1, 1, 1, 3)) AS w (ago, joins, leaves, requests, active);
+INSERT INTO server_member_activity (server_id, user_id, week)
+SELECT '00000000-0000-4000-8000-000000000101', member::uuid,
+       date_trunc('week', now() AT TIME ZONE 'UTC')::date - ago
+FROM (VALUES ('00000000-0000-4000-8000-00000000000a', 7),
+             ('00000000-0000-4000-8000-00000000000e', 7),
+             ('00000000-0000-4000-8000-00000000000a', 0),
+             ('00000000-0000-4000-8000-00000000000b', 0),
+             ('00000000-0000-4000-8000-00000000000e', 0)) AS w (member, ago);
+INSERT INTO channel_stats_weekly (channel_id, week, messages, voice_ms)
+SELECT channel::uuid, date_trunc('week', now() AT TIME ZONE 'UTC')::date - ago, messages, voice_ms
+FROM (VALUES ('00000000-0000-4000-8000-000000000103', 7, 12, 0),
+             ('00000000-0000-4000-8000-000000000103', 0, 5, 0),
+             ('00000000-0000-4000-8000-00000000010f', 0, 3, 0),
+             ('00000000-0000-4000-8000-000000000110', 0, 1, 0),
+             ('00000000-0000-4000-8000-000000000104', 7, 0, 5430500))
+     AS w (channel, ago, messages, voice_ms);
 INSERT INTO channel_roles (server_id, channel_id, role_id)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000105',
         '00000000-0000-4000-8000-000000000106');
@@ -329,7 +460,7 @@ INSERT INTO invite_roles (invite_code, role_id) VALUES
   ('werkstatt', '00000000-0000-4000-8000-00000000010b');
 INSERT INTO server_templates (code, server_id, snapshot, created_at, updated_at)
 VALUES ('werkbankwerk', '00000000-0000-4000-8000-000000000101',
-        '{"version":1,"member_permissions":["view_channels","send_messages"],"roles":[{"name":"Drechsler","color":"green","color2":null,"icon":null,"description":"Hört von neuen Drechselkursen","permissions":[],"hoist":false,"mentionable":false,"self_assignable":true}],"categories":[{"name":"Sprachkanäle","starter_key":"voice_channels","seen_by":null,"talk_by":null}],"channels":[{"name":"Wohnzimmer","starter_key":"living_room","kind":"voice","category":0,"user_limit":8,"audio_quality":"music","topic":"Freitags ab acht","seen_by":null,"talk_by":[0]}]}',
+        '{"version":1,"member_permissions":["view_channels","send_messages"],"roles":[{"name":"Drechsler","color":"green","color2":null,"icon":null,"description":"Hört von neuen Drechselkursen","permissions":[],"hoist":false,"mentionable":false,"self_assignable":true}],"categories":[{"name":"Sprachkanäle","starter_key":"voice_channels","seen_by":null,"talk_by":null}],"channels":[{"name":"Wohnzimmer","starter_key":"living_room","kind":"voice","category":0,"user_limit":8,"audio_quality":"music","topic":"Freitags ab acht","seen_by":null,"talk_by":[0]},{"name":"fragen","kind":"forum","category":null,"user_limit":null,"audio_quality":"standard","content_warning":"spoiler","require_tag":true,"tags":[{"name":"Frage","emoji":"❓"}],"seen_by":null,"talk_by":null}]}',
         '2026-12-18T08:00:00Z', '2026-12-19T08:00:00Z');
 INSERT INTO server_bans (server_id, user_id, banned_by, reason)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000e',
@@ -369,6 +500,10 @@ INSERT INTO messages (id, channel_id, author_id, content, created_at, system)
 VALUES ('00000000-0000-4000-8000-000000000212', '00000000-0000-4000-8000-000000000103',
         '00000000-0000-4000-8000-00000000000c', 'Cara', now() - interval '1 hour',
         '{"kind":"member_joined","params":{}}');
+INSERT INTO messages (id, channel_id, author_id, content, created_at, webhook_name)
+VALUES ('00000000-0000-4000-8000-000000000216', '00000000-0000-4000-8000-000000000103',
+        '00000000-0000-4000-8000-000000000012', 'Die Eiche ist da.', now() - interval '20 minutes',
+        'Holzlieferung');
 INSERT INTO messages (id, channel_id, author_id, content, created_at, edited_at, mentions,
                       mention_roles, announced_mentions)
 VALUES ('00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-000000000103',
@@ -434,6 +569,50 @@ SELECT '00000000-0000-4000-8000-00000000000a', channel_id, now() - interval '60 
        created_order, id
 FROM messages WHERE id = '00000000-0000-4000-8000-000000000202';
 
+INSERT INTO channels (id, server_id, parent_id, name, kind) VALUES
+  ('00000000-0000-4000-8000-000000000111', '00000000-0000-4000-8000-000000000101',
+   '00000000-0000-4000-8000-00000000010f', 'Welcher Leim für Eiche?', 'post'),
+  ('00000000-0000-4000-8000-000000000112', '00000000-0000-4000-8000-000000000101',
+   '00000000-0000-4000-8000-000000000110', '', 'post');
+INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES
+  ('00000000-0000-4000-8000-000000000213', '00000000-0000-4000-8000-000000000111',
+   '00000000-0000-4000-8000-00000000000b', 'Er soll draußen halten.', now() - interval '2 days'),
+  ('00000000-0000-4000-8000-000000000214', '00000000-0000-4000-8000-000000000111',
+   '00000000-0000-4000-8000-00000000000a', 'Nimm D4.', now() - interval '1 day'),
+  ('00000000-0000-4000-8000-000000000215', '00000000-0000-4000-8000-000000000112',
+   '00000000-0000-4000-8000-00000000000a', '', now() - interval '5 hours');
+INSERT INTO attachments (id, message_id, channel_id, uploader_id, object_key, filename,
+                         content_type, size_bytes, quota_state, width, height)
+VALUES ('00000000-0000-4000-8000-000000000305', '00000000-0000-4000-8000-000000000215',
+        '00000000-0000-4000-8000-000000000112', '00000000-0000-4000-8000-00000000000a',
+        'att/00000000-0000-4000-8000-000000000305', 'hocker.jpg', 'image/jpeg', 8192, 'consumed',
+        800, 600);
+INSERT INTO posts (channel_id, forum_id, author_id, first_message_id, created_at, last_activity_at,
+                   pinned_at, closed_at) VALUES
+  ('00000000-0000-4000-8000-000000000111', '00000000-0000-4000-8000-00000000010f',
+   '00000000-0000-4000-8000-00000000000b', '00000000-0000-4000-8000-000000000213',
+   now() - interval '2 days', now() - interval '1 day', now() - interval '20 hours',
+   now() - interval '19 hours'),
+  ('00000000-0000-4000-8000-000000000112', '00000000-0000-4000-8000-000000000110',
+   '00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-000000000215',
+   now() - interval '5 hours', now() - interval '5 hours', NULL, NULL);
+INSERT INTO post_tags (post_id, tag_id)
+VALUES ('00000000-0000-4000-8000-000000000111', '00000000-0000-4000-8000-000000000e01');
+-- Whoever writes in a post follows it and has read it up to there. Ada
+-- stopped following the question.
+INSERT INTO post_follows (post_id, user_id, server_id, following) VALUES
+  ('00000000-0000-4000-8000-000000000111', '00000000-0000-4000-8000-00000000000b',
+   '00000000-0000-4000-8000-000000000101', true),
+  ('00000000-0000-4000-8000-000000000111', '00000000-0000-4000-8000-00000000000a',
+   '00000000-0000-4000-8000-000000000101', false),
+  ('00000000-0000-4000-8000-000000000112', '00000000-0000-4000-8000-00000000000a',
+   '00000000-0000-4000-8000-000000000101', true);
+INSERT INTO channel_read_state (user_id, channel_id, membership_at, message_at, created_order, message_id)
+SELECT m.author_id, m.channel_id, sm.joined_at, m.created_at, m.created_order, m.id
+FROM messages m JOIN posts p ON p.channel_id = m.channel_id
+JOIN server_members sm ON sm.server_id = '00000000-0000-4000-8000-000000000101'
+  AND sm.user_id = m.author_id;
+
 INSERT INTO channels (id, name, kind, pair_key)
 VALUES ('00000000-0000-4000-8000-000000000107', '', 'dm',
         '00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-00000000000b');
@@ -473,6 +652,14 @@ INSERT INTO messages (id, channel_id, author_id, content, created_at, system) VA
   ('00000000-0000-4000-8000-000000000211', '00000000-0000-4000-8000-00000000010a',
    '00000000-0000-4000-8000-000000000010', 'Gus', now() - interval '30 minutes',
    '{"kind":"group_left","params":{"user":{"id":"00000000-0000-4000-8000-000000000010","name":"Gus"}}}');
+-- The server stopped for the upgrade with Cara and Ada in the call.
+INSERT INTO conversation_calls (channel_id, started_by, started_at, seen_at)
+VALUES ('00000000-0000-4000-8000-00000000010a', '00000000-0000-4000-8000-00000000000c',
+        now() - interval '11 minutes', now() - interval '1 minute');
+INSERT INTO conversation_call_people (channel_id, user_id, state) VALUES
+  ('00000000-0000-4000-8000-00000000010a', '00000000-0000-4000-8000-00000000000c', 'joined'),
+  ('00000000-0000-4000-8000-00000000010a', '00000000-0000-4000-8000-00000000000a', 'joined'),
+  ('00000000-0000-4000-8000-00000000010a', '00000000-0000-4000-8000-00000000000b', 'ringing');
 
 INSERT INTO messages (id, channel_id, author_id, content, created_at, reply_to, system) VALUES
   ('00000000-0000-4000-8000-000000000207', '00000000-0000-4000-8000-000000000105',
@@ -484,7 +671,10 @@ INSERT INTO messages (id, channel_id, author_id, content, created_at, reply_to, 
   ('00000000-0000-4000-8000-000000000209', '00000000-0000-4000-8000-000000000105',
    '00000000-0000-4000-8000-00000000000a', '', now() - interval '2 hours', NULL, NULL),
   ('00000000-0000-4000-8000-00000000020b', '00000000-0000-4000-8000-000000000107',
-   '00000000-0000-4000-8000-00000000000a', 'Was bringst du mit?', now() - interval '1 hour', NULL, NULL);
+   '00000000-0000-4000-8000-00000000000a', 'Was bringst du mit?', now() - interval '1 hour', NULL, NULL),
+  ('00000000-0000-4000-8000-000000000217', '00000000-0000-4000-8000-000000000107',
+   '00000000-0000-4000-8000-00000000000a', 'Call from Ada, 12 min', now() - interval '50 minutes', NULL,
+   '{"kind":"call","params":{"by":{"id":"00000000-0000-4000-8000-00000000000a","name":"Ada"},"seconds":754,"missed":[]}}');
 INSERT INTO messages (id, channel_id, author_id, content, created_at, gif)
 VALUES ('00000000-0000-4000-8000-00000000020a', '00000000-0000-4000-8000-000000000105',
         '00000000-0000-4000-8000-00000000000a',
@@ -714,6 +904,11 @@ async fn previous_release_with_rows(pool: &PgPool) -> (String, i64, String) {
             "{email_token}",
             &hex(&gelabber_api::token::hash(EMAIL_TOKEN)),
         )
+        .replace("{bot_token}", &hex(&gelabber_api::token::hash(BOT_TOKEN)))
+        .replace(
+            "{webhook_token}",
+            &hex(&gelabber_api::token::hash(WEBHOOK_TOKEN)),
+        )
         .replace("{totp_secret}", &hex(&totp_secret));
     sqlx::raw_sql(sqlx::AssertSqlSafe(rows))
         .execute(pool)
@@ -748,11 +943,12 @@ fn find<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no {key} = {value} in {list}"))
 }
 
-/// The test announces the queued tag itself: no app's worker may take it
-/// first.
+/// The test announces the queued tag and ends the call itself: no app's
+/// worker may do it first.
 fn state(pool: &PgPool) -> AppState {
     let mut state = common::state(pool.clone());
     state.workers.server_tags = None;
+    state.workers.calls = None;
     state
 }
 
@@ -776,6 +972,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // with a key; listing the favourites asks Klipy nothing.
     let mut adas_server = common::state_with(pool.clone(), &[("KLIPY_API_KEY", "unused")]);
     adas_server.workers.server_tags = None;
+    adas_server.workers.calls = None;
     adas_server.directory = true;
     adas_server.operators = Arc::new(HashSet::from(["ada@example.test".to_owned()]));
     let mut ada = Client::from_state(adas_server);
@@ -785,7 +982,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(me["username"], "ada", "{me}");
     assert_eq!(me["username_chosen"], true, "{me}");
     assert_eq!(me["locale"], "en", "{me}");
-    assert_eq!(me["time_format"], "auto", "{me}");
+    assert_eq!(me["time_format"], "h12", "{me}");
     assert_eq!(me["pronouns"], "sie/ihr", "{me}");
     assert_eq!(me["accent_color"], "#336699", "{me}");
     assert_eq!(me["bio"], "Baut Möbel", "{me}");
@@ -816,6 +1013,12 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert!(presence["until"].is_string(), "{presence}");
     let typing = get(&mut ada, "/api/me/typing-style").await;
     assert_eq!(typing["style"], "pulse", "{typing}");
+    let display = get(&mut ada, "/api/me/display-settings").await;
+    assert_eq!(
+        display,
+        json!({"autoplay_gifs": false, "link_previews": false, "reactions": false}),
+        "{display}"
+    );
     let favourites = get(&mut ada, "/api/gifs/favourites").await;
     assert_eq!(
         favourites["gifs"],
@@ -938,11 +1141,18 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
             "{server}"
         );
     }
+    // The garden is marked 18+, which she confirmed.
+    assert_eq!(servers[0]["adult"], true, "{servers}");
+    assert_eq!(servers[0]["adult_notice"], false, "{servers}");
 
     let server = get(&mut ada, &format!("/api/servers/{SERVER}")).await;
     let channels = &server["channels"];
     // In the order the managers gave them.
-    assert_eq!(ids_of(channels), [LIMITED, VOICE, TEXT, AFK], "{channels}");
+    assert_eq!(
+        ids_of(channels),
+        [LIMITED, VOICE, TEXT, AFK, FORUM, GALLERY],
+        "{channels}"
+    );
     assert_eq!(
         ids_of(&server["categories"]),
         [VOICE_CATEGORY, CATEGORY],
@@ -953,6 +1163,8 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         (VOICE, "Wohnzimmer", "voice", Value::from(CATEGORY)),
         (LIMITED, "Stammtisch", "text", Value::Null),
         (AFK, "Pause", "voice", Value::Null),
+        (FORUM, "fragen", "forum", Value::Null),
+        (GALLERY, "galerie", "media", Value::Null),
     ] {
         let channel = find(channels, "id", id);
         assert_eq!(channel["name"], name, "{channel}");
@@ -1028,6 +1240,15 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         text["topic"], "Was gerade auf der **Werkbank** liegt",
         "{text}"
     );
+    let forum = find(channels, "id", FORUM);
+    assert_eq!(forum["topic"], "Erst suchen, dann **fragen**", "{forum}");
+    assert_eq!(forum["require_tag"], true, "{forum}");
+    assert_eq!(
+        forum["tags"],
+        json!([{"id": TIP_TAG, "name": "Tipp", "emoji": null},
+               {"id": QUESTION_TAG, "name": "Frage", "emoji": "❓"}]),
+        "{forum}"
+    );
     // Nobody renamed it: each reader sees its name in their own language.
     assert_eq!(voice["starter_key"], "living_room", "{voice}");
     let afk = find(channels, "id", AFK);
@@ -1055,12 +1276,13 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         "{server}"
     );
     assert_eq!(server["needs_rules"], false, "{server}");
-    // Nothing is marked, so nobody is asked (GEL-264).
-    assert_eq!(server["adult"], false, "{server}");
-    assert_eq!(server["adult_notice"], false, "{server}");
+    // Ada confirmed the Stammtisch when it was 18+: she is not asked again
+    // now that it is a spoiler.
+    let warning = &find(channels, "id", LIMITED)["content_warning"];
+    assert_eq!(warning, "spoiler", "{channels}");
     assert_eq!(server["channel_notices"], json!([]), "{server}");
-    // Nobody suggested a colour yet (GEL-232).
-    assert_eq!(server["accent"], json!(null), "{server}");
+    assert_eq!(server["adult"], false, "{server}");
+    assert_eq!(server["accent"], "#8a5a2b", "{server}");
     let starter = find(&server["categories"], "id", VOICE_CATEGORY);
     assert_eq!(starter["name"], "Sprachkanäle", "{starter}");
     assert_eq!(starter["starter_key"], "voice_channels", "{starter}");
@@ -1127,9 +1349,15 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // The limited channel is the role's: Bob, holding it, sees it.
     let bobs_view = get(&mut bob, &format!("/api/servers/{SERVER}")).await;
     find(&bobs_view["channels"], "id", LIMITED);
+    // Its notice still waits for him.
+    assert_eq!(
+        bobs_view["channel_notices"],
+        json!([LIMITED]),
+        "{bobs_view}"
+    );
     // He has not closed the step that offers him roles.
     assert_eq!(bobs_view["role_choice"], true, "{bobs_view}");
-    // He accepted the rules; Cara has not yet.
+    // He accepted the rules; Cara has not yet, and the bot need not.
     assert_eq!(bobs_view["needs_rules"], false, "{bobs_view}");
     let waiting: Vec<bool> = sqlx::query_scalar(
         "SELECT server_member_needs_rules(server_id, user_id) FROM server_members \
@@ -1139,7 +1367,81 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(waiting, [false, false, true]);
+    assert_eq!(waiting, [false, false, true, false]);
+    let member = find(&server["members"], "user_id", BOT);
+    assert_eq!(member["bot"], true, "{member}");
+    let bots = get(&mut ada, &format!("/api/servers/{SERVER}/bots")).await;
+    let bot = find(&bots, "user_id", BOT);
+    assert_eq!(bot["name"], "Leimuhr", "{bot}");
+    assert_eq!(bot["role_ids"], json!([PICKED_ROLE]), "{bot}");
+    assert_eq!(
+        bot["created_by"],
+        json!({"id": ADA, "name": "Ada"}),
+        "{bot}"
+    );
+    assert!(bot["last_used_at"].is_string(), "{bot}");
+    // Its programme still signs in with the token.
+    let mut programme = Client::from_state(state(&pool));
+    let res = programme
+        .send_with(Method::GET, "/api/servers", None, |request| {
+            let named = std::mem::take(request);
+            *request = named.header(AUTHORIZATION, format!("Bot {BOT_TOKEN}"));
+        })
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(ids_of(&res.body), [SERVER], "{}", res.body);
+    let webhooks = get(&mut ada, &format!("/api/servers/{SERVER}/webhooks")).await;
+    let webhook = find(&webhooks, "id", WEBHOOK);
+    assert_eq!(webhook["channel_id"], TEXT, "{webhook}");
+    assert_eq!(webhook["name"], "Holzhandel", "{webhook}");
+    assert_eq!(webhook["allow_mentions"], true, "{webhook}");
+    assert_eq!(webhook["token_end"], "c4c4", "{webhook}");
+    assert_eq!(webhook["created_by"]["id"], ADA, "{webhook}");
+    // One evening has begun and has no end, for the next one two are going,
+    // Bob first.
+    let planned = get(&mut ada, &format!("/api/servers/{SERVER}/events")).await;
+    let planned = &planned["events"];
+    assert_eq!(ids_of(planned), [BEGUN_EVENT, NEXT_EVENT], "{planned}");
+    assert!(planned[0]["ends_at"].is_null(), "{planned}");
+    assert_eq!(planned[0]["going_count"], 0, "{planned}");
+    let next = &planned[1];
+    assert_eq!(next["title"], "Drechselabend", "{next}");
+    assert_eq!(next["description"], "Bringt **Holz** mit", "{next}");
+    assert_eq!(next["channel_id"], VOICE, "{next}");
+    assert!(next["ends_at"].is_string(), "{next}");
+    assert_eq!(next["creator"]["id"], ADA, "{next}");
+    assert_eq!(next["going"], true, "{next}");
+    assert_eq!(ids_of(&next["people"]), [BOB, ADA], "{next}");
+    // The start was announced before the upgrade, and is not again.
+    events::start_due(&common::state(pool.clone()))
+        .await
+        .unwrap();
+    let again: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM server_events \
+                        WHERE notified_at > now() - interval '20 minutes')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!again);
+    let board = get(&mut ada, &format!("/api/servers/{SERVER}/whiteboard")).await;
+    assert_eq!(board["revision"], 7, "{board}");
+    assert_eq!(board["floor"], 2, "{board}");
+    assert_eq!(
+        board["elements"],
+        json!([
+            {"id": STROKE, "author_id": ADA, "z": 3, "revision": 3, "kind": "pen",
+             "data": {"color": "accent", "size": "m", "points": [0, 0, 40, 30]}},
+            {"id": NOTE, "author_id": BOB, "z": 4, "revision": 5, "kind": "note",
+             "data": {"color": "amber", "x": 120, "y": -40, "text": "Leim kaufen"}}
+        ]),
+        "{board}"
+    );
+    assert_eq!(
+        board["removed"],
+        json!([{"id": ERASED, "revision": 7}]),
+        "{board}"
+    );
     // The link that shares the server's structure still shows it.
     let own = get(&mut ada, &format!("/api/servers/{SERVER}/template")).await;
     assert_eq!(
@@ -1161,7 +1463,11 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
                             "seen_by": null, "talk_by": null}],
             "channels": [{"name": "Wohnzimmer", "starter_key": "living_room", "kind": "voice",
                           "category": 0, "user_limit": 8, "audio_quality": "music",
-                          "topic": "Freitags ab acht", "seen_by": null, "talk_by": [0]}]
+                          "topic": "Freitags ab acht", "seen_by": null, "talk_by": [0]},
+                         {"name": "fragen", "kind": "forum", "category": null, "user_limit": null,
+                          "audio_quality": "standard", "content_warning": "spoiler",
+                          "require_tag": true, "tags": [{"name": "Frage", "emoji": "❓"}],
+                          "seen_by": null, "talk_by": null}]
         }),
         "{shared}"
     );
@@ -1176,7 +1482,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // In order; Bob's message only for him stays his.
     assert_eq!(
         ids,
-        [CARA_JOINED, GREETING, PLAN, GIF, ORPHAN_REPLY],
+        [CARA_JOINED, DELIVERY, GREETING, PLAN, GIF, ORPHAN_REPLY],
         "{page}"
     );
     let messages = &page["messages"];
@@ -1187,6 +1493,15 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         "{line}"
     );
     assert_eq!(line["author"]["id"], CARA, "{line}");
+    // The webhook's message, under the name it was sent with.
+    let delivery = find(messages, "id", DELIVERY);
+    assert_eq!(delivery["content"], "Die Eiche ist da.", "{delivery}");
+    assert_eq!(
+        delivery["author"],
+        json!({"id": WEBHOOK, "name": "Holzlieferung", "avatar_url": null, "bot": true,
+               "webhook": true}),
+        "{delivery}"
+    );
     let greeting = find(messages, "id", GREETING);
     assert!(greeting["edited_at"].is_string(), "{greeting}");
     assert_eq!(greeting["mentions"], json!([BOB]), "{greeting}");
@@ -1239,6 +1554,32 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         .await;
     assert_eq!(resent.status, StatusCode::OK, "{}", resent.body);
     assert_eq!(resent.body["id"], PLAN, "{}", resent.body);
+
+    // Bob's question in the forum, pinned and closed. He follows it and has
+    // Ada's answer to read; she stopped following it.
+    for (reader, following, unread) in [(&mut ada, false, 0), (&mut bob, true, 1)] {
+        let page = get(reader, &format!("/api/channels/{FORUM}/posts")).await;
+        assert_eq!(ids_of(&page["pinned"]), [QUESTION_POST], "{page}");
+        assert_eq!(page["posts"], json!([]), "{page}");
+        let post = &page["pinned"][0];
+        assert_eq!(post["title"], "Welcher Leim für Eiche?", "{post}");
+        assert_eq!(post["author"]["id"], BOB, "{post}");
+        assert_eq!(post["excerpt"], "Er soll draußen halten.", "{post}");
+        assert_eq!(post["tag_ids"], json!([QUESTION_TAG]), "{post}");
+        assert_eq!(post["reply_count"], 1, "{post}");
+        assert_eq!(post["closed"], true, "{post}");
+        assert_eq!(post["following"], following, "{post}");
+        assert_eq!(post["unread_count"], unread, "{post}");
+    }
+    let page = get(&mut ada, &format!("/api/channels/{QUESTION_POST}/messages")).await;
+    assert_eq!(ids_of(&page["messages"]), [QUESTION, ANSWER], "{page}");
+    // Her stool in the media channel, without a title.
+    let page = get(&mut ada, &format!("/api/channels/{GALLERY}/posts")).await;
+    assert_eq!(ids_of(&page["posts"]), [STOOL_POST], "{page}");
+    let post = &page["posts"][0];
+    assert_eq!(post["title"], "", "{post}");
+    assert_eq!(ids_of(&post["media"]), [STOOL_PICTURE], "{post}");
+    assert_eq!(post["following"], true, "{post}");
 
     // In the Stammtisch: Bob's poll, which ended, the line that says so,
     // Ada's voice message, and her GIF with a text.
@@ -1358,8 +1699,27 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         [GROUP_ADDED, GROUP_LEFT],
         "{bobs_page}"
     );
+    // Nobody came back into Cara's call after the upgrade: it ends when they
+    // were last seen in it, and Bob missed it.
+    calls::sweep(&state(&pool), &mut calls::Watch::default(), Duration::ZERO)
+        .await
+        .unwrap();
+    let page = get(&mut ada, &format!("/api/channels/{GROUP}/messages")).await;
+    assert_eq!(
+        page["messages"][4]["system"],
+        json!({"kind": "call", "params": {"by": {"id": CARA, "name": "Cara"}, "seconds": 600,
+                                          "missed": [BOB]}}),
+        "{page}"
+    );
     let page = get(&mut ada, &format!("/api/channels/{DM}/messages")).await;
     find(&page["messages"], "content", "Kommst du morgen?");
+    let line = find(&page["messages"], "id", CALL_LINE);
+    assert_eq!(
+        line["system"],
+        json!({"kind": "call", "params": {"by": {"id": ADA, "name": "Ada"}, "seconds": 754,
+                                          "missed": []}}),
+        "{line}"
+    );
     // Ada's poll still runs. Bob voted while she had him blocked: only he
     // reads that vote.
     let poll = &find(&page["messages"], "id", RUNNING_POLL)["poll"];
@@ -1656,11 +2016,67 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         String::from_utf8_lossy(&sent),
         r#"{"note":"a\u0000b","samples":[{"rttMs":1e300}]}"#
     );
-    let theme = get(&mut ada, "/api/me/themes").await;
+    let theme = get(&mut ada, "/api/me/themes/v2").await;
     assert_eq!(
         (theme["active"].clone(), theme["revision"].clone()),
         (json!("light"), json!(3)),
         "{theme}"
+    );
+
+    // The address of the webhook still takes messages.
+    let res = programme
+        .send(
+            Method::POST,
+            &format!("/api/webhooks/{WEBHOOK}/{WEBHOOK_TOKEN}"),
+            Some(json!({ "content": "Die Buche auch." })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    // Counting goes on: Bob's message is one more this week, and he was
+    // active in it before. The webhook is nobody.
+    let res = bob
+        .send(
+            Method::POST,
+            &format!("/api/channels/{TEXT}/messages"),
+            Some(json!({ "content": "Ich hole sie ab" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let stats = get(&mut ada, &format!("/api/servers/{SERVER}/stats")).await;
+    let weeks: Vec<Value> = stats["weeks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|week| {
+            json!([
+                week["joins"],
+                week["leaves"],
+                week["requests"],
+                week["active_members"]
+            ])
+        })
+        .collect();
+    // One and two are told as null.
+    assert_eq!(
+        weeks,
+        [
+            json!([0, 0, 0, 0]),
+            json!([4, null, 5, 3]),
+            json!([null, null, null, 3])
+        ],
+        "{stats}"
+    );
+    assert_eq!(
+        stats["text_channels"],
+        json!([{"channel_id": TEXT, "count": 18}, {"channel_id": FORUM, "count": 3},
+               {"channel_id": GALLERY, "count": null}]),
+        "{stats}"
+    );
+    // In minutes, a begun one counted.
+    assert_eq!(
+        stats["voice_channels"],
+        json!([{"channel_id": VOICE, "count": 91}]),
+        "{stats}"
     );
 
     // The link to her new address, opened in her mail, still moves her there.

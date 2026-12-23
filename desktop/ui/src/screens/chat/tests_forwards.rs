@@ -64,7 +64,7 @@ fn open(
     let api = FakeApi::start(true, move |method, path, body| {
         let dm = |id: &str, name: &str, blocked: bool| {
             json!({
-                "id": id, "kind": "dm", "created_at": "2026-01-01T00:00:00Z", "blocked": blocked,
+                "id": id, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z", "blocked": blocked,
                 "peer": {"id": id.replace("0000000000e", "00000000003"), "name": name},
             })
         };

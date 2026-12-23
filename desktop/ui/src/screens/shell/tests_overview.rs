@@ -17,7 +17,7 @@ fn unread(channel: &str, count: u64) -> Value {
         "channel_id": channel, "server_id": HOME, "read_message_id": null,
         "read_at": null, "read_order": null,
         "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
-        "suppress_everyone": false, "unread_count": count, "mention_count": 0
+        "suppress_everyone": false, "content_hidden": false, "unread_count": count, "mention_count": 0
     })
 }
 

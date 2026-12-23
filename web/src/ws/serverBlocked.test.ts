@@ -46,6 +46,12 @@ const server = (id: string, extra: Partial<Server> = {}): Server => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   ...extra,
 });
 

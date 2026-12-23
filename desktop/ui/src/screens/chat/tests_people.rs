@@ -68,7 +68,7 @@ fn api_route(sent: &Sent, world: &World, method: &str, path: &str, body: &str) -
                 .as_array_mut()?
                 .push(json!("send_messages"));
             detail["members"].as_array_mut()?.push(json!({
-                "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false, "bot": false,
                 "avatar_url": null,
                 "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
                 "accent_color": null, "avatar_decoration": null, "role": "member",
@@ -443,7 +443,7 @@ const DM: &str = "00000000-0000-4000-8000-0000000000d7";
 fn dm_api(content: &'static str, deleted: bool) -> FakeApi {
     FakeApi::start(true, move |method, path, _| {
         let dm = json!({
-            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {
                 "id": JONAS, "name": if deleted { "" } else { "Jonas" },
                 "avatar_url": null, "deleted": deleted
@@ -545,7 +545,7 @@ fn authors_have_the_frame_of_their_member_row_or_dm() {
     let dm = id("00000000-0000-4000-8000-000000000200");
     s.dms = vec![
         serde_json::from_value(json!({
-            "id": dm, "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+            "id": dm, "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
             "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null,
                      "avatar_decoration": "glow", "accent_color": null},
         }))

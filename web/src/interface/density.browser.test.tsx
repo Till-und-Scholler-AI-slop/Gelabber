@@ -54,7 +54,19 @@ const detail: ServerDetail = {
   members,
 };
 const servers = ["Wohnzimmer", "Werkbank", "Lesekreis"].map(
-  (name) => ({ ...detail, id: name, name, rail_folder: null }) as Server,
+  (name) =>
+    ({
+      ...detail,
+      id: name,
+      name,
+      rail_folder: null,
+      stats_since: "2026-12-21T00:00:00Z",
+      adult: false,
+      adult_notice: false,
+      accent: null,
+      whiteboard: true,
+      webhooks: true,
+    }) as Server,
 );
 
 function Lists() {

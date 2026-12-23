@@ -191,6 +191,7 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": [], "member_permissions": [], "blocked": false,
             "categories": [], "members": [], "roles": [],
             "channels": [{
@@ -202,7 +203,7 @@ mod tests {
         .unwrap();
         state.server_details.insert(server, detail);
         let conversation: DirectMessage = serde_json::from_value(json!({
-            "id": dm, "kind": "dm", "created_at": at,
+            "id": dm, "kind": "dm", "callable": false, "created_at": at,
             "peer": { "id": Uuid::from_u128(4), "name": "Anna", "avatar_url": null },
         }))
         .unwrap();
@@ -232,7 +233,7 @@ mod tests {
             "channel_id": post, "server_id": server, "forum_id": forum, "title": "Grüße",
             "following": true, "read_message_id": null, "read_at": null, "read_order": null,
             "membership_at": at, "latest_order": null, "unread_count": 0, "mention_count": 0,
-            "suppress_everyone": false,
+            "suppress_everyone": false, "content_hidden": false,
         }))
         .unwrap();
         state.read.insert(post, row);

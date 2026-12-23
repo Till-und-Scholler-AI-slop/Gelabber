@@ -1596,6 +1596,7 @@ describe("member joined (#621)", () => {
     avatar_url: null,
     joined_at: "2026-11-17T10:00:00Z",
     deactivated: false,
+    bot: false,
     status_text: null,
     accent_color: null,
     avatar_decoration: null,
@@ -1729,6 +1730,7 @@ describe("member left on their own (GEL-22)", () => {
     avatar_url: null,
     joined_at: "2026-11-17T10:00:00Z",
     deactivated: false,
+    bot: false,
     status_text: null,
     accent_color: null,
     avatar_decoration: null,
@@ -1917,6 +1919,7 @@ describe("live profile changes (GEL-278)", () => {
     avatar_url: null,
     joined_at: "2026-11-17T10:00:00Z",
     deactivated: false,
+    bot: false,
     status_text: null,
     accent_color: null,
     avatar_decoration: null,
@@ -1938,6 +1941,7 @@ describe("live profile changes (GEL-278)", () => {
   const dm: DirectMessage = {
     id: "dm-b",
     kind: "dm",
+    callable: true,
     created_at: "2026-11-17T10:00:00Z",
     peer,
   };

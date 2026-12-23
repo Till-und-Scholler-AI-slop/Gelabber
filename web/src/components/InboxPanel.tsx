@@ -233,7 +233,8 @@ function MentionRow({
   const nameOf = useConversationName();
   const { message } = mention;
   const hidden = useContentHidden(
-    mention.server_id && (mention.forum_id ?? message.channel_id),
+    mention.server_id,
+    mention.forum_id ?? message.channel_id,
   );
   const dm =
     mention.server_id === null

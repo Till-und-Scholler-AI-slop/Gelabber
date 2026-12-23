@@ -26,7 +26,7 @@ const LIST_MAX: f32 = 220.0;
 /// deactivated account or a bot, which the API refuses
 /// (serverSettingsSections.ts `canReceive`).
 pub(crate) fn can_receive(detail: &ServerDetail, member: &Member) -> bool {
-    member.user_id != detail.server.owner_id && !member.deactivated && !member.is_bot()
+    member.user_id != detail.server.owner_id && !member.deactivated && !member.bot
 }
 
 /// Who the server can be handed to.
@@ -353,7 +353,7 @@ mod tests {
 
     fn member(id: &str, name: &str, role: &str) -> Value {
         json!({
-            "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
             "avatar_url": null,
             "role_ids": [], "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null, "role": role

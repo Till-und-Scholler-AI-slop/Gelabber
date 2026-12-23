@@ -11,9 +11,7 @@
 //!
 //! [`ChannelKind::Media`]: crate::servers::channel::ChannelKind::Media
 //!
-//! Who sees a post and who writes in it is the forum's setting. Every route
-//! here is a `404` for a client that does not know forums
-//! ([`crate::knows`], remove in v0.33).
+//! Who sees a post and who writes in it is the forum's setting.
 
 pub mod posts;
 pub mod tags;
