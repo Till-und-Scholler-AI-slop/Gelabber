@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 use gelabber_client::store::OpenRing;
-use gelabber_client::{Client, EventFrame, EventKind, EventTap, State};
+use gelabber_client::{Client, EventFrame, EventKind, EventTap, Personal, State};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -1190,7 +1190,7 @@ impl Notifier {
                 )
             });
         let mentioned = !own
-            && ((event.personal && message.mentions.contains(&me))
+            && (event.personal == Personal::Named
                 || rules::mentions_me(
                     &message,
                     me,
@@ -1202,8 +1202,8 @@ impl Notifier {
         if event.t == EventKind::E && !mentioned {
             return None;
         }
-        let addressed =
-            mentioned || (!own && (event.personal || rules::followed_post(state, channel)));
+        let addressed = mentioned
+            || (!own && (event.personal != Personal::No || rules::followed_post(state, channel)));
         if !rules::wants_notification(Some(setting), dm, addressed, cx.server_now) {
             return None;
         }
@@ -1534,7 +1534,7 @@ mod tests {
             i: None,
             d: Some(message),
             r: None,
-            personal: false,
+            personal: Personal::No,
         }
     }
 
@@ -2827,29 +2827,45 @@ mod tests {
         assert!(fake.shown.lock().is_empty());
 
         reply.d.as_mut().unwrap()["id"] = json!(Uuid::new_v4());
-        reply.personal = true;
+        reply.personal = Personal::Named;
         tap(&reply);
-        reply.personal = false;
+        reply.personal = Personal::No;
         tap(&reply);
         notifier.pass(&st, cx(false));
         assert_eq!(fake.shown.lock().len(), 1);
     }
 
     /// The first reply after a quiet time comes as `mp` to all who follow the
-    /// post, whether or not it names them.
+    /// post, whether or not it names them. `@here` does so only for who does
+    /// not ignore it (GEL-207).
     #[test]
-    fn a_reply_from_mp_that_names_nobody_is_no_mention() {
-        let (mut notifier, fake) = notifier();
-        let [me, anna, server, post] = [(); 4].map(|()| Uuid::new_v4());
-        let mut st = state(me);
-        st.server_details.insert(server, detail(server, post));
-        let tap = notifier.tap(Arc::new(|| {}));
-        let mut reply = created(server, post, anna, "Sieben sind es", &[]);
-        reply.personal = true;
-        tap(&reply);
-        notifier.pass(&st, cx(false));
-        let shown = fake.shown.lock().clone();
-        assert_eq!(shown[0].title, "Anna · #allgemein · Runde");
+    fn a_reply_from_mp_is_a_mention_only_where_here_counts() {
+        for (text, here, ignored, title) in [
+            ("Sieben", false, false, "Anna · #allgemein · Runde"),
+            ("@here Sieben", true, true, "Anna · #allgemein · Runde"),
+            ("@here Sieben", true, false, "Anna hat dich erwähnt"),
+        ] {
+            let (mut notifier, fake) = notifier();
+            let [me, anna, server, post] = [(); 4].map(|()| Uuid::new_v4());
+            let mut st = state(me);
+            st.server_details.insert(server, detail(server, post));
+            let row = json!({
+                "channel_id": post, "server_id": server, "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+                "unread_count": 0, "mention_count": 0, "level": "mentions",
+                "muted": false, "muted_until": null, "suppress_everyone": ignored,
+            });
+            st.read.insert(post, serde_json::from_value(row).unwrap());
+            let tap = notifier.tap(Arc::new(|| {}));
+            let named = if here { vec![me] } else { Vec::new() };
+            let mut reply = created(server, post, anna, text, &named);
+            reply.personal = Personal::Reply;
+            tap(&reply);
+            notifier.pass(&st, cx(false));
+            let shown = fake.shown.lock().clone();
+            assert_eq!(shown[0].title, title, "{text}, ignored: {ignored}");
+        }
     }
 
     /// GEL-514: a channel the server's details do not list yet is

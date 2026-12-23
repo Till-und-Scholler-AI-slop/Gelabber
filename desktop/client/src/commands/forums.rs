@@ -14,7 +14,7 @@ use crate::forums::{
     new_post_op, post_op, renames_in_order,
 };
 use crate::http::ApiError;
-use crate::models::{EventFrame, EventKind, PresignRequest};
+use crate::models::{EventFrame, EventKind, Personal, PresignRequest};
 use crate::store::{Notice, OpState, PendingMessage, rejected_uploads};
 
 /// `po` frames of a burst are read together after this long.
@@ -69,9 +69,17 @@ impl Client {
         let Some((query, read, loaded, limit)) = started else {
             return;
         };
+        // A newer read of the list, or another account, wants no more pages.
+        let current = || {
+            self.with_state(|s| {
+                let list = s.post_lists.get(&forum);
+                s.epoch() == epoch && list.is_some_and(|l| l.read == read)
+            })
+        };
         let mut result = self.http().posts(forum, &query, limit, None).await;
         while let Ok(all) = &mut result
             && all.posts.len() < loaded
+            && current()
             && let Some(before) = all.next.take()
         {
             match self.http().posts(forum, &query, limit, Some(before)).await {
@@ -237,13 +245,15 @@ impl Client {
 
     /// `mp`: a message names the account in a post it has no topic for, one
     /// it does not follow or one that was quiet for long. It is announced
-    /// as if the topic had brought it.
+    /// as if the topic had brought it. `named`: it names the account
+    /// personally; a v0.32 server does not say (remove in v0.34).
     pub(super) fn post_mention(
         &self,
         server: Uuid,
         forum: Uuid,
         title: String,
         message: serde_json::Value,
+        named: Option<bool>,
     ) {
         let mut event = EventFrame {
             t: EventKind::C,
@@ -254,7 +264,7 @@ impl Client {
             i: None,
             d: Some(message),
             r: None,
-            personal: true,
+            personal: Personal::Reply,
         };
         let Some(message) = event.message() else {
             return;
@@ -270,6 +280,9 @@ impl Client {
             };
             s.mentioned_posts.insert(post, place);
             let me = s.me()?.id;
+            if named.unwrap_or_else(|| message.mentions.contains(&me)) {
+                event.personal = Personal::Named;
+            }
             // Edited to name the account.
             if event.names_now(me) {
                 event.t = EventKind::E;
@@ -282,7 +295,7 @@ impl Client {
             self.notify(Notice::Message {
                 server,
                 message: Box::new(message),
-                personal: true,
+                personal: event.personal,
             });
             self.tap(&event);
         }

@@ -104,7 +104,7 @@ fn event(t: EventKind, message: u128, content: &str, files: serde_json::Value) -
             "created_at": "2026-12-19T12:30:00Z", "revision": 1, "created_order": 1,
         })),
         r: None,
-        personal: false,
+        personal: crate::Personal::No,
     })
 }
 

@@ -110,6 +110,7 @@ export const operator = defineCatalog(
     "reports.snapshot.join.request": "Auf Anfrage",
     "reports.snapshot.tag": "Server-Tag",
     "reports.place.channel": "Nachricht in {server} · #{channel}",
+    "reports.place.post": "Nachricht in {server} · {post}",
     "reports.place.dm": "Nachricht in einer Direktnachricht",
     "reports.place.account": "Profil",
     // What the person showed in the server they were reported from (GEL-94).
@@ -582,6 +583,7 @@ export const operator = defineCatalog(
     "reports.snapshot.join.request": "On request",
     "reports.snapshot.tag": "Server tag",
     "reports.place.channel": "Message in {server} · #{channel}",
+    "reports.place.post": "Message in {server} · {post}",
     "reports.place.dm": "Message in a direct message",
     "reports.place.account": "Profile",
     "reports.serverProfile.title": "Server profile in {server}",

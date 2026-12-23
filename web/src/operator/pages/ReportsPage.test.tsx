@@ -168,6 +168,27 @@ describe("Meldungen page", () => {
     expect(html).toContain("Keine offenen Meldungen.");
   });
 
+  // GEL-272; a report from before v0.33 has no forum, a picture's post no
+  // title (GEL-276).
+  it.each([
+    ["the channel", { name: "allgemein" }, "Filmclub · #allgemein"],
+    [
+      "the forum and the post",
+      { name: "Wer kommt?", forum_name: "hilfe" },
+      "Filmclub · hilfe › Wer kommt?",
+    ],
+    [
+      "the media channel",
+      { name: "", forum_name: "fotos" },
+      "Filmclub · fotos",
+    ],
+  ])("says that a message was in %s", (_, channel, place) => {
+    fixture.result = {
+      data: page([messageReport({ channel: { id: "c1", ...channel } })]),
+    };
+    expect(render()).toContain(`>Nachricht in ${place}</span>`);
+  });
+
   it("draws server, reason, details, reporter and time", () => {
     fixture.result = {
       data: page([

@@ -3984,4 +3984,55 @@ mod tests {
         assert_eq!(location.path, format!("/s/{HOME}/settings"));
         assert_eq!(location.fragment, "server-settings-rollen");
     }
+
+    /// The server takes 200 single members: the dialog says so and offers
+    /// nobody more until one of them goes.
+    #[test]
+    fn the_channel_dialog_says_when_no_more_single_members_fit() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        use crate::app::testkit::{FakeApi, HOME, SPIELE, launcher, wait_for_label, workspace};
+        use crate::platform::paths::testing::TempConfig;
+
+        const MAX: &str = "Höchstens 200 einzelne Mitglieder.";
+        let _config = TempConfig::new("channel-members-max");
+        let user = |n: u128| Uuid::from_u128(0x5000 + n);
+        let api = FakeApi::start(true, move |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", &format!("/servers/{HOME}")) {
+                let members = reply.body["members"].as_array_mut().expect("members");
+                members.push(serde_json::json!({
+                    "user_id": user(0), "name": "Ada", "username": "ada", "deactivated": false,
+                    "avatar_url": null, "joined_at": "2026-01-01T00:00:00Z",
+                    "status_text": null, "accent_color": null, "avatar_decoration": null,
+                    "role": "member", "role_ids": []
+                }));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        harness.set_size(egui::vec2(1280.0, 1200.0));
+        wait_for_label(&mut harness, "musik");
+        let spiele: Channel = serde_json::from_value(serde_json::json!({
+            "id": SPIELE, "server_id": HOME, "category_id": null, "name": "spiele",
+            "kind": "text", "created_at": "2026-01-01T00:00:00Z", "limited": true,
+            "role_ids": [], "member_ids": (0..200).map(user).collect::<Vec<_>>(),
+        }))
+        .expect("channel");
+        let home: Uuid = HOME.parse().expect("id");
+        open_channel(&harness.ctx.clone(), home, Some(&spiele), None);
+        wait_for_label(&mut harness, MAX);
+        let full = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.get_by_role_and_label(Role::Button, "Mitglied hinzufügen")
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(full(&harness));
+
+        click_role(&mut harness, Role::Button, "Ada entfernen");
+        harness.run_steps(4);
+        assert!(harness.query_by_label(MAX).is_none());
+        assert!(!full(&harness));
+    }
 }

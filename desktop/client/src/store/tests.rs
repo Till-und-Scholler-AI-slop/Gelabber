@@ -2016,7 +2016,7 @@ pub(super) fn server_event(t: EventKind, user: Option<Uuid>, d: serde_json::Valu
         i: user,
         d: Some(d),
         r: None,
-        personal: false,
+        personal: crate::Personal::No,
     }
 }
 

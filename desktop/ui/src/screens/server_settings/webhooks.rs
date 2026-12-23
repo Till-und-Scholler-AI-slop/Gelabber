@@ -50,6 +50,9 @@ pub(crate) struct Webhooks {
     token: Load<NewWebhook>,
     deleting: Option<(Uuid, Pending<Result<(), ApiError>>)>,
     dialog: Option<Dialog>,
+    /// Changes that apply at once, still on their way when their dialog
+    /// closed.
+    late: Vec<Pending<Result<Webhook, ApiError>>>,
     secret: Option<Secret>,
 }
 
@@ -102,6 +105,18 @@ impl Webhooks {
             }
             Some(Err(e)) => self.refused(ui, &e),
             None => {}
+        }
+        for pending in std::mem::take(&mut self.late) {
+            match pending.take() {
+                None => self.late.push(pending),
+                // Not one deleted meanwhile.
+                Some(Ok(webhook)) if self.find(webhook.id).is_some() => self.put(webhook),
+                Some(Ok(_)) => {}
+                Some(Err(e)) if e.code() == "permission_not_held" => {
+                    self.status.error(ui, texts::webhooks_mentions_refused());
+                }
+                Some(Err(e)) => self.refused(ui, &e),
+            }
         }
         if let Some((webhook, pending)) = self.deleting.take() {
             match pending.take() {
@@ -177,9 +192,12 @@ impl Webhooks {
                         self.put(webhook);
                         self.dialog = Some(dialog);
                     }
-                    Next::Saved(webhook) => self.put(webhook),
+                    Next::Saved(webhook) => {
+                        self.late.extend(dialog.applying());
+                        self.put(webhook);
+                    }
                     Next::Made(made) => self.made(app, made),
-                    Next::Close => {}
+                    Next::Close => self.late.extend(dialog.applying()),
                 }
             }
         }
@@ -427,6 +445,12 @@ impl Dialog {
         }
     }
 
+    /// What applies without "Speichern" and has no answer yet.
+    fn applying(self) -> impl Iterator<Item = Pending<Result<Webhook, ApiError>>> {
+        let mentions = self.mentions.map(|(_, pending)| pending);
+        self.picture.into_iter().chain(mentions)
+    }
+
     /// What the server answered meanwhile.
     fn poll(&mut self) -> Option<Next> {
         match poll(&mut self.creating) {
@@ -671,6 +695,7 @@ mod tests {
                         Reply::error(403, "permission_not_held")
                     }
                     "PATCH" => Reply::json(named(&body["name"])),
+                    "DELETE" if rest.ends_with("/avatar") => Reply::json(named(&Value::Null)),
                     _ => Reply::status(204, Value::Null),
                 });
             }
@@ -786,6 +811,36 @@ mod tests {
         harness.key_press(egui::Key::Enter);
         wait_for_label(&mut harness, &format!("CI Nord #allgemein · {ABOUT}"));
         assert_eq!(sent_to(&sent, &one), Some(json!({"name": "CI Nord"})));
+    }
+
+    /// Closed before the server answered: the list still learns of it.
+    #[test]
+    fn a_picture_saved_after_its_dialog_closed_reaches_the_list() {
+        let _config = TempConfig::new("server-webhooks-picture");
+        let sent: Sent = Arc::default();
+        let mut pictured = webhook(CI, ALLGEMEIN, "CI");
+        pictured["avatar_url"] = "/api/avatars/webhook".into();
+        let api = api(&sent, vec![pictured]);
+        let mut harness = launcher(&api, &settings());
+        let removable = |h: &Harness<'_, Launcher>| {
+            h.query_by_role_and_label(Role::Button, "Entfernen")
+                .is_some()
+        };
+        wait_for_label(&mut harness, &format!("CI #allgemein · {ABOUT}"));
+        click_far(&mut harness, "CI bearbeiten");
+        wait_for(&mut harness, "the picture", removable);
+        // The stand-in answers once it can note the request.
+        let held = sent.lock();
+        click_last(&mut harness, Role::Button, "Entfernen");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the dialog to close", |h| {
+            h.query_by_label("Webhook bearbeiten").is_none()
+        });
+        drop(held);
+        click_far(&mut harness, "CI bearbeiten");
+        wait_for_label(&mut harness, "Webhook bearbeiten");
+        wait_for(&mut harness, "no picture", |h| !removable(h));
     }
 
     /// Both end the address, so both ask first.

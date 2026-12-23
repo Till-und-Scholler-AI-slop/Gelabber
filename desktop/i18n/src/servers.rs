@@ -545,6 +545,16 @@ pub fn channel_member_add(name: &str) -> String {
     }
 }
 
+/// Beside "Mitglied hinzufügen" once the channel has them:
+/// "Höchstens {max} einzelne Mitglieder."
+pub fn channel_members_max(max: u64) -> String {
+    let max = crate::intl::count(max);
+    match get() {
+        Locale::De => format!("Höchstens {max} einzelne Mitglieder."),
+        Locale::En => format!("{max} individual members at most."),
+    }
+}
+
 /// The member list's header in a limited channel: "Zugriff: {summary}".
 pub fn channel_access_header(summary: &str) -> String {
     match get() {

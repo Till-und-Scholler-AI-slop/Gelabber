@@ -914,6 +914,7 @@ async fn a_mention_in_a_post_reaches_whoever_does_not_follow_it(pool: PgPool) {
     assert_eq!(frame["t"], "eins");
     assert_eq!(frame["d"]["content"], text);
     assert_eq!(frame["d"]["channel_id"], post.as_str());
+    assert_eq!(frame["p"], true);
     assert!(
         unread_of(&mut w.cem, &post).await.is_none(),
         "a mention makes nobody follow"
@@ -954,6 +955,49 @@ async fn a_reply_that_wakes_a_post_reaches_its_followers(pool: PgPool) {
         until(&mut bob, |f| f["op"] == "fp").await;
     }
     assert!(unread_of(&mut w.bob, &post).await.is_some());
+}
+
+/// `@here` in a woken post reaches a follower who may ignore it; `p` tells it
+/// from a message that names them, which an answer to theirs only does
+/// through what `mp` leaves out.
+#[sqlx::test]
+async fn a_woken_post_says_whether_the_reply_names_its_follower(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let w = &mut world(&state).await;
+    let post = opened(&mut w.bob, &w.forum, "eins").await;
+    let messages = format!("/api/channels/{post}/messages");
+    let first = id(&get(&mut w.bob, &messages).await["messages"][0]);
+    let bob = w.bob.user_id().to_owned();
+    let path = format!("/api/servers/{}/roles", w.server);
+    let role = json!({"name": "Hilfe", "color": "blue", "mentionable": true});
+    let role = id(&fine(
+        call(&mut w.ada, Method::POST, &path, Some(role)).await,
+    ));
+    let path = format!("/api/servers/{}/members/{bob}/roles", w.server);
+    let held = json!({"role_ids": [role]});
+    fine(call(&mut w.ada, Method::PUT, &path, Some(held)).await);
+    let mut socket = socket(addr, &w.bob, NEW).await;
+
+    for (body, personal) in [
+        (json!({"content": "@here noch aktuell?"}), false),
+        (json!({"content": "@everyone noch aktuell?"}), false),
+        (json!({"content": format!("<@{bob}> noch aktuell?")}), true),
+        (
+            json!({"content": format!("<@&{role}> noch aktuell?")}),
+            true,
+        ),
+        (json!({"content": "noch aktuell?", "reply_to": first}), true),
+        (json!({"content": "noch aktuell?"}), false),
+    ] {
+        sqlx::query("UPDATE posts SET last_activity_at = now() - interval '31 days'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        fine(call(&mut w.ada, Method::POST, &messages, Some(body.clone())).await);
+        let frame = until(&mut socket, |f| f["op"] == "mp").await;
+        assert_eq!(frame["d"]["content"], body["content"]);
+        assert_eq!(frame["p"], personal, "{frame}");
+    }
 }
 
 /// A copy and a scheduled message name the post's forum with its id, whose
@@ -1013,4 +1057,39 @@ async fn the_statistics_count_the_posts_messages_for_the_forum(pool: PgPool) {
         .await,
     );
     assert_eq!(get(&mut w.ada, &path).await["text_channels"], forum);
+}
+
+/// A report names the post and its forum; a picture's post without a title
+/// (GEL-276) has its channel alone.
+#[sqlx::test]
+async fn a_report_names_the_post_and_its_forum(pool: PgPool) {
+    let w = &mut world(&common::state(pool.clone())).await;
+    let gallery = make_gallery(w).await;
+    let picture = upload_text(&mut w.bob, &gallery, "a.txt").await;
+    let untitled = json!({"title": "", "content": "", "attachment_ids": [picture]});
+    let untitled = id(&fine(open(&mut w.bob, &gallery, untitled).await));
+    let titled = opened(&mut w.bob, &w.forum, "eins").await;
+    for (post, named) in [
+        (
+            &titled,
+            json!({"id": titled, "name": "eins", "forum_name": "hilfe"}),
+        ),
+        (
+            &untitled,
+            json!({"id": untitled, "name": "", "forum_name": "fotos"}),
+        ),
+    ] {
+        let messages = get(&mut w.cem, &format!("/api/channels/{post}/messages")).await;
+        let path = format!("/api/messages/{}/reports", id(&messages["messages"][0]));
+        let body = json!({"reason": "spam"});
+        let filed = id(&fine(
+            call(&mut w.cem, Method::POST, &path, Some(body)).await,
+        ));
+        let snapshot: Value = sqlx::query_scalar("SELECT snapshot FROM reports WHERE id = $1")
+            .bind(uuid::Uuid::parse_str(&filed).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(snapshot["channel"], named);
+    }
 }

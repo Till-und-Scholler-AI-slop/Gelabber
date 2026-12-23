@@ -43,6 +43,8 @@ pub(super) struct Bots {
     token: Option<(String, Pending<Result<BotToken, ApiError>>)>,
     deleting: Load<()>,
     dialog: Option<Dialog>,
+    /// Pictures still on their way when their dialog closed.
+    pictures: Vec<Pending<Result<Bot, ApiError>>>,
     secret: Option<Secret>,
 }
 
@@ -106,6 +108,16 @@ impl Bots {
                 Some(Err(e)) => self.refused(ui, &e),
             }
         }
+        for pending in std::mem::take(&mut self.pictures) {
+            match pending.take() {
+                None => self.pictures.push(pending),
+                Some(Ok(_)) => {
+                    self.reload(app, server);
+                    app.client.refresh_server(server);
+                }
+                Some(Err(e)) => self.refused(ui, &e),
+            }
+        }
         match poll(&mut self.deleting) {
             Some(Ok(())) => {
                 self.reload(app, server);
@@ -159,11 +171,12 @@ impl Bots {
                         self.dialog = Some(dialog);
                     }
                     Next::Done(made) => {
+                        self.pictures.extend(dialog.picture);
                         self.secret = made.map(|made| secret(dialog.form.name(), made));
                         self.reload(app, server);
                         app.client.refresh_server(server);
                     }
-                    Next::Close => {}
+                    Next::Close => self.pictures.extend(dialog.picture),
                 }
             }
         }
@@ -569,6 +582,10 @@ mod tests {
                         bots[0]["name"] = name();
                         Reply::json(bots[0].clone())
                     }
+                    ("DELETE", one) if one.ends_with("/avatar") => {
+                        bots[0]["avatar_url"] = Value::Null;
+                        Reply::json(bots[0].clone())
+                    }
                     ("DELETE", _) => {
                         bots.clear();
                         Reply::status(204, Value::Null)
@@ -688,6 +705,36 @@ mod tests {
             sent_to(&sent, &format!("PATCH /servers/{HOME}/bots/{WETTER}")),
             Some(json!({"name": "Wetterbot"}))
         );
+    }
+
+    /// Closed before the server answered: the list still learns of it.
+    #[test]
+    fn a_picture_saved_after_its_dialog_closed_reaches_the_list() {
+        let _config = TempConfig::new("server-bots-picture");
+        let sent: Sent = Arc::default();
+        let mut pictured = bot(WETTER, "Wetter");
+        pictured["avatar_url"] = "/api/avatars/bot".into();
+        let api = api(&sent, vec![pictured]);
+        let mut harness = launcher(&api, &settings());
+        let removable = |h: &Harness<'_, Launcher>| {
+            h.query_by_role_and_label(Role::Button, "Entfernen")
+                .is_some()
+        };
+        wait_for_label(&mut harness, &format!("Wetter {ABOUT}"));
+        click_far(&mut harness, "Wetter bearbeiten");
+        wait_for(&mut harness, "the picture", removable);
+        // The stand-in answers once it can note the request.
+        let held = sent.lock();
+        click_last(&mut harness, Role::Button, "Entfernen");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the dialog to close", |h| {
+            h.query_by_label("Bot bearbeiten").is_none()
+        });
+        drop(held);
+        click_far(&mut harness, "Wetter bearbeiten");
+        wait_for_label(&mut harness, "Bot bearbeiten");
+        wait_for(&mut harness, "no picture", |h| !removable(h));
     }
 
     /// Both end the bot's token, so both ask first.

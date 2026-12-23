@@ -1872,9 +1872,9 @@ pub enum LiveFrame {
     },
 }
 
-/// A message of a post the account does not follow mentions it (GEL-272):
-/// its clients hold no such post, so the frame says what a notification
-/// shows.
+/// A message of a post whose topic the account's clients do not have
+/// (GEL-272): it names the account in one it does not follow, or wakes one
+/// it follows. The frame says what a notification shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PostMention {
     pub s: Uuid,
@@ -1882,8 +1882,19 @@ pub struct PostMention {
     pub c: Uuid,
     /// The post's title.
     pub t: String,
-    /// The message, as the post's event stream has it.
+    /// The message, as the post's event stream has it, without what it
+    /// answers.
     pub d: Value,
+    /// It names the account personally (`names_personally`), not only
+    /// through `@everyone` or `@here`. An API of v0.32 beside this one sends
+    /// none, as its clients take every mention in the frame for such a one
+    /// (remove in v0.34).
+    #[serde(default = "named")]
+    pub p: bool,
+}
+
+fn named() -> bool {
+    true
 }
 
 /// News of a friend or message request for its popup (GEL-242), on `fr`

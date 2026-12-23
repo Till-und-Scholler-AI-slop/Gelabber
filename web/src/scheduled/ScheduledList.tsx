@@ -417,8 +417,10 @@ function Target({
 }) {
   const t = useT(chat);
   // A post's title waits for the forum's content notice (GEL-264).
+  const inServer = target.kind === "channel" ? target : null;
   const hidden = useContentHidden(
-    (target.kind === "channel" && target.forum_id) || null,
+    inServer?.server_id ?? null,
+    inServer?.forum_id ?? null,
   );
   if (target.kind === "dm") {
     if (!target.peer)

@@ -337,36 +337,62 @@ describe("the inbox's mentions", () => {
     expect(voice).toContain("Film läuft");
   });
 
-  // GEL-272: a post goes by its forum, whose row the unread rows have.
-  it("say only where before the content warning of a post's forum is confirmed", async () => {
-    client.setQueryData(
-      readKey({ userId: ME, generation: scopeGeneration() }),
-      [row("hilfe", wohnzimmer.id, 0, { content_hidden: true })],
-    );
-    fixture.pages = {
-      first: {
-        mentions: [
+  // GEL-272: a post goes by its forum. The server's detail knows of a new
+  // warning before the unread rows are read again.
+  it.each([
+    ["the forum's unread row", true, false],
+    ["the server, before the rows", false, true],
+    ["the server, for a forum without a row", undefined, true],
+  ])(
+    "say only where before the content warning of a post's forum is confirmed, as %s says",
+    async (_, content_hidden, marked) => {
+      client.setQueryData(
+        readKey({ userId: ME, generation: scopeGeneration() }),
+        content_hidden === undefined
+          ? [row("allgemein", wohnzimmer.id, 0)]
+          : [row("hilfe", wohnzimmer.id, 0, { content_hidden })],
+      );
+      if (marked) {
+        const known = detail(wohnzimmer, [["hilfe", "hilfe", "text"]]);
+        client.setQueryData(
+          serverKeys.detail(ME, scopeGeneration(), wohnzimmer.id),
           {
-            ...inServer(
-              message(9, "frage", [BO, "Bo"], `Er stirbt, <@${ME}>`),
-              wohnzimmer,
-              "Regelfrage",
-            ),
-            channel_kind: "post",
-            forum_name: "hilfe",
-            forum_id: "hilfe",
+            ...known,
+            channels: known.channels.map((channel) => ({
+              ...channel,
+              content_warning: "spoiler" as const,
+            })),
+            channel_notices: ["hilfe"],
           },
-        ],
-        has_more: false,
-      },
-    };
-    await mount();
-    showInbox({ tab: "mentions" });
-    await expect.poll(mentionLinks).toHaveLength(1);
-    const [hidden] = mentionLinks();
-    expect(hidden).toContain("Wird erst angezeigt, wenn du den Kanal öffnest.");
-    expect(hidden).not.toMatch(/Er stirbt|Bo|Regelfrage/);
-  });
+        );
+      }
+      fixture.pages = {
+        first: {
+          mentions: [
+            {
+              ...inServer(
+                message(9, "frage", [BO, "Bo"], `Er stirbt, <@${ME}>`),
+                wohnzimmer,
+                "Regelfrage",
+              ),
+              channel_kind: "post",
+              forum_name: "hilfe",
+              forum_id: "hilfe",
+            },
+          ],
+          has_more: false,
+        },
+      };
+      await mount();
+      showInbox({ tab: "mentions" });
+      await expect.poll(mentionLinks).toHaveLength(1);
+      const [hidden] = mentionLinks();
+      expect(hidden).toContain(
+        "Wird erst angezeigt, wenn du den Kanal öffnest.",
+      );
+      expect(hidden).not.toMatch(/Er stirbt|Bo|Regelfrage/);
+    },
+  );
 
   it("lists them newest first without blocked people, and asks for the next page below the last one", async () => {
     await mount();

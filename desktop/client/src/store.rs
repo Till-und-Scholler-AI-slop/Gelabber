@@ -371,7 +371,7 @@ pub enum Notice {
         server: Uuid,
         message: Box<Message>,
         /// As [`crate::EventFrame::personal`].
-        personal: bool,
+        personal: crate::Personal,
     },
     /// An operator blocked the server: like a kick it leaves the server's
     /// view, but the server stays listed, marked.
