@@ -117,10 +117,12 @@ fn row(s: State, c: app.base.Core, server: model.Id<model.Server>, realm: app.ba
     let on = s.members.ticked.contains(user)
     let ticks = !owner && !bot && user != c.me
     if c.can(server, .ManageJoins) || c.can(server, .Manage) {
-        let press = b.on(.Press, .Tick(user))
-        b.enter(view.Node { kind: .Check, look: "mod-tick", label: lang.moderation.choose(c.language, name), flags: (if on { view.CHECKED } else { 0 }) | (if ticks { 0 } else { view.DISABLED }), on: [press] })
-        kit.tick(mut b, on, false)
-        b.leave()
+        if ticks {
+            let press = b.on(.Press, .Tick(user))
+            b.enter(view.Node { kind: .Check, look: "mod-tick", label: lang.moderation.choose(c.language, name), flags: if on { view.CHECKED } else { 0 }, on: [press] })
+            kit.tick(mut b, on, false)
+            b.leave()
+        } else { b.leaf(view.Node { kind: .Col, look: "mod-gap", flags: view.QUIET }) }
     }
     kit.avatar(mut b, name, user.n, 32)
     b.enter(view.Node { kind: .Row, look: if phone { "mod-cells-phone" } else { "mod-cells" } })
@@ -134,18 +136,18 @@ fn row(s: State, c: app.base.Core, server: model.Id<model.Server>, realm: app.ba
         }
         if c.people.get_view(user) is .Some(p) { b.words(.Para, "field-hint", "@${p.username}") }
     }
-    b.el(.Col, "mod-lines") { mut b =>
+    b.el(.Col, if phone { "mod-lines" } else { "mod-came" }) { mut b =>
         b.words(.Para, "mod-small", lang.moderation.joined(c.language, lang.Moment.at(m.joined_ms, c.zone_min).date(c.language)))
         if s.members.came.get_view(user) is .Some(came) {
             let by = match came { .Link { by: .Some(u), .. } => c.person(u), _ => "" }
             b.words(.Para, "field-hint", lang.moderation.came(c.language, came, by))
         }
     }
-    b.el(.Row, "mod-roles") { mut b => for r in realm.board.roles { if m.roles.contains(r.id) { role_chip(r, mut b) } } }
+    b.el(.Row, if phone { "mod-roles-phone" } else { "mod-roles" }) { mut b => for r in realm.board.roles { if m.roles.contains(r.id) { role_chip(r, mut b) } } }
     b.leave()
     if has_rows(c, server, user) {
         kit.menu_button(mut b, kit.Button { label: lang.moderation.menu(c.language, name), icon: "more", words: false, tone: .Bare, small: true }, view.mix(user.n.to_u64(), 62)) { mut b => person_rows(c, server, user, mut b) }
-    }
+    } else if !phone { b.leaf(view.Node { kind: .Col, look: "mod-gap", flags: view.QUIET }) }
     b.leave()
 }
 

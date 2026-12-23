@@ -93,7 +93,7 @@ test "SRV-180 several members are removed at once, and who stays is named" {
     let (p, w) = open_mod("members", 1280, true)
     p.press("Zugfahrerin auswählen")
     p.press("Till auswählen")
-    p.press_disabled("Rafi auswählen")
+    assert !p.has("Rafi auswählen")
     assert p.says("2 ausgewählt")
     // Till becomes somebody whom Mira cannot remove while she chooses.
     let _ = p.fake.role(p.fake.servers[0].owner, .Members { server: p.sofa(), role: w.roles.moderation, add: [p.fake.person("till")], remove: [] })?
