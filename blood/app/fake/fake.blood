@@ -16,6 +16,13 @@ pub struct Fake {
     invites: Vec<model.Invite> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
+    contact: model.Contact.Start = model.Contact.Start { instance: "chat.example.test" }
+    operator: Option<model.Operator.Start> = .None
+    /// What is wrong with the installation.
+    warnings: Vec<model.Operator.Warning> = []
+    officials: Vec<model.Official> = []
+    feedback: Vec<model.Feedback> = []
+    setup: Map<model.Setting, str> = Map.new()
     /// Up to where the client's person has read. Rooms without an entry are read.
     reads: Vec<model.Notify.Mark> = []
     notice: notice.Settings = notice.Settings {}
@@ -397,6 +404,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
         public: PUBLIC.clone()
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members }, notify: f.notify_start(me)
+        contact: f.contact.clone(), operator: f.operator.clone()
     } })
 }
 
@@ -405,6 +413,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
     let key = match c {
         .Server(.Create { key, .. } | .AddRoom { key, .. }) => key.clone()
         .Invite(.Make { key, .. }) => key.clone()
+        .Contact(.Feedback(.Send { key, .. })) => key.clone()
         .Message(.Send { key, .. } | .Forward { key, .. }) => key.clone()
         _ => ""
     }
@@ -519,7 +528,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         }
         .Message(.Typing { .. }) => .Done
         .Message(.Crowd { .. }) => .Message(.Crowd(f.crowd))
-        .Contact(_) | .Operator(_) => fail .Missing
+        .Contact(x) => f.contact_act(me, x)?
+        .Operator(x) => f.operate(x)?
         .File(c) => .File(f.file_act(c)?)
     }
 }

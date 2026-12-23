@@ -1,0 +1,73 @@
+#!/bin/sh
+# usage: tools/deploy-test.sh : runs the image `gelabber:latest` with our Compose file under a name of its own and
+# uses it as deploy/ and docs/HOSTING.md say: HTTPS, health, a crash, both kinds of backup, both restores.
+# Needs Docker, age and the image (docker compose build in deploy/), and a folder that Docker can see: with
+# colima one in your home. Leaves nothing behind.
+set -eu
+cd "$(dirname "$0")/../deploy"
+dir=$(mktemp -d); port=${PORT:-28443}
+cat > "$dir/ports.yaml" <<YAML
+services:
+  caddy:
+    ports: !override ["127.0.0.1:$port:$port"]
+YAML
+export COMPOSE_PROJECT_NAME="gelabber-test-$$" COMPOSE_FILE="$PWD/compose.yaml:$dir/ports.yaml" COMPOSE_ENV_FILES=/dev/null
+export GELABBER_PUBLIC="https://localhost:$port" GELABBER_OPERATORS=till@example.org GELABBER_MAIL=folder:/data/mail
+trap 'docker compose down -v --timeout 6 >/dev/null 2>&1 || :; rm -rf "$dir"' EXIT
+url=$GELABBER_PUBLIC
+get() { curl -sk --max-time 10 "$@"; }
+# expect WHAT WANTED GOT
+expect() { case "$3" in $2) echo "ok: $1";; *) echo "FAILED: $1: wanted $2, got $3"; docker compose logs server | tail -20; exit 1;; esac; }
+up() {
+    docker compose up -d --wait --wait-timeout 60 --no-build >"$dir/up" 2>&1 || expect "it starts" yes "$(tail -3 "$dir/up")"
+    # A Mac needs a moment until it hands the port on.
+    for _ in $(seq 50); do get -o /dev/null "$url/ready" && return; sleep 0.1; done
+    expect "the port answers" yes no
+}
+sign_in() { get -o /dev/null -w '%{http_code}' "$url/api/sign-in" -d '{"email":"till@example.org","password":"right horse"}'; }
+shell() { docker compose run --rm --no-deps -T server "$@"; }
+# In a folder of our own, so that each restore starts from nothing.
+empty() { docker compose down --timeout 6 >/dev/null 2>&1; docker volume rm "${COMPOSE_PROJECT_NAME}_data" >/dev/null; }
+
+up; echo "ok: one command starts it, healthy"
+expect "HTTPS through Caddy" '*<title>*' "$(get "$url/")"
+expect "HTTPS stays HTTPS" '*max-age=31536000*' "$(get -D - -o /dev/null "$url/" | grep -i strict-transport)"
+expect "the demo is in the image" 200 "$(get -o /dev/null -w '%{http_code}' "$url/demo/index.html")"
+expect "the numbers stay inside" 404 "$(get -o /dev/null -w '%{http_code}' "$url/metrics")"
+expect "register" 201 "$(get -o /dev/null -w '%{http_code}' "$url/api/register" -d '{"email":"till@example.org","password":"right horse","name":"Till","username":"till"}')"
+expect "the client's own address in the log" '*"path":"/api/register"*' "$(docker compose logs --no-log-prefix server | grep api/register)"
+expect "nothing to write to but its folders" '*Read-only*' "$(docker compose exec -T server touch /usr/x 2>&1 || :)"
+expect "not root" 1000 "$(docker compose exec -T server id -u | tr -d '\r')"
+
+# From outside: a container's first process cannot be killed from the inside, and `docker kill` counts as a wish.
+box=$(docker compose ps -q server)
+docker run --rm --pid=host --privileged --user 0 gelabber:latest sh -c "kill -9 $(docker inspect --format '{{.State.Pid}}' "$box")"
+for _ in $(seq 50); do [ "$(docker inspect --format '{{.RestartCount}}' "$box")" = 0 ] || break; sleep 0.1; done
+expect "Docker starts it again after a crash" 1 "$(docker inspect --format '{{.RestartCount}}' "$box")"
+up; expect "with everything that was there" 200 "$(sign_in)"
+
+expect "the first daily backup" 'gelabber-*.db' "$(docker compose exec -T server sh -c 'ls /backups | grep db$ | head -1')"
+expect "a backup by command" 'ok: *' "$(docker compose exec -T server gelabber backup /backups 2>&1 | tail -1)"
+age-keygen -o "$dir/key" 2>/dev/null; to=$(age-keygen -y "$dir/key")
+expect "a wrong recipient stops nothing" '*does not accept*' "$(./backup.sh age1wrong "$dir/out" 2>&1)"
+file=$(./backup.sh "$to" "$dir/out")
+expect "an encrypted backup" "$dir/out/gelabber-*.tar.age" "$file"
+expect "nothing readable left behind" "" "$(ls "$dir/out" | grep -v 'age$'; docker compose exec -T server ls /run/gelabber)"
+
+empty
+shell sh -euc 'cp "$(ls /backups/gelabber-*.db | tail -1)" /data/gelabber.db; cp -R /backups/files /data/files'
+up; expect "the account is back from the daily backup" 200 "$(sign_in)"
+
+empty
+age -d -i "$dir/key" "$file" | shell sh -euc 'tar -xf - -C /data; mv /data/gelabber-*.db /data/gelabber.db'
+up; expect "the account is back from the encrypted file" 200 "$(sign_in)"
+
+# Behind the operator's own proxy: no Caddy, and plain HTTP on a port of this machine only.
+docker compose down --timeout 6 >/dev/null 2>&1
+export COMPOSE_FILE="$PWD/compose.yaml:$PWD/compose.proxy.yaml" GELABBER_PORT="127.0.0.1:$port"
+url=http://localhost:$port; up
+expect "without our Caddy" server "$(docker compose ps --services)"
+expect "a proxy finds the server" 200 "$(get -o /dev/null -w '%{http_code}' -H "Host: localhost:$port" -H 'X-Forwarded-For: 203.0.113.9' "$url/health")"
+
+docker compose stop --timeout 15 >/dev/null 2>&1
+expect "it says goodbye when it is stopped" '*stopped*' "$(docker compose logs --no-log-prefix server | tail -1)"

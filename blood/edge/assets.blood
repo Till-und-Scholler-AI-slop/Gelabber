@@ -64,6 +64,9 @@ priv fn mime_of(path: str) -> str {
     "application/octet-stream"
 }
 
+/// Whether there is a file under exactly this path.
+pub fn Assets.has(a: Assets, path: str) -> bool { a.by_path.contains(path) }
+
 /// The place of the file for a path, and whether a browser may keep it for ever. A path without an ending
 /// is a page inside the client.
 pub fn Assets.find(a: Assets, path: str) -> Option<(u64, bool)> {

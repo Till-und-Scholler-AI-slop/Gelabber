@@ -11,7 +11,8 @@ fn Demo.done(mut d: Demo) -> u32 {
     d.patch.push_byte(view.OP_END)
     // The fake has taken the file already.
     let fx = std.mem.replace(mut d.play.fake.done, [])
-    fx.retain { x => !(x is .Upload { .. }) }
+    // Nothing of it stays in the browser either, where the real client keeps its choices.
+    fx.retain { x => !(x is .Upload { .. } | .Save { .. }) }
     d.fx = std.json.encode<Vec<app.base.Fx>>(fx)
     d.patch.len().to_u32()
 }

@@ -1,0 +1,34 @@
+/// The form for people without an account, and the pages its answers lead to. `srv.contact` takes what
+/// the form sends.
+namespace srv.pages
+
+fn feedback(w: srv.live.World, f: Form, l: model.Language) -> srv.live.Page {
+    let again = Place.Feedback(.Ask).path(l)
+    let inside = match f {
+        .Ask => form(w, l)
+        .Sent => answered(lang.public.FEEDBACK_SENT_TITLE, lang.public.FEEDBACK_SENT_BODY, again, l)
+        .Thanks => answered(lang.public.FEEDBACK_THANKS_TITLE, lang.public.FEEDBACK_THANKS_BODY, again, l)
+        .Expired => answered(lang.public.FEEDBACK_EXPIRED_TITLE, lang.public.FEEDBACK_EXPIRED_BODY, again, l)
+        .Failed => answered(lang.public.FEEDBACK_ERROR_TITLE, lang.public.FEEDBACK_ERROR_BODY, again, l)
+    }
+    let place = Place.Feedback(f)
+    let body = "${top(place, l)}<main class=\"wide form\">\n$inside</main>"
+    Frame { place, title: lang.public.META_FEEDBACK_TITLE.to(l), about: lang.public.META_FEEDBACK_DESCRIPTION.to(l), body, hidden: true }.page(w, l)
+}
+
+fn answered(title: lang.Text, body: lang.Text, again: str, l: model.Language) -> str { "<h1>${plain(title.to(l))}</h1>\n<p class=\"lead\">${linked(body.to(l), again)}</p>\n" }
+
+fn form(w: srv.live.World, l: model.Language) -> str {
+    let out = "<h1>${plain(lang.public.FEEDBACK_TITLE.to(l))}</h1>\n<p class=\"lead\">${plain(lang.public.FEEDBACK_LEAD.to(l))}</p>\n"
+    out.push("<form method=\"post\" action=\"/api/public/feedback\" accept-charset=\"utf-8\">\n<input type=\"hidden\" name=\"lang\" value=\"${code(l)}\">\n")
+    out.push("<fieldset><legend>${plain(lang.public.FEEDBACK_KIND_LEGEND.to(l))}</legend>")
+    for (value, name) in [("idea", lang.public.FEEDBACK_KIND_IDEA), ("problem", lang.public.FEEDBACK_KIND_PROBLEM), ("praise", lang.public.FEEDBACK_KIND_PRAISE)] {
+        out.push("<label><input type=\"radio\" name=\"kind\" value=\"$value\"${if value == "idea" { " checked" } else { "" }}> ${plain(name.to(l))}</label>")
+    }
+    out.push("</fieldset>\n<div class=\"field\"><label for=\"text\">${plain(lang.public.FEEDBACK_TEXT_LABEL.to(l))}</label><textarea id=\"text\" name=\"text\" required maxlength=\"4000\" rows=\"8\" aria-describedby=\"text-hint\"></textarea><p id=\"text-hint\" class=\"hint\">${plain(lang.public.FEEDBACK_TEXT_HINT.to(l))}</p></div>\n")
+    out.push("<div class=\"field\"><label for=\"email\">${plain(lang.public.FEEDBACK_EMAIL_LABEL.to(l))}</label><input id=\"email\" name=\"email\" type=\"email\" required maxlength=\"254\" autocomplete=\"email\" aria-describedby=\"email-hint\"><p id=\"email-hint\" class=\"hint\">${plain(lang.public.FEEDBACK_EMAIL_HINT.to(l))}</p></div>\n")
+    // Programs fill it in, people do not see it. Some programs skip what is `display: none`.
+    out.push("<div class=\"trap\" aria-hidden=\"true\"><label for=\"website\">${plain(lang.public.FEEDBACK_HONEYPOT.to(l))}</label><input id=\"website\" name=\"website\" type=\"text\" tabindex=\"-1\" autocomplete=\"off\"></div>\n")
+    if is_published(w, .Legal(.Privacy)) { out.push("<p class=\"hint\">${linked(lang.public.FEEDBACK_PRIVACY.to(l), Place.Legal(.Privacy).path(l))}</p>\n") }
+    "$out<button class=\"button\">${plain(lang.public.FEEDBACK_SUBMIT.to(l))}</button>\n</form>\n"
+}

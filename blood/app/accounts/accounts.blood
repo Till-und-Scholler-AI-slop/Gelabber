@@ -33,9 +33,8 @@ pub enum Msg {
     Add
     /// Back from adding an account.
     NoAdd
-    Settings
-    /// To the new version of the program.
-    Newer
+    /// To a place of the menu.
+    Visit(app.base.Place)
     Dark
     Language
 }
@@ -102,10 +101,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.save("language", match c.language { .German => "de", .English => "en" })
             c.look()
         }
-        .Newer => c.go(.Settings { of: .You, section: "app" })
-        .Settings => {
+        .Visit(to) => {
             s.menu = false
-            c.go(.Settings { of: .You, section: "" })
+            c.go(move to)
         }
     }
 }

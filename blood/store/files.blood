@@ -9,6 +9,8 @@ priv const ATTACHED: i64 = 1
 priv const DROPPED: i64 = 2
 /// A picture that stands for a person or a server. Everybody who is signed in may see it.
 priv const PUBLIC: i64 = 3
+/// Given to the operators. They and its owner see it.
+priv const KEPT: i64 = 4
 
 /// Which list of a conversation shows a file.
 priv const PICTURE: i64 = 1
@@ -25,10 +27,11 @@ pub struct Held {
     room: Option<model.Id<model.Room>>
     message: Option<model.Id<model.Message>>
     public: bool
+    kept: bool
 }
 
 priv fn held_of(r: FileRow) -> Held {
-    Held { file: file_of(r), small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message, public: r.state == PUBLIC }
+    Held { file: file_of(r), small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message, public: r.state == PUBLIC, kept: r.state == KEPT }
 }
 
 @derive(sql.Row)
@@ -115,6 +118,13 @@ pub fn publish(id: model.Id<model.File>, owner: model.Id<model.User>) -> bool ne
     let .Some(held) = find_file(id)? else { return false }
     if held.owner != owner || held.room.is_some() || held.public || held.file.width == 0 || !held.file.mime.starts_with("image/") { return false }
     sql"UPDATE files SET state = $PUBLIC WHERE id = $id AND state = $FREE".exec()? == 1
+}
+
+/// Gives a file to the operators. None when the owner has no such file.
+pub fn keep_file(id: model.Id<model.File>, owner: model.Id<model.User>) -> Option<model.File> needs { sql.Db } fails { sql.Error } {
+    if sql"UPDATE files SET state = $KEPT WHERE id = $id AND owner = $owner AND state = $FREE".exec()? != 1 { return .None }
+    let .Some(held) = find_file(id)? else { return .None }
+    .Some(held.file.clone())
 }
 
 /// Nobody uses this file any more. Its bytes go with the next clean-up.

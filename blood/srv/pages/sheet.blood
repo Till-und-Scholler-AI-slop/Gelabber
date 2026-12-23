@@ -1,0 +1,73 @@
+/// The style sheet of the pages. Its colours are those of the client.
+namespace srv.pages
+
+fn sheet() -> str {
+    let out = ""
+    let dark = colours(kit.DARK)
+    let light = colours(kit.LIGHT)
+    out.push(":root{$dark}\n@media(prefers-color-scheme:light){:root{$light}}\n:root[data-theme=dark]{$dark}\n:root[data-theme=light]{$light}\n")
+    out.push(RULES)
+    out.push(LANDING_RULES)
+    out
+}
+
+fn colours(p: kit.Palette) -> str {
+    let out = "color-scheme:${if p.dark { "dark" } else { "light" }}"
+    for (name, value) in kit.derive(p).vars() { out.push(";$name:$value") }
+    out
+}
+
+const RULES: str = r#"
+@font-face{font-family:Inter;font-weight:100 900;font-display:swap;src:url(/inter.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Inter;font-weight:100 900;font-display:swap;src:url(/inter-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+*,::before,::after{box-sizing:border-box}
+html{background:var(--lr-bg);scrollbar-color:var(--lr-outline) var(--lr-bg);-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:var(--lr-bg);color:var(--lr-text);font:400 15px/1.6 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-synthesis:none;overflow-wrap:break-word;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,ul,ol,dl,dd,figure,pre{margin:0}
+h1,h2,h3{text-wrap:balance}
+a{color:inherit;text-underline-offset:2px}
+::selection{background:var(--lr-accent);color:var(--lr-on-accent)}
+:focus-visible{outline:2px solid var(--lr-focus);outline-offset:2px}
+.wide{width:min(100% - 32px,1080px);margin-inline:auto}
+.top{border-bottom:1px solid var(--lr-line)}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:72px}
+.bar nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 24px;font-weight:500}
+.bar nav a{padding-block:8px;text-decoration:none}
+.bar nav a:hover{text-decoration:underline;text-underline-offset:4px}
+.brand{display:inline-flex;flex-shrink:0;align-items:center;gap:10px;font-size:18px;font-weight:700;letter-spacing:-.02em;text-decoration:none}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 20px;border:1px solid var(--lr-accent);border-radius:6px;background:var(--lr-accent);color:var(--lr-on-accent);font:600 15px/1 inherit;font-family:inherit;text-decoration:none;white-space:nowrap;cursor:pointer}
+.button:hover{background:color-mix(in srgb,var(--lr-accent),var(--lr-on-accent) 8%)}
+.button.quiet{border-color:var(--lr-outline);background:none;color:var(--lr-text)}
+.button.quiet:hover{background:var(--lr-hover)}
+.columns{display:grid;grid-template-columns:200px minmax(0,1fr);gap:72px;padding-block:56px 96px}
+.beside ul{display:flex;flex-direction:column;gap:4px;padding:0;list-style:none}
+.beside a{display:block;padding:7px 12px;border-radius:6px;color:var(--lr-muted);font-size:14px;font-weight:500;text-decoration:none}
+.beside a:hover{background:var(--lr-hover);color:var(--lr-text)}
+.beside a[aria-current]{background:var(--lr-selected);color:var(--lr-text);font-weight:600}
+.text{max-width:600px}
+.text h1,.form h1{font-size:36px;font-weight:700;line-height:1.15;letter-spacing:-.03em}
+.lead{margin-top:12px;color:var(--lr-muted)}
+.text h2{margin:32px 0 8px;font-size:17px;font-weight:600;line-height:1.4}
+.text h3{margin:24px 0 8px;font-size:15px;font-weight:600}
+.text p,.text ul,.text ol{margin-block:12px}
+.text ul,.text ol{padding-left:24px}
+.text li+li{margin-top:6px}
+.text table{border-collapse:collapse}
+.text th,.text td{padding:6px 12px 6px 0;border-bottom:1px solid var(--lr-line);text-align:left;vertical-align:top}
+.notice{padding:10px 12px;border-radius:6px;background:var(--lr-tint-accent)}
+.form{max-width:600px;padding-block:56px 96px}
+.form form{display:flex;flex-direction:column;align-items:flex-start;gap:24px;margin-top:32px}
+.form fieldset{display:flex;flex-wrap:wrap;gap:8px;min-width:0;margin:0;padding:0;border:0}
+.form legend,.field label{margin-bottom:8px;padding:0;font-size:14px;font-weight:600}
+.form fieldset label{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 14px 0 12px;border:1px solid var(--lr-outline);border-radius:999px;font-size:14px;font-weight:500;cursor:pointer}
+.form fieldset label:hover{background:var(--lr-hover)}
+.form fieldset label:has(:checked){border-color:var(--lr-accent);background:var(--lr-selected)}
+.form fieldset input{margin:0;accent-color:var(--lr-accent)}
+.field{display:flex;flex-direction:column;align-self:stretch}
+.field textarea,.field input{width:100%;padding:10px 12px;border:1px solid var(--lr-outline);border-radius:6px;background:var(--lr-field);color:var(--lr-text);font:inherit;font-size:16px}
+.field textarea{min-height:160px;resize:vertical}
+.field :focus-visible{border-color:var(--lr-focus);outline:1px solid var(--lr-focus);outline-offset:0}
+.hint{margin-top:6px;color:var(--lr-muted);font-size:13px}
+.trap{position:absolute;left:-9999px}
+@media(max-width:799px){.columns{grid-template-columns:minmax(0,1fr);gap:32px;padding-block:24px 64px}.beside ul{flex-flow:row wrap}.text h1,.form h1{font-size:30px}.form{padding-block:32px 64px}}
+"#

@@ -1,0 +1,72 @@
+/// Feedback from people without an account. Nobody sees it before its writer opened the link in a mail,
+/// and the answers never say whether something was left out.
+namespace srv.contact
+
+priv const FORM: str = "/api/public/feedback"
+priv const CONFIRM: str = "/api/public/feedback/confirm"
+priv const DAY_MS: i64 = 86_400_000
+priv const UNCONFIRMED_MOST: i64 = 200
+
+priv const FROM_ONE: srv.live.Rate = srv.live.Rate { most: 5, per_ms: srv.live.HOUR_MS }
+priv const FROM_ALL: srv.live.Rate = srv.live.Rate { most: 20, per_ms: srv.live.HOUR_MS }
+priv const FROM_ALL_A_DAY: srv.live.Rate = srv.live.Rate { most: 100, per_ms: 24 * srv.live.HOUR_MS }
+priv const TO_ONE: srv.live.Rate = srv.live.Rate { most: 5, per_ms: srv.live.HOUR_MS }
+
+pub fn request(mut w: srv.live.World, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let is_form = r.path == FORM && r.method is .Post
+    if !is_form && !(r.path == CONFIRM && r.method is .Get) { return .None }
+    let place = srv.pages.Place.Feedback(.Ask)
+    if !srv.pages.is_published(w, place) { fail .Missing }
+    if is_form {
+        // The fields of a form stand in its body as others do in a query.
+        let form = srv.live.Request { query: r.body.clone(), ..r.clone() }
+        let language: model.Language = if form.asked("lang") == .Some("en") { .English } else { .German }
+        // What the database refuses goes on as a failure, so that nothing half done stays.
+        return .Some(go(if take(mut w, form, language)? { .Sent } else { .Failed }, language))
+    }
+    let (language, to) = confirm(mut w, r.asked("token") ?? "")?
+    .Some(go(to, language))
+}
+
+priv fn go(to: srv.pages.Form, l: model.Language) -> srv.live.Response { .Page(srv.live.Page { status: 303, location: srv.pages.Place.Feedback(to).path(l) }) }
+
+/// False when the visitor has to try again: something is missing, or too much came from there.
+priv fn take(mut w: srv.live.World, form: srv.live.Request, language: model.Language) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    // No person sees this field, so a program filled it in.
+    if !(form.asked("website") ?? "").trim().is_empty() { return true }
+    let text = try model.Feedback.clean(form.asked("text") ?? "")
+    let email = model.Account.plain_email(form.asked("email") ?? "")
+    let .Ok(clean) = text else { return false }
+    if (try model.Account.check_email(email)).is_err() || w.is_limited("form", srv.live.network_of(form.from), FROM_ONE) { return false }
+    if sql"SELECT COUNT(*) FROM feedback WHERE state = $WAITING".scalar<i64>()? >= UNCONFIRMED_MOST { return true }
+    if w.is_limited("form_mail", email, TO_ONE) || w.is_limited("form_all", "", FROM_ALL) || w.is_limited("form_day", "", FROM_ALL_A_DAY) { return true }
+    let kind = kind_of(form.asked("kind") ?? "")
+    let token = srv.live.secret()
+    let about = model.Feedback.About { program: "form", system: form.agent.clone(), language }
+    let now = srv.live.now_ms()
+    let id: model.Id<model.Feedback> = w.new_id()
+    let _ = sql"INSERT INTO feedback(id, state, kind, text, visitor, about, token, made_ms, active_ms, fresh) VALUES($id, $WAITING, ${word_of(kind)}, $clean, $email, ${std.json.encode(about.clean())}, ${hash_of(token)}, $now, $now, 0)".exec()?
+    w.mail(.Address { address: email, language }, lang.mail.feedback_confirm(w.settings.instance(), "${w.settings.public}$CONFIRM?token=$token"))?
+    true
+}
+
+/// The database keeps no token that works.
+priv fn hash_of(token: str) -> str { std.enc.hex_32(std.crypto.sha256(token)) }
+
+/// Opening the link again, or by a program that looks at mails before their reader, does no harm.
+priv fn confirm(mut w: srv.live.World, token: str) -> (model.Language, srv.pages.Form) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let got = sql"SELECT ${entry_columns()} FROM feedback WHERE token = ${hash_of(token)}".query_opt<Entry>()?
+    let .Some(e) = got else { return (.German, .Expired) }
+    let about: Option<model.Feedback.About> = try std.json.decode<model.Feedback.About>(e.about)
+    let language = (about ?? model.Feedback.About {}).language
+    let now = srv.live.now_ms()
+    if e.state != WAITING { return (language, .Thanks) }
+    if e.made_ms + DAY_MS <= now { return (language, .Expired) }
+    let _ = sql"UPDATE feedback SET state = $OPEN, active_ms = $now WHERE id = ${e.id}".exec()?
+    tell_operators(mut w, e.id, .None)?
+    (language, .Thanks)
+}
+
+priv fn forget_unconfirmed(now: i64) needs { sql.Db } fails { sql.Error } {
+    for id in store.ids<model.Feedback>(sql"SELECT id FROM feedback WHERE state = $WAITING AND active_ms <= ${now - DAY_MS}")? { let _ = sql"DELETE FROM feedback WHERE id = $id".exec()? }
+}

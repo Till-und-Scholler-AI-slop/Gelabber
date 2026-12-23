@@ -1,0 +1,53 @@
+/// Where the pages live: German under `/de/`, English under `/en/`.
+namespace srv.pages
+
+@derive(Copy, Eq, Show)
+pub enum Help { Index, Microphone, Live, Invites }
+
+@derive(Copy, Eq, Show)
+pub enum Legal { Imprint, Privacy, Terms }
+
+/// The form and the pages its answers lead to.
+@derive(Copy, Eq, Show)
+pub enum Form { Ask, Sent, Thanks, Expired, Failed }
+
+@derive(Copy, Eq, Show)
+pub enum Place { Landing, Help(Help), Accessibility, Legal(Legal), Feedback(Form) }
+
+const PLACES: [Place; 14] = [
+    .Landing, .Help(.Index), .Help(.Microphone), .Help(.Live), .Help(.Invites), .Accessibility, .Legal(.Imprint), .Legal(.Privacy), .Legal(.Terms)
+    .Feedback(.Ask), .Feedback(.Sent), .Feedback(.Thanks), .Feedback(.Expired), .Feedback(.Failed)
+]
+const LANGUAGES: [model.Language; 2] = [.German, .English]
+
+pub fn Place.path(p: Place, l: model.Language) -> str {
+    let (de, en) = match p {
+        .Landing => ("", "")
+        .Help(.Index) => ("hilfe", "help")
+        .Help(.Microphone) => ("hilfe/mikrofon", "help/microphone")
+        .Help(.Live) => ("hilfe/live", "help/go-live")
+        .Help(.Invites) => ("hilfe/einladungen", "help/invites")
+        .Accessibility => ("barrierefreiheit", "accessibility")
+        .Legal(.Imprint) => ("impressum", "imprint")
+        .Legal(.Privacy) => ("datenschutz", "privacy")
+        .Legal(.Terms) => ("nutzungsbedingungen", "terms")
+        .Feedback(.Ask) => ("feedback", "feedback")
+        .Feedback(.Sent) => ("feedback/gesendet", "feedback/sent")
+        .Feedback(.Thanks) => ("feedback/danke", "feedback/thanks")
+        .Feedback(.Expired) => ("feedback/abgelaufen", "feedback/expired")
+        .Feedback(.Failed) => ("feedback/fehler", "feedback/error")
+    }
+    match l { .German => "/de/$de", .English => "/en/$en" }
+}
+
+fn place_at(path: str) -> Option<(Place, model.Language)> {
+    for p in PLACES { for l in LANGUAGES { if p.path(l) == path { return .Some((p, l)) } } }
+    .None
+}
+
+fn other(l: model.Language) -> model.Language { match l { .German => .English, .English => .German } }
+
+fn code(l: model.Language) -> str { match l { .German => "de", .English => "en" } }
+
+/// What the header `Accept-Language` puts first; browsers list the languages in the order people chose.
+fn first_language(accepted: str) -> model.Language { if accepted.trim().starts_with("de") { .German } else { .English } }
