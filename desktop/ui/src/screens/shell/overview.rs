@@ -2022,19 +2022,30 @@ fn missed_line(
     paint_mid(ui.painter(), &new, x, cy);
     let x = x + new.width() + 8.0;
     let preview_w = actions_left - 8.0 - x;
-    if let Some(last) = messages.and_then(<[Message]>::last)
-        && preview_w > 40.0
+    let last = messages.and_then(<[Message]>::last);
+    let bot = last.and_then(|last| BotLabel::of(ui, last.author.bot));
+    let bot_w = bot_label::width(bot.as_ref());
+    if let Some(last) = last
+        && preview_w > 40.0 + bot_w
     {
         let text = poll::one_line(last, names, channels);
         let preview = notify_rules::preview_text(&text, &last.attachments, last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
-        let author = format!("{}:", author_shown(app, last.channel_id, &last.author).0);
-        let who = line(ui, &author, style.weight(500.0), c.text, preview_w);
+        let (author, _) = author_shown(app, last.channel_id, &last.author);
+        let bold = style.weight(500.0);
+        let colon = Block::single(ui, ":", bold, c.text);
+        let after = bot_w + colon.width();
+        let who = line(ui, &author, bold, c.text, preview_w - after);
         paint_mid(ui.painter(), &who, x, cy);
-        let rest = preview_w - who.width() - 4.0;
+        if let Some(bot) = &bot {
+            bot.paint(ui, pos2(x + who.width(), cy));
+        }
+        let who = who.width() + after;
+        paint_mid(ui.painter(), &colon, x + who - colon.width(), cy);
+        let rest = preview_w - who - 4.0;
         if rest > 16.0 {
             let words = line(ui, &preview, style, c.muted, rest);
-            paint_mid(ui.painter(), &words, x + who.width() + 4.0, cy);
+            paint_mid(ui.painter(), &words, x + who + 4.0, cy);
         }
     }
     rect.bottom()
