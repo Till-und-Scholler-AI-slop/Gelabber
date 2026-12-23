@@ -9,6 +9,7 @@ pub struct State {
     messages: app.messages.State = app.messages.State {}
     roles: app.roles.State = app.roles.State {}
     moderation: app.moderation.State = app.moderation.State {}
+    reports: app.reports.State = app.reports.State {}
     parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
     settings: app.settings.State = app.settings.State {}
@@ -23,6 +24,7 @@ pub enum Msg {
     Messages(app.messages.Msg)
     Roles(app.roles.Msg)
     Moderation(app.moderation.Msg)
+    Reports(app.reports.Msg)
     Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
     Settings(app.settings.Msg)
@@ -56,6 +58,7 @@ impl view.Typed for Msg {
             .Messages(x) => .Messages(view.Typed.with_text(move x, text))
             .Roles(x) => .Roles(view.Typed.with_text(move x, text))
             .Moderation(x) => .Moderation(view.Typed.with_text(move x, text))
+            .Reports(x) => .Reports(view.Typed.with_text(move x, text))
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
@@ -73,6 +76,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Messages(x) => app.messages.update(mut s.messages, move x, mut s.core)
         .Roles(x) => app.roles.update(mut s.roles, move x, mut s.core)
         .Moderation(x) => app.moderation.update(mut s.moderation, move x, mut s.core)
+        .Reports(x) => app.reports.update(mut s.reports, move x, mut s.core)
         .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
         .Settings(x) => app.settings.update(mut s.settings, move x, mut s.core)
@@ -107,6 +111,7 @@ pub fn hear(mut s: State) {
             app.desktop.hear(mut s.desktop, n, mut s.core)
             app.roles.hear(mut s.roles, n, mut s.core)
             app.moderation.hear(mut s.moderation, n, mut s.core)
+            app.reports.hear(mut s.reports, n, mut s.core)
         }
     }
 }
@@ -115,7 +120,7 @@ pub fn hear(mut s: State) {
 struct Found { of: By, it: app.base.Section }
 
 @derive(Copy, Eq, Show)
-enum By { Settings, Roles, Moderation }
+enum By { Settings, Roles, Moderation, Reports }
 
 /// The sections that this person may use, in their order.
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
@@ -123,6 +128,7 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
     for x in app.roles.sections(s.core, of) { out.push(Found { of: .Roles, it: x.clone() }) }
     for x in app.moderation.sections(s.core, of) { out.push(Found { of: .Moderation, it: x.clone() }) }
+    for x in app.reports.sections(s.core, of) { out.push(Found { of: .Reports, it: x.clone() }) }
     out.sort_by { a, b => a.it.rank.cmp(b.it.rank) }
     out
 }
@@ -132,6 +138,7 @@ fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
         .Roles => b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_section(s.roles, s.core, key, mut b) }
         .Moderation => b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_section(s.moderation, s.core, key, mut b) }
+        .Reports => b.part({ move x => Msg.Reports(move x) }) { mut b => app.reports.draw_section(s.reports, s.core, mut b) }
     }
 }
 
@@ -157,6 +164,7 @@ fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_layers(s.desktop, s.core, mut b) }
     b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_layers(s.roles, s.core, mut b) }
     b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_layers(s.moderation, s.core, mut b) }
+    b.part({ move x => Msg.Reports(move x) }) { mut b => app.reports.draw_layers(s.reports, s.core, mut b) }
 }
 
 /// All looks, for the style sheet and for the desktop.
@@ -168,6 +176,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.messages.looks() { out.push(l.clone()) }
     for l in app.roles.looks() { out.push(l.clone()) }
     for l in app.moderation.looks() { out.push(l.clone()) }
+    for l in app.reports.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
     out
 }

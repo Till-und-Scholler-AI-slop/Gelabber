@@ -103,6 +103,7 @@ fn notices(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_notices(s.desktop, c, mut b) }
     b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_notice(c, mut b) }
     b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_notice(c, mut b) }
+    b.part({ move x => Msg.Reports(move x) }) { mut b => app.reports.draw_notice(s.reports, c, mut b) }
     if c.link.phase is .Outdated {
         b.el(.Row, "notice") { mut b =>
             kit.icon(mut b, "warning", 16)

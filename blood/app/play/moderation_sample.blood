@@ -27,3 +27,16 @@ pub fn Sample.moderation(mut s: Sample) -> Crowd {
     let _ = try s.fake.safety(s.rafi, .SetWords { server: s.sofa, words: ["casino", "krypto"] })
     Crowd { roles, ada, kai, lea }
 }
+
+/// Two messages of "Sofa" wait for the moderators, and two reports of Rafi were handled.
+pub fn Sample.reported(mut s: Sample) -> model.Id<model.Message> {
+    let sale = s.fake.write(s.till, s.general, "Verkaufe zwei Karten für Samstag, schreibt mir einfach. Nur Vorkasse!")
+    let _ = try s.fake.add_flag(s.mira, sale, .Spam, "")
+    for m in s.fake.messages { if m.text.starts_with("Zug ab") {
+        let _ = try s.fake.add_flag(s.till, m.id, .Other, "Der Link führt auf eine andere Seite.")
+        break
+    } }
+    s.fake.add_notice(.Person, "Kai", true)
+    s.fake.add_notice(.Message, "Kai", false)
+    sale
+}

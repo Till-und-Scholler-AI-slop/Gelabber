@@ -44,6 +44,10 @@ pub enum News {
     /// draft does it for its own.
     Store
     Discard
+    /// Somebody wants to report this to the operator, or with `flag` show it to the moderators.
+    Report { about: model.Report.About, flag: bool }
+    /// Somebody wants to see this message in its room, which is open already.
+    Seek { room: model.Id<model.Room>, message: model.Id<model.Message> }
     SignedOut
 }
 
@@ -88,6 +92,8 @@ pub struct Core {
     histories: Map<model.Id<model.Room>, History> = Map.new()
     /// While a manager looks at a server as the holder of a role.
     viewed_as: Option<ViewedAs> = .None
+    /// How many messages wait for the moderators of a server, where this person is one.
+    flags: Map<model.Id<model.Server>, i64> = Map.new()
 
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
@@ -179,6 +185,20 @@ pub fn Core.reveal(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list,
 
 /// Tells a screen reader what others see happen.
 pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
+
+/// Opens the dialog that reports something to the operator, or shows a message to the moderators.
+pub fn Core.report(mut c: Core, move about: model.Report.About, flag: bool) { c.news.push(.Report { about: move about, flag }) }
+
+pub fn Core.put_flags(mut c: Core, server: model.Id<model.Server>, n: i64) {
+    c.flags.insert(server, n)
+    c.rev += 1
+}
+
+/// Opens the room of a message and brings the message into the middle.
+pub fn Core.seek(mut c: Core, room: model.Id<model.Room>, message: model.Id<model.Message>) {
+    c.open_room(room)
+    c.news.push(.Seek { room, message })
+}
 
 /// The name under which people see somebody here: on a server the one they chose for it.
 pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
@@ -280,6 +300,7 @@ pub fn Core.forget(mut c: Core) {
     c.realms = Map.new()
     c.histories = Map.new()
     c.viewed_as = .None
+    c.flags = Map.new()
     c.server = .None
     c.room = .None
     c.guard = false
