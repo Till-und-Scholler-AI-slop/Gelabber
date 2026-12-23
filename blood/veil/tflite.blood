@@ -1,0 +1,198 @@
+/// Reads the parts of a TFLite file (a FlatBuffer) that MediaPipe's model for selfies uses. Field
+/// numbers are those of TensorFlow's `schema.fbs`. Every read checks its bounds, so that a broken file
+/// is an error and never a trap.
+namespace veil
+
+/// What the file of a model is refused for.
+@derive(Eq, Show)
+pub struct Broken { pub why: str }
+
+@derive(Copy, Eq, Show)
+enum Kind {
+    Dequantize, Conv, Depthwise
+    /// MediaPipe's `Convolution2DTransposeBias`.
+    Grow
+    Add, Mul, Relu, HardSwish, Sigmoid
+    /// The mean of every channel over the whole picture.
+    Mean
+    Resize
+}
+
+@derive(Copy, Eq, Show)
+struct Window { same: bool = true, down: u64 = 1, across: u64 = 1 }
+
+struct Operator {
+    kind: Kind
+    window: Window = Window {}
+    align_corners: bool = false
+    half_pixels: bool = false
+    inputs: Vec<u64>
+    output: u64
+}
+
+/// `shape`: batch, rows, columns, channels. `values` is empty for what an operator computes.
+struct Tensor { shape: Vec<u64>, values: Vec<f32> }
+
+struct Graph { tensors: Vec<Tensor>, operators: Vec<Operator>, input: u64, output: u64 }
+
+priv const LATE: str = "the file ends early"
+
+fn bytes_at(file: [u8], at: u64, n: u64) fails { Broken } {
+    if at > file.len() || file.len() - at < n { fail Broken { why: LATE.clone() } }
+}
+
+fn long_at(file: [u8], at: u64) -> u64 fails { Broken } {
+    bytes_at(file, at, 4)?
+    std.bytes.load_u32_le(file, at).to_u64()
+}
+
+fn short_at(file: [u8], at: u64) -> u64 fails { Broken } {
+    bytes_at(file, at, 2)?
+    file[at].to_u64() | file[at + 1].to_u64() << 8
+}
+
+/// Follows the offset that is stored at `at`.
+fn follow(file: [u8], at: u64) -> u64 fails { Broken } { at + long_at(file, at)? }
+
+/// Where the table at `t` keeps its field `id`. `.None` where the file leaves it at its default.
+fn field(file: [u8], t: u64, id: u64) -> Option<u64> fails { Broken } {
+    // The way back is signed: the names may also come after the table.
+    let back = long_at(file, t)?
+    if back < 0x8000_0000 && back > t { fail Broken { why: "a bad table" } }
+    let names = if back < 0x8000_0000 { t - back } else { t + (0x1_0000_0000 - back) }
+    if 4 + 2 * id + 2 > short_at(file, names)? { return .None }
+    let offset = short_at(file, names + 4 + 2 * id)?
+    if offset == 0 { .None } else { .Some(t + offset) }
+}
+
+fn int(file: [u8], t: u64, id: u64) -> u64 fails { Broken } { if field(file, t, id)? is .Some(at) { long_at(file, at)? } else { 0 } }
+
+fn byte(file: [u8], t: u64, id: u64) -> u8 fails { Broken } {
+    let .Some(at) = field(file, t, id)? else { return 0 }
+    bytes_at(file, at, 1)?
+    file[at]
+}
+
+/// Where the elements of a vector begin, and how many there are.
+fn vector(file: [u8], t: u64, id: u64, width: u64) -> (u64, u64) fails { Broken } {
+    let .Some(at) = field(file, t, id)? else { return (0, 0) }
+    let start = follow(file, at)?
+    let n = long_at(file, start)?
+    bytes_at(file, start + 4, n * width)?
+    (start + 4, n)
+}
+
+fn numbers(file: [u8], t: u64, id: u64) -> Vec<u64> fails { Broken } {
+    let (at, n) = vector(file, t, id, 4)?
+    let out: Vec<u64> = []
+    for i in 0..n { out.push(long_at(file, at + 4 * i)?) }
+    out
+}
+
+fn tables(file: [u8], t: u64, id: u64) -> Vec<u64> fails { Broken } {
+    let (at, n) = vector(file, t, id, 4)?
+    let out: Vec<u64> = []
+    for i in 0..n { out.push(follow(file, at + 4 * i)?) }
+    out
+}
+
+/// A float of 16 bits, as the model stores its weights.
+fn half(bits: u64) -> f32 {
+    let sign = (bits & 0x8000) << 16
+    let exponent = bits >> 10 & 31
+    let part = bits & 1023
+    // None of the weights is that small.
+    if exponent == 0 { return 0.0 }
+    std.f32.from_bits((sign | (exponent + 112) << 23 | part << 13).to_u32())
+}
+
+/// The converter could fold an activation into another operator. In this model each stands alone.
+fn plain(code: u8) fails { Broken } { if code != 0 { fail Broken { why: "an activation inside another operator" } } }
+
+fn window(file: [u8], options: u64, activation: u64) -> Window fails { Broken } {
+    plain(byte(file, options, activation)?)?
+    let w = Window { same: byte(file, options, 0)? == 0, down: int(file, options, 2)?, across: int(file, options, 1)? }
+    if w.down == 0 || w.across == 0 { fail Broken { why: "a bad stride" } }
+    w
+}
+
+fn only(xs: Vec<u64>) -> u64 fails { Broken } {
+    if xs.len() != 1 { fail Broken { why: "more than one input or output" } }
+    xs[0]
+}
+
+fn operator(file: [u8], t: u64, codes: Vec<u64>) -> Operator fails { Broken } {
+    let index = int(file, t, 0)?
+    if index >= codes.len() { fail Broken { why: "an unknown code of an operator" } }
+    let code = codes[index]
+    let number = std.num.max(int(file, code, 3)?, byte(file, code, 0)?.to_u64())
+    let options = if field(file, t, 4)? is .Some(at) { follow(file, at)? } else { 0 }
+    let needs = number == 0 || number == 3 || number == 4 || number == 18 || number == 23
+    if needs && options == 0 { fail Broken { why: "options are missing" } }
+    let o = Operator { kind: .Mean, inputs: numbers(file, t, 1)?, output: only(numbers(file, t, 2)?)? }
+    match number {
+        0 => {
+            plain(byte(file, options, 0)?)?
+            o.kind = .Add
+        }
+        1 | 40 => {}
+        3 => {
+            o.kind = .Conv
+            o.window = window(file, options, 3)?
+        }
+        4 => {
+            o.kind = .Depthwise
+            o.window = window(file, options, 4)?
+        }
+        6 => o.kind = .Dequantize
+        14 => o.kind = .Sigmoid
+        18 => {
+            plain(byte(file, options, 0)?)?
+            o.kind = .Mul
+        }
+        19 => o.kind = .Relu
+        23 => {
+            o.kind = .Resize
+            o.align_corners = byte(file, options, 2)? != 0
+            o.half_pixels = byte(file, options, 3)? != 0
+        }
+        32 => {
+            let (at, n) = vector(file, code, 1, 1)?
+            if file[at..at + n] != std.bytes.of_str("Convolution2DTransposeBias").view_of() { fail Broken { why: "an unknown operator of somebody's own" } }
+            o.kind = .Grow
+        }
+        117 => o.kind = .HardSwish
+        _ => fail Broken { why: "an operator that is not built in" }
+    }
+    o
+}
+
+fn tensor(file: [u8], t: u64, buffers: Vec<u64>) -> Tensor fails { Broken } {
+    let index = int(file, t, 2)?
+    if index >= buffers.len() { fail Broken { why: "a missing buffer" } }
+    let (at, n) = vector(file, buffers[index], 0, 1)?
+    let values: Vec<f32> = []
+    match byte(file, t, 1)? {
+        0 => for i in 0..n / 4 { values.push(std.f32.from_bits(std.bytes.load_u32_le(file, at + 4 * i))) }
+        1 => for i in 0..n / 2 { values.push(half(short_at(file, at + 2 * i)?)) }
+        // The axes of a mean and the size of a resize, which the shapes say as well.
+        2 => {}
+        _ => fail Broken { why: "an unknown format of numbers" }
+    }
+    Tensor { shape: numbers(file, t, 0)?, values }
+}
+
+fn parse(file: [u8]) -> Graph fails { Broken } {
+    bytes_at(file, 0, 8)?
+    if file[4..8] != std.bytes.of_str("TFL3").view_of() { fail Broken { why: "not a TFLite model" } }
+    let model = follow(file, 0)?
+    let codes = tables(file, model, 1)?
+    let buffers = tables(file, model, 4)?
+    let graphs = tables(file, model, 2)?
+    if graphs.is_empty() { fail Broken { why: "no graph" } }
+    let tensors: Vec<Tensor> = []
+    for t in tables(file, graphs[0], 0)? { tensors.push(tensor(file, t, buffers)?) }
+    let operators: Vec<Operator> = []
+    for t in tables(file, graphs[0], 3)? { operators.push(operator(file, t, codes)?) }
+    Graph { tensors, operators, input: only(numbers(file, graphs[0], 1)?)?, output: only(numbers(file, graphs[0], 2)?)? }
+}
