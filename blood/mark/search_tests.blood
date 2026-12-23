@@ -1,0 +1,128 @@
+/// Tests of the search by words.
+namespace mark
+
+/// Word, German stem and English stem, as Postgres 19 gives them, which the old app searched with.
+priv fn known_stems() -> Vec<str> {
+    [
+        "ab ab ab; abilities abiliti abil; activate activat activ; added added add; adjustment adjustment adjust"
+        "adoption adoption adopt; aepfel apfel aepfel; agreed agreed agre; aktuelle aktull aktuell"
+        "analogously analogously analog; apfel apfel apfel; apologist apologist apolog; arsenal arsenal arsenal"
+        "bauer bau bauer; bauern bau bauern; bayern bay bayern; bead bead bead; bed bed bed"
+        "beschauet beschau beschauet; bezahlend bezahl bezahlend; boy boy boy; by by by"
+        "callousness callousness callous; cease ceas ceas; communism communism communism; community community communiti"
+        "conditional conditional condit; controlling controlling control; cried cried cri; cries cries cri"
+        "decisiveness decisiveness decis; dependent dependent depend; dies dies die; differently differently differ"
+        "dying dying die; effective effectiv effect; eggs egg egg; eifer eif eifer; einigung einig einigung"
+        "einigungen einig einigungen; electrical electrical electr; electricity electricity electr; embed embed emb"
+        "enjoyed enjoyed enjoy; evening evening evening; exceeded exceeded exceed; falling falling fall; feed feed feed"
+        "filing filing file; formality formality formal; freunde freund freund; freundlich freundlich freundlich"
+        "freundlichkeit freundlich freundlichkeit; gaps gaps gap; gas gas gas; geheizet geheiz geheizet"
+        "geistig geistig geistig; generate generat generat; generously generously generous; geology geology geolog"
+        "geordnet geordnet geordnet; gesundheit gesund gesundheit; goodness goodness good; happily happily happili"
+        "haus haus haus; hauses haus haus; homologous homologous homolog; hoped hoped hope; hopeful hopeful hope"
+        "hopefulness hopefulness hope; hoping hoping hope; hopping hopping hop; häuser haus häuser"
+        "innings inning inning; ja ja ja; kindern kind kindern; kiwis kiwis kiwi; kürzlich kurzlich kürzlich"
+        "lauteste laut lautest; lebendig lebend lebendig; lebendigkeit lebend lebendigkeit; lustigste lustig lustigst"
+        "luxuriated luxuriated luxuri; lying lying lie; musik musik musik; national national nation"
+        "neuerdings neuerding neuerd; news news news; organization organization organiz"
+        "organizations organization organiz; organizer organiz organiz; pasted pasted paste; planet planet planet"
+        "politisch polit politisch; probate probat probat; proceeding proceeding proceed; quelle quell quell"
+        "radically radically radic; rate rat rate; rational rational ration; rechnen rechn rechnen"
+        "rechner rechn rechner; rechnung rechnung rechnung; rechnungen rechnung rechnungen; relational relational relat"
+        "replacement replacement replac; rolled rolled roll; runner runn runner; running running run; runs run run"
+        "say say say; sensibility sensibility sensibl; sensitivity sensitivity sensit; skies skies sky; sky sky sky"
+        "snack snack snack; snacks snack snack; spielen spiel spielen; spieler spiel spieler; spielerin spiel spielerin"
+        "spielerinnen spiel spielerinnen; spielte spielt spielt; strasse strass strass; strassen strass strassen"
+        "straße strass straße; system system system; systemen system systemen; teig teig teig; this this this"
+        "ticket ticket ticket; tickets ticket ticket; ties ties tie; treue treu treue; triplicate triplicat triplic"
+        "ueber uber ueber; universal universal universal; university university universiti"
+        "verhältnis verhaltnis verhältni; verhältnisse verhaltnis verhältniss; wörtern wort wörtern"
+        "yellow yellow yellow; yoga yoga yoga; youth youth youth; ähnlichkeit ahnlich ähnlichkeit; äpfel apfel äpfel"
+    ]
+}
+
+test "stems are those of Postgres" {
+    for line in known_stems() {
+        for entry in line.split("; ") {
+            let f = entry.split(" ")
+            assert german_stem(f[0]) == f[1]
+            assert english_stem(f[0]) == f[2]
+        }
+    }
+}
+
+test "stems end for any word" {
+    verify.property(seed: 4, trials: 10000) { mut t =>
+        let word = ""
+        for _ in 0..t.pick(12) { word.push(["a", "e", "i", "y", "u", "s", "t", "l", "ing", "ed", "er", "ß", "ä", "li", "q", "1", "漢"][t.pick(17)]) }
+        // "ß" is written "ss", and nothing else gets longer.
+        german_stem(word).len() <= word.len() && english_stem(word).len() <= word.len() + 1
+    }
+}
+
+priv fn hits(typed: str, text: str) -> str {
+    let q = Search.read(typed)
+    if !q.finds(text) { return "no" }
+    let out: Vec<str> = []
+    for at in q.marks(text) { out.push(text[at.from..at.to].clone()) }
+    std.text.join(out, ",")
+}
+
+test "finds words in every German and English form, and the last also as a beginning" {
+    let text = "Die Häuser standen leer, and the Snacks were running out."
+    for (typed, want) in [
+        ("haus", "Häuser"), ("snack run", "Snacks,running"), ("HAUSES leer", "Häuser,leer"), ("sna", "Snacks"), ("sna leer", "no")
+        ("haus garten", "no"), ("  ", "no"), ("", "no"), ("-", "no"), ("stand", "standen"), ("!?", "no")
+    ] {
+        assert hits(typed, text) == want
+    }
+}
+
+test "finds exact phrases, alternatives and exclusions" {
+    let text = "Wir treffen uns am Samstag um acht, bring Käse-Brot mit."
+    for (typed, want) in [
+        ("\"samstag um acht\"", "Samstag,um,acht"), ("\"samstag acht\"", "no"), ("\"samstage\"", "no"), ("samstage", "Samstag")
+        ("montag or samstag", "Samstag"), ("montag or", "no"), ("samstag -acht", "no"), ("samstag -neun", "Samstag"), ("-neun", "")
+        ("samstag - neun", "no"), ("samstag -\"um neun\"", "Samstag"), ("samstag -\"um acht\"", "no"), ("\"samstag", "Samstag")
+        ("käse-brot", "Käse,Brot"), ("brot-käse", "no"), ("\"or\" samstag", "no"), ("montag or \"am samstag\" acht", "am,Samstag,acht")
+    ] {
+        assert hits(typed, text) == want
+    }
+}
+
+test "a text is searched without its marks and with what spoilers hide" {
+    let src = "**Fuß**ball ||geheim|| [hier](https://a.example/plan) <@7> `x = 1`\n- <:party:7>"
+    assert search_text(src) == "Fußball geheim  https://a.example/plan hier   x = 1\n\n party "
+    assert index_words("Snacks, snacks and Häuser") == ["and", "haus", "häuser", "snack", "snacks"]
+}
+
+priv fn holds(entries: Vec<str>, wants: Vec<Want>) -> bool {
+    for w in wants {
+        let found = false
+        for e in entries { if w.entries.contains(e) || (!w.begins.is_empty() && e.starts_with(w.begins)) { found = true } }
+        if !found { return false }
+    }
+    true
+}
+
+test "the index leads to every hit" {
+    let words = ["haus", "Häuser", "hausen", "run", "running", "runs", "or", "Straße", "strassen", "a", "ab", "aber", "\"", "-", " ", " ", " "]
+    verify.property(seed: 5, trials: 20000) { mut t =>
+        let text = ""
+        let typed = ""
+        for _ in 0..t.pick(8) { text.push("${words[t.pick(12)]} ") }
+        for _ in 0..t.pick(8) { typed.push(words[t.pick(words.len())]) }
+        let q = Search.read(typed)
+        let entries = index_words(text)
+        let led = false
+        for wants in q.wants() { if holds(entries, wants) { led = true } }
+        led || !q.finds(text)
+    }
+}
+
+pub fn bench_index_words(mut b: std.perf.Bencher) -> u64 {
+    let text = "Wir treffen uns am Samstag um acht vor den Häusern, bringt bitte Käse und Getränke mit. The games are running late."
+    let n: u64 = 0
+    while b.step() { n = n.wrapping_add(index_words(text).len()) }
+    n
+}
