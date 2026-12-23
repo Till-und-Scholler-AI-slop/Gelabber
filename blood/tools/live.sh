@@ -29,4 +29,7 @@ EOF
     if [ -n "${OUT:-}" ]; then for f in picture gone back failed; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$f.png"; done; fi
     [ $ok = 0 ] || exit 1
 fi
-if [ $which != desk ]; then node host/web/test/live.mjs "$server"; fi
+if [ $which != desk ]; then
+    [ -d host/web/test/node_modules/playwright-core ] || (cd host/web/test && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund)
+    node host/web/test/live.mjs "$server"
+fi
