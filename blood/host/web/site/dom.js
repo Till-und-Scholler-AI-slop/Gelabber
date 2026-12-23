@@ -511,7 +511,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       return
     }
     // A button that sends its form speaks through `submit`.
-    if (!el || off(el) || el.type === 'submit') return
+    // Letting go of the edge of a pane is no press; Enter on it is.
+    if (!el || off(el) || el.type === 'submit' || el._kind === GRIP && e.detail) return
     opener = el
     act(el, PRESS)
   })
