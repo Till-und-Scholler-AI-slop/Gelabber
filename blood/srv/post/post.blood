@@ -47,6 +47,7 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
     insert(m, .None)?
     m.files = store.attach(m.id, room, author, letter.files)?
     model.File.check_together(m.files, m.text, w.settings.message_most().to_i64())?
+    note_active(mut w, author, room)?
     tell_new(mut w, m, key, old)
     .Sent { message: m, notice: reach.notice }
 }
@@ -70,6 +71,10 @@ priv fn tell_new(mut w: srv.live.World, m: model.Message, key: str, old: Option<
         return
     }
     w.tell(.Room(m.room), .Message(.New { message: m.clone(), key: key.clone() }))
+}
+
+priv fn note_active(mut w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if w.rooms.get_view(room) is .Some(r) && r.server is .Some(server) { w.note_active(server, who)? }
 }
 
 /// Copies a message into another room, in the name of who forwards it. A copy of a copy names the

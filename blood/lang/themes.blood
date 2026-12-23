@@ -1,0 +1,123 @@
+/// The themes: the gallery, and the editor for own ones.
+namespace lang.themes
+
+pub const TITLE: lang.Text = lang.Text { de: "Themes", en: "Themes" }
+pub const GALLERY: lang.Text = lang.Text { de: "Galerie", en: "Gallery" }
+pub const GALLERY_TEXT: lang.Text = lang.Text { de: "Wähle ein Theme, um es anzuprobieren.", en: "Choose a theme to try it on." }
+pub const ALL: lang.Text = lang.Text { de: "Alle", en: "All" }
+pub const LIGHT: lang.Text = lang.Text { de: "Hell", en: "Light" }
+pub const DARK: lang.Text = lang.Text { de: "Dunkel", en: "Dark" }
+pub const OWN: lang.Text = lang.Text { de: "Eigene Themes", en: "Your themes" }
+pub const MINE: lang.Text = lang.Text { de: "Eigene", en: "Yours" }
+pub const NONE: lang.Text = lang.Text { de: "Noch keine eigenen Themes", en: "No themes of your own yet" }
+pub const NONE_TEXT: lang.Text = lang.Text { de: "Erstelle eins, kopiere eins aus der Galerie oder öffne eine Datei.", en: "Create one, copy one from the gallery or open a file." }
+pub const IN_USE: lang.Text = lang.Text { de: "In Benutzung", en: "In use" }
+pub const USE: lang.Text = lang.Text { de: "Verwenden", en: "Use" }
+pub const BACK: lang.Text = lang.Text { de: "Zurück zum alten Theme", en: "Back to the old theme" }
+pub const WORN: lang.Text = lang.Text { de: "{name} ist jetzt dein Theme.", en: "{name} is your theme now." }
+
+pub const PAIR: lang.Text = lang.Text { de: "Wie das System", en: "Same as the system" }
+pub const PAIR_TEXT: lang.Text = lang.Text { de: "Diese beiden wechseln sich ab, wenn das Farbschema dem System folgt.", en: "These two take turns while the colour scheme follows the system." }
+pub const BY_DAY: lang.Text = lang.Text { de: "Wenn das System hell ist", en: "While the system is light" }
+pub const BY_NIGHT: lang.Text = lang.Text { de: "Wenn das System dunkel ist", en: "While the system is dark" }
+pub const ALONE: lang.Text = lang.Text { de: "Theme nur für dieses Gerät", en: "Theme for this device only" }
+pub const LIKE_ACCOUNT: lang.Text = lang.Text { de: "Wie mein Konto", en: "Same as my account" }
+
+pub const NEW: lang.Text = lang.Text { de: "Neues Theme", en: "New theme" }
+pub const NEW_NAME: lang.Text = lang.Text { de: "Mein Theme", en: "My theme" }
+pub const OPEN: lang.Text = lang.Text { de: "Datei öffnen", en: "Open a file" }
+pub const EDIT: lang.Text = lang.Text { de: "Bearbeiten", en: "Edit" }
+pub const COPY: lang.Text = lang.Text { de: "Kopie bearbeiten", en: "Edit a copy" }
+pub const EXPORT: lang.Text = lang.Text { de: "Als Datei speichern", en: "Save as a file" }
+pub const DROP_TEXT: lang.Text = lang.Text { de: "Es verschwindet von allen deinen Geräten.", en: "It disappears from all your devices." }
+pub const TOO_MANY: lang.Text = lang.Text { de: "Mehr als 50 eigene Themes gehen nicht. Lösche zuerst eins.", en: "You can keep 50 themes of your own. Delete one first." }
+pub const FILE_LARGE: lang.Text = lang.Text { de: "Diese Datei ist zu groß. Ein Theme hat höchstens 64 KiB.", en: "This file is too large. A theme has at most 64 KiB." }
+pub const FILE_WRONG: lang.Text = lang.Text { de: "Diese Datei ist kein Theme von Gelabber.", en: "This file is not a Gelabber theme." }
+
+pub const STALE: lang.Text = lang.Text { de: "Ein anderes Gerät war schneller", en: "Another device was faster" }
+pub const STALE_TEXT: lang.Text = lang.Text { de: "Deine Themes wurden inzwischen woanders geändert. Soll deine Änderung trotzdem gelten?", en: "Your themes were changed somewhere else in the meantime. Should your change still apply?" }
+pub const AGAIN: lang.Text = lang.Text { de: "Meine Änderung anwenden", en: "Apply my change again" }
+pub const LOAD: lang.Text = lang.Text { de: "Gespeicherte Version laden", en: "Load the saved version" }
+
+pub const NAME: lang.Text = lang.Text { de: "Name", en: "Name" }
+pub const NAME_WRONG: lang.Text = lang.Text { de: "Gib einen Namen mit 1 bis 60 Zeichen ein.", en: "Enter a name of 1 to 60 characters." }
+pub const MODE: lang.Text = lang.Text { de: "Hell oder dunkel", en: "Light or dark" }
+pub const CORNERS: lang.Text = lang.Text { de: "Ecken", en: "Corners" }
+pub const CLEAR: lang.Text = lang.Text { de: "Klar", en: "Clear" }
+pub const SOFT: lang.Text = lang.Text { de: "Weich", en: "Soft" }
+pub const TERMINAL: lang.Text = lang.Text { de: "Terminal", en: "Terminal" }
+pub const COLORS: lang.Text = lang.Text { de: "Farben", en: "Colours" }
+pub const BACKGROUND: lang.Text = lang.Text { de: "Hintergrund", en: "Background" }
+pub const PANEL: lang.Text = lang.Text { de: "Seitenleisten", en: "Sidebars" }
+pub const SURFACE: lang.Text = lang.Text { de: "Felder", en: "Fields" }
+pub const RAIL: lang.Text = lang.Text { de: "Serverleiste", en: "Server rail" }
+pub const TEXT: lang.Text = lang.Text { de: "Text", en: "Text" }
+pub const MUTED: lang.Text = lang.Text { de: "Nebentext", en: "Secondary text" }
+pub const ACCENT: lang.Text = lang.Text { de: "Akzent", en: "Accent" }
+pub const BORDER: lang.Text = lang.Text { de: "Linien", en: "Lines" }
+pub const SIDES: lang.Text = lang.Text { de: "Eigene Textfarben für die Seitenleisten", en: "Own text colours for the sidebars" }
+pub const SIDE_TEXT: lang.Text = lang.Text { de: "Text der Seitenleisten", en: "Sidebar text" }
+pub const SIDE_MUTED: lang.Text = lang.Text { de: "Nebentext der Seitenleisten", en: "Secondary sidebar text" }
+pub const RUNS: lang.Text = lang.Text { de: "Verläufe", en: "Gradients" }
+pub const RUN_BACKGROUND: lang.Text = lang.Text { de: "Verlauf im Hintergrund", en: "Gradient in the background" }
+pub const RUN_SIDE: lang.Text = lang.Text { de: "Verlauf in den Seitenleisten", en: "Gradient in the sidebars" }
+pub const RUN_ACCENT: lang.Text = lang.Text { de: "Verlauf im Akzent", en: "Gradient in the accent" }
+pub const SECOND: lang.Text = lang.Text { de: "Zweite Farbe", en: "Second colour" }
+pub const ANGLE: lang.Text = lang.Text { de: "Richtung", en: "Direction" }
+pub const ROLL: lang.Text = lang.Text { de: "Farben würfeln", en: "Roll colours" }
+pub const HEX_WRONG: lang.Text = lang.Text { de: "Schreib die Farbe so: #1a2b3c", en: "Write the colour like this: #1a2b3c" }
+pub const MEND: lang.Text = lang.Text { de: "Beheben", en: "Fix" }
+pub const HARD: lang.Text = lang.Text { de: "Schwer zu lesen: ", en: "Hard to read: " }
+pub const MUST_MEND: lang.Text = lang.Text { de: "Mit Verläufen lässt sich das Theme erst speichern, wenn alles lesbar ist.", en: "A theme with gradients can only be saved once everything is readable." }
+pub const ON_ACCENT: lang.Text = lang.Text { de: "Text auf dem Akzent", en: "text on the accent" }
+pub const ACCENT_TEXT: lang.Text = lang.Text { de: "Text in der Akzentfarbe", en: "text in the accent colour" }
+pub const OUTLINE: lang.Text = lang.Text { de: "Ränder von Feldern", en: "borders of fields" }
+
+pub const HINT: lang.Text = lang.Text { de: "Dein System bittet um mehr Kontrast. Dieses Theme hat ihn.", en: "Your system asks for more contrast. This theme has it." }
+pub const NOT_NOW: lang.Text = lang.Text { de: "Nicht jetzt", en: "Not now" }
+pub const TRY: lang.Text = lang.Text { de: "Anprobieren", en: "Try it on" }
+
+const NAMED_DARK: lang.Text = lang.Text { de: "Gelabber Dunkel", en: "Gelabber Dark" }
+const NAMED_LIGHT: lang.Text = lang.Text { de: "Gelabber Hell", en: "Gelabber Light" }
+const NAMED_MIXED: lang.Text = lang.Text { de: "Hell mit dunklen Leisten", en: "Light with dark sidebars" }
+const NAMED_STRONG_LIGHT: lang.Text = lang.Text { de: "Hoher Kontrast, hell", en: "High contrast, light" }
+const NAMED_STRONG_DARK: lang.Text = lang.Text { de: "Hoher Kontrast, dunkel", en: "High contrast, dark" }
+
+/// The names of our own built-in themes. The others have the one that their makers gave them.
+pub fn name(id: str) -> lang.Text {
+    match id {
+        "light" => NAMED_LIGHT.clone()
+        "light-dark-sidebars" => NAMED_MIXED.clone()
+        "high-contrast-light" => NAMED_STRONG_LIGHT.clone()
+        "high-contrast-dark" => NAMED_STRONG_DARK.clone()
+        _ => NAMED_DARK.clone()
+    }
+}
+
+pub fn trying(l: model.Language, name: str) -> str {
+    match l {
+        .German => "Du probierst $name an."
+        .English => "You are trying on $name."
+    }
+}
+
+pub fn drop(l: model.Language, name: str) -> str {
+    match l {
+        .German => "$name löschen?"
+        .English => "Delete $name?"
+    }
+}
+
+pub fn more(l: model.Language, name: str) -> str {
+    match l {
+        .German => "Mehr zu $name"
+        .English => "More for $name"
+    }
+}
+
+pub fn copy_of(l: model.Language, name: str) -> str {
+    match l {
+        .German => "$name (Kopie)"
+        .English => "$name (copy)"
+    }
+}

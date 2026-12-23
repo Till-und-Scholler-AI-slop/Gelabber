@@ -47,7 +47,7 @@ pub fn handle_invite(mut w: srv.live.World, who: srv.live.Actor, move cmd: model
             .Yes(.Done)
         }
         .RevokeAll { server } => {
-            let _ = srv.live.need_server(w, who, server, .Manage)?
+            let _ = srv.live.need_server(w, who, server, .RevokeInvite { yours: false })?
             let rows = working(server)?
             for r in rows { drop_invite(r.code)? }
             .Yes(.Invite(.Revoked { count: rows.len().to_i64() }))
@@ -122,11 +122,19 @@ priv fn look(w: srv.live.World, who: Option<srv.live.Actor>, code: str) -> model
 priv fn take(mut w: srv.live.World, who: srv.live.Actor, code: str) -> model.Invite.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let card = look(w, .Some(who.clone()), code)?
     if card.inside { return .In(card.server) }
+    let _ = srv.live.check_entry(w, who.user, card.server, false, false)?
     let _ = sql"UPDATE invites SET uses = uses + 1 WHERE code = ${card.code}".exec()?
     // Used up is over, and is forgotten like it.
     let _ = sql"UPDATE invites SET ends_ms = ${srv.live.now_ms()} WHERE code = ${card.code} AND uses >= uses_most".exec()?
     admit(mut w, who.user, card.server)?
+    let by: Option<model.Id<model.User>> = match card.maker { .Some(u) => .Some(u.id), .None => .None }
+    srv.live.put_came(card.server, who.user, .Link { code: card.code.clone(), by })?
     .In(card.server)
+}
+
+/// Ends the links that a banned person made, so that they let nobody else in.
+pub fn drop_invites_of(server: model.Id<model.Server>, maker: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    for r in sql"SELECT code FROM invites WHERE server = $server AND maker = $maker".query_as<CodeRow>()? { drop_invite(r.code)? }
 }
 
 /// The links of a server that work now, the newest first.

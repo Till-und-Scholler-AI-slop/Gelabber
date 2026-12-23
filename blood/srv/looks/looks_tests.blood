@@ -1,0 +1,51 @@
+namespace srv.looks
+
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Look.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn put(mut s: srv.live.Stage, who: srv.live.Actor, doc: model.Look.Doc) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock } {
+    (try ask(mut s, who, .Put { doc: doc.clone() })).err()
+}
+
+priv fn mine(id: str) -> model.Theme { model.Theme { id: id.clone(), name: "Meins", dark: true, colors: model.Theme.Colors { background: 1, panel: 2, surface: 3, rail: 4, text: 0xffffff, muted: 0xeeeeee, accent: 0xff0000, border: 5 } } }
+
+test "APP-164 the themes of an account reach its own devices only, and an older copy does not overwrite them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let rafi = s.rafi.clone()
+        let doc = model.Look.Doc { active: "own-1", own: [mine("own-1")] }
+        assert put(mut s, rafi, doc) is .None
+        let kept = start(s.rafi)?
+        assert kept.revision == 1 && kept.own == doc.own
+        assert s.heard(s.rafi.clone())? == [model.Event.Look(.Changed(kept.clone()))]
+        assert s.heard(s.eva.clone())?.is_empty() && start(s.eva)? == model.Look.Doc {}
+        assert put(mut s, rafi, doc) == .Some(.Stale)
+        assert start(s.rafi)?.revision == 1
+    }
+}
+
+test "APP-164 APP-167 a document that a device could not draw is refused" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let rafi = s.rafi.clone()
+        let many: Vec<model.Theme> = []
+        for i in 0..51 { many.push(mine("own-$i")) }
+        let wrong: Vec<model.Look.Doc> = [
+            model.Look.Doc { active: "nothing" }
+            model.Look.Doc { light: "dark" }
+            model.Look.Doc { own: move many }
+            model.Look.Doc { own: [mine("own-1"), mine("own-1")] }
+            model.Look.Doc { own: [mine("dark")] }
+            model.Look.Doc { own: [model.Theme { name: " ", ..mine("own-1") }] }
+            model.Look.Doc { own: [model.Theme { runs: [model.Theme.Run { of: .Accent, to: 1, angle: 17 }], ..mine("own-1") }] }
+        ]
+        for d in wrong { assert put(mut s, rafi, d) is .Some(.Bad { field: .Theme | .Name, .. }) }
+        assert put(mut s, rafi, model.Look.Doc { active: "system", light: "rose-pine", dark: "nord" }) is .None
+    }
+}

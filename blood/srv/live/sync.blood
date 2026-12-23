@@ -62,17 +62,18 @@ pub fn World.holds_seen(w: World, user: model.Id<model.User>, server: model.Id<m
     let .Some(c) = w.servers.get_view(server) else { return out }
     let .Some(me) = c.members.get_view(user) else { return out }
     if !me.is.held.has(.ModerateMembers) {
-        if hold_of(me) is .Some(h) { out.push(h.clone()) }
+        if hold_of(me, true) is .Some(h) { out.push(h.clone()) }
         return out
     }
-    for s in c.members.values_view() { if hold_of(s) is .Some(h) { out.push(h.clone()) } }
+    for s in c.members.values_view() { if hold_of(s, s.member.user == user) is .Some(h) { out.push(h.clone()) } }
     out
 }
 
-priv fn hold_of(s: Seat) -> Option<model.Hold> {
+priv fn hold_of(s: Seat, own: bool) -> Option<model.Hold> {
     let h = s.is.hold
-    if h.timeout_until_ms == 0 && !h.rules_open { return .None }
-    .Some(model.Hold { user: s.member.user, timeout_until_ms: h.timeout_until_ms, rules_open: h.rules_open })
+    let choosing = own && s.marks.choosing
+    if h.timeout_until_ms == 0 && !h.rules_open && !choosing { return .None }
+    .Some(model.Hold { user: s.member.user, timeout_until_ms: h.timeout_until_ms, rules_open: h.rules_open, choosing })
 }
 
 /// Everybody on a server, as this person sees them.

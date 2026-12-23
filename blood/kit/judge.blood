@@ -1,0 +1,105 @@
+/// Whether a theme can be read, and how to make it so.
+namespace kit
+
+/// What cannot be read well in a theme.
+@derive(Copy, Eq, Show)
+pub enum Issue { Text, Muted, SideText, SideMuted, OnAccent, AccentText, Outline }
+
+/// What text on an area stands on: its colour, or both ends of its run and the middle.
+priv fn stops(t: model.Theme, of: model.Theme.Area) -> Vec<u32> {
+    let from = match of { .Background => t.colors.background, .Side => t.colors.panel, .Accent => t.colors.accent }
+    match run_of(t, of) { .Some(r) => [from, mix(from, r.to, 0.5), r.to], .None => [from] }
+}
+
+/// The areas under `text`, and those under the text of the sidebars when they have their own.
+priv fn areas(t: model.Theme) -> (Vec<u32>, Vec<u32>) {
+    let page = stops(t, .Background)
+    page.push(t.colors.surface)
+    let beside = stops(t, .Side)
+    beside.push(t.colors.rail)
+    if t.side.is_some() { return (page, beside) }
+    for c in beside { page.push(c) }
+    (page, [])
+}
+
+pub fn issues(t: model.Theme) -> Vec<Issue> {
+    let (page, beside) = areas(t)
+    let out: Vec<Issue> = []
+    if worst(t.colors.text, page) < 4.5 { out.push(.Text) }
+    if worst(t.colors.muted, page) < 4.5 { out.push(.Muted) }
+    if t.side is .Some(s) {
+        if worst(s.text, beside) < 4.5 { out.push(.SideText) }
+        if worst(s.muted, beside) < 4.5 { out.push(.SideMuted) }
+    }
+    let on = stops(t, .Accent)
+    if worst(ink(on), on) < 4.5 { out.push(.OnAccent) }
+    let d = dress(t, .None, 100)
+    for x in beside { page.push(x) }
+    if worst(d.main.get(.AccentText), stops(t, .Background)) < 4.5 { out.push(.AccentText) }
+    if worst(d.main.get(.Outline), stops(t, .Background)) < 3.0 { out.push(.Outline) }
+    out
+}
+
+/// A theme with a run may only be kept while everything on it can be read. A flat one is only warned about.
+pub fn may_keep(t: model.Theme) -> bool { t.runs.is_empty() || issues(t).is_empty() }
+
+priv fn raised(given: model.Theme, text: f64, edge: f64, strong: bool) -> model.Theme {
+    let t = given.clone()
+    let (page, beside) = areas(t)
+    t.colors.text = ensure(t.colors.text, page, text)
+    t.colors.muted = ensure(t.colors.muted, page, text)
+    if t.side is .Some(s) { t.side = .Some(model.Theme.Side { text: ensure(s.text, beside, text), muted: ensure(s.muted, beside, text) }) }
+    if strong { t.colors.border = ensure(t.colors.border, page, edge) }
+    t.colors.accent = readable_fill(t.colors.accent, text)
+    t
+}
+
+/// The theme with text that can be read everywhere. Where no text could be read on all of a run, its
+/// second colour comes towards the first, no further than it has to.
+pub fn mended(t: model.Theme) -> model.Theme {
+    let strong = is_strong(t)
+    let (text, edge): (f64, f64) = if strong { (7.0, 4.5) } else { (4.5, 3.0) }
+    let best = raised(t, text, edge, strong)
+    if t.runs.is_empty() { return best }
+    let left = issues(best).len()
+    for step in 1..=20 {
+        if left == 0 { break }
+        let next = t.clone()
+        for r in mut next.runs {
+            let from = match r.of { .Background => t.colors.background, .Side => t.colors.panel, .Accent => best.colors.accent }
+            r.to = mix(r.to, from, step.to_f64() / 20.0)
+        }
+        next = raised(next, text, edge, strong)
+        let n = issues(next).len()
+        if n < left { 
+            best = move next
+            left = n
+        }
+    }
+    best
+}
+
+/// `t` in eight new colours that can be read: areas and text in tones of one hue, the accent in another.
+/// `draw` gives numbers from 0 to 1. The name, the corners and the angles of runs stay.
+pub fn rolled(t: model.Theme, draw: (f64, f64, f64, f64, f64)) -> model.Theme {
+    let hue = draw.0 * 360.0
+    let s = 0.08 + 0.27 * draw.1
+    let l: (f64, f64, f64, f64, f64, f64, f64) = if t.dark { (0.12, 0.09, 0.19, 0.06, 0.91, 0.71, 0.27) } else { (0.96, 0.92, 0.88, 0.85, 0.15, 0.36, 0.79) }
+    let strong: (f64, f64) = if t.dark { (0.55 + 0.35 * draw.3, 0.6 + 0.12 * draw.4) } else { (0.6 + 0.3 * draw.3, 0.36 + 0.14 * draw.4) }
+    let accent = round_by(hue, 60.0 + 240.0 * draw.2)
+    let next = t.clone()
+    next.colors = model.Theme.Colors { background: hsl(hue, s, l.0), panel: hsl(hue, s, l.1), surface: hsl(hue, s, l.2), rail: hsl(hue, s, l.3), text: hsl(hue, s, l.4), muted: hsl(hue, s, l.5), accent: hsl(accent, strong.0, strong.1), border: hsl(hue, s, l.6) }
+    for r in mut next.runs {
+        r.to = match r.of { .Background => hsl(round_by(hue, 40.0), s, l.0), .Side => hsl(round_by(hue, 40.0), s, l.1), .Accent => hsl(round_by(accent, 40.0), strong.0, strong.1) }
+    }
+    if next.side.is_some() { next.side = .Some(model.Theme.Side { text: next.colors.text, muted: next.colors.muted }) }
+    mended(next)
+}
+
+priv fn round_by(hue: f64, by: f64) -> f64 { if hue + by >= 360.0 { hue + by - 360.0 } else { hue + by } }
+
+/// Where a new run ends before anybody chose its second colour: a little further round the wheel.
+pub fn further(c: u32) -> u32 {
+    let t = shade_of(c)
+    Shade { h: (t.h + 40) % 360, s: std.num.max<i32>(t.s, 12), ..t }.rgb()
+}

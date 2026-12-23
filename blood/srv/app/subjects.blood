@@ -11,11 +11,13 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.live.blocked_tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
+    all.push(srv.reports.tables())
     all.push(srv.notify.tables())
     all.push(srv.search.tables())
     all.push(srv.servers.invite_tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
+    all.push(srv.looks.tables())
     all
 }
 
@@ -31,11 +33,17 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
+        .Role(c) => srv.roles.handle(mut w, who, move c)?
+        .Member(c) => srv.moderation.handle(mut w, who, move c)?
+        .Safety(c) => srv.moderation.handle_safety(mut w, who, move c)?
+        .Report(c) => srv.reports.handle(mut w, who, move c)?
+        .Audit(c) => srv.live.read_log(w, who, c)?
         .Notify(c) => srv.notify.handle(mut w, who, move c)?
         .Search(c) => srv.search.handle(mut w, who, move c)?
         .Contact(c) => srv.contact.handle(mut w, who, move c)?
         .Operator(c) => srv.operator.handle(mut w, who, move c)?
         .File(c) => srv.files.handle(mut w, who, move c)?
+        .Look(c) => srv.looks.handle(mut w, who, move c)?
     }
 }
 
@@ -51,6 +59,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         notify: srv.notify.start(w, who)?
         contact: srv.contact.start(w, who)?
         operator: srv.operator.start(w, who)?
+        look: srv.looks.start(who)?
     }
 }
 
@@ -79,6 +88,8 @@ priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.
 priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
     srv.accounts.tick(mut w)?
     srv.files.tick(mut w)?
+    srv.live.tick()?
+    srv.post.wipe(mut w)?
     srv.search.tick(w)?
     srv.servers.tick()?
     srv.contact.tick(mut w)?

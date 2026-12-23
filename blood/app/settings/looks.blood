@@ -1,0 +1,215 @@
+/// The colours that everything wears here, and how a choice reaches the account and its other devices.
+namespace app.settings
+
+/// A change of the themes of the account.
+@derive(Eq, Show, std.Json)
+pub enum Op {
+    Apply(str)
+    Pair { dark: bool, id: str }
+    /// Stores a theme and wears it.
+    Keep(model.Theme)
+    Drop(str)
+}
+
+/// What this device keeps of changes that the server does not have yet, for when the app closes.
+@derive(Eq, Show, std.Json)
+struct Unsent { from: i64, ops: Vec<Op> }
+
+const UNSENT: str = "looks-unsent"
+
+/// The sizes of the interface, 1000 for 100 %.
+pub const SIZES: [i64; 8] = [750, 900, 1000, 1125, 1250, 1500, 1750, 2000]
+/// How much colour is left, in percent.
+pub const BRIGHTS: [u32; 4] = [100, 75, 50, 0]
+/// The fewest points that a page keeps across.
+const LEAST_ACROSS: i64 = 320
+
+pub fn percent(c: app.base.Core, size: i64) -> str {
+    let dot = if c.language is .German { "," } else { "." }
+    if size % 10 == 0 { "${size / 10} %" } else { "${size / 10}$dot${size % 10} %" }
+}
+
+pub fn wanted(c: app.base.Core) -> i64 {
+    let n = match c.kept(SIZE) { .Some(x) => (try std.num.parse_i64(x)).ok() ?? 1000, .None => 1000 }
+    for x in SIZES { if x == n { return n } }
+    1000
+}
+
+pub fn place_of(size: i64) -> u64 {
+    for i in 0..SIZES.len() { if SIZES[i] == size { return i } }
+    2
+}
+
+/// The size that is drawn: above 125 % only as far as the page keeps its least width.
+pub fn drawn(c: app.base.Core) -> i64 {
+    let most = wanted(c)
+    let best: i64 = std.num.min<i64>(most, 1250)
+    for x in SIZES { if x > best && x <= most && c.width * 1000 / x >= LEAST_ACROSS { best = x } }
+    best
+}
+
+pub fn brightness(c: app.base.Core) -> u32 {
+    let n = match c.kept(BRIGHT) { .Some(x) => (try std.num.parse_i64(x)).ok() ?? 100, .None => 100 }
+    for x in BRIGHTS { if x.to_i64() == n { return x } }
+    100
+}
+
+fn after(given: model.Look.Doc, op: Op) -> model.Look.Doc {
+    let d = given.clone()
+    match op {
+        .Apply(id) => { if id == model.SYSTEM_THEME || d.is_dark(id).is_some() { d.active = id.clone() } }
+        .Pair { dark, id } => { if d.is_dark(id) == .Some(dark) { if dark { d.dark = id.clone() } else { d.light = id.clone() } } }
+        .Keep(t) => {
+            let known = false
+            for x in mut d.own {
+                if x.id == t.id {
+                    x = t.clone()
+                    known = true
+                }
+            }
+            if !known { d.own.push(t.clone()) }
+            d.active = t.id.clone()
+        }
+        .Drop(id) => {
+            d.own.retain { t => t.id != id }
+            if d.active == id { d.active = "dark" }
+        }
+    }
+    // What the system shows may be gone now, or have changed from dark to light.
+    if d.is_dark(d.light) != .Some(false) { d.light = "light" }
+    if d.is_dark(d.dark) != .Some(true) { d.dark = "dark" }
+    d
+}
+
+/// The themes of the account with everything that was changed here.
+pub fn State.doc(s: State) -> model.Look.Doc {
+    let d = s.server.clone()
+    for op in s.ops { d = after(d, op) }
+    d
+}
+
+pub fn State.theme(s: State, id: str) -> Option<model.Theme> {
+    for t in s.doc().own { if t.id == id { return .Some(t.clone()) } }
+    for t in kit.presets() { if t.id == id { return .Some(t.clone()) } }
+    .None
+}
+
+/// The theme for "dark" or "light". Who wears a dark one already keeps it.
+fn State.fitting(s: State, dark: bool, c: app.base.Core) -> str {
+    let d = s.doc()
+    if d.active != model.SYSTEM_THEME && d.is_dark(d.active) == .Some(dark) { return d.active.clone() }
+    if dark { d.dark } else { d.light }
+}
+
+/// The theme that this device shows when nobody tries another one.
+pub fn State.worn(s: State, c: app.base.Core) -> model.Theme {
+    if c.session is .Out {
+        let dark = c.chose(app.base.OUT_DARK, true)
+        return s.theme(if dark { "dark" } else { "light" }) ?? kit.presets()[0].clone()
+    }
+    let d = s.doc()
+    let own = c.kept(ALONE) ?? ""
+    let id = if !own.is_empty() && s.theme(own).is_some() { own } else { d.active.clone() }
+    if id == model.SYSTEM_THEME { id = if c.system_dark { d.dark.clone() } else { d.light.clone() } }
+    s.theme(id) ?? s.theme(if c.system_dark { "dark" } else { "light" }) ?? kit.presets()[0].clone()
+}
+
+/// Draws everything in the colours and sizes that hold now.
+pub fn State.put_on(s: State, mut c: app.base.Core) {
+    let t = s.trying.clone() ?? s.worn(c)
+    if s.edit is .Some(e) { t = e.now.clone() }
+    let x = kit.dress(t, .None, brightness(c))
+    let stripes: Vec<app.base.Stripe> = []
+    for r in x.runs {
+        let (of, from) = match r.of { .Background => ("bg", x.main.get(.Bg)), .Accent => ("accent", x.main.get(.Accent)), .Side => match x.side { .Some(y) => ("side", y.get(.Panel)), .None => ("panel", x.main.get(.Panel)) } }
+        stripes.push(app.base.Stripe { of: of.clone(), from, to: r.to, angle: r.angle.to_i64() })
+    }
+    c.dress = app.base.Dress {
+        dark: x.main.dark, colors: x.main.colors.clone()
+        side: match x.side { .Some(y) => y.colors.clone(), .None => [] }
+        stripes: move stripes
+        corners: match x.corners { .Clear => "clear", .Soft => "soft", .Terminal => "terminal" }
+        size: drawn(c), dense: match c.kept(DENSE) { .Some("-4") => -4, .Some("4") => 4, _ => 0 }
+        still: match c.kept(MOTION) { .Some("still") => true, .Some("full") => false, _ => c.system_still }
+        icon: c.dress.icon.clone()
+    }
+    if s.server.revision > 0 { c.save("looks", std.json.encode<model.Look.Doc>(s.server)) }
+    c.look()
+}
+
+/// Reads what this device knows of the account, so that it starts in its colours.
+fn State.recall(mut s: State, c: app.base.Core) {
+    s.server = match c.kept("looks") { .Some(x) => (try std.json.decode<model.Look.Doc>(x)).ok() ?? model.Look.Doc {}, .None => model.Look.Doc {} }
+    s.from = s.server.revision
+    if c.kept(UNSENT) is .Some(x) && (try std.json.decode<Unsent>(x)).ok() is .Some(u) {
+        s.from = u.from
+        s.ops = u.ops.clone()
+    }
+}
+
+fn State.remember(s: State, mut c: app.base.Core) { c.save(UNSENT, if s.ops.is_empty() { "" } else { std.json.encode<Unsent>(Unsent { from: s.from, ops: s.ops.clone() }) }) }
+
+/// Changes the themes of the account. It shows at once and travels when there is a connection.
+fn State.change(mut s: State, move op: Op, mut c: app.base.Core) {
+    if s.ops.is_empty() { s.from = s.server.revision }
+    s.ops.push(move op)
+    s.remember(mut c)
+    s.put_on(mut c)
+    if s.flown == 0 && !s.asks { s.send(mut c) }
+}
+
+fn State.send(mut s: State, mut c: app.base.Core) {
+    if s.ops.is_empty() { return }
+    s.flown = s.ops.len()
+    let doc = s.doc()
+    doc.revision = s.from
+    c.ask(.Look(.Put { doc }))
+}
+
+/// Goes on with what an earlier run could not send.
+fn State.resume(mut s: State, mut c: app.base.Core) {
+    if s.ops.is_empty() {
+        s.from = s.server.revision
+        return
+    }
+    if s.same() {
+        s.settle(mut c)
+        return
+    }
+    if s.from != s.server.revision { s.asks = true } else { s.send(mut c) }
+}
+
+/// Whether the server already has everything that was changed here.
+fn State.same(s: State) -> bool { s.doc() == s.server }
+
+fn State.settle(mut s: State, mut c: app.base.Core) {
+    s.ops = []
+    s.from = s.server.revision
+    s.remember(mut c)
+}
+
+fn State.stored(mut s: State, doc: model.Look.Doc, mut c: app.base.Core) {
+    let rest: Vec<Op> = []
+    for i in s.flown..s.ops.len() { rest.push(s.ops[i].clone()) }
+    s.flown = 0
+    s.ops = move rest
+    if doc.revision > s.server.revision { s.server = doc.clone() }
+    s.from = doc.revision
+    s.remember(mut c)
+    s.put_on(mut c)
+    s.send(mut c)
+}
+
+fn State.refused_by(mut s: State, refusal: model.Refusal, mut c: app.base.Core) {
+    s.flown = 0
+    if refusal is .Stale {
+        // The answer to an earlier copy of the same change may have been lost with its connection.
+        if s.same() { s.settle(mut c) } else { s.asks = true }
+        return
+    }
+    s.settle(mut c)
+    s.put_on(mut c)
+    c.fault(lang.refusal(c.language, refusal))
+}
+
+pub fn theme_name(c: app.base.Core, t: model.Theme) -> str { if t.name.is_empty() { c.t(lang.themes.name(t.id)) } else { t.name.clone() } }

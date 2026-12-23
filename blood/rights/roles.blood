@@ -4,8 +4,10 @@ namespace rights
 /// `at` is a place in `Server.roles`.
 @derive(Eq, Show)
 pub enum RoleChange {
-    /// A new role, or a copy of one. It goes below all others.
+    /// Below all others.
     Make { flags: model.Flags, self_assignable: bool }
+    /// Directly below the original, with all that the original allows.
+    Copy { at: u64 }
     Edit { at: u64, flags: model.Flags, self_assignable: bool }
     /// What every member may do.
     EditBase { flags: model.Flags }
@@ -26,6 +28,11 @@ pub fn Server.check_roles(s: Server, m: Member, change: RoleChange, now_ms: i64)
             if s.roles.len() >= model.ROLES_MOST { fail .Denied(.TooMany) }
             m.check_flags(model.Flags.none(), flags)?
             check_picked(flags, self_assignable)?
+        }
+        .Copy { at } => {
+            if s.roles.len() >= model.ROLES_MOST { fail .Denied(.TooMany) }
+            s.check_reach(m, at)?
+            m.check_flags(model.Flags.none(), s.roles[at].flags)?
         }
         .Edit { at, flags, self_assignable } => {
             s.check_reach(m, at)?

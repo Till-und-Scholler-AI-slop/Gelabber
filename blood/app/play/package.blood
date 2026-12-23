@@ -3,6 +3,9 @@
 Package {
     name: "app.play"
     deps: [
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "app.roles", caps: [.Clock] }
+        Dep { name: "app.moderation", caps: [.Clock] }
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "lang", caps: [.Clock] }
         Dep { name: "view" }

@@ -13,6 +13,8 @@ pub enum FromClient {
     /// connection broke.
     Hello { version: u32, after: Option<Seen> }
     Ask { id: u64, command: Command }
+    /// Is anybody there? The server says the same back.
+    Beat
 }
 
 /// Where a client stopped listening.
@@ -34,6 +36,8 @@ pub enum FromServer {
     Event { seq: u64, event: Event }
     /// True only now and never repeated, so it has no number.
     Passing { event: Event }
+    /// The answer to `Beat`.
+    Beat
 }
 
 @derive(Eq, Show, std.Json)
@@ -42,11 +46,17 @@ pub enum Command {
     Server(Server.Command)
     Invite(Invite.Command)
     Message(Message.Command)
+    Role(Role.Command)
+    Member(Member.Command)
+    Safety(Safety.Command)
+    Report(Report.Command)
+    Audit(Audit.Command)
     Notify(Notify.Command)
     Search(Search.Command)
     Contact(Contact.Command)
     Operator(Operator.Command)
     File(File.Command)
+    Look(Look.Command)
 }
 
 @derive(Eq, Show, std.Json)
@@ -56,11 +66,17 @@ pub enum Reply {
     Server(Server.Reply)
     Invite(Invite.Reply)
     Message(Message.Reply)
+    Role(Role.Reply)
+    Member(Member.Reply)
+    Safety(Safety.Reply)
+    Report(Report.Reply)
+    Audit(Audit.Reply)
     Notify(Notify.Reply)
     Search(Search.Reply)
     Contact(Contact.Reply)
     Operator(Operator.Reply)
     File(File.Reply)
+    Look(Look.Reply)
 }
 
 @derive(Eq, Show, std.Json)
@@ -68,10 +84,12 @@ pub enum Event {
     Account(Account.Event)
     Server(Server.Event)
     Message(Message.Event)
+    Report(Report.Event)
     Notify(Notify.Event)
     Contact(Contact.Event)
     Operator(Operator.Event)
     File(File.Event)
+    Look(Look.Event)
 }
 
 /// What a client needs before it can draw its first screen.
@@ -83,6 +101,7 @@ pub struct Start {
     servers: Server.Start
     notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
+    look: Look.Doc = Look.Doc {}
     /// None for everybody who runs nothing here.
     operator: Option<Operator.Start> = .None
 }
@@ -96,9 +115,13 @@ pub enum Refusal {
     /// It does not exist, or this person may not know that it does.
     Missing
     Forbidden
+    /// With what the moderator wrote for them, or nothing.
+    Banned { reason: str }
     /// They see it, but may not do this.
     Denied(Denial)
     TooOften { wait_ms: u64 }
+    /// Another device changed it since this one read it.
+    Stale
     Account(Account.No)
     Operator(Operator.No)
     /// An operator blocked the server. Leaving it is all that is left.
@@ -122,14 +145,22 @@ pub enum Field {
     Key
     Code
     Emoji
+    Colour
+    Icon
+    Roles
+    People
+    Line
+    Word
+    Pronouns
+    Choice
     Alt
     Hours
     Uses
-    Roles
     Reason
     End
     Note
     Setting(Setting)
+    Theme
 }
 
 @derive(Copy, Eq, Show, std.Json)

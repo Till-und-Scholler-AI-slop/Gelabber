@@ -37,14 +37,59 @@ pub fn fit_image(from: image.Image, w: u32, h: u32, cover: bool) -> Option<image
 pub fn Desk.upload_icons(mut d: Desk, mut win: ui.Window) -> bool needs { ui.WindowHost } {
     let fresh = false
     for k in d.flow.icons.items_view() {
-        let key = icon_key(k.0, k.1, k.2, d.dark)
+        d.beside.store(k.3, .Relaxed)
+        let rgb = d.rgb(k.2)
+        d.beside.store(false, .Relaxed)
+        let key = icon_key(k.0, k.1, rgb)
         if d.icons.contains(key) { continue }
-        if icon_image(k.0, k.1, d.colors.get(k.2)) is .Some(i) {
+        if icon_image(k.0, k.1, rgb) is .Some(i) {
             d.icons.insert(key, win.upload_image(i.pixels, i.w.to_u64(), i.h.to_u64()))
             fresh = true
         }
     }
+    for s in d.stripes {
+        let key = stripe_key(s)
+        if d.icons.contains(key) { continue }
+        d.icons.insert(key, win.upload_image(run_pixels(s), RUN.to_u64(), RUN.to_u64()))
+        fresh = true
+    }
     fresh
+}
+
+/// A colour that runs into another is a small picture, because `pkg/ui` only fills with one.
+const RUN: u32 = 64
+
+fn stripe_key(s: app.base.Stripe) -> u64 { view.mix(view.mix(s.from.to_u64(), s.to.to_u64()), s.angle.to_u64() + 1) }
+
+fn run_pixels(s: app.base.Stripe) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(RUN.to_u64() * RUN.to_u64() * 4)
+    let end = (RUN - 1).to_f64()
+    for y in 0..RUN {
+        for x in 0..RUN {
+            let (a, b) = (x.to_f64() / end, y.to_f64() / end)
+            let t = match s.angle { 0 => 1.0 - b, 45 => (a + 1.0 - b) / 2.0, 90 => a, 135 => (a + b) / 2.0, _ => b }
+            let c = kit.mix(s.from, s.to, t)
+            for part in [c >> 16, c >> 8, c, 255] { out.push((part & 255).to_u8()) }
+        }
+    }
+    out
+}
+
+/// Draws the fill of a node that runs into another colour.
+fn Desk.stripe(d: Desk, n: view.Node, s: kit.Style, r: ui.Rect, mut v: ui.View<Msg>) {
+    if chosen(n) || n.has(view.DISABLED) { return }
+    let of = match s.bg { .Bg => "bg", .Accent => "accent", .Panel => if d.beside.load(.Relaxed) && d.side.is_some() { "side" } else { "panel" }, _ => return }
+    for x in d.stripes {
+        if x.of != of { continue }
+        if d.icons.lookup(stripe_key(x)) is .Some(id) {
+            let mask = v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: d.radius(s, r), clip_children: true, transition: .Snap })
+            let g = v.open_stack("run", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: mask })
+            v.image("i", ui.Size { w: r.w, h: r.h }, id)
+            v.decorative()
+            v.end(g)
+        }
+        return
+    }
 }
 
 /// A picture on the screen that the window does not have yet.

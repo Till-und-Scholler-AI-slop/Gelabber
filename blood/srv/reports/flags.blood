@@ -1,0 +1,108 @@
+/// Messages that members show to the moderators of their server.
+namespace srv.reports
+
+priv fn flag(mut w: srv.live.World, who: srv.live.Actor, message: model.Id<model.Message>, reason: model.Report.Reason, details: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let why = model.Report.clean(reason, details)?
+    let m = srv.post.seen(w, who.user, message)?
+    if m.author == who.user { fail .Denied(.Yours) }
+    let .Some(r) = w.rooms.get_cloned(m.room) else { fail .Missing }
+    // Outside a server there is nobody but the operator to show it to.
+    let .Some(server) = r.server else { fail .Denied(.WrongRoom) }
+    if sql"SELECT id FROM flags WHERE message = $message AND by = ${who.user}".scalar_opt<i64>()? is .Some(_) { return }
+    count(mut w, who)?
+    let seen = seen_message(w, m)?
+    let id: model.Id<model.Report> = w.new_id()
+    let _ = sql"INSERT INTO flags(id, server, room, message, author, by, reason, details, seen) VALUES($id, $server, ${m.room}, $message, ${m.author}, ${who.user}, ${std.json.encode(reason)}, $why, ${std.json.encode(seen)})".exec()?
+    tell_open(mut w, server)?
+}
+
+/// Who looks at the flags of a server: moderators, and those who delete messages.
+priv fn may_look(m: rights.Member) -> bool { !m.server_closed && (m.held.has(.ModerateMembers) || m.held.has(.ManageMessages)) }
+
+@derive(sql.Row)
+priv struct Heap { room: model.Id<model.Room>, n: i64 }
+
+/// How many open flags of a server lie in channels that this person sees.
+priv fn count_open(w: srv.live.World, user: model.Id<model.User>, heaps: Vec<Heap>) -> i64 {
+    let n: i64 = 0
+    for h in heaps { if srv.live.sees(w, user, h.room) { n += h.n } }
+    n
+}
+
+priv fn heaps_of(server: model.Id<model.Server>) -> Vec<Heap> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT room, count(*) AS n FROM flags WHERE server = $server GROUP BY room".query_as<Heap>()?
+}
+
+priv fn open_for(w: srv.live.World, user: model.Id<model.User>) -> Vec<model.Report.Open> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Report.Open> = []
+    for c in w.servers.values_view() {
+        let .Some(s) = c.members.get_view(user) else { continue }
+        if !may_look(s.is) { continue }
+        let flags = count_open(w, user, heaps_of(c.server.id)?)
+        if flags > 0 { out.push(model.Report.Open { server: c.server.id, flags }) }
+    }
+    out
+}
+
+priv fn tell_open(mut w: srv.live.World, server: model.Id<model.Server>) needs { sql.Db } fails { sql.Error } {
+    let heaps = heaps_of(server)?
+    let lookers: Vec<model.Id<model.User>> = []
+    if w.servers.get_view(server) is .Some(c) { for s in c.members.values_view() { if may_look(s.is) { lookers.push(s.member.user) } } }
+    for user in lookers { w.tell(.User(user), .Report(.Open(model.Report.Open { server, flags: count_open(w, user, heaps) }))) }
+}
+
+@derive(sql.Row)
+priv struct FlagRow {
+    id: model.Id<model.Report>
+    server: model.Id<model.Server>
+    room: model.Id<model.Room>
+    message: model.Id<model.Message>
+    author: model.Id<model.User>
+    by: model.Id<model.User>
+    reason: str
+    details: str
+    seen: str
+}
+
+priv fn read<T: std.Json>(s: str) -> T fails { sql.Error } { std.json.decode<T>(s) catch { std.json.Bad { .. } => fail sql.Error.Decode } }
+
+/// The oldest first.
+priv fn flags(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) -> model.Report.Reply needs { sql.Db } fails { sql.Error, model.Refusal } {
+    if !may_look(srv.live.seat_of(w, who.user, server)?) { fail .Denied(.Lacks(.ModerateMembers)) }
+    let out: Vec<model.Report.Flag> = []
+    let ids: Vec<model.Id<model.User>> = []
+    let last: i64 = 0
+    // Flags in channels that this person does not see are passed over, a page at a time.
+    while out.len().to_i64() < model.REPORTS_PAGE {
+        let page = sql"SELECT id, server, room, message, author, by, reason, details, seen FROM flags INDEXED BY flags_server WHERE server = $server AND id > $last ORDER BY id LIMIT 50".query_as<FlagRow>()?
+        for f in page {
+            last = f.id.n
+            if out.len().to_i64() == model.REPORTS_PAGE || !srv.live.sees(w, who.user, f.room) { continue }
+            let by: Option<model.Id<model.User>> = if f.author == who.user { .None } else { .Some(f.by) }
+            if by is .Some(u) { ids.push(u) }
+            ids.push(f.author)
+            out.push(model.Report.Flag { id: f.id, room: f.room, by, reason: read(f.reason)?, details: f.details.clone(), seen: read(f.seen)?, exists: srv.post.find(f.message)?.is_some() })
+        }
+        if page.len() < 50 { break }
+    }
+    .Flags { flags: out, people: w.people_of(ids), total: count_open(w, who.user, heaps_of(server)?) }
+}
+
+priv fn handled(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Report>, remove: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(f) = sql"SELECT id, server, room, message, author, by, reason, details, seen FROM flags WHERE id = $id".query_opt<FlagRow>()? else { fail .Missing }
+    let _ = srv.live.need_room(w, who, f.room, .ReadReports)?
+    let done = [f.clone()].to_vec()
+    if remove {
+        if srv.post.find(f.message)? is .Some(m) {
+            let _ = srv.live.need_room(w, who, m.room, .Delete { yours: m.author == who.user })?
+            srv.post.remove(mut w, m)?
+        }
+        done = sql"SELECT id, server, room, message, author, by, reason, details, seen FROM flags WHERE message = ${f.message}".query_as<FlagRow>()?
+    }
+    let name = person_name(w, f.author)
+    for x in done {
+        let _ = sql"DELETE FROM flags WHERE id = ${x.id}".exec()?
+        give_notice(mut w, x.by, .Message, name, false)?
+    }
+    tell_open(mut w, f.server)?
+}

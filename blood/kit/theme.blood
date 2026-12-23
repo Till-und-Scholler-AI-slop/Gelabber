@@ -11,10 +11,12 @@ pub enum Color {
     Live, OnLive, LiveText, Online, Idle, Busy, Offline
     Line, Outline, Media, OnMedia, Scrim
     Tile1, Tile2, Tile3, Tile4, Tile5, Tile6, Tile7, Tile8
+    /// What managers choose for a role, by its number.
+    Role1, Role2, Role3, Role4, Role5, Role6, Role7, Role8, Role9, Role10, Role11, Role12
 }
 
 /// Every colour with its name in the style sheet. The place in this table is its place in a `Theme`.
-pub const COLORS: [(Color, str); 43] = [
+pub const COLORS: [(Color, str); 55] = [
     (.Bg, "bg"), (.Panel, "panel"), (.Rail, "rail"), (.Field, "field"), (.Raised, "raised"), (.Hover, "hover"), (.Pressed, "pressed")
     (.Selected, "selected"), (.TintAccent, "tint-accent"), (.TintDanger, "tint-danger"), (.TintLive, "tint-live")
     (.Text, "text"), (.Muted, "muted"), (.Disabled, "disabled"), (.Accent, "accent"), (.OnAccent, "on-accent"), (.AccentText, "accent-text"), (.Focus, "focus")
@@ -22,6 +24,7 @@ pub const COLORS: [(Color, str); 43] = [
     (.Live, "live"), (.OnLive, "on-live"), (.LiveText, "live-text"), (.Online, "online"), (.Idle, "idle"), (.Busy, "busy"), (.Offline, "offline")
     (.Line, "line"), (.Outline, "outline"), (.Media, "media"), (.OnMedia, "on-media"), (.Scrim, "scrim")
     (.Tile1, "tile-1"), (.Tile2, "tile-2"), (.Tile3, "tile-3"), (.Tile4, "tile-4"), (.Tile5, "tile-5"), (.Tile6, "tile-6"), (.Tile7, "tile-7"), (.Tile8, "tile-8")
+    (.Role1, "role-1"), (.Role2, "role-2"), (.Role3, "role-3"), (.Role4, "role-4"), (.Role5, "role-5"), (.Role6, "role-6"), (.Role7, "role-7"), (.Role8, "role-8"), (.Role9, "role-9"), (.Role10, "role-10"), (.Role11, "role-11"), (.Role12, "role-12")
 ]
 
 /// What a person chooses: today's theme files hold the same eight colours. Each is `0xRRGGBB`.
@@ -51,11 +54,30 @@ const INK: u32 = 0x111111
 const TILES: [Color; 8] = [.Tile1, .Tile2, .Tile3, .Tile4, .Tile5, .Tile6, .Tile7, .Tile8]
 const HUES: [f64; 8] = [18.0, 42.0, 88.0, 145.0, 188.0, 214.0, 258.0, 322.0]
 
-pub fn derive(p: Palette) -> Theme {
+/// Amber, blue, green, pink, violet, coral, red, yellow, lime, teal, indigo, fuchsia.
+pub const ROLES: [Color; 12] = [.Role1, .Role2, .Role3, .Role4, .Role5, .Role6, .Role7, .Role8, .Role9, .Role10, .Role11, .Role12]
+const ROLE_INKS: [u32; 12] = [0xe0a04a, 0x6fb3d9, 0x85d69b, 0xd98fb8, 0xb29ae6, 0xe08f6f, 0xef8a8a, 0xd9c95a, 0xa8d65e, 0x5ccdb8, 0x8f9cf2, 0xd77fe0]
+
+pub fn derive(p: Palette) -> Theme { derive_by(p, Rules {}) }
+
+/// What a theme or a person asks beyond the usual.
+pub struct Rules {
+    /// The least contrast of text and of edges.
+    text: f64 = 4.5
+    edge: f64 = 3.0
+    /// How much of its colour each colour keeps, in percent.
+    bright: u32 = 100
+    /// The other ends of runs, which carry text too.
+    ends: Vec<u32> = []
+}
+
+pub fn derive_by(given: Palette, r: Rules) -> Theme {
+    let p = given.faded(r.bright)
     let t = Theme { dark: p.dark, colors: Vec.filled(COLORS.len(), 0) }
-    let danger: u32 = if p.dark { 0x8f302d } else { 0xb33b38 }
-    let live: u32 = if p.dark { 0xff7b5c } else { 0xdb5b24 }
-    let green: u32 = if p.dark { 0x85d69b } else { 0x287a45 }
+    let danger = fade(if p.dark { 0x8f302d } else { 0xb33b38 }, r.bright)
+    let live = fade(if p.dark { 0xff7b5c } else { 0xdb5b24 }, r.bright)
+    let green = fade(if p.dark { 0x85d69b } else { 0x287a45 }, r.bright)
+    let amber = fade(if p.dark { 0xd8a657 } else { 0x8a6420 }, r.bright)
     t.set(.Bg, p.background)
     t.set(.Panel, p.panel)
     t.set(.Rail, p.rail)
@@ -69,38 +91,41 @@ pub fn derive(p: Palette) -> Theme {
     t.set(.TintDanger, mix(p.background, danger, if p.dark { 0.22 } else { 0.12 }))
     t.set(.TintLive, mix(p.background, live, 0.12))
     let plain: Vec<u32> = [t.get(.Bg), t.get(.Panel), t.get(.Rail), t.get(.Field), t.get(.Raised)]
+    for c in r.ends { plain.push(fade(c, r.bright)) }
     let all = plain.clone()
     for c in [Color.Hover, .Pressed, .Selected, .TintAccent, .TintDanger, .TintLive] { all.push(t.get(c)) }
-    let muted = ensure(p.muted, all, 4.5)
-    t.set(.Text, ensure(p.text, all, 4.5))
+    let muted = ensure(p.muted, all, r.text)
+    t.set(.Text, ensure(p.text, all, r.text))
     t.set(.Muted, muted)
     t.set(.Disabled, mix(muted, p.background, 0.5))
-    t.set(.Accent, p.accent)
-    t.set(.OnAccent, ink([p.accent]))
-    t.set(.AccentText, ensure(p.accent, all, 4.5))
-    t.set(.Focus, ensure(p.accent, plain, 3.0))
+    let accent = readable_fill(p.accent, r.text)
+    t.set(.Accent, accent)
+    t.set(.OnAccent, ink([accent]))
+    t.set(.AccentText, ensure(p.accent, all, r.text))
+    t.set(.Focus, ensure(p.accent, plain, r.edge))
     t.set(.Danger, danger)
     t.set(.OnDanger, WHITE)
-    t.set(.DangerText, ensure(if p.dark { 0xf39b98 } else { 0xa12b29 }, all, 4.5))
-    t.set(.SuccessText, ensure(green, all, 4.5))
-    t.set(.WarningText, ensure(if p.dark { 0xd8a657 } else { 0x8a6420 }, all, 4.5))
+    t.set(.DangerText, ensure(fade(if p.dark { 0xf39b98 } else { 0xa12b29 }, r.bright), all, r.text))
+    t.set(.SuccessText, ensure(green, all, r.text))
+    t.set(.WarningText, ensure(amber, all, r.text))
+    for i in 0..ROLES.len() { t.set(ROLES[i], ensure(fade(ROLE_INKS[i], r.bright), all, r.text)) }
     let on: Vec<u32> = [t.get(.Bg), t.get(.Panel), t.get(.Field)]
-    let shown = ensure(live, on, 3.0)
+    let shown = ensure(live, on, r.edge)
     t.set(.Live, shown)
     t.set(.OnLive, ink([shown]))
-    t.set(.LiveText, ensure(live, all, 4.5))
-    t.set(.Online, ensure(green, plain, 3.0))
-    t.set(.Idle, ensure(if p.dark { 0xd8a657 } else { 0xa27e44 }, plain, 3.0))
-    t.set(.Busy, ensure(if p.dark { 0xe5625e } else { 0xc0392f }, plain, 3.0))
-    t.set(.Offline, ensure(mix(p.muted, p.background, 0.25), plain, 3.0))
-    t.set(.Outline, ensure(mix(p.border, p.text, 0.35), plain, 3.0))
-    t.set(.Media, 0x0b0c0d)
+    t.set(.LiveText, ensure(live, all, r.text))
+    t.set(.Online, ensure(green, plain, r.edge))
+    t.set(.Idle, ensure(fade(if p.dark { 0xd8a657 } else { 0xa27e44 }, r.bright), plain, r.edge))
+    t.set(.Busy, ensure(fade(if p.dark { 0xe5625e } else { 0xc0392f }, r.bright), plain, r.edge))
+    t.set(.Offline, ensure(mix(p.muted, p.background, 0.25), plain, r.edge))
+    t.set(.Outline, ensure(mix(p.border, p.text, 0.35), plain, r.edge))
+    t.set(.Media, fade(0x0b0c0d, r.bright))
     t.set(.OnMedia, WHITE)
-    t.set(.Scrim, if p.dark { 0x090c0d } else { 0x252829 })
+    t.set(.Scrim, fade(if p.dark { 0x090c0d } else { 0x252829 }, r.bright))
     let text = t.get(.Text)
     for i in 0..TILES.len() {
-        let tile = if p.dark { hsl(HUES[i], 0.3, 0.3) } else { hsl(HUES[i], 0.45, 0.85) }
-        for _ in 0..20 { if contrast(text, tile) < 4.5 { tile = mix(tile, p.background, 0.05) } }
+        let tile = fade(if p.dark { hsl(HUES[i], 0.3, 0.3) } else { hsl(HUES[i], 0.45, 0.85) }, r.bright)
+        for _ in 0..20 { if contrast(text, tile) < r.text { tile = mix(tile, p.background, 0.05) } }
         t.set(TILES[i], tile)
     }
     t
@@ -131,7 +156,7 @@ fn worst(c: u32, on: Vec<u32>) -> f64 {
     least
 }
 
-fn ink(on: Vec<u32>) -> u32 { if worst(WHITE, on) > worst(INK, on) { WHITE } else { INK } }
+pub fn ink(on: Vec<u32>) -> u32 { if worst(WHITE, on) > worst(INK, on) { WHITE } else { INK } }
 
 /// `c`, moved in steps of 1 % towards white or near black until it has `ratio` on every colour of `on`.
 pub fn ensure(c: u32, on: Vec<u32>, ratio: f64) -> u32 {
@@ -144,7 +169,7 @@ pub fn ensure(c: u32, on: Vec<u32>, ratio: f64) -> u32 {
     to
 }
 
-fn hsl(h: f64, s: f64, l: f64) -> u32 {
+pub fn hsl(h: f64, s: f64, l: f64) -> u32 {
     let a = s * std.num.min<f64>(l, 1.0 - l)
     rgb(hsl_part(0.0, h, a, l), hsl_part(8.0, h, a, l), hsl_part(4.0, h, a, l))
 }

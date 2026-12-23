@@ -1,0 +1,352 @@
+/// How everything looks: what a person chooses for the account and for one device, and own themes.
+namespace app.play
+
+const THEMES: str = "/settings/themes"
+
+fn Play.dress(p: Play) -> app.base.Dress { p.app.s.core.dress.clone() }
+fn Play.looks(p: Play) -> model.Look.Doc { p.fake.look.clone() }
+
+fn Play.color(p: Play, c: kit.Color) -> u32 { kit.Theme { dark: true, colors: p.dress().colors }.get(c) }
+
+/// The same person on a device that starts now, with what this device kept.
+fn Play.restart(mut p: Play, path: str) -> Play {
+    let saved = p.app.s.core.saved.clone()
+    let fake = std.mem.replace(mut p.fake, app.fake.Fake.new(NOW))
+    fake.up = true
+    Play.start(move fake, app.base.Begin { saved, path: path.clone(), ..begin_wide() })
+}
+
+/// Another device of the same person changes the themes.
+fn Play.elsewhere(mut p: Play, move doc: model.Look.Doc) {
+    doc.revision = p.fake.look.revision + 1
+    p.fake.look = doc.clone()
+    p.fake.tell(.Look(.Changed(doc)))
+}
+
+fn Play.pick(mut p: Play, name: str, text: str) {
+    p.fake.texts.insert("f1", text.clone())
+    let files = std.json.encode<Vec<app.base.Picked>>([app.base.Picked { file: "f1", name: name.clone(), size: text.len().to_i64(), mime: "application/json" }])
+    p.at(p.control("Datei öffnen"), .Files, files)
+}
+
+test "APP-140 the colour scheme is dark, light or that of the system, for the account" {
+    let p = start("/settings/appearance", 1280)
+    assert p.looks().active == "dark" && p.dress().dark
+    p.press("Hell")
+    assert !p.dress().dark && p.looks().active == "light" && p.says("Auf allen Geräten")
+    p.press("Wie das System")
+    assert p.dress().dark && p.looks().active == "system"
+    p.tell(.Sized { width: 1280, coarse: false, dark: false })
+    assert !p.dress().dark
+    // A new device of the same account starts the same.
+    let s = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { dark: false, ..begin_wide() })
+    assert !s.dress().dark
+}
+
+test "APP-141 the text size holds for this device, and never leaves less than 320 points" {
+    let p = start("/settings/appearance", 700)
+    p.press("Textgröße: 100 %")
+    p.press("112,5 %")
+    assert p.dress().size == 1125 && p.app.s.core.points() == 622
+    p.press("Textgröße: 112,5 %")
+    p.press("200 %")
+    assert p.dress().size == 2000
+    p.tell(.Sized { width: 500, coarse: false, dark: true })
+    assert p.dress().size == 1500 && p.says("Angezeigt werden 150 %")
+    // Up to 125 % it is as large as the person said, however narrow it gets.
+    p.tell(.Sized { width: 300, coarse: false, dark: true })
+    assert p.dress().size == 1250
+    let again = p.restart("/")
+    assert again.dress().size == 2000 && again.looks().revision == 0
+}
+
+test "a large text size turns a small window into the layout of a phone" {
+    let p = start("/settings/appearance", 1280)
+    assert p.app.s.core.shape is .Wide
+    p.press("Textgröße: 100 %")
+    p.press("200 %")
+    assert p.app.s.core.shape is .Phone
+}
+
+test "APP-125 in the desktop app Ctrl with plus, minus and zero changes the text size, also over a dialog" {
+    let p = start("/", 1280)
+    assert p.key(app.base.Key { key: "+", ctrl: true }) && p.dress().size == 1125 && p.says("Textgröße: 112,5 %")
+    p.press("Server hinzufügen")
+    assert p.key(app.base.Key { key: "-", ctrl: true }) && p.key(app.base.Key { key: "-", ctrl: true, typing: true }) && p.dress().size == 900
+    assert p.key(app.base.Key { key: "0", ctrl: true }) && p.dress().size == 1000
+    let s = sample()
+    let web = Play.start(move s.fake, app.base.Begin { browser: true, ..begin_wide() })
+    assert !web.key(app.base.Key { key: "+", ctrl: true }) && web.dress().size == 1000
+}
+
+test "APP-144 APP-148 APP-150 density, colour and motion hold for this device" {
+    let p = start("/settings/appearance", 1280)
+    p.press("Kompakt")
+    assert p.dress().dense == -4
+    p.press("Luftig")
+    assert p.dress().dense == 4
+    p.press("0 %")
+    for c in p.dress().colors { assert c >> 16 == (c & 255) && (c >> 8 & 255) == (c & 255) }
+    p.press("Weniger Bewegung")
+    assert p.dress().still
+    let again = p.restart("/settings/appearance")
+    assert again.dress().dense == 4 && again.dress().still && again.color(.Accent) >> 16 == (again.color(.Accent) & 255)
+    again.press("Normal")
+    again.press("100 %")
+    again.press("Alle Animationen")
+    again.tell(.Sized { width: 1280, coarse: false, dark: true, still: true })
+    assert !again.dress().still && again.dress().dense == 0 && again.color(.Accent) == kit.derive(kit.DARK).get(.Accent)
+}
+
+test "the motion follows the system until somebody chooses" {
+    let p = start("/", 1280)
+    assert !p.dress().still
+    p.tell(.Sized { width: 1280, coarse: false, dark: true, still: true })
+    assert p.dress().still
+}
+
+test "APP-160 APP-161 APP-173 a theme of the gallery is tried on everywhere, and kept or taken off" {
+    let p = start(THEMES, 1280)
+    assert kit.presets().len() == 17
+    for t in kit.presets() { assert p.says(if t.name.is_empty() { lang.themes.name(t.id).de } else { t.name.clone() }) }
+    p.press("Nord")
+    assert p.color(.Bg) == 0x2e3440 && p.looks().active == "dark" && p.says("Du probierst Nord an.")
+    // It stays on while the person walks around.
+    p.press("Zurück")
+    assert p.says("Du probierst Nord an.")
+    assert p.key(app.base.Key { key: "Escape" }) && p.color(.Bg) == 0x17191a && !p.says("Du probierst")
+    p.tell(.Went { path: THEMES })
+    p.press("Nord")
+    p.press("Verwenden")
+    assert p.color(.Bg) == 0x2e3440 && p.looks().active == "nord" && p.has("Nord, In Benutzung")
+}
+
+test "APP-160 the gallery shows all, light, dark or own themes" {
+    let p = start(THEMES, 1280)
+    p.press("Hell")
+    assert p.has("Flexoki Light") && !p.has("Nord")
+    p.press("Dunkel")
+    assert p.has("Nord") && !p.has("Flexoki Light")
+    p.press("Eigene")
+    assert p.says("Noch keine eigenen Themes") && !p.has("Nord")
+}
+
+test "APP-162 the system switches between two themes of the person's choice" {
+    let p = start(THEMES, 1280)
+    p.press("Wenn das System hell ist: Gelabber Hell")
+    assert !p.has("Nord\n") && p.has("Flexoki Light")
+    p.press("Flexoki Light")
+    p.press("Wenn das System dunkel ist: Gelabber Dunkel")
+    p.press("Nord")
+    assert p.looks().light == "flexoki-light" && p.looks().dark == "nord" && p.color(.Bg) == 0x17191a
+    p.tell(.Went { path: "/settings/appearance" })
+    p.press("Wie das System")
+    assert p.color(.Bg) == 0x2e3440
+    p.tell(.Sized { width: 1280, coarse: false, dark: false })
+    assert p.color(.Bg) == 0xfffcf0
+}
+
+test "APP-164 a theme that another device chose shows here at once" {
+    let p = start("/", 1280)
+    let doc = model.Look.Doc { revision: 1, active: "nord" }
+    p.fake.look = doc.clone()
+    p.fake.tell(.Look(.Changed(doc)))
+    p.settle()
+    assert p.color(.Bg) == 0x2e3440
+}
+
+test "APP-164 a change without a connection is sent later, also after a restart" {
+    let p = start("/settings/appearance", 1280)
+    p.fake.cut(false)
+    p.settle()
+    p.press("Hell")
+    assert !p.dress().dark && p.looks().active == "dark"
+    let again = p.restart("/")
+    assert !again.dress().dark && again.looks().active == "light" && again.looks().revision == 1
+    // The answer that got lost does not ask anything.
+    again.fake.lose_answers = true
+    again.tell(.Went { path: "/settings/appearance" })
+    again.press("Dunkel")
+    again.fake.lose_answers = false
+    for _ in 0..3 { again.wait(20_000) }
+    assert again.looks().active == "dark" && again.looks().revision == 2 && !again.says("Ein anderes Gerät war schneller")
+}
+
+test "APP-164 of two devices the later one is asked" {
+    for keep in [true, false] {
+        let p = start("/settings/appearance", 1280)
+        p.fake.cut(false)
+        p.settle()
+        p.press("Hell")
+        p.elsewhere(model.Look.Doc { active: "nord" })
+        p.fake.up = true
+        for _ in 0..3 { p.wait(20_000) }
+        assert p.says("Ein anderes Gerät war schneller") && p.looks().active == "nord"
+        p.press(if keep { "Meine Änderung anwenden" } else { "Gespeicherte Version laden" })
+        assert !p.says("Ein anderes Gerät war schneller")
+        assert p.looks().active == (if keep { "light" } else { "nord" }) && p.color(.Bg) == (if keep { 0xf8f5f0 } else { 0x2e3440 })
+    }
+}
+
+test "a refused change goes back and says why" {
+    let p = start("/settings/appearance", 1280)
+    p.fake.refuse = .Some(.Broken)
+    p.press("Hell")
+    assert p.dress().dark && p.says("Der Server hatte einen Fehler")
+}
+
+test "APP-165 one device can wear its own theme" {
+    let p = start(THEMES, 1280)
+    p.press("Theme nur für dieses Gerät: Wie mein Konto")
+    p.press("Nord")
+    assert p.color(.Bg) == 0x2e3440 && p.looks().revision == 0
+    let again = p.restart(THEMES)
+    assert again.color(.Bg) == 0x2e3440
+    again.press("Theme nur für dieses Gerät: Nord")
+    again.press("Wie mein Konto")
+    assert again.color(.Bg) == 0x17191a
+}
+
+test "APP-167 own themes are created, changed, copied and deleted" {
+    let p = start(THEMES, 1280)
+    p.press("Neues Theme")
+    p.type_into("Name", " ")
+    p.type_into("Hintergrund", "#101040")
+    assert p.color(.Bg) == 0x101040 && p.looks().own.is_empty()
+    p.press("Speichern")
+    assert p.hint("Name") == "Gib einen Namen mit 1 bis 60 Zeichen ein."
+    p.type_into("Name", "Nacht")
+    p.press("Speichern")
+    let kept = p.looks()
+    assert kept.own.len() == 1 && kept.own[0].name == "Nacht" && kept.own[0].colors.background == 0x101040 && kept.active == kept.own[0].id
+    assert p.has("Nacht, In Benutzung")
+    p.press("Mehr zu Nacht")
+    p.press("Bearbeiten")
+    p.press("Weich")
+    p.press("Hell")
+    p.press("Eigene Textfarben für die Seitenleisten")
+    p.type_into("Text der Seitenleisten", "#ffffff")
+    p.press("Speichern")
+    assert p.looks().own[0].corners == .Soft && !p.looks().own[0].dark && p.looks().own[0].side is .Some(s) && s.text == 0xffffff
+    assert p.dress().corners == "soft" && !p.dress().side.is_empty()
+    p.press("Mehr zu Nacht")
+    p.press("Kopie bearbeiten")
+    p.press("Speichern")
+    assert p.looks().own.len() == 2 && p.looks().own[1].name == "Nacht (Kopie)"
+    p.press("Mehr zu Nacht (Kopie)")
+    p.press("Löschen")
+    assert p.looks().own.len() == 2 && p.says("Nacht (Kopie) löschen?")
+    p.press("Löschen")
+    assert p.looks().own.len() == 1 && p.looks().active == "dark" && p.color(.Bg) == 0x17191a
+}
+
+test "APP-167 nobody keeps more than fifty themes, or a colour that is none" {
+    let p = start(THEMES, 1280)
+    p.press("Neues Theme")
+    p.type_into("Akzent", "gelb")
+    assert p.hint("Akzent").contains("#1a2b3c")
+    p.press("Speichern")
+    assert p.looks().own.is_empty()
+    p.type_into("Akzent", "#ff8800")
+    p.press("Speichern")
+    let one = p.looks().own[0].clone()
+    let many: Vec<model.Theme> = []
+    for i in 0..50 { many.push(model.Theme { id: "own-${i + 1}", ..one.clone() }) }
+    p.fake.look = model.Look.Doc { revision: 9, own: move many }
+    let again = p.restart(THEMES)
+    again.press("Neues Theme")
+    assert again.says("Mehr als 50 eigene Themes gehen nicht") && !again.has("Farben würfeln")
+}
+
+test "leaving the editor with something changed asks first" {
+    let p = start(THEMES, 1280)
+    p.press("Neues Theme")
+    p.press("Darstellung")
+    assert p.says("Änderungen verwerfen?")
+    p.press("Verwerfen")
+    assert p.has("Wie das System") && p.color(.Bg) == 0x17191a
+}
+
+test "APP-168 a theme can run into a second colour" {
+    let p = start(THEMES, 1280)
+    p.press("Neues Theme")
+    p.press("Verlauf im Hintergrund")
+    p.type_into("Zweite Farbe", "#202040")
+    p.press("Richtung: 135°")
+    p.press("90°")
+    assert p.dress().stripes == [app.base.Stripe { of: "bg", from: 0x17191a, to: 0x202040, angle: 90 }]
+    p.press("Speichern")
+    assert p.looks().own[0].runs == [model.Theme.Run { of: .Background, to: 0x202040, angle: 90 }]
+}
+
+test "APP-169 a colour comes from its number, from sliders, from the screen or by chance" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { path: THEMES, dropper: true, ..begin_wide() })
+    p.press("Neues Theme")
+    p.press("Akzent: Farbe einstellen")
+    p.at(p.control("Farbton"), .Input, "200")
+    assert kit.shade_of(p.color(.Accent)).h == 200
+    p.press("Farbe vom Bildschirm nehmen")
+    assert p.color(.Bg) == 0x336699
+    p.press("Farben würfeln")
+    let once = p.color(.Bg)
+    p.press("Farben würfeln")
+    assert once != 0x336699 && p.color(.Bg) != once && !p.says("Schwer zu lesen")
+    assert !start(THEMES, 1280).has("Farbe vom Bildschirm nehmen")
+}
+
+test "APP-170 the editor names what is hard to read and mends it" {
+    let p = start(THEMES, 1280)
+    p.press("Neues Theme")
+    p.type_into("Text", "#333333")
+    assert p.says("Schwer zu lesen: Text.")
+    p.press("Beheben")
+    assert !p.says("Schwer zu lesen")
+    p.press("Verlauf im Hintergrund")
+    p.type_into("Zweite Farbe", "#ffffff")
+    p.press("Speichern")
+    assert p.looks().own.is_empty() && p.says("erst speichern, wenn alles lesbar ist")
+    p.press("Beheben")
+    p.press("Speichern")
+    assert p.looks().own.len() == 1
+}
+
+test "APP-171 a theme goes into a file and comes back the same, and other files are refused" {
+    let p = start(THEMES, 1280)
+    p.press("Mehr zu Catppuccin Latte")
+    p.press("Als Datei speichern")
+    let (name, text) = p.fake.offered[0].clone()
+    assert name == "Catppuccin-Latte.gelabber-theme.json"
+    p.pick(name, text)
+    p.press("Speichern")
+    let got = p.looks().own[0].clone()
+    for t in kit.presets() { if t.id == "catppuccin-latte" { assert got == model.Theme { id: got.id.clone(), ..t.clone() } } }
+    p.pick("x.json", "{}")
+    assert p.says("Diese Datei ist kein Theme von Gelabber.")
+    let long = ""
+    for _ in 0..7000 { long.push("0123456789") }
+    p.pick("x.json", long)
+    assert p.says("Diese Datei ist zu groß.") && p.looks().own.len() == 1
+}
+
+test "APP-174 a system that asks for more contrast gets a theme offered, once" {
+    let p = start(THEMES, 1280)
+    let ask = app.base.Input.Sized { width: 1280, coarse: false, dark: true, strong: true }
+    assert !p.says("mehr Kontrast")
+    p.tell(ask.clone())
+    p.press("Nicht jetzt")
+    assert !p.says("bittet um mehr Kontrast")
+    p.tell(.Sized { width: 1280, coarse: false, dark: true })
+    p.tell(ask.clone())
+    p.press("Anprobieren")
+    p.press("Verwenden")
+    assert p.looks().active == "high-contrast-dark" && !p.says("bittet um mehr Kontrast")
+}
+
+test "somebody without an account chooses dark or light for the page to sign in" {
+    let s = sample()
+    s.fake.me = .None
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Hell")
+    assert !p.dress().dark && p.has("Dunkel")
+}

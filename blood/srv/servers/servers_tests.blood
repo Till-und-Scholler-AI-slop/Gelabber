@@ -89,3 +89,19 @@ test "the owner adds rooms, once per key and only where they fit" {
         assert (try ask(mut s, till, .Server(.AddRoom { key: "d", server, kind: .Text, name: "x", parent: .None }))) == .Err(.Bad { field: .Key, why: .Taken })
     }
 }
+
+test "SRV-066 a new channel starts with the access of its category and keeps it when the category changes" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let role = s.role("Team", [], [rafi.clone()])?
+        let .Yes(.Server(.Added(category))) = ask(mut s, till, .Server(.AddRoom { key: "a", server, kind: .Category, name: "Team", parent: .None }))? else { assert false }
+        s.limit(category, [role], [])?
+        let .Yes(.Server(.Added(room))) = ask(mut s, till, .Server(.AddRoom { key: "b", server, kind: .Text, name: "plans", parent: .Some(category) }))? else { assert false }
+        assert s.world.rooms.get_view(room) is .Some(r) && r.seen_by == .Some(model.Admits { roles: [role] }) && r.used_by is .None
+        s.limit(category, [], [])?
+        assert srv.live.sees(s.world, rafi.user, room)
+        let .Yes(.Server(.Added(open))) = ask(mut s, till, .Server(.AddRoom { key: "c", server, kind: .Text, name: "all", parent: .None }))? else { assert false }
+        assert s.world.rooms.get_view(open) is .Some(r) && r.seen_by is .None
+    }
+}
