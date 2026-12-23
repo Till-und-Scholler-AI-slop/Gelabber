@@ -11,6 +11,7 @@ import {
   AuthorFrames,
   AuthorStyles,
   BanAuthor,
+  CountsUnread,
   FlagsToModerators,
   OpenProfile,
   type KnownPerson,
@@ -59,6 +60,7 @@ export function TextChat({
   post?: {
     id: string;
     title: string;
+    following: boolean;
     /** "Dieser Beitrag", as where to search. */
     searchLabel: string;
     /** Where its messages begin. */
@@ -143,56 +145,59 @@ export function TextChat({
               <ServerEmojiContext.Provider value={server.emoji}>
                 <OpenProfile.Provider value={openProfile}>
                   <PanePersonPlace.Provider value={place}>
-                    <MessagePane
-                      key={chatId}
-                      title={title}
-                      notice={notice}
-                      actions={actions}
-                      channelId={chatId}
-                      channelName={post?.title ?? channel.name}
-                      mention={post ? "" : "#"}
-                      about={
-                        channel.topic && !post ? (
-                          <ChannelTopicDetails topic={channel.topic} />
-                        ) : null
-                      }
-                      path={conversationPath({
-                        serverId: server.id,
-                        channelId: chatId,
-                      })}
-                      voice={voice}
-                      canSend={canWrite && !post?.closed}
-                      readOnlyNote={readOnlyNote}
-                      preview={preview ? { writes } : undefined}
-                      canReact={acts && can(server, "add_reactions")}
-                      canSendFiles={acts && can(server, "send_files")}
-                      canModerate={can(server, "manage_messages")}
-                      canPin={!preview && mayPin(server)}
-                      canMentionEveryone={can(server, "mention_everyone")}
-                      members={members}
-                      mentionable={mentionable}
-                      roles={roles}
-                      channels={channels}
-                      notify={{
-                        scope: "channel",
-                        id: channel.id,
-                        name: channelTag(channel),
-                        serverId: server.id,
-                        ...(post && { forum: true }),
-                      }}
-                      start={start}
-                      begin={post?.begin}
-                      composer={post?.closed}
-                      wideSearch={preview ? undefined : wideSearch}
-                      footer={
-                        <TypingBar
-                          channelId={chatId}
-                          members={server.members}
-                        />
-                      }
-                      onDraftChange={typing.onChange}
-                      onDraftStop={typing.stop}
-                    />
+                    <CountsUnread.Provider value={post?.following ?? true}>
+                      <MessagePane
+                        key={chatId}
+                        title={title}
+                        notice={notice}
+                        actions={actions}
+                        channelId={chatId}
+                        channelName={post?.title ?? channel.name}
+                        mention={post ? "" : "#"}
+                        about={
+                          channel.topic && !post ? (
+                            <ChannelTopicDetails topic={channel.topic} />
+                          ) : null
+                        }
+                        path={conversationPath({
+                          serverId: server.id,
+                          channelId: chatId,
+                        })}
+                        voice={voice}
+                        canSend={canWrite && !post?.closed}
+                        canEdit={canWrite}
+                        readOnlyNote={readOnlyNote}
+                        preview={preview ? { writes } : undefined}
+                        canReact={acts && can(server, "add_reactions")}
+                        canSendFiles={acts && can(server, "send_files")}
+                        canModerate={can(server, "manage_messages")}
+                        canPin={!preview && mayPin(server)}
+                        canMentionEveryone={can(server, "mention_everyone")}
+                        members={members}
+                        mentionable={mentionable}
+                        roles={roles}
+                        channels={channels}
+                        notify={{
+                          scope: "channel",
+                          id: channel.id,
+                          name: channelTag(channel),
+                          serverId: server.id,
+                          ...(post && { forum: true }),
+                        }}
+                        start={start}
+                        begin={post?.begin}
+                        composer={post?.closed}
+                        wideSearch={preview ? undefined : wideSearch}
+                        footer={
+                          <TypingBar
+                            channelId={chatId}
+                            members={server.members}
+                          />
+                        }
+                        onDraftChange={typing.onChange}
+                        onDraftStop={typing.stop}
+                      />
+                    </CountsUnread.Provider>
                   </PanePersonPlace.Provider>
                 </OpenProfile.Provider>
               </ServerEmojiContext.Provider>

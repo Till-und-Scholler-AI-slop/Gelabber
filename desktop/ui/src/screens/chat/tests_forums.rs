@@ -796,6 +796,71 @@ fn the_quick_switcher_opens_a_followed_post() {
     wait_for_path(&mut harness, &page_of(1));
 }
 
+/// A post can be closed or in a forum the reader does not write in, and its
+/// unread row says neither.
+#[test]
+fn a_message_is_not_forwarded_to_a_followed_post() {
+    let _config = TempConfig::new("forum-forward");
+    let (_board, _api, mut harness) = three().open(&page_of(1));
+    wait_for_label(&mut harness, "Weiß jemand Rat?");
+    wait_until_idle(&mut harness);
+    harness.get_by_label("Weiß jemand Rat?").click_secondary();
+    wait_for_label(&mut harness, "Link kopieren");
+    click_role(&mut harness, Role::MenuItem, "Weiterleiten");
+    wait_for(&mut harness, "the conversations", |h| {
+        h.query_by_role_and_label(Role::ListBoxOption, "#allgemein")
+            .is_some()
+    });
+    let options = harness.query_all_by_role(Role::ListBoxOption);
+    let names: Vec<String> = options.filter_map(|n| n.accesskit_node().label()).collect();
+    assert!(!names.iter().any(|n| n.contains(MICROPHONE)), "{names:?}");
+}
+
+/// Marked unread, a post would count for its followers alone.
+#[test]
+fn only_a_followed_post_is_marked_unread() {
+    let _config = TempConfig::new("forum-mark-unread");
+    for (post, offered) in [(1, true), (3, false)] {
+        let (_board, _api, mut harness) = three().open(&page_of(post));
+        wait_for_label(&mut harness, "Weiß jemand Rat?");
+        wait_until_idle(&mut harness);
+        harness.get_by_label("Weiß jemand Rat?").click_secondary();
+        wait_for_label(&mut harness, "Link kopieren");
+        let entry = harness.query_by_label("Als ungelesen markieren");
+        assert_eq!(entry.is_some(), offered, "post {post}");
+    }
+}
+
+/// No card of the overview stands for a forum: its row in the sidebar does.
+#[test]
+fn unread_replies_keep_the_overview_from_saying_that_everything_was_read() {
+    let _config = TempConfig::new("forum-overview");
+    let read = "Alles gelesen";
+    for (unread, all_read) in [(2, false), (0, true)] {
+        let mut board = three();
+        board.posts[0]["unread_count"] = json!(unread);
+        let mut row = read_row(&board.posts[0]);
+        for (field, value) in [
+            ("channel_id", json!(ALLGEMEIN)),
+            ("unread_count", json!(0)),
+            ("mention_count", json!(0)),
+        ] {
+            row[field] = value;
+        }
+        let fields = row.as_object_mut().unwrap();
+        fields.retain(|field, _| !["forum_id", "title", "following"].contains(&field.as_str()));
+        board.rows.push(row);
+        let (_board, _api, mut harness) = board.open(&format!("/s/{HOME}"));
+        let forum = match unread {
+            0 => "hilfe".to_owned(),
+            n => format!("hilfe, {n} ungelesene Benachrichtigungen"),
+        };
+        wait_for_label(&mut harness, &forum);
+        wait_until_idle(&mut harness);
+        assert_eq!(painted(&harness, read), all_read, "{unread} unread");
+    }
+}
+
 /// The hit of the post that is open: the search makes way for it.
 #[test]
 fn a_search_hit_of_the_open_post_closes_the_search() {

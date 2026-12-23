@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { listedPosts, withoutPost, withPost } from "./pages.ts";
+import {
+  endOf,
+  listedPosts,
+  withoutPost,
+  withPost,
+  type LoadedPage,
+} from "./pages.ts";
 import type { PostCard, PostPage } from "./types.ts";
 
 const post = (id: string, hour: number, patch: Partial<PostCard> = {}) => ({
@@ -28,13 +34,17 @@ const ids = (pages: PostPage[]) =>
     ...page.posts.map((row) => row.id),
   ]);
 const all = { sort: "activity", tags: [] } as const;
-const pages = (): PostPage[] => [
-  {
+const read = (page: PostPage): LoadedPage => ({
+  ...page,
+  end: endOf(page.posts, "activity"),
+});
+const pages = (): LoadedPage[] => [
+  read({
     pinned: [post("p", 1, { pinned: true })],
     posts: [post("a", 9), post("b", 7)],
     next: "1",
-  },
-  { pinned: [], posts: [post("c", 5), post("d", 3)], next: "2" },
+  }),
+  read({ pinned: [], posts: [post("c", 5), post("d", 3)], next: "2" }),
 ];
 
 describe("a changed post in the loaded list", () => {
@@ -61,6 +71,12 @@ describe("a changed post in the loaded list", () => {
       "d",
       "a",
     ]);
+  });
+
+  it("comes back to the end that the next page goes on after", () => {
+    const up = withPost(pages(), post("d", 8), all);
+    // The reply that moved it up was deleted.
+    expect(ids(withPost(up, post("d", 3), all))).toEqual(ids(pages()));
   });
 
   it("keeps its creation's place where the newest come first", () => {

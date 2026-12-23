@@ -90,6 +90,7 @@ function ForumPane({ server, forum, title, notice }: Props) {
         <div className="lr-search-pane flex min-h-0 flex-1 flex-col">
           <MessageSearch
             channelId={forum.id}
+            forum
             text={search.searched}
             typed={search.text}
             onText={search.write}

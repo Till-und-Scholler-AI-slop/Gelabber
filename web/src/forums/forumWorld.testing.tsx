@@ -195,6 +195,8 @@ export class World {
   /** Answers instead of the server while it returns something. */
   instead: (call: Call, body: unknown) => Answer | "lost" | undefined = () =>
     undefined;
+  /** Holds an answer back until it resolves; what it says is decided before. */
+  late: (call: Call) => Promise<void> | undefined = () => undefined;
   /** What was asked to change, in order. */
   readonly writes: { call: string; body: unknown }[] = [];
   /** What was read, in order. */
@@ -221,6 +223,11 @@ export class World {
   drop(id: string) {
     this.posts = this.posts.filter((post) => post.id !== id);
     this.says({ op: "po", s: "s1", c: "hilfe", p: id, x: true });
+  }
+  /** Someone else deleted a tag of the forum; the client reads it again. */
+  dropTag(id: string) {
+    this.forum.tags = this.forum.tags?.filter((tag) => tag.id !== id);
+    this.says({ op: "resync" });
   }
   says(frame: unknown) {
     this.socket.emit("message", JSON.stringify(frame));
@@ -306,6 +313,18 @@ export class World {
       return { status: 200, body: this.server };
     if (kind === "messages" && id === "unread")
       return { status: 200, body: this.rows };
+    if (kind === "messages" && call.method === "PATCH") {
+      const [message] = this.messages(id.replace(/-1$/, ""));
+      return {
+        status: 200,
+        body: {
+          ...message,
+          ...(body as object),
+          edited_at: day(21),
+          revision: 2,
+        },
+      };
+    }
     if (kind === "friends")
       return { status: 200, body: { friends: [], incoming: [], outgoing: [] } };
     if (kind === "posts" && part === "follow") return { status: 204 };
@@ -336,12 +355,14 @@ export class World {
       });
     const answer = this.instead(call, body) ?? this.answer(call, body);
     if (answer === "lost") return Promise.reject(new TypeError("offline"));
-    return Promise.resolve(
-      new Response(answer.status === 204 ? null : JSON.stringify(answer.body), {
+    const response = new Response(
+      answer.status === 204 ? null : JSON.stringify(answer.body),
+      {
         status: answer.status,
         headers: { "Content-Type": "application/json" },
-      }),
+      },
     );
+    return (this.late(call) ?? Promise.resolve()).then(() => response);
   };
 
   start() {
@@ -428,7 +449,7 @@ export class World {
     });
     client.setQueryData(
       serverKeys.detail(ME, scopeGeneration(), "s1"),
-      this.server,
+      structuredClone(this.server),
     );
     await router.load();
     await render(

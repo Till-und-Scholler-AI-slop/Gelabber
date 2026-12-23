@@ -18,13 +18,20 @@ import {
   useUserId,
   type ScopeStamp,
 } from "../auth/scope.ts";
+import { sideViewKeys } from "../messages/sideViews.ts";
 import { useReadState } from "../messages/readState.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { getGateway } from "../ws/client.ts";
 import type { PostFrame } from "../ws/protocol.ts";
 import * as remote from "./api.ts";
-import { withoutPost, withPost, type PostView } from "./pages.ts";
-import type { NewPost, PostCard, PostPage, PostPatch } from "./types.ts";
+import {
+  endOf,
+  withoutPost,
+  withPost,
+  type LoadedPage,
+  type PostView,
+} from "./pages.ts";
+import type { NewPost, PostCard, PostPatch } from "./types.ts";
 import { type TagChanges } from "./tagDrafts.ts";
 import { notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
@@ -43,14 +50,20 @@ export const postKeys = {
     [...postKeys.lists(stamp, forumId), { sort, tags }] as const,
 };
 
-type Pages = InfiniteData<PostPage, string | undefined>;
+type Pages = InfiniteData<LoadedPage, string | undefined>;
 
 export function useForumPosts(forumId: string, view: PostView) {
   const stamp = { userId: useUserId(), generation: scopeGeneration() };
   return useInfiniteQuery({
     queryKey: postKeys.list(stamp, forumId, view),
-    queryFn: ({ pageParam, signal }) =>
-      remote.listPosts(forumId, { ...view, before: pageParam }, signal),
+    queryFn: async ({ pageParam, signal }): Promise<LoadedPage> => {
+      const page = await remote.listPosts(
+        forumId,
+        { ...view, before: pageParam },
+        signal,
+      );
+      return { ...page, end: endOf(page.posts, view.sort) };
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next,
     enabled: Boolean(stamp.userId),
@@ -127,17 +140,25 @@ function changeLists(
   client: QueryClient,
   stamp: ScopeStamp,
   forumId: string,
-  change: (pages: PostPage[], view: PostView) => PostPage[],
+  change: (pages: LoadedPage[], view: PostView) => LoadedPage[],
 ): void {
   for (const query of client
     .getQueryCache()
-    .findAll({ queryKey: postKeys.lists(stamp, forumId) }))
-    client.setQueryData<Pages>(
-      query.queryKey,
-      (data) =>
-        data && { ...data, pages: change(data.pages, viewOf(query.queryKey)) },
-      { updatedAt: query.state.dataUpdatedAt },
-    );
+    .findAll({ queryKey: postKeys.lists(stamp, forumId) })) {
+    const put = () =>
+      client.setQueryData<Pages>(
+        query.queryKey,
+        (data) =>
+          data && {
+            ...data,
+            pages: change(data.pages, viewOf(query.queryKey)),
+          },
+        { updatedAt: query.state.dataUpdatedAt },
+      );
+    put();
+    // A page that is loading comes with the others as they were before.
+    query.promise?.then(put, () => {});
+  }
 }
 
 /** The post as the server just answered it, wherever it shows. */
@@ -160,6 +181,8 @@ export function dropPost(
 ): void {
   if (!stampHolds(stamp)) return;
   changeLists(client, stamp, forum_id, (pages) => withoutPost(pages, id));
+  for (const queryKey of sideViewKeys(stamp, id))
+    void client.invalidateQueries({ queryKey });
 }
 
 const POST_QUIET_MS = 250;

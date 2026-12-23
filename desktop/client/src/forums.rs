@@ -159,13 +159,15 @@ pub struct PostQuery {
     pub tags: Vec<Uuid>,
 }
 
+/// Where a post is in a list; smaller comes first.
+type PostKey = Reverse<(Timestamp, Uuid)>;
+
 impl PostQuery {
     fn shows(&self, card: &PostCard) -> bool {
         self.tags.is_empty() || self.tags.iter().any(|tag| card.tag_ids.contains(tag))
     }
 
-    /// Smaller comes first.
-    fn key(&self, card: &PostCard) -> Reverse<(Timestamp, Uuid)> {
+    fn key(&self, card: &PostCard) -> PostKey {
         let at = match self.sort {
             PostSort::Activity => card.last_activity_at,
             PostSort::Newest => card.created_at,
@@ -246,6 +248,8 @@ pub struct PostList {
     pub posts: Vec<Uuid>,
     /// Where the next page goes on; `None` at the end.
     pub next: Option<String>,
+    /// The last post of the last page as it was read, where `next` goes on.
+    end: Option<PostKey>,
     pub loaded: bool,
     pub loading: bool,
     pub loading_more: bool,
@@ -393,30 +397,29 @@ impl State {
             .filter(|c| c.id == id && c.kind == ChannelKind::Forum)
     }
 
-    /// A card from the server: the forum's list moves it to its place.
+    /// A card from the server: the forum's list moves it to its place. A
+    /// pinned one stays where it is, a new pin leads.
     pub fn take_post(&mut self, card: PostCard) {
         let id = card.id;
         self.gone_posts.remove(&id);
         if let Some(list) = self.post_lists.get_mut(&card.forum_id)
             && list.loaded
         {
+            let pin = list.pinned.iter().position(|row| *row == id);
             list.drop_post(id);
-            if list.query.shows(&card) {
+            if !list.query.shows(&card) {
+                // It lost the tags the list asks for.
+            } else if card.pinned {
+                list.pinned.insert(pin.unwrap_or(0), id);
+            } else {
                 let key = list.query.key(&card);
                 let known = &self.posts;
-                let (rows, more) = if card.pinned {
-                    (&mut list.pinned, false)
-                } else {
-                    (&mut list.posts, list.next.is_some())
-                };
-                let at = rows
-                    .iter()
-                    .position(|row| known.get(row).is_some_and(|c| list.query.key(c) > key));
-                match at {
-                    Some(at) => rows.insert(at, id),
+                let older = |row: &Uuid| known.get(row).is_some_and(|c| list.query.key(c) > key);
+                match list.posts.iter().position(older) {
+                    Some(at) => list.posts.insert(at, id),
                     // Older than all that is read: its page brings it.
-                    None if more => {}
-                    None => rows.push(id),
+                    None if list.next.is_some() && list.end.is_some_and(|end| key > end) => {}
+                    None => list.posts.push(id),
                 }
             }
         }
@@ -448,6 +451,7 @@ impl State {
         list.loaded = true;
         list.error = None;
         list.next = page.next;
+        list.end = page.posts.last().map(|card| list.query.key(card));
         if first {
             list.pinned.clear();
             list.posts.clear();

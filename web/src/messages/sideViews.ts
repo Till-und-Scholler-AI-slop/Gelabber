@@ -17,10 +17,13 @@ export function searchKey(
   search: Search,
   order: SearchOrder,
 ): readonly unknown[] {
+  // A forum's hits are in its posts.
   const where =
     scope.in === "channel"
       ? [scope.channelId]
-      : [WIDE, scope.in === "server" ? scope.serverId : scope.in];
+      : scope.in === "forum"
+        ? [WIDE, scope.channelId]
+        : [WIDE, scope.in === "server" ? scope.serverId : scope.in];
   return [
     "user",
     userId,

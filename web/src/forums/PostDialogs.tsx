@@ -165,9 +165,9 @@ function TagsForm({
   const t = useT(forums);
   const id = useId();
   const tags = forum.tags ?? [];
-  const [ids, setIds] = useState(() =>
-    post.tag_ids.filter((id) => tags.some((tag) => tag.id === id)),
-  );
+  const [chosen, setChosen] = useState(post.tag_ids);
+  // One can be deleted while the dialog is open.
+  const ids = chosen.filter((id) => tags.some((tag) => tag.id === id));
   const { errors, clearField, setFields, pending, save } = useSavePost(
     post,
     onClose,
@@ -189,7 +189,7 @@ function TagsForm({
           tags={tags}
           ids={ids}
           onChange={(next) => {
-            setIds(next);
+            setChosen(next);
             clearField("tag_ids");
           }}
           label={t("tags.label")}

@@ -79,6 +79,45 @@ it("needs a tag only where the forum asks for one", async () => {
   await expect.poll(at).toBe("post-1");
 });
 
+it("publishes without a chosen tag that is deleted meanwhile", async () => {
+  const { at } = await open();
+  await title.fill("Wer hat Zeit?");
+  await text.fill("Am Samstag");
+  const tag = (name: string) => dialog.getByRole("button", { name });
+  await tag("Technik").click();
+  await tag("Regeln").click();
+  world.dropTag("technik");
+  await expect.element(tag("Technik")).not.toBeInTheDocument();
+  await publish.click();
+  await expect.poll(at).toBe("post-1");
+  expect(world.writes.at(-1)?.body).toMatchObject({ tag_ids: ["regeln"] });
+});
+
+it("says so when the server refuses the files as a whole", async () => {
+  await open();
+  await title.fill("Eins");
+  await userEvent.upload(
+    dialog.getByLabelText("Datei anhängen"),
+    new File(["Karten"], "karten.txt", { type: "text/plain" }),
+  );
+  world.instead = ({ path }) =>
+    path.startsWith("/api/channels/hilfe/attachments")
+      ? {
+          status: 422,
+          body: {
+            error: "validation_failed",
+            message: "",
+            fields: { attachment_ids: "invalid" },
+          },
+        }
+      : undefined;
+  await publish.click();
+  await expect
+    .element(dialog.getByRole("alert"))
+    .toHaveTextContent("Dateiübertragung fehlgeschlagen.");
+  await expect.element(title).toHaveValue("Eins");
+});
+
 it("makes one post when the answer was lost and it is sent again", async () => {
   const { at } = await open();
   await title.fill("Einmal");

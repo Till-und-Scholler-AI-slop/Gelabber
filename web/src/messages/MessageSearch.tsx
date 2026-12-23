@@ -46,7 +46,7 @@ import { type PostCard, type PostPlace } from "../forums/types.ts";
 
 /** What a conversation's search covers beyond it (GEL-137). */
 export type WideSearch = {
-  scope: Exclude<SearchScope, { in: "channel" }>;
+  scope: Exclude<SearchScope, { channelId: string }>;
   /** The other choice: this conversation, by what it is. */
   here?: string;
   /** Who the hits can mention, when not the open conversation's members. */
@@ -70,6 +70,7 @@ export type Elsewhere = {
  */
 export function MessageSearch({
   channelId,
+  forum = false,
   text,
   typed,
   onText,
@@ -86,6 +87,8 @@ export function MessageSearch({
   onJoin,
 }: {
   channelId: string;
+  /** It is a forum: the hits are in its posts. */
+  forum?: boolean;
   /** What is searched for: the field's text once typing paused. */
   text: string;
   /** The field's text as it is. */
@@ -130,7 +133,9 @@ export function MessageSearch({
     lastSelected.current = selected;
   }, [selected]);
   const scope: SearchScope =
-    searchesWide && wide ? wide.scope : { in: "channel", channelId };
+    searchesWide && wide
+      ? wide.scope
+      : { in: forum ? "forum" : "channel", channelId };
   const query = useInfiniteQuery({
     queryKey: searchKey({ userId, generation }, scope, search, order),
     // Each page keeps the order it is in: the last hits stay shown while

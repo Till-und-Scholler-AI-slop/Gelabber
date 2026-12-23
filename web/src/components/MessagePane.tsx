@@ -185,6 +185,7 @@ export function MessagePane({
   about,
   path,
   canSend: maySend,
+  canEdit: mayEdit = maySend,
   readOnlyNote,
   preview,
   canReact: mayReact,
@@ -222,6 +223,9 @@ export function MessagePane({
   /** The conversation's address (`appLinks.conversationPath`). */
   path: string;
   canSend: boolean;
+  /** May edit their own messages; a closed post takes no new ones, but its
+   * edits (GEL-272). As `canSend` unless given. */
+  canEdit?: boolean;
   /** Why the user does not write here, where `canSend` is false and the
    * channel says why (GEL-92). */
   readOnlyNote?: string;
@@ -288,6 +292,7 @@ export function MessagePane({
   const saved = isSavedCopy(query);
   const online = useSyncExternalStore(subscribeOnline, isOnline);
   const canSend = maySend && !saved;
+  const canEdit = mayEdit && !saved;
   const canReact = mayReact && !saved;
   const canSendFiles = maySendFiles && !saved;
   const canModerate = mayModerate && !saved;
@@ -966,6 +971,7 @@ export function MessagePane({
                             canModerate={canModerate}
                             readOnly={readOnly}
                             canSend={canSend}
+                            canEdit={canEdit}
                             canReact={canReact}
                             hasOlder={Boolean(hasNextPage)}
                             loadingOlder={isFetchingNextPage}
@@ -1008,6 +1014,7 @@ export function MessagePane({
                                   message={message}
                                   meId={user?.id}
                                   canSend={canSend}
+                                  canEdit={canEdit}
                                   canReact={canReact}
                                   canModerate={canModerate}
                                   readOnly={readOnly}
@@ -1056,6 +1063,7 @@ export function MessagePane({
                                   message={message}
                                   meId={user?.id}
                                   canSend={canSend}
+                                  canEdit={canEdit}
                                   canReact={canReact}
                                   canModerate={canModerate}
                                   readOnly={readOnly}
@@ -1154,6 +1162,7 @@ export function MessageList({
   canModerate,
   readOnly = false,
   canSend,
+  canEdit,
   canReact,
   hasOlder,
   loadingOlder,
@@ -1186,6 +1195,7 @@ export function MessageList({
   /** A role preview (GEL-110): no row changes anything. */
   readOnly?: boolean;
   canSend: boolean;
+  canEdit?: boolean;
   canReact: boolean;
   hasOlder: boolean;
   loadingOlder: boolean;
@@ -1427,6 +1437,7 @@ export function MessageList({
                     arrival={arrived.get(message.id)}
                     meId={meId}
                     canSend={canSend}
+                    canEdit={canEdit}
                     canReact={canReact}
                     canModerate={canModerate}
                     readOnly={readOnly}
@@ -1464,6 +1475,7 @@ const ListRow = memo(function ListRow(props: {
   arrival?: Arrival;
   meId: string | undefined;
   canSend: boolean;
+  canEdit?: boolean;
   canReact: boolean;
   canModerate: boolean;
   readOnly: boolean;
@@ -1484,6 +1496,7 @@ const ListRow = memo(function ListRow(props: {
       arrival={props.arrival}
       mine={mine}
       canSend={props.canSend}
+      canEdit={props.canEdit}
       canReact={props.canReact}
       canDelete={mine || canModerate}
       canModerate={canModerate}
