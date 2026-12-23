@@ -11,7 +11,7 @@ pub enum Size {
     Px(u16)
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Hash, Show)
 pub enum Type { Inherit, Caps, Small, Label, Body, Read, Head, Title, Display }
 
 @derive(Copy, Eq, Show)

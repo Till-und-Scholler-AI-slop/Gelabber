@@ -1,0 +1,48 @@
+namespace host.stage
+
+pub struct Stage {
+    pub play: app.play.Play
+    pub desk: host.desk.Desk
+    /// What the window asked of the system.
+    pub asks: Vec<host.desk.Ask> = []
+}
+
+pub fn Stage.new(move play: app.play.Play, w: f32, h: f32, dark: bool) -> Stage {
+    Stage { play: move play, desk: host.desk.Desk.new(w, h, dark) }
+}
+
+/// One message through the window, the client and the fake server.
+pub fn Stage.on(mut s: Stage, move m: host.desk.Msg, mut c: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
+    s.desk.on(mut s.play.app, s.play.fake.now_ms, move m)
+    s.calm(mut c)
+}
+
+/// Lets client and server finish talking, and carries out what the window can do itself.
+pub fn Stage.calm(mut s: Stage, mut c: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
+    s.play.settle()
+    let now = s.play.fake.now_ms
+    s.desk.after(mut s.play.app, now)
+    s.play.settle()
+    for f in std.mem.replace(mut s.play.fake.done, []) { let _ = s.desk.effect(mut s.play.app, now, f) }
+    s.desk.after(mut s.play.app, now)
+    if s.desk.want != 0 && s.desk.goal(s.play.app.screen.root, s.desk.want) is .Some(id) { c.focus(id) }
+    s.desk.want = 0
+    for a in std.mem.replace(mut s.desk.asks, []) { s.asks.push(a.clone()) }
+}
+
+/// What a person would do in the window for a step of a scene.
+pub fn Stage.message(s: Stage, step: app.play.Step) -> host.desk.Msg {
+    let root: view view.Node = s.play.app.screen.root
+    match step {
+        .Press { name } => .Press { id: s.play.control(name) }
+        .Type { into, text } => .Edit { id: s.play.control(into), op: .Type { text: text.clone() } }
+        .Menu { on } => {
+            let at = s.desk.rect_of(root, app.play.article(root, on)) ?? ui.Rect.zero()
+            let list = s.desk.rect_of(root, s.desk.flow.feed ?? 0) ?? ui.Rect.zero()
+            .Context { x: 200.0, y: at.y - list.y + 20.0 }
+        }
+        .Up => .Scroll { dy: -2000.0 }
+    }
+}
+
+pub fn Stage.draw(s: Stage, mut v: ui.View<host.desk.Msg>) { s.desk.draw(s.play.app, mut v) }

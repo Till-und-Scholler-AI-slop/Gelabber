@@ -1,0 +1,387 @@
+/// Lays the tree out. `kit.Style` is written for the browser's flex boxes too, so this follows the same
+/// rules, for the part of them that the style can say.
+namespace host.desk
+
+/// What the last layout found out. All rectangles are against the parent node, by the id of the node.
+pub struct Flow {
+    looks: Map<str, kit.Style>
+    book: BookRef
+    pub at: Vec<ui.Rect> = []
+    texts: Map<u32, Rich> = Map.new()
+    /// The height of what scrolls inside a node.
+    inner: Map<u32, f32> = Map.new()
+    /// The list on the screen. Its rows have a height, and `Desk` places them.
+    feed: Option<u32> = .None
+    pub editor: Editor = Editor {}
+    turn: u64 = 0
+    /// A finger points, so controls are larger and nothing waits for a hovering pointer.
+    coarse: bool = false
+    /// Icons that are drawn: name, size and colour.
+    icons: Set<(str, u32, kit.Color)> = Set.new()
+}
+
+pub fn Flow.new(looks: Vec<kit.Look>) -> Flow {
+    let by: Map<str, kit.Style> = Map.new()
+    for l in looks { by.insert(l.name.clone(), l.is) }
+    Flow { looks: move by, book: BookRef.open() }
+}
+
+/// Lays the whole screen out in a window of `w` by `h`, except for the layers over it.
+fn Flow.screen(mut f: Flow, root: view.Node, w: f32, h: f32) needs { TextHost } {
+    f.feed = .None
+    f.inner.clear()
+    f.icons.clear()
+    f.turn += 1
+    f.put(root.id, ui.Rect.new(0.0, 0.0, w, h))
+    let _ = f.place(root, Env {}, w, h)
+}
+
+/// Forgets the paragraphs of nodes that are gone.
+fn Flow.tidy(mut f: Flow) {
+    let gone: Vec<u32> = []
+    for id in f.texts.keys_view() { if f.texts.get_view(id) is .Some(r) && r.turn + 1 < f.turn { gone.push(id) } }
+    for id in gone { let _ = f.texts.remove(id) }
+}
+
+fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
+    let s = f.looks.lookup(n.look) ?? kit.Style {}
+    if f.coarse && n.kind is .Button | .FilePick && !(s.h is .Fill) {
+        if s.w == s.h { s.w = .Px(44) }
+        s.h = if s.min_h > 0 { .Auto } else if s.h is .Px(h) && h > 44 { s.h } else { .Px(44) }
+        if s.min_h > 0 { s.min_h = std.num.max(s.min_h, 44) }
+    }
+    // A picture keeps the size the client gave it unless its look says otherwise.
+    let sized = n.kind is .Icon | .Col && n.w > 0 || n.kind is .Image && s.w is .Auto
+    if sized {
+        s.w = .Px(n.w.to_u16())
+        s.h = .Px(n.h.to_u16())
+    }
+    s
+}
+
+fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
+    let e = up
+    if !(s.text is .Inherit) {
+        e.text = s.text
+        e.strong = false
+    }
+    if s.strong { e.strong = true }
+    if !(s.ink is .None) {
+        e.ink = s.ink
+        e.over = .None
+    }
+    if !(s.hover.ink is .None) { e.over = s.hover.ink }
+    if n.has(view.SELECTED) || n.has(view.EXPANDED) {
+        if !(s.selected.ink is .None) { e.ink = s.selected.ink }
+        if s.selected.strong { e.strong = true }
+    }
+    if n.kind is .Button && n.has(view.DISABLED) {
+        e.ink = .Disabled
+        e.over = .None
+    }
+    if n.kind is .Button | .FilePick | .Menu { e.line = true }
+    if s.center { e.center = true }
+    if s.cut { e.cut = true }
+    e
+}
+
+/// Whether the node stands over the others and takes no room.
+fn floats(n: view.Node, s: kit.Style) -> bool { n.kind is .Dialog | .Menu || !(s.pin is .No) }
+
+fn inline(k: view.Kind) -> bool { k is .Run | .Strong | .Em | .Strike | .Code | .Mention | .Spoiler | .Emoji }
+
+/// Whether the node is one paragraph.
+fn is_text(n: view.Node, s: kit.Style) -> bool {
+    if n.kind is .Run { return true }
+    if s.row || n.kind is .Button | .Field | .Area | .Feed | .Image | .Icon || n.kids.is_empty() { return false }
+    for k in n.kids { if !(inline(k.kind) || k.kind is .Link && k.look.is_empty()) { return false } }
+    true
+}
+
+fn edge(n: view.Node, s: kit.Style) -> f32 { if s.line is .None { 0.0 } else { 1.0 } }
+
+/// The room between the outside of a node and its content: left, top, right, bottom.
+fn insets(n: view.Node, s: kit.Style) -> (f32, f32, f32, f32) {
+    let e = edge(n, s)
+    let bar: f32 = if n.kind is .Quote { QUOTE_BAR } else { 0.0 }
+    (s.pad.l.to_f32() + e + bar, s.pad.t.to_f32() + e, s.pad.r.to_f32() + e, s.pad.b.to_f32() + e)
+}
+
+const QUOTE_BAR: f32 = 3.0
+
+fn most(s: kit.Style, w: f32) -> f32 { if s.max_w > 0 { std.num.min<f32>(w, s.max_w.to_f32()) } else { w } }
+
+fn Flow.put(mut f: Flow, id: u32, r: ui.Rect) {
+    while f.at.len() <= id.to_u64() { f.at.push(ui.Rect.zero()) }
+    f.at[id.to_u64()] = r
+}
+
+/// The paragraph of `n`, from the last layout if nothing about it has changed.
+fn Flow.rich(mut f: Flow, n: view.Node, e: Env) -> Rich {
+    let stamp = view.mix(stamp_of(n), e.hash())
+    if move f.texts.remove(n.id) is .Some(old) && old.stamp == stamp {
+        old.turn = f.turn
+        return move old
+    }
+    let r = Rich.of(n, e)
+    r.stamp = stamp
+    r.turn = f.turn
+    r
+}
+
+fn stamp_of(n: view.Node) -> u64 {
+    let h = view.mix(view.mix(n.kind.code().to_u64(), n.flags.to_u64()), view.mix(view.key_of(n.text), n.id.to_u64()))
+    if !n.href.is_empty() { h = view.mix(h, view.key_of(n.href)) }
+    if n.kind is .Emoji { h = view.mix(h, view.key_of(n.label)) }
+    for k in n.kids { h = view.mix(h, stamp_of(k)) }
+    h
+}
+
+/// How wide the node wants to be, with its own padding.
+fn Flow.wide(mut f: Flow, n: view.Node, up: Env) -> f32 needs { TextHost } {
+    let s = f.style(n)
+    if s.w is .Px(w) { return w.to_f32() }
+    let e = up.enter(n, s)
+    let (l, _, r, _) = insets(n, s)
+    let w: f32 = 0.0
+    if is_text(n, s) {
+        let t = f.rich(n, e)
+        w = t.widest(f.book)
+        f.texts.insert(n.id, move t)
+    } else {
+        let count: u64 = 0
+        for k in n.kids {
+            if floats(k, f.style(k)) { continue }
+            let kw = f.wide(k, e)
+            w = if s.row { w + kw } else { std.num.max<f32>(w, kw) }
+            count += 1
+        }
+        if s.row && count > 1 { w += (count - 1).to_f32() * s.gap.to_f32() }
+        if n.kind is .Button && n.has(view.BUSY) { w += SPIN + s.gap.to_f32() }
+    }
+    most(s, w + l + r)
+}
+
+/// Room for the ring that turns in a button at work.
+const SPIN: f32 = 16.0
+
+/// Lays `n` out `w` wide and answers how high it is. `h` is the height it has to take, or below 0 when
+/// it takes what it needs.
+fn Flow.place(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) -> f32 needs { TextHost } {
+    let s = f.style(n)
+    let e = up.enter(n, s)
+    let (l, t, r, b) = insets(n, s)
+    let iw = std.num.max<f32>(0.0, w - l - r)
+    let outer: f32 = if s.h is .Px(x) { x.to_f32() } else { h }
+    let ih: f32 = if outer < 0.0 { -1.0 } else { std.num.max<f32>(0.0, outer - t - b) }
+    let least = std.num.max<f32>(0.0, s.min_h.to_f32() - t - b)
+    let content: f32 = 0.0
+    if n.kind is .Icon {
+        let _ = f.icons.insert((n.text.clone(), n.w, e.ink))
+        if !(e.over is .None) { let _ = f.icons.insert((n.text.clone(), n.w, e.over)) }
+        return outer
+    }
+    if n.kind is .Image {
+        // A picture wider than its place keeps its shape.
+        if n.w > 0 && s.h is .Px(_) && w < n.w.to_f32() { return n.h.to_f32() * w / n.w.to_f32() }
+        return outer
+    }
+    if n.kind is .Field | .Area {
+        content = f.typed(n, s, e, iw, ih)
+    } else if n.kind is .Feed {
+        f.feed = .Some(n.id)
+        for k in n.kids {
+            let kh = f.place(k, e, iw, -1.0)
+            f.put(k.id, ui.Rect.new(0.0, 0.0, iw, kh))
+        }
+    } else if is_text(n, s) {
+        let p = f.rich(n, e)
+        p.layout(iw, f.book)
+        content = p.h()
+        f.texts.insert(n.id, move p)
+    } else if s.row {
+        content = f.row(n, s, e, l, t, iw, ih, least)
+    } else {
+        content = f.col(n, s, e, l, t, iw, if ih < 0.0 && least > 0.0 && !(s.justify is .Start) { least } else { ih })
+    }
+    let out = if outer >= 0.0 { outer } else { std.num.max<f32>(content + t + b, s.min_h.to_f32()) }
+    if s.max_h > 0 && out > s.max_h.to_f32() { out = s.max_h.to_f32() }
+    if s.scroll || n.kind is .Dialog | .Menu { f.inner.insert(n.id, content + t + b) }
+    f.pins(n, e, w, out)
+    out
+}
+
+/// The text of a field. The height of an empty one is a line.
+fn Flow.typed(mut f: Flow, n: view.Node, s: kit.Style, up: Env, w: f32, h: f32) -> f32 needs { TextHost } {
+    let e = Env { line: n.kind is .Field, ..up }
+    let ed = std.mem.replace(mut f.editor, Editor {})
+    let mine = ed.id == n.id
+    if mine {
+        ed.secret = n.has(view.SECRET)
+        ed.fit(n.text)
+    }
+    let none = Editor {}
+    let hint = n.text.is_empty() && n.kind is .Area && !n.hint.is_empty() && !(mine && !ed.preedit.is_empty())
+    let r = if hint { Rich.words(n.hint, Env { ink: .Muted, line: true, cut: true, ..e }) } else if mine { ed.rich(n.text, e, n.has(view.SECRET)) } else { none.rich(n.text, e, n.has(view.SECRET)) }
+    r.turn = f.turn
+    r.layout(if n.kind is .Field && !hint { 100_000.0 } else { w }, f.book)
+    let (_, line, _) = e.text.font()
+    let need = std.num.max<f32>(r.h(), line.to_f32())
+    if mine {
+        let (_, t, _, b) = insets(n, s)
+        let most = if h >= 0.0 { h } else if s.max_h > 0 { s.max_h.to_f32() - t - b } else { need }
+        ed.place(n.text, r, w, if n.kind is .Field { need } else { std.num.min<f32>(most, need) })
+    }
+    f.editor = move ed
+    f.texts.insert(n.id, move r)
+    need
+}
+
+/// What a child of a row or column is: its number, its width and its height, below 0 while unknown.
+struct Kid { i: u64, w: f32, h: f32, s: kit.Style }
+
+fn Flow.kids(f: Flow, n: view.Node) -> Vec<Kid> {
+    let out: Vec<Kid> = []
+    for i in 0..n.kids.len() {
+        let s = f.style(n.kids[i])
+        if !floats(n.kids[i], s) { out.push(Kid { i, w: 0.0, h: -1.0, s }) }
+    }
+    out
+}
+
+fn Flow.row(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw: f32, ih: f32, least: f32) -> f32 needs { TextHost } {
+    let kids = f.kids(n)
+    let gap = s.gap.to_f32()
+    let start: f32 = if n.kind is .Button && n.has(view.BUSY) { SPIN + gap } else { 0.0 }
+    let used = start
+    let fills: u64 = 0
+    for k in mut kids {
+        if k.s.w is .Fill { fills += 1 } else {
+            k.w = f.wide(n.kids[k.i], e)
+            used += k.w
+        }
+    }
+    if s.wrap { return f.wrap(n, s, e, l, t, iw, mut kids) }
+    if kids.len() > 1 { used += (kids.len() - 1).to_f32() * gap }
+    let left = iw - used
+    if fills > 0 {
+        // Who may not grow that far leaves the rest to the others.
+        let open = fills
+        let share = std.num.max<f32>(0.0, left) / open.to_f32()
+        for k in mut kids {
+            if k.s.w is .Fill && k.s.max_w > 0 && k.s.max_w.to_f32() < share {
+                k.w = k.s.max_w.to_f32()
+                left -= k.w
+                open -= 1
+            }
+        }
+        if open > 0 { for k in mut kids { if k.s.w is .Fill && k.w == 0.0 { k.w = std.num.max<f32>(0.0, left) / open.to_f32() } } }
+        left = if open > 0 { std.num.min<f32>(left, 0.0) } else { left }
+    }
+    if left < 0.0 {
+        // Only a paragraph gives way.
+        let soft: f32 = 0.0
+        for k in kids { if soft_kid(n.kids[k.i], k.s) { soft += k.w } }
+        if soft > 0.0 { for k in mut kids { if soft_kid(n.kids[k.i], k.s) { k.w = std.num.max<f32>(0.0, k.w + left * k.w / soft) } } }
+        left = 0.0
+    }
+    let high = std.num.max<f32>(ih, least)
+    for k in mut kids {
+        k.h = f.place(n.kids[k.i], e, k.w, if ih >= 0.0 && (k.s.h is .Fill || s.align is .Stretch && k.s.h is .Auto) { ih } else { -1.0 })
+        high = std.num.max<f32>(high, k.h)
+    }
+    if ih >= 0.0 { high = ih }
+    let base: f32 = 0.0
+    if s.align is .Baseline { for k in kids { base = std.num.max<f32>(base, f.baseline(n.kids[k.i])) } }
+    let x = l + start + match s.justify { .Center => left / 2.0, .End => left, _ => 0.0 }
+    let between: f32 = if s.justify is .Between && kids.len() > 1 { left / (kids.len() - 1).to_f32() } else { 0.0 }
+    for k in mut kids {
+        if ih < 0.0 && (k.s.h is .Fill || s.align is .Stretch && k.s.h is .Auto) && k.h < high { k.h = f.place(n.kids[k.i], e, k.w, high) }
+        let y = match s.align { .Center => (high - k.h) / 2.0, .End => high - k.h, .Baseline => base - f.baseline(n.kids[k.i]), _ => 0.0 }
+        f.put(n.kids[k.i].id, ui.Rect.new(x, t + y, k.w, k.h))
+        x += k.w + gap + between
+    }
+    high
+}
+
+fn soft_kid(n: view.Node, s: kit.Style) -> bool { s.w is .Auto && n.kind is .Run | .Para | .Heading | .Time }
+
+/// How far the first line of text stands below the top.
+fn Flow.baseline(f: Flow, n: view.Node) -> f32 {
+    if f.texts.get_view(n.id) is .Some(r) && !r.out.lines.is_empty() { return f.style(n).pad.t.to_f32() + ui.engine.points(r.out.lines[0].baseline_y) }
+    0.0
+}
+
+/// Children side by side, in as many lines as they need.
+fn Flow.wrap(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw: f32, mut kids: Vec<Kid>) -> f32 needs { TextHost } {
+    let gap = s.gap.to_f32()
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let high: f32 = 0.0
+    for k in mut kids {
+        if k.s.w is .Fill { k.w = iw }
+        if x > 0.0 && x + k.w > iw {
+            y += high + gap
+            x = 0.0
+            high = 0.0
+        }
+        k.h = f.place(n.kids[k.i], e, k.w, -1.0)
+        f.put(n.kids[k.i].id, ui.Rect.new(l + x, t + y, k.w, k.h))
+        x += k.w + gap
+        high = std.num.max<f32>(high, k.h)
+    }
+    y + high
+}
+
+fn Flow.col(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw: f32, ih: f32) -> f32 needs { TextHost } {
+    let kids = f.kids(n)
+    let gap = s.gap.to_f32()
+    let used: f32 = if kids.len() > 1 { (kids.len() - 1).to_f32() * gap } else { 0.0 }
+    let fills: u64 = 0
+    for k in mut kids {
+        k.w = match k.s.w {
+            .Px(w) => w.to_f32()
+            .Fill => most(k.s, iw)
+            .Auto => if s.align is .Stretch { most(k.s, iw) } else { std.num.min<f32>(f.wide(n.kids[k.i], e), iw) }
+        }
+        if n.kids[k.i].kind is .Image { k.w = std.num.min<f32>(k.w, iw) }
+        if ih >= 0.0 && k.s.h is .Fill { fills += 1 } else {
+            k.h = f.place(n.kids[k.i], e, k.w, -1.0)
+            used += k.h
+        }
+    }
+    let left: f32 = if ih >= 0.0 { std.num.max<f32>(0.0, ih - used) } else { 0.0 }
+    if fills > 0 {
+        for k in mut kids { if k.h < 0.0 { k.h = f.place(n.kids[k.i], e, k.w, left / fills.to_f32()) } }
+        used += left
+        left = 0.0
+    }
+    let y = match s.justify { .Center => left / 2.0, .End => left, _ => 0.0 }
+    let between: f32 = if s.justify is .Between && kids.len() > 1 { left / (kids.len() - 1).to_f32() } else { 0.0 }
+    for k in kids {
+        let x = match s.align { .Center => (iw - k.w) / 2.0, .End => iw - k.w, _ => 0.0 }
+        f.put(n.kids[k.i].id, ui.Rect.new(l + x, t + y, k.w, k.h))
+        y += k.h + gap + between
+    }
+    used
+}
+
+/// Children that stand over the others, at an edge of the node.
+fn Flow.pins(mut f: Flow, n: view.Node, e: Env, w: f32, h: f32) needs { TextHost } {
+    for k in n.kids {
+        let s = f.style(k)
+        if s.pin is .No || k.kind is .Dialog | .Menu { continue }
+        let kw = std.num.min<f32>(f.wide(k, e), w)
+        let kh = f.place(k, e, kw, -1.0)
+        let (x, y): (f32, f32) = match s.pin {
+            .TopEnd => (w - kw, 0.0)
+            .BottomEnd => (w - kw, h - kh)
+            _ => ((w - kw) / 2.0, h - kh - (if k.kind is .Status { TOAST_UP } else { PIN_UP }))
+        }
+        f.put(k.id, ui.Rect.new(x, y, kw, kh))
+    }
+}
+
+/// A toast stands above the composer, a button over a list just above its end.
+const TOAST_UP: f32 = 96.0
+const PIN_UP: f32 = 12.0

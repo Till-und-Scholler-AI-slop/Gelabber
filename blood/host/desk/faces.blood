@@ -1,0 +1,13 @@
+/// The fonts of the window.
+namespace host.desk
+
+/// Registers Inter, which the browser uses too, and the faces that `pkg/ui` has no slot for.
+pub fn fonts<Win>(mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
+    if std.os.target() is .MacOs {
+        r.font(FACE_ITALIC, "HelveticaNeue-Italic")
+        r.font(FACE_BOLD_ITALIC, "HelveticaNeue-BoldItalic")
+    } else {
+        r.font(FACE_ITALIC, "Noto Sans Italic")
+        r.font(FACE_BOLD_ITALIC, "Noto Sans Bold Italic")
+    }
+}

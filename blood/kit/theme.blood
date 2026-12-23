@@ -1,7 +1,7 @@
 /// The colours by meaning, and how eight of them make all others (LOOK.md 1.1 and 1.2).
 namespace kit
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Hash, Show)
 pub enum Color {
     None
     Bg, Panel, Rail, Field, Raised, Hover, Pressed, Selected, TintAccent, TintDanger, TintLive

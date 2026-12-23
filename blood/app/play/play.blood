@@ -119,7 +119,8 @@ pub fn Play.context(mut p: Play, text: str) {
     p.at(id, .Context, "")
 }
 
-fn article(n: view.Node, text: str) -> u32 {
+/// The message that says `text`, or 0.
+pub fn article(n: view.Node, text: str) -> u32 {
     if n.kind is .Article && n.words().contains(text) { return n.id }
     for kid in n.kids {
         let id = article(kid, text)

@@ -63,3 +63,12 @@ pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool 
 
 /// What the host has to do now. Every value is given once.
 pub fn App.effects(mut a: App) -> Vec<app.base.Fx> { std.mem.replace(mut a.s.core.fx, []) }
+
+/// The list on the screen with the keys of all its rows, for a host that places the rows itself.
+pub fn App.feed(a: App) -> Option<view view.Feed> { if a.build.tree.feeds.list.is_empty() { .None } else { .Some(a.build.tree.feeds.list[0]) } }
+
+/// Draws exactly the rows `first..end` of that list.
+pub fn App.window(mut a: App, first: u64, end: u64) {
+    a.build.tree.feeds.set(0, first, end)
+    a.show()
+}

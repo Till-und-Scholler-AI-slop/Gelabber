@@ -1,0 +1,16 @@
+/// The desktop window with a played client in it and no screen: for tests that click and type, and
+/// for the pictures of `tools/shot`.
+Package {
+    name: "host.stage"
+    deps: [
+        Dep { name: "view" }
+        Dep { name: "kit" }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.shell", caps: [.Clock] }
+        Dep { name: "app.play", caps: [.Clock] }
+        Dep { name: "app.fake", caps: [.Clock] }
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "host.desk", caps: [.Clock], allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+    ]
+}
