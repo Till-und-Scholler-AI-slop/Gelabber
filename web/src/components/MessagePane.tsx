@@ -88,13 +88,13 @@ import {
   usePendingMessages,
 } from "../messages/pending.ts";
 import {
-  isSavedCopy,
   useDeleteMessage,
   useEditMessage,
   useMessages,
   useSendMessage,
   type MessageEdit,
 } from "../messages/queries.ts";
+import { isSavedCopy } from "../saved/copy.ts";
 import { isAudioType, isImageType, isVideoType } from "../messages/rules.ts";
 import type { Names } from "../messages/excerpt.ts";
 import {

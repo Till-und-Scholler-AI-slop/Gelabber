@@ -10,7 +10,7 @@
 // confirmed is read. The accounts that wait here keep theirs, as they keep
 // their drafts; every other one is deleted.
 
-import type { Query, QueryClient } from "@tanstack/react-query";
+import { hashKey, type Query, type QueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "../api/client.ts";
 import { noteAccountInUse, waitingAccounts } from "../auth/accountsHere.ts";
@@ -20,16 +20,13 @@ import { blockKeys } from "../blocks/queries.ts";
 import type { BlockedUser } from "../blocks/types.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
-import {
-  isSavedCopy,
-  messageKeys,
-  showSavedCopy,
-} from "../messages/queries.ts";
+import { messageKeys, showSavedCopy } from "../messages/queries.ts";
 import { readKey, type ReadState } from "../messages/readState.ts";
 import type { MessagePage } from "../messages/types.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
+import { isSavedCopy } from "./copy.ts";
 import { savesConversations, useSavingChoice } from "./preference.ts";
 import {
   asDetail,
@@ -144,9 +141,21 @@ function keepAccount(client: QueryClient, stamp: ScopeStamp): () => void {
     const saved = messages.get(id);
     if (saved) showSavedCopy(client, stamp, id, saved);
   };
+  // The lists that show what is stored.
+  const savedLists = new Set<string>();
   const showList = (queryKey: readonly unknown[], rows: unknown) => {
-    if (rows !== undefined && client.getQueryData(queryKey) === undefined)
-      client.setQueryData(queryKey, rows, { updatedAt: 0 });
+    if (rows === undefined || client.getQueryData(queryKey) !== undefined)
+      return;
+    client.setQueryData(queryKey, rows, { updatedAt: 0 });
+    savedLists.add(hashKey(queryKey));
+  };
+  /** A change written into a saved list, say a new message, does not make
+   * the server's answer of it. */
+  const keepSaved = (query: Query, manual: boolean) => {
+    if (!savedLists.has(query.queryHash)) return;
+    if (!manual) savedLists.delete(query.queryHash);
+    else if (!isSavedCopy(query.state))
+      query.setData(query.state.data, { updatedAt: 0, manual: true });
   };
 
   /** The answer of the server; not what this device kept, nor nothing. */
@@ -316,8 +325,10 @@ function keepAccount(client: QueryClient, stamp: ScopeStamp): () => void {
       if (event.type === "observerAdded") {
         if (event.observer.options.enabled !== false) open(query);
       } else if (event.type === "updated") {
-        if (event.action.type === "success") note(query);
-        else if (event.action.type === "error" && isHistory(query))
+        if (event.action.type === "success") {
+          keepSaved(query, event.action.manual === true);
+          note(query);
+        } else if (event.action.type === "error" && isHistory(query))
           dropRefused(query);
       } else if (event.type === "removed" && isHistory(query)) {
         // Unused for a while: the stored copy takes its place, so that edits

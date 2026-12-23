@@ -24,6 +24,7 @@ import {
 import { confirmWithUndo } from "../components/confirmedActions.ts";
 import { notifyError } from "../components/toasts.ts";
 import type { Message } from "../messages/types.ts";
+import { isSavedCopy } from "../saved/copy.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import * as remote from "./api.ts";
 import { lastMessageOf } from "./preview.ts";
@@ -384,6 +385,12 @@ export function useCloseDm() {
     // A list read still on its way would bring the row back.
     await client.cancelQueries({ queryKey: list, exact: true });
     if (!stampHolds(stamp)) return;
+    // That read may have been the one to replace what this device kept.
+    const before = client.getQueryState(list);
+    const readSavedList = () => {
+      if (before && isSavedCopy(before))
+        void client.invalidateQueries({ queryKey: list, exact: true });
+    };
     const shown = client.getQueryData<DirectMessage>(detail);
     client.setQueryData<Conversation[]>(list, (rows) =>
       rows?.filter((row) => row.id !== dm.id),
@@ -397,6 +404,7 @@ export function useCloseDm() {
     void remote.closeDm(dm.id).then(
       () => {
         if (!stampHolds(stamp)) return;
+        readSavedList();
         confirmWithUndo(translate(dms, "row.closed"), async () => {
           const opened = await remote.openDm(dm.peer.id);
           cacheOpenedDm(client, stamp, opened);
@@ -405,6 +413,7 @@ export function useCloseDm() {
       (error: unknown) => {
         if (!stampHolds(stamp)) return;
         remember(client, stamp.userId, stamp.generation, dm);
+        readSavedList();
         if (shown) client.setQueryData<Conversation>(detail, shown);
         notifyError(error, translate(dms, "row.notClosed"));
       },

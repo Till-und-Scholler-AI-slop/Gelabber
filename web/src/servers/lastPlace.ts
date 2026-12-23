@@ -39,6 +39,12 @@ export function placeFromPath(pathname: string): Place | null {
   return null;
 }
 
+/** `settled`: a row that is missing is gone (`listSettled`, saved/copy.ts). */
+export type PlaceList = {
+  rows: readonly { id: string }[] | undefined;
+  settled: boolean;
+};
+
 /**
  * Where "/" should go: the remembered place while its server or DM is still
  * listed, otherwise the first server. `undefined` while the lists needed to
@@ -46,18 +52,16 @@ export function placeFromPath(pathname: string): Place | null {
  */
 export function startPlace(
   remembered: Place | undefined,
-  servers: readonly { id: string }[] | undefined,
-  dms: readonly { id: string }[] | undefined,
-  dmsSettled: boolean,
+  servers: PlaceList,
+  dms: PlaceList,
 ): Place | null | undefined {
-  if (!servers) return undefined;
-  if (remembered?.kind === "server") {
-    if (servers.some((server) => server.id === remembered.id))
-      return remembered;
-  } else if (remembered?.kind === "dm") {
-    if (dms?.some((dm) => dm.id === remembered.id)) return remembered;
-    if (!dmsSettled) return undefined;
+  if (!servers.rows) return undefined;
+  if (remembered) {
+    const list = remembered.kind === "server" ? servers : dms;
+    if (list.rows?.some((row) => row.id === remembered.id)) return remembered;
+    if (!list.settled) return undefined;
   }
-  const first = servers[0];
-  return first ? { kind: "server", id: first.id } : null;
+  const first = servers.rows[0];
+  if (first) return { kind: "server", id: first.id };
+  return servers.settled ? null : undefined;
 }

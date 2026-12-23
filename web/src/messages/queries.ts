@@ -42,6 +42,7 @@ import {
   type ScopeStamp,
 } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
+import { isSavedCopy } from "../saved/copy.ts";
 import { notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -296,15 +297,6 @@ function recordChange(
   }
   // Between a saved copy and a new message there may be ones it lacks.
   return isSavedCopy(query.state) ? { ...change, created: false } : change;
-}
-
-/** Whether a history shows what this device kept (saved/sync.ts): the
- * server has not answered yet, so rows may be missing, changed or deleted. */
-export function isSavedCopy(history: {
-  data: unknown;
-  dataUpdatedAt: number;
-}): boolean {
-  return history.data !== undefined && history.dataUpdatedAt === 0;
 }
 
 /** Shows what this device kept of a history that has nothing yet. A read

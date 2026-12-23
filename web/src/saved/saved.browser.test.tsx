@@ -9,12 +9,11 @@ import { nextScopeGeneration, takeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import type { User } from "../auth/types.ts";
 import { blockKeys } from "../blocks/queries.ts";
-import { dmKeys } from "../dms/queries.ts";
+import { applyDmMessageCreated, dmKeys } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
 import {
   applyMessageDeleted,
   applyMessageEdited,
-  isSavedCopy,
   messageKeys,
   messageQueryOptions,
 } from "../messages/queries.ts";
@@ -23,6 +22,7 @@ import type { Message } from "../messages/types.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
+import { isSavedCopy } from "./copy.ts";
 import {
   chooseSaving,
   savesConversations,
@@ -204,20 +204,24 @@ describe("an account's conversations", () => {
     useSession.setState({ status: "unknown", user: null });
     start();
   };
-  /** The lists the shell reads after a start. */
-  const lists = (
+  /** The server answers the lists the shell reads after a start. */
+  const lists = async (
     readState: ReadState[],
     dms: Conversation[] = [],
     blocked: string[] = [],
   ) => {
     const { userId, generation } = takeStamp()!;
-    client.setQueryData(serverKeys.list(userId, generation), [lounge]);
-    client.setQueryData(dmKeys.list(userId, generation), dms);
-    client.setQueryData(
-      blockKeys.list(userId, generation),
-      blocked.map((id) => ({ id })),
-    );
-    client.setQueryData(readKey({ userId, generation }), readState);
+    const answer = (queryKey: readonly unknown[], rows: unknown[]) =>
+      client.fetchQuery({ queryKey, queryFn: () => rows });
+    await Promise.all([
+      answer(serverKeys.list(userId, generation), [lounge]),
+      answer(dmKeys.list(userId, generation), dms),
+      answer(
+        blockKeys.list(userId, generation),
+        blocked.map((id) => ({ id })),
+      ),
+      answer(readKey({ userId, generation }), readState),
+    ]);
   };
   const open = (channel: string) => {
     const { userId, generation } = takeStamp()!;
@@ -272,7 +276,7 @@ describe("an account's conversations", () => {
   /** Ada read c1 (a channel) and d1 (a direct message), and both are kept. */
   const adaRead = async () => {
     session("ada");
-    lists([read("c1", "s1"), read("d1", null)], [dm("d1")]);
+    await lists([read("c1", "s1"), read("d1", null)], [dm("d1")]);
     open("c1");
     open("d1");
     await expect
@@ -294,12 +298,30 @@ describe("an account's conversations", () => {
     ).toMatchObject([{ id: "d1" }]);
   });
 
+  // Taken for the server's, a list without the rows left out would say they
+  // are gone.
+  it("still counts a list as saved after a live change to it", async () => {
+    await adaRead();
+    reload();
+    session("ada");
+    await expect.poll(() => shown("c1")).not.toBeNull();
+    const { userId, generation } = takeStamp()!;
+    const key = dmKeys.list(userId, generation);
+    applyDmMessageCreated(client, userId, generation, "d1", message("d1", 3));
+    const changed = client.getQueryState<Conversation[]>(key)!;
+    expect(changed.data?.[0]?.last_message?.id).toBe("d1-m3");
+    expect(isSavedCopy(changed)).toBe(true);
+    await lists([read("d1", null)], [dm("d1")]);
+    applyDmMessageCreated(client, userId, generation, "d1", message("d1", 3));
+    expect(isSavedCopy(client.getQueryState(key)!)).toBe(false);
+  });
+
   it("takes over an edit and a deletion of a conversation nobody opened", async () => {
     await adaRead();
     reload();
     session("ada");
     await expect.poll(() => shown("c1")).not.toBeNull();
-    lists([read("c1", "s1"), read("d1", null)], [dm("d1")]);
+    await lists([read("c1", "s1"), read("d1", null)], [dm("d1")]);
     const { userId, generation } = takeStamp()!;
     applyMessageDeleted(client, userId, generation, "c1", "c1-m1");
     applyMessageEdited(client, userId, generation, "c1", {
@@ -317,7 +339,7 @@ describe("an account's conversations", () => {
     reload();
     session("ada");
     await expect.poll(() => shown("c1")).not.toBeNull();
-    lists([read("d1", null)], [dm("d1", { blocked: true })], ["bea"]);
+    await lists([read("d1", null)], [dm("d1", { blocked: true })], ["bea"]);
     await expect.poll(async () => (await storedNow("ada")).size).toBe(0);
     expect(shown("c1")).toBeNull();
   });
@@ -328,7 +350,7 @@ describe("an account's conversations", () => {
       has_more: false,
     };
     session("ada");
-    lists(
+    await lists(
       [read("c1", "s1"), read("d1", null)],
       [dm("d1", { request: { incoming: false, remaining: 1 } })],
       ["cem"],

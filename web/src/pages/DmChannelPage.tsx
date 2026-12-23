@@ -43,6 +43,7 @@ import { useLastDm } from "../dms/lastDm.ts";
 import { isGoneError } from "../dms/open.ts";
 import { DmStart } from "../dms/DmStart.tsx";
 import { forgetDm, useDm, useDms, useReopenClosedDm } from "../dms/queries.ts";
+import { listSettled } from "../saved/copy.ts";
 import type { Conversation, DirectMessage } from "../dms/types.ts";
 import { useDmsWideSearch } from "../dms/wideSearch.ts";
 import { GroupChat } from "./GroupChat.tsx";
@@ -69,7 +70,8 @@ export function DmChannelPage() {
   const { data: dm, error, isFetching, refetch } = useDm(channelId);
   // The list already knows the peer: the conversation opens before its own
   // detail arrives.
-  const { data: dms, isError: listFailed } = useDms();
+  const list = useDms();
+  const { data: dms } = list;
   const shown = dm ?? dms?.find((row) => row.id === channelId);
   const remember = useLastDm((s) => s.remember);
   const forgetLast = useLastDm((s) => s.forget);
@@ -78,7 +80,7 @@ export function DmChannelPage() {
     channelId,
     goneError,
     shown !== undefined,
-    dms !== undefined || listFailed,
+    listSettled(list),
   );
 
   useEffect(() => {
