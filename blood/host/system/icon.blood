@@ -26,6 +26,7 @@ pub fn icon_svg(call: app.base.TrayCall, mark: app.base.Mark) -> str {
 
 fn disc(x: u32, color: str) -> str { "<circle cx='$x' cy='196' r='56' fill='$RING'/><circle cx='$x' cy='196' r='44' fill='$color'/>" }
 
+@derive(Eq, Show)
 pub struct Icon { size: u32, rgba: Vec<u8> }
 
 pub fn icon(call: app.base.TrayCall, mark: app.base.Mark, size: u32) -> Icon {

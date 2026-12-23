@@ -396,7 +396,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             f.tell(.Account(.Changed(f.user(me))))
             .Done
         }
-        .Account(.ChangePassword { .. }) => fail .Broken
+        .Account(_) => fail .Broken
         .Server(.Create { name, .. }) => {
             model.check_line(.Name, name, model.SERVER_NAME_MOST)?
             let id = f.add_server(name.trim(), [me])

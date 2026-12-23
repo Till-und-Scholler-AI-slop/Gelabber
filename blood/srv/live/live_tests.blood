@@ -171,8 +171,8 @@ test "a client that missed too many bytes starts afresh" {
 test "the end of a sign-in closes its connections and only those" {
     provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
         let s = Stage.open([])?
-        s.world.end_sign_in(s.rafi.sign_in)
-        assert s.world.take_out() == [Out.Close { conn: conn_of(s.rafi) }]
+        s.world.end_sign_in(s.rafi.sign_in, .SignedOut)
+        assert s.world.take_out() == [Out.Text { conn: conn_of(s.rafi), text: std.json.encode(model.FromServer.No { id: 0, refusal: .SignedOut }) }, .Close { conn: conn_of(s.rafi) }]
         assert s.world.connected() == [s.till.sign_in, s.eva.sign_in]
     }
 }

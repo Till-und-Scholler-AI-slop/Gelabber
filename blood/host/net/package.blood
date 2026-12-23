@@ -2,7 +2,10 @@
 /// its own, so that the window never waits. What came is told through a `Bell`.
 Package {
     name: "host.net"
-    ffi: Ffi { symbols: ["socketpair", "recv", "send"] }
+    ffi: Ffi {
+        symbols: ["socketpair", "recv", "send"]
+        windows: Link { c_sources: ["c/pair_win.c"], c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-Wall", "-Wextra"], libs: ["ws2_32"] }
+    }
     deps: [
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "host.system", caps: [.Clock, .Fs, .Net, .Random] }

@@ -64,7 +64,7 @@ test "APP-300 another address for the search has to be https" {
 
 test "how the program was installed is read from where it lies" {
     provide { std.sys.MemFs } {
-        assert setup_of(.Linux, "/opt/gelabber/gelabber") is .Pacman
+        assert setup_of(.Linux, PACKAGED) is .Pacman
         assert setup_of(.Linux, "/home/a/gelabber/gelabber") is .Archive
         assert setup_of(.Windows, "/g/gelabber.exe") is .Archive
         std.sys.Fs.make_dir_all("/g")?

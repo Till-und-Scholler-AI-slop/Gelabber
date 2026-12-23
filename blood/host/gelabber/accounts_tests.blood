@@ -1,0 +1,53 @@
+namespace gelabber
+
+test "an operator decides who gets an account and how long sign-ins last" {
+    let usual = from([])?.live
+    assert !usual.accounts.invited_only && usual.accounts.least_age == 0 && usual.accounts.grace_days == 14 && usual.idle_ms == 336 * srv.live.HOUR_MS && usual.accounts.fixed_ms == 0
+    assert usual.accounts.wrong_here == 10 && usual.accounts.wrong_everywhere == 100
+    let set = from([
+        "GELABBER_REGISTRATION=invitation", "GELABBER_LEAST_AGE=16", "GELABBER_DELETE_DAYS=0", "GELABBER_SIGN_IN_ENDS_HOURS=48"
+        "GELABBER_WRONG_PASSWORDS=3", "GELABBER_WRONG_PASSWORDS_ALL=30"
+    ])?.live
+    assert set.accounts.invited_only && set.accounts.least_age == 16 && set.accounts.grace_days == 0
+    assert set.accounts.wrong_here == 3 && set.accounts.wrong_everywhere == 30
+    // The usual two weeks shrink to the fixed end.
+    assert set.accounts.fixed_ms == 48 * srv.live.HOUR_MS && set.idle_ms == set.accounts.fixed_ms
+    for bad in [
+        "GELABBER_REGISTRATION=closed", "GELABBER_LEAST_AGE=0", "GELABBER_LEAST_AGE=100", "GELABBER_DELETE_DAYS=366", "GELABBER_SIGN_IN_HOURS=0", "GELABBER_SIGN_IN_HOURS=x"
+        "GELABBER_WRONG_PASSWORDS=0", "GELABBER_WRONG_PASSWORDS_ALL=-1", "GELABBER_SECRET=short", "GELABBER_PLAIN_HTTP=maybe"
+    ] { assert blamed(bad) == bad[..bad.find("=")?] }
+    let late = try from(["GELABBER_SIGN_IN_HOURS=49", "GELABBER_SIGN_IN_ENDS_HOURS=48"])
+    assert late is .Err(w) && w.name == "GELABBER_SIGN_IN_HOURS"
+}
+
+test "plain http to other computers takes an operator who says so" {
+    assert blamed("GELABBER_PUBLIC=http://chat.lan:8080") == "GELABBER_PUBLIC"
+    let s = from(["GELABBER_PUBLIC=http://chat.lan:8080", "GELABBER_PLAIN_HTTP=yes"])?.live
+    assert s.public == "http://chat.lan:8080" && s.accounts.plain_http
+}
+
+test "a server makes its own key once and keeps it" {
+    provide { std.sys.MemFs, srv.live.Dice } {
+        std.sys.Fs.make_dir_all("/data")?
+        let first = own_secret("/data")?
+        assert first.len() == 64 && own_secret("/data")? == first
+    }
+}
+
+test "Google signs people in once both of its values are there" {
+    assert from([])?.live.accounts.providers.is_empty()
+    assert blamed("GELABBER_GOOGLE_CLIENT=x") == "GELABBER_GOOGLE_SECRET" && blamed("GELABBER_GOOGLE_SECRET=x") == "GELABBER_GOOGLE_CLIENT"
+    let set = from(["GELABBER_GOOGLE_CLIENT=id", "GELABBER_GOOGLE_SECRET=s", "GELABBER_GOOGLE_ISSUER=https://id.example/"])?.live.accounts.providers
+    assert set == [srv.live.Provider { id: "google", name: "Google", issuer: "https://id.example", client: "id", secret: "s" }].to_vec()
+    let open = try from(["GELABBER_GOOGLE_CLIENT=id", "GELABBER_GOOGLE_SECRET=s", "GELABBER_GOOGLE_ISSUER=http://id.example"])
+    assert open is .Err(w) && w.name == "GELABBER_GOOGLE_ISSUER"
+}
+
+test "the operator's page shows that a secret is set, and not which" {
+    let long = "0123456789012345678901234567890123456789"
+    for f in from(["GELABBER_SECRET=$long", "GELABBER_GOOGLE_CLIENT=id", "GELABBER_GOOGLE_SECRET=s-e-c"])?.live.fixed {
+        assert !f.value.contains(long) && !f.value.contains("s-e-c")
+        if f.name.ends_with("SECRET") { assert f.hidden && f.given }
+        if f.name == "GELABBER_SIGN_IN_HOURS" { assert f.value == "336" && !f.given }
+    }
+}
