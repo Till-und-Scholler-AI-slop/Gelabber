@@ -94,7 +94,7 @@ priv fn look(w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs 
     let ids: Vec<model.Id<model.User>> = []
     for (_, who) in keepers(w, r.token)?.1 { ids.push(who.user) }
     let a = w.settings.accounts
-    answer(200, .Sight(model.Door.Sight { invited_only: a.invited_only, least_age: a.least_age, mail: w.sends_mail(), contact: a.contact.clone(), here: w.people_of(ids), providers: offered(w), passkeys: passkey_host(w.settings) is .Some(_) }), .None)
+    answer(200, .Sight(model.Door.Sight { invited_only: a.invited_only, least_age: a.least_age, mail: w.sends_mail(), contact: w.line(.Contact), here: w.people_of(ids), providers: offered(w), passkeys: passkey_host(w.settings) is .Some(_) }), .None)
 }
 
 priv fn sign_out(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -331,7 +331,8 @@ priv fn move_address(mut w: srv.live.World, r: srv.live.Request, link: str) -> s
 }
 
 priv fn mail_moved(mut w: srv.live.World, a: Holder, to: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let contact = if w.settings.accounts.contact.is_empty() { "${w.settings.public}/imprint" } else { w.settings.accounts.contact.clone() }
+    let contact = w.line(.Contact)
+    if contact.is_empty() { contact = "${w.settings.public}/imprint" }
     w.mail(.Address { address: a.email.clone(), language: model.Language.read(a.language) }, lang.mail.moved(w.settings.public, w.settings.instance(), model.Account.masked(to), contact))?
 }
 

@@ -376,7 +376,7 @@ test "ACC-026 one network can knock twenty times a minute" {
 test "half ACC-029 a disabled account is told why and until when, but only after the right password" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        s.world.settings.accounts.contact = "mailto:help@example.org"
+        s.world.set(.Contact, "help@example.org")?
         let token = anna(mut s)
         let .Some(me) = who(s.world, token)? else { assert false }
         let _ = s.world.enter(500, me.clone())
@@ -387,7 +387,7 @@ test "half ACC-029 a disabled account is told why and until when, but only after
         assert log_in(mut s, "anna@example.org", "wrong horse").no() == .Some(WRONG)
         let no = log_in(mut s, "anna@example.org", "right horse")
         assert no.status == 403 && no.no() == .Some(.Disabled { reason: "Spam", until_ms: .Some(until) })
-        assert ask_door(mut s, "", .Look).reply()? is .Sight(sight) && sight.contact == "mailto:help@example.org"
+        assert ask_door(mut s, "", .Look).reply()? is .Sight(sight) && sight.contact == "help@example.org"
         std.sys.Clock.Test.advance(after(10_000))
         assert log_in(mut s, "anna@example.org", "right horse").status == 200
     }

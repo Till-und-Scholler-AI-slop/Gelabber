@@ -216,7 +216,7 @@ test "half ACC-076 ACC-078 a new address holds once its link was opened, also si
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         with_mail(mut s)
-        s.world.settings.accounts.contact = "help@example.org"
+        s.world.set(.Contact, "help@example.org")?
         let _ = enroll(mut s, entry("anna@example.org", "anna"))
         let token = ask_door(mut s, "", .Confirm { link: mails(mut s)?[0].2.clone(), password: "right horse", username: .None }).cookie
         let .Some(me) = who(s.world, token)? else { assert false }

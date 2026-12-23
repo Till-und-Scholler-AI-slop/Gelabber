@@ -6,8 +6,6 @@ pub struct Rules {
     invited_only: bool = false
     /// The age a new person has to confirm; 0 for none.
     least_age: i64 = 0
-    /// How to reach whoever runs this server: an address or a link. Empty: the imprint has to do.
-    contact: str = ""
     /// Wrong passwords from one network on one account in a quarter of an hour.
     wrong_here: u64 = 10
     /// The same from all networks together that this account has not used lately.
