@@ -911,7 +911,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let loading_older = history.is_some_and(|h| h.loading_older);
     let error = history.and_then(|h| h.error.as_ref());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(&painter, rect);
 
     // The read mark the conversation opened with (`newAfter`).
     let read: Option<&ReadState> = input.state.read.get(&input.channel);
@@ -2068,10 +2068,12 @@ pub fn pills(ui: &mut Ui, rect: Rect, latest: Option<usize>, back: bool) -> Opti
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
         let hovered = response.hovered();
         let fill = match (news, hovered) {
-            (true, false) => c.accent,
-            (true, true) => crate::theme::brightness(c.accent, 1.08),
-            (false, true) => c.hover,
-            (false, false) => c.surface,
+            (true, false) => theme.accent_fill(),
+            (true, true) => theme
+                .accent_fill()
+                .map(|c| crate::theme::brightness(c, 1.08)),
+            (false, true) => c.hover.into(),
+            (false, false) => c.surface.into(),
         };
         let shadow = egui::Shadow {
             offset: [0, 6],
@@ -2080,12 +2082,11 @@ pub fn pills(ui: &mut Ui, rect: Rect, latest: Option<usize>, back: bool) -> Opti
             color: Color32::from_black_alpha(61),
         };
         ui.painter().add(shadow.as_shape(r, corner(16.0)));
-        ui.painter().rect(
+        fill.paint(
+            ui.painter(),
             r,
             corner(16.0),
-            fill,
             Stroke::new(1.0, if news { Color32::TRANSPARENT } else { c.border }),
-            StrokeKind::Inside,
         );
         let fg = if news { c.accent_ink } else { c.text };
         icons::paint(

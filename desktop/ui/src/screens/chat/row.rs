@@ -936,24 +936,29 @@ fn background(theme: &Theme, cx: &RowCx, hovered: bool) -> Option<Color32> {
     let failed = cx.send.as_ref().is_some_and(SendState::stopped);
     let base = if failed {
         Some(if hovered {
-            mix(c.bg, c.danger_bg, 0.12)
+            theme.page_tint(c.danger_bg, 0.12)
         } else {
-            mix(c.bg, c.danger_bg, 0.08)
+            theme.page_tint(c.danger_bg, 0.08)
         })
     } else if cx.mentioned {
         Some(if hovered {
-            mix(c.bg, c.warning, 0.13)
+            theme.page_tint(c.warning, 0.13)
         } else {
-            mix(c.bg, c.warning, 0.09)
+            theme.page_tint(c.warning, 0.09)
         })
     } else if hovered {
-        Some(mix(c.bg, c.text, 0.035))
+        Some(theme.page_tint(c.text, 0.035))
     } else {
         None
     };
     if cx.highlight > 0.0 {
-        let under = base.unwrap_or(c.bg);
-        return Some(mix(under, c.accent, 0.14 * f64::from(cx.highlight)));
+        let share = 0.14 * f64::from(cx.highlight);
+        return Some(match base {
+            // Over the row's own tint, through which the page shows.
+            Some(under) if !under.is_opaque() => under.blend(theme.page_tint(c.accent, share)),
+            Some(under) => mix(under, c.accent, share),
+            None => theme.page_tint(c.accent, share),
+        });
     }
     base
 }
@@ -2171,8 +2176,8 @@ fn paint_editor(
     cancel.paint(ui.painter(), pos2(cancel_rect.left() + 10.0, y));
     // `disabled` while the draft cannot be saved.
     let alpha = if error.is_some() { 0.5 } else { 1.0 };
-    ui.painter()
-        .rect_filled(save_rect, corner(5.0), c.accent.gamma_multiply(alpha));
+    let fill = theme.accent_fill().map(|c| c.gamma_multiply(alpha));
+    fill.paint(ui.painter(), save_rect, corner(5.0), Stroke::NONE);
     save.paint_tinted(
         ui.painter(),
         pos2(save_rect.left() + 10.0, y),

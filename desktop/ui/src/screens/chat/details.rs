@@ -109,8 +109,7 @@ pub fn show(
     call: &Call,
     topic: Option<&Topic>,
 ) -> Option<DetailsAction> {
-    let c = Theme::of(ui.ctx()).c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     let (mut bottom, closed) = bar(ui, rect, state, input.channel);
     let mut asked = closed.map(DetailsAction::Pins);
     if let Some(topic) = topic {

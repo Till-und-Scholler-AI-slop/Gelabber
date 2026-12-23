@@ -15,7 +15,7 @@ use crate::widgets::Button;
 pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     let (loaded, dms, user, bootstrap) = app.client.with_state(|s| {
         (
             s.dms_loaded,

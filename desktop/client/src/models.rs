@@ -825,6 +825,27 @@ pub struct Theme {
     /// `clear`, `soft` or `terminal`.
     pub style: String,
     pub colors: ThemeColors,
+    /// With `version: 2` only, and then at least one (GEL-229).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradients: Option<ThemeGradients>,
+}
+
+/// The second colours of the areas that run from theirs into another.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ThemeGradients {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<ThemeGradient>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<ThemeGradient>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<ThemeGradient>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ThemeGradient {
+    pub to: String,
+    /// 0, 45, 90, 135 or 180 degrees, as CSS counts them.
+    pub angle: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

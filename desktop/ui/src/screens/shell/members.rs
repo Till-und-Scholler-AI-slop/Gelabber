@@ -117,7 +117,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, c.panel);
+    crate::gradient::paint_sidebar(&painter, rect);
     hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
     let own_seat = crate::screens::voice::session::own_seat(app, server);
     let now = app.client.http().server_now();

@@ -7,7 +7,9 @@
 use std::sync::Arc;
 
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
-use gelabber_client::{ApiError, Client, SystemPair, ThemeColors, ThemeDocument};
+use gelabber_client::{
+    ApiError, Client, SystemPair, ThemeColors, ThemeDocument, ThemeGradient, ThemeGradients,
+};
 use gelabber_i18n::{Text, common, intl, themes as texts};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -23,6 +25,7 @@ use super::color_field::{self, ColorEdit};
 use super::controls::{self, Confirm, Picked, Status};
 use super::op_pending;
 use crate::app::AppCtx;
+use crate::gradient::{Angle, Area, Gradient, Gradients};
 use crate::icons::{self, Icon};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
@@ -55,6 +58,7 @@ fn def(id: &str, name: &str, mode: Mode, style: Style, c: [u32; 8]) -> Definitio
         mode,
         style,
         colors: colors(c),
+        gradients: Gradients::default(),
     }
 }
 
@@ -237,6 +241,14 @@ pub(crate) fn hex_of(c: Color32) -> String {
 /// A stored theme as a definition; `None` for a malformed one.
 pub fn definition_of(t: &gelabber_client::Theme) -> Option<Definition> {
     let c = &t.colors;
+    // `Some(None)`: an area without a gradient; `None`: a malformed one.
+    let gradient = |area| match t.gradients.as_ref().and_then(|g| stored_gradient(g, area)) {
+        Some(g) => Some(Some(Gradient {
+            to: parse_hex(&g.to)?,
+            angle: Angle::from_degrees(g.angle)?,
+        })),
+        None => Some(None),
+    };
     Some(Definition {
         id: t.id.clone(),
         name: t.name.clone(),
@@ -268,13 +280,52 @@ pub fn definition_of(t: &gelabber_client::Theme) -> Option<Definition> {
                 _ => return None,
             },
         },
+        gradients: Gradients {
+            background: gradient(Area::Background)?,
+            sidebar: gradient(Area::Sidebar)?,
+            accent: gradient(Area::Accent)?,
+        },
     })
+}
+
+fn stored_gradient(g: &ThemeGradients, area: Area) -> Option<&ThemeGradient> {
+    match area {
+        Area::Background => g.background.as_ref(),
+        Area::Sidebar => g.sidebar.as_ref(),
+        Area::Accent => g.accent.as_ref(),
+    }
+}
+
+/// `t` with `gradient` on one area, or `None` for its flat colour
+/// (model.ts `withGradient`).
+fn with_gradient(t: &mut gelabber_client::Theme, area: Area, gradient: Option<ThemeGradient>) {
+    let mut all = t.gradients.take().unwrap_or_default();
+    match area {
+        Area::Background => all.background = gradient,
+        Area::Sidebar => all.sidebar = gradient,
+        Area::Accent => all.accent = gradient,
+    }
+    t.gradients = (all != ThemeGradients::default()).then_some(all);
+    t.version = version_of(t);
+}
+
+/// Colours of the sidebars and gradients need version 2.
+fn version_of(t: &gelabber_client::Theme) -> u8 {
+    if t.colors.sidebar_text.is_some() || t.gradients.is_some() {
+        2
+    } else {
+        1
+    }
 }
 
 pub fn stored_of(d: &Definition) -> gelabber_client::Theme {
     let c = &d.colors;
-    gelabber_client::Theme {
-        version: if c.sidebars.is_some() { 2 } else { 1 },
+    let gradient = |g: Gradient| ThemeGradient {
+        to: hex_of(g.to),
+        angle: g.angle.degrees(),
+    };
+    let mut t = gelabber_client::Theme {
+        version: 1,
         id: d.id.clone(),
         name: d.name.clone(),
         mode: if d.mode == Mode::Light {
@@ -301,7 +352,14 @@ pub fn stored_of(d: &Definition) -> gelabber_client::Theme {
             sidebar_text: c.sidebars.map(|ink| hex_of(ink.text)),
             sidebar_muted: c.sidebars.map(|ink| hex_of(ink.muted)),
         },
-    }
+        gradients: d.gradients.any().then(|| ThemeGradients {
+            background: d.gradients.background.map(gradient),
+            sidebar: d.gradients.sidebar.map(gradient),
+            accent: d.gradients.accent.map(gradient),
+        }),
+    };
+    t.version = version_of(&t);
+    t
 }
 
 /// Where the desktop's own colours come from.
@@ -429,8 +487,13 @@ pub fn choose_theme(ctx: &egui::Context, app: &AppCtx, doc: &ThemeDocument, id: 
 }
 
 /// Saves a custom theme for the account and applies it, by the same rule.
+/// One whose gradient is hard to read on, kept from a file or while it was
+/// tried on, is saved with its contrast improved.
 fn save_theme(ctx: &egui::Context, app: &AppCtx, mut t: gelabber_client::Theme) -> bool {
     t.name = t.name.trim().to_owned();
+    if let Some(d) = definition_of(&t).filter(|d| !theme::can_save(d)) {
+        t = stored_of(&theme::fixed(d));
+    }
     let here = own_theme(ctx, &sync_state(ctx, app).doc).map(|_| t.id.clone());
     let op = Op::Save {
         theme: Box::new(t),
@@ -774,6 +837,7 @@ pub fn apply_theme(ctx: &egui::Context, client: &Client, server: Option<Uuid>) {
     if let Some(accent) = accent {
         // `Theme::shown` makes it readable (model.ts `withAccent`).
         drawn.colors.accent = accent;
+        drawn.gradients.accent = None;
     }
     let shown = (drawn, super::prefs::saturation(ctx));
     if s.shown.as_ref() == Some(&shown) {
@@ -803,7 +867,8 @@ fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect)
     let c = &t.sidebars.as_deref().unwrap_or(&t).c;
     let painter = ui.painter().with_clip_rect(rect.intersect(clip));
     let radius = if small { 0.0 } else { t.radius.md };
-    painter.rect_filled(rect, corner(radius), t.c.bg);
+    t.page_fill()
+        .paint(&painter, rect, corner(radius), Stroke::NONE);
     let inner = if small { rect } else { rect.shrink(1.0) };
     let footer_h = if small { 0.0 } else { 46.0 };
     let side = Rect::from_min_size(
@@ -816,15 +881,15 @@ fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect)
         ne: 0,
         se: 0,
     };
-    painter.rect_filled(
-        side,
-        if small {
-            rad(0.0, 0.0)
-        } else {
-            rad(radius - 1.0, 0.0)
-        },
-        c.panel,
-    );
+    let sidebars = t.sidebars.as_deref().unwrap_or(&t);
+    let side_radius = if small {
+        rad(0.0, 0.0)
+    } else {
+        rad(radius - 1.0, 0.0)
+    };
+    sidebars
+        .sidebar_fill()
+        .paint(&painter, side, side_radius, Stroke::NONE);
     crate::widgets::rule_v(&painter, c.border, side.right() - 1.0, side.y_range());
     let f = |px: f32, small_px: f32| if small { small_px } else { px };
     let style = |size: f32, weight: f32| TextStyle::new(size, weight, 1.5);
@@ -1001,7 +1066,8 @@ fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect)
             pos2(foot.right() - 10.0 - pill.width() - 16.0, cy - 12.5),
             vec2(pill.width() + 16.0, 25.0),
         );
-        painter.rect_filled(prect, corner(t.radius.sm), c.accent);
+        t.accent_fill()
+            .paint(&painter, prect, corner(t.radius.sm), Stroke::NONE);
         pill.paint(&painter, pos2(prect.left() + 8.0, prect.top() + 5.0));
     }
     if !small {
@@ -1030,7 +1096,8 @@ pub struct PanelState {
     filter: Filter,
     draft: Option<gelabber_client::Theme>,
     baseline: Option<gelabber_client::Theme>,
-    editing: [ColorEdit; COLOR_LABELS.len()],
+    /// The fields of [`COLOR_LABELS`], then of [`Area::ALL`].
+    editing: [ColorEdit; COLOR_LABELS.len() + Area::ALL.len()],
     notice: Status,
     importing: Option<Picked>,
     keep_after_save: Option<&'static str>,
@@ -1098,9 +1165,9 @@ fn color_slot(c: &mut ThemeColors, i: usize) -> &mut String {
 /// `t` with its own sidebar text, starting from its text, or without.
 fn with_own_sidebars(t: &mut gelabber_client::Theme, own: bool) {
     let c = &mut t.colors;
-    t.version = if own { 2 } else { 1 };
     c.sidebar_text = own.then(|| c.text.clone());
     c.sidebar_muted = own.then(|| c.muted.clone());
+    t.version = version_of(t);
 }
 
 fn custom_id() -> String {
@@ -1124,7 +1191,10 @@ fn import_theme(bytes: &[u8]) -> Result<gelabber_client::Theme, String> {
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| texts::error_invalid_json().to_owned())?;
     let obj = value.as_object().ok_or_else(invalid)?;
-    let keys = ["version", "id", "name", "mode", "style", "colors"];
+    let mut keys = vec!["version", "id", "name", "mode", "style", "colors"];
+    if obj.contains_key("gradients") {
+        keys.push("gradients");
+    }
     if obj.len() != keys.len() || !keys.iter().all(|k| obj.contains_key(*k)) {
         return Err(invalid());
     }
@@ -1140,12 +1210,19 @@ fn import_theme(bytes: &[u8]) -> Result<gelabber_client::Theme, String> {
     let own_sidebars = t.colors.sidebar_text.is_some() && t.version == 2;
     let colors = if own_sidebars { 10 } else { 8 };
     let colors_ok = obj["colors"].as_object().is_some_and(|c| c.len() == colors);
+    // Nothing in them that this format does not know.
+    let gradients_ok = obj.get("gradients").is_none_or(|given| {
+        t.version == 2
+            && t.gradients.as_ref() != Some(&ThemeGradients::default())
+            && serde_json::to_value(&t.gradients).is_ok_and(|known| known == *given)
+    });
     if ![1, 2].contains(&t.version)
         || t.id.len() > 80
         || !name_ok
         || !["dark", "light"].contains(&t.mode.as_str())
         || !["clear", "soft", "terminal"].contains(&t.style.as_str())
         || !colors_ok
+        || !gradients_ok
         || definition_of(&t).is_none()
     {
         return Err(invalid());
@@ -1496,7 +1573,9 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
                 pos2(rect.right() - 1.0 - 8.0 - 22.0, rect.top() + 1.0 + 8.0),
                 vec2(22.0, 22.0),
             );
-            painter.circle_filled(check.center(), 11.0, c.accent);
+            theme
+                .accent_fill()
+                .paint(painter, check, corner(11.0), Stroke::NONE);
             icons::paint_centered(painter, Icon::Check, check, 14.0, c.accent_ink);
         }
         if *id == active {
@@ -1850,6 +1929,19 @@ fn workbench(
             controls::paragraph(&mut child, issue, st, c.muted, width - 30.0);
             child.add_space(6.0);
         }
+        if draft_def.as_ref().is_some_and(|d| !theme::can_save(d)) {
+            child.add_space(6.0);
+            controls::read_paragraph(
+                &mut child,
+                "theme-gradient-blocked",
+                egui::Role::Label,
+                texts::gradient_blocked(),
+                st,
+                c.muted,
+                width - 30.0,
+            );
+            child.add_space(6.0);
+        }
         if let Some(d) = &draft_def
             && child
                 .add(Button::new(texts::contrast_fix()).small())
@@ -2067,6 +2159,82 @@ fn color_grid(
     ));
 }
 
+/// The switch for a gradient on `area`, and while it is on its second colour
+/// and its direction.
+fn gradient_fields(
+    ui: &mut Ui,
+    s: &mut PanelState,
+    draft: &mut gelabber_client::Theme,
+    area: Area,
+) {
+    let (label, from) = match area {
+        Area::Background => (texts::gradient_background(), texts::color_background()),
+        Area::Sidebar => (texts::gradient_sidebar(), texts::color_panel()),
+        Area::Accent => (texts::gradient_accent(), texts::color_accent()),
+    };
+    let Some(def) = definition_of(draft) else {
+        return;
+    };
+    let flat = def.is_high_contrast();
+    let mut gradient = draft
+        .gradients
+        .as_ref()
+        .and_then(|g| stored_gradient(g, area))
+        .filter(|_| !flat)
+        .cloned();
+    let editing = COLOR_LABELS.len() + area as usize;
+    let mut on = gradient.is_some();
+    let hint = flat.then(texts::gradient_high_contrast);
+    let id = ("theme-gradient", area as usize);
+    if controls::switch_row_open(ui, id, label, hint, &mut on, flat) {
+        gradient = on.then(|| {
+            let first = theme::first_gradient(&def.colors, area);
+            ThemeGradient {
+                to: hex_of(first.to),
+                angle: first.angle.degrees(),
+            }
+        });
+        s.editing[editing] = ColorEdit::default();
+        with_gradient(draft, area, gradient.clone());
+    }
+    let Some(mut shown) = gradient else { return };
+    let before = shown.clone();
+    let width = ui.available_width();
+    let top = ui.cursor().min;
+    let size = vec2((width - 10.0) / 2.0, 18.0 + 6.0 + color_field::HEIGHT);
+    let cell = |at: f32| Rect::from_min_size(top + vec2(at * (size.x + 10.0), 0.0), size);
+    let to = texts::gradient_to(from);
+    let angle = texts::gradient_angle(from);
+    for (rect, label) in [(cell(0.0), &to), (cell(1.0), &angle)] {
+        let style = TextStyle::new(12.0, 400.0, 1.5);
+        controls::paint(ui, rect.min, label, style, Theme::of(ui.ctx()).c.text);
+    }
+    let field = |rect: Rect| {
+        UiBuilder::new().max_rect(rect.with_min_y(rect.bottom() - color_field::HEIGHT))
+    };
+    color_field::show(
+        &mut ui.new_child(field(cell(0.0))),
+        &format!("theme-{editing}"),
+        &to,
+        &mut shown.to,
+        &mut s.editing[editing],
+    );
+    let options = Angle::ALL.map(|a| (a.degrees().to_string(), a.label().to_owned()));
+    let mut chosen = shown.angle.to_string();
+    controls::select_named(
+        &mut ui.new_child(field(cell(1.0))),
+        id,
+        Some(&angle),
+        &options,
+        &mut chosen,
+    );
+    shown.angle = chosen.parse().unwrap_or(shown.angle);
+    if shown != before {
+        with_gradient(draft, area, Some(shown));
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(width, size.y)));
+}
+
 /// Five random numbers from 0 up to 1.
 fn dice() -> [f64; 5] {
     let id = uuid::Uuid::new_v4();
@@ -2171,18 +2339,22 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
     if own {
         color_grid(ui, s, &mut draft, OWN_SIDEBARS..COLOR_LABELS.len());
     }
+    for area in Area::ALL {
+        gradient_fields(ui, s, &mut draft, area);
+    }
     ui.add_space(16.0);
     let mut save = false;
     let mut cancel = false;
     let mut shown = preview::shows_draft(&ctx);
     let unnamed = draft.name.trim().is_empty();
+    let unreadable = definition_of(&draft).is_some_and(|d| !theme::can_save(&d));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         save = ui
             .add(
                 Button::new(texts::editor_save())
                     .primary()
-                    .disabled(blocked || unnamed),
+                    .disabled(blocked || unnamed || unreadable),
             )
             .clicked();
         let try_on = Button::new(texts::action_try_on()).disabled(shown);
@@ -2612,6 +2784,63 @@ mod tests {
         });
     }
 
+    /// GEL-229: the editor adds a gradient with its colour and direction. One
+    /// nobody can read text on is not saved until "Improve contrast".
+    #[test]
+    fn a_gradient_is_saved_once_it_is_readable() {
+        use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-gradient");
+        let saved = Arc::new(Mutex::new(None::<ThemeDocument>));
+        let store = saved.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("PUT", "/me/themes/v2") {
+                let doc: ThemeDocument = serde_json::from_str(body).expect("a document");
+                *store.lock() = Some(doc.clone());
+                return Some(Reply::json(serde_json::to_value(doc).unwrap()));
+            }
+            crate::app::testkit::english_account(method, path)
+        });
+        let mut h = launcher(&api, "/settings/themes");
+        h.set_size(vec2(1280.0, 2400.0));
+        type Window<'a> = egui_kittest::Harness<'a, crate::setup::Launcher>;
+        let draft = |h: &Window<'_>| super::super::page_state(&h.ctx).lock().themes.draft.clone();
+        wait_for(&mut h, "the area", |h| {
+            h.query_all_by_label(texts::action_copy()).next().is_some()
+        });
+        click_last(&mut h, Role::Button, texts::action_copy());
+        wait_for(&mut h, "the draft", |h| draft(h).is_some());
+        click_last(&mut h, Role::Switch, texts::gradient_background());
+        wait_for(&mut h, "the gradient", |h| {
+            draft(h).is_some_and(|t| t.version == 2 && t.gradients.is_some())
+        });
+        wait_for_label(&mut h, &texts::color_hex_label("Background: second colour"));
+
+        let mut unreadable = draft(&h).unwrap();
+        let white = ThemeGradient {
+            to: "#ffffff".into(),
+            angle: 90,
+        };
+        with_gradient(&mut unreadable, Area::Background, Some(white));
+        super::super::page_state(&h.ctx).lock().themes.draft = Some(unreadable);
+        wait_for_label(&mut h, texts::gradient_blocked());
+        let save = h.get_by_role_and_label(Role::Button, texts::editor_save());
+        assert!(save.accesskit_node().is_disabled());
+        click_role(&mut h, Role::Button, texts::contrast_fix());
+        wait_for(&mut h, "a readable draft", |h| {
+            h.query_by_label(texts::gradient_blocked()).is_none()
+        });
+        click_role(&mut h, Role::Button, texts::editor_save());
+        wait_for(&mut h, "the saved theme", |_| saved.lock().is_some());
+        let theme = saved.lock().clone().unwrap().custom_themes.remove(0);
+        let gradient = theme.gradients.clone().unwrap().background.unwrap();
+        assert_eq!(gradient.angle, 90);
+        assert_ne!(gradient.to, "#ffffff");
+        assert!(theme::can_save(&definition_of(&theme).unwrap()));
+    }
+
     /// The desktop's colours are a theme of their own: its palette first
     /// (Omarchy's theme as the preset of its name where Gelabber has one),
     /// then light or dark with its accent; none where it has neither. The
@@ -2875,6 +3104,35 @@ mod tests {
         let mut half = own;
         half.colors.sidebar_muted = None;
         assert!(import(&half).is_err());
+        // Gradients too, at least one, with a colour and a fixed angle.
+        let nord = serde_json::to_value(&t).unwrap();
+        let import = |version: u8, gradients: serde_json::Value| {
+            let mut file = nord.clone();
+            file["version"] = version.into();
+            file["gradients"] = gradients;
+            import_theme(file.to_string().as_bytes())
+        };
+        let accent = |g: serde_json::Value| serde_json::json!({ "accent": g });
+        let good = accent(serde_json::json!({"to": "#b48ead", "angle": 90}));
+        let mut imported = import(2, good.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&imported.gradients).unwrap(), good);
+        assert_eq!(
+            stored_of(&definition_of(&imported).unwrap()),
+            imported.clone()
+        );
+        with_gradient(&mut imported, Area::Accent, None);
+        assert_eq!((imported.version, imported.gradients), (1, None));
+        assert!(import(1, good).is_err());
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({"rail": {"to": "#b48ead", "angle": 90}}),
+            accent(serde_json::json!({"to": "red", "angle": 90})),
+            accent(serde_json::json!({"to": "#b48ead", "angle": 60})),
+            accent(serde_json::json!({"to": "#b48ead"})),
+            accent(serde_json::json!({"to": "#b48ead", "angle": 0, "x": 1})),
+        ] {
+            assert!(import(2, bad.clone()).is_err(), "{bad}");
+        }
         assert!(import_theme(b"{").is_err());
         assert!(import_theme(br#"{"version":1}"#).is_err());
     }

@@ -199,8 +199,7 @@ fn is_picture(att: &Attachment) -> bool {
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     let detail = app.client.with_state(|s| s.detail(server).cloned());
     // `ServerPage`: without the server, its error in place of the page.
     if detail.is_none() && load_error(ui, app, rect, server) {
@@ -1411,7 +1410,9 @@ fn streams_block(
                 StrokeKind::Inside,
             );
         } else {
-            painter.rect_filled(go, corner(radius), c.accent);
+            theme
+                .accent_fill()
+                .paint(&painter, go, corner(radius), Stroke::NONE);
             icons::paint(
                 &painter,
                 Icon::Eye,
@@ -1735,7 +1736,9 @@ fn missed_card(
     let mut x = card_name(ui, app, theme, card, &open, (inner_left, cy), name_max) + 8.0;
     if let Some(pill) = &at_pill {
         let r = Rect::from_min_size(pos2(x, cy - 10.0), vec2(pill.width() + 14.0, 20.0));
-        ui.painter().rect_filled(r, corner(10.0), c.accent);
+        theme
+            .accent_fill()
+            .paint(ui.painter(), r, corner(10.0), Stroke::NONE);
         paint_mid(ui.painter(), pill, r.left() + 7.0, cy);
         let mark = ui.interact(
             r,

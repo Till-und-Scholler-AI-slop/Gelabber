@@ -1514,8 +1514,8 @@ fn edge_button(ui: &Ui, theme: &Theme, row: Rect, kind: Jump, up: bool, shown: f
     let id = Id::unique(("rail-jump", up, kind == Jump::Live));
     let style = TextStyle::new(11.0, 700.0, 1.0);
     let (fill, ink) = match kind {
-        Jump::Live => (c.live, c.on_live),
-        Jump::Mentions(_) => (c.accent, c.accent_ink),
+        Jump::Live => (c.live.into(), c.on_live),
+        Jump::Mentions(_) => (theme.accent_fill(), c.accent_ink),
     };
     let at = Block::single(ui, "@", style, ink);
     let glyph_w = match kind {
@@ -1543,8 +1543,7 @@ fn edge_button(ui: &Ui, theme: &Theme, row: Rect, kind: Jump, up: bool, shown: f
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     // `filter: brightness(1.08)` while hovered.
     let fill = if response.hovered() {
-        let up = |x: u8| (f32::from(x) * 1.08).round().min(255.0) as u8;
-        Color32::from_rgb(up(fill.r()), up(fill.g()), up(fill.b()))
+        fill.map(|c| crate::theme::brightness(c, 1.08))
     } else {
         fill
     };
@@ -1558,7 +1557,8 @@ fn edge_button(ui: &Ui, theme: &Theme, row: Rect, kind: Jump, up: bool, shown: f
     } else {
         painter.add(theme.shadow_1.as_shape(rect, corner(radius)));
     }
-    painter.rect_filled(rect, corner(radius), fade(fill));
+    fill.map(fade)
+        .paint(painter, rect, corner(radius), egui::Stroke::NONE);
     let content_w = 12.0 + 1.0 + glyph_w;
     let left = rect.center().x - content_w / 2.0;
     let arrow = pos2(left, rect.center().y - 6.0);

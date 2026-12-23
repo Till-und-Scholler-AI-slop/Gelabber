@@ -416,12 +416,6 @@ pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     let c = &theme.c;
     let column = ui.max_rect();
     let current = area_of(area).id;
-    // The column's panel fill (the shell's border at its right edge stays).
-    let fill = Rect::from_min_max(
-        column.min,
-        pos2(column.right() - 1.0, column.bottom() - 56.0),
-    );
-    ui.painter().rect_filled(fill, 0.0, c.panel);
     let painter = ui.painter();
     crate::widgets::rule_h(
         painter,

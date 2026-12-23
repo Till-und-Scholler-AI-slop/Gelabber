@@ -329,7 +329,7 @@ pub fn show(
         state.load(client, channel);
     }
     state.settle();
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     let mut actions = Vec::new();
     // From a search, the bar: p-3, the buttons 8 apart, a border in the
     // text colour under it. The pane's own has the pills instead.

@@ -93,7 +93,7 @@ pub mod version_notice;
 mod voice_crowd;
 pub mod welcome;
 
-use egui::{Key, Modifiers, Rect, Ui, UiBuilder, pos2};
+use egui::{CornerRadius, Key, Modifiers, Rect, Stroke, Ui, UiBuilder, pos2};
 use gelabber_client::{ChannelKind, OpState, View};
 use uuid::Uuid;
 
@@ -166,7 +166,7 @@ fn leave_settled(failed: bool, list_loaded: bool, listed: bool) -> bool {
 pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let theme = Theme::of(ui.ctx());
     let screen = ui.ctx().content_rect();
-    ui.painter().rect_filled(screen, 0.0, theme.c.bg);
+    crate::gradient::paint_page(ui.painter(), screen);
     effects(ui, app);
     layout::settle_drawer(ui.ctx());
     voice::video::sweep(ui.ctx(), app.call);
@@ -309,7 +309,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             dock.top()..=dock.bottom(),
         );
     } else {
-        ui.painter().rect_filled(column, 0.0, sidebars.c.panel);
+        let fill = sidebars.sidebar_fill();
+        fill.paint(ui.painter(), column, CornerRadius::ZERO, Stroke::NONE);
         hairline_v(
             ui.painter(),
             sidebars,
