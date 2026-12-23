@@ -892,6 +892,10 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.dmsPaused");
     case "group_full":
       return translate(auth, "error.groupFull");
+    case "call_unavailable":
+      return translate(auth, "error.callUnavailable");
+    case "call_over":
+      return translate(auth, "error.callOver");
     case "group_member_refused":
       return translate(auth, "error.groupMemberRefused");
   }

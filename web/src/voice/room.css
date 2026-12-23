@@ -1754,6 +1754,15 @@ a.voice-session-link:hover > span {
   color: var(--lr-online-text);
   font: var(--lr-type-meta);
 }
+/* Whom the call of a conversation rings (CalledPeople.tsx). */
+.voice-called {
+  flex: none;
+  width: min(100%, 320px);
+  margin: 12px 0 0;
+}
+.voice-called small {
+  color: var(--lr-muted);
+}
 .voice-call-people li:only-child .voice-call-person {
   margin-bottom: 0;
 }

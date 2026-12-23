@@ -84,6 +84,7 @@ import {
   PaperclipIcon,
   PencilIcon,
   PlusIcon,
+  PhoneIcon,
   PollIcon,
   ReplyIcon,
   SmileIcon,
@@ -902,6 +903,8 @@ function MessageRowContent({
             </PersonButton>
           ) : message.system.kind.startsWith("group_") ? (
             <UsersIcon size={14} />
+          ) : message.system.kind === "call" ? (
+            <PhoneIcon size={14} />
           ) : (
             <PollIcon size={14} />
           )}

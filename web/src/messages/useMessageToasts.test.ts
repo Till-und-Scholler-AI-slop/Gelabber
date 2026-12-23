@@ -248,6 +248,19 @@ describe("a new message", () => {
       system: { kind: "poll_ended", params: { question: "Q", winners: [] } },
     });
     await w.hear(line);
+    // Nor a missed call (GEL-322): it rang before.
+    const call = created("dm1", "dm1");
+    Object.assign(call.d as object, {
+      system: {
+        kind: "call",
+        params: {
+          by: { id: "ada", name: "Ada" },
+          seconds: null,
+          missed: ["me"],
+        },
+      },
+    });
+    await w.hear(call);
     expect(w.notified).toEqual([]);
     expect(w.sound).not.toHaveBeenCalled();
     expect(w.addressed).not.toHaveBeenCalled();

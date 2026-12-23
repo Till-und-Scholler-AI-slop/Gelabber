@@ -17,6 +17,10 @@
 // GEL-180: each person shapes the stage for themselves. A camera hidden for
 // them leaves its owner among the people without one; the own picture and
 // the people without any can be left out, which a line under the stage says.
+//
+// GEL-322: the call of a direct message or a group is drawn here too, from
+// `conversationPlace`. It has no room view, status, invite or ring of its
+// own; under the people it says how those it calls answer.
 
 import {
   useEffect,
@@ -40,6 +44,8 @@ import { holdSentence, useActiveHold } from "../servers/timeout.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
+import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
+import { isDmTopic } from "../messages/notify.ts";
 import {
   CameraIcon,
   HeadsetIcon,
@@ -75,6 +81,7 @@ import {
   useVoiceRoster,
   type VoiceFlags,
 } from "./roster.ts";
+import { CalledPeople } from "./CalledPeople.tsx";
 import { CallLine, CallStatusDialog } from "./CallStatus.tsx";
 import { canJoinVoice, joinChannel } from "./joinChannel.ts";
 import { useSpeakingUsers } from "./speaking.ts";
@@ -199,6 +206,7 @@ export function VoiceRoom({
     voice.channelId === channelId;
   // Nor does a full channel offer it (GEL-158).
   const channel = server.channels.find((c) => c.id === channelId);
+  const conversation = isDmTopic(server.id, channelId);
   const full = Boolean(channel && me && keptOut(server, channel, roster, me));
   const allowed = canJoinVoice(server) && !hold && !full;
   const speakingUsers = useSpeakingUsers(server.id, channelId);
@@ -553,15 +561,16 @@ export function VoiceRoom({
           cameras:
             cameras.size + hiddenSenders.size + (ownPictureHidden ? 1 : 0),
           lives: occupants.filter(([id]) => isLive(id)).length,
+          conversation,
         })
-      : roomSummary(others, { here });
+      : roomSummary(others, { here, conversation });
   const mayInvite = can(server, "create_invites");
   // "Leute holen" (GEL-202).
-  const mayRing = here && !preview;
+  const mayRing = here && !preview && !conversation;
   // No pictures: the people may sit in the room (GEL-205), as long as it
   // has a seat for everyone.
   const seats =
-    here && !staged
+    here && !staged && !conversation
       ? roomSeats(occupants.map(([id, { seat }]) => ({ id, seat })))
       : null;
   const roomStage = choices.room ? seats : null;
@@ -660,6 +669,7 @@ export function VoiceRoom({
           ? t("room.cameraOn")
           : null,
       cameraHidden: hiddenSenders.has(id),
+      conversation,
       pinned,
       onTogglePin: togglePin,
       channelName,
@@ -671,7 +681,10 @@ export function VoiceRoom({
   /** The people as cards: before joining, alone in the call, and on a
    * phone whose stage would be too small. */
   const cards = (
-    <ul className="voice-room-participants" aria-label={t("room.participants")}>
+    <ul
+      className="voice-room-participants"
+      aria-label={t(conversation ? "call.participants" : "room.participants")}
+    >
       {occupants.map(([id, flags]) => (
         <Participant key={id} {...person(id, flags)} camera={null} />
       ))}
@@ -776,7 +789,7 @@ export function VoiceRoom({
     <CallLine
       server={server}
       channelId={channelId}
-      onSetStatus={() => setSettingStatus(true)}
+      onSetStatus={conversation ? undefined : () => setSettingStatus(true)}
     />
   );
   const room = (
@@ -980,6 +993,9 @@ export function VoiceRoom({
         cards
       ) : null}
       {leftOut}
+      {conversation && here && !kino && !fullscreen ? (
+        <CalledPeople place={server} />
+      ) : null}
       {fullscreen ? (
         <WatchStrip
           label={channelName}
@@ -994,38 +1010,54 @@ export function VoiceRoom({
           onExit={leaveFull}
         />
       ) : null}
-      <CallStatusDialog
-        serverId={server.id}
-        channelId={channelId}
-        open={settingStatus}
-        onClose={() => setSettingStatus(false)}
-      />
-      <InviteDialog
-        server={server}
-        open={inviting}
-        onClose={() => setInviting(false)}
-      />
-      <RingDialog
-        server={server}
-        channelId={channelId}
-        open={ringing && mayRing}
-        onClose={() => setRinging(false)}
-        onInvite={
-          mayInvite
-            ? () => {
-                setRinging(false);
-                setInviting(true);
-              }
-            : undefined
-        }
-      />
-      {profile?.serverId === server.id ? (
+      {conversation ? null : (
+        <>
+          <CallStatusDialog
+            serverId={server.id}
+            channelId={channelId}
+            open={settingStatus}
+            onClose={() => setSettingStatus(false)}
+          />
+          <InviteDialog
+            server={server}
+            open={inviting}
+            onClose={() => setInviting(false)}
+          />
+          <RingDialog
+            server={server}
+            channelId={channelId}
+            open={ringing && mayRing}
+            onClose={() => setRinging(false)}
+            onInvite={
+              mayInvite
+                ? () => {
+                    setRinging(false);
+                    setInviting(true);
+                  }
+                : undefined
+            }
+          />
+        </>
+      )}
+      {profile?.serverId !== server.id ? null : conversation ? (
+        <UserProfileDialog
+          userId={profile.memberId}
+          known={
+            members.get(profile.memberId) ?? {
+              name: nameOf(profile.memberId),
+              avatar_url: null,
+            }
+          }
+          open
+          onClose={() => setProfile(null)}
+        />
+      ) : (
         <MemberProfileDialog
           server={server}
           memberId={profile.memberId}
           onClose={() => setProfile(null)}
         />
-      ) : null}
+      )}
       {testingMicrophone === roomKey ? (
         <MicrophoneTest
           key={`${server.id}/${channelId}`}

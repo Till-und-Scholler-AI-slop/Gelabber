@@ -13,7 +13,8 @@ import { notify } from "../components/toasts.ts";
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
-import { useServer } from "../servers/queries.ts";
+import { isDmTopic } from "../messages/notify.ts";
+import { useCallPlace } from "./callPlace.ts";
 import {
   chooseFloatingLive,
   floatingLiveOf,
@@ -61,7 +62,7 @@ export function FloatingLiveHost({
   const enabled = useMediaSettings((state) => state.liveFloat);
   const popout = usePopout((state) => state.open);
   const narrow = useMediaQuery(NARROW);
-  const { data: server } = useServer(call?.serverId);
+  const server = useCallPlace(call?.serverId, call?.channelId);
 
   const onCallPage = call !== null && shownChannel === call.channelId;
   const lives = floatingLives(voice, user?.id, Object.keys(livePeople));
@@ -117,7 +118,12 @@ export function FloatingLiveHost({
       docked={narrow}
       onStep={step}
       onBack={() =>
-        void navigate({ to: "/s/$serverId/c/$channelId", params: call })
+        void (isDmTopic(call.serverId, call.channelId)
+          ? navigate({
+              to: "/d/$channelId",
+              params: { channelId: call.channelId },
+            })
+          : navigate({ to: "/s/$serverId/c/$channelId", params: call }))
       }
       // A chunk that does not load leaves the sound as it was; the call's
       // page says what failed.

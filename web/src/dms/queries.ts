@@ -89,6 +89,24 @@ export function prefetchDms(client: QueryClient, userId: string): void {
   });
 }
 
+/** A conversation: the list's or the opened one where there is one, else
+ * read now. */
+export function ensureDm(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+  id: string,
+): Promise<Conversation> {
+  const listed = client
+    .getQueryData<Conversation[]>(dmKeys.list(stamp.userId, stamp.generation))
+    ?.find((dm) => dm.id === id);
+  if (listed) return Promise.resolve(listed);
+  return client.ensureQueryData({
+    queryKey: dmKeys.detail(stamp.userId, stamp.generation, id),
+    queryFn: ({ signal }) => remote.getDm(id, signal),
+    staleTime: STALE_MS,
+  });
+}
+
 /**
  * The DM list in the server's order (GEL-282): pinned ones first, the most
  * recently pinned first, then the newest message first (the conversation's

@@ -23,6 +23,10 @@ vi.mock("./session.ts", () => ({
   retryMicrophone: vi.fn(),
   dismissLostCall: vi.fn(),
 }));
+vi.mock("../dms/queries.ts", () => ({
+  useDms: () => ({ data: [] }),
+  useDm: () => ({ data: undefined }),
+}));
 vi.mock("../servers/queries.ts", () => ({
   useServer: () => ({ data: { permissions: ["go_live"] } }),
   useRawServer: () => ({ data: { permissions: ["go_live"], members: [] } }),

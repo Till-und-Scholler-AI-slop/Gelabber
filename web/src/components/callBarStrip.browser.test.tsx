@@ -27,10 +27,8 @@ const callServer = vi.hoisted(() => ({
     channels: [{ id: "sofa", name: "Sofa" }],
   },
 }));
-vi.mock("../servers/queries.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../servers/queries.ts")>()),
-  useServer: () => callServer,
-  useRawServer: () => callServer,
+vi.mock("../voice/callPlace.ts", () => ({
+  useCallPlace: () => callServer.data,
 }));
 
 import { useSession } from "../auth/store.ts";

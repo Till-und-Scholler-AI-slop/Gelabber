@@ -136,6 +136,8 @@ export const auth = defineCatalog(
       "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert.",
     "error.groupFull": "Die Gruppe ist voll: höchstens 10 Mitglieder.",
     "error.groupMemberRefused": "Diese Person kann nicht hinzugefügt werden.",
+    "error.callUnavailable": "Der Anruf ist gerade nicht möglich.",
+    "error.callOver": "Der Anruf ist schon vorbei.",
 
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
@@ -692,6 +694,8 @@ export const auth = defineCatalog(
       "New direct messages are paused right now in a server you share.",
     "error.groupFull": "The group is full: at most 10 members.",
     "error.groupMemberRefused": "This person can’t be added.",
+    "error.callUnavailable": "The call isn’t possible right now.",
+    "error.callOver": "The call is already over.",
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",

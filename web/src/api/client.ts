@@ -167,7 +167,12 @@ export type ApiErrorCode =
   | "group_full"
   /** Someone cannot be added to a group (GEL-311). The message names
    * them, in the reader's language, and never says why. */
-  | "group_member_refused";
+  | "group_member_refused"
+  /** The conversation cannot be called right now (GEL-322); why stays
+   * unsaid. */
+  | "call_unavailable"
+  /** No call runs in the conversation any more (GEL-322). */
+  | "call_over";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -632,6 +637,8 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "dms_paused",
   "group_full",
   "group_member_refused",
+  "call_unavailable",
+  "call_over",
 ]);
 
 function toErrorCode(raw: string | undefined): ApiErrorCode {

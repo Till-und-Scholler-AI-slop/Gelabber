@@ -8,7 +8,8 @@ const shown = vi.hoisted(() => ({
   toasts: [] as MessageToast[],
   rings: [] as Ring[],
 }));
-vi.mock("../voice/ring.ts", () => ({
+vi.mock("../voice/ring.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../voice/ring.ts")>()),
   useRings: (select: (state: unknown) => unknown) =>
     select({ rings: shown.rings, answer: () => {} }),
 }));

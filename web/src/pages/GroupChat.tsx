@@ -1,5 +1,6 @@
 // `/d/$channelId` for a group conversation (GEL-311): the message pane of
-// a DM, the group's members in the header, and no call.
+// a DM with its call (ConversationCall.tsx), and the group's members in the
+// header.
 
 import { useMemo, useState } from "react";
 
@@ -16,6 +17,7 @@ import {
 import { avatarFrames } from "../components/profileStyle.ts";
 import { TypingBar } from "../components/TypingBar.tsx";
 import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
+import { ConversationCall } from "../dms/ConversationCall.tsx";
 import { AddFriendsDialog, GroupDialog } from "../dms/GroupDialogs.tsx";
 import { useConversationName } from "../dms/group.ts";
 import type { Conversation, Group } from "../dms/types.ts";
@@ -107,89 +109,87 @@ export function GroupChat({
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      <div className="lr-channel-content flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="relative min-h-0 flex-1">
-          <div
-            data-testid="message-pane"
-            className="absolute inset-0 flex min-h-0 flex-col"
-          >
-            <AuthorStyles.Provider value={authorStyles}>
-              <AuthorFrames.Provider value={authorFrames}>
-                <OpenProfile.Provider value={setProfile}>
-                  <PanePersonPlace.Provider value={place}>
-                    <MessagePane
-                      key={group.id}
-                      title={
-                        <>
-                          <button
-                            type="button"
-                            className="dm-peer-button"
-                            aria-haspopup="dialog"
-                            aria-label={t("group.membersTitle")}
-                            title={t("group.membersTitle")}
-                            onClick={() => setDialog("group")}
-                          >
-                            <GroupAvatar group={group} viewer={viewer} />
-                          </button>
-                          <h1>
-                            <DetailsTitle name={name} />
-                          </h1>
-                        </>
-                      }
-                      actions={
-                        <>
-                          <button
-                            type="button"
-                            className="lr-header-icon"
-                            aria-haspopup="dialog"
-                            aria-label={t("group.add")}
-                            title={t("group.add")}
-                            onClick={() => setDialog("add")}
-                          >
-                            <PlusIcon size={16} />
-                          </button>
-                          <button
-                            type="button"
-                            className="lr-header-icon"
-                            aria-haspopup="dialog"
-                            aria-label={t("group.membersTitle")}
-                            title={t("group.membersTitle")}
-                            onClick={() => setDialog("group")}
-                          >
-                            <UsersIcon size={16} />
-                          </button>
-                        </>
-                      }
-                      channelId={group.id}
-                      channelName={name}
-                      path={conversationPath({ dmId: group.id })}
-                      canSend
-                      canReact
-                      canPin
-                      canSendFiles
-                      mention=""
-                      members={mentionable}
-                      start={() => <p>{t("group.startHint")}</p>}
-                      wideSearch={wideSearch}
-                      notify={{
-                        scope: "channel",
-                        id: group.id,
-                        name,
-                        dm: true,
-                      }}
-                      footer={
-                        <TypingBar channelId={group.id} members={typists} />
-                      }
-                      onDraftChange={typing.onChange}
-                      onDraftStop={typing.stop}
-                    />
-                  </PanePersonPlace.Provider>
-                </OpenProfile.Provider>
-              </AuthorFrames.Provider>
-            </AuthorStyles.Provider>
-          </div>
-        </div>
-      </div>
+      <AuthorStyles.Provider value={authorStyles}>
+        <AuthorFrames.Provider value={authorFrames}>
+          <OpenProfile.Provider value={setProfile}>
+            <PanePersonPlace.Provider value={place}>
+              <ConversationCall
+                conversation={group}
+                name={name}
+                title={
+                  <>
+                    <button
+                      type="button"
+                      className="dm-peer-button"
+                      aria-haspopup="dialog"
+                      aria-label={t("group.membersTitle")}
+                      title={t("group.membersTitle")}
+                      onClick={() => setDialog("group")}
+                    >
+                      <GroupAvatar group={group} viewer={viewer} />
+                    </button>
+                    <h1>
+                      <DetailsTitle name={name} />
+                    </h1>
+                  </>
+                }
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      className="lr-header-icon"
+                      aria-haspopup="dialog"
+                      aria-label={t("group.add")}
+                      title={t("group.add")}
+                      onClick={() => setDialog("add")}
+                    >
+                      <PlusIcon size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="lr-header-icon"
+                      aria-haspopup="dialog"
+                      aria-label={t("group.membersTitle")}
+                      title={t("group.membersTitle")}
+                      onClick={() => setDialog("group")}
+                    >
+                      <UsersIcon size={16} />
+                    </button>
+                  </>
+                }
+                pane={(frame) => (
+                  <MessagePane
+                    key={group.id}
+                    {...frame}
+                    channelId={group.id}
+                    channelName={name}
+                    path={conversationPath({ dmId: group.id })}
+                    canSend
+                    canReact
+                    canPin
+                    canSendFiles
+                    mention=""
+                    members={mentionable}
+                    start={() => <p>{t("group.startHint")}</p>}
+                    wideSearch={wideSearch}
+                    notify={{
+                      scope: "channel",
+                      id: group.id,
+                      name,
+                      dm: true,
+                    }}
+                    footer={
+                      <TypingBar channelId={group.id} members={typists} />
+                    }
+                    onDraftChange={typing.onChange}
+                    onDraftStop={typing.stop}
+                  />
+                )}
+              />
+            </PanePersonPlace.Provider>
+          </OpenProfile.Provider>
+        </AuthorFrames.Provider>
+      </AuthorStyles.Provider>
       <GroupDialog
         group={group}
         open={dialog === "group"}

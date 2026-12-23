@@ -14,16 +14,13 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => () => undefined,
 }));
-vi.mock("../servers/queries.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../servers/queries.ts")>()),
-  useServer: () => ({
-    data: {
-      members: [
-        { user_id: "jonas", name: "Jonas" },
-        { user_id: "mira", name: "Mira" },
-      ],
-      channels: [{ id: "sofa", name: "Sofa" }],
-    },
+vi.mock("./callPlace.ts", () => ({
+  useCallPlace: () => ({
+    members: [
+      { user_id: "jonas", name: "Jonas" },
+      { user_id: "mira", name: "Mira" },
+    ],
+    channels: [{ id: "sofa", name: "Sofa" }],
   }),
 }));
 

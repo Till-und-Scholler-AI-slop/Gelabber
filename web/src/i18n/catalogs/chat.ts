@@ -496,6 +496,13 @@ export const chat = defineCatalog(
     "system.groupNameRemoved": "{by} hat den Gruppennamen entfernt.",
     "system.groupAdded": "{by} hat {users} hinzugefügt.",
     "system.groupLeft": "{user} hat die Gruppe verlassen.",
+    "system.call": "Anruf von {name} · {length}",
+    "system.callMissed": "Verpasster Anruf von {name}",
+    "system.callOwn": "Du hast angerufen · {length}",
+    "system.callOwnMissed": "Du hast angerufen · keine Antwort",
+    "system.callHours": "{count} Std.",
+    "system.callMinutes": "{count} Min.",
+    "system.callSeconds": "{count} Sek.",
     "system.memberJoined": "{name} ist dem Server beigetreten.",
 
     // Voice messages (GEL-309): the recorder in the composer and the player
@@ -1186,6 +1193,13 @@ export const chat = defineCatalog(
     "system.groupNameRemoved": "{by} removed the group name.",
     "system.groupAdded": "{by} added {users}.",
     "system.groupLeft": "{user} left the group.",
+    "system.call": "Call from {name} · {length}",
+    "system.callMissed": "Missed call from {name}",
+    "system.callOwn": "You called · {length}",
+    "system.callOwnMissed": "You called · no answer",
+    "system.callHours": "{count} h",
+    "system.callMinutes": "{count} min",
+    "system.callSeconds": "{count} s",
     "system.memberJoined": "{name} joined the server.",
 
     "voiceMessage.record": "Record voice message",

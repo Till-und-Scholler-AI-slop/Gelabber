@@ -233,6 +233,19 @@ describe("ws protocol", () => {
         },
       },
       { op: "rg", s: "srv", c: "voice" },
+      // Someone calls in a conversation (GEL-322), the ring is over, and how
+      // the account's own call rings.
+      {
+        op: "cr",
+        c: "dm1",
+        n: {
+          id: "r2",
+          at: "2026-12-22T10:00:00Z",
+          u: { id: "u2", name: "Ada", avatar_url: null },
+        },
+      },
+      { op: "cr", c: "dm1" },
+      { op: "cs", c: "dm1", left: 30_000, people: { u2: "ringing" } },
       // A message of the conversation was pinned (GEL-116).
       { op: "pin", s: "srv", c: "ch", m: "m1", on: true },
       // The call moved to another device of the account (GEL-304).

@@ -69,6 +69,8 @@ self.addEventListener("fetch", (event) => {
 // and `RING_FRAGMENT` in src/messages/notify.ts).
 const SERVER_CHANNEL = /^\/s\/[^/]+\/c\/[^/]+$/;
 const FRAGMENTS = ["#chat", "#ring"];
+// A direct message or a group whose call rings (GEL-322).
+const CALLED = /^\/d\/[^/]+#ring$/;
 // New join requests lead to their queue in the server's settings (GEL-146;
 // `JOIN_REQUESTS_FRAGMENT` in src/messages/notify.ts).
 const JOIN_REQUESTS =
@@ -87,6 +89,7 @@ function notificationTarget(data) {
           : "";
       const fragment =
         (FRAGMENTS.includes(url.hash) && SERVER_CHANNEL.test(url.pathname)) ||
+        CALLED.test(url.pathname + url.hash) ||
         JOIN_REQUESTS.test(url.pathname + url.hash)
           ? url.hash
           : "";

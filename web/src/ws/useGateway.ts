@@ -16,6 +16,7 @@ import {
 } from "../auth/session.ts";
 import { useDms } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
+import { isDmTopic } from "../messages/notify.ts";
 import { useRawServer, useServers } from "../servers/queries.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { setLiveNoticeServers } from "../voice/liveNoticeServers.ts";
@@ -137,7 +138,9 @@ export function mediaContextTopics(input: {
 }): Topic[] {
   const topics: Topic[] = [];
   if (input.status === "joined" && input.serverId && input.channelId) {
-    topics.push({ s: input.serverId });
+    // A conversation is no server of its own: its call has one topic.
+    if (!isDmTopic(input.serverId, input.channelId))
+      topics.push({ s: input.serverId });
     topics.push({ s: input.serverId, c: input.channelId });
   }
   return mergeTopics(topics);

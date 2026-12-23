@@ -24,6 +24,7 @@ import { errorMessage } from "../auth/rules.ts";
 import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { isDmTopic } from "../messages/notify.ts";
 import { getGateway } from "../ws/client.ts";
 import type {
   AccountFrame,
@@ -371,7 +372,8 @@ function onAccount(frame: AccountFrame): void {
  * idle member to its AFK channel (GEL-198). The gateway dropped the seat
  * already, so the call ends here without a leave, and says so. Moved (`to`),
  * the call goes on in that channel at once, with the user's own microphone
- * and headset; disconnected, the user may join again.
+ * and headset; disconnected, the user may join again. In a conversation
+ * (GEL-322) a block or leaving the group takes the seat.
  */
 function followRemoval(frame: {
   s: string;
@@ -389,7 +391,11 @@ function followRemoval(frame: {
   const from = state.channelName ?? translate(texts, "call.voiceChannel");
   endCall(false);
   if (!frame.to) {
-    notify(translate(texts, "moderation.disconnected", { channel: from }));
+    notify(
+      isDmTopic(frame.s, frame.c)
+        ? translate(texts, "call.closed")
+        : translate(texts, "moderation.disconnected", { channel: from }),
+    );
     return;
   }
   const channelName = voiceChannelName(frame.s, frame.to);
@@ -465,10 +471,15 @@ export function resumeCall(userId: string): void {
     channelId: intent.channelId,
     channelName,
   });
-  notify(translate(texts, "call.resumed", { channel: channelName }), {
-    action: { label: translate(texts, "call.leave"), onClick: leaveVoice },
-    duration: RESUMED_NOTICE_MS,
-  });
+  notify(
+    isDmTopic(intent.serverId, intent.channelId)
+      ? translate(texts, "call.resumedWith", { name: channelName })
+      : translate(texts, "call.resumed", { channel: channelName }),
+    {
+      action: { label: translate(texts, "call.leave"), onClick: leaveVoice },
+      duration: RESUMED_NOTICE_MS,
+    },
+  );
 }
 
 type CallMediaSession = MediaSession & {
@@ -837,12 +848,30 @@ const JOIN_REFUSALS: readonly ApiErrorCode[] = [
   "waiting_period",
 ];
 
+/** Why the server refuses a conversation's call (GEL-322): `r` of the
+ * gateway's refusal, the code of the media ticket's. */
+const CALL_REFUSALS: readonly ApiErrorCode[] = [
+  "call_over",
+  "call_unavailable",
+  "blocked",
+  "peer_deleted",
+];
+
+/** A refused join as the user is shown it: a block keeps from calling here,
+ * not from writing. */
+function joinError(code: ApiErrorCode, reason?: string): Error {
+  if (code === "blocked") return new Error(translate(texts, "call.blocked"));
+  return new ApiError(code, 0, errorMessage(code), {}, null, { reason });
+}
+
 function onErr(err: ErrFrame): void {
   // About the channel's status (callStatus.ts) or a seat of the room view
   // (roomSeat.ts), not the call.
   if (err.r === STATUS_REFUSED || err.r === SEAT_REFUSED) return;
   const pending = voice.awaitingJoin;
-  const refusal = JOIN_REFUSALS.find((code) => code === err.e);
+  const refusal =
+    CALL_REFUSALS.find((code) => code === err.r) ??
+    JOIN_REFUSALS.find((code) => code === err.e);
   if (
     pending &&
     err.s === pending.serverId &&
@@ -859,11 +888,7 @@ function onErr(err: ErrFrame): void {
         ...IDLE_VOICE,
         playbackBlocked: state.playbackBlocked,
       });
-      voice.deps?.onError?.(
-        new ApiError(refusal, 0, errorMessage(refusal), {}, null, {
-          reason: err.r,
-        }),
-      );
+      voice.deps?.onError?.(joinError(refusal, err.r));
     }
     return;
   }
@@ -1742,6 +1767,9 @@ export function joinVoice(input: {
   /** "Hierher holen" (GEL-304): every other device of the account leaves
    * the call. Only this join frame says so, not one sent again later. */
   takeOver?: boolean;
+  /** "Anrufen" (GEL-322): starts the conversation's call and rings the
+   * others. Only this join frame says so, too. */
+  ring?: boolean;
 }): void {
   installDiagnosticsLogoutReset();
   ensureBound();
@@ -1847,6 +1875,7 @@ export function joinVoice(input: {
     s: input.serverId,
     c: input.channelId,
     ...(input.takeOver ? { x: true as const } : {}),
+    ...(input.ring ? { ring: true as const } : {}),
   });
   // The join frame has no mute fields. Sync flags in socket order before media work.
   if (muted || testMuted) sendFlag("m", input.serverId, input.channelId, true);
@@ -2494,7 +2523,11 @@ async function startPeer(
       return;
     }
     if (!retryableTicketError(error)) {
-      rollbackSeat(error);
+      rollbackSeat(
+        error instanceof ApiError && error.code === "blocked"
+          ? joinError(error.code)
+          : error,
+      );
       return;
     }
     // A first join does not retry: a media server that did not answer
