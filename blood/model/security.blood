@@ -1,0 +1,107 @@
+/// What a person can change about their own account while signed in.
+namespace model
+
+pub const CODES: u64 = 10
+
+/// What an important change asks for: the password, if the account has one, and a code if the second
+/// factor is on. A passkey does instead of the code. Without a password the sign-in has to be fresh.
+@derive(Eq, Show, std.Json)
+pub struct Account.Proof { password: str = "", code: str = "", passkey: Option<Passkey.Answer> = .None }
+
+@derive(Eq, Show, std.Json)
+pub enum Account.Reply {
+    Security(Account.Security)
+    /// For the app that makes the codes, as text and as the address inside the QR code.
+    Secret { key: str, address: str }
+    /// The recovery codes, shown once.
+    Codes(Vec<str>)
+    /// A new device that wants in.
+    Stranger(Account.Device)
+    /// The new address has to be confirmed by the mail that went there.
+    Mailed
+    Passkey(Passkey.Ask)
+    /// The page of the provider; `wait` as in `Door.Reply.Go`.
+    Go { address: str, wait: str }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Account.Security {
+    email: str
+    confirmed: bool
+    password: bool
+    /// Whether this server can keep the secrets of a second factor.
+    codes: bool
+    second: Option<Account.Second>
+    devices: Vec<Account.Device>
+    /// An account that is deleted is gone after this many days.
+    grace_days: i64
+    /// Whether a new address is confirmed by mail.
+    mail: bool
+    /// Whether this server can take passkeys.
+    passkeys_on: bool = false
+    passkeys: Vec<Account.Passkey> = []
+    providers: Vec<Door.Provider> = []
+    connected: Vec<Account.Connected> = []
+    /// The sign-in is young enough for a change that would ask for a password if there were one.
+    recent: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Account.Second { since_ms: i64, left: i64 }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Program { Desktop, Firefox, Chrome, Edge, Safari, Browser, Other }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum System { Linux, Windows, MacOs, Android, Ios, Other }
+
+/// A sign-in, or a device that wants one. `version` is short on purpose: more would tell people apart.
+@derive(Eq, Show, std.Json)
+pub struct Account.Device {
+    id: Id<Account.SignIn>
+    program: Program
+    system: System
+    version: str
+    made_ms: i64
+    seen_ms: i64
+    here: bool = false
+    /// This kind of device came to the account within the last day.
+    fresh: bool = false
+}
+
+/// Reads what a program says about itself.
+pub fn Account.Device.kind(agent: str) -> (Program, System, str) {
+    if agent.starts_with("Gelabber-Desktop/") {
+        let system: System = if agent.contains("(linux)") { .Linux } else if agent.contains("(windows)") { .Windows } else if agent.contains("(macos)") { .MacOs } else { .Other }
+        let all = agent[17..].clone().split(" ")[0].split(".")
+        return (.Desktop, system, if all.len() > 1 { "${digits(all[0], "")}.${digits(all[1], "")}" } else { "" })
+    }
+    if !agent.starts_with("Mozilla/") { return (.Other, .Other, "") }
+    let system: System = if agent.contains("Android") { .Android } else if agent.contains("iPhone") || agent.contains("iPad") || agent.contains("iPod") { .Ios }
+        else if agent.contains("Windows") { .Windows } else if agent.contains("Mac OS X") || agent.contains("Macintosh") { .MacOs }
+        else if agent.contains("Linux") || agent.contains("X11") { .Linux } else { .Other }
+    if agent.contains("Edg/") { return (.Edge, system, digits(agent, "Edg/")) }
+    if agent.contains("Firefox/") { return (.Firefox, system, digits(agent, "Firefox/")) }
+    if agent.contains("Chrome/") { return (.Chrome, system, digits(agent, "Chrome/")) }
+    if agent.contains("Safari/") { return (.Safari, system, digits(agent, "Version/")) }
+    (.Browser, system, "")
+}
+
+/// The number right after `mark`, at most five digits.
+priv fn digits(s: str, mark: str) -> str {
+    let from = (s.find(mark) ?? s.len()) + mark.len()
+    let end = from
+    while end < s.len() && end < from + 5 && s.byte(end) >= '0' && s.byte(end) <= '9' { end += 1 }
+    if from >= s.len() { "" } else { s[from..end].clone() }
+}
+
+/// The letters of a new device's code. None of them looks like another.
+pub const DEVICE_LETTERS: str = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+/// A code as typed: small letters, spaces and dashes are fine. None if it cannot be one.
+pub fn Account.device_code(typed: str) -> Option<str> {
+    let code = std.text.ascii_upper_str(typed.replace("-", "").replace(" ", ""))
+    if code.len() != 8 { return .None }
+    for i in 0..8 { if !DEVICE_LETTERS.contains(code[i..i + 1]) { return .None } }
+    .Some(code)
+}

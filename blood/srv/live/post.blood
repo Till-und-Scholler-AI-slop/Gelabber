@@ -2,6 +2,15 @@
 /// stays, and also after a restart. `srv.app` sends it.
 namespace srv.live
 
+/// An address as it is stored and compared. A domain with foreign letters gets the form that mail servers know.
+pub fn plain_email(typed: str) -> str {
+    let low = model.Account.plain_email(typed)
+    let at = low.find("@") ?? return low
+    let domain = low[at + 1..].clone()
+    let ascii: Option<str> = try std.url.domain_to_ascii(domain)
+    "${low[..at]}@${ascii ?? domain}"
+}
+
 /// Who gets a mail.
 @derive(Eq, Show)
 pub enum Recipient {

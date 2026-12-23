@@ -1,0 +1,74 @@
+/// The mails about an account. `base` is the address of the server, `instance` its name.
+namespace lang.mail
+
+pub fn confirm(base: str, instance: str, link: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Bestätige deine E-Mail-Adresse für Gelabber", en: "Confirm your email address for Gelabber" }
+        "mit dieser Adresse wurde auf $instance ein Gelabber-Konto angelegt. Öffne diesen Link, um die Adresse zu bestätigen:\n\n$base/verify-email#$link\n\nDer Link gilt 24 Stunden und nur einmal.\n\nWarst du das nicht? Dann ignoriere diese Mail. Ohne Bestätigung lässt sich das Konto nicht benutzen."
+        "A Gelabber account was created on $instance with this address. Open this link to confirm the address:\n\n$base/verify-email#$link\n\nThe link is valid for 24 hours and works once.\n\nWasn't you? Then ignore this email. Without confirmation the account cannot be used.")
+}
+
+pub fn reset(base: str, instance: str, link: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Neues Passwort für Gelabber", en: "New password for Gelabber" }
+        "für dein Gelabber-Konto auf $instance wurde ein neues Passwort angefordert. Hier kannst du es festlegen:\n\n$base/reset-password#$link\n\nDer Link gilt eine Stunde und nur einmal. Danach bist du auf allen Geräten abgemeldet. Eine Anmeldung über einen Anbieter wie Google bleibt nur, wenn sie zu deiner bestätigten E-Mail-Adresse gehört.\n\nHast du nichts angefordert? Dann ignoriere diese Mail; dein Passwort bleibt, wie es ist."
+        "Someone asked for a new password for your Gelabber account on $instance. You can set it here:\n\n$base/reset-password#$link\n\nThe link is valid for one hour and works once. Afterwards you are signed out on all devices. A sign-in through a provider such as Google stays only if it belongs to your confirmed email address.\n\nDidn't ask for this? Then ignore this email; your password stays as it is.")
+}
+
+pub fn known_already(base: str, instance: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Dein Gelabber-Konto", en: "Your Gelabber account" }
+        "gerade wollte jemand auf $instance ein Gelabber-Konto mit dieser Adresse anlegen. Du hast dort schon eins.\n\nAnmelden: $base/login\nPasswort vergessen: $base/forgot-password\n\nWarst du das nicht? Dann ignoriere diese Mail; an deinem Konto hat sich nichts geändert."
+        "Someone just tried to create a Gelabber account on $instance with this address. You already have one there.\n\nSign in: $base/login\nForgot password: $base/forgot-password\n\nWasn't you? Then ignore this email; nothing about your account has changed.")
+}
+
+pub fn confirm_move(base: str, instance: str, link: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Bestätige deine neue E-Mail-Adresse für Gelabber", en: "Confirm your new email address for Gelabber" }
+        "diese Adresse wurde auf $instance als neue E-Mail-Adresse eines Gelabber-Kontos angegeben. Öffne diesen Link, um sie zu bestätigen:\n\n$base/confirm-email#$link\n\nDer Link gilt 24 Stunden und nur einmal. Erst dann ändert sich die Adresse des Kontos.\n\nWarst du das nicht? Dann ignoriere diese Mail; es ändert sich nichts."
+        "This address was entered on $instance as the new email address of a Gelabber account. Open this link to confirm it:\n\n$base/confirm-email#$link\n\nThe link is valid for 24 hours and works once. Only then does the account's address change.\n\nWasn't you? Then ignore this email; nothing changes.")
+}
+
+pub fn address_in_use(base: str, instance: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Diese Adresse hat schon ein Gelabber-Konto", en: "This address already has a Gelabber account" }
+        "gerade wollte jemand auf $instance ein Gelabber-Konto auf diese Adresse umstellen. Mit dieser Adresse gibt es dort schon ein Konto, deshalb hat sich nichts geändert.\n\nAnmelden: $base/login\nPasswort vergessen: $base/forgot-password\n\nWarst du das nicht? Dann ignoriere diese Mail; an deinem Konto hat sich nichts geändert."
+        "Someone just tried to move a Gelabber account on $instance to this address. There already is an account with this address there, so nothing changed.\n\nSign in: $base/login\nForgot password: $base/forgot-password\n\nWasn't you? Then ignore this email; nothing about your account has changed.")
+}
+
+/// To the old address. `contact` is how to reach the operator.
+pub fn moved(base: str, instance: str, masked: str, contact: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Deine E-Mail-Adresse bei Gelabber wurde geändert", en: "Your Gelabber email address was changed" }
+        "die E-Mail-Adresse deines Gelabber-Kontos auf $instance wurde auf $masked geändert. Mails zum Zurücksetzen des Passworts gehen jetzt dorthin, nicht mehr an diese Adresse.\n\nWarst du das nicht? Dann wende dich an den Betreiber: $contact\nBist du noch angemeldet, ändere unter Einstellungen → Sicherheit dein Passwort:\n\n$base/settings/security"
+        "The email address of your Gelabber account on $instance was changed to $masked. Password reset emails now go there, no longer to this address.\n\nWasn't you? Then contact the operator: $contact\nIf you are still signed in, change your password under Settings → Security:\n\n$base/settings/security")
+}
+
+pub fn new_sign_in(base: str, instance: str, program: model.Program, system: model.System, at_ms: i64) -> lang.Letter {
+    let at = lang.Moment.at(at_ms, 0)
+    lang.Letter.new(lang.Text { de: "Neue Anmeldung bei deinem Gelabber-Konto", en: "New sign-in to your Gelabber account" }
+        "bei deinem Gelabber-Konto auf $instance hat sich ein neues Gerät angemeldet:\n\n${lang.accounts.device(.German, program, system)}\n${at.full(.German)} (UTC)\n\nWarst du das nicht? Dann melde das Gerät unter Einstellungen → Sicherheit → Geräte ab und ändere dort dein Passwort:\n\n$base/settings/security\n\nWarst du es selbst, musst du nichts tun."
+        "A new device signed in to your Gelabber account on $instance:\n\n${lang.accounts.device(.English, program, system)}\n${at.full(.English)} (UTC)\n\nWasn't you? Then sign out the device under Settings → Security → Devices and change your password there:\n\n$base/settings/security\n\nIf it was you, there is nothing to do.")
+}
+
+pub fn leaving(base: str, instance: str, gone_ms: i64) -> lang.Letter {
+    let at = lang.Moment.at(gone_ms, 0)
+    lang.Letter.named("Dein Gelabber-Konto wird am ${at.date(.German)} gelöscht", "Your Gelabber account will be deleted on ${at.date(.English)}"
+        "du hast dein Gelabber-Konto auf $instance gelöscht. Bis ${at.full(.German)} (UTC) ist es deaktiviert: niemand sieht dich mehr, und alles bleibt, wie es war.\n\nWillst du es behalten? Melde dich an und wähle „Konto wiederherstellen“:\n\n$base/login\n\nDanach wird das Konto endgültig gelöscht."
+        "You deleted your Gelabber account on $instance. Until ${at.full(.English)} (UTC) it is deactivated: nobody sees you any more, and everything stays as it was.\n\nWant to keep it? Sign in and choose “Restore account”:\n\n$base/login\n\nAfter that, the account is deleted for good.")
+}
+
+/// `kept`: the messages stay for the others, without the name.
+pub fn gone(instance: str, kept: bool) -> lang.Letter {
+    let de = if kept { "Deine Dateien ohne Nachricht und deine Reaktionen sind entfernt. Deine Nachrichten bleiben für die anderen lesbar, ohne deinen Namen." } else { "Deine Nachrichten, Dateien und Reaktionen sind entfernt. In Direktnachrichten behalten die anderen nur ihre eigenen Nachrichten." }
+    let en = if kept { "Your reactions and the files you never sent have been removed. Your messages stay readable for the others, without your name." } else { "Your messages, files and reactions have been removed. In direct messages, the others keep only their own messages." }
+    lang.Letter.new(lang.Text { de: "Dein Gelabber-Konto wurde gelöscht", en: "Your Gelabber account has been deleted" }
+        "dein Gelabber-Konto auf $instance ist gelöscht. $de Du bist aus allen Servern ausgetreten.\n\nDiese Mail ist nur eine Bestätigung; du musst nichts tun."
+        "Your Gelabber account on $instance has been deleted. $en You have left every server.\n\nThis email is only a confirmation; there is nothing you need to do.")
+}
+
+pub fn new_passkey(base: str, instance: str, name: str, at_ms: i64) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Neuer Passkey für dein Gelabber-Konto", en: "New passkey for your Gelabber account" }
+        "zu deinem Gelabber-Konto auf $instance wurde am ${lang.Moment.at(at_ms, 0).date(.German)} der Passkey „$name“ hinzugefügt. Mit ihm kann man sich ohne Passwort anmelden.\n\nWarst du das nicht? Dann entferne ihn in den Einstellungen unter „Sicherheit“ und ändere dein Passwort:\n\n$base/settings/security"
+        "The passkey “$name” was added to your Gelabber account on $instance on ${lang.Moment.at(at_ms, 0).date(.English)}. It signs in without a password.\n\nWasn't you? Then remove it in the settings under “Security” and change your password:\n\n$base/settings/security")
+}
+
+pub fn new_provider(base: str, instance: str, provider: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Neue Anmeldung für dein Gelabber-Konto", en: "New way to sign in to your Gelabber account" }
+        "dein Gelabber-Konto auf $instance ist jetzt mit $provider verbunden, weil sich dort jemand mit deiner bestätigten E-Mail-Adresse angemeldet hat. Mit $provider kann man sich ab jetzt hier anmelden.\n\nWarst du das nicht? Dann trenne die Verbindung in den Einstellungen unter „Sicherheit“ und ändere dein Passwort:\n\n$base/settings/security"
+        "Your Gelabber account on $instance is now connected to $provider, because somebody signed in there with your confirmed email address. $provider can sign in here from now on.\n\nWasn't you? Then disconnect it in the settings under “Security” and change your password:\n\n$base/settings/security")
+}
