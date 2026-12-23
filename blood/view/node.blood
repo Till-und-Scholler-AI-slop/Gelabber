@@ -1,0 +1,120 @@
+/// A small vocabulary for screens. The browser host turns a node into one DOM element, the desktop
+/// host into calls of `pkg/ui`.
+namespace view
+
+/// What a node is, never how it is laid out. A new kind needs a line in `code`, in the table `TAGS`
+/// of `host/web/site/dom.js` and in `host/desk/paint.blood`.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// Stands for the subtree of the last frame; only `memo` and `feed` make it.
+    Keep
+    /// Plain text.
+    Run
+    Col, Row, Nav, Main, Aside, Section
+    /// A long list that scrolls and mounts only a part of its rows. Made with `Build.feed`.
+    Feed
+    Article, Heading, List, Item
+    /// Blocks of text. They hold only `Run` and inline kinds.
+    Para, Pre, Quote
+    /// Inline kinds. `Mention` and `Spoiler` react to `Press`, `Emoji` is a picture whose `label` is
+    /// what copying gives.
+    Strong, Em, Strike, Code, Link, Mention, Spoiler, Emoji, Time
+    /// `text` is the icon's name in `kit`.
+    Icon
+    Button, Image, Video
+    Form, Field, Area, FilePick
+    /// Layers over the rest. A `Menu` holds buttons and is walked with the arrow keys.
+    Dialog, Menu
+    /// Text that a screen reader speaks when it changes; an `Alert` interrupts.
+    Status, Alert
+}
+
+pub fn Kind.code(k: Kind) -> u8 {
+    match k {
+        .Keep => 0, .Run => 1, .Col => 2, .Row => 3, .Nav => 4, .Main => 5, .Aside => 6, .Section => 7
+        .Feed => 8, .Article => 9, .Heading => 10, .List => 11, .Item => 12, .Para => 13, .Pre => 14, .Quote => 15
+        .Strong => 16, .Em => 17, .Strike => 18, .Code => 19, .Link => 20, .Mention => 21, .Spoiler => 22, .Emoji => 23, .Time => 24
+        .Icon => 25, .Button => 26, .Image => 27, .Video => 28, .Form => 29, .Field => 30, .Area => 31, .FilePick => 32
+        .Dialog => 33, .Menu => 34, .Status => 35, .Alert => 36
+    }
+}
+
+/// Something a person does to a node, or a feed that came near one of its ends.
+@derive(Copy, Eq, Show)
+pub enum Event { Press, Input, Submit, Context, Files, Dismiss, Older, Newer, Cancel }
+
+/// The events by the number a host sends.
+pub const EVENTS: [Event; 9] = [.Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel]
+
+pub fn Event.bit(e: Event) -> u32 {
+    match e { .Press => 1, .Input => 2, .Submit => 4, .Context => 8, .Files => 16, .Dismiss => 32, .Older => 64, .Newer => 128, .Cancel => 256 }
+}
+
+pub const DISABLED: u32 = 1
+pub const SELECTED: u32 = 2
+/// A button that has opened a menu or a panel.
+pub const EXPANDED: u32 = 4
+/// A field that hides what is typed.
+pub const SECRET: u32 = 8
+/// Takes the focus when it appears.
+pub const AUTOFOCUS: u32 = 16
+/// The button that sends its form.
+pub const SENDS: u32 = 32
+/// `hint` is an error and not help.
+pub const INVALID: u32 = 64
+pub const BUSY: u32 = 128
+/// A spoiler that is open.
+pub const SHOWN: u32 = 256
+/// A feed that starts at its end and stays there while new rows arrive.
+pub const STICKY: u32 = 512
+/// Only decoration: a screen reader skips it.
+pub const QUIET: u32 = 1024
+
+/// A node's reaction to an event. `act` is the number of its message in the frame. (A generic struct
+/// that holds itself does not link in Blood 0.0.20, so a node cannot hold the message.)
+@derive(Copy, Eq)
+pub struct On { event: Event, act: u32 }
+
+/// A message that can carry what an event brings: the text of a field, or the files as JSON. A view
+/// writes the message with an empty text and the event fills it in, so messages stay plain data.
+pub trait Typed { fn with_text(move m: Self, text: str) -> Self; }
+
+/// One node. `text` is the content of a `Run`, the value of a field or the name of an icon; `href`
+/// the target of a link or the source of a picture; `label` the accessible name; `hint` the help or
+/// error under a field, or what an empty area says; `fill` what a browser may fill in (`username`, `current-password`, …).
+pub struct Node {
+    kind: Kind
+    look: str = ""
+    key: u64 = 0
+    flags: u32 = 0
+    w: u32 = 0
+    h: u32 = 0
+    text: str = ""
+    href: str = ""
+    label: str = ""
+    hint: str = ""
+    fill: str = ""
+    on: Vec<On> = []
+    kids: Vec<Node> = []
+    /// Given by `Screen`.
+    id: u32 = 0
+    bits: u32 = 0
+}
+
+pub fn Node.gone() -> Node { Node { kind: .Keep } }
+pub fn Node.has(n: Node, flag: u32) -> bool { n.flags & flag != 0 }
+/// Whether the node reacts to `e`.
+pub fn Node.hears(n: Node, e: Event) -> bool { n.bits & e.bit() != 0 }
+
+@overflow(wrap)
+pub fn mix(a: u64, b: u64) -> u64 {
+    let h = (a ^ b) * 0x9E3779B97F4A7C15
+    h ^ (h >> 29)
+}
+
+/// A key made from a text. Never 0, which means "no key".
+pub fn key_of(s: str) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for i in 0..s.len() { h = mix(h, s.byte(i).to_u64() + 1) }
+    h | 1
+}

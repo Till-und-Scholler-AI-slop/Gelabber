@@ -1,0 +1,154 @@
+namespace app.play
+
+pub struct Play {
+    app: app.shell.App
+    fake: app.fake.Fake
+    /// All patches since somebody took them, as one. A turn may paint several times.
+    patch: std.bytes.Bytes
+}
+
+/// 2026-12-23, 14:20 in Germany.
+pub const NOW: i64 = 1_798_032_000_000
+
+pub fn begin_wide() -> app.base.Begin {
+    app.base.Begin { seed: 7, now_ms: NOW, zone_min: 60, width: 1280, coarse: false, dark: true, language: "de-DE" }
+}
+
+/// Starts the client and waits until it is quiet.
+pub fn Play.start(move fake: app.fake.Fake, b: app.base.Begin) -> Play {
+    let p = Play { app: app.shell.App.begin(b), fake: move fake, patch: std.bytes.Bytes.new() }
+    p.keep()
+    p.settle()
+    p
+}
+
+/// Adds the patch of the last paint, without its end mark.
+fn Play.keep(mut p: Play) {
+    let n = p.app.screen.out.len()
+    p.patch.push_bytes(p.app.screen.out.view_of()[0..n - 1])
+}
+
+/// Client and server talk until both are quiet.
+pub fn Play.settle(mut p: Play) {
+    while true {
+        let fx = p.app.effects()
+        let ins = p.fake.serve(fx)
+        if ins.is_empty() { return }
+        for i in ins { p.hear(i) }
+    }
+}
+
+pub fn Play.wait(mut p: Play, ms: i64) {
+    for i in p.fake.wait(ms) { p.hear(i) }
+    p.settle()
+}
+
+pub fn Play.tell(mut p: Play, move i: app.base.Input) {
+    p.hear(i)
+    p.settle()
+}
+
+fn Play.hear(mut p: Play, i: app.base.Input) {
+    p.app.input(p.fake.now_ms, i.clone())
+    p.keep()
+}
+
+/// What `App.act` does, and then the server's answer.
+pub fn Play.act(mut p: Play, id: u32, e: view.Event, text: str) -> bool {
+    if !p.app.act(p.fake.now_ms, id, e, text) { return false }
+    p.keep()
+    p.settle()
+    true
+}
+
+/// Sends an event to the node, as a click in the browser does: the nearest node around it that
+/// reacts gets it. Stops the test if there is none.
+pub fn Play.at(mut p: Play, id: u32, e: view.Event, text: str) {
+    let hit = p.app.screen.root.hearer(id, e)
+    assert hit != 0
+    assert p.act(hit, e, text)
+}
+
+/// The control with this name, whatever kind it is.
+pub fn Play.control(p: Play, name: str) -> u32 { app.play.control(p.app.screen.root, name) }
+
+pub fn control(root: view.Node, name: str) -> u32 {
+    for kind in [view.Kind.Button, .Link, .Field, .Area, .FilePick, .Spoiler, .Mention] {
+        let id = root.find(kind, name)
+        if id != 0 { return id }
+    }
+    0
+}
+
+pub fn Play.has(p: Play, name: str) -> bool { p.control(name) != 0 }
+/// Whether the screen says this.
+pub fn Play.says(p: Play, text: str) -> bool { p.app.screen.root.words().contains(text) }
+
+pub fn Play.press(mut p: Play, name: str) {
+    let id = p.control(name)
+    assert id != 0
+    let sends = match p.app.screen.root.at(id) { .Some(n) => n.has(view.SENDS), .None => false }
+    let off = match p.app.screen.root.at(id) { .Some(n) => n.has(view.DISABLED), .None => false }
+    if off { return }
+    if sends { p.at(id, .Submit, "") } else { p.at(id, .Press, "") }
+}
+
+/// Checks that the control is there and refuses to be pressed.
+pub fn Play.press_disabled(p: Play, name: str) { assert p.app.screen.root.at(p.control(name)) is .Some(n) && n.has(view.DISABLED) }
+
+pub fn Play.type_into(mut p: Play, label: str, text: str) {
+    let id = p.control(label)
+    assert id != 0
+    p.at(id, .Input, text)
+}
+
+/// Enter in a field sends its form.
+pub fn Play.submit(mut p: Play, label: str) {
+    let id = p.control(label)
+    assert id != 0
+    p.at(id, .Submit, "")
+}
+
+/// The help or the error under a field.
+pub fn Play.hint(p: Play, label: str) -> str {
+    match p.app.screen.root.at(p.control(label)) { .Some(n) => n.hint.clone(), .None => "" }
+}
+
+/// Opens the menu of the message that says `text`.
+pub fn Play.context(mut p: Play, text: str) {
+    let id = article(p.app.screen.root, text)
+    assert id != 0
+    p.at(id, .Context, "")
+}
+
+/// The message that says `text`, or 0.
+pub fn article(n: view.Node, text: str) -> u32 {
+    if n.kind is .Article && n.words().contains(text) { return n.id }
+    for kid in n.kids {
+        let id = article(kid, text)
+        if id != 0 { return id }
+    }
+    0
+}
+
+/// The texts of the conversation from top to bottom, one per message.
+pub fn Play.messages(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    gather(p.app.screen.root, mut out)
+    out
+}
+
+fn gather(n: view.Node, mut out: Vec<str>) {
+    if n.kind is .Article {
+        let text: Vec<str> = []
+        gather_text(n, mut text)
+        out.push(std.text.join(text, " "))
+        return
+    }
+    for kid in n.kids { gather(kid, mut out) }
+}
+
+fn gather_text(n: view.Node, mut out: Vec<str>) {
+    if n.look == "text" || n.look == "code" { out.push(n.words()) }
+    for kid in n.kids { gather_text(kid, mut out) }
+}

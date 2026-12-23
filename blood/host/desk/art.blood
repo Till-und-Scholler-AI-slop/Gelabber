@@ -1,0 +1,72 @@
+/// Pictures for the window's textures: icons from their outlines, and files in the size they show in.
+namespace host.desk
+
+/// Pixels per point on the screens we draw for.
+pub const SCALE: u32 = 2
+
+pub fn icon_image(name: str, size: u32, rgb: u32) -> Option<image.Image> {
+    let px = (size * SCALE).to_u64()
+    let .Ok(s) = try svg.render(kit.icon_svg(name, rgb), px, px) else { return .None }
+    .Some(image.Image { w: s.width.to_u32(), h: s.height.to_u32(), pixels: s.pixels.clone() })
+}
+
+/// `from` in `w` by `h` pixels. With `cover` it fills them and loses its edges, else it is shown whole.
+pub fn fit_image(from: image.Image, w: u32, h: u32, cover: bool) -> Option<image.Image> {
+    if from.w == 0 || from.h == 0 || w == 0 || h == 0 { return .None }
+    let by_w = w.to_f64() / from.w.to_f64()
+    let by_h = h.to_f64() / from.h.to_f64()
+    let k = if cover { std.num.max<f64>(by_w, by_h) } else { std.num.min<f64>(1.0 * SCALE.to_f64(), std.num.min<f64>(by_w, by_h)) }
+    let sw = std.num.max(1u32, std.f64.round(from.w.to_f64() * k).to_u32())
+    let sh = std.num.max(1u32, std.f64.round(from.h.to_f64() * k).to_u32())
+    let .Ok(small) = try image.resize(from, sw, sh) else { return .None }
+    let out: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    let cut_x: u32 = if sw > w { (sw - w) / 2 } else { 0 }
+    let cut_y: u32 = if sh > h { (sh - h) / 2 } else { 0 }
+    let in_x: u32 = if w > sw { (w - sw) / 2 } else { 0 }
+    let in_y: u32 = if h > sh { (h - sh) / 2 } else { 0 }
+    let run = std.num.min(w, sw).to_u64() * 4
+    for y in 0..std.num.min(h, sh) {
+        let a = ((y + cut_y).to_u64() * sw.to_u64() + cut_x.to_u64()) * 4
+        let b = ((y + in_y).to_u64() * w.to_u64() + in_x.to_u64()) * 4
+        let _ = std.slice.copy_bytes(mut out.items.slice_mut(b, b + run), small.pixels.view_of()[a..a + run])
+    }
+    .Some(image.Image { w, h, pixels: move out })
+}
+
+/// Uploads the icons of the last layout that the window does not have yet. True if there were some.
+pub fn Desk.upload_icons(mut d: Desk, mut win: ui.Window) -> bool needs { ui.WindowHost } {
+    let fresh = false
+    for k in d.flow.icons.items_view() {
+        let key = icon_key(k.0, k.1, k.2, d.dark)
+        if d.icons.contains(key) { continue }
+        if icon_image(k.0, k.1, d.colors.get(k.2)) is .Some(i) {
+            d.icons.insert(key, win.upload_image(i.pixels, i.w.to_u64(), i.h.to_u64()))
+            fresh = true
+        }
+    }
+    fresh
+}
+
+/// A picture on the screen that the window does not have yet.
+pub struct Need { href: str, w: f32, h: f32, cover: bool }
+
+pub fn Desk.needs(d: Desk, root: view.Node) -> Vec<Need> {
+    let out: Vec<Need> = []
+    d.gather_needs(root, mut out)
+    out
+}
+
+fn Desk.gather_needs(d: Desk, n: view.Node, mut out: Vec<Need>) {
+    if n.kind is .Image && n.id.to_u64() < d.flow.at.len() {
+        let r = d.flow.at[n.id.to_u64()]
+        if !d.pictures.contains(picture_key(n.href, r.w, r.h)) { out.push(Need { href: n.href.clone(), w: r.w, h: r.h, cover: !(d.flow.style(n).h is .Fill) }) }
+    }
+    for k in n.kids { d.gather_needs(k, mut out) }
+}
+
+/// Takes the file that `n` needs.
+pub fn Desk.upload_picture(mut d: Desk, mut win: ui.Window, n: Need, file: image.Image) needs { ui.WindowHost } {
+    if fit_image(file, n.w.to_u32() * SCALE, n.h.to_u32() * SCALE, n.cover) is .Some(i) {
+        d.pictures.insert(picture_key(n.href, n.w, n.h), win.upload_image(i.pixels, i.w.to_u64(), i.h.to_u64()))
+    }
+}

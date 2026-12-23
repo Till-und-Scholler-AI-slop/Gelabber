@@ -50,6 +50,8 @@ test "who joins gets the whole server, the others get the new member" {
         let heard = s.heard(eva)?
         assert heard.len() == 2 && heard[1] == arrived
         assert heard[0] is .Server(.Joined { rooms, people, .. }) && rooms == s.world.rooms_of(server) && people.len() == 3
+        let first = start(s.world, eva)
+        assert first.members.len() == 1 && first.members[0].server == server && first.members[0].people.len() == 3 && first.members[0].people.contains(eva.user)
         assert ask(mut s, eva, .Join { server })? == .Yes(.Done)
         assert s.heard(till)?.is_empty()
         assert (try ask(mut s, eva, .Join { server: model.Id<model.Server> { n: 5 } })) == .Err(.Missing)

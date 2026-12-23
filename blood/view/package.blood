@@ -1,0 +1,5 @@
+/// The words a screen is made of: a tree of plain nodes, the builder that makes it, the differ that
+/// turns two trees into a patch, and queries for tests. It knows neither a browser nor a window.
+Package {
+    name: "view"
+}

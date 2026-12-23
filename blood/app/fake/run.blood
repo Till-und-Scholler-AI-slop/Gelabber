@@ -1,0 +1,20 @@
+/// Runs a bare `Core` against the fake, for tests of the connection.
+namespace app.fake
+
+pub fn begin() -> app.base.Begin {
+    app.base.Begin { seed: 7, now_ms: 1_766_500_000_000, zone_min: 60, width: 1280, coarse: false, dark: true, language: "en-GB" }
+}
+
+/// Hands values back and forth until both sides are quiet.
+pub fn Fake.settle(mut f: Fake, mut c: app.base.Core) {
+    while true {
+        let ins = f.serve(std.mem.replace(mut c.fx, []))
+        if ins.is_empty() && c.fx.is_empty() { return }
+        for i in ins { c.input(f.now_ms, i.clone()) }
+    }
+}
+
+pub fn Fake.pass(mut f: Fake, mut c: app.base.Core, ms: i64) {
+    for i in f.wait(ms) { c.input(f.now_ms, i.clone()) }
+    f.settle(mut c)
+}

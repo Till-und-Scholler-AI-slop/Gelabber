@@ -1,0 +1,77 @@
+namespace app.play
+
+priv fn empty() -> Play { Play.start(app.fake.Fake.new(NOW), begin_wide()) }
+
+test "a new person registers and lands on the empty start page" {
+    let p = empty()
+    assert p.says("Noch kein Konto?")
+    p.press("Konto erstellen")
+    p.type_into("E-Mail-Adresse", "neu@example.test")
+    p.type_into("Anzeigename", "Neu Hier")
+    p.type_into("Benutzername", "neu")
+    p.type_into("Passwort", "lang genug")
+    p.press("Konto erstellen")
+    assert p.fake.people.len() == 1
+    assert p.fake.people[0].user.name == "Neu Hier"
+    assert p.says("Du bist noch auf keinem Server")
+    assert p.says("@neu")
+    assert p.app.s.accounts.password == ""
+}
+
+test "a form names the wrong field before anything is sent, and keeps what was typed" {
+    let p = empty()
+    p.press("Konto erstellen")
+    p.type_into("E-Mail-Adresse", "neu@example.test")
+    p.type_into("Passwort", "kurz")
+    p.press("Konto erstellen")
+    assert p.hint("Passwort") == "Das Passwort braucht mindestens 8 Zeichen."
+    assert p.fake.people.is_empty()
+    p.type_into("Passwort", "lang genug")
+    p.type_into("Anzeigename", "Neu")
+    p.type_into("Benutzername", "Neu Hier")
+    p.press("Konto erstellen")
+    assert p.hint("Benutzername").starts_with("Erlaubt sind")
+    let mail = p.app.screen.root.at(p.control("E-Mail-Adresse"))
+    assert mail is .Some(n) && n.text == "neu@example.test"
+}
+
+test "a wrong password and a server that is away are told apart" {
+    let s = sample()
+    s.fake.me = .None
+    let p = Play.start(move s.fake, begin_wide())
+    p.type_into("E-Mail-Adresse", "mira@example.test")
+    p.type_into("Passwort", "falsch")
+    p.press("Anmelden")
+    assert p.hint("Passwort") == "Adresse oder Passwort stimmt nicht."
+    p.fake.up = false
+    p.press("Anmelden")
+    assert p.says("Der Server antwortet nicht.")
+    p.fake.up = true
+    p.type_into("Passwort", "correct horse")
+    p.press("Anmelden")
+    assert p.says("#allgemein") || p.says("allgemein")
+    assert p.says("@mira")
+}
+
+test "signing out shows the form and forgets the conversation" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.says("Wer kommt am Samstag")
+    p.press("Dein Konto")
+    p.press("Abmelden")
+    assert !p.says("Wer kommt am Samstag")
+    assert p.has("Anmelden")
+    assert p.app.s.core.histories.len() == 0
+}
+
+test "the language changes every word on the screen at once and is kept" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.has("Mitglieder ausblenden")
+    p.press("Dein Konto")
+    p.press("English")
+    assert p.has("Hide members")
+    assert p.says("(edited)")
+    assert !p.says("(bearbeitet)")
+    assert p.app.s.core.kept("language") == .Some("en")
+}

@@ -1,0 +1,109 @@
+/// Which pane stands where.
+namespace app.shell
+
+pub fn draw(s: State, mut b: view.Build<Msg>) {
+    if s.core.session is .In { draw_in(s, mut b) } else {
+        b.el(.Col, "app-out") { mut b =>
+            notice(s, mut b)
+            b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw(s.accounts, s.core, mut b) }
+        }
+    }
+    draw_layers(s, mut b)
+    if s.core.toast is .Some(t) {
+        b.enter(view.Node { kind: .Status, look: "toast", key: t.key })
+        b.run(t.text)
+        b.leave()
+    }
+}
+
+fn draw_in(s: State, mut b: view.Build<Msg>) {
+    b.el(.Row, "app") { mut b =>
+        if s.core.shape is .Phone {
+            match s.core.pane { .Rooms => lists(s, mut b), .Talk => talk(s, mut b), .People => people(s, mut b) }
+        } else {
+            lists(s, mut b)
+            b.leaf(view.Node { kind: .Col, look: "line-down", flags: view.QUIET, key: 11 })
+            talk(s, mut b)
+            if app.servers.beside(s.servers, s.core) {
+                b.leaf(view.Node { kind: .Col, look: "line-down", flags: view.QUIET, key: 12 })
+                people(s, mut b)
+            }
+        }
+    }
+}
+
+/// The servers, the channels of the open one and the person's own row.
+fn lists(s: State, mut b: view.Build<Msg>) {
+    let phone = s.core.shape is .Phone
+    b.enter(view.Node { kind: .Row, look: if phone { "lists-phone" } else { "lists" }, key: 1 })
+    b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rail(s.servers, s.core, mut b) }
+    b.el(.Col, "rooms-pane") { mut b =>
+        if phone { notice(s, mut b) }
+        b.enter(view.Node { kind: .Col, look: "rooms-top" })
+        b.part({ move x => Msg.Servers(move x) }) { mut b =>
+            if phone && s.core.server.is_none() { app.servers.draw_empty(s.core, mut b) } else { app.servers.draw_rooms(s.servers, s.core, mut b) }
+        }
+        b.leave()
+        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+        b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_me(s.accounts, s.core, mut b) }
+    }
+    b.leave()
+}
+
+fn talk(s: State, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Main, look: "main-pane", key: 2 })
+    let room: Option<model.Room> = match s.core.room { .Some(id) => s.core.room_at(id), .None => .None }
+    if room is .Some(r) {
+        b.el(.Row, "bar") { mut b =>
+            if s.core.shape is .Phone { back(s, .Rooms, mut b) }
+            kit.icon(mut b, "text-room", 20)
+            b.words(.Heading, "bar-title", r.name)
+            b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.servers, s.core, mut b) }
+        }
+        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    }
+    notice(s, mut b)
+    if room.is_some() {
+        b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, s.core, mut b) }
+    } else {
+        b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(s.core, mut b) }
+    }
+    b.leave()
+}
+
+fn people(s: State, mut b: view.Build<Msg>) {
+    let phone = s.core.shape is .Phone
+    b.enter(view.Node { kind: .Aside, look: if phone { "side-phone" } else { "side" }, key: 3, label: s.core.t(lang.servers.MEMBERS) })
+    if phone {
+        b.el(.Row, "bar") { mut b =>
+            back(s, .Talk, mut b)
+            b.words(.Heading, "bar-title", s.core.t(lang.servers.MEMBERS))
+        }
+        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    }
+    b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people(s.core, mut b) }
+    b.leave()
+}
+
+fn back(s: State, to: app.base.Pane, mut b: view.Build<Msg>) {
+    kit.button(mut b, kit.Button { label: s.core.t(lang.BACK), tone: .Bare, icon: "back", words: false }, Msg.Pane(to))
+}
+
+/// Says that the connection is gone, over the content that stays readable.
+fn notice(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
+    if c.link.phase is .Outdated {
+        b.el(.Row, "notice") { mut b =>
+            kit.icon(mut b, "warning", 16)
+            b.words(.Alert, "grow", c.t(lang.OUTDATED))
+            kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), small: true }, Msg.Reload)
+        }
+        return
+    }
+    if !c.link.broken() { return }
+    b.el(.Row, "notice-danger") { mut b =>
+        kit.icon(mut b, "offline", 16)
+        b.words(.Status, "grow", c.t(lang.RECONNECTING))
+        kit.button(mut b, kit.Button { label: c.t(lang.CONNECT_NOW), small: true }, Msg.Hurry)
+    }
+}

@@ -1,0 +1,146 @@
+namespace app.fake
+
+priv struct Place { me: model.Id<model.User>, other: model.Id<model.User>, server: model.Id<model.Server>, room: model.Id<model.Room> }
+
+priv fn place(mut f: Fake) -> Place {
+    let me = f.add_person("Rafi", "rafi")
+    let other = f.add_person("Mira", "mira")
+    let server = f.add_server("Sofa", [me, other])
+    f.me = .Some(me)
+    Place { me, other, server, room: f.add_room(server, .Text, "allgemein") }
+}
+
+priv fn send(mut c: app.base.Core, room: model.Id<model.Room>, text: str) {
+    let key = c.key()
+    c.ask(.Message(.Send { key, room, text: text.clone(), files: [] }))
+}
+
+/// Opens the room as the messages subject does.
+priv fn read(mut c: app.base.Core, room: model.Id<model.Room>) {
+    c.histories.insert(room, app.base.History { fresh: true })
+}
+
+priv fn texts(c: app.base.Core, room: model.Id<model.Room>) -> str {
+    let out = ""
+    if c.histories.get_view(room) is .Some(h) { for e in h.rows { out.push("${e.message.text};") } }
+    out
+}
+
+priv fn stored(f: Fake) -> str {
+    let out = ""
+    for m in f.messages { out.push("${m.text};") }
+    out
+}
+
+test "the first connection fills the cache" {
+    let f = Fake.new(begin().now_ms)
+    let p = place(mut f)
+    let c = app.base.Core.new(begin())
+    c.link.open(f.now_ms, mut c.fx)
+    f.settle(mut c)
+    assert c.session == .In
+    assert c.link.phase == .Live
+    assert c.person(p.other) == "Mira"
+    assert c.members.lookup(p.server) == .Some([p.me, p.other])
+    assert c.news == [.Started]
+}
+
+test "without a valid cookie the client learns that it is signed out" {
+    let f = Fake.new(begin().now_ms)
+    let _ = place(mut f)
+    f.me = .None
+    let c = app.base.Core.new(begin())
+    c.link.open(f.now_ms, mut c.fx)
+    f.settle(mut c)
+    assert c.session == .Out
+    assert c.link.phase == .SignedOut
+}
+
+test "what happened during an interruption arrives after it, in order" {
+    let f = Fake.new(begin().now_ms)
+    let p = place(mut f)
+    let c = app.base.Core.new(begin())
+    c.link.open(f.now_ms, mut c.fx)
+    f.settle(mut c)
+    read(mut c, p.room)
+    f.cut(false)
+    f.settle(mut c)
+    let _ = f.write(p.other, p.room, "one")
+    send(mut c, p.room, "mine")
+    let _ = f.write(p.other, p.room, "two")
+    for _ in 0..6 { f.pass(mut c, 3000) }
+    assert c.link.broken()
+    assert texts(c, p.room) == ""
+    f.up = true
+    c.input(f.now_ms, .Network { up: true })
+    f.settle(mut c)
+    assert !c.link.broken()
+    assert texts(c, p.room) == "one;two;mine;"
+}
+
+test "a command whose answer was lost acts once" {
+    let f = Fake.new(begin().now_ms)
+    let p = place(mut f)
+    let c = app.base.Core.new(begin())
+    c.link.open(f.now_ms, mut c.fx)
+    f.settle(mut c)
+    read(mut c, p.room)
+    f.lose_answers = true
+    send(mut c, p.room, "once")
+    f.settle(mut c)
+    f.pass(mut c, 2000)
+    assert f.asked.len() == 2
+    assert f.asked[0] == f.asked[1]
+    assert stored(f) == "once;"
+    assert texts(c, p.room) == "once;"
+}
+
+test "a server that stays silent is given up and tried again" {
+    let f = Fake.new(begin().now_ms)
+    let p = place(mut f)
+    let c = app.base.Core.new(begin())
+    c.link.open(f.now_ms, mut c.fx)
+    f.settle(mut c)
+    send(mut c, p.room, "hello")
+    // The text gets lost on its way.
+    c.fx = c.fx.slice(1, c.fx.len())
+    f.settle(mut c)
+    assert f.asked.is_empty()
+    f.pass(mut c, 10_000)
+    f.pass(mut c, 2000)
+    assert stored(f) == "hello;"
+}
+
+test "tape: on any bad line nothing is lost, doubled or out of order" (_seed: u64, mut t: std.Tape) {
+    let f = Fake.new(begin().now_ms)
+    let p = place(mut f)
+    let c = app.base.Core.new(app.base.Begin { seed: t.uint_span(0, 999999).to_i64(), ..begin() })
+    c.link.open(f.now_ms, mut c.fx)
+    f.settle(mut c)
+    read(mut c, p.room)
+    let sent: u64 = 0
+    for step in 0..60 {
+        match t.uint_span(0, 5) {
+            0 => {
+                send(mut c, p.room, "m$step")
+                sent += 1
+            }
+            1 => {
+                let _ = f.write(p.other, p.room, "o$step")
+                sent += 1
+            }
+            2 => f.cut(t.uint_span(0, 1) == 0)
+            3 => f.lose_answers = true
+            4 => f.up = true
+            _ => f.pass(mut c, t.uint_span(0, 11999).to_i64())
+        }
+        if t.uint_span(0, 2) == 0 { f.settle(mut c) }
+    }
+    f.up = true
+    f.lose_answers = false
+    for _ in 0..8 { f.pass(mut c, 15_000) }
+    assert c.link.phase == .Live
+    assert c.link.asked.is_empty()
+    assert f.messages.len() == sent
+    assert texts(c, p.room) == stored(f)
+}

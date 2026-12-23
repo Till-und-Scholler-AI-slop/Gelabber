@@ -1,0 +1,205 @@
+namespace app.play
+
+const COMPOSER: str = "Nachricht an #pläne"
+
+/// Rafi has the empty channel "pläne" open.
+priv fn plans(mut s: Sample) -> Play {
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    p.press("pläne")
+    p
+}
+
+priv fn send(mut p: Play, text: str) {
+    p.type_into(COMPOSER, text)
+    p.press("Senden")
+}
+
+test "a sent message shows at once, and once" {
+    let s = sample()
+    let p = plans(mut s)
+    p.type_into(COMPOSER, "Hallo")
+    // The server has not heard of it yet.
+    let _ = p.app.act(NOW, p.app.screen.root.hearer(p.control("Senden"), .Submit), .Submit, "")
+    assert p.messages() == ["Hallo"]
+    p.settle()
+    assert p.messages() == ["Hallo"]
+    assert p.app.s.messages.outgoing.is_empty()
+    let box = p.app.screen.root.at(p.control(COMPOSER))
+    assert box is .Some(n) && n.text.is_empty()
+}
+
+test "an empty message cannot be sent, a long one is refused and kept" {
+    let s = sample()
+    let p = plans(mut s)
+    let button = p.app.screen.root.at(p.control("Senden"))
+    assert button is .Some(n) && n.has(view.DISABLED)
+    send(mut p, "   ")
+    assert p.messages().is_empty()
+    let long = ""
+    for _ in 0..2001 { long.push("ä") }
+    send(mut p, long)
+    assert p.says("Höchstens 2.000 Zeichen.")
+    let box = p.app.screen.root.at(p.control(COMPOSER))
+    assert box is .Some(n) && n.text == long
+}
+
+test "messages of others arrive while the channel is open" {
+    let s = sample()
+    let (mira, room) = (s.mira, s.plans)
+    let p = plans(mut s)
+    let _ = p.fake.write(mira, room, "Von **Mira**")
+    p.settle()
+    assert p.messages() == ["Von Mira"]
+}
+
+test "editing changes the message for everybody and marks it" {
+    let s = sample()
+    let p = plans(mut s)
+    send(mut p, "Hallo Wlet")
+    p.press("Bearbeiten")
+    p.type_into("Nachricht bearbeiten", "Hallo Welt")
+    p.press("Speichern")
+    assert p.messages() == ["Hallo Welt"]
+    assert p.says("(bearbeitet)")
+    assert !p.has("Nachricht bearbeiten")
+    let last = p.fake.messages.len() - 1
+    assert p.fake.messages[last].text == "Hallo Welt"
+}
+
+test "leaving the editor keeps the message as it was" {
+    let s = sample()
+    let p = plans(mut s)
+    send(mut p, "So bleibt es")
+    p.press("Bearbeiten")
+    p.type_into("Nachricht bearbeiten", "Oder nicht")
+    p.at(p.control("Nachricht bearbeiten"), .Cancel, "")
+    assert p.messages() == ["So bleibt es"]
+}
+
+test "deleting asks first" {
+    let s = sample()
+    let p = plans(mut s)
+    send(mut p, "Weg damit")
+    p.context("Weg damit")
+    p.press("Löschen")
+    assert p.says("Nachricht löschen?")
+    p.press("Abbrechen")
+    assert p.messages() == ["Weg damit"]
+    p.context("Weg damit")
+    p.press("Löschen")
+    p.press("Löschen")
+    assert p.messages().is_empty()
+    assert !p.says("Nachricht löschen?")
+}
+
+test "the menu of somebody else's message has nothing that is not allowed" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.context("Ich bin dabei")
+    let menu = p.app.screen.root.at(p.app.screen.root.find(.Menu, "Aktionen zur Nachricht"))
+    assert menu is .Some(m) && m.words() == "Text kopieren"
+    p.press("Text kopieren")
+    assert p.fake.done.contains(app.base.Fx.Copy { text: "Ich bin dabei, wenn wir vor zehn losfahren." })
+}
+
+test "a long history loads page by page and mounts a few hundred rows at most" {
+    let s = sample()
+    s.fill(1000)
+    let p = plans(mut s)
+    assert p.messages().len() == 50
+    let feed = p.app.screen.root.find(.Feed, "Nachrichten")
+    let seen: u64 = 0
+    while !p.says("Hier beginnt #pläne.") {
+        p.at(feed, .Older, "")
+        let n = p.app.screen.root.count(.Article)
+        assert n <= view.MOUNT_MOST
+        seen += 1
+        assert seen < 60
+    }
+    assert p.messages()[0] == "Nachricht 1"
+    p.press("Zu den neuesten Nachrichten")
+    let all = p.messages()
+    assert all[all.len() - 1] == "Nachricht 1000"
+    assert p.fake.done.contains(app.base.Fx.Newest)
+}
+
+test "a picture is uploaded, sent and opened" {
+    let s = sample()
+    let p = plans(mut s)
+    p.fake.hold_uploads = true
+    p.at(p.control("Datei anhängen"), .Files, "[{\"file\":\"f1\",\"name\":\"mein see.png\",\"size\":48200,\"mime\":\"image/png\"}]")
+    p.tell(.Progress { tag: "messages.file.f1", sent: 24_100 })
+    assert p.says("Wird hochgeladen, 50 %")
+    // Nothing is sent without its picture.
+    p.press_disabled("Senden")
+    for i in p.fake.finish_uploads() { p.tell(i.clone()) }
+    p.press("Senden")
+    assert p.has("Bild mein see.png")
+    p.press("Bild mein see.png")
+    assert p.app.screen.root.find(.Dialog, "Bild mein see.png") != 0
+    p.press("Schließen")
+    assert p.app.screen.root.find(.Dialog, "Bild mein see.png") == 0
+    assert p.fake.done.contains(app.base.Fx.Upload { tag: "messages.file.f1", file: "f1", path: "/api/files?name=mein%20see.png" })
+}
+
+test "what is written without a connection waits, says so and arrives in order" {
+    let s = sample()
+    let (mira, room) = (s.mira, s.plans)
+    let p = plans(mut s)
+    send(mut p, "vorher")
+    p.fake.cut(false)
+    p.settle()
+    p.wait(20_000)
+    p.wait(20_000)
+    assert p.says("Keine Verbindung.")
+    // The old content stays readable, and writing goes on.
+    assert p.messages() == ["vorher"]
+    send(mut p, "unterwegs")
+    let _ = p.fake.write(mira, room, "inzwischen")
+    assert p.messages() == ["vorher", "unterwegs"]
+    p.fake.up = true
+    p.press("Erneut verbinden")
+    assert p.messages() == ["vorher", "inzwischen", "unterwegs"]
+    assert !p.says("Keine Verbindung.")
+    assert p.app.s.messages.outgoing.is_empty()
+}
+
+test "after a restart of the server the conversation loads afresh" {
+    let s = sample()
+    let (mira, room) = (s.mira, s.plans)
+    let p = plans(mut s)
+    send(mut p, "alt")
+    p.fake.restart()
+    let _ = p.fake.write(mira, room, "neu")
+    p.settle()
+    p.wait(1000)
+    assert p.messages() == ["alt", "neu"]
+}
+
+test "a refused message stays with its reason and can be sent again or thrown away" {
+    let s = sample()
+    let p = plans(mut s)
+    p.fake.refuse = .Some(.TooOften { wait_ms: 3000 })
+    send(mut p, "zu schnell")
+    assert p.says("Nicht gesendet. Das war zu oft. Warte 3 s.")
+    p.fake.refuse = .None
+    p.press("Erneut senden")
+    assert p.messages() == ["zu schnell"]
+    assert !p.says("Nicht gesendet")
+    p.fake.refuse = .Some(.Forbidden)
+    send(mut p, "darf nicht")
+    p.press("Verwerfen")
+    assert p.messages() == ["zu schnell"]
+}
+
+test "each channel keeps its own draft" {
+    let s = sample()
+    let p = plans(mut s)
+    p.type_into(COMPOSER, "angefangen")
+    p.press("allgemein")
+    let other = p.app.screen.root.at(p.control("Nachricht an #allgemein"))
+    assert other is .Some(n) && n.text.is_empty()
+    p.press("pläne")
+    let mine = p.app.screen.root.at(p.control(COMPOSER))
+    assert mine is .Some(n) && n.text == "angefangen"
+}

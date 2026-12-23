@@ -1,0 +1,63 @@
+namespace host.net
+
+/// A request. `token` is the session cookie.
+pub enum Order {
+    Ask { tag: str, method: str, path: str, token: str, body: str }
+    /// Sends the file at `from` as it is.
+    Upload { tag: str, from: str, path: str, token: str }
+    Picture { href: str, token: str }
+    /// Keeps the file under the name that the server says, in `folder`.
+    Download { href: str, token: str, folder: str }
+}
+
+pub enum LineOrder {
+    /// Opens the live connection. All news about it carries `turn`.
+    Open { turn: u64, token: str }
+    Say { text: str }
+    Hang
+}
+
+@derive(Eq, Show)
+pub enum Line { Opened, Text { text: str }, Closed }
+
+pub enum News {
+    Line { turn: u64, what: Line }
+    /// `status` is 0 when no answer came. `token` is a new session cookie, an empty one ends the session.
+    Answer { tag: str, status: i64, body: str, token: Option<str> }
+    Picture { href: str, picture: Option<image.Image> }
+    /// Where it lies now, or that it failed.
+    Downloaded { path: Option<str> }
+}
+
+/// Where the server is.
+@derive(Eq, Show)
+pub struct Place { host: str, port: u16, secure: bool }
+
+/// Reads what a person types as the address of a server. Without encryption only this computer
+/// can be reached.
+pub fn Place.read(text: str) -> Option<Place> {
+    let url = text.trim()
+    if !url.contains("://") { url = "https://$url" }
+    let .Ok(u) = try http.parse_url(url) else { return .None }
+    if u.target != "/" { return .None }
+    let secure = u.scheme is .Https
+    if !secure && u.host != "localhost" && u.host != "127.0.0.1" { return .None }
+    .Some(Place { host: u.host.clone(), port: u.port, secure })
+}
+
+/// The address without a slash at its end.
+pub fn Place.address(p: Place) -> str {
+    let usual: u16 = if p.secure { 443 } else { 80 }
+    "${if p.secure { "https" } else { "http" }}://${p.host}${if p.port == usual { "" } else { ":${p.port}" }}"
+}
+
+test "an address needs encryption unless it is this computer" {
+    assert Place.read(" chat.example.org ") == .Some(Place { host: "chat.example.org", port: 443, secure: true })
+    assert Place.read("http://localhost:8080") == .Some(Place { host: "localhost", port: 8080, secure: false })
+    assert Place.read("http://chat.example.org") is .None
+    assert Place.read("https://chat.example.org/x") is .None
+    assert Place.read("") is .None
+    for address in ["https://chat.example.org", "https://chat.example.org:8443", "http://127.0.0.1:9000"] {
+        assert Place.read(address) is .Some(p) && p.address() == address
+    }
+}

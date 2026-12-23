@@ -1,0 +1,368 @@
+namespace app.fake
+
+pub struct Person { user: model.User, email: str, password: str }
+
+priv struct Timer { tag: str, at_ms: i64 }
+
+pub struct Fake {
+    now_ms: i64
+    people: Vec<Person> = []
+    /// Who holds the cookie of the client's browser.
+    me: Option<model.Id<model.User>> = .None
+    servers: Vec<model.Server> = []
+    members: Vec<model.Server.Members> = []
+    rooms: Vec<model.Room> = []
+    messages: Vec<model.Message> = []
+    files: Vec<model.File> = []
+    /// While false every attempt to connect fails, and what is said gets lost.
+    up: bool = true
+    /// The next commands are done, but their answers get lost with the connection.
+    lose_answers: bool = false
+    /// Uploads stay on their way until `finish_uploads`.
+    hold_uploads: bool = false
+    /// Every command that changes something is refused with this.
+    refuse: Option<model.Refusal> = .None
+    /// Commands in the order they came, also the repeated ones.
+    asked: Vec<model.Command> = []
+    /// What the client asked of its host and nobody carries out here.
+    done: Vec<app.base.Fx> = []
+    priv next: i64 = 100
+    priv seq: u64 = 0
+    priv log: Vec<(u64, model.Event)> = []
+    priv keys: Map<str, model.Reply> = Map.new()
+    priv connected: bool = false
+    priv greeted: bool = false
+    priv timers: Vec<Timer> = []
+    priv held: Vec<app.base.Input> = []
+    /// On its way to the client.
+    priv out: Vec<app.base.Input> = []
+}
+
+const SESSION: str = "fake"
+
+pub fn Fake.new(now_ms: i64) -> Fake { Fake { now_ms } }
+
+pub fn Fake.id(mut f: Fake) -> i64 {
+    f.next += 1
+    f.next
+}
+
+/// Adds an account and gives its id.
+pub fn Fake.add_person(mut f: Fake, name: str, username: str) -> model.Id<model.User> {
+    let id = model.Id<model.User> { n: f.id() }
+    f.people.push(Person { user: model.User { id, name: name.clone(), username: username.clone() }, email: "$username@example.test", password: "correct horse" })
+    id
+}
+
+fn Fake.user(f: Fake, id: model.Id<model.User>) -> model.User {
+    for p in f.people { if p.user.id == id { return p.user.clone() } }
+    model.User { id, name: "?", username: "?" }
+}
+
+/// Makes a server that `people` are on. The first owns it.
+pub fn Fake.add_server(mut f: Fake, name: str, people: Vec<model.Id<model.User>>) -> model.Id<model.Server> {
+    let id = model.Id<model.Server> { n: f.id() }
+    f.servers.push(model.Server { id, name: name.clone(), owner: people[0] })
+    f.members.push(model.Server.Members { server: id, people: people.clone() })
+    id
+}
+
+pub fn Fake.add_room(mut f: Fake, server: model.Id<model.Server>, kind: model.RoomKind, name: str) -> model.Id<model.Room> {
+    let id = model.Id<model.Room> { n: f.id() }
+    let r = model.Room { id, kind, name: name.clone(), server: .Some(server), place: f.rooms.len().to_i64() }
+    f.rooms.push(r.clone())
+    f.tell(.Server(.Room(move r)))
+    id
+}
+
+/// Somebody writes a message; the client hears of it if it is there.
+pub fn Fake.write(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, text: str) -> model.Id<model.Message> {
+    f.post(who, room, text.clone(), [], "").id
+}
+
+fn Fake.post(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, move text: str, move files: Vec<model.File>, key: str) -> model.Message {
+    let m = model.Message { id: model.Id<model.Message> { n: f.id() }, room, author: who, text: move text, files: move files, made_ms: f.now_ms }
+    f.messages.push(m.clone())
+    f.tell(.Message(.New { message: m.clone(), key: key.clone() }))
+    m
+}
+
+/// Changes a message as its author would, on another device.
+pub fn Fake.edit(mut f: Fake, id: model.Id<model.Message>, text: str) {
+    let now = f.now_ms
+    let hit: Option<model.Message> = .None
+    for m in mut f.messages {
+        if m.id == id {
+            m.text = text.clone()
+            m.edited_ms = .Some(now)
+            hit = .Some(m.clone())
+        }
+    }
+    if hit is .Some(m) { f.tell(.Message(.Edited(m.clone()))) }
+}
+
+pub fn Fake.delete(mut f: Fake, id: model.Id<model.Message>) -> bool {
+    let room: Option<model.Id<model.Room>> = .None
+    for m in f.messages { if m.id == id { room = .Some(m.room) } }
+    let .Some(r) = room else { return false }
+    f.messages.retain { m => m.id != id }
+    f.tell(.Message(.Deleted { room: r, id }))
+    true
+}
+
+/// Gives an event its number. A client that is away gets it when it comes back.
+pub fn Fake.tell(mut f: Fake, move e: model.Event) {
+    f.seq += 1
+    f.log.push((f.seq, e.clone()))
+    if f.greeted { f.push(model.FromServer.Event { seq: f.seq, event: move e }) }
+}
+
+fn Fake.push(mut f: Fake, m: model.FromServer) { f.out.push(.Text { text: std.json.encode(m) }) }
+
+/// Cuts the connection. With `up` false it stays cut.
+pub fn Fake.cut(mut f: Fake, up: bool) {
+    f.up = up
+    if f.connected { f.out.push(.Closed) }
+    f.connected = false
+    f.greeted = false
+}
+
+/// Forgets what clients saw, as a restart does.
+pub fn Fake.restart(mut f: Fake) {
+    f.cut(true)
+    f.log = []
+    f.seq += 1000
+}
+
+/// Does what the client asked for and gives what the client hears next.
+pub fn Fake.serve(mut f: Fake, fx: Vec<app.base.Fx>) -> Vec<app.base.Input> {
+    for x in fx { f.perform(x) }
+    std.mem.replace(mut f.out, [])
+}
+
+/// Lets time pass and gives the timers that ran out.
+pub fn Fake.wait(mut f: Fake, ms: i64) -> Vec<app.base.Input> {
+    f.now_ms += ms
+    let rest: Vec<Timer> = []
+    for t in f.timers {
+        if t.at_ms <= f.now_ms { f.out.push(.Timer { tag: t.tag.clone() }) } else { rest.push(Timer { tag: t.tag.clone(), at_ms: t.at_ms }) }
+    }
+    f.timers = move rest
+    std.mem.replace(mut f.out, [])
+}
+
+pub fn Fake.finish_uploads(mut f: Fake) -> Vec<app.base.Input> {
+    f.hold_uploads = false
+    std.mem.replace(mut f.held, [])
+}
+
+fn Fake.perform(mut f: Fake, x: app.base.Fx) {
+    match x {
+        .Open => {
+            f.greeted = false
+            f.connected = f.up
+            f.out.push(if f.connected { .Opened } else { .Closed })
+        }
+        .Say { text } => { if f.connected { f.hear(text) } }
+        .Hang => {
+            f.connected = false
+            f.greeted = false
+        }
+        .Http { tag, path, body, .. } => {
+            let (status, answer) = f.http(path, body)
+            f.out.push(.Http { tag: tag.clone(), status, body: move answer })
+        }
+        .After { tag, ms } => {
+            f.timers.retain { t => t.tag != tag }
+            f.timers.push(Timer { tag: tag.clone(), at_ms: f.now_ms + ms })
+        }
+        .Upload { tag, file, path } => f.upload(tag, file, path)
+        _ => f.done.push(x.clone())
+    }
+}
+
+fn Fake.upload(mut f: Fake, tag: str, file: str, path: str) {
+    let name = path.replace("/api/files?name=", "")
+    let done = if !f.up { app.base.Input.Http { tag: tag.clone(), status: 0, body: "" } } else {
+        let picture = name.ends_with(".png") || name.ends_with(".jpg")
+        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: name.replace("%20", " "), mime: if picture { "image/png" } else { "application/octet-stream" }, size: 48_200, width: if picture { 960 } else { 0 }, height: if picture { 600 } else { 0 } }
+        f.files.push(made.clone())
+        app.base.Input.Http { tag: tag.clone(), status: 200, body: std.json.encode(made) }
+    }
+    if f.hold_uploads { f.held.push(move done) } else { f.out.push(move done) }
+    f.done.push(.Upload { tag: tag.clone(), file: file.clone(), path: path.clone() })
+}
+
+fn no(status: i64, r: model.Refusal) -> (i64, str) { (status, std.json.encode(r)) }
+
+fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
+    if !f.up { return (0, "") }
+    if path == "/api/sign-out" {
+        f.me = .None
+        f.cut(true)
+        return (200, "{}")
+    }
+    if path == "/api/sign-in" {
+        let .Ok(form) = try std.json.decode<model.Account.SignIn>(body) else { return no(400, .Broken) }
+        for p in f.people {
+            if p.email == model.Account.plain_email(form.email) && p.password == form.password {
+                f.me = .Some(p.user.id)
+                return (200, "{\"id\":${p.user.id.n}}")
+            }
+        }
+        return no(401, .Bad { field: .Password, why: .Wrong })
+    }
+    if path == "/api/register" {
+        let .Ok(form) = try std.json.decode<model.Account.Register>(body) else { return no(400, .Broken) }
+        if (try model.Account.check(form)) is .Err(r) { return no(422, r) }
+        let email = model.Account.plain_email(form.email)
+        for p in f.people {
+            if p.email == email { return no(409, .Bad { field: .Email, why: .Taken }) }
+            if p.user.username == form.username { return no(409, .Bad { field: .Username, why: .Taken }) }
+        }
+        let id = f.add_person(form.name, form.username)
+        let last = f.people.len() - 1
+        f.people[last].email = move email
+        f.people[last].password = form.password.clone()
+        f.me = .Some(id)
+        return (201, "{\"id\":${id.n}}")
+    }
+    (404, "")
+}
+
+fn Fake.hear(mut f: Fake, text: str) {
+    let .Ok(m) = try std.json.decode<model.FromClient>(text) else { return }
+    match m {
+        .Hello { after, .. } => {
+            if f.me is .None {
+                f.push(.No { id: 0, refusal: .SignedOut })
+                f.cut(true)
+                return
+            }
+            f.greet(after)
+        }
+        .Ask { id, command } => {
+            f.asked.push(command.clone())
+            let r = try f.obey(command)
+            if f.lose_answers {
+                f.lose_answers = false
+                f.cut(true)
+                return
+            }
+            match r {
+                .Ok(reply) => f.push(.Yes { id, reply: reply.clone() })
+                .Err(refusal) => f.push(.No { id, refusal: refusal.clone() })
+            }
+        }
+    }
+}
+
+fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
+    f.greeted = true
+    if after is .Some(seen) && seen.session == SESSION {
+        let first: u64 = if f.log.is_empty() { f.seq + 1 } else { f.log[0].0 }
+        if seen.seq + 1 >= first {
+            f.push(.Back { seq: f.seq })
+            for (seq, e) in f.log.clone() { if seq > seen.seq { f.push(.Event { seq, event: e.clone() }) } }
+            return
+        }
+    }
+    let me = f.me ?? model.Id<model.User> { n: 0 }
+    let mine: Vec<model.Server> = []
+    let members: Vec<model.Server.Members> = []
+    let rooms: Vec<model.Room> = []
+    let people: Vec<model.User> = [f.user(me)]
+    for i in 0..f.servers.len() {
+        if !f.members[i].people.contains(me) { continue }
+        mine.push(f.servers[i].clone())
+        members.push(f.members[i].clone())
+        for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
+        for id in f.members[i].people { if id != me { people.push(f.user(id)) } }
+    }
+    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, start: model.Start {
+        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members }
+    } })
+}
+
+/// Does a command once, however often its key comes.
+fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal } {
+    let key = match c {
+        .Server(.Create { key, .. } | .AddRoom { key, .. }) => key.clone()
+        .Message(.Send { key, .. }) => key.clone()
+        _ => ""
+    }
+    if f.refuse is .Some(r) && !(c is .Message(.Read { .. })) { fail r.clone() }
+    if !key.is_empty() && f.keys.lookup(key) is .Some(r) { return r }
+    let r = f.act(c)?
+    if !key.is_empty() { f.keys.insert(move key, r.clone()) }
+    r
+}
+
+fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal } {
+    let .Some(me) = f.me else { fail .SignedOut }
+    match c {
+        .Account(.Rename { name }) => {
+            model.check_line(.Name, name, model.PERSON_NAME_MOST)?
+            for p in mut f.people { if p.user.id == me { p.user.name = name.clone() } }
+            f.tell(.Account(.Changed(f.user(me))))
+            .Done
+        }
+        .Account(.ChangePassword { .. }) => fail .Broken
+        .Server(.Create { name, .. }) => {
+            model.check_line(.Name, name, model.SERVER_NAME_MOST)?
+            let id = f.add_server(name.trim(), [me])
+            let room = model.Room { id: model.Id<model.Room> { n: f.id() }, kind: .Text, name: "allgemein", server: .Some(id) }
+            f.rooms.push(room.clone())
+            f.tell(.Server(.Joined { server: f.servers[f.servers.len() - 1].clone(), rooms: [move room], people: [f.user(me)] }))
+            .Server(.Created(id))
+        }
+        .Server(.AddRoom { server, kind, name, .. }) => {
+            let clean = model.Room.clean_name(kind, name)?
+            for s in f.servers { if s.id == server && s.owner != me { fail .Forbidden } }
+            .Server(.Added(f.add_room(server, kind, clean)))
+        }
+        .Server(.Join { server }) => {
+            for i in 0..f.servers.len() {
+                if f.servers[i].id != server { continue }
+                if !f.members[i].people.contains(me) { f.members[i].people.push(me) }
+                let rooms: Vec<model.Room> = []
+                for r in f.rooms { if r.server == .Some(server) { rooms.push(r.clone()) } }
+                let people: Vec<model.User> = []
+                for id in f.members[i].people { people.push(f.user(id)) }
+                f.tell(.Server(.Joined { server: f.servers[i].clone(), rooms: move rooms, people: move people }))
+                return .Done
+            }
+            fail .Missing
+        }
+        .Message(.Send { key, room, text, files }) => {
+            let clean = model.Message.clean(text, files.len())?
+            let with: Vec<model.File> = []
+            for id in files { for x in f.files { if x.id == id { with.push(x.clone()) } } }
+            .Message(.Sent(f.post(me, room, move clean, move with, key)))
+        }
+        .Message(.Edit { id, text }) => {
+            let clean = model.Message.clean(text, 0)?
+            f.edit(id, clean)
+            .Done
+        }
+        .Message(.Delete { id }) => {
+            if !f.delete(id) { fail .Missing }
+            .Done
+        }
+        .Message(.Read { room, part }) => .Message(f.page(room, part))
+    }
+}
+
+fn Fake.page(f: Fake, room: model.Id<model.Room>, part: model.Message.Part) -> model.Message.Reply {
+    let all: Vec<model.Message> = []
+    for m in f.messages { if m.room == room { all.push(m.clone()) } }
+    let n = model.MESSAGE_PAGE.to_u64()
+    let at = all.len()
+    match part { .Before(id) | .After(id) | .Around(id) => { for i in 0..all.len() { if all[i].id == id { at = i } } }, .Newest => {} }
+    let (first, end) = match part {
+        .Newest | .Before(_) => (if at > n { at - n } else { 0 }, at)
+        .After(_) => (std.num.min(at + 1, all.len()), std.num.min(at + 1 + n, all.len()))
+        .Around(_) => (if at > n / 2 { at - n / 2 } else { 0 }, std.num.min(at + n / 2, all.len()))
+    }
+    .Page { messages: all.slice(first, end), people: [], older: first > 0, newer: end < all.len() }
+}

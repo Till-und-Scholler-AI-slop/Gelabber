@@ -1,0 +1,25 @@
+/// usage: tools.site OUT : writes OUT/look.css and puts the icons into OUT/index.html
+namespace tools.site
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: tools.site OUT")
+            return 2
+        }
+        try {
+            std.sys.write_text("${args[0]}/look.css", kit.sheet(app.shell.looks()))?
+            let page = std.sys.Fs.read_text("${args[0]}/index.html")?
+            let icons = ""
+            for (name, d) in kit.ICONS { icons.push(kit.icon_symbol(name, d)) }
+            std.sys.write_text("${args[0]}/index.html", page.replace("<!--icons-->", icons))?
+            0
+        } catch {
+            std.sys.IoError { .. } | std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("cannot write ${args[0]}")
+                1
+            }
+        }
+    }
+}

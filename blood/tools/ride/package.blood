@@ -1,0 +1,17 @@
+/// The desktop program at the real server, with a window that nobody sees and a pretended system around it.
+/// `tools/live.sh` starts it.
+Package {
+    name: "tools.ride"
+    deps: [
+        Dep { name: "view" }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.play", caps: [.Clock] }
+        Dep { name: "host.desk", caps: [.Clock], allow_ffi: true }
+        Dep { name: "host.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "host.window", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+    ]
+    // Allowed to hand on the window's own functions; it names none itself.
+    ffi: Ffi { symbols: [] }
+}

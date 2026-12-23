@@ -9,3 +9,4 @@
 .out/
 third/quic/native/
 tools/cross/sysroot/
+node_modules/

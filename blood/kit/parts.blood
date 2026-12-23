@@ -1,0 +1,109 @@
+/// The parts that screens are made of (LOOK.md 2). Each is one function that writes into the frame.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Main, Quiet, Bare, Danger }
+
+/// A button. With `icon` alone it is square and `label` is what a screen reader says and the tooltip
+/// shows. `flags` takes `view.DISABLED`, `view.BUSY`, `view.SELECTED`, `view.SENDS`.
+pub struct Button { label: str, tone: Tone = .Quiet, icon: str = "", words: bool = true, wide: bool = false, small: bool = false, flags: u32 = 0, key: u64 = 0 }
+
+pub fn button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, move msg: Msg) {
+    let look = if !p.words { match p.tone { .Main => "icon-button-main", _ => if p.small { "icon-button-sm" } else { "icon-button" } } } else {
+        match p.tone {
+            .Main => if p.wide { "main-wide" } else { "main" }
+            .Quiet => if p.wide { "quiet-wide" } else if p.small { "quiet-sm" } else { "quiet" }
+            .Bare => if p.small { "bare-sm" } else { "bare" }
+            .Danger => if p.wide { "danger-wide" } else { "danger" }
+        }
+    }
+    let on = b.on(.Press, move msg)
+    b.enter(view.Node { kind: .Button, look: look.clone(), key: p.key, flags: p.flags, label: if p.words { "" } else { p.label.clone() }, on: [on] })
+    if !p.icon.is_empty() { icon(mut b, p.icon, if p.small || p.words { 16 } else { 20 }) }
+    if p.words { b.run(p.label) }
+    b.leave()
+}
+
+/// An icon that only repeats what the words beside it say.
+pub fn icon<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, size: u32) {
+    b.leaf(view.Node { kind: .Icon, text: name.clone(), w: size, h: size, flags: view.QUIET })
+}
+
+/// A field with its label above and, below, help or an error.
+pub struct Field { label: str, value: str, fill: str = "", hint: str = "", error: Option<str> = .None, flags: u32 = 0, key: u64 = 0 }
+
+pub fn field<Msg: std.Storable>(mut b: view.Build<Msg>, p: Field, move msg: Msg) {
+    let on = b.on(.Input, move msg)
+    b.enter(view.Node { kind: .Col, look: "field", key: p.key })
+    // The label is the accessible name of the field, so the visible one is not read a second time.
+    b.enter(view.Node { kind: .Para, look: "field-label", flags: view.QUIET })
+    b.run(p.label)
+    b.leave()
+    let wrong: u32 = if p.error is .Some(_) { view.INVALID } else { 0 }
+    let hint = p.error.clone() ?? p.hint.clone()
+    b.leaf(view.Node { kind: .Field, look: "field-box", flags: p.flags | wrong, text: p.value.clone(), label: p.label.clone(), hint: hint.clone(), fill: p.fill.clone(), on: [on] })
+    if !hint.is_empty() { b.words(if wrong != 0 { .Alert } else { .Para }, if wrong != 0 { "field-error" } else { "field-hint" }, hint) }
+    b.leave()
+}
+
+/// Buttons at the end of a dialog: `Abbrechen` and the one that does it. On a phone the main one is on top.
+pub fn dialog_end<Msg: std.Storable>(mut b: view.Build<Msg>, phone: bool, cancel: str, move no: Msg, yes: Button, move go: Msg) {
+    b.enter(view.Node { kind: .Row, look: if phone { "sheet-end" } else { "dialog-end" } })
+    // Enter must not destroy anything by itself.
+    let quiet = Button { label: cancel.clone(), wide: phone, flags: if yes.tone is .Danger { view.AUTOFOCUS } else { 0 } }
+    if phone {
+        button(mut b, Button { wide: true, ..yes.clone() }, move go)
+        button(mut b, quiet, move no)
+    } else {
+        button(mut b, quiet, move no)
+        button(mut b, yes, move go)
+    }
+    b.leave()
+}
+
+/// Opens a dialog that `close` ends. Fill it and call `b.leave()`.
+pub fn dialog<Msg: std.Storable>(mut b: view.Build<Msg>, phone: bool, title: str, move close: Msg, body: (mut view.Build<Msg>) -> ()) {
+    let on = b.on(.Dismiss, move close)
+    b.enter(view.Node { kind: .Dialog, look: if phone { "sheet" } else { "dialog" }, key: view.key_of(title), label: title.clone(), on: [on] })
+    b.words(.Heading, "dialog-title", title)
+    body(mut b)
+    b.leave()
+}
+
+pub fn menu<Msg: std.Storable>(mut b: view.Build<Msg>, label: str, move close: Msg, body: (mut view.Build<Msg>) -> ()) {
+    let on = b.on(.Dismiss, move close)
+    b.enter(view.Node { kind: .Menu, look: "menu", key: view.key_of(label), label: label.clone(), on: [on] })
+    body(mut b)
+    b.leave()
+}
+
+pub fn menu_item<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, label: str, danger: bool, move msg: Msg) {
+    let on = b.on(.Press, move msg)
+    b.enter(view.Node { kind: .Button, look: if danger { "menu-danger" } else { "menu-item" }, on: [on] })
+    icon(mut b, name, 16)
+    b.run(label)
+    b.leave()
+}
+
+/// The first letter of a name on the colour that the id picks. Sizes other than 32 come from `size`.
+pub fn avatar<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, id: i64, size: u32) {
+    let n = (view.mix(id.to_u64(), 7) % 8) + 1
+    b.enter(view.Node { kind: .Col, look: "avatar-$n", w: size, h: size, flags: view.QUIET })
+    b.run(initial(name))
+    b.leave()
+}
+
+pub fn initial(name: str) -> str {
+    let s = name.trim()
+    if s.is_empty() { return "?" }
+    std.text.upper(s[0..s.floor_char_boundary(first_len(s))])
+}
+
+fn first_len(s: str) -> u64 { std.text.decode_char(s, 0).len }
+
+/// What a pane says when it has nothing else to show (LOOK.md 2.17).
+pub fn message<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, title: str, text: str) {
+    icon(mut b, name, 24)
+    b.words(.Heading, "state-title", title)
+    if !text.is_empty() { b.words(.Para, "state-text", text) }
+}

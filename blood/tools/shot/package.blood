@@ -1,0 +1,20 @@
+/// Pictures of example screens as the desktop window draws them, off screen and without a server.
+/// `tools/shot.sh` adds the ones of the browser.
+Package {
+    name: "tools.shot"
+    deps: [
+        Dep { name: "view" }
+        Dep { name: "kit" }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.play", caps: [.Clock] }
+        Dep { name: "host.desk", caps: [.Clock], allow_ffi: true }
+        Dep { name: "host.stage", caps: [.Clock], allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+        Dep { name: "ui.desktop", allow_ffi: true }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "svg", source: .Blood }
+    ]
+    // Allowed to hand on the window's own functions; it names none itself.
+    ffi: Ffi { symbols: [] }
+}

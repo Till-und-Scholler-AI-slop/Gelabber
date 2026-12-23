@@ -1,0 +1,232 @@
+/// The tree on screen, and the patch that turns it into the next one.
+namespace view
+
+/// Patch operations. `host/web/site/dom.js` holds the same numbers.
+pub const OP_END: u8 = 0
+pub const OP_OPEN: u8 = 1
+pub const OP_RUN: u8 = 2
+pub const OP_CLOSE: u8 = 3
+pub const OP_PLACE: u8 = 4
+pub const OP_REMOVE: u8 = 5
+pub const OP_TEXT: u8 = 6
+pub const OP_LOOK: u8 = 7
+pub const OP_FLAGS: u8 = 8
+pub const OP_HREF: u8 = 9
+pub const OP_LABEL: u8 = 10
+pub const OP_HINT: u8 = 11
+pub const OP_FILL: u8 = 12
+pub const OP_BITS: u8 = 13
+pub const OP_SIZE: u8 = 14
+
+pub struct Bound<Msg> { event: Event, msg: Msg }
+
+pub struct Screen<Msg> {
+    pub root: Node
+    /// The reactions of each node, by its id.
+    priv on: Vec<Vec<Bound<Msg>>> = []
+    priv acts: Vec<Option<Msg>> = []
+    priv free: Vec<u32> = []
+    /// The patch of the last frame.
+    pub out: std.bytes.Bytes
+    pub ops: u64 = 0
+}
+
+pub fn Screen.new<Msg: std.Storable>() -> Screen<Msg> {
+    let s = Screen<Msg> { root: Node { kind: .Col, id: 1 }, out: std.bytes.Bytes.new() }
+    s.on.push([])
+    s.on.push([])
+    s
+}
+
+fn Screen.op<Msg: std.Storable>(mut s: Screen<Msg>, op: u8, id: u32) {
+    s.out.push_byte(op)
+    s.out.push_u32_le(id)
+    s.ops += 1
+}
+
+fn Screen.str<Msg: std.Storable>(mut s: Screen<Msg>, t: str) {
+    s.out.push_u32_le(t.len().to_u32())
+    s.out.push_str(t)
+}
+
+fn Screen.op_str<Msg: std.Storable>(mut s: Screen<Msg>, op: u8, id: u32, t: str) {
+    s.op(op, id)
+    s.str(t)
+}
+
+fn Screen.op_u32<Msg: std.Storable>(mut s: Screen<Msg>, op: u8, id: u32, v: u32) {
+    s.op(op, id)
+    s.out.push_u32_le(v)
+}
+
+fn Screen.take_id<Msg: std.Storable>(mut s: Screen<Msg>, move on: Vec<Bound<Msg>>) -> u32 {
+    if s.free.try_pop() is .Some(id) {
+        s.on[id.to_u64()] = move on
+        return id
+    }
+    s.on.push(move on)
+    (s.on.len() - 1).to_u32()
+}
+
+/// Takes the messages of `on` out of the frame's list.
+fn Screen.bind<Msg: std.Storable>(mut s: Screen<Msg>, on: Vec<On>) -> Vec<Bound<Msg>> {
+    let out: Vec<Bound<Msg>> = []
+    for o in on {
+        if move std.mem.take(mut s.acts[o.act.to_u64()]) is .Some(msg) { out.push(Bound<Msg> { event: o.event, msg: move msg }) }
+    }
+    out
+}
+
+fn bits_of(on: Vec<On>) -> u32 {
+    let bits: u32 = 0
+    for o in on { bits |= o.event.bit() }
+    bits
+}
+
+/// Writes the operations that build `n`, and gives every node its id.
+fn Screen.create<Msg: std.Storable>(mut s: Screen<Msg>, mut n: Node) {
+    n.bits = bits_of(n.on)
+    let on = s.bind(n.on)
+    n.id = s.take_id(move on)
+    if n.kind is .Run {
+        s.op_str(OP_RUN, n.id, n.text)
+        return
+    }
+    s.op(OP_OPEN, n.id)
+    s.out.push_byte(n.kind.code())
+    s.str(n.look)
+    if n.bits != 0 { s.op_u32(OP_BITS, n.id, n.bits) }
+    if n.flags != 0 { s.op_u32(OP_FLAGS, n.id, n.flags) }
+    if n.w != 0 || n.h != 0 { s.size(n) }
+    if !n.fill.is_empty() { s.op_str(OP_FILL, n.id, n.fill) }
+    if !n.label.is_empty() { s.op_str(OP_LABEL, n.id, n.label) }
+    if !n.hint.is_empty() { s.op_str(OP_HINT, n.id, n.hint) }
+    if !n.href.is_empty() { s.op_str(OP_HREF, n.id, n.href) }
+    if !n.text.is_empty() { s.op_str(OP_TEXT, n.id, n.text) }
+    for kid in mut n.kids { s.create(mut kid) }
+    s.op(OP_CLOSE, n.id)
+}
+
+fn Screen.size<Msg: std.Storable>(mut s: Screen<Msg>, n: Node) {
+    s.op(OP_SIZE, n.id)
+    s.out.push_u32_le(n.w)
+    s.out.push_u32_le(n.h)
+}
+
+/// Hands the ids of a removed subtree back.
+fn Screen.retire<Msg: std.Storable>(mut s: Screen<Msg>, n: Node) {
+    if n.id != 0 {
+        s.on[n.id.to_u64()] = []
+        s.free.push(n.id)
+    }
+    for kid in n.kids { s.retire(kid) }
+}
+
+/// Closes the frame in `b`, compares it with the tree on screen, writes the patch into `out` and
+/// keeps the new tree.
+pub fn Screen.show<Msg: std.Storable>(mut s: Screen<Msg>, mut b: Build<Msg>) {
+    let next = b.finish()
+    s.acts = std.mem.take(mut b.acts)
+    s.out.clear()
+    s.ops = 0
+    let root = std.mem.replace(mut s.root, Node.gone())
+    s.patch(mut root, move next)
+    s.out.push_byte(OP_END)
+    s.root = move root
+}
+
+fn same(a: Node, b: Node) -> bool { a.key == b.key && (a.kind == b.kind || b.kind is .Keep) }
+
+/// Changes `old` into `next` in place.
+fn Screen.patch<Msg: std.Storable>(mut s: Screen<Msg>, mut old: Node, move next: Node) {
+    if next.kind is .Keep { return }
+    let id = old.id
+    if next.text != old.text { s.op_str(OP_TEXT, id, next.text) }
+    if old.kind is .Run {
+        old.text = std.mem.take(mut next.text)
+        return
+    }
+    let bits = bits_of(next.on)
+    if bits != old.bits { s.op_u32(OP_BITS, id, bits) }
+    if next.look != old.look { s.op_str(OP_LOOK, id, next.look) }
+    if next.flags != old.flags { s.op_u32(OP_FLAGS, id, next.flags) }
+    if next.w != old.w || next.h != old.h { next.id = id; s.size(next) }
+    if next.label != old.label { s.op_str(OP_LABEL, id, next.label) }
+    if next.hint != old.hint { s.op_str(OP_HINT, id, next.hint) }
+    if next.href != old.href { s.op_str(OP_HREF, id, next.href) }
+    if next.fill != old.fill { s.op_str(OP_FILL, id, next.fill) }
+    let on = s.bind(next.on)
+    s.on[id.to_u64()] = move on
+    let was = std.mem.take(mut old.kids)
+    let now = std.mem.take(mut next.kids)
+    next.id = id
+    next.bits = bits
+    s.kids(id, mut was, mut now)
+    next.kids = move now
+    old = move next
+}
+
+/// Makes `was` into `now`. Every kept child moves from `was` to its place in `now`.
+fn Screen.kids<Msg: std.Storable>(mut s: Screen<Msg>, up: u32, mut was: Vec<Node>, mut now: Vec<Node>) {
+    let a: u64 = 0
+    let was_end = was.len()
+    let now_end = now.len()
+    while a < was_end && a < now_end && same(was[a], now[a]) {
+        s.settle(mut was[a], mut now[a])
+        a += 1
+    }
+    while was_end > a && now_end > a && same(was[was_end - 1], now[now_end - 1]) {
+        was_end -= 1
+        now_end -= 1
+        s.settle(mut was[was_end], mut now[now_end])
+    }
+    let found: Map<u64, u64> = Map.new()
+    if a < now_end { for i in a..was_end { found.insert(slot_key(was[i], i), i) } }
+    let before: u32 = if now_end < now.len() { now[now_end].id } else { 0 }
+    let lowest = was_end
+    let i = now_end
+    while i > a {
+        i -= 1
+        let at = found.get(slot_key(now[i], i)) ?? was.len()
+        if at < was.len() && was[at].id != 0 && same(was[at], now[i]) {
+            s.settle(mut was[at], mut now[i])
+            if at < lowest { lowest = at } else { s.place(now[i].id, up, before) }
+        } else {
+            // Two rows with one key: the second has no node to keep and cannot be drawn any more.
+            assert !(now[i].kind is .Keep)
+            s.create(mut now[i])
+            s.place(now[i].id, up, before)
+        }
+        before = now[i].id
+    }
+    for j in a..was_end {
+        if was[j].id != 0 {
+            s.op(OP_REMOVE, was[j].id)
+            s.retire(was[j])
+        }
+    }
+}
+
+fn Screen.place<Msg: std.Storable>(mut s: Screen<Msg>, id: u32, up: u32, before: u32) {
+    s.op(OP_PLACE, id)
+    s.out.push_u32_le(up)
+    s.out.push_u32_le(before)
+}
+
+/// A child without a key is matched by its position.
+fn slot_key(n: Node, i: u64) -> u64 { if n.key != 0 { n.key } else { mix(i + 1, 7) } }
+
+/// Patches `was` with `now` and leaves the result in `now`.
+fn Screen.settle<Msg: std.Storable>(mut s: Screen<Msg>, mut was: Node, mut now: Node) {
+    let kept = std.mem.replace(mut was, Node.gone())
+    let next = std.mem.replace(mut now, Node.gone())
+    s.patch(mut kept, move next)
+    now = move kept
+}
+
+/// The message that the node `id` sends for `event`. `text` is what a field now holds.
+pub fn Screen.message<Msg: std.Storable + std.Clone + Typed>(s: Screen<Msg>, id: u32, event: Event, text: str) -> Option<Msg> {
+    if id.to_u64() >= s.on.len() { return .None }
+    for o in s.on[id.to_u64()] { if o.event == event { return .Some(o.msg.clone().with_text(text)) } }
+    .None
+}

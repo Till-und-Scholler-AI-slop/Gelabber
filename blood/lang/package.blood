@@ -1,0 +1,5 @@
+/// Every text a person reads, in German (informal "du") and British English. One file per subject.
+Package {
+    name: "lang"
+    deps: [Dep { name: "model", caps: [.Clock] }]
+}

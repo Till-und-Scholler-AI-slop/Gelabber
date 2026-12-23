@@ -1,0 +1,535 @@
+/// The window between the client and `pkg/ui`: where the reader is in a list, which node has the
+/// focus, and what a key or a click means. The client itself is handed in, so that a test and a
+/// picture use a played one.
+namespace host.desk
+
+/// What the window sends itself.
+@derive(Eq, Show)
+pub enum Msg {
+    Sized { w: f32, h: f32 }
+    Press { id: u32 }
+    /// A link opens in the browser.
+    Open { href: str }
+    Edit { id: u32, op: EditOp }
+    /// Enter and Escape in a field.
+    Enter { id: u32 }
+    Escape
+    Focus { id: u32 }
+    Blur { id: u32 }
+    /// The pointer over the list, or gone from it.
+    Over { y: f32 }
+    Out
+    /// The right button on the list.
+    Context { x: f32, y: f32 }
+    Scroll { dy: f32 }
+    Pages { n: i64 }
+    ToStart
+    ToEnd
+    /// The arrow keys in the list, and Enter on the message they stand on.
+    Walk { by: i64 }
+    Pick
+    /// The arrow keys in a menu.
+    Choose { by: i64 }
+    ChooseEnd { last: bool }
+    /// Somebody chose or dropped files; `json` is what `view.Event.Files` brings.
+    Files { id: u32, json: str }
+    /// For the program around the window: something came from another thread, or a timer went off.
+    Bell
+    Timer { tag: str }
+}
+
+/// What the window asks of the system around it.
+@derive(Eq, Show)
+pub enum Ask {
+    Copy { text: str }
+    /// Read the clipboard and send its text as typing.
+    Paste { id: u32 }
+    Browse { href: str }
+    /// Let the person choose files for this node.
+    Files { id: u32 }
+}
+
+/// Where the reader is. The row holds its place while rows around it come, go or change.
+@derive(Copy, Eq, Show)
+pub enum Spot {
+    End
+    /// The top of the row stands `y` below the top of the list.
+    Row { key: u64, ix: u64, y: f32 }
+}
+
+@derive(Copy)
+struct Known { stamp: u64, w: f32, h: f32 }
+
+pub struct Desk {
+    pub flow: Flow
+    pub w: f32
+    pub h: f32
+    coarse: bool = false
+    pub dark: bool = true
+    colors: kit.Theme
+    pub asks: Vec<Ask> = []
+    /// The node that should get the focus next.
+    pub want: u32 = 0
+    /// Controls that took the focus when they appeared, so that they do it once.
+    took: Vec<u32> = []
+    /// Dialogs and menus with the control that opened each.
+    layers: Vec<(u32, u32)> = []
+    opener: u32 = 0
+    /// The item of the menu that has the focus.
+    chosen: u32 = 0
+    /// Where a menu was asked for, in the window.
+    point: Option<(f32, f32)> = .None
+
+    pub spot: Spot = .End
+    /// Heights of rows that were laid out once.
+    known: Map<u64, Known> = Map.new()
+    pub first: u64 = 0
+    top: f32 = 0.0
+    count: u64 = 0
+    /// How high all rows are together, partly a guess, and how much of it is above the list.
+    total: f32 = 0.0
+    above: f32 = 0.0
+    pub away: bool = false
+    /// The row under the pointer and the one that the arrow keys stand on.
+    over: u64 = 0
+    pub cursor: u64 = 0
+    asked: u64 = 0
+    /// Uploaded pictures by `picture_key`.
+    pub icons: Map<u64, ui.ImageId> = Map.new()
+    pub pictures: Map<u64, ui.ImageId> = Map.new()
+}
+
+pub fn Desk.new(w: f32, h: f32, dark: bool) -> Desk {
+    Desk { flow: Flow.new(app.shell.looks()), w, h, dark, colors: colors_of(dark) }
+}
+
+fn colors_of(dark: bool) -> kit.Theme { kit.derive(if dark { kit.DARK } else { kit.LIGHT }) }
+
+pub fn Desk.look(mut d: Desk, dark: bool) {
+    if d.dark == dark { return }
+    d.dark = dark
+    d.colors = colors_of(dark)
+}
+
+/// Rows out of sight that are drawn all the same.
+const MARGIN: f32 = 400.0
+/// How near an end of the list has to be before more rows are asked for.
+const NEAR: f32 = 800.0
+/// The height of a row that was never laid out.
+const GUESS: f32 = 48.0
+
+/// Lays everything out for what the client shows now. Rows that come into sight are drawn first,
+/// which can show that others are in sight too, so it goes round until nothing changes.
+pub fn Desk.settle(mut d: Desk, mut a: app.shell.App) needs { TextHost } {
+    d.flow.coarse = d.coarse
+    for _ in 0..12 {
+        d.flow.screen(a.screen.root, d.w, d.h)
+        let next: Option<(u64, u64)> = .None
+        if d.flow.feed is .Some(id) && a.feed() is .Some(f) && a.screen.root.at(id) is .Some(n) { next = d.rows(f, n) }
+        if next is .Some((first, end)) { a.window(first, end) } else { break }
+    }
+    d.lay_layers(a.screen.root)
+    d.flow.tidy()
+}
+
+fn Desk.row_h(d: Desk, r: view.Row, w: f32) -> f32 {
+    if d.known.lookup(r.key) is .Some(k) { return k.h }
+    GUESS
+}
+
+/// Places the rows of the list. Answers the rows it needs when the drawn ones are not enough.
+fn Desk.rows(mut d: Desk, f: view.Feed, n: view.Node) -> Option<(u64, u64)> {
+    let box = d.flow.at[n.id.to_u64()]
+    let s = d.flow.style(n)
+    let count = f.rows.len()
+    d.count = count
+    for i in 0..n.kids.len() {
+        let r = f.rows[f.first + i]
+        d.known.insert(r.key, Known { stamp: r.stamp, w: box.w, h: d.flow.at[n.kids[i].id.to_u64()].h })
+    }
+    if count == 0 { return .None }
+    let end_pad = s.pad.b.to_f32()
+    let total = end_pad
+    let bottom_up: Vec<f32> = Vec.with_capacity(count + 1)
+    for r in f.rows {
+        bottom_up.push(total - end_pad)
+        total += d.row_h(r, box.w)
+    }
+    bottom_up.push(total - end_pad)
+    // `offset` is how much of the list is above its top edge.
+    let most = std.num.max<f32>(0.0, total - box.h)
+    let offset: f32 = match d.spot {
+        .End => most
+        .Row { key, ix, y } => {
+            let at = std.num.min(ix, count - 1)
+            for i in 0..count { if f.rows[i].key == key { at = i } }
+            bottom_up[at] - y
+        }
+    }
+    offset = std.num.max<f32>(0.0, std.num.min<f32>(offset, most))
+    let first: u64 = 0
+    while first + 1 < count && bottom_up[first + 1] < offset - MARGIN { first += 1 }
+    let end = first + 1
+    while end < count && bottom_up[end] < offset + box.h + MARGIN { end += 1 }
+    // Rows that are drawn already stay, so that a list at rest is not drawn anew for each step.
+    let enough = f.first <= first && f.end >= end && f.end - f.first < end - first + 40
+    d.total = total
+    d.above = offset
+    d.away = most - offset > 40.0
+    d.first = f.first
+    d.top = bottom_up[f.first] - offset
+    let y = d.top
+    for kid in n.kids {
+        let r = d.flow.at[kid.id.to_u64()]
+        d.flow.at[kid.id.to_u64()] = ui.Rect.new(r.x, y, r.w, r.h)
+        y += r.h
+    }
+    if !enough { return .Some((first, end)) }
+    if most - offset < 1.0 { d.spot = .End } else {
+        // Older rows can arrive above. The first row stays the first then, and the row after it can
+        // lose its day line, so the place is held by a row further down.
+        let top = std.num.max(first, std.num.min<u64>(1, count - 1))
+        while top + 1 < count && bottom_up[top + 1] <= offset { top += 1 }
+        if top + 1 < count && bottom_up[top + 1] < offset + box.h { top += 1 }
+        d.spot = .Row { key: f.rows[top].key, ix: top, y: bottom_up[top] - offset }
+    }
+    .None
+}
+
+/// Moves the list by `dy`, down with more than 0.
+fn Desk.scroll(mut d: Desk, a: app.shell.App, dy: f32) {
+    let .Some(f) = a.feed() else { return }
+    if f.first >= f.rows.len() { return }
+    d.spot = match d.spot {
+        .Row { key, ix, y } => .Row { key, ix, y: y - dy }
+        .End => .Row { key: f.rows[f.first].key, ix: f.first, y: d.top - dy }
+    }
+}
+
+/// Asks the client for more rows near an end of the list, once for each state of it.
+fn Desk.more(mut d: Desk, mut a: app.shell.App, now: i64) needs { TextHost } {
+    let .Some(id) = d.flow.feed else { return }
+    let (older, newer, state) = match a.feed() {
+        .None => return
+        .Some(f) => {
+            if f.rows.is_empty() { return }
+            let box = d.flow.at[id.to_u64()]
+            let near_top = f.first == 0 && d.above < NEAR
+            let near_end = f.end == f.rows.len() && d.total - d.above - box.h < NEAR
+            (near_top, near_end, view.mix(view.mix(f.rows[0].key, f.rows[f.rows.len() - 1].key), view.mix(f.rows.len(), if near_top { 1 } else { 2 })))
+        }
+    }
+    if !older && !newer || d.asked == state { return }
+    d.asked = state
+    if a.act(now, id, if older { .Older } else { .Newer }, "") { d.settle(mut a) }
+}
+
+/// The row at a height in the list.
+fn Desk.row_at(d: Desk, root: view.Node, y: f32) -> Option<view view.Node> {
+    let .Some(id) = d.flow.feed else { return .None }
+    let .Some(n) = root.at(id) else { return .None }
+    for i in 0..n.kids.len() {
+        let r = d.flow.at[n.kids[i].id.to_u64()]
+        if y >= r.y && y < r.y + r.h { return .Some(n.kids[i]) }
+    }
+    .None
+}
+
+fn key_at(row: Option<view view.Node>) -> u64 { match row { .Some(n) => n.key, .None => 0 } }
+
+fn find_kind(n: view.Node, want: view.Kind) -> u32 {
+    if n.kind == want { return n.id }
+    for k in n.kids {
+        let hit = find_kind(k, want)
+        if hit != 0 { return hit }
+    }
+    0
+}
+
+/// After the client changed: new layers and new fields take the focus, and what closed gives it back.
+pub fn Desk.after(mut d: Desk, mut a: app.shell.App, now: i64) needs { TextHost } {
+    let layers: Vec<u32> = []
+    for k in a.screen.root.kids { if k.kind is .Dialog | .Menu { layers.push(k.id) } }
+    let autos: Vec<u32> = []
+    gather_autos(a.screen.root, mut autos)
+    let back: Option<u32> = .None
+    for l in d.layers { if !layers.contains(l.0) { back = .Some(l.1) } }
+    let kept: Vec<(u32, u32)> = []
+    let fresh: u32 = 0
+    for id in layers {
+        let old: Option<u32> = .None
+        for l in d.layers { if l.0 == id { old = .Some(l.1) } }
+        if old is .None { fresh = id }
+        kept.push((id, old ?? d.opener))
+    }
+    d.layers = move kept
+    if fresh != 0 && a.screen.root.at(fresh) is .Some(layer) {
+        d.want = first_control(layer)
+        back = .None
+    }
+    for id in autos { if !d.took.contains(id) { d.want = id } }
+    d.took = move autos
+    if d.want == 0 && back is .Some(id) {
+        d.want = if id != 0 && a.screen.root.at(id).is_some() { id } else { find_kind(a.screen.root, .Area) }
+    }
+    if !(a.screen.root.at(d.flow.editor.id) is .Some(n) && n.kind is .Field | .Area) { d.flow.editor = Editor {} }
+    d.begin_edit(a.screen.root, d.want)
+    d.settle(mut a)
+    d.more(mut a, now)
+}
+
+fn Desk.begin_edit(mut d: Desk, root: view.Node, id: u32) {
+    if id == 0 || d.flow.editor.id == id { return }
+    // The focus leaves the old field in any case.
+    d.flow.editor = Editor {}
+    if root.at(id) is .Some(n) && n.kind is .Field | .Area { d.flow.editor = Editor { id, caret: n.text.len(), anchor: n.text.len() } }
+}
+
+fn gather_autos(n: view.Node, mut out: Vec<u32>) {
+    if n.has(view.AUTOFOCUS) { out.push(n.id) }
+    for k in n.kids { gather_autos(k, mut out) }
+}
+
+fn control(n: view.Node) -> bool { n.kind is .Button | .Link | .Field | .Area | .FilePick && !n.has(view.DISABLED) }
+
+fn first_control(n: view.Node) -> u32 {
+    if control(n) { return n.id }
+    for k in n.kids {
+        let hit = first_control(k)
+        if hit != 0 { return hit }
+    }
+    0
+}
+
+/// Carries out an effect of the client that is the window's own. False for all others.
+pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) -> bool needs { TextHost } {
+    match f {
+        .Newest => d.spot = .End
+        .Write => if d.layers.is_empty() {
+            d.want = find_kind(a.screen.root, .Area)
+            d.begin_edit(a.screen.root, d.want)
+        }
+        .Look { dark: .Some(dark), .. } => d.look(dark)
+        .Copy { text } => {
+            d.asks.push(.Copy { text: text.clone() })
+            return true
+        }
+        _ => return false
+    }
+    d.settle(mut a)
+    true
+}
+
+/// Does what `m` says. The effects of the client wait in `a` afterwards.
+pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs { TextHost } {
+    match m {
+        .Sized { w, h } => {
+            if w <= 0.0 || h <= 0.0 { return }
+            d.w = w
+            d.h = h
+            a.input(now, .Sized { width: w.to_i64(), coarse: d.coarse, dark: d.dark })
+        }
+        .Press { id } => d.press(mut a, now, id)
+        .Open { href } => d.asks.push(.Browse { href: href.clone() })
+        .Edit { id, op } => d.edit(mut a, now, id, op)
+        .Enter { id } => {
+            let form = a.screen.root.hearer(id, .Submit)
+            if form != 0 { let _ = a.act(now, form, .Submit, "") }
+        }
+        .Escape => {
+            // The topmost thing closes first, then what is being edited.
+            let top: u32 = if d.layers.is_empty() { 0 } else { d.layers[d.layers.len() - 1].0 }
+            if top != 0 { let _ = a.act(now, top, .Dismiss, "") } else {
+                let form = if d.flow.editor.id != 0 { a.screen.root.hearer(d.flow.editor.id, .Cancel) } else { 0 }
+                if form == 0 { return }
+                let _ = a.act(now, form, .Cancel, "")
+                d.want = find_kind(a.screen.root, .Area)
+            }
+        }
+        .Focus { id } => d.begin_edit(a.screen.root, id)
+        .Blur { id } => if d.flow.editor.id == id { d.flow.editor = Editor {} }
+        .Over { y } => {
+            d.over = key_at(d.row_at(a.screen.root, y))
+            return
+        }
+        .Out => {
+            d.over = 0
+            return
+        }
+        .Context { x, y } => {
+            let hit: u32 = match d.row_at(a.screen.root, y) { .Some(row) => find_kind(row, .Article), .None => 0 }
+            if hit == 0 { return }
+            let feed = d.flow.feed ?? 0
+            let r = d.rect_of(a.screen.root, feed) ?? ui.Rect.zero()
+            d.point = .Some((r.x + x, r.y + y))
+            d.opener = 0
+            let _ = a.act(now, hit, .Context, "")
+        }
+        .Scroll { dy } => d.scroll(a, dy)
+        .Pages { n } => d.scroll(a, n.to_f32() * d.feed_h() * 0.9)
+        .ToStart => if a.feed() is .Some(f) && !f.rows.is_empty() { d.spot = .Row { key: f.rows[0].key, ix: 0, y: 0.0 } }
+        .ToEnd => d.spot = .End
+        .Walk { by } => d.walk(a, by)
+        .Pick => {
+            let hit: u32 = 0
+            if d.flow.feed is .Some(id) && a.screen.root.at(id) is .Some(n) { for k in n.kids { if k.key == d.cursor { hit = find_kind(k, .Article) } } }
+            if hit == 0 { return }
+            let r = d.rect_of(a.screen.root, hit) ?? ui.Rect.zero()
+            d.point = .Some((r.x + 64.0, r.y + 24.0))
+            d.opener = d.flow.feed ?? 0
+            let _ = a.act(now, hit, .Context, "")
+        }
+        .Bell | .Timer { .. } => return
+        .Choose { by } => d.choose(a.screen.root, by)
+        .ChooseEnd { last } => d.choose_end(a.screen.root, last)
+        .Files { id, json } => {
+            let hit = a.screen.root.hearer(id, .Files)
+            if hit != 0 { let _ = a.act(now, hit, .Files, json) }
+        }
+    }
+    d.after(mut a, now)
+}
+
+fn Desk.feed_h(d: Desk) -> f32 { if d.flow.feed is .Some(id) { d.flow.at[id.to_u64()].h } else { 0.0 } }
+
+fn Desk.press(mut d: Desk, mut a: app.shell.App, now: i64, id: u32) {
+    let (sends, picks) = match a.screen.root.at(id) {
+        .None => return
+        .Some(n) => {
+            if n.has(view.DISABLED) || n.has(view.BUSY) { return }
+            (n.has(view.SENDS), n.kind is .FilePick)
+        }
+    }
+    if picks {
+        d.asks.push(.Files { id })
+        return
+    }
+    d.point = .None
+    d.opener = id
+    let e: view.Event = if sends { .Submit } else { .Press }
+    let hit = a.screen.root.hearer(id, e)
+    if hit != 0 { let _ = a.act(now, hit, e, "") }
+}
+
+fn Desk.edit(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, op: EditOp) needs { TextHost } {
+    if op is .Paste {
+        d.asks.push(.Paste { id })
+        return
+    }
+    let (text, single) = match a.screen.root.at(id) { .Some(n) => (n.text.clone(), n.kind is .Field), .None => return }
+    d.begin_edit(a.screen.root, id)
+    let ed = std.mem.replace(mut d.flow.editor, Editor {})
+    let done = Edited {}
+    if d.flow.texts.get_view(id) is .Some(r) {
+        done = if op is .Type { text: typed } && single { ed.edit(text, r, .Type { text: typed.replace("\n", " ") }) } else { ed.edit(text, r, op) }
+    }
+    d.flow.editor = move ed
+    if done.copy is .Some(t) { d.asks.push(.Copy { text: t.clone() }) }
+    if done.text is .Some(t) {
+        let hit = a.screen.root.hearer(id, .Input)
+        if hit != 0 { let _ = a.act(now, hit, .Input, t) }
+    }
+}
+
+/// Moves the arrow keys' place in the list to the next message, and the list with it.
+fn Desk.walk(mut d: Desk, a: app.shell.App, by: i64) {
+    let .Some(id) = d.flow.feed else { return }
+    let .Some(n) = a.screen.root.at(id) else { return }
+    let h = d.feed_h()
+    let stops: Vec<u64> = []
+    for i in 0..n.kids.len() { if find_kind(n.kids[i], .Article) != 0 { stops.push(i) } }
+    if stops.is_empty() { return }
+    let at: i64 = -1
+    for i in 0..stops.len() { if n.kids[stops[i]].key == d.cursor { at = i.to_i64() } }
+    if at < 0 {
+        // The first step goes to the lowest message in sight.
+        at = 0
+        for i in 0..stops.len() { if d.flow.at[n.kids[stops[i]].id.to_u64()].y < h - 8.0 { at = i.to_i64() } }
+    } else { at = std.num.clamp<i64>(at + by, 0, stops.len().to_i64() - 1) }
+    let row = stops[at.to_u64()]
+    d.cursor = n.kids[row].key
+    let r = d.flow.at[n.kids[row].id.to_u64()]
+    if r.y < 0.0 { d.scroll(a, r.y) } else if r.y + r.h > h { d.scroll(a, std.num.min<f32>(r.y, r.y + r.h - h)) }
+}
+
+fn Desk.menu_items(d: Desk, root: view.Node) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if d.layers.is_empty() { return out }
+    if root.at(d.layers[d.layers.len() - 1].0) is .Some(m) && m.kind is .Menu { for k in m.kids { if control(k) { out.push(k.id) } } }
+    out
+}
+
+fn Desk.choose(mut d: Desk, root: view.Node, by: i64) {
+    let items = d.menu_items(root)
+    if items.is_empty() { return }
+    let n = items.len().to_i64()
+    let at: i64 = 0
+    for i in 0..items.len() { if items[i] == d.chosen { at = i.to_i64() } }
+    d.pick_item(items[((at + by + n) % n).to_u64()])
+}
+
+fn Desk.choose_end(mut d: Desk, root: view.Node, last: bool) {
+    let items = d.menu_items(root)
+    if !items.is_empty() { d.pick_item(items[if last { items.len() - 1 } else { 0 }]) }
+}
+
+fn Desk.pick_item(mut d: Desk, id: u32) {
+    d.chosen = id
+    d.want = id
+}
+
+/// Where a node is in the window.
+pub fn Desk.rect_of(d: Desk, root: view.Node, id: u32) -> Option<ui.Rect> { d.seek(root, id, 0.0, 0.0) }
+
+fn Desk.seek(d: Desk, n: view.Node, id: u32, x: f32, y: f32) -> Option<ui.Rect> {
+    if n.id.to_u64() >= d.flow.at.len() { return .None }
+    let r = d.flow.at[n.id.to_u64()]
+    if n.id == id { return .Some(ui.Rect.new(x + r.x, y + r.y, r.w, r.h)) }
+    for k in n.kids { if d.seek(k, id, x + r.x, y + r.y) is .Some(hit) { return .Some(hit) } }
+    .None
+}
+
+/// Gives every dialog and menu its place, with what its style says about its size: a dialog with a
+/// widest width stands in the middle, one as wide as the window comes from below or covers it.
+fn Desk.lay_layers(mut d: Desk, root: view.Node) needs { TextHost } {
+    for n in root.kids {
+        if !(n.kind is .Dialog | .Menu) { continue }
+        let s = d.flow.style(n)
+        let e = Env {}
+        if n.kind is .Menu {
+            d.lay_menu(root, n, s)
+            continue
+        }
+        let r: ui.Rect = ui.Rect.zero()
+        if s.h is .Fill {
+            let w: f32 = if s.w is .Px(x) { std.num.min<f32>(x.to_f32(), d.w) } else { d.w }
+            let _ = d.flow.place(n, e, w, d.h)
+            r = ui.Rect.new(d.w - w, 0.0, w, d.h)
+        } else {
+            let sheet = s.max_w == 0
+            let w = if sheet { d.w } else { std.num.min<f32>(s.max_w.to_f32(), d.w - 32.0) }
+            let h = std.num.min<f32>(d.flow.place(n, e, w, -1.0), d.h - 32.0)
+            r = ui.Rect.new((d.w - w) / 2.0, if sheet { d.h - h } else { std.f32.floor((d.h - h) / 2.0) }, w, h)
+        }
+        d.flow.put(n.id, r)
+    }
+}
+
+fn Desk.lay_menu(mut d: Desk, root: view.Node, n: view.Node, s: kit.Style) needs { TextHost } {
+    if d.w < 720.0 {
+        let h = std.num.min<f32>(d.flow.place(n, Env {}, d.w, -1.0) + 4.0, d.h - 16.0)
+        d.flow.put(n.id, ui.Rect.new(0.0, d.h - h, d.w, h))
+        return
+    }
+    let w: f32 = if s.w is .Px(x) { x.to_f32() } else { 220.0 }
+    let h = std.num.min<f32>(d.flow.place(n, Env {}, w, -1.0), d.h - 16.0)
+    let by = d.rect_of(root, d.opener_of(n.id)) ?? ui.Rect.new(8.0, 0.0, 0.0, 4.0)
+    let (x, y) = d.point ?? (if by.x + w > d.w - 8.0 { by.x + by.w - w } else { by.x }, by.y + by.h + 4.0)
+    if y + h > d.h - 8.0 { y = if d.point.is_some() { d.h - 8.0 - h } else { by.y - 4.0 - h } }
+    d.flow.put(n.id, ui.Rect.new(std.num.max<f32>(8.0, std.num.min<f32>(x, d.w - 8.0 - w)), std.num.max<f32>(8.0, y), w, h))
+}
+
+fn Desk.opener_of(d: Desk, id: u32) -> u32 {
+    for l in d.layers { if l.0 == id { return l.1 } }
+    0
+}

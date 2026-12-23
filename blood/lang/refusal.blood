@@ -1,0 +1,54 @@
+/// What went wrong, in words that say what to do next.
+namespace lang
+
+pub const OFFLINE: Text = Text { de: "Der Server antwortet nicht. Prüfe deine Internetverbindung.", en: "The server does not answer. Check your internet connection." }
+const SIGNED_OUT: Text = Text { de: "Du bist abgemeldet. Melde dich neu an.", en: "You are signed out. Sign in again." }
+const DISABLED: Text = Text { de: "Dieses Konto ist gesperrt.", en: "This account is disabled." }
+const MISSING: Text = Text { de: "Das gibt es nicht mehr.", en: "This no longer exists." }
+const FORBIDDEN: Text = Text { de: "Dafür fehlt dir die Berechtigung.", en: "You are not allowed to do this." }
+const BROKEN: Text = Text { de: "Der Server hatte einen Fehler. Versuch es noch einmal.", en: "The server had an error. Try again." }
+
+pub fn refusal(l: model.Language, r: model.Refusal) -> str {
+    match r {
+        .SignedOut => SIGNED_OUT.to(l)
+        .Disabled { reason, .. } => if reason.is_empty() { DISABLED.to(l) } else { "${DISABLED.to(l)} $reason" }
+        .Missing => MISSING.to(l)
+        .Forbidden => FORBIDDEN.to(l)
+        .Denied(d) => denial(l, d)
+        .TooOften { wait_ms } => {
+            let s = (wait_ms + 999) / 1000
+            match l { .German => "Das war zu oft. Warte $s s.", .English => "That was too often. Wait $s s." }
+        }
+        .Bad { field, why } => bad(field, why).to(l)
+        .Broken => BROKEN.to(l)
+    }
+}
+
+/// Every field names what it wants, not only that it is wrong.
+fn bad(field: model.Field, why: model.Why) -> Text {
+    match (field, why) {
+        (.Email, .Empty) => Text { de: "Gib deine E-Mail-Adresse ein.", en: "Enter your email address." }
+        (.Email, .Taken) => Text { de: "Zu dieser Adresse gibt es schon ein Konto.", en: "There is already an account for this address." }
+        (.Email, _) => Text { de: "Das ist keine E-Mail-Adresse.", en: "This is not an email address." }
+        (.Password, .Empty) => Text { de: "Gib dein Passwort ein.", en: "Enter your password." }
+        (.Password, .Short) => Text { de: "Das Passwort braucht mindestens 8 Zeichen.", en: "The password needs at least 8 characters." }
+        (.Password, .Long) => Text { de: "Das Passwort darf höchstens 128 Zeichen haben.", en: "The password may have at most 128 characters." }
+        (.Password, .Common) => Text { de: "Dieses Passwort ist zu bekannt. Nimm ein anderes.", en: "This password is too common. Choose another one." }
+        (.Password, _) => Text { de: "Adresse oder Passwort stimmt nicht.", en: "The address or the password is wrong." }
+        (.Name, .Empty) => Text { de: "Gib einen Namen ein.", en: "Enter a name." }
+        (.Name, .Long) => Text { de: "Der Name ist zu lang.", en: "The name is too long." }
+        (.Name, .Taken) => Text { de: "Diesen Namen gibt es schon.", en: "This name is already taken." }
+        (.Name, _) => Text { de: "Der Name enthält Zeichen, die nicht erlaubt sind.", en: "The name contains characters that are not allowed." }
+        (.Username, .Empty | .Short) => Text { de: "Der Benutzername braucht mindestens 2 Zeichen.", en: "The username needs at least 2 characters." }
+        (.Username, .Long) => Text { de: "Der Benutzername darf höchstens 32 Zeichen haben.", en: "The username may have at most 32 characters." }
+        (.Username, .Taken) => Text { de: "Diesen Benutzernamen gibt es schon.", en: "This username is already taken." }
+        (.Username, _) => Text { de: "Erlaubt sind kleine Buchstaben a bis z, Ziffern, Punkt und Unterstrich.", en: "Use lower-case letters a to z, digits, full stop and underscore." }
+        (.Text, .Empty) => Text { de: "Schreib etwas oder hänge eine Datei an.", en: "Write something or attach a file." }
+        (.Text, .Long) => Text { de: "Die Nachricht ist zu lang. Höchstens 2.000 Zeichen.", en: "The message is too long. At most 2,000 characters." }
+        (.Text, _) => Text { de: "Die Nachricht enthält Zeichen, die nicht erlaubt sind.", en: "The message contains characters that are not allowed." }
+        (.Files, .Long) => Text { de: "Höchstens 10 Dateien pro Nachricht.", en: "At most 10 files per message." }
+        (.Files, _) => Text { de: "Diese Datei kann nicht angehängt werden.", en: "This file cannot be attached." }
+        (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
+        (.Key, _) => BROKEN
+    }
+}

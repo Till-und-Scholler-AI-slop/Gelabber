@@ -1,0 +1,149 @@
+// usage: node live.mjs SERVER : two people, each in a Chromium of their own, at the real server program, which runs on
+// a free port with an empty folder. Leaves nothing behind; OUT=folder keeps pictures.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { launch, control } from './site.mjs'
+
+const [program] = process.argv.slice(2)
+const folder = mkdtempSync(`${tmpdir()}/gelabber-live-`)
+const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) }) })
+const url = `http://localhost:${port}`
+let server
+async function start() {
+  const env = { ...process.env, GELABBER_ADDRESS: `127.0.0.1:${port}`, GELABBER_DATA: `${folder}/data`, GELABBER_WEB: new URL('../../../.out/web', import.meta.url).pathname }
+  server = spawn(program, { env, stdio: ['ignore', 'ignore', 'inherit'] })
+  for (let i = 0; i < 100; i++) try { await fetch(url); return } catch { await new Promise(ok => setTimeout(ok, 50)) }
+  throw Error('the server does not start')
+}
+const stop = () => new Promise(ok => { server.once('exit', ok); server.kill('SIGKILL') })
+process.on('exit', () => { server?.kill('SIGKILL'); rmSync(folder, { recursive: true, force: true }) })
+await start()
+setTimeout(() => { console.error('FAILED: not done within 50 seconds'); process.exit(1) }, 50_000)
+const browser = await launch('chromium')
+const problems = []
+const picture = async (page, name) => { if (process.env.OUT) await page.screenshot({ path: `${process.env.OUT}/${name}.png` }) }
+const step = async (what, run) => {
+  const t = performance.now()
+  try { await run() } catch (e) {
+    console.error(`FAILED: ${what}: ${String(e).split('\n').slice(0, 4).join(' ')}`, problems)
+    for (const [name, page] of [['till', till], ['rafi', rafi]]) await picture(page, `failed-${name}`)
+    process.exit(1)
+  }
+  console.log(`ok: ${what} (${Math.round(performance.now() - t)} ms)`)
+}
+
+async function person(name, language) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: language, colorScheme: 'dark', permissions: ['clipboard-read', 'clipboard-write'], serviceWorkers: 'block' })
+  const page = await context.newPage()
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', e => problems.push(`${name}: ${e}`))
+  page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|WebSocket connection|status of 409/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
+  await page.goto(url)
+  return page
+}
+const press = (page, name) => control(page, name).click()
+const says = (page, text) => page.getByRole('feed').getByText(text, { exact: true })
+const write = async (page, text) => { await page.locator('main textarea').last().fill(text); await page.keyboard.press('Enter') }
+
+const till = await person('till', 'de-DE'), rafi = await person('rafi', 'en-GB')
+await step('register, in German and in English', async () => {
+  await press(till, 'Konto erstellen')
+  await control(till, 'E-Mail-Adresse').fill('till@example.org')
+  await control(till, 'Anzeigename').fill('Till')
+  await control(till, 'Benutzername').fill('till')
+  await control(till, 'Passwort').fill('right horse')
+  await press(till, 'Konto erstellen')
+  await till.getByText('Du bist noch auf keinem Server').waitFor()
+  await press(rafi, 'Create account')
+  await control(rafi, 'Email address').fill('rafi@example.org')
+  await control(rafi, 'Display name').fill('Rafi')
+  await control(rafi, 'Username').fill('till')
+  await control(rafi, 'Password').fill('right horse')
+  await press(rafi, 'Create account')
+  await rafi.getByText('taken', { exact: false }).waitFor()
+  await control(rafi, 'Username').fill('rafi')
+  await press(rafi, 'Create account')
+  await rafi.getByText('You are not on a server yet').waitFor()
+})
+await step('create a server and join it', async () => {
+  await till.locator('button', { hasText: 'Server erstellen' }).click()
+  await control(till, 'Name des Servers').fill('Sofa')
+  await press(till, 'Erstellen')
+  await till.getByRole('feed').waitFor()
+  await press(till, 'Servermenü')
+  await press(till, 'Servernummer kopieren')
+  const number = await till.evaluate(() => navigator.clipboard.readText())
+  await press(rafi, 'Add a server')
+  await press(rafi, 'Join')
+  await control(rafi, 'Server number').fill(number)
+  await rafi.keyboard.press('Enter')
+  await rafi.getByRole('feed').waitFor()
+  await till.getByText('@rafi').waitFor()
+})
+await step('create a channel', async () => {
+  await press(till, 'Textkanal erstellen')
+  await control(till, 'Name des Kanals').fill('Neue Fotos')
+  await press(till, 'Erstellen')
+  await control(till, 'Nachricht an #neue-fotos').waitFor()
+  await press(rafi, 'neue-fotos')
+})
+await step('messages, edited and deleted', async () => {
+  await write(till, 'Hallo **zusammen**')
+  await says(rafi, 'zusammen').waitFor()
+  await write(till, 'Zweite')
+  await says(till, 'Zweite').click({ button: 'right' })
+  await press(till, 'Bearbeiten')
+  await till.getByRole('feed').locator('textarea').fill('Zweite, besser')
+  await till.keyboard.press('Enter')
+  await says(till, 'Zweite, besser').click({ button: 'right' })
+  await press(till, 'Löschen')
+  await press(till, 'Löschen')
+  await says(till, 'Zweite, besser').waitFor({ state: 'detached' })
+})
+await step('a picture', async () => {
+  const png = await rafi.screenshot()
+  await till.locator('input[type=file]').setInputFiles({ name: 'bild.png', mimeType: 'image/png', buffer: png })
+  await till.getByText('bild.png').waitFor()
+  await control(till, 'Senden').and(till.locator(':enabled')).waitFor()
+  await write(till, 'Mit Bild')
+  const img = till.getByRole('feed').locator('img')
+  await img.waitFor()
+  await till.waitForFunction(() => [...document.querySelectorAll('[role=feed] img')].every(i => i.complete && i.naturalWidth === 1280))
+  await picture(till, 'picture')
+})
+await step('150 messages and back up to the first', async () => {
+  for (let i = 1; i <= 150; i++) await write(till, `Nummer ${i}`)
+  await says(till, 'Nummer 150').waitFor()
+  await till.reload()
+  await press(till, 'neue-fotos')
+  await says(till, 'Nummer 150').waitFor()
+  assert.equal(await says(till, 'Nummer 1').count(), 0)
+  for (let i = 0; i < 40 && !await says(till, 'Nummer 1').count(); i++) { await till.getByRole('feed').evaluate(f => { f.scrollTop -= 700 }); await till.waitForTimeout(40) }
+  await says(till, 'Nummer 1').waitFor()
+})
+await step('the server goes away and comes back, and a message written meanwhile arrives once', async () => {
+  await stop()
+  await write(till, 'Von unterwegs')
+  await till.getByText('Keine Verbindung.', { exact: false }).waitFor()
+  await picture(till, 'gone')
+  await start()
+  await press(till, 'Erneut verbinden')
+  await till.getByText('Keine Verbindung.', { exact: false }).waitFor({ state: 'detached' })
+  await write(till, 'Wieder da')
+  await says(rafi, 'Wieder da').waitFor()
+  await till.reload()
+  await press(till, 'neue-fotos')
+  await says(till, 'Von unterwegs').waitFor()
+  assert.equal(await says(till, 'Von unterwegs').count(), 1)
+})
+await step('sign out', async () => {
+  await press(till, 'Dein Konto')
+  await press(till, 'Abmelden')
+  await control(till, 'Anmelden').waitFor()
+})
+assert.deepEqual(problems, [])
+await browser.close()
+process.exit(0)

@@ -17,8 +17,12 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
 pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Server.Start {
     let servers = w.servers_of(who.user)
     let rooms: Vec<model.Room> = []
-    for s in servers { rooms.append_cloned(w.rooms_of(s.id)) }
-    model.Server.Start { servers, rooms }
+    let members: Vec<model.Server.Members> = []
+    for s in servers {
+        rooms.append_cloned(w.rooms_of(s.id))
+        if w.servers.get_view(s.id) is .Some(c) { members.push(model.Server.Members { server: s.id, people: c.members.keys_view().to_vec() }) }
+    }
+    model.Server.Start { servers, rooms, members }
 }
 
 priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, language: model.Language) -> model.Id<model.Server> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {

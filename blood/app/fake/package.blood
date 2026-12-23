@@ -1,0 +1,7 @@
+/// A server for tests and pictures: it speaks `model`, keeps everything in memory and also plays the
+/// host, so a client runs against it as plain function calls. It checks what the real server checks
+/// wherever a screen shows the refusal.
+Package {
+    name: "app.fake"
+    deps: [Dep { name: "model", caps: [.Clock] }, Dep { name: "app.base", caps: [.Clock] }]
+}

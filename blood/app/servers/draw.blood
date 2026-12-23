@@ -1,0 +1,187 @@
+namespace app.servers
+
+/// The narrow column with one tile per server.
+pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Nav, look: "rail", label: c.t(lang.servers.SERVERS) })
+    b.el(.Col, "rail-list") { mut b =>
+        for x in c.servers {
+            let on = b.on(.Press, Msg.Open(x.id))
+            let here = c.server == .Some(x.id)
+            b.enter(view.Node { kind: .Row, look: "rail-row", key: view.mix(x.id.n.to_u64(), 1) | 1 })
+            b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else { "rail-mark" }, flags: view.QUIET })
+            b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: x.name.clone(), on: [on] })
+            b.run(letters(x.name))
+            b.leave()
+            b.leave()
+        }
+    }
+    b.enter(view.Node { kind: .Row, look: "rail-row" })
+    b.leaf(view.Node { kind: .Col, look: "rail-mark", flags: view.QUIET })
+    let add = b.on(.Press, Msg.New(.NewServer))
+    b.enter(view.Node { kind: .Button, look: "rail-add", label: c.t(lang.servers.ADD_SERVER), on: [add] })
+    kit.icon(mut b, "plus", 24)
+    b.leave()
+    b.leave()
+    b.leave()
+}
+
+/// The first letters of the first two words.
+fn letters(name: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for w in name.split(" ") {
+        if n == 2 || w.is_empty() { continue }
+        out.push(kit.initial(w))
+        n += 1
+    }
+    out
+}
+
+/// The channels of the open server.
+pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(id) = c.server else { return }
+    let .Some(here) = c.server_at(id) else { return }
+    let owner = here.owner == c.me
+    b.el(.Row, "head") { mut b =>
+        b.words(.Heading, "head-title", here.name)
+        kit.button(mut b, kit.Button { label: c.t(lang.servers.SERVER_MENU), tone: .Bare, icon: "chevron", words: false, small: true, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
+    }
+    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
+    group(c, id, .Text, owner, mut b)
+    group(c, id, .Voice, owner, mut b)
+    b.leave()
+}
+
+fn group(c: app.base.Core, id: model.Id<model.Server>, kind: model.RoomKind, owner: bool, mut b: view.Build<Msg>) {
+    let rooms = c.rooms_of(id, kind)
+    if rooms.is_empty() && !owner { return }
+    let voice = kind is .Voice
+    b.enter(view.Node { kind: .Row, look: "group", key: if voice { 2 } else { 1 } })
+    b.words(.Heading, "group-title", c.t(if voice { lang.servers.VOICE_ROOMS } else { lang.servers.TEXT_ROOMS }))
+    if owner {
+        kit.button(mut b, kit.Button { label: c.t(if voice { lang.servers.NEW_VOICE_ROOM } else { lang.servers.NEW_TEXT_ROOM }), tone: .Bare, icon: "plus", words: false, small: true }, Msg.New(.NewRoom { kind }))
+    }
+    b.leave()
+    b.enter(view.Node { kind: .List, look: "room-list", key: if voice { 4 } else { 3 } })
+    for r in rooms {
+        let on = b.on(.Press, if voice { Msg.Voice } else { Msg.Room(r.id) })
+        let here = c.room == .Some(r.id)
+        b.enter(view.Node { kind: .Item, look: "room-item", key: view.mix(r.id.n.to_u64(), 1) | 1 })
+        b.enter(view.Node { kind: .Button, look: if here { "room-here" } else { "room" }, flags: if here { view.SELECTED } else { 0 }, on: [on] })
+        kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
+        b.words(.Para, "room-name", r.name)
+        b.leave()
+        b.leave()
+    }
+    b.leave()
+}
+
+/// What the main pane says while no conversation is open.
+pub fn draw_empty(c: app.base.Core, mut b: view.Build<Msg>) {
+    b.el(.Col, "state") { mut b =>
+        if c.server.is_some() {
+            kit.message(mut b, "text-room", c.t(lang.servers.NO_ROOM), "")
+        } else {
+            kit.message(mut b, "chat", c.t(lang.servers.NO_SERVER_TITLE), c.t(lang.servers.NO_SERVER))
+            kit.button(mut b, kit.Button { label: c.t(lang.servers.NEW_SERVER), tone: .Main, icon: "plus" }, Msg.New(.NewServer))
+        }
+    }
+}
+
+/// Whether the list of people stands beside the conversation.
+pub fn beside(s: State, c: app.base.Core) -> bool { c.shape is .Wide && !s.hidden && c.server.is_some() }
+
+/// The button in the head of the conversation that shows and hides the people.
+pub fn draw_people_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let open = beside(s, c) || s.over
+    kit.button(mut b, kit.Button { label: c.t(if open { lang.servers.HIDE_MEMBERS } else { lang.servers.SHOW_MEMBERS }), tone: .Bare, icon: "people", words: false, flags: if open { view.EXPANDED } else { 0 } }, Msg.People)
+}
+
+pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(id) = c.server else { return }
+    // On a phone the pane is a page with the header of a page.
+    if !(c.shape is .Phone) {
+        b.el(.Row, "head") { mut b =>
+            b.words(.Heading, "head-title", c.t(lang.servers.MEMBERS))
+            kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.People)
+        }
+        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    }
+    let people: Vec<model.User> = []
+    for u in c.members.lookup(id) ?? [] { if c.people.lookup(u) is .Some(p) { people.push(p) } }
+    people.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
+    b.words(.Heading, "people-title", lang.servers.member_count(c.language, people.len()))
+    b.enter(view.Node { kind: .List, look: "people-list", label: c.t(lang.servers.MEMBERS) })
+    for p in people {
+        b.enter(view.Node { kind: .Item, look: "person", key: view.mix(p.id.n.to_u64(), 1) | 1 })
+        kit.avatar(mut b, p.name, p.id.n, 32)
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Para, "person-name", p.name)
+            b.words(.Para, "person-user", "@${p.username}")
+        }
+        b.leave()
+    }
+    b.leave()
+}
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.over && c.shape is .Narrow {
+        let on = b.on(.Dismiss, Msg.People)
+        b.enter(view.Node { kind: .Dialog, look: "people-over", key: 5, label: c.t(lang.servers.MEMBERS), on: [on] })
+        draw_people(c, mut b)
+        b.leave()
+    }
+    if s.menu { draw_menu(c, mut b) }
+    let phone = c.shape is .Phone
+    match s.form {
+        .None => {}
+        .NewServer | .Join => {
+            let join = s.form is .Join
+            kit.dialog(mut b, phone, c.t(lang.servers.ADD_SERVER), Msg.Shut) { mut b =>
+                b.el(.Row, "choices") { mut b =>
+                    choice(mut b, c.t(lang.servers.NEW_SERVER), !join, Msg.New(.NewServer))
+                    choice(mut b, c.t(lang.servers.JOIN), join, Msg.New(.Join))
+                }
+                form(s, c, phone, c.t(if join { lang.servers.NUMBER } else { lang.servers.SERVER_NAME }), if join { c.t(lang.servers.NUMBER_HINT) } else { "" }, c.t(if join { lang.servers.JOIN } else { lang.CREATE }), mut b)
+            }
+        }
+        .NewRoom { kind } => {
+            kit.dialog(mut b, phone, c.t(lang.servers.NEW_ROOM), Msg.Shut) { mut b =>
+                b.el(.Row, "choices") { mut b =>
+                    choice(mut b, c.t(lang.servers.TEXT_ROOM), kind is .Text, Msg.Kind(.Text))
+                    choice(mut b, c.t(lang.servers.VOICE_ROOM), kind is .Voice, Msg.Kind(.Voice))
+                }
+                form(s, c, phone, c.t(lang.servers.ROOM_NAME), if kind is .Text { c.t(lang.servers.ROOM_NAME_HINT) } else { "" }, c.t(lang.CREATE), mut b)
+            }
+        }
+    }
+}
+
+fn choice(mut b: view.Build<Msg>, label: str, on: bool, move m: Msg) {
+    let press = b.on(.Press, move m)
+    b.enter(view.Node { kind: .Button, look: if on { "choice-on" } else { "choice" }, flags: if on { view.SELECTED } else { 0 }, on: [press] })
+    b.run(label)
+    b.leave()
+}
+
+fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str, mut b: view.Build<Msg>) {
+    let on = b.on(.Submit, Msg.Create)
+    b.enter(view.Node { kind: .Form, look: "form", label: label.clone(), on: [on] })
+    let error: Option<str> = match s.wrong {
+        .Some(.Bad { field: .Name, why: .Wrong } | .Missing) => .Some(c.t(lang.servers.NO_SUCH))
+        .Some(r) => .Some(lang.refusal(c.language, r))
+        .None => .None
+    }
+    kit.field(mut b, kit.Field { label: label.clone(), value: s.name.clone(), hint: hint.clone(), error: move error, flags: view.AUTOFOCUS, key: view.key_of(label) }, Msg.Name { text: "" })
+    kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: yes.clone(), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Create)
+    b.leave()
+}
+
+fn draw_menu(c: app.base.Core, mut b: view.Build<Msg>) {
+    let owner = match c.server { .Some(id) => match c.server_at(id) { .Some(x) => x.owner == c.me, .None => false }, .None => false }
+    kit.menu(mut b, c.t(lang.servers.SERVER_MENU), Msg.Shut) { mut b =>
+        if owner { kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text })) }
+        kit.menu_item(mut b, "copy", c.t(lang.servers.COPY_NUMBER), false, Msg.CopyNumber)
+    }
+}

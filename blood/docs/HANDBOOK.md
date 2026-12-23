@@ -269,3 +269,44 @@ w.tell(.Server(server), .Server(.Room(room.clone())))                         //
 - **Tests:** `srv.live.Stage` has a server with an owner, a member and a stranger. `ask` and `s.heard(who)` in
   `srv/servers/servers_tests.blood` run a command and give what a person's client hears. Add your rows and commands to
   `srv/app/scan_tests.blood`. A whole journey over a bad network goes into `edge/edge_tests.blood`.
+
+## 9. How to add a screen to the client
+
+`app/accounts` is the smallest whole example, `app/messages` the one with a long list. For a subject `polls`:
+
+1. **The package** `app/polls` with `package.blood` copied from `app/accounts`, and the texts in `lang/polls.blood`: German and English in one line.
+2. **Its lines in** `app/shell/subjects.blood`, one in each block, and a `Dep` in `app/shell/package.blood`. These merge by
+   themselves when ten branches add a line. Where its pane stands is one `b.part(...)` in `app/shell/draw.blood`.
+3. **Four files:** `polls.blood` (what follows), `draw.blood`, `look.blood` (names for styles) and tests in `app/play/polls_tests.blood`.
+
+```blood
+// app/accounts, shortened
+pub struct State { email: str = "", menu: bool = false, ... }                            // only what this subject shows
+@derive(Eq, Show)
+pub enum Msg { Email { text: str }, Menu, Shut, SignOut, ... }                           // typed text comes in by `view.Typed`
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Email { text } => s.email = move text
+        .Menu => s.menu = !s.menu
+        ...                                              // a command to the server: `c.ask(.Message(.Delete { id }))`
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {                   // what the server and the clock say
+    match news { .Started => s = State {}, .Yes { command, reply } => ..., .Event(e) => ..., _ => {} }
+}
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {                 // the same for browser and desktop
+    if !s.menu { return }
+    kit.menu(mut b, c.t(lang.accounts.MINE), Msg.Shut) { mut b =>
+        kit.menu_item(mut b, "sign-out", c.t(lang.accounts.SIGN_OUT), true, Msg.SignOut)
+    }
+}
+```
+
+- **`Core`** holds what every subject may read: people, servers, rooms, histories. It hears an event before the subjects do.
+  Everything for the outside goes through it: `ask` (sent once, also after an interruption), `say`, `save`, `fx`.
+- **Look:** parts from `kit` first, else a `kit.Look` in `look.blood` with sizes and colours of `kit` only. Both hosts read it.
+- **Names:** every control needs a `label`. Tests, `tools/shot` and screen readers find it by that name.
+- **A list that changes** needs a `key` per row; more than a screenful goes through `Build.feed`.
+- **Tests** click and type: `p.press("Textkanal erstellen")`, `p.type_into("Name des Kanals", "Neue Fotos")`, `assert p.says(...)`.
+  Teach `app/fake` your commands. Then add a scene to `app/play/scenes.blood` and look at it:
+  `tools/web.sh demo && tools/build.sh tools.shot.main && tools/shot.sh /tmp/pictures my-scene`.
+- **Real browsers and programs:** `tools/web-test.sh` for a change in `host/web/site/dom.js`, `tools/live.sh` for both clients at the real server.

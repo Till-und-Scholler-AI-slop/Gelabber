@@ -1,0 +1,16 @@
+/// The desktop window: lays the view tree out by the looks of `kit`, draws it with `pkg/ui`, and
+/// carries out the client's effects.
+Package {
+    name: "host.desk"
+    deps: [
+        Dep { name: "view" }
+        Dep { name: "kit" }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.shell", caps: [.Clock] }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "svg", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

@@ -1,0 +1,87 @@
+namespace app.play
+
+/// Every state that the pictures show too.
+priv fn everywhere(check: (Play) -> ()) {
+    let widths: [i64; 3] = [1280, 900, 390]
+    for width in widths {
+        let s = sample()
+        let p = Play.start(move s.fake, app.base.Begin { width, ..begin_wide() })
+        check(p)
+        if width == 390 {
+            p.press("allgemein")
+            check(p)
+        }
+        p.context("Passt mir auch")
+        check(p)
+        p.press("Löschen")
+        check(p)
+        p.press("Abbrechen")
+        if width == 390 { p.press("Zurück") }
+        for button in ["Server hinzufügen", "Textkanal erstellen"] {
+            p.press(button)
+            check(p)
+            p.press("Abbrechen")
+        }
+        p.press("Dein Konto")
+        p.press("Abmelden")
+        check(p)
+        p.press("Konto erstellen")
+        check(p)
+    }
+}
+
+test "every look on the screen is defined" {
+    let known: Set<str> = Set.new()
+    for l in app.shell.looks() { assert known.insert(l.name.clone()) }
+    let used: Set<str> = Set.new()
+    everywhere() { p => p.app.screen.root.looks(mut used) }
+    let missing: Vec<str> = []
+    for l in used.items_view() { if !known.contains(l) { missing.push(l.clone()) } }
+    assert used.len() > 60
+    assert missing == []
+}
+
+test "everything that can be used has a name for a screen reader" {
+    let nameless: Vec<str> = []
+    everywhere() { p => for n in p.app.screen.root.unnamed() { nameless.push(n.clone()) } }
+    assert nameless == []
+}
+
+test "a phone shows one pane at a time and finds its way back" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { width: 390, coarse: true, ..begin_wide() })
+    assert p.has("pläne")
+    assert !p.has("Nachricht an #allgemein")
+    p.press("allgemein")
+    assert p.has("Nachricht an #allgemein")
+    assert !p.has("pläne")
+    p.press("Mitglieder anzeigen")
+    assert p.says("@mira")
+    p.press("Zurück")
+    p.press("Zurück")
+    assert p.has("pläne")
+}
+
+test "the Tab key goes from the servers over the channels to the messages and the composer" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    let order = p.app.screen.root.tabs()
+    let want = ["Sofa", "Server hinzufügen", "Servermenü", "allgemein", "Dein Konto", "Mitglieder ausblenden", "Nachrichten", "Nachricht an #allgemein"]
+    let at: u64 = 0
+    for name in order { if at < want.len() && name == want[at] { at += 1 } }
+    assert at == want.len()
+}
+
+test "a client that is too old asks to be loaded again" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.cut(true)
+    p.app.input(NOW, .Closed)
+    p.app.input(NOW + 1000, .Timer { tag: app.base.TIMER })
+    p.app.input(NOW + 1000, .Opened)
+    p.app.input(NOW + 1000, .Text { text: std.json.encode(model.FromServer.Outdated { version: 2 }) })
+    let _ = p.app.effects()
+    assert p.says("Es gibt eine neue Version.")
+    let _ = p.app.act(NOW + 1000, p.app.screen.root.find(.Button, "Neu laden"), .Press, "")
+    assert p.app.effects().contains(app.base.Fx.Reload)
+}

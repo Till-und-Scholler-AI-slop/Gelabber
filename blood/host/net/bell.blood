@@ -1,0 +1,33 @@
+/// Wakes the window from another thread. The window can wait for a readable descriptor.
+namespace host.net
+
+@target(os: "linux", os: "macos")
+pub shareable extern service Pipes {
+    fn socketpair(domain: i32, kind: i32, protocol: i32, mut fds: std.sys.PipePair) -> i32 fails { std.os.Errno } = "socketpair";
+    fn recv(fd: i32, mut into: [u8], flags: i32) -> i64 fails { std.os.Errno } = "recv";
+    fn send(fd: i32, bytes: [u8], flags: i32) -> i64 fails { std.os.Errno } = "send";
+}
+
+const AF_UNIX: i32 = 1
+const SOCK_STREAM: i32 = 1
+
+/// Neither side ever waits: a full bell has rung already, and an empty one says nothing.
+fn dontwait() -> i32 { if std.os.target() is .MacOs { 0x80 } else { 0x40 } }
+
+@derive(Copy)
+pub struct Bell { pub hears: i32, rings: i32 }
+
+/// Lives as long as the program.
+pub fn Bell.new() -> Bell needs { Pipes } fails { std.os.Errno } {
+    let fds = std.sys.PipePair { read: -1, write: -1 }
+    let _ = Pipes.socketpair(AF_UNIX, SOCK_STREAM, 0, mut fds)?
+    Bell { hears: fds.read, rings: fds.write }
+}
+
+pub fn Bell.ring(b: Bell) needs { Pipes } { let _ = try Pipes.send(b.rings, [1], dontwait()) }
+
+/// Forgets all rings so far.
+pub fn Bell.quiet(b: Bell) needs { Pipes } {
+    let buf: [u8; 256] = [0; 256]
+    while (try Pipes.recv(b.hears, mut buf, dontwait())) is .Ok(n) && n == 256 {}
+}

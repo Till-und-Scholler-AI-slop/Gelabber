@@ -1,0 +1,11 @@
+/// Registering, signing in and out, and the person's own corner of the screen.
+Package {
+    name: "app.accounts"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit" }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

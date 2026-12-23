@@ -1,0 +1,13 @@
+/// The browser client with the fake server inside: one Wasm file that plays every example screen
+/// without a network. For pictures and for tests of the DOM script.
+Package {
+    name: "tools.demo"
+    deps: [
+        Dep { name: "view" }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.play", caps: [.Clock] }
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "app.fake", caps: [.Clock] }
+    ]
+    ffi: Ffi { symbols: ["app_*", "fake_*"] }
+}

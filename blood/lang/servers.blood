@@ -1,0 +1,37 @@
+namespace lang.servers
+
+pub const SERVERS: lang.Text = lang.Text { de: "Server", en: "Servers" }
+pub const NEW_SERVER: lang.Text = lang.Text { de: "Server erstellen", en: "Create server" }
+pub const ADD_SERVER: lang.Text = lang.Text { de: "Server hinzufügen", en: "Add a server" }
+pub const JOIN: lang.Text = lang.Text { de: "Beitreten", en: "Join" }
+pub const NUMBER: lang.Text = lang.Text { de: "Nummer des Servers", en: "Server number" }
+pub const NUMBER_HINT: lang.Text = lang.Text { de: "Wer schon dort ist, kopiert sie im Menü des Servers.", en: "Someone who is already there can copy it from the server's menu." }
+pub const NO_SUCH: lang.Text = lang.Text { de: "Einen Server mit dieser Nummer gibt es nicht.", en: "There is no server with this number." }
+pub const SERVER_MENU: lang.Text = lang.Text { de: "Servermenü", en: "Server menu" }
+pub const COPY_NUMBER: lang.Text = lang.Text { de: "Servernummer kopieren", en: "Copy server number" }
+pub const NEW_TEXT_ROOM: lang.Text = lang.Text { de: "Textkanal erstellen", en: "Create text channel" }
+pub const NEW_VOICE_ROOM: lang.Text = lang.Text { de: "Sprachkanal erstellen", en: "Create voice channel" }
+pub const ROOM_NAME_HINT: lang.Text = lang.Text { de: "Wird klein geschrieben, mit Bindestrichen statt Leerzeichen.", en: "Written in lower case, with hyphens instead of spaces." }
+pub const SERVER_NAME: lang.Text = lang.Text { de: "Name des Servers", en: "Server name" }
+pub const ROOMS: lang.Text = lang.Text { de: "Kanäle", en: "Channels" }
+pub const NEW_ROOM: lang.Text = lang.Text { de: "Kanal erstellen", en: "Create channel" }
+pub const ROOM_NAME: lang.Text = lang.Text { de: "Name des Kanals", en: "Channel name" }
+pub const KIND: lang.Text = lang.Text { de: "Art", en: "Type" }
+pub const TEXT_ROOM: lang.Text = lang.Text { de: "Text", en: "Text" }
+pub const VOICE_ROOM: lang.Text = lang.Text { de: "Sprache", en: "Voice" }
+pub const TEXT_ROOMS: lang.Text = lang.Text { de: "Textkanäle", en: "Text channels" }
+pub const VOICE_ROOMS: lang.Text = lang.Text { de: "Sprachkanäle", en: "Voice channels" }
+pub const MEMBERS: lang.Text = lang.Text { de: "Mitglieder", en: "Members" }
+pub const SHOW_MEMBERS: lang.Text = lang.Text { de: "Mitglieder anzeigen", en: "Show members" }
+pub const HIDE_MEMBERS: lang.Text = lang.Text { de: "Mitglieder ausblenden", en: "Hide members" }
+pub const NO_SERVER_TITLE: lang.Text = lang.Text { de: "Du bist noch auf keinem Server", en: "You are not on a server yet" }
+pub const NO_SERVER: lang.Text = lang.Text { de: "Erstelle einen Server für deine Gruppe oder lass dich auf einen einladen.", en: "Create a server for your group, or ask someone to invite you to theirs." }
+pub const NO_ROOM: lang.Text = lang.Text { de: "Dieser Server hat noch keinen Kanal.", en: "This server has no channel yet." }
+pub const VOICE_LATER: lang.Text = lang.Text { de: "Anrufe kann diese Version noch nicht.", en: "This version cannot make calls yet." }
+
+pub fn member_count(l: model.Language, n: u64) -> str {
+    match l {
+        .German => if n == 1 { "1 Mitglied" } else { "$n Mitglieder" }
+        .English => if n == 1 { "1 member" } else { "$n members" }
+    }
+}

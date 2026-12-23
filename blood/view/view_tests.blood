@@ -1,0 +1,217 @@
+namespace view
+
+@derive(Copy, Eq, Show)
+enum Say { A, B { n: u64 }, Load }
+
+@derive(Copy, Eq, Show)
+enum Outer { Part(Say), Own }
+
+impl Typed for Say { fn with_text(move m: Say, text: str) -> Say { m } }
+impl Typed for Outer { fn with_text(move m: Outer, text: str) -> Outer { m } }
+
+fn rows(mut b: Build<Say>, keys: Vec<u64>, stamp: u64) {
+    b.begin()
+    b.el(.List, "") { mut b =>
+        for k in keys {
+            b.memo(k + 1, stamp) { mut b =>
+                let on = b.on(.Press, Say.B(k))
+                b.node(Node { kind: .Item, on: [on] }) { mut b => b.run("row $k") }
+            }
+        }
+    }
+}
+
+fn order(s: Screen<Say>) -> str {
+    let out = ""
+    for k in s.root.kids[0].kids { out.push("${k.words()};") }
+    out
+}
+
+test "a new tree becomes the screen and its nodes answer" {
+    let b = Build.new<Say>()
+    let s = Screen.new<Say>()
+    rows(mut b, [1, 2, 3], 1)
+    s.show(mut b)
+    assert order(s) == "row 1;row 2;row 3;"
+    assert s.message(s.root.find(.Item, "row 2"), .Press, "") == .Some(Say.B(2))
+    assert s.message(s.root.find(.Item, "row 2"), .Context, "") == .None
+}
+
+test "the same tree again writes nothing, and kept rows still answer" {
+    let b = Build.new<Say>()
+    let s = Screen.new<Say>()
+    rows(mut b, [1, 2, 3], 1)
+    s.show(mut b)
+    let id = s.root.find(.Item, "row 2")
+    rows(mut b, [1, 2, 3], 1)
+    s.show(mut b)
+    assert s.ops == 0
+    assert b.tree.kept == 3
+    assert s.message(id, .Press, "") == .Some(Say.B(2))
+}
+
+test "a moved row keeps its id and moves once" {
+    let b = Build.new<Say>()
+    let s = Screen.new<Say>()
+    rows(mut b, [1, 2, 3, 4], 1)
+    s.show(mut b)
+    let id = s.root.find(.Item, "row 4")
+    rows(mut b, [4, 1, 2, 3], 1)
+    s.show(mut b)
+    assert order(s) == "row 4;row 1;row 2;row 3;"
+    assert s.root.find(.Item, "row 4") == id
+    assert s.ops == 1
+    rows(mut b, [3, 9], 2)
+    s.show(mut b)
+    assert order(s) == "row 3;row 9;"
+}
+
+/// Plays a patch as the browser does and answers the words of the page in order.
+struct Page { up: Map<u32, u32>, kids: Map<u32, Vec<u32>>, text: Map<u32, str> }
+
+fn Page.detach(mut p: Page, id: u32) {
+    if p.up.lookup(id) is .Some(up) {
+        let list = p.kids.lookup(up) ?? []
+        list.retain { k => k != id }
+        p.kids.insert(up, move list)
+    }
+}
+
+fn Page.put(mut p: Page, id: u32, up: u32, before: u32) {
+    p.detach(id)
+    let list = p.kids.lookup(up) ?? []
+    let out: Vec<u32> = []
+    for k in list {
+        if k == before { out.push(id) }
+        out.push(k)
+    }
+    if before == 0 { out.push(id) }
+    p.kids.insert(up, move out)
+    p.up.insert(id, up)
+}
+
+fn Page.apply(mut p: Page, patch: [u8]) {
+    let at: u64 = 0
+    let open: Vec<u32> = []
+    loop {
+        let op = patch[at]
+        if op == OP_END { return }
+        let id = word(patch, at + 1)
+        at += 5
+        match op {
+            OP_OPEN => { let n = word(patch, at + 1).to_u64(); at += 5 + n; p.kids.insert(id, []); let _ = p.text.remove(id); open.push(id) }
+            OP_RUN => {
+                let n = word(patch, at).to_u64()
+                p.text.insert(id, std.text.from_utf8_lossy(patch[at + 4..at + 4 + n]))
+                p.kids.insert(id, [])
+                at += 4 + n
+                if open.len() > 0 { p.put(id, open[open.len() - 1], 0) }
+            }
+            OP_CLOSE => { let _ = open.try_pop(); if open.len() > 0 { p.put(id, open[open.len() - 1], 0) } }
+            OP_PLACE => { p.put(id, word(patch, at), word(patch, at + 4)); at += 8 }
+            OP_REMOVE => p.detach(id)
+            OP_TEXT => { let n = word(patch, at).to_u64(); p.text.insert(id, std.text.from_utf8_lossy(patch[at + 4..at + 4 + n])); at += 4 + n }
+            OP_BITS | OP_FLAGS => at += 4
+            OP_SIZE => at += 8
+            _ => at += 4 + word(patch, at).to_u64()
+        }
+    }
+}
+
+fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24 }
+
+fn Page.words(p: Page, id: u32) -> str {
+    let out = p.text.lookup(id) ?? ""
+    for k in (p.kids.lookup(id) ?? []) { out.push(p.words(k)) }
+    out
+}
+
+test "tape: whatever changes, the patch gives the browser the same page" (_seed: u64, mut t: std.Tape) {
+    let b = Build.new<Say>()
+    let s = Screen.new<Say>()
+    let p = Page { up: Map.new(), kids: Map.new(), text: Map.new() }
+    p.kids.insert(1, [])
+    for _ in 0..t.uint_span(1, 12) {
+        let keys: Vec<u64> = []
+        for _ in 0..t.uint_span(0, 9) {
+            let k = t.uint_span(0, 12)
+            if !keys.contains(k) { keys.push(k) }
+        }
+        rows(mut b, keys, t.uint_span(0, 1))
+        s.show(mut b)
+        p.apply(s.out)
+        assert p.words(1) == s.root.words()
+        let want = ""
+        for k in keys { want.push("row $k") }
+        assert s.root.words() == want
+    }
+}
+
+test "a part draws with its own messages into the frame of the whole" {
+    let b = Build.new<Outer>()
+    let s = Screen.new<Outer>()
+    b.begin()
+    let own = b.on(.Press, Outer.Own)
+    b.leaf(Node { kind: .Button, label: "own", on: [own] })
+    b.part({ move m => Outer.Part(m) }) { mut b =>
+        let on = b.on(.Press, Say.B(7))
+        b.leaf(Node { kind: .Button, label: "part", on: [on] })
+    }
+    let last = b.on(.Press, Outer.Own)
+    b.leaf(Node { kind: .Button, label: "last", on: [last] })
+    s.show(mut b)
+    assert s.message(s.root.find(.Button, "part"), .Press, "") == .Some(Outer.Part(Say.B(7)))
+    assert s.message(s.root.find(.Button, "last"), .Press, "") == .Some(Outer.Own)
+}
+
+fn long(mut b: Build<Say>, mut s: Screen<Say>, from: u64, to: u64) {
+    b.begin()
+    b.feed(Node { kind: .Feed, key: 5, label: "rows", flags: STICKY }, to - from, { i => from + i + 1 }, { _i => 1 }) { i, mut b =>
+        b.words(.Article, "", "${from + i}")
+    }
+    s.show(mut b)
+}
+
+fn ends(s: Screen<Say>) -> (str, str, u64) {
+    let k = s.root.kids[0].kids.len()
+    (s.root.kids[0].kids[0].words(), s.root.kids[0].kids[k - 1].words(), k)
+}
+
+test "a feed mounts a few hundred rows, starts at its end and moves in steps" {
+    let b = Build.new<Say>()
+    let s = Screen.new<Say>()
+    long(mut b, mut s, 1000, 2000)
+    assert ends(s) == ("1760", "1999", MOUNT_MOST)
+    // A new row at the end pushes the oldest one out.
+    long(mut b, mut s, 1000, 2001)
+    assert ends(s) == ("1761", "2000", MOUNT_MOST)
+    assert b.tree.feeds.slide(0, true)
+    long(mut b, mut s, 1000, 2001)
+    assert ends(s) == ("1681", "1920", MOUNT_MOST)
+    // Older rows arrive above: the same rows stay mounted.
+    long(mut b, mut s, 900, 2001)
+    assert ends(s) == ("1681", "1920", MOUNT_MOST)
+    assert b.tree.feeds.show(0, 951)
+    long(mut b, mut s, 900, 2001)
+    assert ends(s) == ("900", "1139", MOUNT_MOST)
+    assert !b.tree.feeds.slide(0, true)
+    b.tree.feeds.to_end(0)
+    long(mut b, mut s, 900, 2001)
+    assert ends(s) == ("1761", "2000", MOUNT_MOST)
+    assert !b.tree.feeds.slide(0, false)
+}
+
+test "the focus stays inside the layer on top" {
+    let b = Build.new<Say>()
+    let s = Screen.new<Say>()
+    b.begin()
+    b.words(.Button, "", "under")
+    b.node(Node { kind: .Dialog, label: "box" }) { mut b =>
+        b.leaf(Node { kind: .Field, label: "name" })
+        b.leaf(Node { kind: .Button, label: "off", flags: DISABLED })
+        b.words(.Button, "", "ok")
+    }
+    s.show(mut b)
+    assert s.root.tabs() == ["name", "ok"]
+    assert s.root.unnamed().is_empty()
+}

@@ -1,0 +1,70 @@
+/// The part of a room's messages that this client has, from old to new without a hole.
+namespace app.base
+
+/// `rev` changes when the message does, so that a view knows what to draw again.
+pub struct Entry { message: model.Message, rev: u64 = 0 }
+
+pub struct History {
+    rows: Vec<Entry> = []
+    /// The server has more in this direction.
+    older: bool = false
+    newer: bool = false
+    /// The newest page arrived since the connection last started afresh.
+    fresh: bool = false
+}
+
+pub fn History.find(h: History, id: model.Id<model.Message>) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = h.rows.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if h.rows[mid].message.id.n < id.n { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < h.rows.len() && h.rows[lo].message.id == id { .Some(lo) } else { .None }
+}
+
+/// Puts a message where its id belongs. A message that is already there is replaced.
+pub fn History.put(mut h: History, move m: model.Message) {
+    if h.find(m.id) is .Some(at) {
+        if h.rows[at].message == m { return }
+        h.rows[at].message = move m
+        h.rows[at].rev += 1
+        return
+    }
+    let at = h.rows.len()
+    while at > 0 && h.rows[at - 1].message.id.n > m.id.n { at -= 1 }
+    let _ = try h.rows.insert(at, Entry { message: move m })
+}
+
+pub fn History.drop(mut h: History, id: model.Id<model.Message>) {
+    if h.find(id) is .Some(at) { let _ = try h.rows.remove(at) }
+}
+
+/// Joins a page that the server sent for `part` to what is there.
+pub fn History.page(mut h: History, part: model.Message.Part, move messages: Vec<model.Message>, older: bool, newer: bool) {
+    match part {
+        .Newest | .Around(_) => {
+            // What we had may be far away from this page, or hold messages that were deleted meanwhile.
+            let before = std.mem.replace(mut h.rows, [])
+            for m in messages {
+                let rev: u64 = 0
+                for e in before { if e.message.id == m.id { rev = if e.message == m { e.rev } else { e.rev + 1 } } }
+                h.rows.push(Entry { message: m.clone(), rev })
+            }
+            h.older = older
+            h.newer = newer
+            h.fresh = true
+        }
+        .Before(id) => {
+            // The answer to a question about a history that has been replaced since.
+            if h.rows.is_empty() || h.rows[0].message.id != id { return }
+            for m in messages { h.put(m.clone()) }
+            h.older = older
+        }
+        .After(id) => {
+            if h.rows.is_empty() || h.rows[h.rows.len() - 1].message.id != id { return }
+            for m in messages { h.put(m.clone()) }
+            h.newer = newer
+        }
+    }
+}

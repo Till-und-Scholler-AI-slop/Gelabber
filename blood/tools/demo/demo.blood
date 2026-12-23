@@ -1,0 +1,131 @@
+namespace tools.demo
+
+/// `Begin` with the scene to show.
+@derive(std.Json)
+struct Wanted { scene: str, width: i64, coarse: bool, dark: bool, language: str }
+
+struct Demo { play: app.play.Play, steps: str, patch: std.bytes.Bytes, fx: str = "[]" }
+
+fn Demo.done(mut d: Demo) -> u32 {
+    d.patch = std.mem.replace(mut d.play.patch, std.bytes.Bytes.new())
+    d.patch.push_byte(view.OP_END)
+    // The fake has taken the file already.
+    let fx = std.mem.replace(mut d.play.fake.done, [])
+    fx.retain { x => !(x is .Upload { .. }) }
+    d.fx = std.json.encode<Vec<app.base.Fx>>(fx)
+    d.patch.len().to_u32()
+}
+
+@export("app_begin")
+pub fn begin(json: [u8]) -> u64 {
+    let .Ok(w) = try std.json.decode<Wanted>(std.text.from_utf8_lossy(json)) else { return 0 }
+    let (play, steps) = app.play.scene(w.scene, app.base.Begin { width: w.width, coarse: w.coarse, dark: w.dark, language: w.language.clone(), ..app.play.begin_wide() })
+    let d = Demo { play: move play, steps: std.json.encode(steps), patch: std.bytes.Bytes.new() }
+    let _ = d.done()
+    std.hot.box_new<Demo>(move d)
+}
+
+/// The steps that lead into the scene, as JSON.
+@export("app_steps")
+pub fn steps(at: u64, mut out: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Demo>(at) else { return 0 }
+    let n = copy(d.steps, mut out)
+    std.hot.box_put<Demo>(at, move d)
+    n
+}
+
+/// The time stands still: `now` is not used.
+@export("app_input")
+pub fn input(at: u64, now: f64, json: [u8]) -> u32 {
+    let .Ok(i) = try std.json.decode<app.base.Input>(std.text.from_utf8_lossy(json)) else { return 0 }
+    let .Some(d) = std.hot.try_box_take<Demo>(at) else { return 0 }
+    d.play.tell(move i)
+    let n = d.done()
+    std.hot.box_put<Demo>(at, move d)
+    n
+}
+
+@export("app_act")
+pub fn act(at: u64, now: f64, id: u32, event: u32, text: [u8]) -> u32 {
+    if event.to_u64() >= view.EVENTS.len() { return 0 }
+    let .Some(d) = std.hot.try_box_take<Demo>(at) else { return 0 }
+    let n: u32 = if d.play.act(id, view.EVENTS[event.to_u64()], std.text.from_utf8_lossy(text)) { d.done() } else { 0 }
+    std.hot.box_put<Demo>(at, move d)
+    n
+}
+
+@export("app_patch")
+pub fn patch(at: u64, mut out: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Demo>(at) else { return 0 }
+    let n = copy(d.patch.view_of(), mut out)
+    std.hot.box_put<Demo>(at, move d)
+    n
+}
+
+@export("app_effects")
+pub fn effects(at: u64, mut out: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Demo>(at) else { return 0 }
+    let n = copy(d.fx, mut out)
+    std.hot.box_put<Demo>(at, move d)
+    n
+}
+
+/// Somebody else writes into the room "allgemein".
+@export("app_other")
+pub fn other(at: u64, text: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Demo>(at) else { return 0 }
+    let mira = d.play.fake.people[1].user.id
+    let room = d.play.app.s.core.room ?? d.play.fake.rooms[0].id
+    let _ = d.play.fake.write(mira, room, std.text.from_utf8_lossy(text))
+    d.play.settle()
+    let n = d.done()
+    std.hot.box_put<Demo>(at, move d)
+    n
+}
+
+/// Copies what fits. With an empty `out` it answers the length.
+fn copy(from: [u8], mut out: [u8]) -> u32 {
+    if out.len() == 0 { return from.len().to_u32() }
+    let n = std.num.min(from.len(), out.len())
+    let _ = std.slice.copy_bytes(mut out[0..n], from[0..n])
+    n.to_u32()
+}
+
+/// A fake server alone, for a test that answers a real browser's requests: `serve` takes the
+/// effects of the client as JSON and gives what the client hears.
+struct Server { fake: app.fake.Fake, out: str = "[]" }
+
+@export("fake_begin")
+pub fn fake_begin(now: f64) -> u64 {
+    let s = app.play.sample()
+    s.fake.now_ms = now.to_i64()
+    s.fake.me = .None
+    std.hot.box_new<Server>(Server { fake: std.mem.replace(mut s.fake, app.fake.Fake.new(0)) })
+}
+
+@export("fake_serve")
+pub fn fake_serve(at: u64, json: [u8]) -> u32 {
+    let .Ok(fx) = try std.json.decode<Vec<app.base.Fx>>(std.text.from_utf8_lossy(json)) else { return 0 }
+    let .Some(s) = std.hot.try_box_take<Server>(at) else { return 0 }
+    s.out = std.json.encode<Vec<app.base.Input>>(s.fake.serve(fx))
+    let n = s.out.len().to_u32()
+    std.hot.box_put<Server>(at, move s)
+    n
+}
+
+@export("fake_answer")
+pub fn fake_answer(at: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Server>(at) else { return 0 }
+    let n = copy(s.out, mut out)
+    std.hot.box_put<Server>(at, move s)
+    n
+}
+
+/// Cuts the connection.
+@export("fake_cut")
+pub fn fake_cut(at: u64) {
+    let .Some(s) = std.hot.try_box_take<Server>(at) else { return }
+    s.fake.cut(true)
+    let _ = s.fake.serve([])
+    std.hot.box_put<Server>(at, move s)
+}

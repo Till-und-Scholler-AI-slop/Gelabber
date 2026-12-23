@@ -1,0 +1,273 @@
+/// One paragraph with several styles: the text of a node, broken into lines, with the places that
+/// react to the pointer.
+namespace host.desk
+
+/// What a node hands down to its text.
+@derive(Copy, Eq, Hash, Show)
+pub struct Env {
+    text: kit.Type = .Body
+    strong: bool = false
+    ink: kit.Color = .Text
+    /// The ink while the pointer is over the control around it.
+    over: kit.Color = .None
+    center: bool = false
+    /// The text stays on one line; `cut` ends it in "…".
+    line: bool = false
+    cut: bool = false
+}
+
+const T_LINK: u32 = 1
+const T_MENTION: u32 = 2
+const T_CODE: u32 = 4
+const T_HIDDEN: u32 = 8
+const T_COMPOSING: u32 = 16
+const T_EMOJI: u32 = 32
+const T_SPOILER: u32 = 64
+
+/// A stretch of text that is a control of its own.
+pub struct Live { id: u32, href: str, name: str }
+
+pub struct Rich {
+    doc: ui.tokens.RichDoc
+    out: ui.tokens.RichLayout
+    /// The controls inside, by the number in the upper bits of a span's tag, less one.
+    live: Vec<Live> = []
+    /// Everything that `doc` was made from.
+    stamp: u64 = 0
+    /// The layout that used it last.
+    turn: u64 = 0
+    w: f32 = -1.0
+    /// How wide it would be on one line.
+    full: f32 = -1.0
+}
+
+@derive(Copy)
+struct Mark { bold: bool = false, italic: bool = false, strike: bool = false, tag: u32 = 0 }
+
+fn Env.style(e: Env, m: Mark) -> ui.tokens.TextStyle {
+    let (size, line, weight) = e.text.font()
+    let code = m.tag & T_CODE != 0
+    let pt: f32 = if code { size.to_f32() * 0.9 } else { size.to_f32() }
+    let flags: u8 = (if m.italic { ui.tokens.TEXT_FLAG_ITALIC } else { 0 }) | (if m.strike { ui.tokens.TEXT_FLAG_STRIKETHROUGH } else { 0 })
+    ui.tokens.TextStyle {
+        size: ui.tokens.Pt64 { raw: ui.engine.units(pt) }
+        line_height: ui.tokens.Pt64 { raw: ui.engine.units(line.to_f32()) }
+        letter_spacing: ui.tokens.Pt64 { raw: if e.text is .Caps { ui.engine.units(size.to_f32() * 0.06) } else { 0 } }
+        font: if code { .Mono } else { .Ui }
+        weight: if m.bold || e.strong { std.num.max(weight, 600) } else { weight }
+        align: if e.center { .Center } else { .Start }
+        wrap: if e.line || e.cut { .NoWrap } else { .Words }
+        overflow: if e.cut { .EllipsisEnd } else { .Clip }
+        direction: .Auto
+        flags
+    }
+}
+
+fn Rich.new(e: Env) -> Rich {
+    let doc = ui.tokens.RichDoc.new()
+    // Style 0 governs the paragraph: wrapping, direction and the height of an empty line.
+    let _ = doc.push_style(e.style(Mark {}))
+    Rich { doc: move doc, out: ui.tokens.RichLayout.new() }
+}
+
+fn Rich.put(mut r: Rich, text: view str, st: ui.tokens.TextStyle, tag: u32) {
+    if text.len() == 0 { return }
+    let ix: Option<u16> = .None
+    for i in 0..r.doc.styles.len() { if r.doc.styles[i] == st { ix = .Some(i.to_u16()) } }
+    let at: u16 = ix ?? (r.doc.push_style(st).ok() ?? 0)
+    let _ = r.doc.push_text_tagged(text, at, tag)
+}
+
+/// Adds text of one style, with its emoji as runs of their own.
+fn Rich.add(mut r: Rich, e: Env, text: view str, m: Mark) {
+    let caps = if e.text is .Caps { std.text.upper(text.to_owned()) } else { text.to_owned() }
+    let t: view str = caps
+    let st = e.style(m)
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < t.len() {
+        if t.byte(i) < 0x80 && (i + 1 == t.len() || t.byte(i + 1) < 0x80) {
+            i += 1
+            continue
+        }
+        let next = ui.next_utf8_cluster(t, i, t.len())
+        if is_emoji(t[i..next]) {
+            r.put(t[from..i], st, m.tag)
+            r.put(t[i..next], ui.tokens.TextStyle { flags: st.flags | EMOJI, ..st }, m.tag | T_EMOJI)
+            from = next
+        }
+        i = next
+    }
+    r.put(t[from..], st, m.tag)
+}
+
+/// The paragraph of a node that holds only text and inline kinds, or of a single run.
+fn Rich.of(n: view.Node, e: Env) -> Rich {
+    let r = Rich.new(e)
+    if n.kind is .Run { r.add(e, n.text, Mark {}) } else { r.gather(n, e, if n.kind is .Pre { Mark { tag: T_CODE } } else { Mark {} }) }
+    r
+}
+
+fn Rich.words(text: str, e: Env) -> Rich {
+    let r = Rich.new(e)
+    r.add(e, text, Mark {})
+    r
+}
+
+fn Rich.gather(mut r: Rich, n: view.Node, e: Env, m: Mark) {
+    for kid in n.kids {
+        match kid.kind {
+            .Run => r.add(e, kid.text, m)
+            .Strong => r.gather(kid, e, Mark { bold: true, ..m })
+            .Em => r.gather(kid, e, Mark { italic: true, ..m })
+            .Strike => r.gather(kid, e, Mark { strike: true, ..m })
+            .Code => r.gather(kid, e, Mark { tag: m.tag | T_CODE, ..m })
+            .Emoji => r.add(e, kid.label, m)
+            .Link => r.gather(kid, e, Mark { tag: r.part(kid) | T_LINK, ..m })
+            .Mention => r.gather(kid, e, Mark { bold: true, tag: r.part(kid) | T_MENTION, ..m })
+            .Spoiler => r.gather(kid, e, Mark { tag: r.part(kid) | T_SPOILER | (if kid.has(view.SHOWN) { 0 } else { T_HIDDEN }), ..m })
+            _ => r.gather(kid, e, m)
+        }
+    }
+}
+
+fn Rich.part(mut r: Rich, n: view.Node) -> u32 {
+    r.live.push(Live { id: n.id, href: n.href.clone(), name: n.name() })
+    r.live.len().to_u32() << 8
+}
+
+/// Breaks the text into lines of `width`. Does nothing when the width is the one it has.
+fn Rich.layout(mut r: Rich, width: f32, book: BookRef) needs { TextHost } {
+    if r.w == width { return }
+    let out = std.mem.replace(mut r.out, ui.tokens.RichLayout.new())
+    // Every pass may break lines elsewhere and so ask for new widths; a warm book needs one.
+    for _ in 0..64 {
+        let _ = ui.tokens.layout_rich(r.doc, ui.engine.units(width), book, mut out)
+        if !book.fill() { break }
+    }
+    r.out = move out
+    r.w = width
+}
+
+fn Rich.h(r: Rich) -> f32 { ui.engine.points(r.out.total_height) }
+
+/// How wide the text is when nothing breaks it. The half point keeps rounding from breaking a line.
+fn Rich.widest(mut r: Rich, book: BookRef) -> f32 needs { TextHost } {
+    if r.full < 0.0 {
+        r.layout(100_000.0, book)
+        let most: i64 = 0
+        for l in r.out.lines { most = std.num.max(most, l.width) }
+        r.full = std.f32.ceil(ui.engine.points(most) * 2.0) / 2.0
+    }
+    r.full
+}
+
+fn Rich.tag(r: Rich, p: ui.tokens.PositionedRun) -> u32 {
+    if p.is_ellipsis { return 0 }
+    if r.doc.items[p.item_ix.to_u64()] is .Text { span } { span.tag } else { 0 }
+}
+
+fn Rich.run(r: Rich, p: ui.tokens.PositionedRun) -> view str {
+    if p.is_ellipsis { return "…" }
+    let from = p.byte_start.to_u64()
+    r.doc.text[from..from + p.byte_len.to_u64()]
+}
+
+/// Width of the first `n` bytes of a run.
+fn Rich.prefix(r: Rich, p: ui.tokens.PositionedRun, n: u64) -> f32 needs { TextHost } {
+    if n == 0 { return 0.0 }
+    let st = r.doc.styles[p.style_ix.to_u64()]
+    let pt = st.size.raw.to_f32() / 64.0
+    let s: view str = r.doc.text[p.byte_start.to_u64()..p.byte_start.to_u64() + n]
+    if st.flags & EMOJI != 0 { return emoji_width(s, pt) }
+    TextHost.width(s, pt, face_of(st))
+}
+
+/// The byte nearest to a point.
+fn Rich.hit(r: Rich, x: f32, y: f32) -> u64 needs { TextHost } {
+    if r.out.lines.is_empty() { return 0 }
+    let li: u64 = 0
+    for i in 0..r.out.lines.len() { if ui.engine.units(y) >= r.out.lines[i].y { li = i } }
+    let line = r.out.lines[li]
+    let best: u64 = r.line_start(li)
+    let best_d: f32 = 1.0e9
+    for k in line.run_start..line.run_start + line.run_len {
+        let p = r.out.runs[k.to_u64()]
+        if p.is_ellipsis { continue }
+        let x0 = ui.engine.points(p.x)
+        let x1 = x0 + ui.engine.points(p.width)
+        let d: f32 = if x < x0 { x0 - x } else if x > x1 { x - x1 } else { 0.0 }
+        if d >= best_d { continue }
+        best_d = d
+        let len = p.byte_len.to_u64()
+        let base = p.byte_start.to_u64()
+        // Walk grapheme clusters, not bytes, and take the nearer edge.
+        let want = if line.rtl { x1 - x } else { x - x0 }
+        let at: u64 = 0
+        let before: f32 = 0.0
+        while at < len {
+            let next = ui.next_utf8_cluster(r.doc.text, base + at, base + len) - base
+            let w = r.prefix(p, next)
+            if want < (before + w) * 0.5 { break }
+            at = next
+            before = w
+        }
+        best = base + at
+    }
+    best
+}
+
+/// Where the text of a line starts. An empty line has no run and stands after the line break before it.
+fn Rich.line_start(r: Rich, li: u64) -> u64 {
+    let line = r.out.lines[li]
+    if line.run_len > 0 { return r.out.runs[line.run_start.to_u64()].byte_start.to_u64() }
+    let at: u64 = 0
+    let n: u64 = 0
+    for i in 0..r.out.lines.len() {
+        if i == li { break }
+        let l = r.out.lines[i]
+        if l.run_len > 0 {
+            let p = r.out.runs[(l.run_start + l.run_len - 1).to_u64()]
+            at = (p.byte_start + p.byte_len).to_u64()
+            n = 0
+        }
+        n += 1
+    }
+    // `n` line breaks lie between the last text and this line.
+    std.num.min(at + n, r.doc.text.len())
+}
+
+/// The caret before the byte `at`.
+fn Rich.caret(r: Rich, at: u64) -> ui.Rect needs { TextHost } {
+    let hit: u64 = 0
+    for i in 0..r.out.lines.len() { if r.line_start(i) <= at { hit = i } }
+    if r.out.lines.is_empty() { return ui.Rect.new(0.0, 0.0, 1.5, ui.engine.points(r.doc.styles[0].line_height.raw)) }
+    let line = r.out.lines[hit]
+    let x: f32 = 0.0
+    for k in line.run_start..line.run_start + line.run_len {
+        let p = r.out.runs[k.to_u64()]
+        let a = p.byte_start.to_u64()
+        let z = a + p.byte_len.to_u64()
+        if at >= a && at <= z {
+            let w = r.prefix(p, at - a)
+            x = if line.rtl { ui.engine.points(p.x + p.width) - w } else { ui.engine.points(p.x) + w }
+        } else if at > z { x = ui.engine.points(p.x + p.width) }
+    }
+    ui.Rect.new(x, ui.engine.points(line.y), 1.5, ui.engine.points(line.height))
+}
+
+/// Adds the rectangles that a selection of the bytes `a..z` covers.
+fn Rich.marks(r: Rich, a: u64, z: u64, mut out: Vec<ui.Rect>) needs { TextHost } {
+    for line in r.out.lines {
+        for k in line.run_start..line.run_start + line.run_len {
+            let p = r.out.runs[k.to_u64()]
+            let from = p.byte_start.to_u64()
+            let to = from + p.byte_len.to_u64()
+            if p.is_ellipsis || to <= a || from >= z { continue }
+            let x0: f32 = if a > from { r.prefix(p, a - from) } else { 0.0 }
+            let x1: f32 = if z < to { r.prefix(p, z - from) } else { ui.engine.points(p.width) }
+            let left = if line.rtl { ui.engine.points(p.x + p.width) - x1 } else { ui.engine.points(p.x) + x0 }
+            out.push(ui.Rect.new(left, ui.engine.points(line.y), x1 - x0, ui.engine.points(line.height)))
+        }
+    }
+}

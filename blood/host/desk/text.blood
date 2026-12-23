@@ -1,0 +1,154 @@
+/// Text measurement as a service, so that the same paragraphs are laid out with real fonts and in tests.
+namespace host.desk
+
+pub const FACE_ITALIC: u8 = 16
+pub const FACE_BOLD_ITALIC: u8 = 17
+
+/// Marks a run as a colour emoji in `TextStyle.flags`. `pkg/ui` paints glyphs in one colour, so an emoji
+/// keeps its place in the line and is drawn there as a picture.
+const EMOJI: u8 = 64
+
+/// The room that emoji take in a line, the same on every system.
+fn emoji_width(text: view str, pt: f32) -> f32 {
+    let n: f32 = 0.0
+    let at: u64 = 0
+    while at < text.len() {
+        at = ui.next_utf8_cluster(text, at, text.len())
+        n += 1.0
+    }
+    n * pt * 1.35
+}
+
+/// Whether a grapheme cluster shows as a colour picture: a pictograph, a flag, or `U+FE0F`.
+fn is_emoji(cluster: view str) -> bool {
+    let at: u64 = 0
+    while at < cluster.len() {
+        let d = std.text.decode_char(cluster, at)
+        if d.c >= 0x1F000 && d.c < 0x1FB00 || d.c == 0xFE0F || d.c == 0x2705 || d.c == 0x274C || d.c == 0x2728 || d.c == 0x2615 { return true }
+        at += d.len
+    }
+    false
+}
+
+@derive(Copy)
+pub struct FaceMetrics { ascent: f32, descent: f32 }
+
+pub service TextHost {
+    fn width(text: [u8], pt: f32, face: u8) -> f32;
+    fn metrics(pt: f32, face: u8) -> FaceMetrics;
+}
+
+/// Measures with the fonts of the window `host`.
+pub layer TextHost.Live(host: u64): TextHost needs { ui.WindowHost } {
+    fn width(text: [u8], pt: f32, face: u8) -> f32 {
+        let family: Vec<u8> = []
+        ui.WindowHost.measure_text(host, text, pt, face.to_u64(), family.view_of())
+    }
+    fn metrics(pt: f32, face: u8) -> FaceMetrics {
+        let m: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        let n = ui.WindowHost.font_metrics(host, pt, face.to_u64(), mut m)
+        if n < 2 { FaceMetrics { ascent: pt * 0.95, descent: pt * 0.25 } } else { FaceMetrics { ascent: m[0], descent: m[1] } }
+    }
+}
+
+/// Every character is half an em wide, so the numbers in tests are exact.
+pub layer TextHost.Fixed: TextHost {
+    fn width(text: [u8], pt: f32, _face: u8) -> f32 {
+        let n: u64 = 0
+        for b in text { if b & 0xC0 != 0x80 { n += 1 } }
+        n.to_f32() * pt * 0.5
+    }
+    fn metrics(pt: f32, _face: u8) -> FaceMetrics { FaceMetrics { ascent: pt * 0.95, descent: pt * 0.25 } }
+}
+
+/// Word widths by face, size and text. `layout_rich` is pure and may only look widths up; a miss is
+/// written down here, measured by the caller, and the paragraph is laid out again.
+struct WidthBook {
+    seen: Map<u64, i64> = Map.new()
+    asc: Map<u64, (i64, i64)> = Map.new()
+    misses: Vec<(str, u16, u8)> = []
+    metric_misses: Vec<(u16, u8)> = []
+}
+
+const FACE_EMOJI: u8 = 255
+
+fn width_key(text: view str, size: u16, face: u8) -> u64 { std.hash.xxh64(text, size.to_u64() << 8 | face.to_u64()) }
+
+/// A handle on a `std.hot` box: `Copy`, and writable through the pure `RichMeasurer` trait.
+@derive(Copy)
+pub struct BookRef { raw: u64 }
+
+pub fn BookRef.open() -> BookRef { BookRef { raw: std.hot.box_new(WidthBook {}) } }
+pub fn BookRef.close(b: BookRef) { std.hot.box_drop<WidthBook>(b.raw) }
+
+/// Forgets every width, for when the fonts change.
+pub fn BookRef.clear(b: BookRef) {
+    std.hot.with_box_mut<WidthBook, ()>(b.raw) { mut w =>
+        w.seen = Map.new()
+        w.asc = Map.new()
+    }
+}
+
+/// The face that `pkg/ui` draws a style with.
+fn face_of(s: ui.tokens.TextStyle) -> u8 {
+    if s.flags & EMOJI != 0 { return FACE_EMOJI }
+    if s.font is .Mono { return ui.FACE_MONO }
+    if s.is_italic() { return if s.weight >= 600 { FACE_BOLD_ITALIC } else { FACE_ITALIC } }
+    if s.weight >= 700 { ui.FACE_BOLD } else if s.weight >= 600 { ui.FACE_SEMIBOLD } else if s.weight >= 500 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+}
+
+fn size_key(s: ui.tokens.TextStyle) -> u16 { s.size.raw.to_u16() }
+
+impl ui.tokens.RichMeasurer for BookRef {
+    fn measure_text(b: BookRef, text: view str, style: ui.tokens.TextStyle) -> i64 {
+        let face = face_of(style)
+        let size = size_key(style)
+        let key = width_key(text, size, face)
+        std.hot.with_box_mut<WidthBook, i64>(b.raw) { mut w =>
+            match w.seen.lookup(key) {
+                .Some(v) => v
+                .None => {
+                    w.misses.push((text.to_owned(), size, face))
+                    text.len().to_i64() * size.to_i64() / 2
+                }
+            }
+        }
+    }
+    fn metrics(b: BookRef, style: ui.tokens.TextStyle) -> ui.tokens.RichFontMetrics {
+        let face = face_of(style)
+        let size = size_key(style)
+        std.hot.with_box_mut<WidthBook, ui.tokens.RichFontMetrics>(b.raw) { mut w =>
+            match w.asc.lookup(size.to_u64() << 8 | face.to_u64()) {
+                .Some((a, d)) => ui.tokens.RichFontMetrics { ascent: a, descent: d }
+                .None => {
+                    w.metric_misses.push((size, face))
+                    ui.tokens.RichFontMetrics { ascent: size.to_i64(), descent: size.to_i64() / 4 }
+                }
+            }
+        }
+    }
+}
+
+/// Measures what the last layout missed. True when the layout has to run again.
+fn BookRef.fill(b: BookRef) -> bool needs { TextHost } {
+    let (texts, faces) = std.hot.with_box_mut<WidthBook, (Vec<(str, u16, u8)>, Vec<(u16, u8)>)>(b.raw) { mut w =>
+        (std.mem.take(mut w.misses), std.mem.take(mut w.metric_misses))
+    }
+    if texts.is_empty() && faces.is_empty() { return false }
+    let widths: Vec<(u64, i64)> = []
+    for t in texts {
+        let pt = t.1.to_f32() / 64.0
+        let w = if t.2 == FACE_EMOJI { emoji_width(t.0, pt) } else { TextHost.width(t.0, pt, t.2) }
+        widths.push((width_key(t.0, t.1, t.2), (w * 64.0 + 0.5).to_i64()))
+    }
+    let mets: Vec<(u64, i64, i64)> = []
+    for f in faces {
+        let m = TextHost.metrics(f.0.to_f32() / 64.0, if f.1 == FACE_EMOJI { ui.FACE_REGULAR } else { f.1 })
+        mets.push((f.0.to_u64() << 8 | f.1.to_u64(), (m.ascent * 64.0 + 0.5).to_i64(), (m.descent * 64.0 + 0.5).to_i64()))
+    }
+    std.hot.with_box_mut<WidthBook, ()>(b.raw) { mut w =>
+        for x in widths { w.seen.insert(x.0, x.1) }
+        for m in mets { w.asc.insert(m.0, (m.1, m.2)) }
+    }
+    true
+}

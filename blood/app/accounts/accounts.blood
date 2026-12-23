@@ -1,0 +1,126 @@
+namespace app.accounts
+
+pub struct State {
+    /// The form makes a new account instead of signing in.
+    register: bool = false
+    email: str = ""
+    password: str = ""
+    name: str = ""
+    username: str = ""
+    busy: bool = false
+    /// What the server or the form itself did not like.
+    wrong: Option<model.Refusal> = .None
+    offline: bool = false
+    menu: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Switch
+    Email { text: str }
+    Password { text: str }
+    Name { text: str }
+    Username { text: str }
+    Enter
+    Menu
+    Shut
+    SignOut
+    Dark
+    Language
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match m {
+            .Email { .. } => .Email { text: text.clone() }
+            .Password { .. } => .Password { text: text.clone() }
+            .Name { .. } => .Name { text: text.clone() }
+            .Username { .. } => .Username { text: text.clone() }
+            _ => m
+        }
+    }
+}
+
+const ENTER: str = "accounts.enter"
+const LEAVE: str = "accounts.leave"
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Switch => {
+            s.register = !s.register
+            s.wrong = .None
+            s.offline = false
+        }
+        .Email { text } => s.email = move text
+        .Password { text } => s.password = move text
+        .Name { text } => s.name = move text
+        .Username { text } => s.username = move text
+        .Enter => enter(mut s, mut c)
+        .Menu => s.menu = !s.menu
+        .Shut => s.menu = false
+        .SignOut => {
+            s.menu = false
+            c.fx.push(.Http { tag: LEAVE.clone(), method: "POST", path: "/api/sign-out", body: "" })
+        }
+        .Dark => {
+            s.menu = false
+            let dark = !c.is_dark()
+            c.dark = .Some(dark)
+            c.save("dark", if dark { "yes" } else { "no" })
+            c.look()
+        }
+        .Language => {
+            s.menu = false
+            c.language = match c.language { .German => .English, .English => .German }
+            c.save("language", match c.language { .German => "de", .English => "en" })
+            c.look()
+        }
+    }
+}
+
+fn enter(mut s: State, mut c: app.base.Core) {
+    if s.busy { return }
+    s.offline = false
+    let form = model.Account.Register { email: s.email.clone(), password: s.password.clone(), name: s.name.clone(), username: s.username.clone(), language: c.language }
+    let checked = if s.register { try model.Account.check(form) } else { try check_sign_in(form) }
+    s.wrong = checked.err()
+    if s.wrong.is_some() { return }
+    s.busy = true
+    let (path, body) = if s.register { ("/api/register", std.json.encode(form)) } else {
+        ("/api/sign-in", std.json.encode(model.Account.SignIn { email: s.email.clone(), password: s.password.clone() }))
+    }
+    c.fx.push(.Http { tag: ENTER.clone(), method: "POST", path, body: move body })
+}
+
+/// Only what is empty: a rule about good passwords helps nobody who already has one.
+fn check_sign_in(r: model.Account.Register) fails { model.Refusal } {
+    if r.email.trim().is_empty() { fail .Bad { field: .Email, why: .Empty } }
+    if r.password.is_empty() { fail .Bad { field: .Password, why: .Empty } }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Http { tag, status, body } => {
+            if tag == ENTER {
+                if status / 100 == 2 {
+                    c.link.open(c.now_ms, mut c.fx)
+                    return
+                }
+                s.busy = false
+                if status == 0 { s.offline = true } else { s.wrong = .Some((try std.json.decode<model.Refusal>(body)).ok() ?? model.Refusal.Broken) }
+            }
+            if tag == LEAVE {
+                if status == 0 {
+                    c.say(c.t(lang.OFFLINE))
+                    return
+                }
+                c.link.leave(mut c.fx)
+                c.forget()
+            }
+        }
+        // The password must not stay in memory once it has done its work.
+        .Started => s = State {}
+        .SignedOut => s = State { email: s.email.clone() }
+        _ => {}
+    }
+}

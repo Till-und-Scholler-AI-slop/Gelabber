@@ -1,0 +1,256 @@
+/// Typing in the field that has the focus: caret, selection, undo and input methods. The text itself
+/// belongs to the client; an edit answers what it should become.
+namespace host.desk
+
+@derive(Copy, Eq, Show)
+pub enum Go { Left, Right, WordLeft, WordRight, Up, Down, LineStart, LineEnd, Start, End }
+
+@derive(Eq, Show)
+pub enum EditOp {
+    Type { text: str }
+    /// What an input method shows before it commits.
+    Preedit { text: str, caret: u64 }
+    Move { to: Go, extend: bool }
+    Click { x: f32, y: f32, extend: bool, clicks: u32 }
+    DragTo { x: f32, y: f32 }
+    Backspace, Delete, All, Copy, Cut, Paste, Undo, Redo
+}
+
+struct Snap { text: str, at: u64 }
+
+pub struct Editor {
+    /// The node of the field, or 0 while none has the focus.
+    pub id: u32 = 0
+    pub caret: u64 = 0
+    pub anchor: u64 = 0
+    preedit: str = ""
+    preedit_caret: u64 = 0
+    /// The field shows dots.
+    secret: bool = false
+    /// Where the caret and the selection are drawn, against the first line.
+    caret_box: ui.Rect = ui.Rect.zero()
+    marks: Vec<ui.Rect> = []
+    /// How far the text is moved so that the caret stays in sight.
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    undo: Vec<Snap> = []
+    redo: Vec<Snap> = []
+    typing: bool = false
+}
+
+/// What an edit wants: a new text for the client, and a text for the clipboard.
+pub struct Edited { text: Option<str> = .None, copy: Option<str> = .None }
+
+const DOT: str = "•"
+
+fn dots(text: view str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        at = ui.next_utf8_cluster(text, at, text.len())
+        out.push(DOT)
+    }
+    out
+}
+
+/// The place in the text that is drawn for a place in the real one.
+fn Editor.drawn(e: Editor, text: str, at: u64) -> u64 { if e.secret { dots(text[0..at]).len() } else { at } }
+
+fn Editor.real(e: Editor, text: str, at: u64) -> u64 {
+    if !e.secret { return at }
+    let i: u64 = 0
+    for _ in 0..at / DOT.len() { if i < text.len() { i = ui.next_utf8_cluster(text, i, text.len()) } }
+    i
+}
+
+fn Editor.span(e: Editor) -> (u64, u64) { if e.caret < e.anchor { (e.caret, e.anchor) } else { (e.anchor, e.caret) } }
+
+/// The client may have changed the text, for example emptied it after sending.
+fn Editor.fit(mut e: Editor, text: str) {
+    e.caret = text.floor_char_boundary(std.num.min(e.caret, text.len()))
+    e.anchor = text.floor_char_boundary(std.num.min(e.anchor, text.len()))
+}
+
+fn blank(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' }
+
+fn Editor.target(e: Editor, text: str, r: Rich, to: Go) -> u64 needs { TextHost } {
+    let n = text.len()
+    let i = e.caret
+    match to {
+        .Left => if i == 0 { 0 } else { ui.prev_utf8_cluster(text, 0, i) }
+        .Right => if i >= n { n } else { ui.next_utf8_cluster(text, i, n) }
+        .WordLeft => {
+            while i > 0 && blank(text.byte(i - 1)) { i -= 1 }
+            while i > 0 && !blank(text.byte(i - 1)) { i -= 1 }
+            i
+        }
+        .WordRight => {
+            while i < n && blank(text.byte(i)) { i += 1 }
+            while i < n && !blank(text.byte(i)) { i += 1 }
+            i
+        }
+        .Up => if e.caret_box.y < 2.0 { 0 } else { e.real(text, r.hit(e.caret_box.x, e.caret_box.y - 2.0)) }
+        .Down => {
+            let y = e.caret_box.y + e.caret_box.h + 2.0
+            if y > r.h() { n } else { e.real(text, r.hit(e.caret_box.x, y)) }
+        }
+        .LineStart => {
+            while i > 0 && text.byte(i - 1) != '\n' { i -= 1 }
+            i
+        }
+        .LineEnd => {
+            while i < n && text.byte(i) != '\n' { i += 1 }
+            i
+        }
+        .Start => 0
+        .End => n
+    }
+}
+
+fn Editor.remember(mut e: Editor, text: str, typing: bool) {
+    // Typing runs together into one step; anything else starts a new one.
+    if !typing || !e.typing { e.undo.push(Snap { text: text.clone(), at: e.caret }) }
+    e.typing = typing
+    e.redo.clear()
+}
+
+fn Editor.replace(mut e: Editor, text: str, a: u64, z: u64, with: str) -> Edited {
+    e.caret = a + with.len()
+    e.anchor = e.caret
+    Edited { text: .Some("${text[0..a]}$with${text[z..]}") }
+}
+
+/// Applies `op` to `text`, which is drawn as `r`. The caller reads the clipboard for a paste and
+/// comes back with typing.
+pub fn Editor.edit(mut e: Editor, text: str, r: Rich, op: EditOp) -> Edited needs { TextHost } {
+    let (a, z) = e.span()
+    match op {
+        .Type { text: with } => {
+            e.preedit = ""
+            e.remember(text, true)
+            return e.replace(text, a, z, with)
+        }
+        .Preedit { text: shown, caret } => {
+            e.preedit = shown.clone()
+            e.preedit_caret = caret
+        }
+        .Move { to, extend } => {
+            e.typing = false
+            let at = if !extend && a != z && to is .Left { a } else if !extend && a != z && to is .Right { z } else { e.target(text, r, to) }
+            e.caret = at
+            if !extend { e.anchor = at }
+        }
+        .Click { x, y, extend, clicks } => {
+            e.typing = false
+            e.caret = e.real(text, r.hit(x + e.dx, y + e.dy))
+            if !extend { e.anchor = e.caret }
+            if clicks == 2 {
+                e.caret = e.target(text, r, .WordLeft)
+                e.anchor = e.caret
+                e.caret = e.target(text, r, .WordRight)
+            }
+            if clicks >= 3 {
+                e.anchor = e.target(text, r, .LineStart)
+                e.caret = e.target(text, r, .LineEnd)
+            }
+        }
+        .DragTo { x, y } => e.caret = e.real(text, r.hit(x + e.dx, y + e.dy))
+        .Backspace => if z > 0 {
+            e.remember(text, false)
+            return e.replace(text, if a != z { a } else { ui.prev_utf8_cluster(text, 0, a) }, z, "")
+        }
+        .Delete => if a != z || z < text.len() {
+            e.remember(text, false)
+            return e.replace(text, a, if a != z { z } else { ui.next_utf8_cluster(text, z, text.len()) }, "")
+        }
+        .All => {
+            e.anchor = 0
+            e.caret = text.len()
+        }
+        .Copy => if a != z && !e.secret { return Edited { copy: .Some(text[a..z].clone()) } }
+        .Cut => if a != z && !e.secret {
+            e.remember(text, false)
+            return Edited { copy: .Some(text[a..z].clone()), ..e.replace(text, a, z, "") }
+        }
+        .Paste => {}
+        .Undo => if e.undo.try_pop() is .Some(s) {
+            e.redo.push(Snap { text: text.clone(), at: e.caret })
+            return e.restore(s)
+        }
+        .Redo => if e.redo.try_pop() is .Some(s) {
+            e.undo.push(Snap { text: text.clone(), at: e.caret })
+            return e.restore(s)
+        }
+    }
+    Edited {}
+}
+
+fn Editor.restore(mut e: Editor, s: Snap) -> Edited {
+    e.caret = s.at
+    e.anchor = s.at
+    e.typing = false
+    Edited { text: .Some(s.text.clone()) }
+}
+
+/// The paragraph of the field: its text, with what an input method shows at the caret.
+fn Editor.rich(e: Editor, text: str, env: Env, secret: bool) -> Rich {
+    let r = Rich.new(env)
+    let t = if secret { dots(text) } else { text.clone() }
+    if e.preedit.is_empty() { r.add(env, t, Mark {}) } else {
+        let at = e.drawn(text, e.caret)
+        r.add(env, t[0..at], Mark {})
+        r.add(env, e.preedit, Mark { tag: T_COMPOSING })
+        r.add(env, t[at..], Mark {})
+    }
+    r
+}
+
+/// Places the caret and the selection after `r` was laid out, and keeps the caret inside `w` by `h`.
+fn Editor.place(mut e: Editor, text: str, r: Rich, w: f32, h: f32) needs { TextHost } {
+    let (a, z) = e.span()
+    e.caret_box = r.caret(e.drawn(text, e.caret) + (if e.preedit.is_empty() { 0 } else { e.preedit_caret }))
+    e.marks.clear()
+    if a != z {
+        let marks: Vec<ui.Rect> = []
+        r.marks(e.drawn(text, a), e.drawn(text, z), mut marks)
+        e.marks = move marks
+    }
+    let c = e.caret_box
+    if c.x - e.dx > w - 2.0 { e.dx = c.x - w + 2.0 }
+    if c.x < e.dx { e.dx = c.x }
+    if c.y + c.h - e.dy > h { e.dy = c.y + c.h - h }
+    if c.y < e.dy { e.dy = c.y }
+    // A text that became shorter does not leave an empty field behind.
+    e.dy = std.num.max<f32>(0.0, std.num.min<f32>(e.dy, r.h() - h))
+}
+
+/// What a key does in a text, or `.None` if it is no key for texts. The systems send a letter as text
+/// while an input method is on and as a key otherwise, and the space bar always as a key.
+fn key_edit(key: ui.KeyIn, mods: ui.Mods) -> Option<EditOp> {
+    let mac = std.os.target() is .MacOs
+    let cmd = if mac { mods.cmd } else { mods.ctrl }
+    let word = if mac { mods.opt } else { mods.ctrl }
+    let extend = mods.shift
+    let op: EditOp = match key {
+        .Left => .Move { to: if mac && cmd { .LineStart } else if word { .WordLeft } else { .Left }, extend }
+        .Right => .Move { to: if mac && cmd { .LineEnd } else if word { .WordRight } else { .Right }, extend }
+        .Up => .Move { to: if mac && cmd { .Start } else { .Up }, extend }
+        .Down => .Move { to: if mac && cmd { .End } else { .Down }, extend }
+        .Home => .Move { to: .LineStart, extend }
+        .End => .Move { to: .LineEnd, extend }
+        .Backspace => .Backspace
+        .Delete => .Delete
+        .Space => if cmd { return .None } else { .Type { text: " " } }
+        .Char { ch } => {
+            if !cmd {
+                if mods.ctrl { return .None }
+                let t = ""
+                t.push_char(std.text.Char(ch))
+                .Type { text: move t }
+            } else if ch == 'a' { .All } else if ch == 'c' { .Copy } else if ch == 'x' { .Cut } else if ch == 'v' { .Paste }
+            else if ch == 'z' { if extend { .Redo } else { .Undo } } else if ch == 'y' { .Redo } else { return .None }
+        }
+        _ => return .None
+    }
+    .Some(move op)
+}
