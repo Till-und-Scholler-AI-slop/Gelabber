@@ -911,6 +911,10 @@ pub enum ServerFrame {
     /// them again. Only to that account's own sockets.
     #[serde(rename = "ns")]
     NotificationSettings,
+    /// How the account's clients show messages changed on some device
+    /// (GEL-244): fetch it again. Only to that account's own sockets.
+    #[serde(rename = "ds")]
+    DisplaySettings,
     /// Read positions moved on some device (issue #244): the account's
     /// other sockets clear badges and notifications without asking.
     #[serde(rename = "rd")]
@@ -1820,6 +1824,8 @@ pub enum RequestEvent {
 pub enum UserFrame {
     #[serde(rename = "ns")]
     NotificationSettings,
+    #[serde(rename = "ds")]
+    DisplaySettings,
     #[serde(rename = "rd")]
     Read { d: Vec<ReadSync> },
     #[serde(rename = "lc")]
@@ -1946,6 +1952,7 @@ impl UserFrame {
     pub fn for_sockets(self) -> Option<ServerFrame> {
         Some(match self {
             UserFrame::NotificationSettings => ServerFrame::NotificationSettings,
+            UserFrame::DisplaySettings => ServerFrame::DisplaySettings,
             UserFrame::Read { d } => ServerFrame::Read { d },
             UserFrame::Locale { l } => ServerFrame::Locale { l },
             UserFrame::PresenceMode { m, u } => ServerFrame::PresenceMode { m, u },

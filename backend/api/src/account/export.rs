@@ -914,6 +914,7 @@ impl Archive {
             .bind(user_id)
             .fetch_all(&db),
         )?;
+        let display_settings = self.wait(crate::display_settings::load(&db, user_id))?;
         let sessions: Vec<SessionRow> = self.wait(
             sqlx::query_as(
                 "SELECT device_client AS client, device_os AS os, device_version AS version, \
@@ -1063,6 +1064,8 @@ impl Archive {
                 "themes": themes.map(|document| document.0),
                 "gif_favourites": gif_favourites,
                 "notification_settings": notification_settings,
+                // How the person's apps show messages (GEL-244).
+                "display_settings": display_settings,
                 "sessions": sessions,
                 "servers": servers,
                 "invites": invites,

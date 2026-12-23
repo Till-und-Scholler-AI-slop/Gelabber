@@ -235,6 +235,16 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     .await
     .unwrap();
 
+    // How her apps show messages (GEL-244).
+    let res = ada
+        .send(
+            Method::PUT,
+            "/api/me/display-settings",
+            Some(json!({ "reactions": false })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
     // A server of Bob's that Ada joins and writes in.
     let res = bob
         .send(
@@ -536,6 +546,11 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(passkey["name"], "MacBook", "{account}");
     assert!(passkey["created_at"].is_string() && passkey["last_used_at"].is_null());
     assert_eq!(passkey.as_object().unwrap().len(), 3, "{passkey}");
+    assert_eq!(
+        account["display_settings"],
+        json!({ "autoplay_gifs": true, "link_previews": true, "reactions": false }),
+        "{account}"
+    );
     let favourite = &account["gif_favourites"][0];
     assert_eq!(favourite["gif"]["title"], "Hammer", "{account}");
     assert!(favourite["created_at"].is_string(), "{favourite}");

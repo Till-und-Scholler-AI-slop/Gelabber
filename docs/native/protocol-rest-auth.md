@@ -498,6 +498,8 @@ All card keys are always present (serialised `null` when unset, `card_tinted` `f
 | `PUT /api/me/locale` | `pages/AppearanceSettings.tsx` (Sprache) | `{"locale":"en"}` | `200 {"locale":"en"}`; every socket of the account gets `{"op":"lc","l":"en"}` (protocol-gateway §3). Push titles and account mail follow from the next one on | `422 validation_failed` with `fields.locale` `required` (missing or `null`) \| `invalid`; `401 unauthenticated` (also if the row vanished); `403 csrf_invalid` |
 | `GET /api/me/typing-style` (v0.23, GEL-81) | `messages/typingStyle.ts` (Einstellungen → Chat) | — | `200 {"style":"dots"\|"pulse"\|"still"}`, `dots` by default | `401 unauthenticated` |
 | `PUT /api/me/typing-style` | same | `{"style":"pulse"}` | `200` as GET; the account's typing frames carry it from the next one on (protocol-gateway §6.2) | `422 validation_failed` with `fields.style` `required` \| `invalid`; `401 unauthenticated` |
+| `GET /api/me/display-settings` (v0.32, GEL-244) | `messages/displaySettings.ts` (Einstellungen → Darstellung → Nachrichten) | — | `200 {"autoplay_gifs":true,"link_previews":true,"reactions":true}`, all `true` by default. A v0.31 server answers `404`: clients then show everything and hide the switches | `401 unauthenticated` |
+| `PUT /api/me/display-settings` | same | any of the three, e.g. `{"reactions":false}`; an absent one stays as it is | `200` as GET; every socket of the account gets `{"op":"ds"}` (protocol-gateway §3) | `401 unauthenticated` |
 
 ### 3.3 Account themes (`backend/api/src/themes.rs`; web `web/src/theme/account.ts:119-240`, `web/src/theme/model.ts:23-30`)
 
@@ -574,6 +576,7 @@ account.json                                { id, email, name, username (v0.22),
                                               notifications_hide_content, locale, operator_badge: bool | null (v0.29, GEL-106; null: never chosen),
                                               themes: <account theme document | null>,
                                               notification_settings: [ {scope_kind, scope_id, level, muted, muted_until, voice, suppress_everyone, updated_at} ],
+                                              display_settings: {autoplay_gifs, link_previews, reactions},  // v0.32 (GEL-244)
                                               sessions: [ {client, os, created_at, last_used_at} ],   live sessions only
                                               servers: [ {id, name, owner: bool, joined_at, nickname, bio, pronouns,
                                                           roles: [ {id, name, self_assignable: bool} ]} ],

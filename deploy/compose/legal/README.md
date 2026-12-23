@@ -89,6 +89,11 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   them with the name, the picture or the profile, for the name also someone
   the person blocks. They stay until the person changes them or the account
   is deleted. The data export contains them.
+- **How messages are shown:** a person can choose whether GIFs play on their
+  own and whether they see link previews and reactions. The server stores
+  the three choices until the person changes them or their account is
+  deleted, and their browser keeps a copy. Only the person sees them. The
+  data export contains them.
 - **Servers and folders in the rail:** the server stores the order a person
   gives their servers, and the folders they group them into with their names
   and colours, until they change them or their account is deleted. Only the

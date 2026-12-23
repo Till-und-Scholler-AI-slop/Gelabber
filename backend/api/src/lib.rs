@@ -10,6 +10,7 @@ pub mod config;
 pub mod cookies;
 pub mod csrf;
 pub mod directory;
+pub mod display_settings;
 pub mod dms;
 pub mod error;
 pub mod feedback;
@@ -96,6 +97,7 @@ pub fn app(state: AppState) -> Router {
         .merge(profile::router())
         .merge(presence::router())
         .merge(typing_style::router())
+        .merge(display_settings::router())
         .merge(avatars::router())
         .merge(themes::router())
         .merge(servers::router())
