@@ -62,7 +62,7 @@ fn entry(c: app.base.Core, e: model.Audit, mut b: view.Build<Msg>) {
         b.words(.Para, "mod-text", lang.audit.sentence(c.language, e.action, by, match e.user { .Some(u) => called(c, u), .None => "" }, e.name))
         for x in e.changes { b.words(.Para, "mod-small", change(c, x)) }
         if !e.reason.is_empty() { b.words(.Para, "mod-small", lang.audit.reason(c.language, e.reason)) }
-        b.words(.Para, "field-hint", when(c, e.id.made_ms()))
+        b.words(.Para, "field-hint", c.when(e.id.made_ms()))
     }
     b.leave()
 }
@@ -91,7 +91,7 @@ fn value(c: app.base.Core, v: model.Audit.Value) -> str {
         .Is(on) => c.t(if on { lang.audit.ON } else { lang.audit.OFF })
         .Count(n) => "$n"
         .Span { ms } => lang.span(c.language, ms)
-        .At { ms } => when(c, ms)
+        .At { ms } => c.when(ms)
         .Rights(_) => ""
         .Colours { first, second } => if second == 0 { c.t(lang.roles.colour(first)) } else { "${c.t(lang.roles.colour(first))}, ${c.t(lang.roles.colour(second))}" }
         .List(all) => if all.is_empty() { c.t(lang.audit.NOTHING) } else { std.text.join(all, ", ") }

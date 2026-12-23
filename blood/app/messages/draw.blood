@@ -27,7 +27,9 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(lang.LOADING)) }
         }
     }
-    b.el(.Col, "composer-pane") { mut b => composer(s, c, room, mut b) }
+    b.el(.Col, "composer-pane") { mut b =>
+        match c.why_not(id, .Write(rights.Letter {})) { .Some(.Denied(d)) => held(c, room, d, mut b), _ => composer(s, c, room, mut b) }
+    }
 }
 
 fn feed(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Build<Msg>) {
@@ -227,6 +229,21 @@ fn editor(c: app.base.Core, e: Editing, mut b: view.Build<Msg>) {
         kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), small: true }, Msg.StopEdit)
         kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: view.SENDS | (if e.busy { view.BUSY } else { 0 }) }, Msg.Save)
     }
+    b.leave()
+}
+
+/// Stands in place of the composer and says who writes here, or from when on.
+fn held(c: app.base.Core, room: model.Room, d: model.Denial, mut b: view.Build<Msg>) {
+    let end: i64 = match d { .TimedOut { until_ms } | .Waiting { until_ms } => until_ms, _ => 0 }
+    let text = lang.moderation.held(c.language, d, c.when(end))
+    if d is .NotListed && room.server is .Some(server) && room.used_by is .Some(list) {
+        let names: Vec<str> = []
+        for id in list.roles { if c.role(server, id) is .Some(r) { names.push(r.name.clone()) } }
+        text = lang.moderation.only_these_write(c.language, names)
+    }
+    b.enter(view.Node { kind: .Row, look: "composer-held", key: view.mix(room.id.n.to_u64(), 10) | 1 })
+    kit.icon(mut b, match d { .TimedOut { .. } | .Waiting { .. } => "clock", .OnlyLooking => "eye", _ => "lock" }, 16)
+    b.words(.Status, "composer-why", text)
     b.leave()
 }
 

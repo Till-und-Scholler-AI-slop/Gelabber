@@ -83,7 +83,7 @@ fn pause(c: app.base.Core, g: model.Safety, may: bool, mut b: view.Build<Msg>) {
     b.el(.Row, "mod-pause") { mut b =>
         b.el(.Col, "mod-lines") { mut b =>
             let on = g.is_paused(c.now_ms)
-            b.words(.Para, "mod-name", if on { lang.moderation.paused(c.language, if g.paused_until_ms == model.FOR_EVER { "" } else { when(c, g.paused_until_ms) }) } else { c.t(lang.moderation.PAUSE) })
+            b.words(.Para, "mod-name", if on { lang.moderation.paused(c.language, if g.paused_until_ms == model.FOR_EVER { "" } else { c.when(g.paused_until_ms) }) } else { c.t(lang.moderation.PAUSE) })
             b.words(.Para, "field-hint", c.t(lang.moderation.PAUSE_HINT))
         }
         let flags = if may { 0 } else { view.DISABLED }

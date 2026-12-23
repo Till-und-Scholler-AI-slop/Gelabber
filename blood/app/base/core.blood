@@ -163,6 +163,12 @@ pub fn Core.look(mut c: Core) {
 
 pub fn Core.t(c: Core, text: lang.Text) -> str { text.to(c.language) }
 
+/// Day and time as somebody reads them who knows which day it is: "18:40" today, else with the date.
+pub fn Core.when(c: Core, ms: i64) -> str {
+    let at = lang.Moment.at(ms, c.zone_min)
+    if at.day_number == lang.Moment.at(c.now_ms, c.zone_min).day_number { at.clock() } else { at.full(c.language) }
+}
+
 /// Sends a command. The answer comes as `News.Yes` or `News.No`; without a connection it waits.
 pub fn Core.ask(mut c: Core, move command: model.Command) {
     if c.viewed_as.is_some() && !only_reads(command) {

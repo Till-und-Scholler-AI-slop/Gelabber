@@ -460,9 +460,3 @@ fn safety_done(mut s: State, cmd: model.Safety.Command, reply: model.Reply, mut 
         .Resume { .. } => {}
     }
 }
-
-/// Day and time as somebody reads them who knows which day it is: "18:40" today, else with the date.
-pub fn when(c: app.base.Core, ms: i64) -> str {
-    let at = lang.Moment.at(ms, c.zone_min)
-    if at.day_number == lang.Moment.at(c.now_ms, c.zone_min).day_number { at.clock() } else { at.full(c.language) }
-}

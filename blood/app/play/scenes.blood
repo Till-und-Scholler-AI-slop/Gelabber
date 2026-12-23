@@ -21,7 +21,7 @@ pub fn scenes() -> Vec<str> {
         "settings", "settings-list", "members", "lost"
         "roles", "roles-look", "roles-rights", "roles-members", "roles-rooms", "roles-add", "roles-pick", "roles-view", "access"
         "mod-members", "mod-ticked", "mod-menu", "mod-ban", "mod-timeout", "mod-prune", "mod-bans", "mod-safety", "mod-pause", "mod-audit"
-        "report", "report-flag", "flags", "flags-none", "notices", "server-menu"
+        "report", "report-flag", "flags", "flags-none", "notices", "server-menu", "held", "held-list"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
     ]
 }
@@ -42,6 +42,15 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let code = if name == "join-card" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
     if name.starts_with("roles") { let _ = s.roles() }
     if name == "flags" || name == "notices" || name == "server-menu" { let _ = s.reported() }
+    if name == "held" {
+        let _ = s.moderation()
+        s.fake.me = .Some(s.fake.person("lea"))
+    }
+    if name == "held-list" {
+        let r = s.roles()
+        let _ = try s.fake.role(s.rafi, .Access { room: s.general, seen_by: .None, used_by: .Some(model.Admits { roles: [r.moderation, r.news] }) })
+        s.fake.me = .Some(s.till)
+    }
     let limited = if name == "access" { s.roles().rest } else { s.plans }
     if name.starts_with("mod-") { let _ = s.moderation() }
     let steps: Vec<Step> = match name {

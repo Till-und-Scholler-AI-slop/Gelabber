@@ -146,3 +146,11 @@ pub fn held(l: model.Language, d: model.Denial, when: str) -> str {
         _ => lang.denial(l, d)
     }
 }
+
+pub fn only_these_write(l: model.Language, roles: Vec<str>) -> str {
+    let names = std.text.join(roles, ", ")
+    match l {
+        .German => if roles.is_empty() { "In diesem Kanal schreiben nur der Inhaber und Administratoren." } else { "In diesem Kanal schreiben nur: $names." }
+        .English => if roles.is_empty() { "Only the owner and administrators write in this channel." } else { "Only these write in this channel: $names." }
+    }
+}

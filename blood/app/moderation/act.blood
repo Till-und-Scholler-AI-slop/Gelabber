@@ -159,5 +159,5 @@ pub fn draw_notice(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(server) = c.server else { return }
     let g = safety_of(c, server)
     if !g.is_paused(c.now_ms) || !c.can(server, .PauseJoins) { return }
-    kit.notice(mut b, kit.Notice { text: lang.moderation.paused(c.language, if g.paused_until_ms == model.FOR_EVER { "" } else { when(c, g.paused_until_ms) }), icon: "shield", key: 79 }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.moderation.RESUME), small: true }, .Resume) }
+    kit.notice(mut b, kit.Notice { text: lang.moderation.paused(c.language, if g.paused_until_ms == model.FOR_EVER { "" } else { c.when(g.paused_until_ms) }), icon: "shield", key: 79 }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.moderation.RESUME), small: true }, .Resume) }
 }

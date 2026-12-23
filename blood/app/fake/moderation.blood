@@ -143,6 +143,14 @@ pub fn Fake.member(mut f: Fake, me: model.Id<model.User>, c: model.Member.Comman
     .Done
 }
 
+/// What the client may know of timeouts and waiting: moderators of everybody, others of themselves.
+fn Fake.told_holds(f: Fake, i: u64) -> Vec<model.Hold> {
+    let .Some(me) = f.me else { return [] }
+    let all: Option<rights.Member> = try f.seat(i, me)
+    if all is .Some(m) && m.held.has(.ModerateMembers) { return f.members[i].holds.clone() }
+    f.members[i].holds.filter({ h => h.user == me })
+}
+
 /// Somebody gets a timeout, or loses it with zero.
 pub fn Fake.put_timeout(mut f: Fake, i: u64, user: model.Id<model.User>, until_ms: i64) {
     let hold = model.Hold { user, timeout_until_ms: until_ms }
@@ -150,7 +158,7 @@ pub fn Fake.put_timeout(mut f: Fake, i: u64, user: model.Id<model.User>, until_m
     for h in f.members[i].holds { if h.user == user { hold = model.Hold { timeout_until_ms: until_ms, ..h.clone() } } else { rest.push(h.clone()) } }
     rest.push(move hold)
     f.members[i].holds = move rest
-    f.tell(.Server(.Holds { server: f.servers[i].id, holds: f.members[i].holds.clone() }))
+    f.tell(.Server(.Holds { server: f.servers[i].id, holds: f.told_holds(i) }))
 }
 
 fn Fake.put_name(mut f: Fake, i: u64, user: model.Id<model.User>, name: Option<str>) {

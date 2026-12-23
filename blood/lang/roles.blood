@@ -16,6 +16,7 @@ pub const TAB_MEMBERS: lang.Text = lang.Text { de: "Mitglieder", en: "Members" }
 pub const TAB_ROOMS: lang.Text = lang.Text { de: "Sichtbarkeit", en: "Visibility" }
 
 pub const ABOUT: lang.Text = lang.Text { de: "Beschreibung", en: "Description" }
+pub const NAME_TAKEN: lang.Text = lang.Text { de: "Diesen Namen gibt es schon.", en: "This name is taken already." }
 pub const ABOUT_HINT: lang.Text = lang.Text { de: "Steht bei der Rolle, wo Mitglieder Rollen wählen.", en: "Shown with the role where members pick roles." }
 pub const COLOUR: lang.Text = lang.Text { de: "Farbe", en: "Colour" }
 pub const SECOND: lang.Text = lang.Text { de: "Zweite Farbe", en: "Second colour" }

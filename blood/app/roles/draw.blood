@@ -92,6 +92,9 @@ fn menu(s: State, c: app.base.Core, r: model.Role, at: u64, mut b: view.Build<Ms
     }
 }
 
+/// Another role has the name already, or it stands for the owner or all members.
+fn said(c: app.base.Core, no: model.Refusal) -> str { if no is .Bad { field: .Name, why: .Taken } { c.t(lang.roles.NAME_TAKEN) } else { lang.refusal(c.language, no) } }
+
 fn why(c: app.base.Core, no: Option<model.Refusal>) -> str { match no { .Some(n) => lang.refusal(c.language, n), .None => "" } }
 
 fn editor(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
@@ -141,7 +144,7 @@ fn look(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
     let no = locked(c, r)
     let off = if no.is_some() { view.DISABLED } else { 0 }
     if no is .Some(n) { kit.notice(mut b, kit.Notice { text: lang.refusal(c.language, n), icon: "info", inside: true }) { mut _ => {} } }
-    let wrong: Option<str> = match s.wrong { .Some(w) => .Some(lang.refusal(c.language, w)), .None => .None }
+    let wrong: Option<str> = match s.wrong { .Some(w) => .Some(said(c, w)), .None => .None }
     let send = b.on(.Submit, .Save)
     b.enter(view.Node { kind: .Form, look: "form", label: r.name.clone(), on: [send] })
     let name = s.name.clone() ?? r.name.clone()
@@ -291,7 +294,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.dialog(mut b, phone, c.t(lang.roles.NEW), Msg.Shut) { mut b =>
             let on = b.on(.Submit, .Create)
             b.enter(view.Node { kind: .Form, look: "form", label: c.t(lang.roles.NEW), on: [on] })
-            let error: Option<str> = match s.wrong { .Some(w) => .Some(lang.refusal(c.language, w)), .None => .None }
+            let error: Option<str> = match s.wrong { .Some(w) => .Some(said(c, w)), .None => .None }
             kit.field(mut b, kit.Field { label: c.t(lang.roles.NAME), value: name.clone(), limit: model.ROLE_NAME_MOST, error: move error, flags: view.AUTOFOCUS }, .NewName { text: "" })
             kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.CREATE), tone: .Main, flags: view.SENDS | (if s.saving { view.BUSY } else { 0 }) }, .Create)
             b.leave()

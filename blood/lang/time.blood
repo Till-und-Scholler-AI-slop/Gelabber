@@ -77,12 +77,6 @@ pub fn size(l: model.Language, bytes: i64) -> str {
     "${n / 10}$dot${n % 10} ${units[u]}"
 }
 
-/// A day in full: "3. März 2026".
-pub fn Moment.date(m: Moment, l: model.Language) -> str {
-    let mo = (m.month - 1).to_u64()
-    match l { .German => "${m.day}. ${MONTHS_DE[mo]} ${m.year}", .English => "${m.day} ${MONTHS_EN[mo]} ${m.year}" }
-}
-
 /// A stretch of time in its largest whole unit: "5 Minuten", "1 Tag".
 pub fn span(l: model.Language, ms: i64) -> str {
     let units: [(i64, str, str, str, str); 5] = [

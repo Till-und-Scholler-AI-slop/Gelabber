@@ -109,7 +109,7 @@ pub fn Fake.role(mut f: Fake, me: model.Id<model.User>, c: model.Role.Command) -
         .Chosen { server } => {
             let i = f.place(server)?
             for h in mut f.members[i].holds { if h.user == me { h.choosing = false } }
-            f.tell(.Server(.Holds { server, holds: f.members[i].holds.clone() }))
+            f.tell(.Server(.Holds { server, holds: f.told_holds(i) }))
         }
         .Access { room, seen_by, used_by } => {
             for i in 0..f.rooms.len() {

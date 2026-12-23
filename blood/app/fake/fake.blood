@@ -372,7 +372,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     for i in 0..f.servers.len() {
         if !f.members[i].members.any({ m => m.user == me }) { continue }
         mine.push(f.servers[i].clone())
-        members.push(f.members[i].clone())
+        members.push(model.Server.Members { server: f.servers[i].id, members: f.members[i].members.clone(), holds: f.told_holds(i) })
         boards.push(f.boards[i].clone())
         for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
