@@ -61,6 +61,8 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO identities(id, user, provider, subject, email, made_ms) VALUES($n, $n, 'test', ${"$long$n"}, $long, 0)")?
             if i <= 500 { let _ = tx.exec(sql"INSERT INTO servers(id, name, owner) VALUES($n, 'Other', $user)")? }
             let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, server, place) VALUES($n, 'text', $long, $server, $n)")?
+            let _ = tx.exec(sql"INSERT INTO reads(user, room, upto) VALUES($n, $n, 1)")?
+            let _ = tx.exec(sql"INSERT INTO notify_choices(user, place, choice) VALUES($n, $n, '')")?
         }
         let _ = tx.exec(sql"INSERT INTO invites(code, server, maker, made_ms) VALUES('aaaaaaaaaaaa', $server, $user, 0)")?
         for i in 1..=20_000 {
@@ -69,6 +71,9 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($n, $where, $user, $long, 0, $n)")?
             if i % 20 == 0 { let _ = tx.exec(sql"INSERT INTO invites(code, server, maker, made_ms, ends_ms) VALUES(${"old$n"}, ${if i == 20 { server } else { 1 + n % 500 }}, $user, 0, 9000000000000)")? }
             let _ = tx.exec(sql"INSERT INTO keys(user, key, made, at_ms) VALUES($user, ${"old$n"}, $n, 9000000000000)")?
+            let _ = tx.exec(sql"INSERT INTO calls(room, message, who, kind) VALUES($where, $n, ${if i % 9 == 0 { user } else { n }}, 0)")?
+            for e in ["*", "=$user", "$long$n", "wort"] { let _ = tx.exec(sql"INSERT INTO found(room, entry, back) VALUES($where, $e, ${-n})")? }
+            let _ = tx.exec(sql"INSERT INTO indexed(room, message, entries) VALUES($where, $n, '* wort')")?
             let _ = tx.exec(sql"INSERT INTO reactions(room, message, emoji, user, at_ms) VALUES($where, $n, '👍', $user, $n)")?
             let _ = tx.exec(sql"INSERT INTO tallies(room, message, emoji, count) VALUES($where, $n, '👍', 1)")?
             let _ = tx.exec(sql"INSERT INTO crowds(server, user, at_ms) VALUES($server, $n, $n)")?
@@ -149,6 +154,16 @@ test "no command reads a whole table" {
             .File(.Cover { id: model.Id<model.File> { n: 9_996 }, spoiler: true })
             .File(.Allowance)
             .Message(.Delete { id })
+            .Search(.Find(model.Search { place: .Room(room), text: "wort xx" }))
+            .Search(.Find(model.Search { place: .Server(server), from: .Some(who.user), oldest_first: true }))
+            .Notify(.Seen { room, upto: model.Id<model.Message> { n: 500 } })
+            .Notify(.Unread { id: model.Id<model.Message> { n: 300 } })
+            .Notify(.Count { room })
+            .Notify(.Peek { rooms: [room] })
+            .Notify(.Mentions { before: .None })
+            .Notify(.Choose(model.Notify.Choice { place: .Room(room), level: .Some(.Mentions) }))
+            .Notify(.Usual(model.Notify.Usual { server, level: .Mentions }))
+            .Notify(.Prefs(model.Notify.Prefs {}))
         ].to_vec()
         for c in commands {
             a.hear(7, asked(5, c))

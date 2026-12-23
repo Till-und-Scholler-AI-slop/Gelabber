@@ -20,7 +20,7 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             // The host shows it only while the newest message is out of sight.
             b.el(.Row, "to-newest") { mut b =>
                 if !s.back.is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.messages.BACK_THERE), icon: "back", small: true, look: "to-newest-button", key: 2 }, Msg.Back) }
-                kit.button(mut b, kit.Button { label: c.t(lang.messages.TO_NEWEST), icon: "down", small: true, look: "to-newest-button", key: 1 }, Msg.ToNewest)
+                kit.button(mut b, kit.Button { label: lang.messages.to_newest(c.language, arrived(c, id)), icon: "down", small: true, look: "to-newest-button", key: 1, keys: c.key_name(NEWEST_KEY) }, Msg.ToNewest)
             }
         } else { b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(lang.LOADING)) } }
     }
@@ -74,6 +74,7 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
 fn stamp(s: State, c: app.base.Core, h: app.base.History, i: u64) -> u64 {
     let id = h.rows[i].message.id
     let x = view.mix(view.mix(c.rev, h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
+    if first_new(c, h, i) { x = view.mix(x, 6) }
     for e in s.edits {
         if e.id != id { continue }
         x = view.mix(view.mix(x, view.key_of(e.text.text)), if e.busy { 4 } else { 5 })
@@ -92,7 +93,7 @@ fn near(c: app.base.Core, who: model.Id<model.User>, ms: i64, next_who: model.Id
 /// Whether row `i` stands under the name of the row before it. An answer shows its author, because
 /// the line above it is somebody else's.
 fn follows(c: app.base.Core, h: app.base.History, i: u64) -> bool {
-    if i == 0 { return false }
+    if i == 0 || first_new(c, h, i) { return false }
     let m = h.rows[i].message
     let before = h.rows[i - 1].message
     m.answers.is_none() && m.line.is_none() && before.line.is_none() && near(c, before.author, before.made_ms, m.author, m.made_ms)
@@ -107,19 +108,11 @@ fn joined(c: app.base.Core, h: app.base.History, waiting: Vec<Outgoing>, i: u64)
     h.rows[i - 1].message.line.is_none() && near(c, h.rows[i - 1].message.author, h.rows[i - 1].message.made_ms, c.me, waiting[i - n].made_ms)
 }
 
-/// Whether the message calls the person at the screen.
-fn calls_me(c: app.base.Core, m: model.Message) -> bool {
-    let .Some(x) = m.calls else { return false }
-    if m.author == c.me { return false }
-    if x.everyone || x.people.contains(c.me) || x.here.contains(c.me) { return true }
-    if c.room_at(m.room) is .Some(r) && r.server is .Some(s) && c.member(s, c.me) is .Some(me) { return x.roles.any({ id => me.roles.contains(id) }) }
-    false
-}
-
 fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Build<Msg>) {
     let m = h.rows[i].message.clone()
     b.enter(view.Node { kind: .Col, look: "row" })
     if i == 0 && !h.older || i > 0 && day(c, h.rows[i - 1].message.made_ms) != day(c, m.made_ms) { day_line(c, m.made_ms, mut b) }
+    if first_new(c, h, i) { new_line(c, mut b) }
     let joins = follows(c, h, i)
     let menu = layer_of(m.id, MENU)
     let context = b.opens(.Context, menu)
@@ -127,7 +120,7 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
     on.push(b.on(.Key, Msg.Key { id: m.id, key: "" }))
     if c.coarse && may(c, m).react { on.push(b.on(.Twice, Msg.Twice { id: m.id, by: "" })) }
     if c.coarse && may_write(c, m.room) { on.push(b.on(.SwipeLeft, Msg.Reply { id: m.id, call: true })) }
-    let look = if calls_me(c, m) { "message-called" } else { "message" }
+    let look = if c.is_called(m) { "message-called" } else { "message" }
     b.enter(view.Node { kind: .Article, look: if joins { "$look-next" } else { look }, on: move on })
     if m.line is .Some(l) { app_line(c, m, l, mut b) } else {
         side(c, m.author, m.made_ms, joins, mut b)
@@ -221,6 +214,27 @@ fn app_line(c: app.base.Core, m: model.Message, l: model.Message.Line, mut b: vi
             time(c, m.made_ms, "message-time", mut b)
         }
     }
+}
+
+/// How many messages of others came while the end of the room was out of sight.
+fn arrived(c: app.base.Core, room: model.Id<model.Room>) -> i64 {
+    if c.newest { return 0 }
+    match c.unread.get_view(room) { .Some(u) => u.count, .None => 0 }
+}
+
+/// Whether the new messages begin with row `i`.
+fn first_new(c: app.base.Core, h: app.base.History, i: u64) -> bool {
+    let .Some(upto) = c.line else { return false }
+    if h.rows[i].message.id.n <= upto.n { return false }
+    if i == 0 { !h.older } else { h.rows[i - 1].message.id.n <= upto.n }
+}
+
+fn new_line(c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Row, look: "day", key: 7 })
+    b.leaf(view.Node { kind: .Col, look: "new-line", flags: view.QUIET })
+    b.words(.Para, "new-name", c.t(lang.notify.NEW))
+    b.leaf(view.Node { kind: .Col, look: "new-line", flags: view.QUIET })
+    b.leave()
 }
 
 fn day_line(c: app.base.Core, ms: i64, mut b: view.Build<Msg>) {

@@ -380,10 +380,10 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.tip = 0
             d.scroll(a, id, dy)
         }
-        .Pages { id, n } => d.scroll(a, id, n.to_f32() * d.flow.at[id.to_u64()].h * 0.9)
-        .ToStart { id } => d.spot_at(a, id, false)
-        .ToEnd { id } => d.spot_at(a, id, true)
-        .Walk { id, by } => d.walk(a, id, by)
+        .Pages { id, n } => if d.stood(a.screen.root, id) != 0 { d.walk(a, id, n, true) } else { d.scroll(a, id, n.to_f32() * d.flow.at[id.to_u64()].h * 0.9) }
+        .ToStart { id } => d.stand_at(a, id, false)
+        .ToEnd { id } => d.stand_at(a, id, true)
+        .Walk { id, by } => d.walk(a, id, by, false)
         .Letter { id, key } => d.does(mut a, now, d.stood(a.screen.root, id), .Key, key)
         .Pick { id } => {
             let hit = d.stood(a.screen.root, id)

@@ -206,12 +206,12 @@ fn Desk.list(d: Desk, n: view.Node, up: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
             .Down { button: .Right, .. } => .Send(.ContextRow { id, x: e.x, y: e.y })
             .Key { key, .. } => match key {
                 .PageUp => .Send(.Pages { id, n: -1 })
-                .PageDown => .Send(.Pages { id, n: 1 })
+                .PageDown => if e.mods.shift { .Pass } else { .Send(.Pages { id, n: 1 }) }
                 .Home => .Send(.ToStart { id })
-                .End => .Send(.ToEnd { id })
+                .End => if e.mods.cmd || e.mods.ctrl { .Pass } else { .Send(.ToEnd { id }) }
                 .Up => .Send(.Walk { id, by: -1 })
                 .Down => .Send(.Walk { id, by: 1 })
-                .Enter => .Send(.Pick { id })
+                .Enter => if stood && e.mods.opt { .Send(.Letter { id, key: "Alt+Enter" }) } else { .Send(.Pick { id }) }
                 .Delete | .Backspace => if stood { .Send(.Letter { id, key: if e.mods.shift { "Shift+Delete" } else { "Delete" } }) } else { .Pass }
                 .Char { ch } => if stood && !(e.mods.cmd || e.mods.ctrl || e.mods.opt) { .Send(.Letter { id, key: char_text(ch) }) } else { .Pass }
                 _ => .Pass

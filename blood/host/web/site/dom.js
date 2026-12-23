@@ -379,6 +379,17 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     el._stay = sticky(el) && atEnd(el) && !el._more?.[1]
     away(el)
     ask(el)
+    sight()
+  }
+  // Whether the person has the newest message in front of them. Told only when it changes.
+  const seen = { front: true, newest: true }
+  function sight() {
+    const now = { front: !document.hidden && document.hasFocus(), newest: feeds().some(f => sticky(f) && f._stay) }
+    // First where the conversation stands: a window that comes back scrolled up has read nothing.
+    for (const [key, input] of [['newest', 'Newest'], ['front', 'Front']]) if (now[key] !== seen[key]) {
+      seen[key] = now[key]
+      queueMicrotask(() => tell({ [input]: { [key]: now[key] } }))
+    }
   }
   // Asks for more rows near an end, once per state of the list.
   function ask(el) {
@@ -426,6 +437,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     const held = new Map(feeds().map(f => [f, anchor(f)])), was = before()
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
+    sight()
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
     told ||= fx.length > 0
@@ -663,6 +675,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       if (e.key === 'Escape' && use(el, CANCEL)) { e.preventDefault(); return }
     }
     if (!layer && shortcut(e)) { e.preventDefault(); return }
+    if (el.tagName === 'ARTICLE' && e.altKey && e.key === 'Enter' && el._on >> KEY & 1) { e.preventDefault(); act(el, KEY, 'Alt+Enter'); return }
     if (writes(el) || e.ctrlKey || e.metaKey || e.altKey) return
     if (inList(e, el)) { e.preventDefault(); return }
     // Whoever starts to type means the message.
@@ -722,8 +735,17 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       step(inside, inside.indexOf(el), e.key === 'ArrowRight' ? 1 : -1)
       return true
     }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return false
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) return false
     const articles = feed ? [...feed.querySelectorAll('article')] : [], all = articles.length ? articles : entries(list)
+    if (e.key.startsWith('Page')) {
+      if (el.tagName !== 'ARTICLE') return false
+      // The farthest message that is no more than a page away.
+      const way = e.key === 'PageUp' ? -1 : 1, from = el.getBoundingClientRect().top, at = all.indexOf(el)
+      let by = way
+      while (all[at + by + way] && Math.abs(all[at + by + way].getBoundingClientRect().top - from) < feed.clientHeight * 0.9) by += way
+      step(all, at, by)
+      return true
+    }
     if (e.key === 'Home' || e.key === 'End') { if (feed && el === feed) return false; step(all, e.key === 'Home' ? 0 : all.length, 0); return true }
     const up = e.key === 'ArrowUp', on = all.findIndex(b => b === el || b.parentElement === el.parentElement || b.contains(el))
     step(all, on < 0 ? (up ? all.length : -1) : on, up ? -1 : 1)
@@ -739,7 +761,9 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   addEventListener('popstate', () => tell({ Went: { path: here() } }))
   addEventListener('offline', () => tell({ Network: { up: false } }))
   addEventListener('online', () => tell({ Network: { up: true } }))
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tell({ Network: { up: true } }) })
+  addEventListener('focus', sight)
+  addEventListener('blur', sight)
+  document.addEventListener('visibilitychange', () => { sight(); if (!document.hidden) tell({ Network: { up: true } }) })
 
   // ---- start -------------------------------------------------------------------------------
   const saved = []

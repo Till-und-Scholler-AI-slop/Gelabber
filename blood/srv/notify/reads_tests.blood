@@ -1,0 +1,109 @@
+namespace srv.notify
+
+test "MSG-147 a position goes forward only, clears what is before it, and all devices of the person hear it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = s.text
+        let first = post(mut s, till, "one", .None)?
+        let second = post(mut s, till, "two", .Some(model.Message.Calls { people: [rafi.user] }))?
+        assert counts(s, rafi)? == (2, 1) && unread(s, till)?.count == 0
+        let _ = s.heard(rafi)?
+        assert ask(mut s, rafi, .Notify(.Seen { room, upto: first }))? == .Done
+        let heard = s.heard(rafi)?
+        assert heard.len() == 1 && heard[0] is .Notify(.Unread(u)) && u.upto == first && u.count == 1 && u.calls == 1
+        assert ask(mut s, rafi, .Notify(.Seen { room, upto: second }))? == .Done
+        assert unread(s, rafi)?.count == 0
+        // An older device comes later with an older position.
+        let _ = s.heard(rafi)?
+        assert ask(mut s, rafi, .Notify(.Seen { room, upto: first }))? == .Done
+        assert unread(s, rafi)?.count == 0 && s.heard(rafi)?.is_empty()
+        // Nobody reads ahead of what is there.
+        assert ask(mut s, rafi, .Notify(.Seen { room, upto: model.Id<model.Message> { n: std.i64.MAX } }))? == .Done
+        let _ = post(mut s, till, "three", .None)?
+        assert unread(s, rafi)?.count == 1
+        let eva = s.eva.clone()
+        assert (try ask(mut s, eva, .Notify(.Seen { room, upto: first }))) == .Err(.Missing)
+    }
+}
+
+test "whoever writes has read the room, and whoever joins later has read what was before" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let _ = post(mut s, till, "one", .None)?
+        let _ = post(mut s, rafi, "two", .None)?
+        assert unread(s, rafi)?.count == 0 && unread(s, till)?.count == 1
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        s.world.put_member(s.server, eva.user, srv.live.now_ms())?
+        assert unread(s, eva)?.count == 0
+        let _ = post(mut s, till, "three", .None)?
+        assert unread(s, eva)?.count == 1
+    }
+}
+
+test "counting stops at 100, and a mention behind that still counts" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        for _ in 0..130 { let _ = post(mut s, till, "x", .None)? }
+        let _ = post(mut s, till, "rafi", .Some(model.Message.Calls { people: [rafi.user], here: [rafi.user], everyone: true }))?
+        assert counts(s, rafi)? == (100, 1)
+    }
+}
+
+test "MSG-195 with @everyone ignored on a server only a name and a role still count" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let _ = post(mut s, till, "all", .Some(model.Message.Calls { everyone: true }))?
+        let _ = post(mut s, till, "here", .Some(model.Message.Calls { here: [rafi.user] }))?
+        assert unread(s, rafi)?.calls == 2
+        let quiet = model.Notify.Choice { place: .Server(s.server), no_everyone: true }
+        assert ask(mut s, rafi, .Notify(.Choose(quiet.clone())))? == .Done
+        assert counts(s, rafi)? == (2, 0)
+        let _ = post(mut s, till, "rafi", .Some(model.Message.Calls { people: [rafi.user], here: [rafi.user] }))?
+        assert unread(s, rafi)?.calls == 1
+        // It is the person's own choice, and off for everybody else.
+        assert start(s.world, rafi)?.choices == [quiet] && start(s.world, till)?.choices.is_empty()
+    }
+}
+
+test "marking a server as read answers where the person stood, and that can be restored" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let server = s.server
+        let _ = post(mut s, till, "one", .None)?
+        let before = unread(s, rafi)?
+        let got = ask(mut s, rafi, .Notify(.ReadAll(.Server(server))))?
+        assert got is .Notify(.Marked(marks)) && marks == [model.Notify.Mark { room: s.text, upto: before.upto }]
+        assert unread(s, rafi)?.count == 0
+        // Nothing is left to mark, so there is nothing to undo.
+        assert ask(mut s, rafi, .Notify(.ReadAll(.All)))? == .Notify(.Marked([]))
+        let gone = model.Notify.Mark { room: model.Id<model.Room> { n: 1 }, upto: before.upto }
+        let back = model.Notify.Mark { room: s.text, upto: before.upto }
+        assert ask(mut s, rafi, .Notify(.Restore { marks: [gone, back.clone()] }))? == .Done
+        assert unread(s, rafi)? == before
+        let many: Vec<model.Notify.Mark> = []
+        for _ in 0..501 { many.push(back.clone()) }
+        assert (try ask(mut s, rafi, .Notify(.Restore { marks: many }))) == .Err(.Bad { field: .Room, why: .Long })
+    }
+}
+
+test "from a message on everything is new again, also after it was deleted" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let room = s.text
+        let first = post(mut s, till, "one", .Some(model.Message.Calls { people: [rafi.user] }))?
+        let last = post(mut s, till, "two", .None)?
+        let _ = ask(mut s, rafi, .Notify(.Seen { room, upto: last }))?
+        assert ask(mut s, rafi, .Notify(.Unread { id: first }))? == .Done
+        assert counts(s, rafi)? == (2, 1)
+        assert (try ask(mut s, eva, .Notify(.Unread { id: first }))) == .Err(.Missing)
+        // A deleted message takes its mention with it.
+        let _ = ask(mut s, till, .Message(.Delete { id: first }))?
+        assert ask(mut s, rafi, .Notify(.Count { room }))? is .Notify(.Counted(u)) && u.count == 1 && u.calls == 0
+    }
+}

@@ -44,6 +44,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     }
     line(mut b)
     notices(s, mut b)
+    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
 }
 

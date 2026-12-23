@@ -23,6 +23,15 @@ pub const NOT_DOWNLOADED: lang.Text = lang.Text { de: "Die Datei wurde nicht her
 pub const DISCARD: lang.Text = lang.Text { de: "Verwerfen", en: "Discard" }
 pub const SPOILER: lang.Text = lang.Text { de: "Spoiler anzeigen", en: "Show spoiler" }
 pub const TO_NEWEST: lang.Text = lang.Text { de: "Zu den neuesten Nachrichten", en: "Go to the newest messages" }
+/// On the button that leads there. `new` is how many came since somebody left the end.
+pub fn to_newest(l: model.Language, new: i64) -> str {
+    if new == 0 { return TO_NEWEST.to(l) }
+    let n = if new > 99 { "99+" } else { "$new" }
+    match l {
+        .German => if new == 1 { "1 neue Nachricht" } else { "$n neue Nachrichten" }
+        .English => if new == 1 { "1 new message" } else { "$n new messages" }
+    }
+}
 pub const UPLOAD_FAILED: lang.Text = lang.Text { de: "Hochladen fehlgeschlagen", en: "Upload failed" }
 
 pub fn write_to(l: model.Language, room: str) -> str { match l { .German => "Nachricht an #$room", .English => "Message #$room" } }

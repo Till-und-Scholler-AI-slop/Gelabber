@@ -1,0 +1,93 @@
+/// The index: which entry stands for which messages of a room. An entry is a word in one of its
+/// forms, or begins with a sign that no word has and names something else to search by.
+namespace srv.search
+
+/// Every message has it.
+priv const ALL: str = "*"
+priv fn by(author: model.Id<model.User>) -> str { "=${author.n}" }
+priv fn naming(user: model.Id<model.User>) -> str { "@${user.n}" }
+priv fn holding(kind: model.Search.Kind) -> str {
+    match kind { .File => "#file", .Image => "#image", .Video => "#video", .Link => "#link" }
+}
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "search"
+        steps: [
+            // `back` is the id with a minus, so that the newest message of an entry lies first.
+            // `indexed` knows the entries of a message after its text is gone, so that nothing of it stays.
+            """
+            CREATE TABLE found(room INTEGER NOT NULL, entry TEXT NOT NULL, back INTEGER NOT NULL, PRIMARY KEY(room, entry, back)) WITHOUT ROWID;
+            CREATE TABLE indexed(room INTEGER NOT NULL, message INTEGER NOT NULL, entries TEXT NOT NULL, PRIMARY KEY(room, message)) WITHOUT ROWID;
+            """
+        ]
+    }
+}
+
+priv fn entries_of(m: model.Message) -> Vec<str> {
+    let out = mark.index_words(mark.search_text(m.text))
+    out.push(ALL.clone())
+    out.push(by(m.author))
+    let doc = mark.parse(m.text)
+    for id in doc.mentions().people { out.push(naming(id)) }
+    if doc.links(m.text, 100).any({ l => l.address.starts_with("http") }) { out.push(holding(.Link)) }
+    if !m.files.is_empty() { out.push(holding(.File)) }
+    if m.files.any({ f => f.mime.starts_with("image/") }) { out.push(holding(.Image)) }
+    if m.files.any({ f => f.mime.starts_with("video/") }) { out.push(holding(.Video)) }
+    out
+}
+
+/// Puts a message into the index, in place of what stood there for it.
+priv fn put(m: model.Message) needs { sql.Db } fails { sql.Error } {
+    let old = entries_in(m.room, m.id.n)?
+    let new = entries_of(m)
+    for e in old { if !new.contains(e) { take(m.room, e, m.id.n)? } }
+    for e in new { if !old.contains(e) { let _ = sql"INSERT OR IGNORE INTO found(room, entry, back) VALUES(${m.room}, $e, ${-m.id.n})".exec()? } }
+    let all = std.text.join(new, " ")
+    let _ = sql"INSERT INTO indexed(room, message, entries) VALUES(${m.room}, ${m.id}, $all) ON CONFLICT(room, message) DO UPDATE SET entries = excluded.entries".exec()?
+}
+
+priv fn entries_in(room: model.Id<model.Room>, message: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let all = sql"SELECT entries FROM indexed WHERE room = $room AND message = $message".scalar_opt<str>()?
+    match all { .Some(s) => s.split(" "), .None => [] }
+}
+
+priv fn take(room: model.Id<model.Room>, entry: str, message: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM found WHERE room = $room AND entry = $entry AND back = ${-message}".exec()?
+}
+
+priv fn drop(room: model.Id<model.Room>, message: i64) needs { sql.Db } fails { sql.Error } {
+    for e in entries_in(room, message)? { take(room, e, message)? }
+    let _ = sql"DELETE FROM indexed WHERE room = $room AND message = $message".exec()?
+}
+
+/// Every change of a message comes by here, in the transaction that makes it.
+pub fn hear(e: model.Event) needs { sql.Db } fails { sql.Error } {
+    match e {
+        .Message(.New { message, .. }) => put(message)?
+        .Message(.Edited(m)) => put(m)?
+        .Message(.Deleted { room, id }) => drop(room, id.n)?
+        _ => {}
+    }
+}
+
+@derive(Copy, sql.Row)
+priv struct One { message: i64 }
+
+/// So many messages of rooms that are gone leave the index in one minute.
+priv const SWEEP_MOST: i64 = 500
+
+/// Once a minute: rooms that are gone, whoever took them away.
+pub fn tick(w: srv.live.World) needs { sql.Db } fails { sql.Error } {
+    let at: i64 = 0
+    while true {
+        // The table lies in the order of its key; see `places`.
+        let next = sql"SELECT room FROM indexed WHERE room > $at LIMIT 1".scalar_opt<i64>()?
+        let .Some(room) = next else { return }
+        at = room
+        if w.rooms.contains(model.Id<model.Room> { n: room }) { continue }
+        let gone = sql"SELECT message FROM indexed WHERE room = $room LIMIT $SWEEP_MOST".query_as<One>()?
+        for g in gone { drop(model.Id<model.Room> { n: room }, g.message)? }
+        return
+    }
+}

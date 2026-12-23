@@ -30,7 +30,7 @@ everywhere(it => {
     // A visitor who comes back is in without signing in, in the same room.
     await page.reload()
     await page.getByText('vor dem Abbruch').waitFor()
-    assert.equal(await page.title(), '#pläne · Gelabber')
+    assert.equal(await page.title(), '#pläne · Sofa – Gelabber')
     page.problems = page.problems.filter(p => !p.includes('WebSocket') && !p.includes('401') && !p.includes('400'))
   })
 
@@ -147,6 +147,21 @@ everywhere(it => {
     assert.ok((await focused(page)).includes('Mira Lang'))
     await page.keyboard.press('Enter')
     await page.getByRole('menuitem', { name: 'Antworten' }).first().waitFor()
+  })
+
+  it('page keys walk through messages by the page, and Alt+Enter makes one unread', {}, async page => {
+    await scene(page, 'talk-old')
+    const on = () => page.evaluate(() => Number(/Nachricht (\d+)/.exec(document.activeElement.textContent)?.[1]))
+    await list(page).focus()
+    await page.keyboard.press('ArrowUp')
+    const from = await on()
+    await page.keyboard.press('PageUp')
+    assert.ok(await on() < from - 4, `${from} to ${await on()}`)
+    const far = await on()
+    await page.keyboard.press('PageDown')
+    assert.ok(await on() > far + 4)
+    await page.keyboard.press('Alt+Enter')
+    await page.getByText('Als gelesen markieren').first().waitFor()
   })
 
   it('keys act on the message they stand on, and a letter that says nothing goes into the field', {}, async page => {

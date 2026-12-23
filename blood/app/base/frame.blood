@@ -77,7 +77,7 @@ fn Core.travel(mut c: Core, move to: Address, how: How) {
     if how is .Told && to.side.is_none() && to.place != c.place { to.side = c.whole(to.place).side }
     let path = to.path()
     if path == was {
-        c.point(to.mark)
+        c.point(to.mark, c.room)
         return
     }
     if c.guard && to.place != c.place {
@@ -96,9 +96,9 @@ fn Core.travel(mut c: Core, move to: Address, how: How) {
 }
 
 /// Shows what stands behind the `#` of an address: a message of the open conversation, or a part of the page.
-fn Core.point(mut c: Core, mark: str) {
+fn Core.point(mut c: Core, mark: str, from: Option<model.Id<model.Room>>) {
     if mark.is_empty() { return }
-    if message_of(mark) is .Some(message) && conversation_of(c.place) is .Some(room) { c.news.push(.Jump { room, message }) } else { c.sight(mark) }
+    if message_of(mark) is .Some(message) && conversation_of(c.place) is .Some(room) { c.news.push(.Jump { room, message, from }) } else { c.sight(mark) }
 }
 
 /// Somebody pressed a link. A place of ours is a step in the history, everything else is for the subject
@@ -130,12 +130,13 @@ fn Core.arrive(mut c: Core, move to: Address) {
     c.place = to.place.clone()
     c.side = to.side
     if !(c.session is .In) {
-        c.point(to.mark)
+        c.point(to.mark, .None)
         return
     }
+    let from = c.room
     c.stand()
     c.news.push(.Went)
-    c.point(to.mark)
+    c.point(to.mark, from)
 }
 
 /// Opens what the place shows. An open server or conversation stays behind the settings.
@@ -195,8 +196,11 @@ pub fn Core.is_there(c: Core, p: Place) -> bool {
 fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
     if c.room == room { return }
     c.room = room
+    c.held = false
+    c.line = .None
     if room is .Some(id) {
         if c.room_at(id) is .Some(r) && r.server is .Some(s) { c.save("room.${s.n}", "${id.n}") }
+        if c.unread.get_view(id) is .Some(u) { c.line = .Some(u.upto) }
         c.news.push(.Opened(id))
     }
 }

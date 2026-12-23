@@ -36,10 +36,12 @@ pub enum News {
     Desk(DeskNews)
     /// Somebody pressed a link that leads out of the app.
     Follow { href: str }
-    /// Show this message in its place.
-    Jump { room: model.Id<model.Room>, message: model.Id<model.Message> }
+    /// Show this message in its place. `from` is the room that was open before.
+    Jump { room: model.Id<model.Room>, message: model.Id<model.Message>, from: Option<model.Id<model.Room>> }
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
+    /// `Core.newest` changed.
+    Newest
     /// `Core.place` or `Core.side` is another one.
     Went
     /// The person pressed the button of a notice. `tag` is the one given to `Core.offer`.
@@ -93,6 +95,16 @@ pub struct Core {
     public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
 
+    /// Only rooms with something new. `badge` says what a list shows.
+    unread: Map<model.Id<model.Room>, model.Unread> = Map.new()
+    notice: notice.Settings = notice.Settings {}
+    /// The open conversation is scrolled to its newest message.
+    newest: bool = true
+    /// The open conversation stays unread, because the person wants it.
+    held: bool = false
+    /// The new messages of the open room began behind this one, when it was opened.
+    line: Option<model.Id<model.Message>> = .None
+
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
     /// Why the last session is over, if somebody or something else ended it.
@@ -126,7 +138,7 @@ pub fn Core.new(b: Begin) -> Core {
     let at = Address.of(b.path)
     c.place = at.place.clone()
     c.side = at.side
-    c.point(at.mark)
+    c.point(at.mark, .None)
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
     c.dark = match c.kept("dark") ?? "" { "yes" => .Some(true), "no" => .Some(false), _ => .None }
@@ -238,6 +250,10 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
+        .Newest { newest } => {
+            c.newest = newest
+            c.news.push(.Newest)
+        }
         .Went { path } => {
             let to = Address.of(path)
             // Back from an open pane closes it for good, also where it would stand by itself.
@@ -275,7 +291,10 @@ fn Core.take(mut c: Core, move h: Heard) {
             c.apply(e)
             c.news.push(.Event(move e))
         }
-        .Yes { command, reply } => c.news.push(.Yes { command: move command, reply: move reply })
+        .Yes { command, reply } => {
+            if reply is .Notify(.Counted(u)) { c.note_unread(u) }
+            c.news.push(.Yes { command: move command, reply: move reply })
+        }
         .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
         .SignedOut { why } => {
             c.forget()
@@ -293,6 +312,8 @@ pub fn Core.forget(mut c: Core) {
     c.rooms = []
     c.realms = Map.new()
     c.histories = Map.new()
+    c.unread = Map.new()
+    c.notice = notice.Settings {}
     c.server = .None
     c.room = .None
     c.guard = false
@@ -314,6 +335,9 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
+    c.unread = Map.new()
+    for u in s.notify.unread { c.note_unread(u) }
+    c.notice = notice.Settings { choices: s.notify.choices.clone(), usual: s.notify.usual.clone(), prefs: s.notify.prefs }
     c.realms = Map.new()
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }
@@ -329,6 +353,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
 
 /// What an event changes for all subjects.
 fn Core.apply(mut c: Core, e: model.Event) {
+    c.count(e)
     match e {
         .Account(.Changed(u)) => c.meet(u)
         .Account(.Security) => {}
@@ -379,6 +404,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
+        .Notify(_) => {}
         .Contact(_) | .Operator(_) => {}
     }
 }

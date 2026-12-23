@@ -156,6 +156,8 @@ pub enum Msg {
     StopReply
     CopyText(model.Id<model.Message>)
     CopyLink(model.Id<model.Message>)
+    /// It and all after it are new again.
+    KeepUnread(model.Id<model.Message>)
     Edit(model.Id<model.Message>)
     EditText { id: model.Id<model.Message>, text: str }
     EditFile(model.Id<model.Message>, model.Id<model.File>)

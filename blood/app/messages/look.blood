@@ -16,6 +16,8 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "day", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 16, r: 16, b: 4, l: 16 }, gap: 12, align: .Center } }
     kit.Look { name: "day-line", is: kit.Style { w: .Fill, h: .Px(1), bg: .Line } }
     kit.Look { name: "day-name", is: kit.Style { text: .Small, ink: .Muted, strong: true } }
+    kit.Look { name: "new-line", is: kit.Style { w: .Fill, h: .Px(1), bg: .AccentText } }
+    kit.Look { name: "new-name", is: kit.Style { text: .Small, ink: .AccentText, strong: true } }
     kit.Look { name: "to-newest", is: kit.Style { row: true, gap: 8, pin: .Bottom } }
     kit.Look { name: "to-newest-button", is: kit.Style { row: true, h: .Px(32), pad: kit.sides(12, 0), gap: 8, align: .Center, radius: .Full, bg: .Raised, line: .Line, shadow: 1, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "message", is: MESSAGE }

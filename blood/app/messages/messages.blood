@@ -81,6 +81,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .CopyText(id) => { if message(c, id) is .Some(m) { c.to_clipboard(mark.with_names(mark.mask_spoilers(m.text), c)) } }
         .CopyLink(id) => { if c.room is .Some(r) { c.to_clipboard("${c.public}${c.room_path(r, .Some(id))}") } }
+        .KeepUnread(id) => c.keep_unread(id)
         .Edit(id) => edit(mut s, id, mut c)
         .EditLast => {
             if draft_of(s, c).is_empty() && last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) is .Some(m) { edit(mut s, m.id, mut c) }
@@ -111,8 +112,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Unpin(id) => c.ask(.Message(.Unpin { id }))
         .Pins => c.flip_side(.Pins)
         .LoadPins => load_pins(mut s, mut c)
-        .Jump { to, from } => { if c.room is .Some(r) { jump(mut s, r, to, from, mut c) } }
-        .JumpTo { room, message: to, from } => jump(mut s, room, to, from, mut c)
+        .Jump { to, from } => { if c.room is .Some(r) { jump(mut s, r, to, .Some(Place { room: r, message: from }), mut c) } }
+        .JumpTo { room, message: to, from } => jump(mut s, room, to, match c.room { .Some(r) => .Some(Place { room: r, message: from }), .None => .None }, mut c)
         .Back => go_back(mut s, mut c)
         .Forward(id) => s.forward = .Some(Forwarding { id })
         .ForwardFind { text } => change_forward(mut s) { mut f => f.find = text.clone() }
@@ -149,11 +150,18 @@ fn writes_in(mut s: State, at: Where) {
     s.row = 0
 }
 
-/// The keys for formats, while somebody writes.
+const NEWEST_KEY: app.base.Key = app.base.Key { key: "PageDown", shift: true }
+
+/// The keys for formats while somebody writes, and the way to the newest message.
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
-    let .Some(w) = written(s, c, s.at) else { return [] }
-    if w.is_empty() { return [] }
     let out: Vec<app.base.Short<Msg>> = []
+    if c.room.is_some() && !c.place.is_settings() { out.push(app.base.Short<Msg> { key: NEWEST_KEY, what: c.t(lang.messages.TO_NEWEST), msg: .ToNewest }) }
+    let written = written(s, c, s.at) ?? app.text.Written {}
+    if written.is_empty() {
+        // In a text these keys go to its end.
+        if !out.is_empty() { out.push(app.base.Short<Msg> { key: c.combo("End", false), what: c.t(lang.messages.TO_NEWEST), msg: .ToNewest }) }
+        return out
+    }
     for f in FORMATS { if f.3 != "" { out.push(app.base.Short<Msg> { key: c.combo(f.3, false), what: c.t(f.2), msg: .Format { at: s.at, format: f.0 } }) } }
     out
 }
@@ -168,6 +176,7 @@ fn key_on(mut s: State, id: model.Id<model.Message>, key: str, mut c: app.base.C
         "c" => update(mut s, .CopyText(id), mut c)
         "+" => { if may(c, m).react { c.wants.push(.Layer { key: layer_of(id, PICKER) }) } }
         "Delete" => { if may(c, m).delete { c.wants.push(.Layer { key: layer_of(id, DELETION) }) } }
+        "Alt+Enter" => { if m.author != c.me { c.keep_unread(id) } }
         "Shift+Delete" => { if may(c, m).delete { update(mut s, .Delete(id), mut c) } }
         _ => {}
     }
@@ -317,7 +326,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Went => follow_pins(mut s, mut c)
         // An address that leads to a message is known before anything of the server is.
-        .Jump { room, message: to } => if c.session is .In { if c.room_at(room).is_some() { jump(mut s, room, to, .None, mut c) } } else { s.later = .Some((room, to)) }
+        .Jump { room, message: to, from } => if c.session is .In { if c.room_at(room).is_some() { jump(mut s, room, to, match from { .Some(r) => .Some(Place { room: r, message: .None }), .None => .None }, mut c) } } else { s.later = .Some((room, to)) }
         .Started => {
             restore(mut s, mut c)
             // Pages for the old state of the room are of no use; the new one comes with the newest page.

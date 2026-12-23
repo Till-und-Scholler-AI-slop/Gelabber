@@ -273,3 +273,35 @@ test "MSG-044 the pointer on a time or an emoji in a message says what it is" {
     t.feed(.Move { x: 5.0, y: 5.0 })
     assert t.s.desk.tip == 0
 }
+
+test "MSG-138 the arrow, page and end keys move from message to message" {
+    let t = win("talk-old", 1280.0, 800.0)
+    let list = t.s.play.app.screen.root.find(.Feed, "Nachrichten")
+    for _ in 0..40 { if t.s.desk.focus != list { t.tell(.Next { by: 1 }) } }
+    t.key(.Up)
+    let from = t.on(list)
+    assert from > 0
+    t.key(.Up)
+    assert t.on(list) == from - 1
+    t.key(.PageUp)
+    let page = t.on(list)
+    assert page < from - 5
+    t.key(.PageDown)
+    assert t.on(list) > page + 4
+    t.key(.End)
+    assert t.on(list) == 400
+}
+
+/// The number of the message on which the keys stand.
+fn Win.on(t: Win, list: u32) -> u64 {
+    let root = t.s.play.app.screen.root
+    let words = match root.at(t.s.desk.stood(root, list)) { .Some(n) => n.words(), .None => "" }
+    let at = words.find("Nachricht ") catch { NotFound => return 0 }
+    let n: u64 = 0
+    for i in at + 10..words.len() {
+        let b = words.byte(i)
+        if b < '0' || b > '9' { break }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    n
+}

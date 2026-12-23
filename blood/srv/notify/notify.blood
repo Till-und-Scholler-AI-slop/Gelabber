@@ -1,0 +1,149 @@
+/// What each person has read, and what tells them of new things.
+namespace srv.notify
+
+/// `calls.who` is a person, a role, or the server for @everyone: ids are never the same across kinds.
+/// Whoever `@here` reached stands there by name, because nobody knows later who was online.
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "notify"
+        steps: [
+            """
+            CREATE TABLE reads(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+                upto INTEGER NOT NULL, PRIMARY KEY(user, room)
+            ) WITHOUT ROWID;
+            CREATE INDEX reads_room ON reads(room);
+            CREATE TABLE calls(
+                room INTEGER NOT NULL, message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, who INTEGER NOT NULL, kind INTEGER NOT NULL,
+                PRIMARY KEY(room, message, who)
+            ) WITHOUT ROWID;
+            CREATE INDEX calls_message ON calls(message);
+            CREATE INDEX calls_who ON calls(who, message);
+            CREATE TABLE notify_choices(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, place INTEGER NOT NULL, choice TEXT NOT NULL, PRIMARY KEY(user, place)
+            ) WITHOUT ROWID;
+            CREATE INDEX notify_choices_place ON notify_choices(place);
+            CREATE TABLE notify_prefs(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, prefs TEXT NOT NULL);
+            CREATE TABLE notify_usual(server INTEGER PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE, level TEXT NOT NULL);
+            """
+        ]
+    }
+}
+
+priv fn see(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>) fails { model.Refusal } { let _ = srv.live.access(w, who.user, room)? }
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Notify.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match move cmd {
+        .Seen { room, upto } => {
+            see(w, who, room)?
+            let _ = advance(mut w, who.user, room, upto)?
+            .Yes(.Done)
+        }
+        .ReadAll(area) => .Yes(.Notify(.Marked(read_all(mut w, who.user, area)?)))
+        .Restore { marks } => {
+            if marks.len() > model.RESTORE_MOST { fail .Bad { field: .Room, why: .Long } }
+            for m in marks { if srv.live.sees(w, who.user, m.room) { put_back(mut w, who.user, m)? } }
+            .Yes(.Done)
+        }
+        .Unread { id } => {
+            let .Some(room) = room_of(id)? else { fail .Missing }
+            if !srv.live.reads(w, who.user, room, id.made_ms()) { fail .Missing }
+            put_back(mut w, who.user, model.Notify.Mark { room, upto: model.Id<model.Message> { n: id.n - 1 } })?
+            .Yes(.Done)
+        }
+        .Count { room } => {
+            see(w, who, room)?
+            .Yes(.Notify(.Counted(count(w, who.user, room, upto(w, who.user, room)?)?)))
+        }
+        .Choose(choice) => {
+            choose(mut w, who, choice)?
+            .Yes(.Done)
+        }
+        .Prefs(prefs) => {
+            let text = std.json.encode(prefs)
+            let _ = sql"INSERT INTO notify_prefs(user, prefs) VALUES(${who.user}, $text) ON CONFLICT(user) DO UPDATE SET prefs = excluded.prefs".exec()?
+            w.tell(.User(who.user), .Notify(.Prefs(prefs)))
+            .Yes(.Done)
+        }
+        .Usual(u) => {
+            let _ = srv.live.need_server(w, who, u.server, .Manage)?
+            let text = std.json.encode(u.level)
+            let _ = sql"INSERT INTO notify_usual(server, level) VALUES(${u.server}, $text) ON CONFLICT(server) DO UPDATE SET level = excluded.level".exec()?
+            w.tell(.Server(u.server), .Notify(.Usual(move u)))
+            .Yes(.Done)
+        }
+        .Peek { rooms } => .Yes(.Notify(peek(w, who.user, rooms)?))
+        .Mentions { before } => .Yes(.Notify(mentions(w, who.user, before)?))
+    }
+}
+
+/// What a command told that matters here: a message changes what is unread, and for whom.
+pub fn hear(mut w: srv.live.World, event: model.Event) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    match event {
+        .Message(.New { message, .. }) => {
+            write_calls(w, message)?
+            // Whoever writes has seen what stands above.
+            let _ = advance(mut w, message.author, message.room, message.id)?
+        }
+        .Message(.Edited(message)) => write_calls(w, message)?
+        .Server(.RoomGone(id)) => drop_choices(id.n)?
+        _ => {}
+    }
+}
+
+@derive(sql.Row)
+priv struct Called { who: i64 }
+
+/// Somebody can choose to ignore the second kind.
+priv const NAMED: i64 = 0
+priv const HERE: i64 = 1
+
+/// Whom the message calls now.
+priv fn write_calls(w: srv.live.World, m: model.Message) needs { sql.Db } fails { sql.Error } {
+    let want: Vec<(i64, i64)> = []
+    if m.calls is .Some(c) {
+        for p in c.here { want.push((p.n, HERE)) }
+        for p in c.people {
+            want.retain { x => x.0 != p.n }
+            want.push((p.n, NAMED))
+        }
+        for r in c.roles { want.push((r.n, NAMED)) }
+        if c.everyone && w.rooms.get_view(m.room) is .Some(r) && r.server is .Some(s) { want.push((s.n, NAMED)) }
+    }
+    let had = sql"SELECT who FROM calls WHERE room = ${m.room} AND message = ${m.id}".query_as<Called>()?
+    for c in had {
+        if !want.any({ x => x.0 == c.who }) { let _ = sql"DELETE FROM calls WHERE room = ${m.room} AND message = ${m.id} AND who = ${c.who}".exec()? }
+    }
+    for (who, kind) in want {
+        let _ = sql"INSERT INTO calls(room, message, who, kind) VALUES(${m.room}, ${m.id}, $who, $kind) ON CONFLICT(room, message, who) DO UPDATE SET kind = excluded.kind".exec()?
+    }
+}
+
+priv fn drop_choices(place: i64) needs { sql.Db } fails { sql.Error } {
+    for user in store.ids<model.User>(sql"SELECT user AS id FROM notify_choices WHERE place = $place")? {
+        let _ = sql"DELETE FROM notify_choices WHERE user = $user AND place = $place".exec()?
+    }
+}
+
+priv fn choose(mut w: srv.live.World, who: srv.live.Actor, choice: model.Notify.Choice) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let place = match choice.place { .Server(id) => id.n, .Room(id) => id.n }
+    match choice.place {
+        .Server(id) => if !srv.live.is_member(w, who.user, id) { fail .Missing }
+        .Room(id) => {
+            see(w, who, id)?
+            if choice.no_everyone || choice.calls || choice.lives.is_some() { fail .Bad { field: .Room, why: .Wrong } }
+        }
+    }
+    let kept = choice.clone()
+    if choice.muted_ms is .Some(until) {
+        let now = srv.live.now_ms()
+        if until <= now { kept.muted_ms = .None } else if until != model.FOREVER_MS && until > now + model.MUTE_MINUTES_MOST * 60_000 { fail .Bad { field: .Room, why: .Long } }
+    }
+    if kept.is_empty() {
+        let _ = sql"DELETE FROM notify_choices WHERE user = ${who.user} AND place = $place".exec()?
+    } else {
+        let text = std.json.encode(kept)
+        let _ = sql"INSERT INTO notify_choices(user, place, choice) VALUES(${who.user}, $place, $text) ON CONFLICT(user, place) DO UPDATE SET choice = excluded.choice".exec()?
+    }
+    w.tell(.User(who.user), .Notify(.Chosen(kept)))
+}
