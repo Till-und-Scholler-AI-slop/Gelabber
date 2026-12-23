@@ -1150,7 +1150,7 @@ One board per server. `ServerView` says `whiteboard: true`; a v0.31 server sends
 | `DELETE …/elements/{element}` | — | `204`, also when it is gone already | as `PUT`; someone else's needs `manage_server` |
 | `DELETE /api/servers/{id}/whiteboard` | — | `204`: the board is empty | `403 forbidden` without `manage_server` |
 
-The three element routes count against the bucket `board` (600 a minute per account) instead of `api`: a fast hand draws several strokes a second. Clearing writes `whiteboard.clear` to the server's audit log. Every change reaches the sockets that have the board open (protocol-gateway §6.7). The data export has the person's own elements in `whiteboard.json` (§3.4), and deleting an account deletes them.
+The three element routes count against the bucket `board` (600 a minute per account) instead of `api`: a fast hand draws several strokes a second. Clearing writes `server.whiteboard_clear` to the server's audit log. Every change reaches the sockets that have the board open (protocol-gateway §6.7). The data export has the person's own elements in `whiteboard.json` (§3.4), and deleting an account deletes them.
 
 ---
 

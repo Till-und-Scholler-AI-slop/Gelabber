@@ -366,7 +366,9 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20                         geöffnet hast\n\
                  \x20 dm_list.json            welche Unterhaltungen du angeheftet oder\n\
                  \x20                         geschlossen hast, wenn du welche hast\n\
-                 \x20 missed_calls.json       Anrufe, die du verpasst hast, wenn es welche gibt\n",
+                 \x20 missed_calls.json       Anrufe, die du verpasst hast, wenn es welche gibt\n\
+                 \x20 whiteboard.json         was du auf Whiteboards gezeichnet und\n\
+                 \x20                         geschrieben hast, wenn es etwas gibt\n",
             ),
             (
                 "Gesendete Dateien",
@@ -414,7 +416,9 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20                         opened the pinned messages of a channel\n\
                  \x20 dm_list.json            which conversations you pinned or closed, if\n\
                  \x20                         you have any\n\
-                 \x20 missed_calls.json       calls you missed, if there are any\n",
+                 \x20 missed_calls.json       calls you missed, if there are any\n\
+                 \x20 whiteboard.json         what you drew and wrote on whiteboards, if\n\
+                 \x20                         there is anything\n",
             ),
             (
                 "Files you sent",

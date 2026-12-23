@@ -10,13 +10,14 @@ use tokio::sync::mpsc;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use super::budget::{self, Admit, Class, FrameBudget};
+use super::budget::{Admit, Class, FrameBudget};
 use super::hub::ConnId;
 use super::live::Notifier;
 use super::protocol::{
     CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, Roster, ServerFrame, SigKind,
     Topic,
 };
+use super::whiteboard::{WhiteboardChange, WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::{CurrentSession, EndReason};
 use crate::auth::user::{User, whole_cards};
 use crate::error::ApiError;
@@ -42,6 +43,11 @@ const SECURITY_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(10
 /// Pongs included, is gone: its seat leaves the call within seconds instead
 /// of after `API_WS_DEAD_MS` (GEL-290). Never longer than that.
 const SEAT_SILENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long after a session and access check a batch of nothing but
+/// whiteboard cursors (GEL-284) goes out without a new one: every person at
+/// a board sends eight a second to everyone else there.
+const CURSOR_TRUST: std::time::Duration = std::time::Duration::from_secs(1);
 
 enum FrameEffect {
     /// Heartbeat: keep the socket and Redis TTL, do not reset idle.
@@ -107,6 +113,7 @@ impl Held {
                 Class::Signal
             }
             Inbound::Text(Some(ClientFrame::Presence { .. })) => Class::Presence,
+            Inbound::Text(Some(ClientFrame::WhiteboardCursor { .. })) => Class::Cursor,
             _ => Class::Frame,
         }
     }
@@ -114,8 +121,8 @@ impl Held {
 
 enum Read {
     Frame(Inbound),
-    /// Liveness only: a Pong, or a typing frame over its budget. Neither
-    /// takes the session lock.
+    /// Liveness only: a Pong, or a typing or cursor frame over its budget.
+    /// None takes the session lock.
     Alive,
     /// Close, a read error or the end of the stream.
     End,
@@ -151,8 +158,8 @@ async fn next_inbound(
         };
         match budget.admit(frame.class(), Instant::now()) {
             Admit::Handle => return Read::Frame(frame.inbound),
-            Admit::Drop => {
-                metrics.rate_limited(budget::TYPING_BUCKET);
+            Admit::Drop { bucket } => {
+                metrics.rate_limited(bucket);
                 return Read::Alive;
             }
             Admit::Wait { wait, bucket } => {
@@ -350,6 +357,17 @@ pub async fn run(
                     }
                     Read::End => break,
                 };
+                // Where someone points comes several times a second and is
+                // relayed without a session check: opening the board made
+                // one, and a revocation closes the socket or the board.
+                if let Inbound::Text(Some(ClientFrame::WhiteboardCursor { s, at })) = incoming {
+                    last_client = Instant::now();
+                    last_activity = Instant::now();
+                    if let Err(err) = state.gateway.move_cursor(conn, s, at).await {
+                        debug!(error = err.code(), "whiteboard cursor not relayed");
+                    }
+                    continue;
+                }
                 let mut active = false;
                 let mut reply = Reply::default();
                 let mut pong = None;
@@ -483,6 +501,12 @@ pub async fn run(
                         }
                     };
                     announce_everywhere(&state, conn, user.id).await;
+                }
+                if checked.elapsed() < CURSOR_TRUST && only_cursors(&batch) {
+                    if send_cursors(&state, conn, &mut sink, batch).await.is_err() {
+                        break;
+                    }
+                    continue;
                 }
                 match deliver(&state, &session, user.id, conn, &mut sink, batch, &mut rosters).await {
                     Ok(true) => checked = Instant::now(),
@@ -834,6 +858,27 @@ async fn handle_text(
             typing(state, db, user, conn, (s, c), on, &mut reply.frames).await?;
             Ok(FrameEffect::Activity)
         }
+        ClientFrame::Whiteboard { s, on: true } => {
+            let opened = state.gateway.open_whiteboard(conn, db, s, user.id).await;
+            reply.frames.push(match opened {
+                Ok(n) => ServerFrame::Whiteboard(WhiteboardFrame {
+                    s,
+                    n,
+                    change: WhiteboardChange::On(true),
+                }),
+                Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
+                    ServerFrame::whiteboard_refused(err.code(), s)
+                }
+                Err(err) => return Err(err),
+            });
+            Ok(FrameEffect::Activity)
+        }
+        ClientFrame::Whiteboard { s, on: false } => {
+            state.gateway.close_whiteboard(conn, s).await;
+            Ok(FrameEffect::Activity)
+        }
+        // `run` relays it before the session check.
+        ClientFrame::WhiteboardCursor { .. } => Ok(FrameEffect::Liveness),
         ClientFrame::VoiceStatus { s, c, text } => {
             super::signal::set_status(state, db, user, (s, c), text, &mut reply.frames).await?;
             Ok(FrameEffect::Activity)
@@ -1369,6 +1414,27 @@ async fn deliver(
     Ok(checked)
 }
 
+fn only_cursors(batch: &[(ServerFrame, String)]) -> bool {
+    batch
+        .iter()
+        .all(|(frame, _)| matches!(frame, ServerFrame::WhiteboardCursor(_)))
+}
+
+async fn send_cursors(
+    state: &AppState,
+    conn: ConnId,
+    sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    batch: Vec<(ServerFrame, String)>,
+) -> Result<(), ApiError> {
+    let mut out = Vec::with_capacity(batch.len());
+    for (frame, json) in batch {
+        if state.gateway.wants_frame(conn, &frame).await {
+            out.push(json);
+        }
+    }
+    send_texts(sink, out).await
+}
+
 /// `frame`, serialized as `json`, as someone reads it whose history starts
 /// at `from` ([`ServerFrame::read_from`]): `None` when nothing is left.
 fn read_from(
@@ -1416,7 +1482,9 @@ fn frame_scope(frame: &ServerFrame) -> Option<Scope> {
         ServerFrame::Event { s, c, .. }
         | ServerFrame::Gap { s, c, .. }
         | ServerFrame::Sig { s, c, .. } => Some((*s, *c)),
-        ServerFrame::Presence { s, .. } => Some((*s, None)),
+        ServerFrame::Presence { s, .. }
+        | ServerFrame::Whiteboard(WhiteboardFrame { s, .. })
+        | ServerFrame::WhiteboardCursor(WhiteboardCursor { s, .. }) => Some((*s, None)),
         ServerFrame::Typing { s, c, .. }
         | ServerFrame::Pin { s, c, .. }
         | ServerFrame::VoiceStatus { s, c, .. }

@@ -19,14 +19,17 @@
 //!   to online as well;
 //! - a typing frame over the typing budget is dropped. Typing is best effort
 //!   and repeated every few seconds while someone types; a missed stop ends
-//!   with the typing TTL.
+//!   with the typing TTL;
+//! - a cursor on the whiteboard (GEL-284) has a budget of its own and costs
+//!   no frame token: pointing must not hold up the chat. Over it the frame
+//!   costs a frame token like any other, and is dropped.
 //!
 //! Nothing is sent back and the socket stays open: a close would only make
 //! the client reconnect and subscribe to everything again.
 
 use std::time::{Duration, Instant};
 
-use crate::limits::{FrameRate, Limits};
+use crate::limits::{FrameRate, Limits, WS_CURSOR};
 
 /// What a frame needs from the budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,14 +38,17 @@ pub(super) enum Class {
     Typing,
     Signal,
     Presence,
+    Cursor,
 }
 
 /// What [`FrameBudget::admit`] decided for a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Admit {
     Handle,
-    /// A typing frame over its budget.
-    Drop,
+    /// A typing or cursor frame over its budget, which `bucket` names.
+    Drop {
+        bucket: &'static str,
+    },
     /// Hold the frame for this long, then ask again. `bucket` names the
     /// budget that ran out, as in `gelabber_rate_limited_total`.
     Wait {
@@ -55,6 +61,7 @@ pub(super) const FRAMES_BUCKET: &str = "ws_frames";
 pub(super) const TYPING_BUCKET: &str = "ws_typing";
 pub(super) const SIG_BUCKET: &str = "ws_sig";
 pub(super) const PRESENCE_BUCKET: &str = "ws_presence";
+pub(super) const CURSOR_BUCKET: &str = "ws_cursor";
 
 struct Bucket {
     tokens: f64,
@@ -107,6 +114,7 @@ pub(super) struct FrameBudget {
     typing: Bucket,
     signal: Bucket,
     presence: Bucket,
+    cursor: Bucket,
 }
 
 impl FrameBudget {
@@ -116,6 +124,7 @@ impl FrameBudget {
             typing: Bucket::new(limits.ws_typing, now),
             signal: Bucket::new(limits.ws_sig, now),
             presence: Bucket::new(limits.ws_presence, now),
+            cursor: Bucket::new(WS_CURSOR, now),
         }
     }
 
@@ -125,12 +134,16 @@ impl FrameBudget {
         match class {
             Class::Signal => Some((&mut self.signal, SIG_BUCKET)),
             Class::Presence => Some((&mut self.presence, PRESENCE_BUCKET)),
-            Class::Frame | Class::Typing => None,
+            Class::Frame | Class::Typing | Class::Cursor => None,
         }
     }
 
     /// Spends the tokens a frame of `class` needs, or says why not.
     pub(super) fn admit(&mut self, class: Class, now: Instant) -> Admit {
+        if class == Class::Cursor && self.cursor.wait(now).is_zero() {
+            self.cursor.take();
+            return Admit::Handle;
+        }
         let frames = self.frames.wait(now);
         if let Some((own, bucket)) = self.own(class) {
             let wait = own.wait(now);
@@ -153,13 +166,19 @@ impl FrameBudget {
         }
         // The frame token stays spent: a typing flood is read no faster
         // than any other.
-        if class == Class::Typing {
-            if !self.typing.wait(now).is_zero() {
-                return Admit::Drop;
+        match class {
+            Class::Typing if !self.typing.wait(now).is_zero() => Admit::Drop {
+                bucket: TYPING_BUCKET,
+            },
+            Class::Typing => {
+                self.typing.take();
+                Admit::Handle
             }
-            self.typing.take();
+            Class::Cursor => Admit::Drop {
+                bucket: CURSOR_BUCKET,
+            },
+            _ => Admit::Handle,
         }
-        Admit::Handle
     }
 }
 
@@ -209,7 +228,12 @@ mod tests {
         let now = Instant::now();
         let mut budget = FrameBudget::new(&limits((60, 3), (60, 1), (60, 5)), now);
         assert_eq!(budget.admit(Class::Typing, now), Admit::Handle);
-        assert_eq!(budget.admit(Class::Typing, now), Admit::Drop);
+        assert_eq!(
+            budget.admit(Class::Typing, now),
+            Admit::Drop {
+                bucket: TYPING_BUCKET
+            }
+        );
         assert_eq!(budget.admit(Class::Frame, now), Admit::Handle);
         assert!(matches!(
             budget.admit(Class::Typing, now),
@@ -261,6 +285,29 @@ mod tests {
             budget.admit(Class::Presence, now + Duration::from_secs(2)),
             Admit::Handle
         );
+    }
+
+    #[test]
+    fn cursors_leave_the_frame_budget_alone_until_they_flood() {
+        let now = Instant::now();
+        let mut budget = FrameBudget::new(&limits((60, 2), (60, 5), (60, 5)), now);
+        for _ in 0..WS_CURSOR.burst {
+            assert_eq!(budget.admit(Class::Cursor, now), Admit::Handle);
+        }
+        let over = Admit::Drop {
+            bucket: CURSOR_BUCKET,
+        };
+        assert_eq!(budget.admit(Class::Cursor, now), over);
+        assert_eq!(budget.admit(Class::Frame, now), Admit::Handle);
+        assert!(matches!(
+            budget.admit(Class::Cursor, now),
+            Admit::Wait {
+                bucket: FRAMES_BUCKET,
+                ..
+            }
+        ));
+        let later = now + Duration::from_millis(100);
+        assert_eq!(budget.admit(Class::Cursor, later), Admit::Handle);
     }
 
     #[test]

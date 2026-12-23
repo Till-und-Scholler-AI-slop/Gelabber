@@ -168,7 +168,7 @@ fn conn_index_key(user_id: Uuid) -> String {
 /// The account's manual mode (#590) as one letter (`i`, `d`, `v`), with the
 /// mode's end as its expiry; no key is automatic. `users.presence_mode` is
 /// the record, this the copy the presence scripts read.
-fn mode_key(user_id: Uuid) -> String {
+pub(super) fn mode_key(user_id: Uuid) -> String {
     format!("{REDIS_PREFIX}p:m:{user_id}")
 }
 

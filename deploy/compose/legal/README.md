@@ -55,6 +55,16 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   person's data export contains the calls they started and the ones they
   missed. To ring a phone the server sends a push message with the name of
   who calls. The calls run over your own media server and are not recorded.
+- **Whiteboards of servers:** each server has a board on which its members
+  draw lines, notes, rectangles and arrows. The server stores every element
+  with who drew it and when, until it is erased or someone with "Manage
+  server" clears the board; nothing expires on its own. An erased element
+  loses its content at once. Everyone who may see the server sees the board
+  and who drew what. Where someone points is passed on only to the people who
+  have the board open at that moment, with their name, and is never stored.
+  The audit log keeps for 90 days who cleared the board, not what was on it.
+  Deleting the account deletes the person's elements. The data export
+  contains them.
 - **Saved messages and reminders:** for each message a person saves for
   themselves, the server stores which one it is, when they saved it and the
   time of a reminder if they set one. It stores no copy of the message. The

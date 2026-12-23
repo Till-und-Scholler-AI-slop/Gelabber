@@ -82,7 +82,7 @@ Server (env-configurable, defaults shown) — `backend/api/src/config.rs:20-25,8
 | typing budget | `API_RATE_WS_TYPING_PER_MIN`, `API_RATE_WS_TYPING_BURST` | 30/min, burst 10 | `y` frames per socket; past it they are dropped | `limits.rs` (`WS_TYPING`) |
 | signal budget | `API_RATE_WS_SIG_PER_MIN`, `API_RATE_WS_SIG_BURST` | 120/min, burst 20 | `sig` frames per socket; past it they wait like other frames | `limits.rs` (`WS_SIG`) |
 | presence budget | `API_RATE_WS_PRESENCE_PER_MIN`, `API_RATE_WS_PRESENCE_BURST` | 30/min, burst 10 | `p` frames per socket; past it they wait like other frames | `limits.rs` (`WS_PRESENCE`) |
-| cursor budget (v0.32) | `API_RATE_WS_CURSOR_PER_MIN`, `API_RATE_WS_CURSOR_BURST` | 600/min, burst 10 | `wbc` frames per socket (§6.7); past it they are dropped | `limits.rs` (`WS_CURSOR`) |
+| cursor budget (v0.32) | — | 600/min, burst 10 | `wbc` frames per socket (§6.7); past it they are dropped | `limits.rs` (`WS_CURSOR`) |
 
 Client (web) — `web/src/ws/client.ts:48-51`:
 
