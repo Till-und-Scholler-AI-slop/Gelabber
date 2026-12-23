@@ -16,9 +16,40 @@ const DANGER: Style = Style { bg: .Danger, ink: .OnDanger, hover: FILLED, presse
 const SQUARE: Style = Style { w: .Px(36), pad: all(0), ..BARE }
 const AVATAR: Style = Style { row: true, w: .Px(32), h: .Px(32), align: .Center, justify: .Center, radius: .Full, text: .Label, strong: true, ink: .Text }
 const ITEM: Style = Style { row: true, w: .Fill, min_h: 28, pad: sides(8, 4), gap: 8, align: .Center, radius: .Md, text: .Label, ink: .Text, hover: OVER, pressed: DOWN }
+const BOX: Style = Style { row: true, w: .Fill, h: .Px(36), pad: sides(12, 0), align: .Center, radius: .Md, bg: .Field, line: .Outline, text: .Body, ink: .Text }
+const CHOICE_ROW: Style = Style { row: true, w: .Fill, min_h: 36, pad: sides(8, 8), gap: 12, align: .Center, radius: .Md, ink: .Text, hover: OVER, pressed: DOWN }
+const TRACK: Style = Style { row: true, w: .Px(36), h: .Px(20), pad: all(2), align: .Center, radius: .Full, bg: .Field, line: .Outline }
+const TICK: Style = Style { row: true, w: .Px(18), h: .Px(18), align: .Center, justify: .Center, radius: .Sm, line: .Outline }
+const DOT: Style = Style { radius: .Full, align: .Center, justify: .Center }
+const CHIP: Style = Style { row: true, h: .Px(24), pad: sides(8, 2), gap: 4, align: .Center, radius: .Sm, bg: .Field, ink: .Text, text: .Label }
+const BADGE: Style = Style { h: .Px(18), min_h: 18, pad: sides(6, 1), radius: .Full, bg: .Accent, ink: .OnAccent, text: .Small, strong: true, center: true }
+const TOAST: Style = Style { row: true, pad: sides(16, 12), gap: 12, align: .Center, bg: .Raised, ink: .Text, radius: .Lg, shadow: 1, text: .Body }
 const NOTICE: Style = Style { row: true, w: .Fill, pad: sides(16, 8), gap: 8, align: .Center, text: .Body, ink: .Text, bg: .TintAccent }
 
-pub fn looks() -> Vec<Look> { [
+/// Ten looks each that differ in one colour.
+fn toned() -> Vec<Look> {
+    let out: Vec<Look> = []
+    let tiles: [Color; 8] = [.Tile1, .Tile2, .Tile3, .Tile4, .Tile5, .Tile6, .Tile7, .Tile8]
+    for i in 0..8 {
+        out.push(Look { name: "avatar-${i + 1}", is: Style { bg: tiles[i], ..AVATAR } })
+        out.push(Look { name: "avatar-large-${i + 1}", is: Style { bg: tiles[i], text: .Display, ..AVATAR } })
+    }
+    for (name, c) in [("bg", Color.Bg), ("panel", Color.Panel), ("rail", Color.Rail), ("raised", Color.Raised), ("field", Color.Field)] {
+        out.push(Look { name: "on-$name", is: Style { bg: c, ..DOT } })
+        out.push(Look { name: "on-$name-in", is: Style { bg: c, ..DOT } })
+        out.push(Look { name: "on-$name-start", is: Style { bg: c, radius: .Full } })
+        out.push(Look { name: "on-$name-end", is: Style { bg: c, pin: .BottomEnd, ..DOT } })
+    }
+    out
+}
+
+pub fn looks() -> Vec<Look> {
+    let out = plain()
+    for l in toned() { out.push(l.clone()) }
+    out
+}
+
+fn plain() -> Vec<Look> { [
     Look { name: "main", is: MAIN }
     Look { name: "main-wide", is: Style { w: .Fill, ..MAIN } }
     Look { name: "quiet", is: QUIET }
@@ -31,13 +62,51 @@ pub fn looks() -> Vec<Look> { [
     Look { name: "icon-button", is: SQUARE }
     Look { name: "icon-button-sm", is: Style { w: .Px(28), h: .Px(28), ..SQUARE } }
     Look { name: "icon-button-main", is: Style { w: .Px(36), pad: all(0), ..MAIN } }
+    Look { name: "icon-button-main-sm", is: Style { w: .Px(28), h: .Px(28), pad: all(0), ..MAIN } }
+    Look { name: "icon-button-danger", is: Style { w: .Px(36), pad: all(0), ..DANGER } }
+    Look { name: "main-sm", is: Style { h: .Px(28), pad: sides(8, 0), ..MAIN } }
 
     Look { name: "form", is: Style { w: .Fill, gap: 16 } }
     Look { name: "field", is: Style { w: .Fill, gap: 4 } }
     Look { name: "field-label", is: Style { text: .Label, ink: .Text } }
     Look { name: "field-box", is: Style { w: .Fill, h: .Px(36), pad: sides(12, 0), radius: .Md, bg: .Field, line: .Outline, text: .Body, ink: .Text } }
-    Look { name: "field-hint", is: Style { text: .Small, ink: .Muted } }
-    Look { name: "field-error", is: Style { text: .Small, ink: .DangerText } }
+    Look { name: "field-wrap", is: Style { gap: 8, pad: Pad { l: 12, r: 4 }, ..BOX } }
+    Look { name: "field-bare", is: Style { w: .Fill, h: .Px(34), text: .Body, ink: .Text } }
+    Look { name: "field-area", is: Style { w: .Fill, min_h: 36, max_h: 178, pad: sides(12, 7), radius: .Md, bg: .Field, line: .Outline, text: .Body, ink: .Text } }
+    Look { name: "field-fixed", is: Style { w: .Fill, h: .Px(36), text: .Body, ink: .Text } }
+    Look { name: "field-under", is: Style { row: true, w: .Fill, gap: 8 } }
+    Look { name: "field-hint", is: Style { w: .Fill, text: .Small, ink: .Muted } }
+    Look { name: "field-error", is: Style { w: .Fill, text: .Small, ink: .DangerText } }
+    Look { name: "field-count", is: Style { text: .Small, ink: .Muted } }
+    Look { name: "field-over", is: Style { text: .Small, ink: .DangerText, strong: true } }
+    Look { name: "saved", is: Style { row: true, gap: 4, align: .Center, text: .Small, ink: .SuccessText } }
+
+    Look { name: "switch-row", is: CHOICE_ROW }
+    Look { name: "choice-row", is: CHOICE_ROW }
+    Look { name: "choice-words", is: Style { w: .Fill, text: .Label, ink: .Text } }
+    Look { name: "track", is: TRACK }
+    Look { name: "track-on", is: Style { bg: .Accent, line: .Accent, ink: .OnAccent, justify: .Between, pad: Pad { t: 2, r: 2, b: 2, l: 4 }, ..TRACK } }
+    Look { name: "knob", is: Style { bg: .Text, ..DOT } }
+    Look { name: "knob-on", is: Style { bg: .OnAccent, ..DOT } }
+    Look { name: "tick", is: TICK }
+    Look { name: "tick-on", is: Style { bg: .Accent, line: .Accent, ink: .OnAccent, ..TICK } }
+    Look { name: "radios", is: Style { w: .Fill } }
+    Look { name: "ring", is: Style { radius: .Full, ..TICK } }
+    Look { name: "ring-on", is: Style { radius: .Full, line: .AccentText, ..TICK } }
+    Look { name: "ring-dot", is: Style { bg: .AccentText, ..DOT } }
+    Look { name: "select", is: Style { gap: 8, hover: Paint { toward: 6 }, pressed: Paint { toward: 10 }, ..BOX } }
+    Look { name: "slider-head", is: Style { row: true, w: .Fill, gap: 8, align: .Baseline } }
+    Look { name: "grow-label", is: Style { w: .Fill, text: .Label, ink: .Text } }
+    Look { name: "slider-value", is: Style { text: .Label, ink: .Muted } }
+    Look { name: "slider", is: Style { w: .Fill, h: .Px(24) } }
+    Look { name: "progress", is: Style { w: .Fill, h: .Px(4), radius: .Full, bg: .Field } }
+    Look { name: "tabs-frame", is: Style { w: .Fill } }
+    Look { name: "tabs", is: Style { row: true, w: .Fill, h: .Px(36), gap: 16 } }
+    Look { name: "tab", is: Style { h: .Px(36), ink: .Muted, text: .Label, hover: Paint { ink: .Text }, selected: Paint { ink: .AccentText } } }
+    Look { name: "tab-words", is: Style { row: true, h: .Fill, gap: 4, align: .Center, pad: sides(4, 0) } }
+    Look { name: "tab-count", is: Style { text: .Small } }
+    Look { name: "tab-line", is: Style { w: .Fill, h: .Px(2) } }
+    Look { name: "tab-line-on", is: Style { w: .Fill, h: .Px(2), bg: .AccentText, radius: .Full } }
     Look { name: "error", is: Style { row: true, w: .Fill, pad: sides(12, 8), gap: 8, radius: .Md, bg: .TintDanger, ink: .DangerText, text: .Body } }
 
     Look { name: "scrim", is: Style { bg: .Scrim } }
@@ -52,23 +121,48 @@ pub fn looks() -> Vec<Look> { [
     Look { name: "menu-item", is: ITEM }
     Look { name: "menu-danger", is: Style { ink: .DangerText, ..ITEM } }
     Look { name: "menu-line", is: Style { w: .Fill, h: .Px(9), pad: sides(0, 4), bg: .None } }
+    Look { name: "menu-words", is: Style { w: .Fill, cut: true } }
+    Look { name: "menu-keys", is: Style { text: .Small, ink: .Muted } }
+    Look { name: "menu-none", is: Style { w: .Fill, pad: all(8), text: .Body, ink: .Muted } }
+    Look { name: "menu-select", is: Style { w: .Px(280), max_h: 360, pad: all(4), bg: .Raised, radius: .Lg, shadow: 1 } }
+    Look { name: "menu-find", is: Style { w: .Fill, h: .Px(32), pad: sides(8, 0), radius: .Md, bg: .Field, text: .Body, ink: .Text } }
+    Look { name: "popover", is: Style { w: .Px(360), pad: all(16), gap: 12, bg: .Raised, radius: .Lg, shadow: 1, ink: .Text, text: .Body } }
 
-    Look { name: "avatar-1", is: Style { bg: .Tile1, ..AVATAR } }
-    Look { name: "avatar-2", is: Style { bg: .Tile2, ..AVATAR } }
-    Look { name: "avatar-3", is: Style { bg: .Tile3, ..AVATAR } }
-    Look { name: "avatar-4", is: Style { bg: .Tile4, ..AVATAR } }
-    Look { name: "avatar-5", is: Style { bg: .Tile5, ..AVATAR } }
-    Look { name: "avatar-6", is: Style { bg: .Tile6, ..AVATAR } }
-    Look { name: "avatar-7", is: Style { bg: .Tile7, ..AVATAR } }
-    Look { name: "avatar-8", is: Style { bg: .Tile8, ..AVATAR } }
+    Look { name: "face", is: Style { radius: .Full } }
+    Look { name: "seat", is: Style {} }
+    Look { name: "speaks", is: Style { bg: .Online, ..DOT } }
+    Look { name: "dot-online", is: Style { bg: .Online, ..DOT } }
+    Look { name: "dot-away", is: Style { bg: .Idle, radius: .Full } }
+    Look { name: "dot-busy", is: Style { bg: .Busy, ..DOT } }
+    Look { name: "dot-offline", is: Style { bg: .Offline, ..DOT } }
+    Look { name: "badge", is: BADGE }
+    Look { name: "live", is: Style { bg: .Live, ink: .OnLive, ..BADGE } }
+    Look { name: "chip", is: Style { row: false, ..CHIP } }
+    Look { name: "chip-off", is: Style { pad: Pad { t: 0, r: 2, b: 0, l: 8 }, ..CHIP } }
+    Look { name: "chip-x", is: Style { row: true, w: .Px(20), h: .Px(20), align: .Center, justify: .Center, radius: .Sm, ink: .Muted, hover: Paint { bg: .Hover, ink: .Text }, pressed: DOWN } }
+    Look { name: "chip-choice", is: Style { hover: FILLED, selected: Paint { bg: .Selected, ink: .Text, strong: true }, ..CHIP } }
+    Look { name: "bones", is: Style { w: .Fill, pad: all(16), gap: 16 } }
+    Look { name: "bone-row", is: Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    Look { name: "bone-face", is: Style { bg: .Field, ..DOT } }
+    Look { name: "bone", is: Style { bg: .Field, radius: .Sm } }
+    Look { name: "grip", is: Style { w: .Px(5), h: .Fill } }
 
     Look { name: "state", is: Style { w: .Fill, h: .Fill, pad: all(24), gap: 8, align: .Center, justify: .Center, ink: .Muted } }
     Look { name: "state-title", is: Style { text: .Head, ink: .Text, center: true } }
     Look { name: "state-text", is: Style { max_w: 360, text: .Body, ink: .Muted, center: true } }
     Look { name: "notice", is: NOTICE }
     Look { name: "notice-danger", is: Style { bg: .TintDanger, ..NOTICE } }
+    Look { name: "notice-live", is: Style { bg: .TintLive, ..NOTICE } }
+    Look { name: "notice-in", is: Style { radius: .Md, ..NOTICE } }
+    Look { name: "notice-danger-in", is: Style { bg: .TintDanger, radius: .Md, ..NOTICE } }
+    Look { name: "notice-live-in", is: Style { bg: .TintLive, radius: .Md, ..NOTICE } }
     Look { name: "grow", is: Style { w: .Fill } }
-    Look { name: "toast", is: Style { row: true, pad: sides(16, 12), gap: 8, align: .Center, bg: .Raised, ink: .Text, radius: .Lg, shadow: 1, text: .Body, pin: .Bottom } }
+    Look { name: "toast", is: TOAST }
+    Look { name: "toasts", is: Style { gap: 8, align: .Center, pin: .Bottom } }
+    Look { name: "toast-bad", is: Style { bg: .TintDanger, ..TOAST } }
+    Look { name: "set-group", is: Style { w: .Fill, gap: 12 } }
+    Look { name: "set-head", is: Style { row: true, w: .Fill, gap: 8, align: .Baseline } }
+    Look { name: "set-title", is: Style { text: .Head, ink: .Text } }
     Look { name: "line-across", is: Style { w: .Fill, h: .Px(1), bg: .Line } }
     Look { name: "line-down", is: Style { w: .Px(1), h: .Fill, bg: .Line } }
 ] }

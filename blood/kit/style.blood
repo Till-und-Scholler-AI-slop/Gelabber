@@ -22,7 +22,7 @@ pub enum Justify { Start, Center, End, Between }
 
 /// Where a node lies that takes no room in its parent.
 @derive(Copy, Eq, Show)
-pub enum Pin { No, TopEnd, BottomEnd, Bottom }
+pub enum Pin { No, TopEnd, BottomEnd, Bottom, TopStart }
 
 /// What changes in a state. `toward` mixes the fill that many percent towards the ink.
 @derive(Copy, Eq, Show)

@@ -1,0 +1,170 @@
+// What a hand does beyond a click: rest on a control, drag, resize, swipe, hold down.
+import { off } from './dom.js'
+
+const INPUT = 1, SETTLE = 9, DROP = 10, LEFT = 12, RIGHT = 13, EDGE = 14, HOLD = 16, FREE = 17
+const GRIP = 45
+
+export function hands({ root, act, wants, opened }) {
+  // ---- tooltips ----------------------------------------------------------------------------
+  const tip = Object.assign(document.createElement('div'), { id: 'tip', popover: 'manual' })
+  tip.setAttribute('aria-hidden', 'true')
+  document.body.append(tip)
+  let shown = null, timer = 0, left = 0
+  /** The control or the cut text around `el` that has something to say, and what. */
+  function told(el) {
+    for (; el && el !== root; el = el.parentElement) {
+      const name = el.getAttribute('aria-label'), silent = name && !el.textContent.trim()
+      const [text, keys] = el._tip ?? ['', '']
+      if (el.matches('button,a,label,[role=separator]') && (text || keys || silent)) return [el, silent ? name : '', text, keys]
+      if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow === 'ellipsis' && el.textContent) return [el, '', el.textContent, '']
+      if (el.matches('button,a')) return null
+    }
+    return null
+  }
+  function hide() {
+    clearTimeout(timer); timer = 0
+    if (shown) { shown = null; left = Date.now(); tip.hidePopover() }
+  }
+  function show([el, name, text, keys]) {
+    if (!el.isConnected || opened() && !el.closest('dialog')) return
+    shown = el
+    const line = (cls, s) => { const p = document.createElement('p'); p.className = cls; p.textContent = s; return p }
+    const lines = text ? text.split('\n') : []
+    if (!name && lines.length > 1) name = lines.shift()
+    tip.replaceChildren(...(name ? [line('tip-name', name)] : []), ...lines.map(s => line(name ? 'tip-more' : 'tip-name', s)))
+    if (keys) { const k = document.createElement('kbd'); k.textContent = keys; (tip.firstChild ?? tip).append(k) }
+    tip.hidePopover(); tip.showPopover()
+    const at = el.getBoundingClientRect(), box = tip.getBoundingClientRect(), rail = el.closest('.rail')
+    let x = rail ? at.right + 8 : at.left + at.width / 2 - box.width / 2, y = rail ? at.top + at.height / 2 - box.height / 2 : at.bottom + 6
+    if (y + box.height > innerHeight - 4) y = at.top - 6 - box.height
+    tip.style.left = `${Math.max(4, Math.min(x, innerWidth - 4 - box.width))}px`
+    tip.style.top = `${Math.max(4, y)}px`
+  }
+  root.addEventListener('pointerover', e => {
+    if (e.pointerType !== 'mouse' || e.buttons) return
+    const found = told(e.target)
+    if (found?.[0] === shown) return
+    hide()
+    if (found) timer = setTimeout(show, Date.now() - left < 400 ? 0 : 500, found)
+  })
+  root.addEventListener('pointerleave', hide)
+  addEventListener('pointerdown', hide, true)
+  addEventListener('scroll', hide, true)
+  addEventListener('keydown', hide, true)
+  root.addEventListener('focusout', hide)
+  root.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) { const found = told(e.target); if (found?.[0] === e.target) { hide(); show(found) } } })
+
+  // ---- dragging ----------------------------------------------------------------------------
+  const line = Object.assign(document.createElement('div'), { id: 'drop' })
+  line.hidden = true
+  document.body.append(line)
+  let drag = null
+  const eat = e => { e.preventDefault(); e.stopPropagation() }
+  function goal(x, y) {
+    const kind = drag.name.split(':')[0]
+    let el = document.elementFromPoint(x, y)
+    for (; el && el !== root; el = el.parentElement) if (el._takes?.[0].includes(kind) && el !== drag.el && el._on >> DROP & 1) break
+    if (!el || el === root) return null
+    const b = el.getBoundingClientRect(), part = (y - b.top) / (b.height || 1)
+    return { el, b, at: el._takes[1] && part > .25 && part < .75 ? 'into' : part < .5 ? 'before' : 'after' }
+  }
+  function move(e) {
+    if (!drag) return
+    const { x, y } = drag
+    if (drag.grip) {
+      const { most, step } = drag.el._range
+      return act(drag.el, INPUT, String(Math.round(Math.min(most, drag.value + Math.sign(step) * (e.clientX - x)))))
+    }
+    if (!drag.ghost) {
+      if (Math.hypot(e.clientX - x, e.clientY - y) < 5) return
+      const b = drag.el.getBoundingClientRect(), g = drag.ghost = drag.el.cloneNode(true)
+      g.id = 'ghost'; g.style.width = `${b.width}px`; g.style.height = `${b.height}px`
+      g.setAttribute('aria-hidden', 'true')
+      drag.dx = x - b.left; drag.dy = y - b.top
+      document.body.append(g)
+      document.documentElement.dataset.dragging = ''
+    }
+    drag.ghost.style.translate = `${e.clientX - drag.dx}px ${e.clientY - drag.dy}px`
+    drag.goal?.el.removeAttribute('data-into')
+    const g = drag.goal = goal(e.clientX, e.clientY)
+    line.hidden = !g || g.at === 'into'
+    if (g?.at === 'into') g.el.setAttribute('data-into', '')
+    else if (g) Object.assign(line.style, { left: `${g.b.left}px`, width: `${g.b.width}px`, top: `${(g.at === 'before' ? g.b.top : g.b.bottom) - 1}px` })
+    let pane = document.elementFromPoint(e.clientX, e.clientY)
+    while (pane && !(pane.scrollHeight > pane.clientHeight && getComputedStyle(pane).overflowY === 'auto')) pane = pane.parentElement
+    if (pane) { const b = pane.getBoundingClientRect(); if (e.clientY < b.top + 24) pane.scrollTop -= 12; else if (e.clientY > b.bottom - 24) pane.scrollTop += 12 }
+  }
+  function drop(done) {
+    const d = drag
+    drag = null
+    if (!d) return
+    delete document.documentElement.dataset.resizing
+    if (d.grip && d.el.isConnected) act(d.el, SETTLE, String(d.el._range.value))
+    if (!d.ghost) return
+    d.ghost.remove(); line.hidden = true
+    d.goal?.el.removeAttribute('data-into')
+    delete document.documentElement.dataset.dragging
+    // The release would press what was dragged.
+    addEventListener('click', eat, { capture: true, once: true })
+    setTimeout(() => removeEventListener('click', eat, true))
+    if (done && d.goal) act(d.goal.el, DROP, `${d.name} ${d.goal.at}`)
+  }
+  root.addEventListener('pointerdown', e => {
+    if (e.button || e.pointerType === 'touch') return
+    const grip = e.target.closest('[role=separator]')
+    if (grip?._kind === GRIP) {
+      drag = { grip: true, el: grip, x: e.clientX, y: e.clientY, value: grip._range.value }
+      document.documentElement.dataset.resizing = ''
+      grip.setPointerCapture(e.pointerId)
+      return
+    }
+    const el = e.target.closest('[data-drag]')
+    if (el && !e.target.closest('input,textarea')) drag = { el, name: el._drag, x: e.clientX, y: e.clientY }
+  })
+  addEventListener('pointermove', move)
+  addEventListener('pointerup', () => drop(true))
+  addEventListener('pointercancel', () => drop(false))
+  addEventListener('keydown', e => { if (drag?.ghost && e.key === 'Escape') { eat(e); drop(false) } }, true)
+  root.addEventListener('dragstart', e => { if (e.target.closest?.('[data-drag]')) e.preventDefault() })
+
+  // ---- swiping -----------------------------------------------------------------------------
+  let swipe = null
+  addEventListener('touchstart', e => {
+    const t = e.touches[0]
+    swipe = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, target: e.target, dx: 0 } : null
+  }, { passive: true })
+  addEventListener('touchmove', e => {
+    if (!swipe) return
+    const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y
+    if (!swipe.way) {
+      if (Math.hypot(dx, dy) < 10) return
+      if (Math.abs(dx) <= Math.abs(dy)) { swipe = null; return }
+      const event = dx < 0 ? LEFT : swipe.x <= 20 ? EDGE : RIGHT
+      swipe.way = event; swipe.el = wants(swipe.target, event)
+      if (!swipe.el) { swipe = null; return }
+      swipe.el.style.transition = 'none'
+    }
+    swipe.dx = dx
+    if (swipe.way !== EDGE) swipe.el.style.translate = `${Math.max(-80, Math.min(80, dx))}px`
+  }, { passive: true })
+  const settle = done => {
+    const w = swipe
+    swipe = null
+    if (!w?.el) return
+    w.el.style.transition = w.el.style.translate = ''
+    if (done && (w.way === LEFT ? w.dx < -60 : w.dx > 60)) act(w.el, w.way)
+  }
+  addEventListener('touchend', () => settle(true))
+  addEventListener('touchcancel', () => settle(false))
+
+  // ---- holding down ------------------------------------------------------------------------
+  let down = null
+  const free = () => { const el = down; down = null; if (el) act(el, FREE) }
+  const hold = el => { if (el && !off(el) && !down) { down = el; act(el, HOLD) } }
+  root.addEventListener('pointerdown', e => { if (!e.button) hold(wants(e.target, HOLD)) })
+  addEventListener('pointerup', free)
+  addEventListener('pointercancel', free)
+  addEventListener('blur', free)
+  root.addEventListener('keydown', e => { if (!e.repeat && (e.key === ' ' || e.key === 'Enter')) hold(wants(e.target, HOLD)) })
+  root.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') free() })
+}

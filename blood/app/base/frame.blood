@@ -1,0 +1,275 @@
+/// Going from place to place, and the notices that say what happened.
+namespace app.base
+
+pub const LAST: str = "place"
+
+/// Where the reader is on a phone: the lists, a page, or what stands beside a page elsewhere.
+@derive(Copy, Eq, Show)
+pub enum Level { Lists, Page, Side }
+
+pub fn Core.level(c: Core) -> Level {
+    if c.side.is_some() { return .Side }
+    if c.place.is_list() || c.place is .Settings { section, .. } && section.is_empty() { .Lists } else { .Page }
+}
+
+pub fn Core.address(c: Core) -> str { Address { place: c.place.clone(), side: c.side.clone() }.path() }
+
+/// The address of a place with the pane that belongs beside it.
+fn Core.whole(c: Core, to: Place) -> Address {
+    Address { place: to.clone(), side: if to == c.place { c.side.clone() } else if c.shape is .Wide { c.kept_side(to) } else { .None } }
+}
+
+/// Goes to a place, as a new step in the history.
+pub fn Core.go(mut c: Core, move to: Place) { c.travel(c.whole(to), .Step) }
+/// Goes to a place that stands for the one before, so that nobody comes back to that.
+pub fn Core.turn(mut c: Core, move to: Place) { c.travel(c.whole(to), .Turn) }
+/// Goes back to a place: the history goes one step back if that was there, so that closing and going
+/// back are the same.
+pub fn Core.back_to(mut c: Core, move to: Place) { c.travel(c.whole(to), .Back) }
+
+/// Opens a pane beside the page. On a wide screen it stays open for this kind of place.
+pub fn Core.open_side(mut c: Core, move side: Side) {
+    c.keep_side(side.name())
+    c.travel(Address { place: c.place.clone(), side: .Some(side) }, .Step)
+}
+
+pub fn Core.close_side(mut c: Core) {
+    if c.side.is_none() { return }
+    c.keep_side("none")
+    c.travel(Address { place: c.place.clone() }, .Back)
+}
+
+pub fn Core.flip_side(mut c: Core, move side: Side) { if c.side == .Some(side.clone()) { c.close_side() } else { c.open_side(move side) } }
+
+/// Another section of the open settings. On a wide screen it takes the place of the last one, so that
+/// going back leaves the settings and does not walk through all sections.
+pub fn Core.open_section(mut c: Core, key: str) {
+    let .Settings { of, .. } = c.place.clone() else { return }
+    let to = Place.Settings { of, section: key.clone() }
+    if c.shape is .Phone { c.go(move to) } else { c.turn(move to) }
+}
+
+/// Leaves the settings for the page they were opened from.
+pub fn Core.leave_settings(mut c: Core) {
+    let to = if c.behind.is_settings() { Place.Start } else { c.behind.clone() }
+    c.back_to(move to)
+}
+
+/// One level up on a phone, or out of the settings.
+pub fn Core.up(mut c: Core) {
+    if c.side.is_some() && !(c.shape is .Wide) {
+        c.close_side()
+        return
+    }
+    match c.place.clone() {
+        .Settings { of, section } => if section.is_empty() || !(c.shape is .Phone) { c.leave_settings() } else { c.back_to(.Settings { of, section: "" }) }
+        .Room { server, .. } | .Overview(server) | .Board(server) => c.back_to(.Server(server))
+        .Talk(_) | .Friends | .Requests | .Official => c.back_to(.Home)
+        _ => c.back_to(.Start)
+    }
+}
+
+enum How { Step, Turn, Back, Told }
+
+/// `Told`: the browser is at the new address already.
+fn Core.travel(mut c: Core, move to: Address, how: How) {
+    let was = c.address()
+    if how is .Told && to.side.is_none() && to.place != c.place { to.side = c.whole(to.place).side }
+    let path = to.path()
+    if path == was {
+        if !to.mark.is_empty() { c.sight(to.mark) }
+        return
+    }
+    if c.guard && to.place != c.place {
+        c.leaving = .Some(path.clone())
+        // The browser has gone there already.
+        if how is .Told { c.fx.push(.Go { path: was, replace: false }) }
+        return
+    }
+    match how {
+        .Step => c.fx.push(.Go { path: path.clone(), replace: false })
+        .Turn => c.fx.push(.Go { path: path.clone(), replace: true })
+        .Back => c.fx.push(.Leave { to: path.clone() })
+        .Told => {}
+    }
+    c.arrive(move to)
+}
+
+/// What the person said after the question whether to lose what is not saved.
+pub fn Core.leave_anyway(mut c: Core) {
+    c.guard = false
+    if std.mem.replace(mut c.leaving, .None) is .Some(path) {
+        c.news.push(.Discard)
+        c.travel(Address.of(path), .Step)
+    }
+}
+
+fn Core.arrive(mut c: Core, move to: Address) {
+    let settings = to.place.is_settings()
+    if settings && !c.place.is_settings() { c.behind = c.place.clone() }
+    // The pane of the last place does not fit the next one.
+    c.place = to.place.clone()
+    c.side = to.side
+    if !to.mark.is_empty() { c.sight(to.mark) }
+    if !(c.session is .In) { return }
+    c.stand()
+    c.news.push(.Went)
+}
+
+/// Opens what the place shows. An open server or conversation stays behind the settings.
+fn Core.stand(mut c: Core) {
+    match c.place.clone() {
+        .Room { server, room } => {
+            c.server = .Some(server)
+            c.show(if c.room_at(room) is .Some(r) && r.server == .Some(server) { .Some(room) } else { .None })
+        }
+        .Talk(room) => {
+            c.server = .None
+            c.show(if c.room_at(room).is_some() { .Some(room) } else { .None })
+        }
+        .Server(id) => {
+            c.server = .Some(id)
+            c.show(.None)
+            if !(c.shape is .Phone) && c.last_room(id) is .Some(room) {
+                c.turn(.Room { server: id, room })
+                return
+            }
+        }
+        .Overview(id) | .Board(id) => {
+            c.server = .Some(id)
+            c.show(.None)
+        }
+        .Settings { of, .. } => { if c.place.server() is .Some(id) && !(of is .You) { c.server = .Some(id) } }
+        .Start => c.find_start()
+        _ => {
+            c.server = .None
+            c.show(.None)
+        }
+    }
+    if !(c.place is .Settings { .. } | .Start | .Lost { .. } | .Parts) { c.save("$LAST.${c.me.n}", c.place.path()) }
+}
+
+/// Leads to where the person was last, or else to the first server.
+fn Core.find_start(mut c: Core) {
+    c.server = .None
+    c.show(.None)
+    let last = Address.of(c.kept("$LAST.${c.me.n}") ?? "/").place
+    if !(last is .Start) && c.is_there(last) {
+        c.turn(move last)
+        return
+    }
+    if !c.servers.is_empty() { c.turn(.Server(c.servers[0].id)) }
+}
+
+/// Whether the person can go there: a server they left or a deleted channel is not there.
+pub fn Core.is_there(c: Core, p: Place) -> bool {
+    match p {
+        .Room { server, room } => c.room_at(room) is .Some(r) && r.server == .Some(server)
+        .Talk(room) => c.room_at(room).is_some()
+        _ => match p.server() { .Some(id) => c.server_at(id).is_some(), .None => true }
+    }
+}
+
+fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
+    if c.room == room { return }
+    c.room = room
+    if room is .Some(id) {
+        if c.room_at(id) is .Some(r) && r.server is .Some(s) { c.save("room.${s.n}", "${id.n}") }
+        c.news.push(.Opened(id))
+    }
+}
+
+/// The channel that was open last in a server, or else its first one.
+fn Core.last_room(c: Core, id: model.Id<model.Server>) -> Option<model.Id<model.Room>> {
+    let rooms = c.rooms_of(id, .Text)
+    let last = c.kept("room.${id.n}") ?? ""
+    for r in rooms { if "${r.id.n}" == last { return .Some(r.id) } }
+    if rooms.is_empty() { .None } else { .Some(rooms[0].id) }
+}
+
+/// Shows a server and, where there is space for it, the channel that was open there before.
+pub fn Core.open_server(mut c: Core, id: model.Id<model.Server>) {
+    if !(c.shape is .Phone) && c.last_room(id) is .Some(room) { c.go(.Room { server: id, room }) } else { c.go(.Server(id)) }
+}
+
+pub fn Core.open_room(mut c: Core, id: model.Id<model.Room>) {
+    let .Some(r) = c.room_at(id) else { return }
+    if r.server is .Some(server) { c.go(.Room { server, room: id }) } else { c.go(.Talk(id)) }
+}
+
+fn Core.kept_side(c: Core, p: Place) -> Option<Side> {
+    let kind = p.kind()
+    if kind.is_empty() { return .None }
+    Side.of(c.kept("side.$kind") ?? (if kind == "room" { "members" } else { "" }))
+}
+
+fn Core.keep_side(mut c: Core, name: str) {
+    let kind = c.place.kind()
+    if c.shape is .Wide && !kind.is_empty() && !name.starts_with("profile") { c.save("side.$kind", name) }
+}
+
+/// The window has another size: what stood beside the page gives way, or comes back.
+fn Core.reshape(mut c: Core, was: Shape) {
+    if c.shape == was || !(c.session is .In) { return }
+    let side = c.side.clone()
+    if c.shape is .Wide { side = c.kept_side(c.place) } else if was is .Wide { side = .None }
+    if side != c.side {
+        c.side = side
+        c.fx.push(.Go { path: c.address(), replace: true })
+    }
+    if was is .Phone && c.place is .Server(_) { c.stand() }
+}
+
+pub struct Toast {
+    text: str
+    key: u64
+    /// Something went wrong.
+    bad: bool = false
+    /// Its one button, and the tag that `News.Chosen` brings when somebody presses it.
+    button: Option<(str, str)> = .None
+}
+
+pub const TOAST: str = "toast."
+const TOASTS: u64 = 3
+
+/// Says something for a few seconds at the edge of the screen.
+pub fn Core.say(mut c: Core, move text: str) { c.toast(Toast { text: move text, key: 0 }, 5000) }
+/// Says that something did not work. What needs an answer belongs where it happened, and not here.
+pub fn Core.fault(mut c: Core, move text: str) { c.toast(Toast { text: move text, key: 0, bad: true }, 10_000) }
+/// Says something with a button such as "Rückgängig".
+pub fn Core.offer(mut c: Core, move text: str, move label: str, move tag: str) { c.toast(Toast { text: move text, key: 0, button: .Some((move label, move tag)) }, 10_000) }
+
+fn Core.toast(mut c: Core, move t: Toast, ms: i64) {
+    // The same sentence twice is one notice that stays longer.
+    c.toasts.retain { x => x.text != t.text }
+    while c.toasts.len() >= TOASTS { let _ = c.toasts.try_remove(0) }
+    t.key = c.link.draw() | 1
+    c.fx.push(.After { tag: "$TOAST${t.key}", ms })
+    c.toasts.push(move t)
+}
+
+pub fn Core.shut_toast(mut c: Core, key: u64) { c.toasts.retain { x => x.key != key } }
+
+const DONE: str = "done."
+
+/// A setting is stored: `Core.is_done(key)` for two seconds, for "Gespeichert" beside it.
+pub fn Core.done(mut c: Core, key: str) {
+    c.stored.retain { x => x != key }
+    c.stored.push(key.clone())
+    c.fx.push(.After { tag: "$DONE$key", ms: 2000 })
+}
+
+pub fn Core.is_done(c: Core, key: str) -> bool { c.stored.contains(key) }
+
+/// Whether a timer was one of the notices.
+fn Core.rang(mut c: Core, tag: str) -> bool {
+    if tag.starts_with(TOAST) {
+        c.toasts.retain { x => "$TOAST${x.key}" != tag }
+        return true
+    }
+    if tag.starts_with(DONE) {
+        c.stored.retain { x => "$DONE$x" != tag }
+        return true
+    }
+    false
+}

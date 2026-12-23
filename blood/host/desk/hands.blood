@@ -1,0 +1,202 @@
+/// What hands do beyond a click and typing: the arrow keys in groups, sliders, edges, dragging.
+namespace host.desk
+
+/// Something that is being dragged: the name of `view.More.Drag`, where it was taken, where it is, and
+/// where it would land.
+pub struct Held { id: u32, name: str, dx: f32, dy: f32, x: f32, y: f32, goal: Option<(u32, view.Beside)> = .None }
+
+fn Desk.menu_items(d: Desk, root: view.Node) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if d.layers.is_empty() { return out }
+    if root.at(d.layers[d.layers.len() - 1].0) is .Some(m) && m.kind is .Menu { for k in m.kids { if control(k) { out.push(k.id) } } }
+    out
+}
+
+fn Desk.choose(mut d: Desk, root: view.Node, by: i64) {
+    let items = d.menu_items(root)
+    if items.is_empty() { return }
+    let n = items.len().to_i64()
+    let at: i64 = 0
+    let now = if d.focus != 0 { d.focus } else { d.chosen }
+    for i in 0..items.len() { if items[i] == now { at = i.to_i64() } }
+    d.pick_item(items[((at + by + n) % n).to_u64()])
+}
+
+fn Desk.choose_end(mut d: Desk, root: view.Node, last: bool) {
+    let items = d.menu_items(root)
+    if !items.is_empty() { d.pick_item(items[if last { items.len() - 1 } else { 0 }]) }
+}
+
+fn Desk.pick_item(mut d: Desk, id: u32) {
+    d.chosen = id
+    d.want = id
+}
+
+/// The first control of each row.
+fn entries(n: view.Node, mut out: Vec<u32>) {
+    let before = false
+    for k in n.kids {
+        let mine = control(k)
+        if mine && !before { out.push(k.id) }
+        if !mine { entries(k, mut out) }
+        before = mine
+    }
+}
+
+fn controls(n: view.Node, mut out: Vec<u32>) { for k in n.kids { if control(k) { out.push(k.id) } else { controls(k, mut out) } } }
+
+/// The nearest node around `id` of one of these kinds.
+fn around(root: view.Node, id: u32, fits: (view.Kind) -> bool) -> u32 {
+    let way: Vec<u32> = []
+    let _ = trail(root, id, mut way)
+    let hit: u32 = 0
+    for up in way { if root.at(up) is .Some(n) && fits(n.kind) { hit = up } }
+    hit
+}
+
+/// An arrow key, Home or End on a button in a list, on a tab or on a choice.
+fn Desk.step(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, key: ui.KeyIn) {
+    let group = around(a.screen.root, id, { k => k is .Group | .Tabs })
+    let list = if group != 0 { group } else { around(a.screen.root, id, { k => k is .Nav | .List }) }
+    let row = if group != 0 { group } else { around(a.screen.root, id, { k => k is .Item | .Row }) }
+    let all: Vec<u32> = []
+    let across = group == 0 && key is .Left | .Right
+    if a.screen.root.at(if across { row } else { list }) is .Some(n) { if across { controls(n, mut all) } else { entries(n, mut all) } }
+    if group != 0 && a.screen.root.at(group) is .Some(n) {
+        all.clear()
+        controls(n, mut all)
+    }
+    if all.is_empty() { return }
+    let n = all.len().to_i64()
+    let at: i64 = 0
+    for i in 0..all.len() { if all[i] == id { at = i.to_i64() } }
+    let to = match key { .Home => 0, .End => n - 1, .Up | .Left => at - 1, _ => at + 1 }
+    to = if group != 0 { (to + n) % n } else { std.num.clamp<i64>(to, 0, n - 1) }
+    d.want = all[to.to_u64()]
+    if group != 0 && to != at { d.does(mut a, now, d.want, .Press, "") }
+}
+
+/// F6 goes from pane to pane.
+fn Desk.pane_step(mut d: Desk, root: view.Node, by: i64) {
+    let panes: Vec<u32> = []
+    gather_panes(root, mut panes)
+    if panes.is_empty() { return }
+    let n = panes.len().to_i64()
+    let at: i64 = if by > 0 { -1 } else { 0 }
+    for i in 0..panes.len() { if root.at(panes[i]) is .Some(p) && p.at(d.focus).is_some() { at = i.to_i64() } }
+    d.want = first_in(root, panes[((at + by + n) % n).to_u64()])
+}
+
+fn gather_panes(n: view.Node, mut out: Vec<u32>) {
+    if n.kind is .Nav | .Main | .Aside && first_of(n) != 0 {
+        out.push(n.id)
+        return
+    }
+    for k in n.kids { gather_panes(k, mut out) }
+}
+
+fn snap(v: f32, least: i32, step: i32) -> i32 {
+    let s = std.num.max(1, std.num.max(step, -step))
+    least + (std.f32.round((v - least.to_f32()) / s.to_f32())).to_i32() * s
+}
+
+fn Desk.slide(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, x: f32) {
+    let .Some(r) = d.rect_of(a.screen.root, id) else { return }
+    let (grip, range) = match a.screen.root.at(id) { .Some(n) => (n.kind is .Grip, n.range()), .None => return }
+    let .Some((least, most, value, step)) = range else { return }
+    let to: i32 = 0
+    if grip {
+        // The edge follows the hand; how narrow is too narrow is the client's to say.
+        let by = x - (r.x + r.w / 2.0)
+        to = std.num.min(most, value + (if step < 0 { -by } else { by }).to_i32())
+    } else {
+        let part = std.num.max<f32>(0.0, std.num.min<f32>(1.0, (x - r.x - KNOB / 2.0) / std.num.max<f32>(1.0, r.w - KNOB)))
+        to = std.num.min(most, snap(least.to_f32() + part * (most - least).to_f32(), least, step))
+    }
+    if to != value { d.does(mut a, now, id, .Input, "$to") }
+}
+
+const KNOB: f32 = 16.0
+
+fn Desk.slide_key(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, key: ui.KeyIn, far: bool) {
+    let (grip, range) = match a.screen.root.at(id) { .Some(n) => (n.kind is .Grip, n.range()), .None => return }
+    let .Some((least, most, value, step)) = range else { return }
+    let one = if grip { if step < 0 { -16 } else { 16 } } else { step } * (if far { 10 } else { 1 })
+    let to = match key { .Home => least, .End => most, .Left | .Down => value - one, _ => value + one }
+    to = std.num.clamp<i32>(to, least, most)
+    if to == value { return }
+    d.does(mut a, now, id, .Input, "$to")
+    d.does(mut a, now, id, .Settle, "$to")
+}
+
+fn Desk.slid(mut d: Desk, mut a: app.shell.App, now: i64, id: u32) {
+    let value: Option<i32> = match a.screen.root.at(id) { .Some(n) => match n.range() { .Some((_, _, v, _)) => .Some(v), .None => .None }, .None => .None }
+    if value is .Some(v) { d.does(mut a, now, id, .Settle, "$v") }
+}
+
+/// The nearest node around `id` that can be dragged, with its name.
+fn dragged(root: view.Node, id: u32) -> Option<(u32, str)> {
+    let way: Vec<u32> = []
+    let _ = trail(root, id, mut way)
+    let hit: Option<(u32, str)> = .None
+    for up in way { if root.at(up) is .Some(n) { for m in n.more { if m is .Drag { name } { hit = .Some((up, name.clone())) } } } }
+    hit
+}
+
+fn Desk.drag(mut d: Desk, a: app.shell.App, id: u32, x: f32, y: f32) {
+    if d.held is .None {
+        let .Some((from, name)) = dragged(a.screen.root, id) else { return }
+        let r = d.rect_of(a.screen.root, from) ?? ui.Rect.zero()
+        d.held = .Some(Held { id: from, name, dx: x - r.x, dy: y - r.y, x, y })
+        d.tip = 0
+    }
+    let h = std.mem.replace(mut d.held, .None)
+    if move h is .Some(now) {
+        now.x = x
+        now.y = y
+        now.goal = d.goal_at(a.screen.root, now.id, now.name, x, y)
+        d.held = .Some(move now)
+    }
+    // Near the edge of a pane the pane moves along.
+    if d.pane_at(a.screen.root, x, y) is .Some((pane, r)) { if y < r.y + 24.0 { d.scroll(a, pane, -12.0) } else if y > r.y + r.h - 24.0 { d.scroll(a, pane, 12.0) } }
+}
+
+fn Desk.drop(mut d: Desk, mut a: app.shell.App, now: i64) {
+    let h = std.mem.replace(mut d.held, .None)
+    if move h is .Some(done) && done.goal is .Some((id, at)) {
+        let _ = a.act(now, id, .Drop, "${done.name} ${match at { .Before => "before", .After => "after", .Into => "into" }}")
+    }
+}
+
+/// Where it would land: the innermost node under the pointer that takes this kind.
+fn Desk.goal_at(d: Desk, root: view.Node, from: u32, name: str, x: f32, y: f32) -> Option<(u32, view.Beside)> {
+    let kind = name.split(":")[0].clone()
+    let hits: Vec<(u32, bool)> = []
+    d.takers(root, kind, x, y, 0.0, 0.0, mut hits)
+    let .Some((id, into)) = hits.try_pop() else { return .None }
+    if id == from || root.at(id) is .Some(n) && n.at(from).is_some() { return .None }
+    let r = d.rect_of(root, id) ?? ui.Rect.zero()
+    let part = (y - r.y) / std.num.max<f32>(1.0, r.h)
+    .Some((id, if into && part > 0.25 && part < 0.75 { .Into } else if part < 0.5 { .Before } else { .After }))
+}
+
+fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+fn Desk.takers(d: Desk, n: view.Node, kind: str, x: f32, y: f32, ox: f32, oy: f32, mut out: Vec<(u32, bool)>) {
+    if n.id.to_u64() >= d.flow.at.len() { return }
+    let r = d.flow.at[n.id.to_u64()].offset(ox, oy)
+    if n.kind.is_layer() || d.flow.inner.contains(n.id) && !inside(r, x, y) { return }
+    if n.hears(.Drop) && inside(r, x, y) { for m in n.more { if m is .Takes { kinds, into } && kinds.split(" ").contains(kind) { out.push((n.id, into)) } } }
+    let up = d.pane(n.id)
+    for k in n.kids { d.takers(k, kind, x, y, r.x, r.y - up, mut out) }
+}
+
+/// The innermost pane that scrolls at this place of the window.
+fn Desk.pane_at(d: Desk, root: view.Node, x: f32, y: f32) -> Option<(u32, ui.Rect)> {
+    let hit: Option<(u32, ui.Rect)> = .None
+    for id in d.flow.inner.keys_view() {
+        let r = d.rect_of(root, id) ?? ui.Rect.zero()
+        if inside(r, x, y) && (d.flow.inner.lookup(id) ?? 0.0) > r.h { hit = .Some((id, r)) }
+    }
+    hit
+}

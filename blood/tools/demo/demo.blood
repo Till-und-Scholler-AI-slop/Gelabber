@@ -55,6 +55,15 @@ pub fn act(at: u64, now: f64, id: u32, event: u32, text: [u8]) -> u32 {
     n
 }
 
+@export("app_key")
+pub fn key(at: u64, now: f64, json: [u8]) -> u32 {
+    let .Ok(k) = try std.json.decode<app.base.Key>(std.text.from_utf8_lossy(json)) else { return 0 }
+    let .Some(d) = std.hot.try_box_take<Demo>(at) else { return 0 }
+    let n: u32 = if d.play.key(k) { d.done() } else { 0 }
+    std.hot.box_put<Demo>(at, move d)
+    n
+}
+
 @export("app_patch")
 pub fn patch(at: u64, mut out: [u8]) -> u32 {
     let .Some(d) = std.hot.try_box_take<Demo>(at) else { return 0 }
