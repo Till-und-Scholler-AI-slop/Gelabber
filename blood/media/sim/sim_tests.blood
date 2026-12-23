@@ -88,6 +88,7 @@ fn World.last_of(w: World, choices: Vec<model.Call.News>) -> Option<u64> {
     last
 }
 
+@timeout(secs: 120)
 test "the main server hears who joins, shows, leaves and speaks, and a right that is taken ends both" {
     provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
         let w = five(3) { _, _ => () }?

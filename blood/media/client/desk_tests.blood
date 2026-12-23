@@ -1,0 +1,24 @@
+namespace media.client
+
+@timeout(secs: 120)
+test "VOX-041 the desktop app notices that the strong filter is too slow for it and takes the standard one" {
+    provide { std.sys.Host, media.host.Fake, opus.Native } {
+        let e = call.Engine.open("ticket", 0)?
+        defer e.close()
+        e.tune(model.Voice.Settings { filter: .Strong })
+        e.loaded(.Standard, .Some(std.sys.Fs.read("dsp/rnnoise.weights")?), 0)
+        e.loaded(.Strong, .Some(std.sys.Fs.read("dsp/strong.weights")?), 0)
+        let d = Desk.new()
+        defer d.close()
+        d.open_sound(media.host.SoundConfig {}, 0)
+        for fast in [true, false] {
+            media.host.World.toil(if fast { 4_000 } else { 6_000 })
+            for _ in 0u64..210 {
+                media.host.World.pass_blocks(1)
+                d.tick(mut e, media.host.World.now_us())?
+            }
+            assert e.cleaning().runs == .Some(if fast { .Strong } else { .Standard })
+        }
+        assert e.cleaning().why == .Some(.Slow)
+    }
+}
