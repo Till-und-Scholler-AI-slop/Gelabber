@@ -1,0 +1,38 @@
+/// Fake network, fake clock, fake random: `std.sim.SimHost` runs a whole protocol in one thread
+/// without a socket and without waiting. All chance comes from one tape, so a seed repeats exactly.
+namespace testkit.probe
+
+const SERVER_PORT: u16 = 4500
+const MS: u64 = 1_000_000
+
+priv fn server_step(fd: std.os.Fd) needs { std.sys.Net } {
+    try { echo_waiting(fd)? } catch { std.sys.IoError { .. } => assert false }
+}
+
+priv fn measure(count: u64) -> Report
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let server = std.sys.bind_udp(std.sys.SocketAddr.localhost(SERVER_PORT))?
+    defer std.sys.Net.close_quiet(move server)
+    run(std.sys.SocketAddr.localhost(SERVER_PORT), count, 20 * MS) { => server_step(server) }?
+}
+
+test "sim: a clean path answers every probe after two delays" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk, std.sim.SimEnvStore, std.sim.SimHost } {
+        std.sim.Env.set_net_faults(std.sim.NetFaults { base_delay_ns: 3 * MS })
+        let r = measure(50)?
+        assert r == Report { sent: 50, answered: 50, worst_ns: 6 * MS }
+        // One second of protocol time went by on the fake clock.
+        assert std.sys.Clock.now() == 1000 * MS
+    }
+}
+
+test "sim: loss and jitter never invent an answer" (seed: u64) {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk, std.sim.SimEnvStore, std.sim.SimHost } {
+        std.sim.Env.seed(seed)
+        std.sim.Env.set_net_faults(std.sim.NetFaults { base_delay_ns: 2 * MS, max_jitter_ns: 4 * MS, drop_one_in: 5 })
+        let r = measure(100)?
+        assert r.answered < r.sent
+        assert r.answered > 20
+        assert r.worst_ns < 20 * MS
+    }
+}

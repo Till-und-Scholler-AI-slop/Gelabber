@@ -1,0 +1,72 @@
+namespace model
+
+priv fn form() -> Account.Register {
+    Account.Register { email: "Till@Example.test ", password: "correct horse", name: "Till 🦊", username: "till_1" }
+}
+
+test "every text on the connection reads back as it was written" {
+    let m = Message {
+        id: Id<Message> { n: 9 }, room: Id<Room> { n: 2 }, author: Id<User> { n: 1 }, text: "Käse \"und\"\nBrot"
+        files: [File { id: Id<File> { n: 4 }, name: "a.png", mime: "image/png", size: 12, width: 3, height: 4 }], made_ms: 5
+    }
+    let up: Vec<FromClient> = [
+        .Hello { version: VERSION, after: .Some(Seen { session: "s", seq: 4 }) }
+        .Ask { id: 1, command: .Message(.Send { key: "k", room: m.room, text: m.text.clone(), files: [m.files[0].id] }) }
+        .Ask { id: 2, command: .Message(.Read { room: m.room, part: .Around(m.id) }) }
+    ]
+    for x in up { assert (std.json.decode<FromClient>(std.json.encode(x))?) == x }
+    let down: Vec<FromServer> = [
+        .Yes { id: 1, reply: .Message(.Sent(m.clone())) }
+        .No { id: 2, refusal: .Bad { field: .Text, why: .Long } }
+        .Event { seq: 3, event: .Message(.New { message: m.clone(), key: "k" }) }
+    ]
+    for x in down { assert (std.json.decode<FromServer>(std.json.encode(x))?) == x }
+}
+
+test "a field the reader does not know is skipped" {
+    let u = std.json.decode<User>("{\"id\":7,\"name\":\"a\",\"username\":\"aa\",\"mood\":[1,{\"x\":2}]}")?
+    assert u.id == Id<User> { n: 7 }
+}
+
+test "a registration names the first field that is wrong" {
+    Account.check(form())?
+    assert Account.plain_email(form().email) == "till@example.test"
+    let cases: Vec<(str, Field, Why)> = [
+        ("email:", .Email, .Empty), ("email:till", .Email, .Letters), ("email:@x", .Email, .Letters), ("email:a b@x", .Email, .Letters)
+        ("password:1234567", .Password, .Short), ("name: ", .Name, .Empty), ("name:Till\u{202E}", .Name, .Letters)
+        ("username:t", .Username, .Short), ("username:Till", .Username, .Letters), ("username:tä", .Username, .Letters)
+    ]
+    for (input, field, reason) in cases {
+        let r = form()
+        let at = input.find(":")?
+        let value = input[at + 1..input.len()].clone()
+        match input[0..at] {
+            "email" => r.email = value
+            "password" => r.password = value
+            "name" => r.name = value
+            _ => r.username = value
+        }
+        let got = try Account.check(r)
+        assert got.err() == .Some(Refusal.Bad { field, why: reason })
+    }
+}
+
+test "limits count characters and not bytes" {
+    let fox = ""
+    for _ in 0..PERSON_NAME_MOST { fox.push("🦊") }
+    check_line(.Name, fox, PERSON_NAME_MOST)?
+    fox.push("a")
+    let long = try check_line(.Name, fox, PERSON_NAME_MOST)
+    assert long.err() == .Some(Refusal.Bad { field: .Name, why: .Long })
+}
+
+test "a message is trimmed, has one kind of line break, and is never empty" {
+    assert (Message.clean("  a\r\nb\rc\t \n", 0)?) == "a\nb\nc"
+    assert (Message.clean(" ", 1)?) == ""
+    let none = try Message.clean(" \n", 0)
+    assert none.err() == .Some(Refusal.Bad { field: .Text, why: .Empty })
+    let bell = try Message.clean("a\u{7}", 0)
+    assert bell.err() == .Some(Refusal.Bad { field: .Text, why: .Letters })
+    let many = try Message.clean("a", 11)
+    assert many.err() == .Some(Refusal.Bad { field: .Files, why: .Long })
+}

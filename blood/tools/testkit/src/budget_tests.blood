@@ -1,0 +1,16 @@
+/// `@budget` turns "does not allocate" and "stays cheap" into a test. Put it on a private wrapper.
+namespace testkit
+
+@budget(max_heap_allocs: 0)
+priv fn lookups_without_heap(r: Room) -> u64 {
+    let hits: u64 = 0
+    for user in 0..64 { if r.is_muted(user.to_u8()) { hits += 1 } }
+    hits
+}
+
+test "budget: looking a member up allocates nothing" {
+    let r = Room.new(25)
+    for u in 0..25 { let _ = r.apply(.Join { user: u.to_u8() })? }
+    let _ = r.apply(.Mute { user: 7 })?
+    assert lookups_without_heap(r) == 1
+}

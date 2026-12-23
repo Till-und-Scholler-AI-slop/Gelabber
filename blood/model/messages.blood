@@ -1,0 +1,59 @@
+/// What people write into rooms.
+namespace model
+
+pub const MESSAGE_TEXT_MOST: u64 = 2000
+pub const MESSAGE_FILES_MOST: u64 = 10
+pub const MESSAGE_PAGE: i64 = 50
+
+@derive(Eq, Show, std.Json)
+pub struct Message {
+    id: Id<Message>
+    room: Id<Room>
+    author: Id<User>
+    text: str
+    files: Vec<File> = []
+    made_ms: i64
+    edited_ms: Option<i64> = .None
+}
+
+/// Which part of a room's history. Pages run from old to new.
+@derive(Eq, Show, std.Json)
+pub enum Message.Part {
+    Newest
+    Before(Id<Message>)
+    After(Id<Message>)
+    /// Half a page to each side of the message.
+    Around(Id<Message>)
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Message.Command {
+    /// `key` is made up by the client. The same command sent twice then posts once.
+    Send { key: str, room: Id<Room>, text: str, files: Vec<Id<File>> = [] }
+    Edit { id: Id<Message>, text: str }
+    Delete { id: Id<Message> }
+    Read { room: Id<Room>, part: Message.Part }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Message.Reply {
+    Sent(Message)
+    /// `older` and `newer` say whether the room has more in that direction.
+    Page { messages: Vec<Message>, people: Vec<User>, older: bool, newer: bool }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Message.Event {
+    /// `key` lets the device that sent it replace its waiting copy.
+    New { message: Message, key: str }
+    Edited(Message)
+    Deleted { room: Id<Room>, id: Id<Message> }
+}
+
+/// The text as it is stored. A message needs text or a file.
+pub fn Message.clean(text: str, files: u64) -> str fails { Refusal } {
+    let out = clean_text(text, MESSAGE_TEXT_MOST)?
+    if out.is_empty() && files == 0 { fail .Bad { field: .Text, why: .Empty } }
+    if files > MESSAGE_FILES_MOST { fail .Bad { field: .Files, why: .Long } }
+    out
+}

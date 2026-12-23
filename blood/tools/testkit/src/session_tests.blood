@@ -1,0 +1,46 @@
+/// In-memory services: every `provide` starts with fresh state.
+namespace testkit.session
+
+test "fakes: a session expires after its lifetime" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let s = open("/s.json")?
+        assert is_valid("/s.json", s.token)?
+        assert !is_valid("/s.json", "other")?
+        std.sys.Clock.Test.advance(std.time.nanos(LIFETIME))
+        assert !is_valid("/s.json", s.token)?
+    }
+}
+
+test "fakes: a missing file is a typed error" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let kind = try { is_valid("/none", "x")?; "valid" } catch {
+            std.sys.IoError { kind, .. } => if kind is .NotFound { "not found" } else { "other" }
+            std.json.Bad { .. } => "not json"
+            std.Malformed { .. } => "not text"
+        }
+        assert kind == "not found"
+    }
+}
+
+test "fakes: a disk that is full or breaks never leaves a half session" {
+    let saved: u64 = 0
+    let failed: u64 = 0
+    for seed in 0..64 {
+        provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk, std.sim.SimEnvStore, std.sim.SimHost } {
+            std.sim.Env.seed(seed)
+            std.sim.Env.disk_faults_from_tape(6, 200)
+            let opened: Option<Session> = try open("/s.json")
+            std.sim.Env.disk_faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+            if opened is .Some(s) {
+                saved += 1
+                assert is_valid("/s.json", s.token)?
+            } else {
+                failed += 1
+                assert !std.sys.Fs.exists("/s.json")?
+            }
+        }
+    }
+    // Both outcomes must really happen, or the test proves nothing.
+    assert saved > 0
+    assert failed > 0
+}

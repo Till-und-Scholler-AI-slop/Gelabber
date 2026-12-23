@@ -8,3 +8,4 @@
 *.obj
 .out/
 third/quic/native/
+tools/cross/sysroot/

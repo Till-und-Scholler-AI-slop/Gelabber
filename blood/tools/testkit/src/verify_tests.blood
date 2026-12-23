@@ -1,0 +1,125 @@
+/// `pkg/verify`: properties, a second implementation as the judge, and a model whose every
+/// reachable state is visited.
+namespace testkit.model_tests
+
+// ---- property: one closure, many random inputs, shrinks on failure
+
+test "verify: a user who left is not muted" {
+    verify.property(seed: 11, trials: 300) { mut t =>
+        let r = testkit.Room.new(5)
+        for _ in 0..t.uint_span(0, 20) {
+            let user = t.pick(4).to_u8()
+            let c: testkit.Command = match t.pick(3) { 0 => .Join { user }, 1 => .Leave { user }, _ => .Mute { user } }
+            let _ = try r.apply(c)
+        }
+        let who = t.pick(4).to_u8()
+        r.users().contains(who) || !r.is_muted(who)
+    }
+}
+
+// ---- compare: the fast version against a plain one
+
+/// Two at a time; the odd one last.
+priv fn sum_fast(xs: [u64]) -> u64 {
+    let a: u64 = 0
+    let b: u64 = 0
+    let i: u64 = 0
+    while i + 1 < xs.len() {
+        a = a.wrapping_add(xs[i])
+        b = b.wrapping_add(xs[i + 1])
+        i += 2
+    }
+    if i < xs.len() { a = a.wrapping_add(xs[i]) }
+    a.wrapping_add(b)
+}
+
+priv fn sum_plain(xs: [u64]) -> u64 {
+    let n: u64 = 0
+    for x in xs { n = n.wrapping_add(x) }
+    n
+}
+
+test "verify: the fast sum equals the plain one" (seed: u64) {
+    verify.compare<Vec<u64>, u64>(
+        .{ name: "sum", seed, trials: 100 },
+        { mut t: std.Tape => t.vec<u64>(16) { mut t => t.draw<u64>() } },
+        { xs: Vec<u64> => sum_fast(xs) },
+        { xs: Vec<u64> => sum_plain(xs) },
+    )
+}
+
+// ---- model: the rules in a few lines, every state visited, the code replayed against it
+
+/// What the room is, seen from outside: bit `u` for "here", bit `u + 4` for "muted".
+@derive(Copy) pub struct Rules { pub limit: u64, pub bug: bool = false }
+
+impl verify.Model<u8, testkit.Command> for Rules {
+    fn init(_m: Self, mut out: Vec<u8>) { out.push(0) }
+    fn actions(_m: Self, _s: u8, mut out: Vec<testkit.Command>) {
+        for u in 0..3 {
+            let user = u.to_u8()
+            out.push(.Join { user })
+            out.push(.Leave { user })
+            out.push(.Mute { user })
+        }
+    }
+    fn step(m: Self, s: u8, a: testkit.Command) -> Option<u8> {
+        match a {
+            .Join { user } => {
+                let here: u8 = 1u8 << user
+                if (s & here) != 0 || (s & 15).popcount().to_u64() >= m.limit { return .None }
+                .Some(s | here)
+            }
+            .Leave { user } => {
+                let here: u8 = 1u8 << user
+                if (s & here) == 0 { return .None }
+                // The planted bug of the mutation test: leaving forgets to clear "muted".
+                if m.bug { .Some(s & ~here) } else { .Some(s & ~(here | (here << 4))) }
+            }
+            .Mute { user } => {
+                let here: u8 = 1u8 << user
+                if (s & here) == 0 { .None } else { .Some(s | (here << 4)) }
+            }
+        }
+    }
+    fn check(_m: Self, s: u8, mut out: Vec<verify.FailureId>) {
+        if ((s >> 4) & ~s) != 0 { out.push(verify.FailureId.invariant("state", .Custom("muted but gone"))) }
+    }
+}
+
+impl verify.Named<testkit.Command> for Rules {
+    fn action_name(_m: Self, a: testkit.Command) -> str {
+        match a { .Join { user } => "join $user", .Leave { user } => "leave $user", .Mute { user } => "mute $user" }
+    }
+}
+
+/// The real code behind the model's interface.
+pub struct RealRoom { room: testkit.Room }
+
+impl verify.Sut<u8, testkit.Command> for RealRoom {
+    fn reset(mut sut: Self) { sut.room = testkit.Room.new(2) }
+    fn apply(mut sut: Self, a: testkit.Command) fails { verify.Refused } {
+        if (try sut.room.apply(a)) is .Err(_) { fail verify.Refused {} }
+    }
+    fn observe(sut: Self) -> u8 {
+        let s: u8 = 0
+        for u in sut.room.users() {
+            s |= 1u8 << u
+            if sut.room.is_muted(u) { s |= 16u8 << u }
+        }
+        s
+    }
+}
+
+test "verify: the room follows its rules in every reachable state" {
+    let spec = verify.spec<Rules, u8, testkit.Command>(Rules { limit: 2 })
+    let space = spec.explore(.{ name: "room", deadlock: true })
+    let real = RealRoom { room: testkit.Room.new(2) }
+    spec.conform(space, mut real, .{ name: "room" })
+}
+
+test "verify: the rules catch a planted bug" {
+    let proof = verify.spec<Rules, u8, testkit.Command>(Rules { limit: 2, bug: true })
+        .try_explore(.{ name: "room" }).verdict
+    verify.breaks("leave keeps the mute bit", proof, op: .None, kind: .None).assert_caught()
+}

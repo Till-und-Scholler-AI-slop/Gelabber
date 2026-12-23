@@ -1,0 +1,70 @@
+/// People, their accounts and sessions.
+namespace model
+
+pub const PERSON_NAME_MOST: u64 = 64
+pub const USERNAME_LEAST: u64 = 2
+pub const USERNAME_MOST: u64 = 32
+pub const EMAIL_MOST: u64 = 254
+pub const PASSWORD_LEAST: u64 = 8
+pub const PASSWORD_MOST: u64 = 128
+
+/// A person as others see them.
+@derive(Eq, Show, std.Json, sql.Row)
+pub struct User {
+    id: Id<User>
+    name: str
+    username: str
+    picture: Option<Id<File>> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Language { German, English }
+
+/// Body of `POST /api/register`. Signing in and up are plain HTTP, because they set the cookie.
+@derive(Eq, Show, std.Json)
+pub struct Account.Register { email: str, password: str, name: str, username: str, language: Language = .German }
+
+/// Body of `POST /api/sign-in`.
+@derive(Eq, Show, std.Json)
+pub struct Account.SignIn { email: str, password: str }
+
+@derive(Eq, Show, std.Json)
+pub enum Account.Command { Rename { name: str } }
+
+@derive(Eq, Show, std.Json)
+pub enum Account.Event { Changed(User) }
+
+/// `people` are all whose names the first screen can show.
+@derive(Eq, Show, std.Json)
+pub struct Account.Start { me: Id<User>, people: Vec<User> }
+
+/// The parts of an address that two spellings of it share.
+pub fn Account.plain_email(s: str) -> str { std.text.ascii_lower_str(s.trim()) }
+
+/// All problems a form can name before it is sent. The server checks the same again.
+pub fn Account.check(r: Account.Register) fails { Refusal } {
+    let email = Account.plain_email(r.email)
+    if email.is_empty() { fail .Bad { field: .Email, why: .Empty } }
+    if email.len() > EMAIL_MOST { fail .Bad { field: .Email, why: .Long } }
+    let at = email.find("@") catch { _ => fail .Bad { field: .Email, why: .Letters } }
+    if at == 0 || at + 1 == email.len() || email.contains(" ") { fail .Bad { field: .Email, why: .Letters } }
+    Account.check_password(r.password)?
+    check_line(.Name, r.name, PERSON_NAME_MOST)?
+    Account.check_username(r.username)?
+}
+
+pub fn Account.check_password(s: str) fails { Refusal } {
+    let n = length(s)
+    if n < PASSWORD_LEAST { fail .Bad { field: .Password, why: .Short } }
+    if n > PASSWORD_MOST { fail .Bad { field: .Password, why: .Long } }
+}
+
+/// Small letters, digits, `.` and `_`.
+pub fn Account.check_username(s: str) fails { Refusal } {
+    if s.len() < USERNAME_LEAST { fail .Bad { field: .Username, why: .Short } }
+    if s.len() > USERNAME_MOST { fail .Bad { field: .Username, why: .Long } }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_') { fail .Bad { field: .Username, why: .Letters } }
+    }
+}

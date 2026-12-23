@@ -1,0 +1,21 @@
+/// Session tokens with an expiry, saved to a file: uses the clock, random bytes and the file system.
+namespace testkit.session
+
+@derive(Eq, Show, std.Json)
+pub struct Session { pub token: str, pub expires_ns: u64 }
+
+pub const LIFETIME: u64 = 3_600_000_000_000
+
+pub fn open(path: str) -> Session
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let raw = std.sys.Random.bytes(16)?
+    let s = Session { token: std.enc.hex_str(raw), expires_ns: std.sys.Clock.now() + LIFETIME }
+    std.sys.write_text(path, std.json.encode(s))?
+    s
+}
+
+pub fn is_valid(path: str, token: str) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let s = std.json.decode<Session>(std.sys.Fs.read_text(path)?)?
+    s.token == token && std.sys.Clock.now() < s.expires_ns
+}

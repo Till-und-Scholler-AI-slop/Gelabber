@@ -1,0 +1,14 @@
+#!/bin/bash
+# BLOOD_CC for x86-64 Windows from a Mac without the Microsoft SDK: clang makes the objects, zig brings MinGW-w64's
+# headers, CRT and import libraries. EXPERIMENT: Blood asks for the MSVC ABI, this links the GNU CRT.
+zig=/opt/homebrew/opt/zig/bin/zig; clang=/opt/homebrew/opt/llvm@22/bin/clang
+export ZIG_GLOBAL_CACHE_DIR=${ZIG_GLOBAL_CACHE_DIR:-${TMPDIR:-/tmp}/zig-cache}
+args=" $* "
+case "$args" in *--target=x86_64-pc-windows*) ;; *) exec $clang "$@";; esac
+case "$args" in
+  *" -c "*|*" -E "*) case "$args" in *.c\ *|*.cc\ *|*.cpp\ *) out=(); for a in "$@"; do case $a in --target=*|-fms-runtime-lib=*|-Werror=frame*|-faddrsig|-ffile-compilation-dir*|-fdebug-compilation-dir*|-march=*|--) ;; *) out+=("$a");; esac; done; exec $zig cc -target x86_64-windows-gnu -mcpu=x86_64_v3 "${out[@]}";; esac; exec $clang "$@";;
+  *" --version "*|*" -dumpmachine "*) exec $clang "$@";;
+esac
+out=(); for a in "$@"; do case $a in --target=*|-fms-runtime-lib=*|-fuse-ld=*|-Wl,/*|-lmsvcrt|-lucrt|-lvcruntime|-llegacy_stdio_definitions) ;; -lsynchronization) out+=(-lapi-ms-win-core-synch-l1-2-0);; *) out+=("$a");; esac; done
+here=$(cd "$(dirname "$0")" && pwd); [ -f "$here/fltused.obj" ] || $zig cc -target x86_64-windows-gnu -c "$here/fltused.c" -o "$here/fltused.obj"
+exec $zig cc -target x86_64-windows-gnu "$here/fltused.obj" "${out[@]}"

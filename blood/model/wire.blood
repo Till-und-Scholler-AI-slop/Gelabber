@@ -1,0 +1,83 @@
+/// The one connection between a client and the server. Each side sends JSON texts of one type.
+///
+/// A new subject adds one line to `Command`, `Reply`, `Event` and `Start`, and keeps the rest in
+/// a file of its own.
+namespace model
+
+/// Goes up when an older client could misread the server. The server then asks it to update.
+pub const VERSION: u32 = 1
+
+@derive(Eq, Show, std.Json)
+pub enum FromClient {
+    /// The first text on a connection. `after` names the last event a client saw before the
+    /// connection broke.
+    Hello { version: u32, after: Option<Seen> }
+    Ask { id: u64, command: Command }
+}
+
+/// Where a client stopped listening.
+@derive(Eq, Show, std.Json)
+pub struct Seen { session: str, seq: u64 }
+
+@derive(Eq, Show, std.Json)
+pub enum FromServer {
+    /// The client starts from nothing.
+    Welcome { session: str, seq: u64, start: Start }
+    /// The client missed nothing that does not follow now as `Event`s.
+    Back { seq: u64 }
+    /// The client is too old and has to load anew.
+    Outdated { version: u32 }
+    Yes { id: u64, reply: Reply }
+    No { id: u64, refusal: Refusal }
+    Event { seq: u64, event: Event }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Command {
+    Account(Account.Command)
+    Server(Server.Command)
+    Message(Message.Command)
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Reply {
+    Done
+    Server(Server.Reply)
+    Message(Message.Reply)
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Event {
+    Account(Account.Event)
+    Server(Server.Event)
+    Message(Message.Event)
+}
+
+/// What a client needs before it can draw its first screen.
+@derive(Eq, Show, std.Json)
+pub struct Start {
+    accounts: Account.Start
+    servers: Server.Start
+}
+
+/// Why the server did not do it. A client has a text for each.
+@derive(Eq, Show, std.Json)
+pub enum Refusal {
+    SignedOut
+    /// `until_ms` is absent when there is no end.
+    Disabled { reason: str, until_ms: Option<i64> }
+    /// It does not exist, or this person may not know that it does.
+    Missing
+    Forbidden
+    TooOften { wait_ms: u64 }
+    Bad { field: Field, why: Why }
+    /// The server failed. Trying again may help.
+    Broken
+}
+
+/// The input a refusal is about.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Field { Email, Password, Name, Username, Text, Files, Room }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Why { Empty, Short, Long, Letters, Taken, Common, Wrong }

@@ -1,0 +1,20 @@
+/// Ids, one type per kind of thing.
+namespace model
+
+/// Names one `K`, for example `Id<User>`. The server hands them out growing with time, never twice
+/// across all kinds. In JSON and in the database an id is a plain number.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+@std.Json(transparent)
+pub struct Id<K> { n: i64 }
+
+impl<K> sql.ToVal for Id<K> {
+    fn to_val(v: Id<K>) -> sql.Val fails { sql.Error } { sql.Val.Int(v.n) }
+}
+
+impl<K> sql.FromVal for Id<K> {
+    fn from_val(v: sql.Val) -> Id<K> fails { sql.Error } { Id<K> { n: sql.FromVal.from_val(v)? } }
+}
+
+impl<K> sql.Param for Id<K> {
+    fn write_sql(x: Id<K>, mut b: sql.QueryBuilder) { b.push_val(sql.Val.Int(x.n)) }
+}

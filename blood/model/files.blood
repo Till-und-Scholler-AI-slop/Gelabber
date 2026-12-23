@@ -1,0 +1,14 @@
+/// Uploads. The bytes travel over HTTP: `POST /api/files` answers a `File`, `GET /api/files/<id>`
+/// gives them back.
+namespace model
+
+@derive(Eq, Show, std.Json, sql.Row)
+pub struct File {
+    id: Id<File>
+    name: str
+    mime: str
+    size: i64
+    /// Zero for everything that is not a picture or a video.
+    width: i64 = 0
+    height: i64 = 0
+}

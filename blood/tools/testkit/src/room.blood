@@ -1,0 +1,53 @@
+/// A call room without I/O: commands go in, events come out. Everything else wraps this.
+namespace testkit
+
+@derive(Copy, Eq, Ord, Hash, Show, std.Draw)
+pub enum Command {
+    Join { user: u8 }
+    Leave { user: u8 }
+    Mute { user: u8 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Event { Joined { user: u8 }, Left { user: u8 }, Muted { user: u8 }, Closed }
+
+@derive(Copy, Eq, Show)
+pub enum Error { Full, AlreadyHere { user: u8 }, NotHere { user: u8 } }
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct Member { pub user: u8, pub muted: bool }
+
+@derive(Eq, Hash, Show)
+pub struct Room { priv members: Vec<Member>, priv limit: u64 }
+
+pub fn Room.new(limit: u64) -> Room { Room { members: [], limit } }
+
+pub fn Room.users(r: Room) -> Vec<u8> { [m.user for m in r.members] }
+
+pub fn Room.is_muted(r: Room, user: u8) -> bool {
+    for m in r.members { if m.user == user { return m.muted } }
+    false
+}
+
+pub fn Room.apply(mut r: Room, c: Command) -> Vec<Event> fails { Error } {
+    match c {
+        .Join { user } => {
+            if r.users().contains(user) { fail .AlreadyHere { user } }
+            if r.members.len() >= r.limit { fail .Full }
+            r.members.push(Member { user, muted: false })
+            [.Joined { user }]
+        }
+        .Leave { user } => {
+            if !r.users().contains(user) { fail .NotHere { user } }
+            r.members.retain { m => m.user != user }
+            let out: Vec<Event> = [.Left { user }]
+            if r.members.is_empty() { out.push(.Closed) }
+            out
+        }
+        .Mute { user } => {
+            if !r.users().contains(user) { fail .NotHere { user } }
+            for m in mut r.members { if m.user == user { m.muted = true } }
+            [.Muted { user }]
+        }
+    }
+}

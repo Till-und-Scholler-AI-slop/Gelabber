@@ -1,0 +1,8 @@
+/// Working examples of every Blood test tool, on a small call room.
+Package {
+    name: "testkit"
+    src: "src"
+    caps: [.Clock, .Fs, .Net, .Random]
+    test_caps: [.Env, .Stdio, .Process, .Scheduler]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

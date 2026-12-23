@@ -1,0 +1,6 @@
+/// What the server and every client know alike: records, commands, replies, events, refusals and
+/// limits. One file per subject. It does nothing; it only says what there is.
+Package {
+    name: "model"
+    deps: [Dep { name: "sql", source: .Blood, caps: [.Clock] }]
+}

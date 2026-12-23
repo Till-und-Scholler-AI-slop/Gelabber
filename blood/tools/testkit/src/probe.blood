@@ -1,0 +1,48 @@
+/// Measures a UDP path: sends numbered probes, counts the answers and the worst round trip.
+namespace testkit.probe
+
+@derive(Copy, Eq, Show)
+pub struct Report { pub sent: u64, pub answered: u64, pub worst_ns: u64 }
+
+/// Answers every datagram that is waiting on `fd` with the same bytes.
+pub fn echo_waiting(fd: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    while std.sys.Net.readable(fd)? > 0 {
+        let buf = std.bytes.Bytes.new()
+        let from = std.sys.Net.recv_from(fd, mut buf, 1500)?
+        let _ = std.sys.Net.send_to(fd, from.addr, buf)?
+    }
+}
+
+/// Sends `count` probes, one every `every_ns`, and waits up to `every_ns` for each answer.
+/// `serve` runs between the steps; a test answers there, the program passes nothing to do.
+pub fn run(to: std.sys.SocketAddr, count: u64, every_ns: u64, serve: () -> ()) -> Report
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let fd = std.sys.Net.socket(.V4, std.sys.SockKind.Datagram)?
+    defer std.sys.Net.close_quiet(move fd)
+    let poller = std.sys.Poll.open()?
+    std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let report = Report { sent: 0, answered: 0, worst_ns: 0 }
+    let events: Vec<std.sys.PollEvent> = []
+    for i in 0..count {
+        let started = std.sys.Clock.now()
+        let packet = std.bytes.Bytes.new()
+        packet.push_u64_be(i)
+        let _ = std.sys.Net.send_to(fd, to, packet)?
+        report.sent += 1
+        while std.sys.Clock.now() < started + every_ns {
+            serve()
+            let left = started + every_ns - std.sys.Clock.now()
+            let step = std.num.min(left, 1_000_000)
+            if std.sys.Poll.wait(mut poller, mut events, .Some(step))? == 0 { continue }
+            let answer = std.bytes.Bytes.new()
+            let _ = std.sys.Net.recv_from(fd, mut answer, 1500)?
+            let took = std.sys.Clock.now() - started
+            if std.bytes.load_u64_be(answer, 0) == i {
+                report.answered += 1
+                report.worst_ns = std.num.max(report.worst_ns, took)
+            }
+        }
+    }
+    std.sys.Poll.close(mut poller)?
+    report
+}

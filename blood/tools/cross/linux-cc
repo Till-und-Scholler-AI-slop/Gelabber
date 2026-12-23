@@ -1,0 +1,12 @@
+#!/bin/sh
+# BLOOD_CC for Linux targets from a Mac: Homebrew clang + lld with the Debian sysroot of the target.
+root=$(cd "$(dirname "$0")" && pwd)/sysroot
+bin=/opt/homebrew/opt/llvm@22/bin
+args=" $* "
+case "$args" in *--target=x86_64-*) r=$root/amd64 m=x86_64;; *--target=aarch64-*linux*) r=$root/arm64 m=aarch64;; *) exec $bin/clang "$@";; esac
+case "$args" in
+  *-linux-musl*) set -- --sysroot="$r" --gcc-install-dir="$r/usr/lib/gcc/$m-linux-gnu/12" -nostdlibinc -isystem "$r/usr/include/$m-linux-musl" "$@";;
+  *-linux-gnu*) set -- --sysroot="$r" "$@";;
+esac
+case "$args" in *" -c "*|*" --version "*|*" -dumpmachine "*) ;; *) set -- -fuse-ld=/opt/homebrew/opt/lld@22/bin/ld.lld "$@";; esac
+exec $bin/clang "$@"

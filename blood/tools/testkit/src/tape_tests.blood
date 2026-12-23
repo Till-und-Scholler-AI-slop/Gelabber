@@ -1,0 +1,23 @@
+/// Random input: `(seed: u64)` runs seeds 0 to 7, `--seeds 0:500` more, `--fuzz 10s` searches.
+/// The tape remembers every choice, so a failure prints a `bt1_` token and shrinks.
+namespace testkit
+
+priv fn draw_command(mut t: std.Tape) -> Command {
+    let user = t.pick(6).to_u8()
+    match t.pick(3) {
+        0 => .Join { user }
+        1 => .Leave { user }
+        _ => .Mute { user }
+    }
+}
+
+test "tape: members stay unique and within the limit" (_seed: u64, mut t: std.Tape) {
+    let r = Room.new(3)
+    for _ in 0..t.uint_span(1, 40) {
+        let c = draw_command(mut t)
+        let _ = try r.apply(c)
+        let seen: Set<u8> = []
+        for u in r.users() { assert seen.insert(u) }
+        assert r.users().len() <= 3
+    }
+}

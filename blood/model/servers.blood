@@ -1,0 +1,52 @@
+/// Servers and the rooms in them.
+namespace model
+
+pub const SERVER_NAME_MOST: u64 = 100
+
+@derive(Eq, Show, std.Json, sql.Row)
+pub struct Server {
+    id: Id<Server>
+    name: str
+    owner: Id<User>
+    picture: Option<Id<File>> = .None
+}
+
+/// Every place where people write or talk: a channel of a server, a post in a forum, a direct
+/// conversation or a group. Messages, rights, notifications and calls all name a room.
+@derive(Eq, Show, std.Json)
+pub struct Room {
+    id: Id<Room>
+    kind: RoomKind
+    name: str
+    /// None for direct conversations and groups.
+    server: Option<Id<Server>> = .None
+    /// The category of a channel, or the forum of a post.
+    parent: Option<Id<Room>> = .None
+    place: i64 = 0
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum RoomKind { Text, Voice, Forum, Post, Category, Direct, Group }
+
+/// `key` is made up by the client. The same command sent twice then acts once.
+@derive(Eq, Show, std.Json)
+pub enum Server.Command {
+    Create { key: str, name: str }
+    AddRoom { key: str, server: Id<Server>, kind: RoomKind, name: str, parent: Option<Id<Room>> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Server.Reply { Created(Id<Server>), Added(Id<Room>) }
+
+@derive(Eq, Show, std.Json)
+pub enum Server.Event {
+    Joined { server: Server, rooms: Vec<Room>, people: Vec<User> }
+    Changed(Server)
+    Left(Id<Server>)
+    Room(Room)
+    RoomGone(Id<Room>)
+    Arrived { server: Id<Server>, user: User }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Server.Start { servers: Vec<Server>, rooms: Vec<Room> }

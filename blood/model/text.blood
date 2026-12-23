@@ -1,0 +1,33 @@
+/// Rules for text people type, the same in a form and on the server.
+namespace model
+
+/// Characters as people count them for a limit: code points.
+pub fn length(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// Turns the writing direction around or hides, so a name could pass for another one.
+priv fn is_direction(c: u32) -> bool {
+    c == 0x61C || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)
+}
+
+priv fn is_control(c: u32) -> bool { c < 32 || (c >= 127 && c < 160) }
+
+/// One line that stands for a person or a thing.
+pub fn check_line(field: Field, s: str, most: u64) fails { Refusal } {
+    if s.trim().is_empty() { fail .Bad { field, why: .Empty } }
+    if length(s) > most { fail .Bad { field, why: .Long } }
+    for c in s.chars() { if is_control(c) || is_direction(c) { fail .Bad { field, why: .Letters } } }
+}
+
+/// Text of several lines, trimmed and with `\n` as its only line break. An empty one is fine.
+pub fn clean_text(s: str, most: u64) -> str fails { Refusal } {
+    let out = s.replace("\r\n", "\n").replace("\r", "\n").trim()
+    if length(out) > most { fail .Bad { field: .Text, why: .Long } }
+    for c in out.chars() {
+        if is_control(c) && c != 9 && c != 10 { fail .Bad { field: .Text, why: .Letters } }
+    }
+    out
+}
