@@ -23,6 +23,7 @@ const TICK: Style = Style { row: true, w: .Px(18), h: .Px(18), align: .Center, j
 const DOT: Style = Style { radius: .Full, align: .Center, justify: .Center }
 const CHIP: Style = Style { row: true, h: .Px(24), pad: sides(8, 2), gap: 4, align: .Center, radius: .Sm, bg: .Field, ink: .Text, text: .Label }
 const BADGE: Style = Style { h: .Px(18), min_h: 18, pad: sides(6, 1), radius: .Full, bg: .Accent, ink: .OnAccent, text: .Small, strong: true, center: true }
+const TOAST: Style = Style { row: true, pad: sides(16, 12), gap: 12, align: .Center, bg: .Raised, ink: .Text, radius: .Lg, shadow: 1, text: .Body }
 const NOTICE: Style = Style { row: true, w: .Fill, pad: sides(16, 8), gap: 8, align: .Center, text: .Body, ink: .Text, bg: .TintAccent }
 
 /// Ten looks each that differ in one colour.
@@ -156,7 +157,12 @@ fn plain() -> Vec<Look> { [
     Look { name: "notice-danger-in", is: Style { bg: .TintDanger, radius: .Md, ..NOTICE } }
     Look { name: "notice-live-in", is: Style { bg: .TintLive, radius: .Md, ..NOTICE } }
     Look { name: "grow", is: Style { w: .Fill } }
-    Look { name: "toast", is: Style { row: true, pad: sides(16, 12), gap: 8, align: .Center, bg: .Raised, ink: .Text, radius: .Lg, shadow: 1, text: .Body, pin: .Bottom } }
+    Look { name: "toast", is: TOAST }
+    Look { name: "toasts", is: Style { gap: 8, align: .Center, pin: .Bottom } }
+    Look { name: "toast-bad", is: Style { bg: .TintDanger, ..TOAST } }
+    Look { name: "set-group", is: Style { w: .Fill, gap: 12 } }
+    Look { name: "set-head", is: Style { row: true, w: .Fill, gap: 8, align: .Baseline } }
+    Look { name: "set-title", is: Style { text: .Head, ink: .Text } }
     Look { name: "line-across", is: Style { w: .Fill, h: .Px(1), bg: .Line } }
     Look { name: "line-down", is: Style { w: .Px(1), h: .Fill, bg: .Line } }
 ] }

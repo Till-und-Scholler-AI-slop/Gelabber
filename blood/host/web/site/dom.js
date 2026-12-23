@@ -468,8 +468,9 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       // The same words again are only spoken when the text changes.
       el.textContent = el.textContent === text ? `${text}\u00a0` : text
     },
-    Go({ path, replace }) { if (path !== here()) history[replace ? 'replaceState' : 'pushState'](null, '', path) },
-    Leave() { history.back() },
+    // Each step knows where it came from, so that closing something and going back are the same step.
+    Go({ path, replace }) { if (path !== here()) replace ? history.replaceState(history.state, '', path) : history.pushState({ from: here() }, '', path) },
+    Leave({ to }) { if (history.state?.from === to) history.back(); else if (to !== here()) history.pushState({ from: here() }, '', to) },
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
     Reload() { location.reload() },
     ...carry,

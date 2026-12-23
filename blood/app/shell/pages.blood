@@ -1,0 +1,87 @@
+/// The page of every place, and the panes that stand beside a page. A new one is one line in a `match`.
+namespace app.shell
+
+fn place_page(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
+    if !c.is_there(c.place) {
+        nothing(s, "lock", lang.shell.DENIED, lang.shell.DENIED_TEXT, mut b)
+        return
+    }
+    match c.place {
+        .Room { .. } => conversation(s, mut b)
+        .Start | .Server(_) => {
+            notices(s, mut b)
+            b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(c, mut b) }
+        }
+        .Lost { .. } => nothing(s, "search", lang.shell.LOST, lang.shell.LOST_TEXT, mut b)
+        _ => nothing(s, "info", lang.shell.MISSING, lang.shell.MISSING_TEXT, mut b)
+    }
+}
+
+/// A page that has only this to say, with the way back.
+fn nothing(s: State, icon: str, title: lang.Text, text: lang.Text, mut b: view.Build<Msg>) {
+    let c = s.core
+    if c.shape is .Phone {
+        b.el(.Row, "bar") { mut b => back(c, mut b) }
+        line(mut b)
+    }
+    notices(s, mut b)
+    b.el(.Col, "state") { mut b =>
+        kit.message(mut b, icon, c.t(title), c.t(text))
+        kit.button(mut b, kit.Button { label: c.t(lang.shell.HOME), tone: .Main }, Msg.Go(.Start))
+    }
+}
+
+fn conversation(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
+    let .Some(id) = c.room else { return }
+    let .Some(room) = c.room_at(id) else { return }
+    b.el(.Row, "bar") { mut b =>
+        if c.shape is .Phone { back(c, mut b) }
+        kit.icon(mut b, "text-room", 20)
+        b.words(.Heading, "bar-title", room.name)
+        room_tools(s, mut b)
+    }
+    line(mut b)
+    notices(s, mut b)
+    b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
+}
+
+/// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
+fn room_tools(s: State, mut b: view.Build<Msg>) {
+    b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
+}
+
+fn side_title(s: State) -> str {
+    s.core.t(match s.core.side ?? app.base.Side.Members {
+        .Members => lang.servers.MEMBERS
+        .Pins => lang.shell.PINS
+        .Files => lang.shell.FILES
+        .Search => lang.kit.SEARCH
+        .Inbox => lang.shell.INBOX
+        .Profile(_) => lang.shell.PROFILE
+        .Chat => lang.shell.CHAT
+    })
+}
+
+/// The pane beside the page, with its own header.
+fn side(s: State, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Aside, look: if s.core.shape is .Phone { "side-phone" } else { "side" }, key: 3, label: side_title(s) })
+    side_body(s, mut b)
+    b.leave()
+}
+
+fn side_body(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
+    let phone = c.shape is .Phone
+    b.el(.Row, if phone { "bar" } else { "head" }) { mut b =>
+        if phone { back(c, mut b) }
+        b.words(.Heading, "head-title", side_title(s))
+        if !phone { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.CloseSide) }
+    }
+    line(mut b)
+    match c.side ?? app.base.Side.Members {
+        .Members => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people(c, mut b) }
+        _ => b.el(.Col, "state") { mut b => kit.message(mut b, "info", c.t(lang.shell.MISSING), c.t(lang.shell.MISSING_TEXT)) }
+    }
+}

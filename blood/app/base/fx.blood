@@ -88,8 +88,9 @@ pub enum Fx {
     Announce { text: str, now: bool }
     /// Another address in the bar of the browser. `replace` leaves no step to go back to.
     Go { path: str, replace: bool }
-    /// One step back in the history.
-    Leave
+    /// Back to the address `to`: one step back in the history if that is what stands there, and otherwise
+    /// a new step. The client shows it already.
+    Leave { to: str }
     /// Scrolls the feed on the screen to its newest row and keeps it there.
     Newest
     /// Puts the cursor into the first text field of several lines.

@@ -29,7 +29,7 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
   await page.route('**/*', async route => {
     const { pathname } = new URL(route.request().url())
     if (pathname.startsWith('/api/files/')) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
-    const file = pathname === '/' ? 'web/index.html' : pathname === '/demo.html' || pathname === '/demo.js' ? null : pathname === '/demo.wasm' ? 'demo.wasm' : `web${pathname}`
+    const file = !extname(pathname) ? 'web/index.html' : pathname === '/demo.html' || pathname === '/demo.js' ? null : pathname === '/demo.wasm' ? 'demo.wasm' : `web${pathname}`
     try {
       const body = await readFile(file ? new URL(file, OUT) : new URL(`.${pathname}`, HERE))
       await route.fulfill({ body, headers: { 'content-type': TYPES[extname(pathname)] ?? 'text/html', 'content-security-policy': CSP } })

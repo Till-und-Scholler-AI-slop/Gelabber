@@ -77,9 +77,22 @@ fn name(c: app.base.Core) -> str {
 
 /// The host tells something.
 pub fn App.input(mut a: App, now: i64, move i: app.base.Input) {
+    if i is .Went { .. } && a.top_layer() != 0 {
+        // Going back closes the topmost thing and nothing else; the address stays.
+        a.s.core.fx.push(.Go { path: a.s.core.address(), replace: false })
+        if a.act(now, a.top_layer(), .Dismiss, "") { return }
+    }
+    a.s.core.guard = !(draft(a.s) is .None)
     a.s.core.input(now, move i)
     hear(mut a.s)
     a.show()
+}
+
+/// The dialog, menu or popover over everything else, or 0.
+fn App.top_layer(a: App) -> u32 {
+    let id: u32 = 0
+    for n in a.screen.root.kids { if n.kind.is_layer() && !n.has(view.ASIDE) { id = n.id } }
+    id
 }
 
 /// The host itself has something to say for a few seconds.
@@ -111,11 +124,16 @@ pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool 
 /// A key that the focused control does not need. False if the app has no use for it. Over an open menu
 /// or dialog no shortcut works.
 pub fn App.key(mut a: App, now: i64, k: app.base.Key) -> bool {
-    for n in a.screen.root.kids { if n.kind.is_layer() { return false } }
+    if a.top_layer() != 0 { return false }
     a.s.core.clock(now)
     for x in shortcuts(a.s) {
         if !x.key.hit(k) { continue }
         update(mut a.s, x.msg.clone())
+        a.show()
+        return true
+    }
+    if k.key == "Escape" && !(k.repeat || k.shift || k.ctrl || k.meta || k.alt) && a.s.core.place.is_settings() {
+        update(mut a.s, .Up)
         a.show()
         return true
     }

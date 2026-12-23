@@ -335,6 +335,29 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
 - **What the window cannot do yet:** a screen reader hears nothing from `c.announce` and takes a slider for a button, and
   there are no swipes. A row needs a menu entry for whatever a swipe does.
 
+**Where things stand, and how to get there.** Every page, side pane and section of the settings has an address
+(`app/base/place.blood`), the same in both clients:
+
+- **A page** is a value of `app.base.Place` and one line in `place_page` of `app/shell/pages.blood`. Many are there already
+  and say "Noch nicht da" until somebody draws them. `c.go(place)` opens it as a step in the history, `c.turn(place)` in the
+  place of the page before (after creating or deleting something), `c.back_to(place)` closes the page. `News.Went` tells that
+  `c.place` or `c.side` changed.
+- **A side pane** is a value of `app.base.Side`, one line in `side_title` and `side_body`, and its button in `room_tools`. The
+  button calls `c.flip_side(.Pins)`. The frame does the rest: beside the page, over it on a narrow screen, a level on a phone,
+  open again next time.
+- **A section of the settings** (yours, a server's, a channel's, the operator's): `sections(c, of) -> Vec<app.base.Section>`
+  and `draw_section(s, c, key, mut b)` in your subject, and a line for each in `app/shell/subjects.blood`. List only what the
+  person may use; `holds` are the names that the search finds. `app/settings` is the example. Draw with `kit.group` and
+  `kit.line`; title, list, search and the phone come from the frame.
+- **Saving.** A switch, a choice, a select or a slider sends its command at once. On `Yes` call `c.done("key")` and give the
+  control `saved: c.is_done("key")`; on `No` take the value back and set `error`. Text and pictures wait: return
+  `.Changed` from `draft(s) -> app.base.Draft` (and add it to `draft` in `subjects.blood`), then the frame shows the bar and
+  asks before leaving, and you hear `News.Store` and `News.Discard`.
+- **Notices.** `c.say(text)` for what went well, `c.fault(text)` for what did not and has no control beside it,
+  `c.offer(text, label, tag)` for "Rückgängig", which brings `News.Chosen { tag }`.
+- **Escape and going back** close the topmost layer, then the settings. A layer from `kit` needs nothing for it; a layer of
+  your own needs `.Dismiss`.
+
 - **`Core`** holds what every subject may read: people, servers, rooms, histories. It hears an event before the subjects do.
   Everything for the outside goes through it: `ask` (sent once, also after an interruption), `say`, `save`, `fx`.
 - **Look:** parts from `kit` first, else a `kit.Look` in `look.blood` with sizes and colours of `kit` only. Both hosts read it.
