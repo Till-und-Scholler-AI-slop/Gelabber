@@ -46,3 +46,26 @@ test "OPS-281 proxies in private networks are believed unless the operator lists
     assert listed.has(near) && listed.has(std.sys.IpAddr.parse("203.0.113.7")?)
     assert !from(["GELABBER_PROXIES=none"])?.proxies.has(near)
 }
+
+priv fn office_of(line: str) -> Option<jobs.Office> fails { Wrong } { from([line.clone()])?.live.mail }
+
+test "OPS-246 OPS-247 OPS-248 without a mail server there is no mail, and its address says port and encryption" {
+    assert from([])?.live.mail is .None
+    for (text, port, safety) in [("smtps://mail.example.org", 465u16, jobs.Safety.Tls), ("smtp://mail.example.org", 587u16, jobs.Safety.StartTls), ("smtp+plain://mail.example.org", 25u16, jobs.Safety.Plain), ("smtps://mail.example.org:2465", 2465u16, jobs.Safety.Tls)] {
+        assert office_of("GELABBER_MAIL=$text")? is .Some(.Smtp(m)) && m.host == "mail.example.org" && m.port == port && m.safety == safety && m.user == ""
+    }
+    assert office_of("GELABBER_MAIL=folder:/tmp/x")? == .Some(.Folder { path: "/tmp/x" })
+    for bad in ["mail.example.org", "https://mail.example.org", "smtp://", "smtp+plain://me:pass@mail.example.org"] { assert blamed("GELABBER_MAIL=$bad") == "GELABBER_MAIL" }
+}
+
+test "OPS-249 OPS-250 the mail server gets a name and a password, or neither" {
+    let s = from(["GELABBER_PUBLIC=https://chat.example.org", "GELABBER_MAIL=smtp://me%40example.org:p%3Ass@mail.example.org"])?
+    assert s.live.mail == .Some(.Smtp(jobs.Smtp { host: "mail.example.org", port: 587, safety: .StartTls, user: "me@example.org", password: "p:ss", hello: "chat.example.org" }))
+    for bad in ["smtp://me@mail.example.org", "smtp://:pass@mail.example.org"] { assert blamed("GELABBER_MAIL=$bad") == "GELABBER_MAIL" }
+}
+
+test "OPS-251 mails come from an address the operator can choose" {
+    assert from(["GELABBER_PUBLIC=https://chat.example.org"])?.live.mail_from == "Gelabber <noreply@chat.example.org>"
+    assert from(["GELABBER_MAIL_FROM=Our chat <chat@example.org>"])?.live.mail_from == "Our chat <chat@example.org>"
+    assert blamed("GELABBER_MAIL_FROM=chat") == "GELABBER_MAIL_FROM"
+}

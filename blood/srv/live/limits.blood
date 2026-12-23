@@ -1,0 +1,72 @@
+/// How often something may happen. The counts live in memory: a restart forgives, and nobody can
+/// fill the disk with them.
+namespace srv.live
+
+/// At most `most` times in `per_ms`, counted from the first time on.
+@derive(Copy, Eq, Show)
+pub struct Rate { most: u64, per_ms: i64 }
+
+pub const MINUTE_MS: i64 = 60_000
+pub const HOUR_MS: i64 = 3_600_000
+pub const DAY_MS: i64 = 86_400_000
+
+@derive(Copy)
+priv struct Count { n: u64, until_ms: i64 }
+
+pub struct Limits { priv counts: Map<str, Count> = Map.new(), priv salt: str = "" }
+
+/// Whoever attacks picks some of the names, so they are hashed with a secret before they reach the map.
+priv fn Limits.key(l: Limits, what: str, whose: str) -> str { std.enc.hex_32(std.crypto.sha256("${l.salt} $what $whose")) }
+
+/// Counts one more, or refuses with the time to wait.
+///
+/// ```blood
+/// w.limit("mail", network, Rate { most: 20, per_ms: MINUTE_MS })?
+/// ```
+///
+/// `what` is a fixed word; the numbers for the operator count by it.
+/// A refused command keeps what it counted. A command that runs again after its job is not counted twice.
+pub fn World.limit(mut w: World, what: str, whose: str, rate: Rate) needs { std.sys.Clock } fails { model.Refusal } {
+    if w.again { return }
+    let now = now_ms()
+    let key = w.limits.key(what, whose)
+    let c = w.limits.counts.lookup(key) ?? Count { n: 0, until_ms: now + rate.per_ms }
+    if c.until_ms <= now { c = Count { n: 0, until_ms: now + rate.per_ms } }
+    if c.n >= rate.most { w.meters.count("gelabber_rate_limited_total{bucket=\"$what\"}") }
+    if c.n >= rate.most { fail .TooOften { wait_ms: (c.until_ms - now).to_u64() } }
+    w.limits.counts.insert(key, Count { n: c.n + 1, ..c })
+}
+
+/// Takes one back: what was counted beforehand went well, for example a right password.
+pub fn World.unlimit(mut w: World, what: str, whose: str) {
+    let key = w.limits.key(what, whose)
+    if w.limits.counts.lookup(key) is .Some(c) && c.n > 0 { w.limits.counts.insert(key, Count { n: c.n - 1, ..c }) }
+}
+
+/// Starts to count afresh.
+pub fn World.clear_limit(mut w: World, what: str, whose: str) { let _ = w.limits.counts.remove(w.limits.key(what, whose)) }
+
+/// Forgets what has run out.
+pub fn World.forget_limits(mut w: World) needs { std.sys.Clock } {
+    let now = now_ms()
+    let left: Map<str, Count> = Map.new()
+    for key in w.limits.counts.keys_view() { if w.limits.counts.lookup(key) is .Some(c) && c.until_ms > now { left.insert(key.clone(), c) } }
+    w.limits.counts = move left
+}
+
+/// The network an address belongs to. A household has a whole /64 of IPv6, so one of its addresses says little.
+pub fn network_of(address: str) -> str {
+    let s = address.trim()
+    if s.starts_with("[") { s = s.replace("[", "").replace("]", "") }
+    if !s.contains(":") || s.starts_with("::ffff:") { return s.replace("::ffff:", "") }
+    let halves = s.split("::")
+    let front: Vec<str> = if halves[0].is_empty() { [] } else { halves[0].split(":") }
+    let back: u64 = if halves.len() < 2 || halves[1].is_empty() { 0 } else { halves[1].split(":").len() }
+    let out = ""
+    for i in 0..4 {
+        // `::` stands for as many zeros as are missing.
+        let part = if i < front.len() { front[i].clone() } else if halves.len() > 1 && i < 8 - std.num.min(back, 8) { "0" } else { "?" }
+        out.push("${std.text.lower(part)}:")
+    }
+    out
+}

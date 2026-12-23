@@ -93,7 +93,7 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
                     e.peers[i].asked.method = match head.method { .Get => "GET", .Head => "HEAD", .Post => "POST", .Put => "PUT", .Delete => "DELETE", _ => "OTHER" }
                     e.peers[i].asked.path = srv.live.plain_path(r.request.path)
                     r.request.id = e.peers[i].asked.id.clone()
-                    r.request.from = group_of(e.proxies.client(e.peers[i].caller, r.forwarded))
+                    r.request.from = e.proxies.client(e.peers[i].caller, r.forwarded).text()
                     warn_of_proxy(mut e, i, r)
                     e.stats.requests += 1
                     begin(mut e, i, head, move r)

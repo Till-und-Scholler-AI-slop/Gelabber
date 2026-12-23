@@ -19,9 +19,9 @@ pub struct Request {
     stored: Option<model.Id<model.File>> = .None
     /// Names the request in the log and in the header `X-Request-Id`.
     id: str = ""
-    /// Who asks, for limits: an IPv4 address, or the /64 of an IPv6 one. Empty when nobody knows.
+    /// The address of the client itself, also behind a proxy. `network_of` makes the name for limits of it.
     from: str = ""
-    /// What the browser or program calls itself.
+    /// The name the client's program gives itself.
     agent: str = ""
 }
 

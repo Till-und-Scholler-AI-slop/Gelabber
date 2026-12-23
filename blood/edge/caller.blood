@@ -85,11 +85,3 @@ pub fn Proxies.client(p: Proxies, peer: std.sys.IpAddr, said: str) -> std.sys.Ip
     }
     at
 }
-
-/// The name under which limits count a client. An IPv6 customer owns a whole /64.
-pub fn group_of(ip: std.sys.IpAddr) -> str {
-    match ip {
-        .V4(_) => ip.text()
-        .V6(a) => "${std.sys.IpAddr.V6(std.sys.Ipv6Addr { hi: a.hi, lo: 0 }).text()}/64"
-    }
-}
