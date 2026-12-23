@@ -1,0 +1,433 @@
+namespace app.moderation
+
+@derive(Copy, Eq, Show)
+pub enum Page { Members, Bans, Safety, Audit }
+
+@derive(Copy, Eq, Show)
+pub enum Deed { Remove, Ban, TimeOut }
+
+/// The dialog about one or several people.
+@derive(Eq, Show)
+pub struct Act {
+    deed: Deed
+    users: Vec<model.Id<model.User>>
+    reason: str = ""
+    /// The place in `model.TIMEOUTS` or `model.WIPES`.
+    pick: u64 = 0
+    busy: bool = false
+    wrong: Option<model.Refusal> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Sort { Oldest, Newest, Name }
+
+/// Which members the list shows.
+@derive(Eq, Show)
+pub enum Held { Any, None, Role(model.Id<model.Role>) }
+
+pub struct Members {
+    find: str = ""
+    sort: Sort = .Oldest
+    held: Held = .Any
+    /// The code of an invite.
+    invite: Option<str> = .None
+    ticked: Vec<model.Id<model.User>> = []
+    shown: u64 = MEMBERS_FIRST
+    came: Map<model.Id<model.User>, model.Came> = Map.new()
+}
+
+pub struct Prune { for_ms: i64, with_roles: bool = false, count: Option<u64> = .None, busy: bool = false }
+
+pub struct Guard {
+    /// The blocked words as the server has them; nothing until they are here.
+    words: Option<Vec<str>> = .None
+    /// What is typed and not saved yet.
+    typed: Option<str> = .None
+    mentions: Option<str> = .None
+    wrong: Option<model.Refusal> = .None
+    mentions_wrong: bool = false
+    /// Answers that a save still waits for.
+    open: u64 = 0
+    /// The control that has just saved: 1 the waiting period, 2 the age.
+    saved: u64 = 0
+}
+
+pub struct Pausing { pick: u64 = 0, talks: bool = false, busy: bool = false }
+
+pub struct Log {
+    by: Option<model.Id<model.User>> = .None
+    kind: Option<model.Audit.Kind> = .None
+    entries: Vec<model.Audit> = []
+    more: bool = false
+    busy: bool = true
+}
+
+pub struct State {
+    /// The server that everything below is about.
+    server: Option<model.Id<model.Server>> = .None
+    act: Option<Act> = .None
+    members: Members = Members {}
+    prune: Option<Prune> = .None
+    bans: Option<Vec<model.Ban>> = .None
+    guard: Guard = Guard {}
+    pausing: Option<Pausing> = .None
+    log: Log = Log {}
+    /// Why the open page could not be loaded.
+    failed: Option<model.Refusal> = .None
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Nothing
+    /// Loads a page, when it opens and after it failed.
+    Visit(Page)
+    Act { deed: Deed, users: Vec<model.Id<model.User>> }
+    Reason { text: str }
+    Choose(u64)
+    Do
+    Shut
+    LiftTimeout(model.Id<model.User>)
+    ResetName(model.Id<model.User>)
+    Give { role: model.Id<model.Role>, users: Vec<model.Id<model.User>>, on: bool }
+
+    Find { text: str }
+    Sort(Sort)
+    Held(Held)
+    Invite(Option<str>)
+    Tick(model.Id<model.User>)
+    Untick
+    More
+
+    Prune
+    PruneFor(u64)
+    PruneRoles
+    PruneNow
+
+    LiftBan(model.Id<model.User>)
+
+    Wait(u64)
+    Age(u64)
+    Mentions { text: str }
+    Words { text: str }
+    SaveGuard
+    ResetGuard
+    Pause
+    PauseFor(u64)
+    PauseTalks
+    PauseNow
+    Resume
+
+    By(Option<model.Id<model.User>>)
+    Kind(Option<model.Audit.Kind>)
+    Older
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match move m {
+            .Reason { .. } => .Reason { text: text.clone() }
+            .Find { .. } => .Find { text: text.clone() }
+            .Mentions { .. } => .Mentions { text: text.clone() }
+            .Words { .. } => .Words { text: text.clone() }
+            other => other
+        }
+    }
+}
+
+pub const MEMBERS_FIRST: u64 = 100
+const SAVED: str = "moderation.saved"
+const SAVED_MS: i64 = 2_000
+const CLOCK: str = "moderation.clock"
+/// Hosts cannot wait for weeks, so a far end is looked at again every day.
+const CLOCK_MOST_MS: i64 = 86_400_000
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    let .Some(server) = c.server else { return }
+    match move m {
+        .Nothing => {}
+        .Visit(page) => visit(mut s, server, page, mut c)
+        .Act { deed, users } => s.act = .Some(Act { deed, users: move users })
+        .Reason { text } => { if s.act is .Some(a) { s.act = .Some(Act { reason: move text, wrong: .None, ..a.clone() }) } }
+        .Choose(i) => { if s.act is .Some(a) { s.act = .Some(Act { pick: i, ..a.clone() }) } }
+        .Do => act(mut s, server, mut c)
+        .Shut => {
+            s.act = .None
+            s.prune = .None
+            s.pausing = .None
+        }
+        .LiftTimeout(user) => c.ask(.Member(.TimeOut { server, user, for_ms: 0, reason: "" }))
+        .ResetName(user) => c.ask(.Member(.ResetName { server, user }))
+        .Give { role, users, on } => {
+            let none: Vec<model.Id<model.User>> = []
+            c.ask(.Role(if on { .Members { server, role, add: move users, remove: move none } } else { .Members { server, role, add: move none, remove: move users } }))
+        }
+
+        .Find { text } => {
+            s.members.find = move text
+            s.members.shown = MEMBERS_FIRST
+        }
+        .Sort(by) => s.members.sort = by
+        .Held(held) => s.members.held = move held
+        .Invite(code) => s.members.invite = move code
+        .Tick(u) => {
+            if s.members.ticked.contains(u) { s.members.ticked.retain { x => x != u } }
+            else if s.members.ticked.len() < model.MEMBERS_AT_ONCE { s.members.ticked.push(u) }
+        }
+        .Untick => s.members.ticked = []
+        .More => s.members.shown += MEMBERS_FIRST
+
+        .Prune => {
+            s.prune = .Some(Prune { for_ms: model.PRUNES[1] })
+            count(s, server, mut c)
+        }
+        .PruneFor(i) => {
+            if s.prune is .Some(p) { s.prune = .Some(Prune { for_ms: model.PRUNES[i], with_roles: p.with_roles }) }
+            count(s, server, mut c)
+        }
+        .PruneRoles => {
+            if s.prune is .Some(p) { s.prune = .Some(Prune { for_ms: p.for_ms, with_roles: !p.with_roles }) }
+            count(s, server, mut c)
+        }
+        .PruneNow => {
+            let .Some(p) = s.prune else { return }
+            if p.busy || (p.count ?? 0) == 0 { return }
+            c.ask(.Member(.Prune { server, idle_ms: p.for_ms, with_roles: p.with_roles, really: true }))
+            s.prune = .Some(Prune { for_ms: p.for_ms, with_roles: p.with_roles, count: p.count, busy: true })
+        }
+
+        .LiftBan(user) => c.ask(.Member(.LiftBan { server, user }))
+
+        .Wait(i) => set_guard(mut s, server, 1, { mut g => g.wait_ms = model.WAITS[i] }, mut c)
+        .Age(i) => set_guard(mut s, server, 2, { mut g => g.account_age_ms = model.ACCOUNT_AGES[i] }, mut c)
+        .Mentions { text } => {
+            s.guard.mentions = if text == most(safety_of(c, server)) { .None } else { .Some(move text) }
+            s.guard.mentions_wrong = false
+        }
+        .Words { text } => {
+            s.guard.typed = if text == lines(s.guard.words) { .None } else { .Some(move text) }
+            s.guard.wrong = .None
+        }
+        .SaveGuard => save_guard(mut s, server, mut c)
+        .ResetGuard => s.guard = Guard { words: s.guard.words.clone() }
+        .Pause => s.pausing = .Some(Pausing {})
+        .PauseFor(i) => { if s.pausing is .Some(p) { s.pausing = .Some(Pausing { pick: i, talks: p.talks }) } }
+        .PauseTalks => { if s.pausing is .Some(p) { s.pausing = .Some(Pausing { pick: p.pick, talks: !p.talks }) } }
+        .PauseNow => {
+            let .Some(p) = s.pausing else { return }
+            if p.busy { return }
+            c.ask(.Safety(.Pause { server, for_ms: model.PAUSES[p.pick], talks: p.talks }))
+            s.pausing = .Some(Pausing { pick: p.pick, talks: p.talks, busy: true })
+        }
+        .Resume => c.ask(.Safety(.Resume { server }))
+
+        .By(user) => {
+            s.log = Log { by: user, kind: s.log.kind }
+            read_log(mut s, server, mut c)
+        }
+        .Kind(kind) => {
+            s.log = Log { by: s.log.by, kind }
+            read_log(mut s, server, mut c)
+        }
+        .Older => { if !s.log.busy { read_log(mut s, server, mut c) } }
+    }
+}
+
+fn visit(mut s: State, server: model.Id<model.Server>, page: Page, mut c: app.base.Core) {
+    if s.server != .Some(server) { s = State { server: .Some(server) } }
+    s.failed = .None
+    match page {
+        .Members => {
+            s.members = Members { came: std.mem.replace(mut s.members.came, Map.new()) }
+            if c.can(server, .ManageJoins) { c.ask(.Member(.Came { server })) }
+            if c.can(server, .ReadSafety) { c.ask(.Safety(.Words { server })) }
+        }
+        .Bans => c.ask(.Member(.Bans { server }))
+        .Safety => {
+            s.guard = Guard {}
+            c.ask(.Safety(.Words { server }))
+        }
+        .Audit => {
+            s.log = Log {}
+            read_log(mut s, server, mut c)
+        }
+    }
+}
+
+fn act(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    let .Some(a) = s.act.clone() else { return }
+    if a.busy { return }
+    let reason: Result<str, model.Refusal> = try model.clean_line(.Reason, a.reason, model.REASON_MOST)
+    match move reason {
+        .Err(no) => s.act = .Some(Act { wrong: .Some(move no), ..a.clone() })
+        .Ok(reason) => {
+            s.act = .Some(Act { busy: true, wrong: .None, ..a.clone() })
+            let users = a.users.clone()
+            match a.deed {
+                .Remove => c.ask(.Member(.Remove { server, users, reason }))
+                .Ban => c.ask(.Member(.Ban { server, users, reason, wipe_ms: model.WIPES[a.pick] }))
+                .TimeOut => c.ask(.Member(.TimeOut { server, user: users[0], for_ms: model.TIMEOUTS[a.pick], reason }))
+            }
+        }
+    }
+}
+
+fn count(s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    if s.prune is .Some(p) { c.ask(.Member(.Prune { server, idle_ms: p.for_ms, with_roles: p.with_roles, really: false })) }
+}
+
+fn read_log(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    s.log.busy = true
+    let before: Option<model.Id<model.Audit>> = if s.log.entries.is_empty() { .None } else { .Some(s.log.entries[s.log.entries.len() - 1].id) }
+    c.ask(.Audit(.Read { server, by: s.log.by, kind: s.log.kind, before }))
+}
+
+pub fn safety_of(c: app.base.Core, server: model.Id<model.Server>) -> model.Safety {
+    match c.realms.get_view(server) { .Some(r) => r.board.safety.clone(), .None => model.Safety {} }
+}
+
+fn set_guard(mut s: State, server: model.Id<model.Server>, at: u64, change: (mut model.Safety) -> (), mut c: app.base.Core) {
+    let g = safety_of(c, server)
+    change(mut g)
+    s.guard.saved = at
+    c.ask(.Safety(.Set { server, wait_ms: g.wait_ms, account_age_ms: g.account_age_ms, mentions_most: g.mentions_most }))
+}
+
+/// The limit as the field shows it.
+pub fn most(g: model.Safety) -> str { if g.mentions_most == 0 { "" } else { "${g.mentions_most}" } }
+
+pub fn lines(words: Option<Vec<str>>) -> str { match words { .Some(w) => std.text.join(w, "\n"), .None => "" } }
+
+fn save_guard(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    if s.guard.open > 0 { return }
+    s.guard.mentions_wrong = false
+    let limit: i64 = -1
+    if s.guard.mentions is .Some(text) {
+        limit = if text.trim().is_empty() { 0 } else { std.num.parse_i64(text.trim()) catch { _ => -1 } }
+        if limit != 0 && (limit < model.MENTIONS_LEAST || limit > model.MENTIONS_MOST) { s.guard.mentions_wrong = true }
+    }
+    if s.guard.typed is .Some(text) {
+        let words: Result<Vec<str>, model.Refusal> = try model.Safety.clean_words(text.lines())
+        match move words {
+            .Err(no) => s.guard.wrong = .Some(move no)
+            .Ok(words) => {
+                if s.guard.mentions_wrong { return }
+                s.guard.open += 1
+                c.ask(.Safety(.SetWords { server, words }))
+            }
+        }
+    }
+    if limit >= 0 && !s.guard.mentions_wrong && s.guard.wrong.is_none() {
+        let g = safety_of(c, server)
+        s.guard.open += 1
+        c.ask(.Safety(.Set { server, wait_ms: g.wait_ms, account_age_ms: g.account_age_ms, mentions_most: limit }))
+    }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Yes { command: .Member(cmd), reply } => member_done(mut s, cmd, reply, mut c)
+        .No { command: .Member(cmd), refusal } => {
+            if cmd is .Bans { .. } { s.failed = .Some(refusal.clone()) }
+            else if (cmd is .Remove { .. } | .Ban { .. } | .TimeOut { .. }) && s.act is .Some(a) { s.act = .Some(Act { busy: false, wrong: .Some(refusal.clone()), ..a.clone() }) }
+            else {
+                s.prune = .None
+                c.say(lang.refusal(c.language, refusal))
+            }
+        }
+        .Yes { command: .Safety(cmd), reply } => safety_done(mut s, cmd, reply, mut c)
+        .No { command: .Safety(cmd), refusal } => {
+            s.guard.saved = 0
+            s.guard.open = 0
+            s.pausing = .None
+            if cmd is .Words { .. } { s.failed = .Some(refusal.clone()) } else if cmd is .SetWords { .. } { s.guard.wrong = .Some(refusal.clone()) } else { c.say(lang.refusal(c.language, refusal)) }
+        }
+        .Yes { command: .Audit(.Read { by, kind, .. }), reply: .Audit(.Page { entries, people, more }) } => {
+            // An answer to an earlier choice of filters.
+            if by != s.log.by || kind != s.log.kind { return }
+            for p in people { c.meet(p) }
+            for e in entries { s.log.entries.push(e.clone()) }
+            s.log.more = more
+            s.log.busy = false
+        }
+        .No { command: .Audit(_), refusal } => {
+            s.failed = .Some(refusal.clone())
+            s.log.busy = false
+        }
+        .Event(.Server(.Departed { user, .. })) => s.members.ticked.retain { x => x != user }
+        .Event(.Server(.Board(_) | .Holds { .. } | .Joined { .. })) | .Started => wind(mut c)
+        .Timer { tag } => { if tag == SAVED { s.guard.saved = 0 } else if tag == CLOCK { wind(mut c) } }
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+/// Wakes the client when the next pause, timeout or waiting period ends, so that the screen says so
+/// without an event from the server.
+fn wind(mut c: app.base.Core) {
+    let next: i64 = model.FOR_EVER
+    for r in c.realms.values_view() {
+        let ends = [r.board.safety.paused_until_ms].to_vec()
+        for h in r.holds { ends.push(h.timeout_until_ms) }
+        if r.members.get_view(c.me) is .Some(seat) { ends.push(seat.is.hold.waits_until_ms) }
+        for e in ends { if e > c.now_ms { next = std.num.min(next, e) } }
+    }
+    c.rev += 1
+    if next < model.FOR_EVER { c.fx.push(.After { tag: CLOCK.clone(), ms: std.num.min(next - c.now_ms, CLOCK_MOST_MS) }) }
+}
+
+fn member_done(mut s: State, cmd: model.Member.Command, reply: model.Reply, mut c: app.base.Core) {
+    match (cmd, reply) {
+        (.Remove { .. } | .Ban { .. }, .Member(.Spared(spared))) => {
+            let banned = cmd is .Ban { .. }
+            s.act = .None
+            s.members.ticked = spared.clone()
+            let names: Vec<str> = []
+            for u in spared { names.push(c.person(u)) }
+            c.say(if names.is_empty() { c.t(if banned { lang.moderation.BANNED } else { lang.moderation.REMOVED }) } else { lang.moderation.spared(c.language, std.text.join(names, ", ")) })
+        }
+        (.TimeOut { for_ms, .. }, _) => { if for_ms > 0 { s.act = .None } }
+        (.LiftBan { user, .. }, _) => { if s.bans is .Some(b) { s.bans = .Some(b.filter { x => x.user != user }) } }
+        (.Bans { .. }, .Member(.Bans { bans, people })) => {
+            for p in people { c.meet(p) }
+            s.bans = .Some(bans.clone())
+        }
+        (.Came { .. }, .Member(.Came(all))) => {
+            s.members.came = Map.new()
+            for x in all { s.members.came.insert(x.user, x.came.clone()) }
+        }
+        (.Prune { idle_ms, with_roles, really, .. }, .Member(.Pruned(n))) => {
+            let .Some(p) = s.prune else { return }
+            if really {
+                s.prune = .None
+                c.say(lang.moderation.pruned(c.language, n))
+            } else if p.for_ms == idle_ms && p.with_roles == with_roles { s.prune = .Some(Prune { for_ms: idle_ms, with_roles, count: .Some(n) }) }
+        }
+        _ => {}
+    }
+}
+
+fn safety_done(mut s: State, cmd: model.Safety.Command, reply: model.Reply, mut c: app.base.Core) {
+    match cmd {
+        .Words { .. } => { if reply is .Safety(.Words(words)) { s.guard.words = .Some(words.clone()) } }
+        .Set { .. } => {
+            if s.guard.open > 0 {
+                s.guard.open -= 1
+                s.guard.mentions = .None
+            }
+            c.fx.push(.After { tag: SAVED.clone(), ms: SAVED_MS })
+        }
+        .SetWords { words, .. } => {
+            if s.guard.open > 0 { s.guard.open -= 1 }
+            s.guard.words = .Some(words.clone())
+            s.guard.typed = .None
+        }
+        .Pause { .. } => s.pausing = .None
+        .Resume { .. } => {}
+    }
+}
+
+/// Day and time as somebody reads them who knows which day it is: "18:40" today, else with the date.
+pub fn when(c: app.base.Core, ms: i64) -> str {
+    let at = lang.Moment.at(ms, c.zone_min)
+    if at.day_number == lang.Moment.at(c.now_ms, c.zone_min).day_number { at.clock() } else { at.full(c.language) }
+}

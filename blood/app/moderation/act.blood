@@ -1,0 +1,163 @@
+/// The menu on a person and the dialog that every moderating step has: who, why, how long or what
+/// goes with it, and a button named after the act.
+namespace app.moderation
+
+/// What the person looking may do to somebody on a server. An outsider can only be banned.
+pub fn may(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, action: rights.PersonAction) -> bool {
+    if c.viewed_as.is_some() { return false }
+    let .Some(me) = c.mine(server) else { return false }
+    let done: Result<(), model.Refusal> = match c.seat(server, user) {
+        .Some(other) => try me.check_person(other, action, c.now_ms)
+        .None => try me.check_outsider(action, c.now_ms)
+    }
+    user != c.me && done.is_ok()
+}
+
+/// When the timeout of a member ends, for those who may know of it.
+pub fn timeout_of(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<i64> {
+    let .Some(r) = c.realms.get_view(server) else { return .None }
+    for h in r.holds { if h.user == user && h.timeout_until_ms > c.now_ms { return .Some(h.timeout_until_ms) } }
+    .None
+}
+
+/// Whether the person looking may give or take this role, or change nothing about this member.
+fn may_give(c: app.base.Core, server: model.Id<model.Server>, m: model.Member, role: model.Id<model.Role>) -> bool {
+    if c.viewed_as.is_some() { return false }
+    let .Some(r) = c.realms.get_view(server) else { return false }
+    let .Some(me) = c.mine(server) else { return false }
+    let .Some(to) = c.seat(server, m.user) else { return false }
+    let after = m.roles.clone()
+    if after.contains(role) { after.retain { x => x != role } } else { after.push(role) }
+    let done = try r.law.check_roles(me, .Give { to, roles: r.law.set_of(after) }, c.now_ms)
+    done.is_ok()
+}
+
+/// The rows of a person's menu for whoever may moderate them; without one there is no line either.
+/// `key` tells the submenus of several people on one screen apart.
+pub fn person_rows(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, mut b: view.Build<Msg>) {
+    let key = view.mix(user.n.to_u64(), 61)
+    let member = c.member(server, user)
+    if member is .Some(m) {
+        let roles: Vec<model.Role> = []
+        if c.realms.get_view(server) is .Some(r) { for x in r.board.roles { if m.roles.contains(x.id) || may_give(c, server, m, x.id) { roles.push(x.clone()) } } }
+        let any = false
+        for r in roles { if may_give(c, server, m, r.id) { any = true } }
+        if any {
+            kit.menu_more(mut b, "shield", c.t(lang.moderation.ROLES), key) { mut b =>
+                for r in roles {
+                    let has = m.roles.contains(r.id)
+                    kit.menu_row(mut b, kit.Item { label: r.name.clone(), on: .Some(has), key: view.mix(r.id.n.to_u64(), 1) | 1, flags: if may_give(c, server, m, r.id) { 0 } else { view.DISABLED } }, .Give { role: r.id, users: [user], on: !has })
+                }
+            }
+        }
+        if m.name.is_some() && may(c, server, user, .ResetName) { kit.menu_row(mut b, kit.Item { icon: "edit", label: c.t(lang.moderation.RESET_NAME) }, .ResetName(user)) }
+        if may(c, server, user, .TimeOut) {
+            if timeout_of(c, server, user).is_some() { kit.menu_row(mut b, kit.Item { icon: "clock", label: c.t(lang.moderation.LIFT) }, .LiftTimeout(user)) }
+            kit.menu_row(mut b, kit.Item { icon: "clock", label: "${c.t(lang.moderation.TIME_OUT)} …" }, .Act { deed: .TimeOut, users: [user] })
+        }
+        if may(c, server, user, .Remove) { kit.menu_row(mut b, kit.Item { icon: "sign-out", label: "${c.t(lang.moderation.REMOVE)} …", danger: true }, .Act { deed: .Remove, users: [user] }) }
+    }
+    if may(c, server, user, .Ban) { kit.menu_row(mut b, kit.Item { icon: "shield", label: "${c.t(lang.moderation.BAN)} …", danger: true }, .Act { deed: .Ban, users: [user] }) }
+}
+
+/// Whether `person_rows` has anything to show.
+pub fn has_rows(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> bool {
+    if may(c, server, user, .Ban) { return true }
+    let .Some(m) = c.member(server, user) else { return false }
+    let .Some(r) = c.realms.get_view(server) else { return false }
+    for x in r.board.roles { if may_give(c, server, m, x.id) { return true } }
+    false
+}
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    if s.act is .Some(a) { deed(c, a, phone, mut b) }
+    if s.prune is .Some(p) { prune(c, p, phone, mut b) }
+    if s.pausing is .Some(p) { pausing(c, p, phone, mut b) }
+}
+
+fn deed(c: app.base.Core, a: Act, phone: bool, mut b: view.Build<Msg>) {
+    let (title, text): (lang.Text, str) = match a.deed {
+        .Remove => (lang.moderation.REMOVE, c.t(lang.moderation.REMOVE_TEXT))
+        .Ban => (lang.moderation.BAN, c.t(lang.moderation.BAN_TEXT))
+        .TimeOut => (lang.moderation.TIME_OUT, lang.moderation.time_out_text(c.language, c.person(a.users[0])))
+    }
+    kit.dialog(mut b, phone, c.t(title), Msg.Shut) { mut b =>
+        who(c, a.users, mut b)
+        b.words(.Para, "dialog-text", text)
+        let send = b.on(.Submit, .Do)
+        b.enter(view.Node { kind: .Form, look: "form", label: c.t(title), on: [send] })
+        if a.deed is .TimeOut { kit.radios(mut b, kit.Radios { label: c.t(lang.moderation.LENGTH), of: spans(c.language, model.TIMEOUTS), at: .Some(a.pick) }) { i => Msg.Choose(i) } }
+        if a.deed is .Ban {
+            let of: Vec<kit.Choice> = []
+            for ms in model.WIPES { of.push(kit.Choice { label: c.t(lang.moderation.wipe(ms)) }) }
+            kit.radios(mut b, kit.Radios { label: c.t(lang.moderation.WIPE), of: move of, at: .Some(a.pick) }) { i => Msg.Choose(i) }
+        }
+        let error: Option<str> = match a.wrong { .Some(w) => .Some(lang.refusal(c.language, w)), .None => .None }
+        kit.field(mut b, kit.Field { label: c.t(lang.moderation.REASON), value: a.reason.clone(), hint: c.t(if a.deed is .Ban { lang.moderation.REASON_BAN } else { lang.moderation.REASON_HINT }), error: move error, limit: model.REASON_MOST, flags: view.AUTOFOCUS }, .Reason { text: "" })
+        let yes = match a.deed { .Remove => lang.moderation.TAKE_OUT, .Ban => lang.moderation.BAN, .TimeOut => lang.moderation.TIME_OUT }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(yes), tone: .Danger, flags: view.SENDS | (if a.busy { view.BUSY } else { 0 }) }, .Do)
+        b.leave()
+    }
+}
+
+pub fn spans(l: model.Language, of: [i64]) -> Vec<kit.Choice> {
+    let out: Vec<kit.Choice> = []
+    for ms in of { out.push(kit.Choice { label: if ms == 0 { lang.moderation.OFF.to(l) } else { lang.span(l, ms) } }) }
+    out
+}
+
+/// One person with picture and name, or how many there are and who.
+fn who(c: app.base.Core, users: Vec<model.Id<model.User>>, mut b: view.Build<Msg>) {
+    b.el(.Row, "mod-who") { mut b =>
+        if users.len() == 1 {
+            kit.avatar(mut b, c.person(users[0]), users[0].n, 32)
+            b.words(.Para, "mod-name", c.person(users[0]))
+        } else {
+            let names: Vec<str> = []
+            for u in users { names.push(c.person(u)) }
+            kit.icon(mut b, "people", 24)
+            b.el(.Col, "mod-lines") { mut b =>
+                b.words(.Para, "mod-name", lang.moderation.people(c.language, users.len()))
+                b.words(.Para, "field-hint", std.text.join(names, ", "))
+            }
+        }
+    }
+}
+
+fn prune(c: app.base.Core, p: Prune, phone: bool, mut b: view.Build<Msg>) {
+    kit.dialog(mut b, phone, c.t(lang.moderation.PRUNE_TITLE), Msg.Shut) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.moderation.PRUNE_HINT))
+        let of: Vec<kit.Choice> = []
+        let at: u64 = 0
+        for i in 0..model.PRUNES.len() {
+            of.push(kit.Choice { label: lang.moderation.days(c.language, model.PRUNES[i]) })
+            if model.PRUNES[i] == p.for_ms { at = i }
+        }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.moderation.PRUNE_FOR), of: move of, at: .Some(at) }) { i => Msg.PruneFor(i) }
+        kit.check(mut b, kit.Check { label: c.t(lang.moderation.PRUNE_ROLES), hint: c.t(lang.moderation.PRUNE_NEVER), on: p.with_roles }, .PruneRoles)
+        b.words(.Status, "mod-name", match p.count { .Some(n) => lang.moderation.prunes(c.language, n), .None => c.t(lang.moderation.COUNTING) })
+        let n = p.count ?? 0
+        let label = if n == 0 { c.t(lang.moderation.TAKE_OUT) } else { lang.moderation.prune_yes(c.language, n) }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: move label, tone: .Danger, flags: if n == 0 { view.DISABLED } else if p.busy { view.BUSY } else { 0 } }, .PruneNow)
+    }
+}
+
+fn pausing(c: app.base.Core, p: Pausing, phone: bool, mut b: view.Build<Msg>) {
+    kit.dialog(mut b, phone, c.t(lang.moderation.PAUSE), Msg.Shut) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.moderation.PAUSE_HINT))
+        let of: Vec<kit.Choice> = []
+        for ms in model.PAUSES { of.push(kit.Choice { label: if ms == 0 { c.t(lang.moderation.UNTIL_RESUMED) } else { lang.span(c.language, ms) } }) }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.moderation.LENGTH), of: move of, at: .Some(p.pick) }) { i => Msg.PauseFor(i) }
+        kit.check(mut b, kit.Check { label: c.t(lang.moderation.PAUSE_TALKS), hint: c.t(lang.moderation.PAUSE_TALKS_HINT), on: p.talks }, .PauseTalks)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.moderation.PAUSE), tone: .Danger, flags: if p.busy { view.BUSY } else { 0 } }, .PauseNow)
+    }
+}
+
+/// The strip while nobody can join, for those who can end it.
+pub fn draw_notice(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    let g = safety_of(c, server)
+    if !g.is_paused(c.now_ms) || !c.can(server, .PauseJoins) { return }
+    kit.notice(mut b, kit.Notice { text: lang.moderation.paused(c.language, if g.paused_until_ms == model.FOR_EVER { "" } else { when(c, g.paused_until_ms) }), icon: "shield", key: 79 }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.moderation.RESUME), small: true }, .Resume) }
+}

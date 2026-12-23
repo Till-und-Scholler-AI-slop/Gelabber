@@ -8,6 +8,7 @@ pub struct State {
     servers: app.servers.State = app.servers.State {}
     messages: app.messages.State = app.messages.State {}
     roles: app.roles.State = app.roles.State {}
+    moderation: app.moderation.State = app.moderation.State {}
     parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
     settings: app.settings.State = app.settings.State {}
@@ -21,6 +22,7 @@ pub enum Msg {
     Servers(app.servers.Msg)
     Messages(app.messages.Msg)
     Roles(app.roles.Msg)
+    Moderation(app.moderation.Msg)
     Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
     Settings(app.settings.Msg)
@@ -53,6 +55,7 @@ impl view.Typed for Msg {
             .Servers(x) => .Servers(view.Typed.with_text(move x, text))
             .Messages(x) => .Messages(view.Typed.with_text(move x, text))
             .Roles(x) => .Roles(view.Typed.with_text(move x, text))
+            .Moderation(x) => .Moderation(view.Typed.with_text(move x, text))
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
@@ -69,6 +72,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Servers(x) => app.servers.update(mut s.servers, move x, mut s.core)
         .Messages(x) => app.messages.update(mut s.messages, move x, mut s.core)
         .Roles(x) => app.roles.update(mut s.roles, move x, mut s.core)
+        .Moderation(x) => app.moderation.update(mut s.moderation, move x, mut s.core)
         .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
         .Settings(x) => app.settings.update(mut s.settings, move x, mut s.core)
@@ -102,6 +106,7 @@ pub fn hear(mut s: State) {
             app.messages.hear(mut s.messages, n, mut s.core)
             app.desktop.hear(mut s.desktop, n, mut s.core)
             app.roles.hear(mut s.roles, n, mut s.core)
+            app.moderation.hear(mut s.moderation, n, mut s.core)
         }
     }
 }
@@ -147,6 +152,7 @@ fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_layers(s.messages, s.core, mut b) }
     b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_layers(s.desktop, s.core, mut b) }
     b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_layers(s.roles, s.core, mut b) }
+    b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_layers(s.moderation, s.core, mut b) }
 }
 
 /// All looks, for the style sheet and for the desktop.
@@ -157,6 +163,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.servers.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
     for l in app.roles.looks() { out.push(l.clone()) }
+    for l in app.moderation.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
     out
 }

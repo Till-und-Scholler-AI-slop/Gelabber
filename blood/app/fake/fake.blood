@@ -20,6 +20,17 @@ pub struct Fake {
     reactions: Vec<(model.Id<model.Message>, str, model.Id<model.User>)> = []
     /// How many people `@everyone` would call.
     crowd: i64 = 4
+    bans: Vec<(model.Id<model.Server>, model.Ban)> = []
+    came: Vec<(model.Id<model.Server>, model.CameIn)> = []
+    /// Members who did nothing for a long time.
+    idle: Vec<model.Id<model.User>> = []
+    words: Vec<(model.Id<model.Server>, Vec<str>)> = []
+    /// What was done on the servers, the newest last.
+    audit: Vec<(model.Id<model.Server>, model.Audit)> = []
+    /// Reports to the operator as they came.
+    reports: Vec<model.Report.Command> = []
+    flags: Vec<(model.Id<model.Server>, model.Report.Flag)> = []
+    notices: Vec<model.Report.Notice> = []
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
@@ -445,10 +456,10 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
         .Role(r) => f.role(me, r)?
-        .Audit(_) => fail .Broken
-        .Member(_) => fail .Broken
-        .Safety(_) => fail .Broken
-        .Report(_) => fail .Broken
+        .Audit(.Read { server, by, kind, before }) => f.read_log(me, server, by, kind, before)?
+        .Member(x) => f.member(me, x)?
+        .Safety(x) => f.safety(me, x)?
+        .Report(x) => f.report(me, x)?
         .Message(.Forward { key, id, room }) => {
             let .Some(m) = f.message(id) else { fail .Missing }
             if m.line.is_some() { fail .Denied(.Fixed) }

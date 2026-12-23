@@ -46,7 +46,7 @@ fn plain(d: model.Denial) -> Text {
         .NotForPicking => Text { de: "Diese Rolle kannst du dir nicht selbst geben.", en: "You cannot give yourself this role." }
         .Bot => Text { de: "Das geht mit Bots nicht.", en: "This does not work with bots." }
         .TooMany => Text { de: "Mehr geht nicht. Entferne zuerst etwas.", en: "There is no room for more. Remove something first." }
-        .Banned => Text { de: "Du bist von diesem Server gebannt.", en: "You are banned from this server." }
+        .Banned => Text { de: "Du bist auf diesem Server gesperrt.", en: "You are banned from this server." }
         .JoinsPaused => Text { de: "Der Server nimmt gerade niemanden auf.", en: "The server is not taking anyone at the moment." }
         .NameBlocked => Text { de: "Dein Name enthält ein Wort, das hier gesperrt ist.", en: "Your name contains a word that is blocked here." }
         .Blocked => Text { de: "Du hast diese Person blockiert.", en: "You have blocked this person." }

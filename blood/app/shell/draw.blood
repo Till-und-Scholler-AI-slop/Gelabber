@@ -7,6 +7,20 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
         toasts(s.core, mut b)
         return
     }
+    let tmp: Option<app.moderation.Page> = match s.core.path { "/members" => .Some(.Members), "/bans" => .Some(.Bans), "/safety" => .Some(.Safety), "/audit" => .Some(.Audit), _ => .None }
+    if tmp is .Some(page) && s.core.session is .In {
+        b.enter(view.Node { kind: .Main, look: "parts", label: "Verwaltung" })
+        b.enter(view.Node { kind: .Col, look: "tmp-page" })
+        notice(s, mut b)
+        b.part({ move x => Msg.Moderation(move x) }) { mut b =>
+            kit.button(mut b, kit.Button { label: "Laden" }, app.moderation.Msg.Visit(page))
+            match page { .Members => app.moderation.draw_members(s.moderation, s.core, mut b), .Bans => app.moderation.draw_bans(s.moderation, s.core, mut b), .Safety => app.moderation.draw_safety(s.moderation, s.core, mut b), .Audit => app.moderation.draw_audit(s.moderation, s.core, mut b) }
+        }
+        b.leave()
+        b.leave()
+        draw_layers(s, mut b)
+        return
+    }
     if s.core.path == "/roles" && s.core.session is .In {
         b.enter(view.Node { kind: .Main, look: "parts", label: "Rollen" })
         b.enter(view.Node { kind: .Col, look: "tmp-page" })
@@ -113,6 +127,7 @@ fn notices(s: State, mut b: view.Build<Msg>) {
     let c = s.core
     b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_notices(s.desktop, c, mut b) }
     b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_notice(c, mut b) }
+    b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_notice(c, mut b) }
     if c.link.phase is .Outdated {
         b.el(.Row, "notice") { mut b =>
             kit.icon(mut b, "warning", 16)
