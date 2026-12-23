@@ -40,6 +40,10 @@ pub enum News {
     Opened(model.Id<model.Room>)
     /// `Core.newest` changed.
     Newest
+    /// Somebody wants to set what notifies them there.
+    Notices(model.Notify.Place)
+    /// `Core.aim` is set for the room that is open.
+    Aimed
     /// `Core.place` or `Core.side` is another one.
     Went
     /// The system asks for other colours or sizes, or somebody without an account chose dark or light.
@@ -54,8 +58,6 @@ pub enum News {
     Discard
     /// Somebody wants to report this to the operator, or with `flag` show it to the moderators.
     Report { about: model.Report.About, flag: bool }
-    /// Somebody wants to see this message in its room, which is open already.
-    Seek { room: model.Id<model.Room>, message: model.Id<model.Message> }
     SignedOut
 }
 
@@ -65,9 +67,17 @@ pub enum News {
 pub enum Want {
     Focus { mark: str }
     Sight { mark: str }
-    Row { list: u64, row: u64 }
+    Row { list: u64, row: u64, still: bool = false }
     /// Into sight as little as it takes, and the focus stays where it is.
     Near { mark: str }
+}
+
+@derive(Eq, Show)
+pub enum Aim {
+    /// This message.
+    At { room: model.Id<model.Room>, id: model.Id<model.Message> }
+    /// The first one behind this place.
+    After { room: model.Id<model.Room>, id: model.Id<model.Message> }
 }
 
 pub struct Core {
@@ -126,6 +136,8 @@ pub struct Core {
     newest: bool = true
     /// The open conversation stays unread, because the person wants it.
     held: bool = false
+    /// Where the open conversation has to be shown. `app.messages` takes it when it has the rows.
+    aim: Option<Aim> = .None
     /// The new messages of the open room began behind this one, when it was opened.
     line: Option<model.Id<model.Message>> = .None
 
@@ -219,6 +231,8 @@ pub fn Core.focus(mut c: Core, mark: str) { c.wants.push(.Focus { mark: mark.clo
 pub fn Core.sight(mut c: Core, mark: str) { c.wants.push(.Sight { mark: mark.clone() }) }
 /// Scrolls the row `row` of the feed `list` into the middle, also when it is not mounted yet.
 pub fn Core.reveal(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list, row }) }
+/// The same for something that nobody asked for: no light falls on it and the focus stays where it is.
+pub fn Core.bring(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list, row, still: true }) }
 
 /// Tells a screen reader what others see happen.
 pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
@@ -231,15 +245,11 @@ pub fn Core.put_flags(mut c: Core, server: model.Id<model.Server>, n: i64) {
     c.rev += 1
 }
 
-/// Opens the room of a message and brings the message into the middle.
-pub fn Core.seek(mut c: Core, room: model.Id<model.Room>, message: model.Id<model.Message>) {
-    c.open_room(room)
-    c.news.push(.Seek { room, message })
-}
-
 /// The name under which people see somebody here: on a server the one they chose for it.
-pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
-    if c.server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
+pub fn Core.person(c: Core, id: model.Id<model.User>) -> str { c.person_in(c.server, id) }
+
+pub fn Core.person_in(c: Core, server: Option<model.Id<model.Server>>, id: model.Id<model.User>) -> str {
+    if server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
 }
 
