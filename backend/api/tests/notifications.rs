@@ -553,7 +553,7 @@ async fn a_mute_ends_on_the_server_clock(pool: PgPool) {
     let until = chrono::DateTime::parse_from_rfc3339(body["muted_until"].as_str().unwrap())
         .unwrap()
         .with_timezone(&chrono::Utc);
-    let left = until - chrono::Utc::now();
+    let left = until - common::db_now(&pool).await;
     assert!(
         left > chrono::Duration::minutes(59) && left <= chrono::Duration::minutes(60),
         "{left}"
