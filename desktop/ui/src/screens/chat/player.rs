@@ -328,12 +328,16 @@ impl VoiceRow {
         named_button(&response, enabled, label);
         let fade = if enabled { 1.0 } else { 0.55 };
         let fill = if enabled && response.hovered() {
-            brightness(c.accent, 1.08)
+            theme.accent_fill().map(|c| brightness(c, 1.08))
         } else {
-            c.accent
+            theme.accent_fill()
         };
-        ui.painter()
-            .circle_filled(rect.center(), 16.0, fill.gamma_multiply(fade));
+        fill.map(|c| c.gamma_multiply(fade)).paint(
+            ui.painter(),
+            Rect::from_center_size(rect.center(), egui::Vec2::splat(32.0)),
+            corner(16.0),
+            Stroke::NONE,
+        );
         let ink = c.accent_ink.gamma_multiply(fade);
         icons::paint_centered(ui.painter(), icon, rect, 18.0, ink);
         if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {

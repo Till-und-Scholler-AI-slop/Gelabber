@@ -77,9 +77,8 @@ fn server_conversation(
         // Not loaded yet: the page background, like MainSkeleton's, or the
         // load error inside `p-6`.
         None => {
-            let theme = Theme::of(ui.ctx());
             let page = ui.max_rect();
-            ui.painter().rect_filled(page, 0.0, theme.c.bg);
+            crate::gradient::paint_page(ui.painter(), page);
             if let Some(pending) = app.client.with_state(|s| notice::channel_error(s, server)) {
                 let at = pos2(page.left() + 24.0, page.top() + 24.0);
                 let message = texts::load_channel();
@@ -230,8 +229,7 @@ fn missing(s: &State, detail: &ServerDetail, channel: Uuid) -> Missing {
 /// The page while a post is read, or that it could not be loaded.
 fn awaited_post(ui: &mut Ui, app: &AppCtx, post: Uuid, failed: Option<bool>) {
     let page = ui.max_rect();
-    ui.painter()
-        .rect_filled(page, 0.0, Theme::of(ui.ctx()).c.bg);
+    crate::gradient::paint_page(ui.painter(), page);
     if let Some(pending) = failed {
         let at = page.min + egui::vec2(24.0, 24.0);
         let message = gelabber_i18n::forums::post_failed();
@@ -448,7 +446,7 @@ fn conversation(ui: &mut Ui, app: &mut AppCtx, channel: Uuid, voice_chat: Option
         _ => {
             let theme = Theme::of(ui.ctx());
             let page = ui.max_rect();
-            ui.painter().rect_filled(page, 0.0, theme.c.bg);
+            crate::gradient::paint_page(ui.painter(), page);
             // Gone: say why and go back to the list (#519), which already
             // dropped the DM. The answer is forgotten: opened again, the
             // page waits for a new one. Else the error, centred in `p-8`.

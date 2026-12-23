@@ -35,6 +35,20 @@ crate::strings! {
     preset_high_contrast_light = "Hoher Kontrast hell" | "High contrast light";
     preset_high_contrast_dark = "Hoher Kontrast dunkel" | "High contrast dark";
 
+    // Gradients in the editor (GEL-229).
+    gradient_background = "Verlauf im Hintergrund" | "Gradient in the background";
+    gradient_sidebar = "Verlauf in den Seitenleisten" | "Gradient in the sidebars";
+    gradient_accent = "Verlauf im Akzent" | "Gradient in the accent";
+    gradient_angle_0 = "Oben" | "Up";
+    gradient_angle_45 = "Oben rechts" | "Up and right";
+    gradient_angle_90 = "Rechts" | "Right";
+    gradient_angle_135 = "Unten rechts" | "Down and right";
+    gradient_angle_180 = "Unten" | "Down";
+    gradient_high_contrast = "Themes mit hohem Kontrast zeigen keine Verläufe."
+        | "High-contrast themes show no gradients.";
+    gradient_blocked = "Ein Theme mit Verlauf lässt sich erst speichern, wenn alles darauf gut lesbar ist."
+        | "A theme with a gradient can only be saved once everything on it is easy to read.";
+
     // The system asks for more contrast (GEL-248).
     contrast_hint_text = "Dein Gerät ist auf mehr Kontrast eingestellt."
         | "Your device is set to more contrast.";
@@ -184,6 +198,22 @@ pub fn contrast_hint_use(name: &str) -> String {
     match get() {
         Locale::De => format!("„{name}“ verwenden"),
         Locale::En => format!("Use “{name}”"),
+    }
+}
+
+/// The field of a gradient's second colour; `name`: the area's own colour.
+pub fn gradient_to(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name}: zweite Farbe"),
+        Locale::En => format!("{name}: second colour"),
+    }
+}
+
+/// The field of a gradient's direction.
+pub fn gradient_angle(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name}: Richtung"),
+        Locale::En => format!("{name}: direction"),
     }
 }
 

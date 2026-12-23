@@ -102,7 +102,7 @@ pub fn no_access(ui: &mut Ui) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let page = ui.max_rect();
-    ui.painter().rect_filled(page, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), page);
     let width = (page.width() - 64.0).clamp(0.0, 420.0);
     let title = Block::wrapped(
         ui,

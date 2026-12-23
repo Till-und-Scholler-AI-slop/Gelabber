@@ -132,7 +132,6 @@ fn label_badge(
     ring: Option<Color32>,
 ) -> Rect {
     let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
     let block = label_block(ui, label);
     let width = label_width(&block);
     let rect = Rect::from_min_max(
@@ -147,7 +146,9 @@ fn label_badge(
             StrokeKind::Middle,
         );
     }
-    painter.rect_filled(rect, corner(9.0), c.accent);
+    theme
+        .accent_fill()
+        .paint(painter, rect, corner(9.0), Stroke::NONE);
     block.paint(
         painter,
         Pos2::new(

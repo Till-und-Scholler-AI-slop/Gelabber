@@ -142,7 +142,7 @@ fn welcome_error(ui: &mut Ui, app: &mut AppCtx, left: f32, top: f32, width: f32)
 pub fn welcome(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     // The header line other pages have, with the channel list's button.
     crate::screens::settings::controls::header(ui, rect, "", None);
     let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);

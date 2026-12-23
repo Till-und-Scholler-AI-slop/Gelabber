@@ -91,10 +91,8 @@ fn view_of(ctx: &egui::Context, room: &Room, picked: Option<View>) -> View {
 
 /// Draws the page into `ui.max_rect()`.
 pub fn show(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
     let page = ui.max_rect();
-    ui.painter().rect_filled(page, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), page);
     let Some(room) = session::room(app, server, channel) else {
         return;
     };
@@ -242,7 +240,7 @@ pub(super) fn header(
     let (name, server, channel) = (&room.channel_name, room.server, room.channel);
     let rect = Rect::from_min_size(page.min, vec2(page.width(), HEADER));
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(&painter, rect);
     crate::widgets::rule_h(&painter, c.border, rect.x_range(), rect.bottom() - 1.0);
     let mid = rect.top() + (HEADER - 1.0) / 2.0;
     // After the channel list's button.
@@ -1039,7 +1037,7 @@ fn full_stage(ui: &mut Ui, app: &mut AppCtx, room: &Room, choices: stage::Choice
         .fixed_pos(screen.min)
         .show(&ctx, |ui| {
             ui.allocate_rect(screen, Sense::hover());
-            ui.painter().rect_filled(screen, 0.0, Theme::of(&ctx).c.bg);
+            crate::gradient::paint_page(ui.painter(), screen);
             let awake = stage_room(ui, app, room, screen, choices, Shown::Full);
             // A pointer resting on the strip keeps it.
             let band = screen.with_min_y(screen.bottom() - STRIP_BOTTOM - STRIP_HEIGHT);
