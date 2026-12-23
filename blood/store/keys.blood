@@ -32,8 +32,13 @@ pub fn remember(user: model.Id<model.User>, key: str, made: i64, now_ms: i64) ne
     let _ = sql"INSERT INTO keys(user, key, made, at_ms) VALUES($user, $key, $made, $now_ms)".exec()?
 }
 
+@derive(sql.Row)
+priv struct Key { user: i64, key: str }
+
 pub fn forget_keys(before_ms: i64) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"DELETE FROM keys WHERE at_ms < $before_ms".exec()?
+    for k in sql"SELECT user, key FROM keys WHERE at_ms < $before_ms".query_as<Key>()? {
+        let _ = sql"DELETE FROM keys WHERE user = ${k.user} AND key = ${k.key}".exec()?
+    }
 }
 
 /// The newest id that was ever handed out, so that a clock that steps back makes none twice.

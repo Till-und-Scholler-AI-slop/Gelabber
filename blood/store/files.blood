@@ -50,12 +50,16 @@ pub fn files_between(room: model.Id<model.Room>, first: model.Id<model.Message>,
 }
 
 pub fn drop_files(room: model.Id<model.Room>, message: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"UPDATE files SET state = $DROPPED, room = NULL, message = NULL WHERE room = $room AND message = $message".exec()?
+    for id in ids<model.File>(sql"SELECT id FROM files WHERE room = $room AND message = $message")? {
+        let _ = sql"UPDATE files SET state = $DROPPED, room = NULL, message = NULL WHERE id = $id".exec()?
+    }
 }
 
 /// Files whose bytes can go: of deleted messages, and never sent since `before_ms`.
 pub fn unused_files(before_ms: i64) -> Vec<model.Id<model.File>> needs { sql.Db } fails { sql.Error } {
-    let _ = sql"UPDATE files SET state = $DROPPED WHERE state = $FREE AND at_ms < $before_ms".exec()?
+    for id in ids<model.File>(sql"SELECT id FROM files WHERE state = $FREE AND at_ms < $before_ms")? {
+        let _ = sql"UPDATE files SET state = $DROPPED WHERE id = $id".exec()?
+    }
     ids<model.File>(sql"SELECT id FROM files WHERE state = $DROPPED")?
 }
 

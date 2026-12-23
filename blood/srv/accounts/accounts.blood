@@ -85,5 +85,7 @@ pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.E
     for id in w.connected() {
         let _ = sql"UPDATE sign_ins SET seen_ms = $now WHERE id = $id AND seen_ms < ${now - SEEN_EVERY_MS}".exec()?
     }
-    let _ = sql"DELETE FROM sign_ins WHERE seen_ms < ${now - w.settings.idle_ms}".exec()?
+    for id in store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE seen_ms < ${now - w.settings.idle_ms}")? {
+        let _ = sql"DELETE FROM sign_ins WHERE id = $id".exec()?
+    }
 }

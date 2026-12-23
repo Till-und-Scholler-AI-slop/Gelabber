@@ -95,6 +95,10 @@ pub layer Reported: sql.Db needs { sql.Db, std.sys.Stdio } {
 @derive(sql.Row)
 priv struct One { id: i64 }
 
+/// The database finds rows for a SELECT through any index, but for an UPDATE or DELETE often only by
+/// their primary key, and reads the whole table otherwise. So ask for the ids first.
+/// `srv/app/scan_tests.blood` finds a statement that forgot it.
+///
 /// The ids a query with one column named `id` finds.
 pub fn ids<K>(q: sql.Query) -> Vec<model.Id<K>> needs { sql.Db } fails { sql.Error } {
     let out: Vec<model.Id<K>> = []
