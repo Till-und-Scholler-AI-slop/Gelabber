@@ -16,6 +16,9 @@ pub struct ProgramStream {
     /// The ids a Live's sound can choose it by ([`crate::Engine::audio_apps`]),
     /// the program's own first.
     pub apps: Vec<String>,
+    /// What the system keeps the volume under for the next stream; not one
+    /// per program.
+    pub kept_as: String,
     /// Linear, one per channel; Windows has one for all of them.
     pub volumes: Vec<f32>,
 }
@@ -54,6 +57,7 @@ impl ProgramVolumes {
             .map(|stream| ProgramStream {
                 id: text(&stream["id"]),
                 apps: items(&stream["apps"]).iter().map(text).collect(),
+                kept_as: text(&stream["keptAs"]),
                 volumes: items(&stream["volumes"])
                     .iter()
                     .map(|v| v.as_f64().unwrap_or_default() as f32)

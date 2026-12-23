@@ -2,8 +2,8 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The system's side: programs playing, and the volume it keeps for each
-/// once closed, as Windows and WirePlumber do.
+/// The system's side: programs playing, and the volume it keeps under a
+/// name of each for the next stream, as Windows and WirePlumber do.
 #[derive(Default)]
 struct System {
     playing: Vec<Stream>,
@@ -67,7 +67,7 @@ impl Programs for Fake {
 impl System {
     fn arrive(&mut self, id: &str, volumes: Vec<f32>) {
         if let Some(stream) = self.playing.iter_mut().find(|s| s.id == id) {
-            self.kept.insert(stream.apps[0].clone(), volumes.clone());
+            self.kept.insert(stream.kept_as.clone(), volumes.clone());
             stream.volumes = volumes;
         }
     }
@@ -109,13 +109,19 @@ impl Run {
     /// `program` plays at the volume the system kept for it, else at
     /// `volumes`. Returns the stream.
     fn plays(&self, program: &str, volumes: &[f32]) -> String {
+        self.plays_as(program, program, volumes)
+    }
+
+    /// The same with the volume kept under another name than the program's.
+    fn plays_as(&self, program: &str, kept_as: &str, volumes: &[f32]) -> String {
         let mut system = self.system.lock().unwrap();
         system.next += 1;
         let id = format!("{program}#{}", system.next);
-        let kept = system.kept.get(program).cloned();
+        let kept = system.kept.get(kept_as).cloned();
         system.playing.push(Stream {
             id: id.clone(),
             apps: vec![program.to_owned(), format!("parent of {program}")],
+            kept_as: kept_as.to_owned(),
             volumes: kept.unwrap_or_else(|| volumes.to_vec()),
         });
         id
@@ -285,8 +291,9 @@ fn the_start_after_a_crash_brings_every_volume_back() {
     assert_eq!(
         run.file_text().as_deref(),
         Some(
-            r#"[{"program":"game.exe","volumes":[0.6]},{"program":"music.exe","volumes":[0.25,0.3]}]"#
-        )
+            r#"[{"kept_as":12890678230755901353,"volumes":[0.6]},{"kept_as":5035260717546026346,"volumes":[0.25,0.3]}]"#
+        ),
+        "no name a system keeps a volume under is written down"
     );
     assert_ne!(run.volumes(&game), [0.6], "lowered");
     run.crashes();
@@ -318,6 +325,84 @@ fn a_program_closed_while_lowered_is_put_right_when_it_plays_again() {
         assert!(run.volumes(&game)[0] < 0.2, "the system kept it lowered");
         run.passes(6_000, &Wanted::NOTHING);
         assert_eq!(run.volumes(&game), [0.6], "after a crash: {crash}");
+        assert_eq!(run.file_text(), None);
+    }
+}
+
+/// GEL-263: nor does another program on the same binary (Wine, a shared
+/// Electron) make the app forget the closed one, wherever its own volume is
+/// and whether it played before or starts meanwhile.
+#[test]
+fn a_closed_program_is_put_right_next_to_another_on_its_binary() {
+    for other_at in [0.6, 0.3, 0.0] {
+        for (before, crash) in [(true, false), (false, false), (true, true), (false, true)] {
+            let when = format!("other at {other_at}, before: {before}, crash: {crash}");
+            let mut run = Run::new("binary");
+            let starts = |run: &Run| run.plays_as("wine", "launcher", &[other_at]);
+            let mut other = before.then(|| starts(&run));
+            let game = run.plays_as("wine", "game", &[0.6]);
+            run.passes(500, &speech(12));
+            run.closes(&game);
+            run.passes(1_000, &speech(12));
+            let other = other.get_or_insert_with(|| starts(&run)).clone();
+            run.passes(1_000, &speech(12));
+            run.passes(10, &Wanted::NOTHING);
+            if crash {
+                run.crashes();
+            }
+            run.passes(6_000, &Wanted::NOTHING);
+            assert_eq!(run.volumes(&other), [other_at], "{when}");
+            let game = run.plays_as("wine", "game", &[]);
+            assert!(run.volumes(&game)[0] < 0.2, "kept lowered, {when}");
+            run.passes(6_000, &Wanted::NOTHING);
+            assert_eq!(run.volumes(&game), [0.6], "{when}");
+            assert_eq!(run.file_text(), None, "{when}");
+        }
+    }
+}
+
+/// GEL-263: a silent stream the system keeps under the closed one's name
+/// played before, so its volume does not say what is kept.
+#[test]
+fn a_closed_program_is_put_right_next_to_a_silent_one_of_its_name() {
+    for crash in [false, true] {
+        let mut run = Run::new("silent");
+        run.plays_as("browser", "Chromium", &[0.0]);
+        let tab = run.plays_as("browser", "Chromium", &[0.6]);
+        run.passes(500, &speech(12));
+        run.closes(&tab);
+        run.passes(1_000, &speech(12));
+        if crash {
+            run.crashes();
+        }
+        run.passes(6_000, &Wanted::NOTHING);
+        let tab = run.plays_as("browser", "Chromium", &[]);
+        assert!(run.volumes(&tab)[0] < 0.2, "the system kept it lowered");
+        run.passes(6_000, &Wanted::NOTHING);
+        assert_eq!(run.volumes(&tab), [0.6], "after a crash: {crash}");
+        assert_eq!(run.file_text(), None);
+    }
+}
+
+/// GEL-263: a program on another binary under the same name ("Chromium")
+/// that starts during speech gets the lowered volume from the system. That
+/// is not its original.
+#[test]
+fn another_program_of_the_same_name_does_not_stay_lowered() {
+    for first_closes in [false, true] {
+        let mut run = Run::new("name");
+        let first = run.plays_as("chat", "Chromium", &[0.6]);
+        run.passes(500, &speech(12));
+        if first_closes {
+            run.closes(&first);
+        }
+        let second = run.plays_as("music", "Chromium", &[]);
+        assert!(run.volumes(&second)[0] < 0.2, "the system gives it that");
+        run.passes(1_000, &speech(12));
+        let lowered = db(0.6, run.volumes(&second)[0]);
+        assert!((lowered + 12.0).abs() < 0.01, "{lowered} dB, not twice");
+        run.passes(3_000, &speech(0));
+        assert_eq!(run.volumes(&second), [0.6], "first closed: {first_closes}");
         assert_eq!(run.file_text(), None);
     }
 }
@@ -356,6 +441,11 @@ fn a_volume_the_person_changed_is_theirs() {
     run.person_sets(&game, &[0.5]);
     run.passes(10, &Wanted::NOTHING);
     assert_eq!(run.volumes(&game), [0.5]);
+    run.closes(&game);
+    run.passes(6_000, &Wanted::NOTHING);
+    let game = run.plays("game.exe", &[]);
+    run.passes(6_000, &Wanted::NOTHING);
+    assert_eq!(run.volumes(&game), [0.5], "and for its next stream");
     assert_eq!(run.file_text(), None);
 }
 

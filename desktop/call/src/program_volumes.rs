@@ -66,15 +66,14 @@ pub(crate) struct Stream {
     pub id: String,
     /// The program, then the other names a Live's sound can choose it by.
     pub apps: Vec<String>,
+    /// What the system keeps the volume under for the next stream. Programs
+    /// on one binary may differ in it, and different programs share it.
+    pub kept_as: String,
     /// Linear, per channel.
     pub volumes: Vec<f32>,
 }
 
 impl Stream {
-    fn program(&self) -> &str {
-        self.apps.first().map_or("", String::as_str)
-    }
-
     fn is_spared(&self, wanted: &Wanted) -> bool {
         let spared = wanted.spared.as_ref();
         spared.is_some_and(|spared| self.apps.contains(spared))
@@ -96,8 +95,17 @@ pub(crate) trait Programs {
 /// An original volume, as the file has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Original {
-    program: String,
+    /// Of [`Stream::kept_as`] only a [`fingerprint`]: it may be a path or
+    /// the title of what plays.
+    kept_as: u64,
     volumes: Vec<f32>,
+}
+
+/// FNV-1a: the same in every version of the app, as the file outlives it.
+fn fingerprint(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// The gain `db` decibels down.
@@ -199,6 +207,8 @@ pub(crate) struct Lowering<P> {
     strength: u8,
     quiet_since: Option<Instant>,
     looked_at: Option<Instant>,
+    /// The streams of the last look; `None` before the first one.
+    seen: Option<Vec<String>>,
 }
 
 impl<P: Programs> Lowering<P> {
@@ -218,6 +228,7 @@ impl<P: Programs> Lowering<P> {
             strength: 0,
             quiet_since: None,
             looked_at: None,
+            seen: None,
         }
     }
 
@@ -307,8 +318,11 @@ impl<P: Programs> Lowering<P> {
     /// are new.
     fn look(&mut self, now: Instant, wanted: &Wanted, target: u8) {
         let Some(streams) = self.programs.list() else {
+            self.seen = None;
             return;
         };
+        let ids = streams.iter().map(|s| s.id.clone()).collect();
+        let seen = self.seen.replace(ids);
         let gone = |id: &String| !streams.iter().any(|s| s.id == *id);
         self.left_alone.retain(|id| !gone(id));
         for held in self.held.extract_if(.., |h| gone(&h.stream.id)) {
@@ -320,8 +334,9 @@ impl<P: Programs> Lowering<P> {
                 self.owed.push(held.original);
             }
         }
-        // Programs with a volume that explains what is owed, and those with
-        // one that does not.
+        // A stream starts at the volume the system kept: those a volume
+        // owed explains, and those it does not. One that played before says
+        // nothing about what is kept.
         let (mut known, mut strange) = (Vec::new(), Vec::new());
         for stream in streams {
             if self.left_alone.contains(&stream.id)
@@ -329,18 +344,29 @@ impl<P: Programs> Lowering<P> {
             {
                 continue;
             }
-            let program = stream.program().to_owned();
-            let origin = self.origin(&stream);
-            if origin.is_some() {
-                known.push(program.clone());
+            let kept_as = fingerprint(&stream.kept_as);
+            let played = seen.as_ref().is_some_and(|ids| ids.contains(&stream.id));
+            let started = seen.is_some() && !played;
+            let origin = if played {
+                None
             } else {
-                strange.push(program.clone());
+                self.origin(kept_as, &stream.volumes)
+            };
+            if started {
+                let explained = if origin.is_some() {
+                    &mut known
+                } else {
+                    &mut strange
+                };
+                explained.push(kept_as);
             }
             let (original, at) = origin.unwrap_or_else(|| {
                 let volumes = stream.volumes.clone();
-                (Original { program, volumes }, 0)
+                (Original { kept_as, volumes }, 0)
             });
-            self.owed.retain(|o| *o != original);
+            if at > 0 || started {
+                self.owed.retain(|o| *o != original);
+            }
             let audible = stream.volumes.iter().any(|v| *v > 0.0);
             if at > 0 || (target > 0 && audible && !stream.is_spared(wanted)) {
                 self.held.push(Held {
@@ -352,25 +378,25 @@ impl<P: Programs> Lowering<P> {
                 });
             }
         }
-        // The person chose another volume while the program was lowered and
-        // this app not there to see it.
+        // The system keeps another volume by now, the person's or that of
+        // another stream it keeps under the same name.
         self.owed
-            .retain(|o| known.contains(&o.program) || !strange.contains(&o.program));
+            .retain(|o| known.contains(&o.kept_as) || !strange.contains(&o.kept_as));
     }
 
     /// The original a new stream's volume comes from, and how far down it
-    /// is: its program's last volume, which this module had lowered.
-    fn origin(&self, stream: &Stream) -> Option<(Original, u8)> {
-        let program = stream.program();
+    /// is: the last volume kept under its name, which this module had
+    /// lowered.
+    fn origin(&self, kept_as: u64, volumes: &[f32]) -> Option<(Original, u8)> {
         let held = self.held.iter().map(|h| &h.original);
-        let of_program: Vec<&Original> = self
+        let candidates: Vec<&Original> = self
             .owed
             .iter()
             .chain(held)
-            .filter(|o| o.program == program)
+            .filter(|o| o.kept_as == kept_as)
             .collect();
         (1..=MOST).chain([0]).find_map(|db| {
-            let original = of_program.iter().find(|o| o.is_at(db, &stream.volumes))?;
+            let original = candidates.iter().find(|o| o.is_at(db, volumes))?;
             Some(((*original).clone(), db))
         })
     }
@@ -610,6 +636,7 @@ mod native {
                         .map(|s| Stream {
                             id: s.id,
                             apps: s.apps,
+                            kept_as: s.kept_as,
                             volumes: s.volumes,
                         })
                         .collect(),

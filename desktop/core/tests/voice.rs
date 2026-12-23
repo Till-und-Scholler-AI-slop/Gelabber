@@ -1332,6 +1332,8 @@ async fn another_programs_volume_is_set_and_kept_for_its_next_stream() {
     let programs = ProgramVolumes::open().expect("PipeWire");
     let game = program_when(&programs, "gelabber-game", |_| true).await;
     assert_eq!(game.apps[0], binary_of("paplay"), "{game:?}");
+    // WirePlumber's own name for what it keeps, not the binary's.
+    assert_eq!(game.kept_as, "application.name:gelabber-game", "{game:?}");
     let listed = programs.list().unwrap();
     assert!(
         !listed
@@ -1361,6 +1363,7 @@ async fn another_programs_volume_is_set_and_kept_for_its_next_stream() {
     let player = start_player("gelabber-game");
     let again = program_when(&programs, "gelabber-game", |s| near(&s.volumes)).await;
     assert_ne!(again.id, game.id);
+    assert_eq!(again.kept_as, game.kept_as);
     set_volumes(&programs, &again.id, &game.volumes, |now| {
         now == game.volumes
     })
