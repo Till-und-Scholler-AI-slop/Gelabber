@@ -10,6 +10,7 @@ fn Fake.file_act(mut f: Fake, c: model.File.Command) -> model.File.Reply fails {
         .Describe { id, alt } => .File(f.keep_file(model.File { alt: model.File.clean_alt(alt)?, ..f.file(id)? }))
         .Cover { id, spoiler } => .File(f.keep_file(model.File { spoiler, ..f.file(id)? }))
         .Shared { room, kind, before } => f.shared(room, kind, before ?? std.i64.MAX)
+        .Links { room, before } => f.links(room, before ?? std.i64.MAX)
         .Allowance => .Allowance(model.File.Allowance { file_most: 26_214_400, message_most: 104_857_600, used: 212_000_000, most: .Some(1_073_741_824), until_ms: (f.now_ms / 86_400_000 + 1) * 86_400_000 })
     }
 }
@@ -34,6 +35,37 @@ fn Fake.keep_file(mut f: Fake, file: model.File) -> model.File {
     }
     for e in told { f.tell(e.clone()) }
     file.clone()
+}
+
+/// Gives a message its cards, as the server does once it has asked the pages.
+pub fn Fake.put_cards(mut f: Fake, id: model.Id<model.Message>, cards: Vec<model.Card>) {
+    let room: Option<model.Id<model.Room>> = .None
+    for m in mut f.messages {
+        if m.id == id {
+            m.cards = cards.clone()
+            room = .Some(m.room)
+        }
+    }
+    if room is .Some(r) { f.tell(.Message(.Cards { room: r, id, cards: cards.clone() })) }
+}
+
+fn Fake.links(f: Fake, room: model.Id<model.Room>, before: i64) -> model.File.Reply {
+    let out: Vec<model.File.Link> = []
+    for i in 0..f.messages.len() {
+        let m = f.messages[f.messages.len() - 1 - i].clone()
+        if m.room != room { continue }
+        let all = mark.parse(m.text).links(m.text, 16)
+        for n in 0..all.len() {
+            let at = m.id.n * 16 + 15 - n.to_i64()
+            if at >= before { continue }
+            let title = ""
+            for c in m.cards { if c.url == all[n].address { title = c.title.clone() } }
+            out.push(model.File.Link { url: all[n].address.clone(), title, message: m.id, author: m.author, made_ms: m.made_ms, at })
+        }
+    }
+    let more = out.len() > model.SHARED_PAGE.to_u64()
+    out.truncate(model.SHARED_PAGE.to_u64())
+    .Links { links: out, people: [], more }
 }
 
 fn Fake.shared(f: Fake, room: model.Id<model.Room>, kind: model.File.Kind, before: i64) -> model.File.Reply {

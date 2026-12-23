@@ -39,6 +39,8 @@ pub enum Response {
     Json { status: u16, body: str, cookie: Option<str> = .None, wait_ms: u64 = 0 }
     /// `path` is where its bytes lie, and `file.id` names them for ever.
     File { file: model.File, path: str }
+    /// A picture from elsewhere that we only hand on. The browser may keep it for an hour.
+    Picture { mime: str, bytes: Vec<u8> }
     /// As in `Answer`.
     Later(jobs.Job)
 }
@@ -98,7 +100,9 @@ pub fn status_of(r: model.Refusal) -> u16 {
         .Missing => 404
         .Bad { why: .Taken, .. } => 409
         .Bad { .. } => 422
-        .TooOften { .. } | .File(.UsedUp { .. }) => 429
+        .TooOften { .. } | .File(.UsedUp { .. }) | .Gif(.Paused { .. }) => 429
+        .Gif(.Down) => 502
+        .Gif(.KeptTooMany) => 422
         .File(_) => 422
         .Broken => 500
     }

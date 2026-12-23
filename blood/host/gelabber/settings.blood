@@ -3,9 +3,9 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 9] = [
+pub const NAMES: [str; 10] = [
     "GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_PROXIES", "GELABBER_LOG", "GELABBER_OPERATORS"
-    "GELABBER_MAIL", "GELABBER_MAIL_FROM"
+    "GELABBER_MAIL", "GELABBER_MAIL_FROM", "GELABBER_GIF_KEY"
 ]
 
 pub struct Settings {
@@ -61,7 +61,10 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let mail: Option<jobs.Office> = match of(vars, "GELABBER_MAIL") { .Some(m) => .Some(office(m, host)?), .None => .None }
     let mail_from = of(vars, "GELABBER_MAIL_FROM") ?? "Gelabber <noreply@$host>"
     model.Account.check_email(jobs.bare(mail_from)) catch { _ => fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
-    Settings { address: at, data, web: of(vars, "GELABBER_WEB") ?? "", proxies, live: srv.live.Settings { log, operators, mail, mail_from, ..live } }
+    let gif_key = of(vars, "GELABBER_GIF_KEY") ?? ""
+    // It becomes a part of an address.
+    if !gif_key.is_empty() && !model.Gif.is_slug(gif_key) { fail Wrong { name: "GELABBER_GIF_KEY", advice: "copy the key as Klipy shows it: letters, digits, - and _" } }
+    Settings { address: at, data, web: of(vars, "GELABBER_WEB") ?? "", proxies, live: srv.live.Settings { log, operators, mail, mail_from, gif_key, ..live } }
 }
 
 /// A name with or without a port, and nothing after it.

@@ -336,6 +336,14 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
+        .Message(.Cards { room, id, cards }) => {
+            if c.histories.remove(room) is .Some(h) {
+                if h.find(id) is .Some(at) { h.put(model.Message { cards: cards.clone(), ..h.rows[at].message.clone() }) }
+                c.histories.insert(room, move h)
+            }
+        }
+        // The picker keeps them.
+        .Gif(.Kept(_)) => {}
         .Message(.Deleted { room, id }) => {
             if c.histories.remove(room) is .Some(h) {
                 h.drop(id)

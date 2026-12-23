@@ -30,6 +30,13 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
             delete(mut w, who, id)?
             .Yes(.Done)
         }
+        .DropCards { id } => {
+            let old = seen(w, who, id)?
+            if old.author != who.user { srv.live.need(w, who, .Moderate, .Room(old.room))? }
+            srv.links.remove(old)?
+            w.tell(.Room(old.room), .Message(.Cards { room: old.room, id, cards: [] }))
+            .Yes(.Done)
+        }
         .Read { room, part } => .Yes(.Message(read(w, who, room, part)?))
     }
 }
@@ -50,6 +57,7 @@ priv fn send(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.I
     model.File.check_together(attached, clean, w.settings.message_most().to_i64())?
     store.remember(who.user, key, id.n, now)?
     let m = model.Message { id, room, author: who.user, text: clean, files: attached, made_ms: now }
+    m.cards = srv.links.follow(mut w, m, true)?
     w.tell(.Room(room), .Message(.New { message: m.clone(), key: key.clone() }))
     m
 }
@@ -69,7 +77,9 @@ priv fn edit(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Mess
     if clean == old.text { return }
     let now = srv.live.now_ms()
     let _ = sql"UPDATE messages SET text = $clean, edited_ms = $now WHERE id = $id".exec()?
-    w.tell(.Room(old.room), .Message(.Edited(model.Message { text: clean, edited_ms: .Some(now), ..old })))
+    let m = model.Message { text: clean, edited_ms: .Some(now), ..old }
+    m.cards = srv.links.follow(mut w, m, true)?
+    w.tell(.Room(m.room), .Message(.Edited(move m)))
 }
 
 priv fn delete(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error, model.Refusal } {
@@ -77,5 +87,6 @@ priv fn delete(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Me
     if old.author != who.user { srv.live.need(w, who, .Moderate, .Room(old.room))? }
     let _ = sql"DELETE FROM messages WHERE id = $id".exec()?
     store.drop_files(old.room, id)?
+    srv.links.drop(old.room, id)?
     w.tell(.Room(old.room), .Message(.Deleted { room: old.room, id }))
 }

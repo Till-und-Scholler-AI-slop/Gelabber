@@ -9,6 +9,8 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.live.tables())
     all.push(srv.accounts.tables())
     all.push(srv.messages.tables())
+    all.push(srv.links.tables())
+    all.push(srv.gifs.tables())
     all
 }
 
@@ -23,6 +25,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
         .File(c) => srv.files.handle(mut w, who, move c)?
+        .Gif(c) => srv.gifs.handle(mut w, who, move c)?
     }
 }
 
@@ -31,6 +34,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start {
     model.Start {
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)
+        gifs: srv.gifs.start(w)
     }
 }
 
@@ -44,6 +48,7 @@ priv fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Req
 priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     if srv.accounts.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     if srv.files.request(mut w, who, r)? is .Some(a) { return .Some(a) }
+    if srv.gifs.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     .None
 }
 
@@ -51,4 +56,6 @@ priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.
 priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
     srv.accounts.tick(mut w)?
     srv.files.tick(mut w)?
+    srv.links.tick(mut w)?
+    srv.gifs.tick(mut w)?
 }

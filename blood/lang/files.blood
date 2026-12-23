@@ -14,6 +14,20 @@ pub fn problem(l: model.Language, p: model.File.Problem) -> str {
         .UsedUp { .. } => lang.Text { de: "Dein Tageslimit für Uploads ist aufgebraucht. Es beginnt um Mitternacht (UTC) neu.", en: "Your upload limit for today is used up. It starts anew at midnight (UTC)." }.to(l)
         .VoiceTooShort => lang.Text { de: "Die Aufnahme ist zu kurz.", en: "The recording is too short." }.to(l)
         .VoiceTooLong => lang.Text { de: "Eine Sprachnachricht darf höchstens 10 Minuten lang sein.", en: "A voice message may be at most 10 minutes long." }.to(l)
+        .GifAlone => lang.Text { de: "Ein GIF steht allein, ohne andere Dateien.", en: "A GIF stands alone, without other files." }.to(l)
         .VoiceAlone => lang.Text { de: "Eine Sprachnachricht steht allein, ohne Text und andere Dateien.", en: "A voice message stands alone, without text or other files." }.to(l)
+    }
+}
+
+fn wait(ms: u64) -> str { if ms <= 90_000 { "${(ms + 999) / 1000} s" } else { "${(ms + 59_999) / 60_000} min" } }
+
+pub fn gif_problem(l: model.Language, p: model.Gif.Problem) -> str {
+    match p {
+        .Paused { wait_ms } => match l {
+            .German => "Der GIF-Dienst nimmt gerade keine Anfragen an. Versuch es in ${wait(wait_ms)} wieder."
+            .English => "The GIF service takes no requests right now. Try again in ${wait(wait_ms)}."
+        }
+        .Down => lang.Text { de: "Der GIF-Dienst antwortet nicht. Versuch es später noch einmal.", en: "The GIF service does not answer. Try again later." }.to(l)
+        .KeptTooMany => lang.Text { de: "Du hast schon ${model.GIFS_KEPT_MOST} Favoriten. Entferne zuerst einen.", en: "You already have ${model.GIFS_KEPT_MOST} favourites. Remove one first." }.to(l)
     }
 }

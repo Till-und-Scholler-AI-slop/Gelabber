@@ -10,6 +10,20 @@ pub struct Settings {
     /// What one person may upload in a day and how often in an hour. Zero is no limit.
     upload_day_most: u64 = 1_073_741_824
     uploads_an_hour: u64 = 60
+    /// Whether links in messages get cards, the hosts whose pages never do, and how many pages one person
+    /// makes the server ask in a minute.
+    cards: bool = true
+    cards_closed: Vec<str> = []
+    cards_a_minute: u64 = 10
+    /// The key of the GIF service; without one there is no GIF search. It never leaves the server.
+    gif_key: str = ""
+    /// How strictly the service sorts out: `off`, `low`, `medium` or `high`.
+    gif_filter: str = "medium"
+    /// How long an answer of the service is good for everybody. Zero: not at all.
+    gif_kept_ms: i64 = 600_000
+    /// How often one person may search, and load pictures of the search. Zero is no limit.
+    gifs_a_minute: u64 = 30
+    gif_pictures_a_minute: u64 = 240
     /// A sign-in ends after this long without use.
     idle_ms: i64 = 1_209_600_000
     log: Level = .Info
@@ -64,6 +78,8 @@ pub struct World {
     /// This run of a command follows one that waited for a job.
     priv again: bool
     priv limits: Limits
+    /// Kinds of work for the threads of which there is none right now.
+    priv resting: Set<str>
     /// Mails that a thread sends right now.
     priv mailing: Set<model.Id<Posted>>
     /// Nothing has to go out before.
@@ -81,7 +97,7 @@ pub struct World {
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
         settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), meters: Meters.new(), notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
-        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, last_id: 0, kept_id: 0, touched: false
+        limits: Limits { salt: secret() }, resting: Set.new(), mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w
@@ -106,6 +122,14 @@ pub fn World.tell(mut w: World, move audience: Audience, move event: model.Event
 
 /// The result of the job this command or request waited for, once.
 pub fn World.job_done(mut w: World) -> Option<jobs.Done> { std.mem.replace(mut w.done, .None) }
+
+/// There may be work of this kind for the threads.
+pub fn World.wake(mut w: World, work: str) { let _ = w.resting.remove(work) }
+
+/// There was none. The loop turns all the time, and a look into the database each time would be a waste.
+pub fn World.rest(mut w: World, work: str) { let _ = w.resting.insert(work.clone()) }
+
+pub fn World.is_awake(w: World, work: str) -> bool { !w.resting.contains(work) }
 
 /// Runs a command, a request or a clean-up as one: in the database, in memory and in what others
 /// hear, all of it happens or nothing.

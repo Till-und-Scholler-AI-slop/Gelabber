@@ -21,6 +21,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
         }
         .Bad { field, why } => bad(field, why).to(l)
         .File(p) => lang.files.problem(l, p)
+        .Gif(p) => lang.files.gif_problem(l, p)
         .Broken => BROKEN.to(l)
     }
 }
@@ -51,6 +52,9 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Files, _) => Text { de: "Diese Datei kann nicht angehängt werden.", en: "This file cannot be attached." }
         (.Alt, .Long) => Text { de: "Die Beschreibung ist zu lang. Höchstens 1.000 Zeichen.", en: "The description is too long. At most 1,000 characters." }
         (.Alt, _) => Text { de: "Die Beschreibung enthält Zeichen, die nicht erlaubt sind.", en: "The description contains characters that are not allowed." }
+        (.Search, .Empty) => Text { de: "Gib ein Suchwort ein.", en: "Enter something to search for." }
+        (.Search, .Long) => Text { de: "Der Suchtext ist zu lang. Höchstens 100 Zeichen.", en: "The search text is too long. At most 100 characters." }
+        (.Search, _) => Text { de: "Der Suchtext enthält Zeichen, die nicht erlaubt sind.", en: "The search text contains characters that are not allowed." }
         (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
         (.Key, _) => BROKEN
     }

@@ -1,0 +1,225 @@
+/// The GIF search. This server asks the service and hands its pictures on, so the service learns neither
+/// who somebody is nor who looks at what.
+namespace srv.gifs
+
+priv const SERVICE: str = "https://api.klipy.com/api/v1"
+priv const PER_PAGE: u64 = 24
+priv const ANSWER_MOST: u64 = 2_097_152
+/// A small version to choose from.
+priv const PICTURE_MOST: u64 = 4_194_304
+/// How long the service is left alone when it asks for that without saying how long, and at most.
+priv const PAUSE_MS: i64 = 60_000
+priv const PAUSE_MOST_MS: i64 = 3_600_000
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "gifs"
+        steps: [
+            """
+            CREATE TABLE gif_answers(question TEXT PRIMARY KEY, body TEXT NOT NULL, until_ms INTEGER NOT NULL);
+            CREATE INDEX gif_answers_age ON gif_answers(until_ms);
+            CREATE TABLE gifs_kept(id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, slug TEXT NOT NULL, body TEXT NOT NULL);
+            CREATE UNIQUE INDEX gifs_kept_user ON gifs_kept(user, slug);
+            """
+        ]
+    }
+}
+
+pub fn start(w: srv.live.World) -> model.Gif.Start { model.Gif.Start { on: is_on(w) } }
+
+priv fn is_on(w: srv.live.World) -> bool { !w.settings.gif_key.is_empty() }
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Gif.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !is_on(w) { fail .Missing }
+    match cmd {
+        .Trending { page } => search(mut w, who, "", page)?
+        .Search { text, page } => search(mut w, who, model.Gif.clean_search(text)?, page)?
+        .Pick { slug, search: text } => pick(mut w, who, slug, text)?
+        .Kept => .Yes(.Gif(.Kept(kept(who.user)?)))
+        .Keep { slug } => keep(mut w, who, slug)?
+        .Unkeep { slug } => {
+            for id in store.ids<model.Gif>(sql"SELECT id FROM gifs_kept WHERE user = ${who.user} AND slug = ${cards.plain_slug(slug)}")? { let _ = sql"DELETE FROM gifs_kept WHERE id = $id".exec()? }
+            changed(mut w, who)?
+        }
+    }
+}
+
+priv fn count(mut w: srv.live.World, who: srv.live.Actor) needs { std.sys.Clock } fails { model.Refusal } {
+    let most = w.settings.gifs_a_minute
+    if most > 0 { w.limit("gifs", "${who.user.n}", srv.live.Rate { most, per_ms: srv.live.MINUTE_MS })? }
+}
+
+/// The service counts what this whole server asks. While it wants to be left alone nobody asks it.
+priv fn check_pause(w: srv.live.World) needs { std.sys.Clock } fails { model.Refusal } {
+    let wait_ms = w.paused_ms("gifs")
+    if wait_ms > 0 { fail .Gif(.Paused { wait_ms }) }
+}
+
+priv fn pause(mut w: srv.live.World, said: str) needs { std.sys.Clock } fails { model.Refusal } {
+    let seconds = std.num.parse_i64(said.trim()) ?? 0
+    w.pause("gifs", std.num.clamp(if seconds > 0 && seconds < PAUSE_MOST_MS { seconds * 1000 } else { PAUSE_MS }, PAUSE_MS, PAUSE_MOST_MS))
+    check_pause(w)?
+}
+
+/// A name for a person that is the same every time and tells the service nothing about them.
+priv fn stranger(w: srv.live.World, who: srv.live.Actor) -> str { std.enc.hex_32(std.crypto.sha256("gelabber-gif ${w.settings.gif_key} ${who.user.n}"))[0..32].clone() }
+
+priv fn question(w: srv.live.World, path: str, values: Vec<(str, str)>) -> jobs.Fetch {
+    let url = "$SERVICE/${w.settings.gif_key}/gifs/$path?format_filter=webp%2Cgif%2Cjpg"
+    for (name, value) in values {
+        url.push("&$name=")
+        std.enc.push_percent(mut url, value, .Component)
+    }
+    jobs.Fetch { url, headers: [("Accept", "application/json")], most: ANSWER_MOST, wait_ms: 8_000 }
+}
+
+/// What the service said. Everything but an answer with GIFs is a refusal.
+priv fn heard(mut w: srv.live.World, told: Option<jobs.Fetched>) -> cards.Answer needs { std.sys.Clock } fails { model.Refusal } {
+    let .Some(a) = told else { fail .Gif(.Down) }
+    if a.status == 429 { pause(mut w, a.wait)? }
+    if a.status != 200 { fail .Gif(.Down) }
+    cards.read_gifs(a.body) ?? fail .Gif(.Down)
+}
+
+@derive(std.Json)
+priv struct Stored { gifs: Vec<model.Gif>, more: bool }
+
+/// Everybody gets the same answer to the same words for a while, because the service counts the questions.
+priv fn search(mut w: srv.live.World, who: srv.live.Actor, text: str, page: u32) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if page < 1 || page > model.GIF_PAGES_MOST { fail .Bad { field: .Search, why: .Wrong } }
+    count(mut w, who)?
+    let now = srv.live.now_ms()
+    // Another filter gives other answers.
+    let name = "${w.settings.gif_filter} $page $text"
+    let old = sql"SELECT body FROM gif_answers WHERE question = $name AND until_ms > $now".scalar_opt<str>()?
+    if old is .Some(body) {
+        let kept: Option<Stored> = try std.json.decode<Stored>(body)
+        if kept is .Some(k) { return .Yes(.Gif(.Page { gifs: k.gifs.clone(), more: k.more })) }
+    }
+    if w.job_done() is .Some(.Told(told)) {
+        let a = heard(mut w, told)?
+        let gifs: Vec<model.Gif> = []
+        for f in a.all { gifs.push(f.gif.clone()) }
+        let more = a.more && page < model.GIF_PAGES_MOST
+        if w.settings.gif_kept_ms > 0 {
+            let body = std.json.encode(Stored { gifs: gifs.clone(), more })
+            let until = now + w.settings.gif_kept_ms
+            let _ = sql"INSERT INTO gif_answers(question, body, until_ms) VALUES($name, $body, $until) ON CONFLICT(question) DO UPDATE SET body = excluded.body, until_ms = excluded.until_ms".exec()?
+        }
+        return .Yes(.Gif(.Page { gifs, more }))
+    }
+    check_pause(w)?
+    let values: Vec<(str, str)> = [("page", "$page"), ("per_page", "$PER_PAGE"), ("customer_id", stranger(w, who)), ("content_filter", w.settings.gif_filter.clone())]
+    if !text.is_empty() { values.push(("q", text.clone())) }
+    .Later(.Ask(question(w, if text.is_empty() { "trending" } else { "search" }, values)))
+}
+
+/// The search adds something to a name each time. Some names have such an ending of their own, so both are asked for.
+priv fn about(w: srv.live.World, slug: str) -> jobs.Fetch {
+    let plain = cards.plain_slug(slug)
+    question(w, "items", [("slugs", if plain == slug { plain } else { "$plain,$slug" })])
+}
+
+/// The GIF becomes a file of ours, so the message shows it even when the service is gone. One that somebody
+/// sent before is here already. None of this counts as an upload: the bytes are not the person's.
+priv fn pick(mut w: srv.live.World, who: srv.live.Actor, slug: str, text: str) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !model.Gif.is_slug(slug) { fail .Missing }
+    count(mut w, who)?
+    let plain = cards.plain_slug(slug)
+    let now = srv.live.now_ms()
+    if store.find_gif(plain)? is .Some(held) {
+        let id: model.Id<model.File> = w.new_id()
+        store.copy_file(held.file.id, id, who.user, now)?
+        let .Some(mine) = store.find_file(id)? else { fail .Broken }
+        // How the first sender covered and described it is not this person's doing.
+        let file = model.File { alt: "", spoiler: false, ..mine.file.clone() }
+        store.change_file(file)?
+        return .Yes(.Gif(.File(file.clone())))
+    }
+    match w.job_done() {
+        .Some(.Gif(.Here { id, title, kept: k })) => {
+            let look = k.look.clone()
+            let file = model.File {
+                id: model.Id<model.File> { n: id }, name: if title.is_empty() { "GIF" } else { title.clone() }, mime: look.mime.clone(), size: k.size, width: look.width, height: look.height
+                moves: look.moves, small: k.small, colour: look.colour, gif: plain
+            }
+            store.add_file(file, who.user, now, k.small_mime)?
+            return .Yes(.Gif(.File(file.clone())))
+        }
+        .Some(.Gif(.Paused { wait })) => pause(mut w, wait)?
+        .Some(.Gif(.Gone)) => fail .Missing
+        .Some(_) => fail .Gif(.Down)
+        .None => {}
+    }
+    check_pause(w)?
+    let said = "{\"customer_id\":${std.json.encode(stranger(w, who))},\"q\":${std.json.encode(text)}}"
+    let tell = jobs.Fetch { post: true, url: "$SERVICE/${w.settings.gif_key}/gifs/share/$plain", headers: [("Content-Type", "application/json")], body: std.bytes.of_str(said), wait_ms: 5_000 }
+    .Later(.Gif(jobs.GifPick { ask: about(w, slug), tell, slug: slug.clone(), files: w.settings.files.clone(), id: w.new_id<model.File>().n }))
+}
+
+@derive(sql.Row)
+priv struct KeptRow { id: i64, body: str }
+
+/// The favourites, the newest first.
+priv fn kept(user: model.Id<model.User>) -> Vec<model.Gif> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Gif> = []
+    // An order in the statement would make the database walk through everybody's.
+    let rows = sql"SELECT id, body FROM gifs_kept WHERE user = $user".query_as<KeptRow>()?
+    rows.sort_by { a, b => b.id.cmp(a.id) }
+    for r in rows {
+        let one: Option<model.Gif> = try std.json.decode<model.Gif>(r.body)
+        if one is .Some(g) { out.push(g.clone()) }
+    }
+    out
+}
+
+/// The service is asked what the GIF looks like, because a client could make up anything.
+priv fn keep(mut w: srv.live.World, who: srv.live.Actor, slug: str) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !model.Gif.is_slug(slug) { fail .Missing }
+    let plain = cards.plain_slug(slug)
+    let all = kept(who.user)?
+    if all.any({ g => g.slug == plain }) { return .Yes(.Gif(.Kept(all))) }
+    if all.len().to_i64() >= model.GIFS_KEPT_MOST { fail .Gif(.KeptTooMany) }
+    count(mut w, who)?
+    if w.job_done() is .Some(.Told(told)) {
+        let .Some(f) = cards.find_gif(heard(mut w, told)?, slug) else { fail .Missing }
+        let body = std.json.encode(model.Gif { slug: plain.clone(), ..f.gif.clone() })
+        let _ = sql"INSERT INTO gifs_kept(id, user, slug, body) VALUES(${w.new_id<model.Gif>()}, ${who.user}, $plain, $body)".exec()?
+        return changed(mut w, who)?
+    }
+    check_pause(w)?
+    .Later(.Ask(about(w, slug)))
+}
+
+priv fn changed(mut w: srv.live.World, who: srv.live.Actor) -> srv.live.Answer needs { sql.Db } fails { sql.Error } {
+    let all = kept(who.user)?
+    w.tell(.User(who.user), .Gif(.Kept(all.clone())))
+    .Yes(.Gif(.Kept(all)))
+}
+
+priv fn is_picture(mime: str) -> bool { mime == "image/webp" || mime == "image/gif" || mime == "image/jpeg" || mime == "image/png" }
+
+/// A picture to choose from, straight from the service's file server to whoever is signed in.
+pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { std.sys.Clock } fails { model.Refusal } {
+    if !r.path.starts_with("${cards.GIF_PATH}/") || !(r.method is .Get) { return .None }
+    let .Some(me) = who else { fail .SignedOut }
+    let path = r.path[cards.GIF_PATH.len()..].clone()
+    if !is_on(w) || !cards.is_gif_path(path) { fail .Missing }
+    let most = w.settings.gif_pictures_a_minute
+    if most > 0 { w.limit("gif pictures", "${me.user.n}", srv.live.Rate { most, per_ms: srv.live.MINUTE_MS })? }
+    if w.job_done() is .Some(.Told(told)) {
+        let .Some(a) = told else { fail .Gif(.Down) }
+        if a.status == 404 || a.status == 410 { fail .Missing }
+        let mime = std.text.ascii_lower_str(a.kind.split(";")[0].trim())
+        if a.status != 200 || !is_picture(mime) { fail .Gif(.Down) }
+        return .Some(.Picture { mime, bytes: a.body.clone() })
+    }
+    .Some(.Later(.Ask(jobs.Fetch { url: "${cards.GIF_FILES}$path", most: PICTURE_MOST, wait_ms: 10_000 })))
+}
+
+@derive(sql.Row)
+priv struct Old { question: str }
+
+pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    for old in sql"SELECT question FROM gif_answers WHERE until_ms <= ${srv.live.now_ms()} LIMIT 100".query_as<Old>()? { let _ = sql"DELETE FROM gif_answers WHERE question = ${old.question}".exec()? }
+}

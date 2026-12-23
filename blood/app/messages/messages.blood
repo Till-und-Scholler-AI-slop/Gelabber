@@ -333,7 +333,7 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 c.fx.push(.Write)
             }
         }
-        .Delete { .. } => {}
+        .Delete { .. } | .DropCards { .. } => {}
     }
 }
 
@@ -348,7 +348,7 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
             if s.editing is .Some(e) && e.id == id { s.editing = .Some(Editing { id, text: e.text.clone(), wrong: .Some(r.clone()) }) } else { c.say(lang.refusal(c.language, r)) }
         }
         // Somebody else was faster, or an answer got lost: it is gone, as asked.
-        .Delete { .. } => { if !(r is .Missing) { c.say(lang.refusal(c.language, r)) } }
+        .Delete { .. } | .DropCards { .. } => { if !(r is .Missing) { c.say(lang.refusal(c.language, r)) } }
     }
 }
 

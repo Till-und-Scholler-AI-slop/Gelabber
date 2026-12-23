@@ -53,14 +53,21 @@ priv fn with_files(room: model.Id<model.Room>, rows: Vec<Row>) -> Vec<model.Mess
     let out: Vec<model.Message> = []
     if rows.is_empty() { return out }
     let files = store.files_between(room, rows[0].id, rows[rows.len() - 1].id)?
+    let cards = srv.links.between(room, rows[0].id, rows[rows.len() - 1].id)?
     let next: u64 = 0
+    let card: u64 = 0
     for r in rows {
         let mine: Vec<model.File> = []
         while next < files.len() && files[next].0 == r.id {
             mine.push(files[next].1.clone())
             next += 1
         }
-        out.push(model.Message { id: r.id, room, author: r.author, text: r.text.clone(), files: mine, made_ms: r.made_ms, edited_ms: r.edited_ms })
+        let links: Vec<model.Card> = []
+        while card < cards.len() && cards[card].0.n <= r.id.n {
+            if cards[card].0 == r.id { links.push(cards[card].1.clone()) }
+            card += 1
+        }
+        out.push(model.Message { id: r.id, room, author: r.author, text: r.text.clone(), files: mine, cards: links, made_ms: r.made_ms, edited_ms: r.edited_ms })
     }
     out
 }

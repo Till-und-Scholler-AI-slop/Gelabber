@@ -12,7 +12,15 @@ pub enum Job {
     Keep { part: str, path: str, claimed: str }
     Mail { by: Office, letter: Letter }
     Ask(Fetch)
+    /// Finds out what a link in a message leads to.
+    Unfold(Link)
+    /// Asks the GIF service about one GIF and loads it.
+    Gif(GifPick)
 }
+
+/// Whether the job waits for others and not for this computer. Such jobs have threads of their own, so
+/// that nobody waits for a slow site to sign in.
+pub fn Job.is_outside(j: Job) -> bool { j is .Mail { .. } || j is .Ask(_) || j is .Unfold(_) || j is .Gif(_) }
 
 /// `Checked` and `Rehashed` name the hash they compared with, because it can change meanwhile.
 @derive(Eq, Show)
@@ -26,6 +34,8 @@ pub enum Done {
     Mailed(Option<Undelivered>)
     /// None when no answer came.
     Told(Option<Fetched>)
+    Unfolded(Unfolded)
+    Gif(GifCame)
 }
 
 /// `memory_kib` is what a new password hash costs.
@@ -39,6 +49,8 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, Outside } {
         }
         .Mail { by, letter } => .Mailed((try deliver(by, letter)).err())
         .Ask(f) => .Told(Outside.fetch(f))
+        .Unfold(l) => .Unfolded(unfold(l))
+        .Gif(p) => .Gif(pick(p))
         .Keep { part, path, claimed } => {
             let got = try keep(part, path, claimed)
             match got {
@@ -70,9 +82,9 @@ pub layer Jobs.Inline(): Jobs needs { std.sys.Fs } {
 /// Runs a job without a network and with cheap password hashes, for a test.
 pub fn alone(job: Job) -> Done needs { std.sys.Fs } { provide { Alone } { run(job, 64) } }
 
-/// Hands jobs to the threads that run `work`.
-pub layer Jobs.Threads(todo: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>): Jobs {
-    fn submit(ticket: u64, move job: Job) { let _ = todo.try_send((ticket, move job)) }
+/// Hands jobs to the threads that run `work`, those that wait for other servers through `far`.
+pub layer Jobs.Threads(todo: std.sync.Channel<(u64, Job)>, far: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>): Jobs {
+    fn submit(ticket: u64, move job: Job) { let _ = if job.is_outside() { far.try_send((ticket, move job)) } else { todo.try_send((ticket, move job)) } }
     fn finished() -> Option<(u64, Done)> { done.try_recv().ok() }
 }
 

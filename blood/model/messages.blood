@@ -12,6 +12,7 @@ pub struct Message {
     author: Id<User>
     text: str
     files: Vec<File> = []
+    cards: Vec<Card> = []
     made_ms: i64
     edited_ms: Option<i64> = .None
 }
@@ -32,6 +33,8 @@ pub enum Message.Command {
     Send { key: str, room: Id<Room>, text: str, files: Vec<Id<File>> = [] }
     Edit { id: Id<Message>, text: str }
     Delete { id: Id<Message> }
+    /// Takes the cards under its links away, for everybody and for good.
+    DropCards { id: Id<Message> }
     Read { room: Id<Room>, part: Message.Part }
 }
 
@@ -48,6 +51,8 @@ pub enum Message.Event {
     New { message: Message, key: str }
     Edited(Message)
     Deleted { room: Id<Room>, id: Id<Message> }
+    /// The cards came later than their message, or went.
+    Cards { room: Id<Room>, id: Id<Message>, cards: Vec<Card> }
 }
 
 /// The text as it is stored. A message needs text or a file.

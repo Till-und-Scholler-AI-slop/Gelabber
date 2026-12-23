@@ -1,0 +1,164 @@
+namespace srv.gifs
+
+priv const KEY: str = "secret-key"
+
+priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, model.Refusal } {
+    let s = srv.live.Stage.open([tables()])?
+    s.world.settings.gif_key = KEY.clone()
+    s
+}
+
+priv fn once(mut s: srv.live.Stage, who: srv.live.Actor, c: model.Gif.Command, done: Option<jobs.Done>) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(done) { mut w => handle(mut w, who, c.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn see(mut s: srv.live.Stage, who: Option<srv.live.Actor>, path: str, done: Option<jobs.Done> = .None) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let r = srv.live.Request { method: .Get, path: path.clone() }
+    s.world.act<Option<srv.live.Response>>(done) { mut w => request(mut w, who, r)? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    } ?? fail .Broken
+}
+
+/// Runs a command, with `done` as the result of the job it asks for. None: it needed none.
+priv fn run(mut s: srv.live.Stage, who: srv.live.Actor, c: model.Gif.Command, done: jobs.Done) -> (model.Gif.Reply, Option<jobs.Job>) needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let job: Option<jobs.Job> = .None
+    let a = once(mut s, who, c, .None)?
+    if a is .Later(j) {
+        job = .Some(j.clone())
+        a = once(mut s, who, c, .Some(done.clone()))?
+    }
+    let .Yes(.Gif(r)) = a else { fail .Broken }
+    (r.clone(), job)
+}
+
+priv fn json(slug: str) -> str {
+    let medium = "{\"url\":\"https://static.klipy.com/ii/$slug.webp\",\"width\":220,\"height\":120}"
+    "{\"slug\":\"$slug\",\"title\":\"$slug\",\"type\":\"gif\",\"file\":{\"sm\":{\"webp\":$medium}}}"
+}
+priv fn told(slug: str) -> jobs.Done { .Told(.Some(jobs.Fetched { status: 200, body: std.bytes.of_str("{\"result\":true,\"data\":{\"data\":[${json(slug)}],\"has_next\":true}}") })) }
+priv fn too_many(wait: str) -> jobs.Done { .Told(.Some(jobs.Fetched { status: 429, wait: wait.clone() })) }
+priv fn later(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos((ms * 1_000_000).to_u64())) }
+priv fn search_for(text: str, page: u32 = 1) -> model.Gif.Command { .Search { text: text.clone(), page } }
+priv fn url_of(j: Option<jobs.Job>) -> str { if j is .Some(.Ask(f)) { f.url.clone() } else { "" } }
+
+test "the operator's key, filter and limit rule the search, and the key stays on the server" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (rafi, till) = (s.rafi.clone(), s.till.clone())
+        s.world.settings.gif_key = ""
+        assert !start(s.world).on
+        assert (try run(mut s, rafi, .Trending { page: 1 }, told("a"))) is .Err(.Missing)
+        s.world.settings.gif_key = KEY.clone()
+        s.world.settings.gif_filter = "high"
+        s.world.settings.gifs_a_minute = 2
+        assert start(s.world).on
+        let (r, job) = run(mut s, rafi, search_for("  Hello   THERE "), told("a"))?
+        let url = url_of(job)
+        assert url.starts_with("https://api.klipy.com/api/v1/$KEY/gifs/search?") && url.contains("&content_filter=high") && url.ends_with("&q=hello%20there") && url.contains("&per_page=24")
+        assert !std.json.encode(r).contains(KEY)
+        // The service cannot tell who asks, only that it is the same person again.
+        assert !url.contains("customer_id=${rafi.user.n}&") && url.contains("&customer_id=")
+        let _ = run(mut s, rafi, .Trending { page: 1 }, told("a"))?
+        assert (try run(mut s, rafi, .Trending { page: 1 }, told("a"))) is .Err(.TooOften { .. })
+        let _ = run(mut s, till, .Trending { page: 1 }, told("a"))?
+    }
+}
+
+test "MSG-091 OPS-231 an answer serves everybody for ten minutes, and a tired service is left alone" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (rafi, till) = (s.rafi.clone(), s.till.clone())
+        let (first, asked) = run(mut s, rafi, search_for("cat"), told("a"))?
+        assert asked is .Some(_)
+        assert run(mut s, till, search_for("Cat"), told("b"))? == (first.clone(), .None)
+        // Another page is another question.
+        let (_, second) = run(mut s, till, search_for("cat", 2), told("b"))?
+        assert url_of(second).contains("page=2&")
+        later(600_000)
+        let (_, again) = run(mut s, till, search_for("cat"), told("a"))?
+        assert again is .Some(_)
+        later(1000)
+        assert (try run(mut s, rafi, search_for("dog"), too_many("120"))) == .Err(.Gif(.Paused { wait_ms: 120_000 }))
+        // Nobody asks now, but what is known is still there.
+        later(20_000)
+        assert (try run(mut s, till, search_for("bird"), told("a"))) == .Err(.Gif(.Paused { wait_ms: 100_000 }))
+        assert run(mut s, till, search_for("cat"), told("a"))?.1 is .None
+        later(100_000)
+        let waits: Vec<(str, u64)> = [("", 60_000), ("5", 60_000), ("90000", 3_600_000)]
+        for (said, wait_ms) in waits {
+            assert (try run(mut s, rafi, search_for("dog"), too_many(said))) == .Err(.Gif(.Paused { wait_ms }))
+            later(3_600_000)
+        }
+        s.world.settings.gif_kept_ms = 0
+        let _ = run(mut s, rafi, search_for("fox"), told("a"))?
+        assert run(mut s, rafi, search_for("fox"), told("a"))?.1 is .Some(_)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert sql"SELECT count(*) FROM gif_answers".scalar<i64>()? == 0
+        assert (try run(mut s, rafi, search_for("fox"), .Told(.None))) == .Err(.Gif(.Down))
+        assert (try run(mut s, rafi, search_for("fox", 51), told("a"))) is .Err(.Bad { field: .Search, .. })
+    }
+}
+
+test "a GIF is loaded once and then belongs to whoever sends it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (rafi, till) = (s.rafi.clone(), s.till.clone())
+        let pick_it: model.Gif.Command = .Pick { slug: "hi--x9", search: "hi" }
+        let look = upload.Look { mime: "image/webp", width: 400, height: 200, moves: true }
+        let came: jobs.Done = .Gif(.Here { id: 77, title: "Hi", kept: jobs.Kept { look, size: 1234, small: 0 } })
+        let (r, job) = run(mut s, rafi, pick_it, came)?
+        assert job is .Some(.Gif(p)) && p.ask.url.ends_with("&slugs=hi%2Chi--x9") && p.tell.url.ends_with("/gifs/share/hi") && p.tell.post
+        let .File(mine) = r else { assert false }
+        assert mine.gif == "hi" && mine.name == "Hi" && mine.moves && mine.width == 400
+        let (r2, none) = run(mut s, till, .Pick { slug: "hi", search: "" }, came)?
+        let .File(theirs) = r2 else { assert false }
+        assert none is .None && theirs.id != mine.id && theirs.gif == "hi"
+        assert store.find_file(theirs.id)? is .Some(h) && h.owner == till.user && h.body == mine.id
+        // It takes nothing from what a person may upload in a day.
+        assert store.used_today(rafi.user, srv.live.now_ms())? == 0
+        assert (try run(mut s, rafi, .Pick { slug: "gone", search: "" }, .Gif(.Gone))) is .Err(.Missing)
+        assert (try run(mut s, rafi, .Pick { slug: "../x", search: "" }, came)) is .Err(.Missing)
+    }
+}
+
+test "a person keeps up to a hundred favourites on all devices" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        s.world.settings.gifs_a_minute = 0
+        let rafi = s.rafi.clone()
+        let _ = run(mut s, rafi, .Keep { slug: "a" }, told("a"))?
+        let (r, _) = run(mut s, rafi, .Keep { slug: "b--1x" }, told("b"))?
+        assert r is .Kept(all) && all.len() == 2 && all[0].slug == "b" && all[1].path == "/api/gifs/ii/a.webp"
+        assert s.heard(rafi)?.any({ e => e is .Gif(.Kept(k)) && k.len() == 2 })
+        // The star on one that is kept already changes nothing and asks nobody.
+        assert run(mut s, rafi, .Keep { slug: "a" }, told("a"))?.1 is .None
+        assert run(mut s, rafi, .Unkeep { slug: "b" }, told("b"))?.0 is .Kept(left) && left.len() == 1
+        for i in 1..100 { let _ = run(mut s, rafi, .Keep { slug: "n$i" }, told("n$i"))? }
+        assert (try run(mut s, rafi, .Keep { slug: "z" }, told("z"))) == .Err(.Gif(.KeptTooMany))
+    }
+}
+
+test "OPS-228 pictures of the search come through this server, only pictures, and only so many" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        s.world.settings.gif_pictures_a_minute = 3
+        let me: Option<srv.live.Actor> = .Some(s.rafi.clone())
+        let path = "/api/gifs/ii/a.webp"
+        assert see(mut s, me, path)? is .Later(.Ask(f)) && f.url == "https://static.klipy.com/ii/a.webp" && !f.private
+        let answers = [jobs.Fetched { status: 200, kind: "image/webp" }, jobs.Fetched { status: 200, kind: "text/html" }, jobs.Fetched { status: 500, kind: "image/webp" }]
+        assert see(mut s, me, path, .Some(.Told(.Some(answers[0].clone()))))? is .Picture { mime, .. } && mime == "image/webp"
+        for i in 1..3 { assert (try see(mut s, me, path, .Some(.Told(.Some(answers[i].clone()))))) is .Err(.Gif(.Down)) }
+        assert (try see(mut s, .None, path)) is .Err(.SignedOut)
+        assert (try see(mut s, me, "/api/gifs/../../x")) is .Err(.Missing)
+        for _ in 0..2 { let _ = see(mut s, me, path)? }
+        assert (try see(mut s, me, path)) is .Err(.TooOften { .. })
+    }
+}

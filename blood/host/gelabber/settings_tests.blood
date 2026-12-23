@@ -69,3 +69,8 @@ test "OPS-251 mails come from an address the operator can choose" {
     assert from(["GELABBER_MAIL_FROM=Our chat <chat@example.org>"])?.live.mail_from == "Our chat <chat@example.org>"
     assert blamed("GELABBER_MAIL_FROM=chat") == "GELABBER_MAIL_FROM"
 }
+
+test "OPS-229 the key of the GIF service switches the GIF search on" {
+    assert from([])?.live.gif_key == "" && from(["GELABBER_GIF_KEY= aB3_-x "])?.live.gif_key == "aB3_-x"
+    for bad in ["a/b", "a b", "a?b"] { assert blamed("GELABBER_GIF_KEY=$bad") == "GELABBER_GIF_KEY" }
+}

@@ -14,6 +14,8 @@ pub struct Fake {
     rooms: Vec<model.Room> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
+    has_gifs: bool = true
+    gifs_kept: Vec<model.Gif> = []
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
@@ -286,6 +288,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members }
+        gifs: model.Gif.Start { on: f.has_gifs }
     } })
 }
 
@@ -354,8 +357,13 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             if !f.delete(id) { fail .Missing }
             .Done
         }
+        .Message(.DropCards { id }) => {
+            f.put_cards(id, [])
+            .Done
+        }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
         .File(c) => .File(f.file_act(c)?)
+        .Gif(c) => .Gif(f.gif_act(c)?)
     }
 }
 

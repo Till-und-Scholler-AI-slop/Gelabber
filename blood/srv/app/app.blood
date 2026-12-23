@@ -16,6 +16,8 @@ priv enum Waiting {
     Command { conn: u64, who: srv.live.Actor, id: u64, command: model.Command }
     Request { conn: u64, request: srv.live.Request }
     Mail(srv.live.Posted)
+    /// The address of a page that messages link to.
+    Page(str)
 }
 
 pub struct App {
@@ -180,9 +182,18 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
             .Command { conn, who, id, command } => { if a.conns.contains(conn) { a.command(conn, who, id, command.clone(), .Some(done)) } }
             .Request { conn, request } => a.answer(conn, request.clone(), .Some(done))
             .Mail(p) => a.mail_went(p, done)
+            // If the database does not take it, the page is asked once more.
+            .Page(page) => { let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.links.arrived(mut w, page, done)? } }
         }
     }
     a.send_mails()
+    a.ask_pages()
+}
+
+/// Gives the pages that messages link to to the threads.
+priv fn App.ask_pages(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock } {
+    let due: Option<Vec<(str, jobs.Job)>> = try a.world.act<Vec<(str, jobs.Job)>>(.None) { mut w => srv.links.due(mut w)? }
+    for (page, job) in due ?? [] { if !a.submit(job, .Page(page.clone())) { return } }
 }
 
 /// Gives the mails that have to go out to the threads, a few at a time.

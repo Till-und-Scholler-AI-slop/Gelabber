@@ -112,6 +112,15 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.C
             changed(mut w, held, model.File { spoiler, ..held.file.clone() })?
         }
         .Shared { room, kind, before } => .Yes(.File(shared(w, who, room, kind, before ?? std.i64.MAX)?))
+        .Links { room, before } => {
+            srv.live.need(w, who, .See, .Room(room))?
+            let links = srv.links.listed(room, before ?? std.i64.MAX, model.Id<model.Message> { n: 0 }, model.SHARED_PAGE + 1)?
+            let more = links.len() > model.SHARED_PAGE.to_u64()
+            links.truncate(model.SHARED_PAGE.to_u64())
+            let authors: Vec<model.Id<model.User>> = []
+            for l in links { authors.push(l.author) }
+            .Yes(.File(.Links { links, people: w.people_of(authors), more }))
+        }
         .Allowance => {
             let now = srv.live.now_ms()
             let day = w.settings.upload_day_most

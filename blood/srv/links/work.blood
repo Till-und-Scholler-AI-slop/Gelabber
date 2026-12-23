@@ -1,0 +1,94 @@
+/// The part that waits for other sites: a thread asks them, and what it found becomes a card.
+namespace srv.links
+
+/// Pages at once. More wait in the table.
+priv const AT_ONCE: i64 = 4
+
+@derive(sql.Row)
+priv struct Next { page: str }
+
+/// Pages that somebody has to ask now, with the job that does it.
+pub fn due(mut w: srv.live.World) -> Vec<(str, jobs.Job)> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !w.is_awake("cards") { return [] }
+    let now = srv.live.now_ms()
+    let out: Vec<(str, jobs.Job)> = []
+    let next = sql"SELECT page FROM card_work WHERE free_ms <= $now ORDER BY free_ms, id LIMIT $AT_ONCE".query_as<Next>()?
+    for n in next {
+        if out.any({ o => o.0 == n.page }) { continue }
+        for id in store.ids<model.Card>(sql"SELECT id FROM card_work WHERE page = ${n.page}")? { let _ = sql"UPDATE card_work SET free_ms = ${now + LOST_MS} WHERE id = $id".exec()? }
+        let ids: Vec<i64> = []
+        for _ in 0..cards.PICTURES_MOST { ids.push(w.new_id<model.File>().n) }
+        out.push((n.page.clone(), .Unfold(jobs.Link { url: n.page.clone(), closed: w.settings.cards_closed.clone(), files: w.settings.files.clone(), ids })))
+    }
+    if next.is_empty() { w.rest("cards") }
+    out
+}
+
+/// The thread is back from a page.
+pub fn arrived(mut w: srv.live.World, page: str, done: jobs.Done) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Unfolded(u) = done else { return }
+    if !u.dead.is_empty() { let _: Option<()> = try w.limit("site", u.dead, PAUSE) }
+    let waiting = sql"SELECT id, room, message, place, page, url, hidden, author FROM card_work WHERE page = $page ORDER BY id".query_as<Waits>()?
+    let now = srv.live.now_ms()
+    // Nobody waits any more, but the answer is good for the next one.
+    let payer: Option<model.Id<model.User>> = if waiting.is_empty() { .None } else { .Some(waiting[0].author) }
+    let body = if u.found is .Some(f) { card_of(mut w, f, payer)? } else { "" }
+    let id = w.new_id<model.Card>().n
+    let _ = sql"INSERT INTO cards(id, url, body, asked_ms, seen_ms, check_ms) VALUES($id, $page, $body, $now, $now, ${now + srv.live.DAY_MS})".exec()?
+    for one in waiting { let _ = sql"DELETE FROM card_work WHERE id = ${one.id}".exec()? }
+    // A site that is down for a moment does not take away what it said before.
+    let .Some(card) = last_good(page)? else { return }
+    for one in waiting {
+        use_card(one.room, one.message, one.place, card, one.url, one.hidden)?
+        let all: Vec<model.Card> = []
+        for (_, c) in between(one.room, one.message, one.message)? { all.push(c.clone()) }
+        w.tell(.Room(one.room), .Message(.Cards { room: one.room, id: one.message, cards: move all }))
+    }
+}
+
+/// The card as it is kept, empty when there is nothing left to show. Its pictures count as an upload of
+/// `payer`, who made the server load them.
+priv fn card_of(mut w: srv.live.World, f: jobs.Found, payer: Option<model.Id<model.User>>) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    let nobody = model.Id<model.User> { n: 0 }
+    let pictures: Vec<model.File> = []
+    for (n, k) in f.pictures {
+        let file = model.File {
+            id: model.Id<model.File> { n }, name: if f.kind is .Picture && !f.page.title.is_empty() { f.page.title.clone() } else { "picture" }, mime: k.look.mime.clone(), size: k.size
+            width: k.look.width, height: k.look.height, moves: k.look.moves, small: k.small, colour: k.look.colour
+        }
+        store.add_file(file, nobody, now, k.small_mime)?
+        let day = w.settings.upload_day_most.to_i64()
+        let fits = payer is .Some(who) && (day == 0 || store.used_today(who, now)? + k.size <= day)
+        if fits && store.publish(file.id, nobody)? && payer is .Some(who) {
+            store.count_upload(file.id, who, k.size, now)?
+            pictures.push(move file)
+        } else { store.drop_file(file.id)? }
+    }
+    if f.kind is .Picture && pictures.is_empty() || f.page.title.is_empty() && f.page.text.is_empty() && pictures.is_empty() && f.video.is_empty() && f.kind is .Page { return "" }
+    let p = f.page.clone()
+    std.json.encode(model.Card { url: "", kind: f.kind, title: p.title, text: p.text, site: p.site, author: p.author, day: p.day, colour: p.colour, pictures, video: f.video.clone() })
+}
+
+@derive(sql.Row)
+priv struct Old { id: i64, body: str, seen_ms: i64 }
+
+/// Once a minute: forgets work that was lost, and cards that no message has used for a week.
+pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    for id in store.ids<model.Card>(sql"SELECT id FROM card_work WHERE at_ms < ${now - WORTHLESS_MS}")? { let _ = sql"DELETE FROM card_work WHERE id = $id".exec()? }
+    w.wake("cards")
+    for c in sql"SELECT id, body, seen_ms FROM cards WHERE check_ms <= $now ORDER BY check_ms LIMIT 50".query_as<Old>()? {
+        if sql"SELECT id FROM card_users WHERE card = ${c.id} LIMIT 1".scalar_opt<i64>()? is .Some(_) {
+            let _ = sql"UPDATE cards SET seen_ms = $now, check_ms = ${now + srv.live.DAY_MS} WHERE id = ${c.id}".exec()?
+            continue
+        }
+        if now - c.seen_ms < UNUSED_MS {
+            let _ = sql"UPDATE cards SET check_ms = ${now + srv.live.DAY_MS} WHERE id = ${c.id}".exec()?
+            continue
+        }
+        let read: Option<model.Card> = try std.json.decode<model.Card>(c.body)
+        if read is .Some(card) { for f in card.pictures { store.drop_file(f.id)? } }
+        let _ = sql"DELETE FROM cards WHERE id = ${c.id}".exec()?
+    }
+}
