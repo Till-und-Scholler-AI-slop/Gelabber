@@ -183,11 +183,30 @@ Other viewport-dependent sizes in `index.css` (not shell, for reference):
 | `--lr-dock-height` | 56px (61 coarse) – bottom strip incl. its 1px top border |
 | `--lr-media-space` | 64px default; set at runtime to the measured call-bar height (`components/VoiceSessionControls.tsx:74-89`), = 56px for a one-row bar |
 | `--lr-ui-scale` | 1 (Kompakt, default) / 1.125 (Standard) / 1.25 (Groß) – `interface/preferences.ts:6-22`; applied as `html { zoom }` (`index.css:193-201`). Port: multiply egui `pixels_per_point` by it. |
+| `--lr-rail-gap`, `--lr-list-*` | the row heights and gaps of the server rail, the channel list and the member list, by "Dichte" (table below) |
 | `--lr-dur-micro / fast / dur / large / exit / large-exit` | 100 / 120 / 180 / 240 / 130 / 170 ms (all 0 with reduced motion) |
 | `--lr-ease` = `--lr-ease-enter` | cubic-bezier(0.2, 0.8, 0.2, 1) |
 | `--lr-ease-standard` | cubic-bezier(0.2, 0, 0, 1) |
 | `--lr-ease-exit` | cubic-bezier(0.4, 0, 1, 1) |
 | `--lr-press-scale` | 0.97 (buttons scale while pressed) |
+
+"Dichte" (Settings › Darstellung, GEL-236) sets `html[data-density]`; native
+`theme::layout::ListSizes` has the same numbers. "Komfortabel" is the default,
+and the measures in §4, §5 and §7 are its own. Text, avatars and rail tiles keep
+their size in every step.
+
+| Token | Kompakt | Komfortabel | Geräumig | Sets |
+|---|---|---|---|---|
+| `--lr-rail-gap` | 12 | 16 | 20 | between two rail tiles (row pitch 44 + gap; between the rail's footer buttons: gap − 4) |
+| `--lr-list-row` | 30 | 34 | 38 | channel row, category row, "Übersicht" |
+| `--lr-list-row-gap` | 0 | 2 | 4 | under a channel row and a member row |
+| `--lr-list-person` | 24 | 28 | 32 | person in a voice channel (§5.7) |
+| `--lr-list-member` | 38 | 42 | 46 | least height of a member row |
+| `--lr-list-member-pad` | 2 | 4 | 6 | above and below a member row's text |
+| `--lr-list-group-gap` | 12 | 16 | 20 | above the next member group, on top of the row gap |
+
+Under a coarse pointer the channel, category, "Übersicht", person and member rows
+are at least 44 tall in every step.
 
 Hover/selected colour changes on rows/buttons transition `background-color, border-color,
 color` over 100ms `ease-standard` (`index.css:247-279`).
