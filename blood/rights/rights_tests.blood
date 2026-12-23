@@ -1,0 +1,442 @@
+/// The rules of the function list, one by one.
+namespace rights
+
+priv fn text() -> Room { Room { kind: .Text } }
+
+priv fn voice() -> Room { Room { kind: .Voice } }
+
+priv fn may(m: Member, action: ServerAction) -> str { told(try m.check(action, NOW)) }
+
+priv fn does(m: Member, other: Member, action: PersonAction) -> str { told(try m.check_person(other, action, NOW)) }
+
+priv fn changes(m: Member, change: RoleChange) -> str { told(try a_server().check_roles(m, change, NOW)) }
+
+priv fn places(list: Vec<u64>) -> RoleSet {
+    let bits: u64 = 0
+    for at in list { bits |= 1u64 << at }
+    RoleSet { bits }
+}
+
+/// A member who holds the usual rights without one of them.
+priv fn without(flag: model.Flag) -> Member {
+    let s = a_server()
+    s.base = s.base.minus(model.Flags.of([flag]))
+    s.member(a_facts(2, []))
+}
+
+// ---- roles and what they allow
+
+test "SRV-076 roles add up and the owner holds everything" {
+    assert a_member(2, []).held == model.Flags.usual()
+    let both = a_member(2, [12, 13])
+    assert both.held == model.Flags.usual().union(model.Flags.of([.ModerateMembers, .ManageMessages]))
+    assert a_member(1, []).held == model.Flags.all()
+}
+
+test "an administrator holds every right and sees limited channels" {
+    let admin = a_member(2, [10])
+    assert admin.held == model.Flags.all()
+    let hidden = Room { seen_by: a_list([], []), ..text() }
+    assert admin.sees(hidden)
+    assert a_member(1, []).sees(hidden)
+    assert !a_member(3, [11, 12, 13]).sees(hidden)
+}
+
+test "only the owner turns administrator on or off, and never for everyone or on a link" {
+    let admin = a_member(2, [10])
+    let owner = a_member(1, [])
+    let all = model.Flags.of([.Administrator])
+    assert changes(admin, .Make { flags: all, self_assignable: false }) == "AdministratorOnlyByOwner"
+    assert changes(owner, .Make { flags: all, self_assignable: false }) == "yes"
+    assert changes(owner, .Edit { at: 0, flags: model.Flags.none(), self_assignable: false }) == "yes"
+    assert changes(owner, .EditBase { flags: all }) == "AdministratorOnlyByOwner"
+    assert changes(owner, .PutOnInvite { roles: places([0]) }) == "AdministratorOnlyByOwner"
+}
+
+test "who may not view channels sees none, not even one that names them" {
+    let m = without(.ViewChannels)
+    assert !m.sees(text())
+    assert !m.sees(Room { seen_by: a_list([], [2]), ..text() })
+}
+
+test "nobody takes the management of the server from themselves" {
+    let manager = a_member(2, [11])
+    assert changes(manager, .Give { to: manager.clone(), roles: RoleSet.none() }) == "Rank"
+    let s = a_server()
+    s.roles[2].flags = model.Flags.of([.ManageServer])
+    // Manages through a role below their highest one, so rank does not already stop it.
+    s.roles[1].flags = model.Flags.none()
+    let m = s.member(a_facts(2, [11, 12]))
+    let gone = model.Flags.none()
+    assert told(try s.check_roles(m, .Edit { at: 2, flags: gone, self_assignable: false }, NOW)) == "OwnManagement"
+    assert told(try s.check_roles(m, .Delete { at: 2 }, NOW)) == "OwnManagement"
+    assert told(try s.check_roles(m, .Give { to: m.clone(), roles: places([1]) }, NOW)) == "OwnManagement"
+    let other = s.member(a_facts(3, [12]))
+    assert told(try s.check_roles(m, .Give { to: other, roles: RoleSet.none() }, NOW)) == "yes"
+}
+
+test "SRV-096 nobody gives or takes a right they do not hold" {
+    let manager = a_member(2, [11])
+    let moderate = model.Flags.of([.ModerateMembers])
+    let no = "NotHeld(ModerateMembers)"
+    assert changes(manager, .Make { flags: moderate, self_assignable: false }) == no
+    assert changes(manager, .Edit { at: 3, flags: moderate, self_assignable: false }) == no
+    assert changes(manager, .Edit { at: 2, flags: model.Flags.of([.ManageMessages]), self_assignable: false }) == no
+    assert changes(manager, .EditBase { flags: model.Flags.usual().union(moderate) }) == no
+    assert changes(manager, .Give { to: a_member(3, []), roles: places([2]) }) == no
+    assert changes(manager, .PutOnInvite { roles: places([2]) }) == no
+    assert changes(a_member(1, []), .Give { to: a_member(3, []), roles: places([2]) }) == "yes"
+}
+
+test "members act only on roles and people below their own highest role" {
+    let mod = a_member(2, [12])
+    assert does(mod, a_member(3, []), .TimeOut) == "yes"
+    assert does(mod, a_member(3, [13]), .TimeOut) == "yes"
+    assert does(mod, a_member(3, [12]), .TimeOut) == "Rank"
+    assert does(mod, a_member(3, [11]), .TimeOut) == "Rank"
+    assert does(a_member(1, []), a_member(3, [10]), .TimeOut) == "yes"
+    // A role to pick stands above nobody.
+    let picked = a_server()
+    picked.base = picked.base.union(model.Flags.of([.ModerateMembers]))
+    assert does(picked.member(a_facts(2, [14])), a_member(3, []), .TimeOut) == "Rank"
+    let manager = a_member(2, [11])
+    assert changes(manager, .Edit { at: 1, flags: model.Flags.none(), self_assignable: false }) == "Rank"
+    assert changes(manager, .Edit { at: 3, flags: model.Flags.none(), self_assignable: false }) == "yes"
+    assert changes(manager, .Delete { at: 0 }) == "Rank"
+}
+
+test "a role to pick allows nothing, gives no rank and does not end the waiting" {
+    let owner = a_member(1, [])
+    let speak = model.Flags.of([.Speak])
+    assert changes(owner, .Edit { at: 4, flags: speak, self_assignable: true }) == "PickedRoleAllowsNothing"
+    assert changes(owner, .Edit { at: 2, flags: speak, self_assignable: true }) == "PickedRoleAllowsNothing"
+    assert a_member(2, [14]).rank == NO_RANK
+    let s = Server { wait_ms: 100, ..a_server() }
+    assert s.member(MemberFacts { joined_ms: NOW, ..a_facts(2, [14]) }).hold.waits_until_ms == NOW + 100
+    assert s.member(MemberFacts { joined_ms: NOW, ..a_facts(2, [13]) }).hold.waits_until_ms == 0
+}
+
+test "members pick a role made for it, also while they wait, but not in a timeout" {
+    let s = Server { wait_ms: 100, ..a_server() }
+    let new = s.member(MemberFacts { joined_ms: NOW, ..a_facts(2, []) })
+    assert told(try s.check_pick(new, 4, NOW)) == "yes"
+    assert told(try s.check_pick(new, 3, NOW)) == "NotForPicking"
+    assert told(try s.check_pick(new, 9, NOW)) == "missing"
+    assert told(try s.check_pick(a_member(1, []), 4, NOW)) == "TheOwner"
+    let out = s.member(MemberFacts { timeout_until_ms: NOW + 1, ..a_facts(2, []) })
+    assert told(try s.check_pick(out, 4, NOW)) == "TimedOut { until_ms: 1000001 }"
+}
+
+test "a server has at most 50 roles" {
+    let s = a_server()
+    while s.roles.len() < model.ROLES_MOST {
+        s.roles.push(model.Role { id: a_role(100 + s.roles.len().to_i64()), ..s.roles[3].clone() })
+    }
+    let owner = s.member(a_facts(1, []))
+    assert told(try s.check_roles(owner, .Make { flags: model.Flags.none(), self_assignable: false }, NOW)) == "TooMany"
+    let last = s.member(a_facts(2, [149]))
+    assert last.rank == 50 && last.roles.has(49)
+}
+
+test "roles change places only below one's own highest role" {
+    let manager = a_member(2, [11])
+    assert changes(manager, .Reorder { from: [0, 1, 3, 2, 4] }) == "yes"
+    assert changes(manager, .Reorder { from: [0, 2, 1, 3, 4] }) == "Rank"
+    assert changes(manager, .Reorder { from: [1, 0, 2, 3, 4] }) == "Rank"
+    assert changes(a_member(1, []), .Reorder { from: [4, 3, 2, 1, 0] }) == "yes"
+    assert changes(manager, .Reorder { from: [0, 1, 2, 3] }) == "missing"
+    assert changes(manager, .Reorder { from: [0, 1, 2, 2, 4] }) == "missing"
+    assert changes(manager, .Reorder { from: [0, 1, 2, 3, 70] }) == "missing"
+}
+
+test "the owner takes no roles, and only changed roles count" {
+    let manager = a_member(2, [11])
+    assert changes(manager, .Give { to: a_member(1, []), roles: places([3]) }) == "TheOwner"
+    let mod = a_member(3, [12])
+    assert changes(manager, .Give { to: mod, roles: places([2, 3]) }) == "yes"
+    assert changes(manager, .Give { to: a_member(3, [10]), roles: places([0, 3]) }) == "yes"
+    assert changes(manager, .Give { to: a_member(3, [10]), roles: places([3]) }) == "Rank"
+}
+
+test "the token of a bot is for who can do and see all that it can" {
+    let bot = a_server().member(MemberFacts { bot: true, ..a_facts(9, []) })
+    let manager = a_member(2, [11])
+    let hidden = Room { seen_by: a_list([], [9]), ..text() }
+    assert told(try manager.check_token(bot, [text()], NOW)) == "yes"
+    assert told(try manager.check_token(bot, [text(), hidden], NOW)) == "NotHeld(ViewChannels)"
+    let strong = a_server().member(MemberFacts { bot: true, ..a_facts(9, [12]) })
+    assert told(try manager.check_token(strong, [], NOW)) == "NotHeld(ModerateMembers)"
+    let above = a_server().member(MemberFacts { bot: true, ..a_facts(9, [11]) })
+    assert told(try manager.check_token(above, [], NOW)) == "Rank"
+}
+
+// ---- rooms
+
+test "a limited channel shows to its roles and people, the owner and administrators" {
+    let r = Room { seen_by: a_list([13], [7, 5, 6]), ..text() }
+    assert a_member(2, [13]).sees(r) && a_member(5, []).sees(r) && a_member(6, []).sees(r) && a_member(7, []).sees(r)
+    assert !a_member(4, []).sees(r) && !a_member(8, [12]).sees(r)
+    assert a_member(1, []).sees(r) && a_member(4, [10]).sees(r)
+    let nobody = Room { seen_by: a_list([99], []), ..text() }
+    assert !a_member(2, [13]).sees(nobody) && a_member(1, []).sees(nobody)
+}
+
+test "SRV-253 what somebody may not see answers like what does not exist" {
+    let hidden = Room { seen_by: a_list([], []), ..text() }
+    let m = a_member(2, [12])
+    let actions: Vec<Action> = [
+        .See, .Write(Letter {}), .React, .Pin, .Delete { yours: false }, .ManageRoom, .Report { yours: true }
+        .Join { inside: 0, moved: false, back: false }, .ReadReports, .MentionCrowd
+    ]
+    for a in actions { assert asked(m, hidden, a) == "missing" }
+    assert asked(m, text(), .ManageRoom) == "Lacks(ManageChannels)"
+}
+
+test "a category shows with a channel that shows, and an empty one by its own list" {
+    let mine = Room { seen_by: a_list([13], []), kind: .Category }
+    let hidden = Room { seen_by: a_list([], []), ..text() }
+    let m = a_member(2, [])
+    assert m.sees_category(mine, [hidden.clone(), text()])
+    assert !m.sees_category(mine, [hidden.clone()])
+    assert !m.sees_category(mine, [])
+    assert a_member(2, [13]).sees_category(mine, [])
+    assert !a_member(2, [13]).sees_category(mine, [hidden])
+}
+
+test "SRV-064 a channel lets only its list write, and all others read and react" {
+    let r = Room { used_by: a_list([13], [7]), ..text() }
+    let m = a_member(2, [])
+    assert asked(m, r, .See) == "yes" && asked(m, r, .React) == "yes"
+    assert asked(m, r, .Write(Letter {})) == "NotListed"
+    assert asked(m, r, .Edit { yours: true, fixed: false }) == "NotListed"
+    assert asked(m, Room { kind: .Forum, ..r.clone() }, .StartPost(Letter {})) == "NotListed"
+    assert told(try m.post_access(r).check(.Write(Letter {}), NOW)) == "NotListed"
+    assert asked(a_member(2, [13]), r, .Write(Letter {})) == "yes"
+    assert asked(a_member(7, []), r, .Write(Letter {})) == "yes"
+    assert asked(a_member(1, []), r, .Write(Letter {})) == "yes"
+    assert asked(a_member(2, [10]), r, .Write(Letter {})) == "yes"
+    let mute = a_server()
+    mute.base = mute.base.minus(model.Flags.of([.SendMessages]))
+    assert asked(mute.member(a_facts(2, [13])), r, .Write(Letter {})) == "Lacks(SendMessages)"
+}
+
+test "SRV-065 a voice channel lets only its list speak, and its chat stays open" {
+    let r = Room { used_by: a_list([13], []), ..voice() }
+    let m = a_member(2, [])
+    let seat = m.access(r).seat(NOW)?
+    assert seat.hears && !seat.speaks && !seat.open_mic && seat.camera
+    assert told(try m.access(r).check_speaks(NOW)) == "NotListed"
+    assert asked(m, r, .Write(Letter {})) == "yes"
+    assert a_member(2, [13]).access(r).seat(NOW)?.speaks
+    assert a_member(1, []).access(r).seat(NOW)?.speaks
+    let mute = a_server()
+    mute.base = mute.base.minus(model.Flags.of([.Speak]))
+    assert !mute.member(a_facts(2, [13])).access(r).seat(NOW)?.speaks
+}
+
+test "each kind of room takes only what belongs there" {
+    let m = a_member(1, [])
+    assert asked(m, Room { kind: .Forum }, .Write(Letter {})) == "WrongRoom"
+    assert asked(m, Room { kind: .Category }, .Write(Letter {})) == "WrongRoom"
+    assert asked(m, text(), .StartPost(Letter {})) == "WrongRoom"
+    assert asked(m, text(), .Join { inside: 0, moved: false, back: false }) == "WrongRoom"
+    assert asked(m, text(), .Draw) == "WrongRoom"
+    assert asked(m, text(), .ClosePost) == "WrongRoom"
+}
+
+// ---- messages
+
+test "files, reactions, pins, previews and mentions each have a right of their own" {
+    let m = a_member(2, [])
+    assert asked(without(.SendFiles), text(), .Write(Letter { files: true })) == "Lacks(SendFiles)"
+    assert asked(without(.SendFiles), text(), .Write(Letter {})) == "yes"
+    assert asked(without(.AddReactions), text(), .React) == "Lacks(AddReactions)"
+    assert asked(without(.AddReactions), text(), .TakeReaction { yours: true }) == "yes"
+    assert asked(without(.SendMessages), text(), .React) == "yes"
+    assert asked(m, text(), .Pin) == "Lacks(PinMessages)"
+    assert asked(a_member(2, [12]), text(), .Pin) == "yes"
+    assert asked(without(.EmbedLinks), text(), .ShowPreviews) == "Lacks(EmbedLinks)"
+    assert asked(m, text(), .MentionCrowd) == "Lacks(MentionEveryone)"
+    assert asked(m, text(), .MentionRole { mentionable: true }) == "yes"
+    assert asked(m, text(), .MentionRole { mentionable: false }) == "Lacks(MentionEveryone)"
+    assert asked(a_member(2, [11]), text(), .MentionRole { mentionable: false }) == "yes"
+}
+
+test "everyone changes and deletes their own, moderators delete the rest" {
+    let m = a_member(2, [])
+    let mod = a_member(3, [12])
+    assert asked(mod, text(), .Edit { yours: false, fixed: false }) == "NotYours"
+    assert asked(m, text(), .Edit { yours: true, fixed: true }) == "Fixed"
+    assert asked(without(.SendMessages), text(), .Delete { yours: true }) == "yes"
+    assert asked(m, text(), .Delete { yours: false }) == "Lacks(ManageMessages)"
+    assert asked(mod, text(), .Delete { yours: false }) == "yes"
+    assert asked(mod, text(), .TakeReaction { yours: false }) == "yes"
+    assert asked(m, text(), .EndPoll { yours: true }) == "yes"
+    assert asked(m, text(), .EndPoll { yours: false }) == "Lacks(ManageMessages)"
+    assert asked(m, text(), .Report { yours: true }) == "Yours"
+}
+
+test "a closed post takes no answers but still reactions and changes" {
+    let post = Room { kind: .Post }
+    let m = a_member(2, [])
+    assert asked(m, post, .Write(Letter { closed: true })) == "PostClosed"
+    assert asked(a_member(1, []), post, .Write(Letter { closed: true })) == "PostClosed"
+    assert asked(m, post, .React) == "yes" && asked(m, post, .Edit { yours: true, fixed: false }) == "yes"
+    assert asked(m, post, .RenamePost { yours: true }) == "yes"
+    assert asked(a_member(3, [12]), post, .RenamePost { yours: false }) == "NotYours"
+    assert asked(a_member(3, [12]), post, .TagPost { yours: false }) == "yes"
+    assert asked(m, post, .ClosePost) == "Lacks(ManageMessages)"
+}
+
+test "without the right to read the history it starts when somebody joined" {
+    let s = a_server()
+    s.base = s.base.minus(model.Flags.of([.ReadHistory]))
+    let m = s.member(MemberFacts { joined_ms: 77, ..a_facts(2, []) })
+    assert m.access(text()).history_from_ms == 77
+    assert a_member(2, []).access(text()).history_from_ms == 0
+    assert group_access(88).history_from_ms == 88
+}
+
+// ---- what holds somebody back
+
+test "a timeout, open rules and the waiting period take writing, reacting and voice" {
+    let s = Server { has_rules: true, wait_ms: 500, account_age_ms: 900, ..a_server() }
+    let first = s.member(MemberFacts { joined_ms: NOW, timeout_until_ms: NOW + 9, ..a_facts(2, []) })
+    let held: Vec<Action> = [
+        .Write(Letter {}), .React, .Edit { yours: true, fixed: false }
+    ]
+    for a in held { assert asked(first, text(), a) == "TimedOut { until_ms: 1000009 }" }
+    assert asked(first, voice(), .Join { inside: 0, moved: false, back: false }) == "TimedOut { until_ms: 1000009 }"
+    assert asked(first, text(), .See) == "yes" && asked(first, text(), .Delete { yours: true }) == "yes"
+    let second = s.member(MemberFacts { joined_ms: NOW, ..a_facts(2, []) })
+    assert asked(second, text(), .Write(Letter {})) == "Rules"
+    let third = MemberFacts { joined_ms: NOW, account_ms: NOW, accepted_rules: true, ..a_facts(2, []) }
+    assert asked(s.member(third), text(), .React) == "Waiting { until_ms: 1000900 }"
+    assert asked(s.member(MemberFacts { account_ms: 0, ..third.clone() }), text(), .React) == "Waiting { until_ms: 1000500 }"
+    assert asked(s.member(MemberFacts { roles: [a_role(13)], ..third.clone() }), text(), .React) == "yes"
+    assert asked(s.member(MemberFacts { bot: true, accepted_rules: false, ..third.clone() }), text(), .React) == "yes"
+    assert asked(s.member(MemberFacts { user: a_user(1), timeout_until_ms: NOW + 9, ..third.clone() }), text(), .React) == "yes"
+}
+
+test "each of them ends by the clock, and an administrator is held back too" {
+    let s = Server { wait_ms: 500, ..a_server() }
+    let m = s.member(MemberFacts { joined_ms: NOW, ..a_facts(2, []) }).access(text())
+    assert !m.may(.React, NOW + 499) && m.may(.React, NOW + 500)
+    let admin = s.member(MemberFacts { timeout_until_ms: NOW + 9, ..a_facts(2, [10]) }).access(text())
+    assert !admin.may(.Write(Letter {}), NOW) && admin.may(.Write(Letter {}), NOW + 9)
+}
+
+test "a server that the operator closed is left or deleted, nothing else" {
+    let s = Server { closed: true, ..a_server() }
+    let owner = s.member(a_facts(1, []))
+    let m = s.member(a_facts(2, [10]))
+    assert !owner.sees(text()) && asked(m, text(), .See) == "missing"
+    assert may(owner, .Manage) == "ServerClosed" && may(owner, .Delete) == "yes" && may(m, .Leave) == "yes"
+    assert does(owner, m, .Remove) == "ServerClosed"
+    assert told(try s.check_roles(owner, .Delete { at: 0 }, NOW)) == "ServerClosed"
+}
+
+// ---- voice
+
+test "a full voice channel takes moderators, moved people and those who are in it already" {
+    let r = Room { limit: 2, ..voice() }
+    let m = a_member(2, [])
+    let full = "RoomFull"
+    assert asked(m, r, .Join { inside: 1, moved: false, back: false }) == "yes"
+    assert asked(m, r, .Join { inside: 2, moved: false, back: false }) == full
+    assert asked(m, r, .Join { inside: 2, moved: true, back: false }) == "yes"
+    assert asked(m, r, .Join { inside: 2, moved: false, back: true }) == "yes"
+    assert asked(a_member(3, [12]), r, .Join { inside: 5, moved: false, back: false }) == "yes"
+    assert asked(m, Room { away: true, ..r.clone() }, .Join { inside: 5, moved: false, back: false }) == "yes"
+    assert asked(m, voice(), .Join { inside: 500, moved: false, back: false }) == "yes"
+}
+
+test "a seat follows the rights, a moderator's mute and the channel for people who are away" {
+    let r = voice()
+    let whole = a_member(2, []).access(r).seat(NOW)?
+    assert whole == Seat { hears: true, speaks: true, open_mic: true, camera: true, live: true }
+    let quiet = a_server().member(MemberFacts { muted: true, ..a_facts(2, []) }).access(r).seat(NOW)?
+    assert quiet.hears && !quiet.speaks && quiet.live
+    let deaf = a_server().member(MemberFacts { deafened: true, ..a_facts(2, []) }).access(r).seat(NOW)?
+    assert !deaf.hears && deaf.speaks
+    assert !a_member(1, []).access(Room { away: true, ..voice() }).seat(NOW)?.speaks
+    assert !without(.Camera).access(r).seat(NOW)?.camera
+    assert !without(.GoLive).access(r).seat(NOW)?.live
+    let keyed = without(.OpenMic).access(r).seat(NOW)?
+    assert keyed.speaks && !keyed.open_mic
+}
+
+test "losing the right to join ends a seat, new rules do not" {
+    assert told(try { let _ = without(.JoinVoice).access(voice()).seat(NOW)? }) == "Lacks(JoinVoice)"
+    let s = Server { has_rules: true, ..a_server() }
+    let m = s.member(a_facts(2, [])).access(voice())
+    assert told(try m.check(.Join { inside: 0, moved: false, back: false }, NOW)) == "Rules"
+    assert m.seat(NOW)?.speaks
+}
+
+test "a member is moved only to where both may go" {
+    let mod = a_member(3, [12])
+    let m = a_member(2, [])
+    assert told(try mod.check_move(m, Room { limit: 1, ..voice() }, NOW)) == "yes"
+    assert told(try mod.check_move(m, Room { seen_by: a_list([], [2]), ..voice() }, NOW)) == "missing"
+    assert told(try mod.check_move(m, Room { seen_by: a_list([], [3]), ..voice() }, NOW)) == "missing"
+    assert told(try mod.check_move(m, text(), NOW)) == "WrongRoom"
+    assert told(try m.check_move(mod, voice(), NOW)) == "Lacks(ModerateMembers)"
+}
+
+test "only people who may join are offered for a ring" {
+    let m = a_member(2, [])
+    assert may_be_rung(m, voice(), Bond {}, .Here, NOW)
+    assert may_be_rung(m, voice(), Bond { block: .Theirs }, .Here, NOW)
+    assert !may_be_rung(m, voice(), Bond { block: .Mine }, .Here, NOW)
+    assert !may_be_rung(m, voice(), Bond {}, .Away, NOW)
+    assert !may_be_rung(m, Room { seen_by: a_list([], []), ..voice() }, Bond {}, .Here, NOW)
+}
+
+// ---- people
+
+test "moderating needs the right, a higher rank and somebody else" {
+    let mod = a_member(3, [12])
+    let bot = a_server().member(MemberFacts { bot: true, ..a_facts(9, []) })
+    assert does(a_member(2, []), mod, .Mute) == "Lacks(ModerateMembers)"
+    assert does(mod, mod, .Remove) == "Oneself"
+    assert does(mod, a_member(1, []), .Remove) == "TheOwner"
+    assert does(mod, bot, .Remove) == "Bot" && does(mod, bot, .Ban) == "Bot" && does(mod, bot, .Mute) == "yes"
+    assert told(try mod.check_outsider(.Ban, NOW)) == "yes"
+    assert told(try mod.check_outsider(.Remove, NOW)) == "missing"
+}
+
+test "clearing out inactive members spares bots, equals, the owner and, unless asked, roles" {
+    let mod = a_member(3, [12])
+    assert mod.may_prune(a_member(2, []), false, NOW)
+    assert !mod.may_prune(a_member(2, [13]), false, NOW) && mod.may_prune(a_member(2, [13]), true, NOW)
+    assert !mod.may_prune(a_member(2, [11]), true, NOW) && !mod.may_prune(mod, true, NOW)
+    assert !mod.may_prune(a_member(1, []), true, NOW)
+    assert !mod.may_prune(a_server().member(MemberFacts { bot: true, ..a_facts(9, []) }), true, NOW)
+}
+
+test "each part of managing a server has its right" {
+    let m = a_member(2, [])
+    let mod = a_member(3, [12])
+    let manager = a_member(4, [11])
+    let owner = a_member(1, [])
+    assert may(m, .Invite) == "yes" && may(m, .RevokeInvite { yours: true }) == "yes"
+    assert may(mod, .RevokeInvite { yours: false }) == "Lacks(ManageServer)"
+    assert may(mod, .ReadAuditLog) == "yes" && may(manager, .ReadAuditLog) == "yes"
+    assert may(m, .ReadAuditLog) == "Lacks(ManageServer)" && may(mod, .PauseJoins) == "yes"
+    assert may(manager, .ManageJoins) == "Lacks(ModerateMembers)"
+    assert may(m, .MakeEvent) == "Lacks(ManageChannels)" && may(m, .ChangeEvent { yours: true }) == "yes"
+    assert may(a_member(2, [10]), .Transfer) == "OwnerOnly" && may(a_member(2, [10]), .Delete) == "OwnerOnly"
+    assert may(owner, .Transfer) == "yes" && may(owner, .Leave) == "TheOwner" && may(m, .Leave) == "yes"
+    let out = a_server().member(MemberFacts { timeout_until_ms: NOW + 1, ..a_facts(2, []) })
+    assert may(out, .ChangeOwnProfile) == "TimedOut { until_ms: 1000001 }"
+}
+
+test "who comes in passes the bans, the pause, the blocked names and the approval" {
+    assert Gate {}.check()? == .Joins
+    assert Gate { asks_approval: true }.check()? == .AsksToJoin
+    assert Gate { asks_approval: true, link_admits: true }.check()? == .Joins
+    assert told(try { let _ = Gate { banned: true, joins_paused: true }.check()? }) == "Banned"
+    assert told(try { let _ = Gate { joins_paused: true }.check()? }) == "JoinsPaused"
+    assert told(try { let _ = Gate { name_blocked: true }.check()? }) == "NameBlocked"
+}

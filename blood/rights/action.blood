@@ -1,0 +1,213 @@
+/// What people do in rooms, and whether they may.
+namespace rights
+
+/// `yours` says whether it is the person's own message, post or poll.
+@derive(Copy, Eq, Show)
+pub enum Action {
+    See
+    Write(Letter)
+    /// A new post in a forum.
+    StartPost(Letter)
+    /// `fixed` is a poll, a forwarded message or a line of the app.
+    Edit { yours: bool, fixed: bool }
+    Delete { yours: bool }
+    /// Also a vote in a poll.
+    React
+    TakeReaction { yours: bool }
+    EndPoll { yours: bool }
+    Pin
+    /// Links in the message get a preview.
+    ShowPreviews
+    /// `@everyone`, `@here` and roles that are not mentionable. Without it they stay text.
+    MentionCrowd
+    MentionRole { mentionable: bool }
+    /// Tell the moderators about a message.
+    Report { yours: bool }
+    ReadReports
+
+    RenamePost { yours: bool }
+    TagPost { yours: bool }
+    /// Also opening it again.
+    ClosePost
+    DeletePost
+
+    /// `inside` people sit there. `moved` by a moderator, or `back` on another device.
+    Join { inside: u64, moved: bool, back: bool }
+    /// Call somebody into the channel one sits in.
+    Ring
+    WatchPreview
+    SendPreview
+    SetStatus { seated: bool }
+    Draw
+    EraseDrawing { yours: bool }
+    ClearBoard
+
+    /// Name, topic, lists, place, or deleting the room.
+    ManageRoom
+}
+
+/// What a message carries, as far as it matters.
+@derive(Copy, Eq, Show)
+pub struct Letter {
+    /// The post is closed.
+    closed: bool = false
+    files: bool = false
+    /// Nothing but text: no file, GIF, poll, mention or link.
+    plain: bool = true
+}
+
+/// Ends without a failure if they may, and otherwise says why not.
+pub fn Access.check(a: Access, action: Action, now_ms: i64) fails { model.Refusal } {
+    if !a.sees { fail .Missing }
+    if a.kind == .Direct { check_direct(a, action)? }
+    match action {
+        .See => ()
+        .Write(letter) => {
+            if a.kind == .Forum || a.kind == .Category { fail .Denied(.WrongRoom) }
+            a.check_letter(letter, now_ms)?
+        }
+        .StartPost(letter) => {
+            if a.kind != .Forum { fail .Denied(.WrongRoom) }
+            a.check_letter(letter, now_ms)?
+        }
+        .Edit { yours, fixed } => {
+            if !yours { fail .Denied(.NotYours) }
+            if fixed { fail .Denied(.Fixed) }
+            a.check_writes(now_ms)?
+        }
+        .Delete { yours } => {
+            if !yours {
+                if a.is_private() { fail .Denied(.NotYours) }
+                a.need(.ManageMessages, now_ms)?
+            }
+        }
+        .React => a.need(.AddReactions, now_ms)?
+        .TakeReaction { yours } => if !yours { a.need(.ManageMessages, now_ms)? }
+        .EndPoll { yours } => if !yours { a.need(.ManageMessages, now_ms)? }
+        .Pin => a.need_one(.PinMessages, .ManageMessages)?
+        .ShowPreviews => a.need(.EmbedLinks, now_ms)?
+        .MentionCrowd => a.need(.MentionEveryone, now_ms)?
+        .MentionRole { mentionable } => if !mentionable { a.need(.MentionEveryone, now_ms)? }
+        .Report { yours } => {
+            if a.is_private() { fail .Denied(.WrongRoom) }
+            if yours { fail .Denied(.Yours) }
+        }
+        .ReadReports => a.need_one(.ModerateMembers, .ManageMessages)?
+        .RenamePost { yours } => {
+            a.check_kind(.Post)?
+            if !yours { fail .Denied(.NotYours) }
+            a.check_writes(now_ms)?
+        }
+        .TagPost { yours } => {
+            a.check_kind(.Post)?
+            if yours && !a.held.has(.ManageMessages) { a.check_writes(now_ms)? }
+            if !yours { a.need(.ManageMessages, now_ms)? }
+        }
+        .ClosePost | .DeletePost => {
+            a.check_kind(.Post)?
+            a.need(.ManageMessages, now_ms)?
+        }
+        .Join { inside, moved, back } => {
+            a.check_call(now_ms)?
+            let free = a.limit == 0 || inside < a.limit
+            if !free && !moved && !back && !a.away && !a.held.has(.ModerateMembers) { fail .Denied(.RoomFull) }
+        }
+        .Ring | .WatchPreview => a.check_call(now_ms)?
+        .SendPreview => {
+            a.check_call(now_ms)?
+            a.need(.GoLive, now_ms)?
+        }
+        .SetStatus { seated } => {
+            a.check_kind(.Voice)?
+            if seated { a.need(.JoinVoice, now_ms)? } else { a.need_one(.ManageChannels, .ModerateMembers)? }
+        }
+        .Draw => {
+            a.check_kind(.Voice)?
+            a.need(.SendMessages, now_ms)?
+        }
+        .EraseDrawing { yours } => {
+            a.check_kind(.Voice)?
+            if yours { a.need(.SendMessages, now_ms)? } else { a.need(.ManageServer, now_ms)? }
+        }
+        .ClearBoard => {
+            a.check_kind(.Voice)?
+            a.need(.ManageServer, now_ms)?
+        }
+        .ManageRoom => {
+            if a.is_private() { fail .Denied(.WrongRoom) }
+            a.need(.ManageChannels, now_ms)?
+        }
+    }
+}
+
+pub fn Access.may(a: Access, action: Action, now_ms: i64) -> bool { (try a.check(action, now_ms)).is_ok() }
+
+/// A direct conversation or a group, where nobody stands above anybody.
+pub fn Access.is_private(a: Access) -> bool { a.kind == .Direct || a.kind == .Group }
+
+priv fn Access.need(a: Access, flag: model.Flag, now_ms: i64) fails { model.Refusal } {
+    need_flag(a.held, a.hold, flag, now_ms)?
+}
+
+priv fn Access.need_one(a: Access, flag: model.Flag, other: model.Flag) fails { model.Refusal } {
+    if !a.held.has(flag) && !a.held.has(other) { fail .Denied(.Lacks(flag)) }
+}
+
+priv fn Access.check_kind(a: Access, kind: model.RoomKind) fails { model.Refusal } {
+    if a.kind != kind { fail .Denied(.WrongRoom) }
+}
+
+/// The chat beside a voice channel is open to all who may write; its list is about speaking.
+priv fn Access.check_writes(a: Access, now_ms: i64) fails { model.Refusal } {
+    a.need(.SendMessages, now_ms)?
+    if a.kind != .Voice && !a.listed { fail .Denied(.NotListed) }
+}
+
+priv fn Access.check_letter(a: Access, letter: Letter, now_ms: i64) fails { model.Refusal } {
+    a.check_writes(now_ms)?
+    if letter.closed { fail .Denied(.PostClosed) }
+    if letter.files { a.need(.SendFiles, now_ms)? }
+}
+
+priv fn Access.check_call(a: Access, now_ms: i64) fails { model.Refusal } {
+    if a.kind != .Voice && !a.is_private() { fail .Denied(.WrongRoom) }
+    a.need(.JoinVoice, now_ms)?
+}
+
+/// What somebody who sits in a call may do there. The media service gets it as part of the ticket.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Seat {
+    hears: bool
+    speaks: bool
+    /// Without pressing a key.
+    open_mic: bool
+    camera: bool
+    live: bool
+}
+
+/// The seat of somebody in a running call. A failure ends it. Rules that came up during the call
+/// wait for the next one.
+pub fn Access.seat(a: Access, now_ms: i64) -> Seat fails { model.Refusal } {
+    let running = Access { hold: Hold { rules_open: false, ..a.hold }, ..a.clone() }
+    if !running.sees { fail .Missing }
+    if running.kind == .Direct { check_direct(running, .Join { inside: 0, moved: true, back: true })? }
+    running.check_call(now_ms)?
+    let speaks = (try running.check_speaks(now_ms)).is_ok()
+    Seat {
+        hears: !a.deafened
+        speaks
+        open_mic: speaks && a.held.has(.OpenMic)
+        camera: a.held.has(.Camera)
+        live: a.held.has(.GoLive)
+    }
+}
+
+/// Why the microphone stays shut.
+pub fn Access.check_speaks(a: Access, now_ms: i64) fails { model.Refusal } {
+    if !a.sees { fail .Missing }
+    a.check_call(now_ms)?
+    if a.away { fail .Denied(.AwayRoom) }
+    if a.muted { fail .Denied(.Muted) }
+    a.need(.Speak, now_ms)?
+    if !a.listed { fail .Denied(.NotListed) }
+}

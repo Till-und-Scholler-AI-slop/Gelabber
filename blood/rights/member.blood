@@ -1,0 +1,149 @@
+/// A server's roles and what a member holds through them.
+namespace rights
+
+/// Roles of one server, each by its place in `Server.roles`. `ROLES_MOST` of them fit.
+@derive(Copy, Eq, Show)
+pub struct RoleSet { bits: u64 }
+
+pub fn RoleSet.none() -> RoleSet { RoleSet { bits: 0 } }
+
+pub fn RoleSet.has(s: RoleSet, at: u64) -> bool { at < 64 && (s.bits >> at) & 1 == 1 }
+
+pub fn RoleSet.meets(s: RoleSet, other: RoleSet) -> bool { (s.bits & other.bits) != 0 }
+
+/// What a server says about everyone in it.
+///
+/// Members and lists speak of a role by its place in `roles`. When a role comes, goes or moves,
+/// all of them are made anew.
+@derive(Eq, Show)
+pub struct Server {
+    owner: model.Id<model.User>
+    /// What every member may do.
+    base: model.Flags
+    /// The highest first.
+    roles: Vec<model.Role> = []
+    /// The operator of the installation closed it. It can still be deleted and left.
+    closed: bool = false
+    /// Members accept rules before they take part.
+    has_rules: bool = false
+    /// How long a new member only reads.
+    wait_ms: i64 = 0
+    /// How old an account has to be before it takes part.
+    account_age_ms: i64 = 0
+}
+
+/// What the server stores about one member.
+@derive(Eq, Show)
+pub struct MemberFacts {
+    user: model.Id<model.User>
+    bot: bool = false
+    roles: Vec<model.Id<model.Role>> = []
+    joined_ms: i64 = 0
+    /// When the account was made.
+    account_ms: i64 = 0
+    accepted_rules: bool = false
+    /// Zero without a timeout.
+    timeout_until_ms: i64 = 0
+    /// By a moderator.
+    muted: bool = false
+    deafened: bool = false
+}
+
+/// Why somebody takes no part for now.
+@derive(Copy, Eq, Show)
+pub struct Hold {
+    timeout_until_ms: i64 = 0
+    rules_open: bool = false
+    waits_until_ms: i64 = 0
+}
+
+/// The rank of somebody without a role. Zero is the owner, one the highest role.
+pub const NO_RANK: u8 = 255
+
+/// A member with everything that decides about them, worked out once and then only read.
+@derive(Eq, Show)
+pub struct Member {
+    user: model.Id<model.User>
+    owner: bool
+    bot: bool
+    roles: RoleSet
+    /// All rights through all roles.
+    held: model.Flags
+    rank: u8
+    joined_ms: i64
+    hold: Hold
+    muted: bool
+    deafened: bool
+    server_closed: bool
+}
+
+/// The places of these roles. Ids of other servers and of deleted roles count for nothing.
+pub fn Server.set_of(s: Server, ids: Vec<model.Id<model.Role>>) -> RoleSet {
+    let bits: u64 = 0
+    for at in 0..s.roles.len() {
+        if ids.contains(s.roles[at].id) { bits |= 1u64 << at }
+    }
+    RoleSet { bits }
+}
+
+pub fn Server.member(s: Server, facts: MemberFacts) -> Member {
+    let owner = facts.user == s.owner
+    let roles = s.set_of(facts.roles)
+    let held = s.base
+    let rank = NO_RANK
+    for at in 0..s.roles.len() {
+        if !roles.has(at) { continue }
+        held = held.union(s.roles[at].flags)
+        if rank == NO_RANK && !s.roles[at].self_assignable { rank = at.to_u8() + 1 }
+    }
+    if owner { rank = 0 }
+    if owner || held.has(.Administrator) { held = model.Flags.all() }
+    let waits = !owner && !facts.bot && rank == NO_RANK
+    let hold = Hold {
+        timeout_until_ms: if owner { 0 } else { facts.timeout_until_ms }
+        rules_open: s.has_rules && !facts.accepted_rules && !owner && !facts.bot
+        waits_until_ms: if waits { s.waits_until(facts) } else { 0 }
+    }
+    Member {
+        user: facts.user, owner, bot: facts.bot, roles, held, rank, joined_ms: facts.joined_ms, hold
+        muted: facts.muted, deafened: facts.deafened, server_closed: s.closed
+    }
+}
+
+priv fn Server.waits_until(s: Server, facts: MemberFacts) -> i64 {
+    let member = if s.wait_ms > 0 { facts.joined_ms + s.wait_ms } else { 0 }
+    let account = if s.account_age_ms > 0 { facts.account_ms + s.account_age_ms } else { 0 }
+    std.num.max(member, account)
+}
+
+/// Whether the member stands strictly above a rank.
+pub fn Member.outranks(m: Member, rank: u8) -> bool { m.rank < rank }
+
+/// What a timeout, open rules and the waiting period take away for a time.
+priv fn is_held_back(flag: model.Flag) -> bool {
+    match flag {
+        .SendMessages | .SendFiles | .AddReactions | .JoinVoice | .Speak | .Camera | .GoLive => true
+        _ => false
+    }
+}
+
+pub fn Hold.check(h: Hold, now_ms: i64) fails { model.Refusal } {
+    if h.timeout_until_ms > now_ms { fail .Denied(.TimedOut { until_ms: h.timeout_until_ms }) }
+    if h.rules_open { fail .Denied(.Rules) }
+    if h.waits_until_ms > now_ms { fail .Denied(.Waiting { until_ms: h.waits_until_ms }) }
+}
+
+/// Holds the right, and nothing keeps them from using it now.
+pub fn Member.need(m: Member, flag: model.Flag, now_ms: i64) fails { model.Refusal } {
+    need_flag(m.held, m.hold, flag, now_ms)?
+}
+
+/// Holds one of the two. The reason names the first.
+pub fn Member.need_one(m: Member, flag: model.Flag, other: model.Flag) fails { model.Refusal } {
+    if !m.held.has(flag) && !m.held.has(other) { fail .Denied(.Lacks(flag)) }
+}
+
+priv fn need_flag(held: model.Flags, hold: Hold, flag: model.Flag, now_ms: i64) fails { model.Refusal } {
+    if !held.has(flag) { fail .Denied(.Lacks(flag)) }
+    if is_held_back(flag) { hold.check(now_ms)? }
+}

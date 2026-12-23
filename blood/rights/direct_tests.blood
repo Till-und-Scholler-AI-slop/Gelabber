@@ -1,0 +1,114 @@
+/// Direct conversations, groups, friends and profile cards.
+namespace rights
+
+priv fn talks(t: Talk, action: Action) -> str { told(try t.access().check(action, NOW)) }
+
+priv fn opens(bond: Bond, doors: Doors) -> str {
+    let r = try open_direct(bond, doors)
+    if r is .Ok(how) { return if how == .Talk { "talk" } else { "request" } }
+    told(try { let _ = open_direct(bond, doors)? })
+}
+
+priv fn asks(bond: Bond, doors: Doors, way: Way) -> str {
+    let r = try befriend(bond, doors, way, NOW)
+    if r is .Ok(how) { return match how { .Asks => "asks", .Waits => "waits", .Accepts => "accepts" } }
+    told(try { let _ = befriend(bond, doors, way, NOW)? })
+}
+
+test "in a conversation both do everything, and nobody touches the other's words" {
+    let t = Talk {}
+    let actions: Vec<Action> = [
+        .Write(Letter { files: true, plain: false }), .Pin, .React, .ShowPreviews, .MentionCrowd, .Ring
+        .Join { inside: 1, moved: false, back: false }, .Edit { yours: true, fixed: false }, .Delete { yours: true }
+        .TakeReaction { yours: true }, .EndPoll { yours: true }
+    ]
+    for a in actions { assert talks(t, a) == "yes" }
+    assert talks(t, .Delete { yours: false }) == "NotYours"
+    assert talks(t, .Report { yours: false }) == "WrongRoom"
+    assert talks(t, .ManageRoom) == "WrongRoom"
+    assert talks(t, .TakeReaction { yours: false }) == "Lacks(ManageMessages)"
+    assert t.access().seat(NOW)? == Seat { hears: true, speaks: true, open_mic: true, camera: true, live: true }
+}
+
+test "in a group nobody calls everyone, and blocks do not matter for a call" {
+    let g = group_access(5)
+    assert told(try g.check(.MentionCrowd, NOW)) == "Lacks(MentionEveryone)"
+    assert told(try g.check(.Join { inside: 9, moved: false, back: false }, NOW)) == "yes"
+    assert told(try g.check(.Delete { yours: false }, NOW)) == "NotYours"
+}
+
+test "who blocks cannot write or call, and the blocked one is not told" {
+    let mine = Talk { block: .Mine }
+    let theirs = Talk { block: .Theirs }
+    assert talks(mine, .Write(Letter {})) == "Blocked" && talks(mine, .Ring) == "Blocked"
+    assert talks(mine, .See) == "yes" && talks(mine, .Delete { yours: true }) == "yes"
+    assert talks(theirs, .Write(Letter {})) == "yes" && theirs.access().is_alone()
+    assert talks(theirs, .Ring) == "NotTaken" && talks(Talk { peer: .Away }, .Ring) == "NotTaken"
+    assert !mine.access().is_alone() && !Talk {}.access().is_alone()
+}
+
+test "an account that is gone gets nothing, one that is away still gets messages" {
+    assert talks(Talk { peer: .Gone }, .Write(Letter {})) == "PersonGone"
+    assert talks(Talk { peer: .Gone }, .Ring) == "PersonGone"
+    assert talks(Talk { peer: .Away }, .Write(Letter {})) == "yes"
+}
+
+test "a request takes three plain messages and waits for the answer" {
+    let first = Talk { request: .FromMe { sent: 0 } }
+    assert talks(first, .Write(Letter {})) == "yes"
+    assert talks(first, .Write(Letter { files: true })) == "RequestPlain"
+    assert talks(first, .Write(Letter { plain: false })) == "RequestPlain"
+    assert talks(first, .React) == "Unanswered" && talks(first, .Pin) == "Unanswered"
+    assert talks(first, .Edit { yours: true, fixed: false }) == "yes"
+    assert talks(Talk { request: .FromMe { sent: 3 } }, .Write(Letter {})) == "RequestFull"
+    assert talks(Talk { paused: true, ..first }, .Write(Letter {})) == "DirectPaused"
+    let to_me = Talk { request: .ToMe }
+    assert talks(to_me, .Write(Letter {})) == "Unanswered" && talks(to_me, .Ring) == "Unanswered"
+    assert talks(to_me, .See) == "yes"
+}
+
+test "a conversation opens for friends, as a request for shared servers, and else not" {
+    let near = Bond { shared: .Open }
+    assert opens(Bond { friends: true }, Doors { message_requests: false }) == "talk"
+    assert opens(near, Doors {}) == "request"
+    assert opens(near, Doors { message_requests: false }) == "NotTaken"
+    assert opens(Bond {}, Doors {}) == "NotTaken"
+    assert opens(Bond { shared: .Paused }, Doors {}) == "DirectPaused"
+    assert opens(near, Doors { bot: true }) == "Bot"
+    assert opens(Bond { block: .Mine, friends: true }, Doors {}) == "Blocked"
+    assert opens(Bond { block: .Theirs, friends: true }, Doors {}) == "NotTaken"
+    assert opens(near, Doors { peer: .Away }) == "PersonAway" && opens(near, Doors { peer: .Gone }) == "missing"
+    assert opens(Bond { oneself: true }, Doors {}) == "Oneself"
+}
+
+test "each setting lets in the friend requests it names, and refuses like an unknown name" {
+    let far = Bond {}
+    let near = Bond { shared: .Paused }
+    let ways: Vec<Way> = [.Profile, .Name, .Code]
+    for way in ways {
+        assert asks(far, Doors {}, way) == "asks"
+        assert asks(near, Doors { friends_from: .Servers }, way) == "asks"
+        assert asks(near, Doors { friends_from: .Nobody }, way) == "missing"
+        assert asks(near, Doors { friends_from: .Code }, way) == if way == .Code { "asks" } else { "missing" }
+        assert asks(far, Doors { friends_from: .Servers }, way) == if way == .Code { "asks" } else { "missing" }
+    }
+}
+
+test "asking back accepts, asking twice waits, and a no holds for a while" {
+    let shut = Doors { friends_from: .Nobody }
+    assert asks(Bond { friendship: .ByThem }, shut, .Name) == "accepts"
+    assert asks(Bond { friendship: .ByMe }, shut, .Name) == "waits"
+    assert asks(Bond { friendship: .Declined { until_ms: NOW + 1 } }, Doors {}, .Name) == "AskedLately { until_ms: 1000001 }"
+    assert asks(Bond { friendship: .Declined { until_ms: NOW } }, Doors {}, .Name) == "asks"
+    assert asks(Bond { friends: true }, Doors {}, .Name) == "AlreadyFriends"
+    assert asks(Bond { block: .Theirs }, Doors {}, .Name) == "missing" && asks(Bond { block: .Mine }, Doors {}, .Name) == "Blocked"
+    assert asks(Bond {}, Doors { bot: true }, .Name) == "missing"
+}
+
+test "the whole card is for oneself, friends or everyone, never for somebody blocked" {
+    let few = Doors { card_for_friends: true }
+    assert sees_whole_card(Bond {}, Doors {}) && !sees_whole_card(Bond {}, few)
+    assert sees_whole_card(Bond { friends: true }, few) && sees_whole_card(Bond { oneself: true }, few)
+    assert !sees_whole_card(Bond { block: .Theirs }, Doors {}) && sees_whole_card(Bond { block: .Mine }, Doors {})
+    assert !sees_presence(Bond { block: .Theirs }) && sees_presence(Bond { block: .Mine })
+}

@@ -1,0 +1,56 @@
+/// A small server that the tests of this package share.
+namespace rights
+
+priv const NOW: i64 = 1_000_000
+
+priv fn a_user(n: i64) -> model.Id<model.User> { model.Id<model.User> { n } }
+
+priv fn a_role(n: i64) -> model.Id<model.Role> { model.Id<model.Role> { n } }
+
+/// Person 1 owns it. The roles from the top: 10 administrator, 11 manager, 12 moderator, 13 a
+/// plain one that may be mentioned, 14 to pick oneself.
+priv fn a_server() -> Server {
+    let roles: Vec<model.Role> = []
+    let flags: Vec<model.Flags> = [
+        model.Flags.of([.Administrator]), model.Flags.of([.ManageServer, .ManageChannels, .MentionEveryone])
+        model.Flags.of([.ModerateMembers, .ManageMessages]), model.Flags.none(), model.Flags.none()
+    ]
+    for i in 0..flags.len() {
+        roles.push(model.Role {
+            id: a_role(10 + i.to_i64()), server: model.Id<model.Server> { n: 5 }, name: "r$i", flags: flags[i]
+            self_assignable: i == 4, mentionable: i == 3
+        })
+    }
+    Server { owner: a_user(1), base: model.Flags.usual(), roles }
+}
+
+priv fn a_facts(n: i64, roles: Vec<i64>) -> MemberFacts {
+    let ids: Vec<model.Id<model.Role>> = []
+    for r in roles { ids.push(a_role(r)) }
+    MemberFacts { user: a_user(n), roles: ids }
+}
+
+priv fn a_member(n: i64, roles: Vec<i64>) -> Member { a_server().member(a_facts(n, roles)) }
+
+priv fn a_list(roles: Vec<i64>, people: Vec<i64>) -> List {
+    let ids: Vec<model.Id<model.Role>> = []
+    for r in roles { ids.push(a_role(r)) }
+    let users: Vec<model.Id<model.User>> = []
+    for p in people { users.push(a_user(p)) }
+    List.only(a_server().set_of(ids), users)
+}
+
+/// "yes", "missing" or the name of the denial with what it carries.
+priv fn told(answer: Result<(), model.Refusal>) -> str {
+    match answer {
+        .Ok(_) => "yes"
+        .Err(.Missing) => "missing"
+        .Err(.Denied(why)) => {
+            let s = std.text.show(why).replace("Denial.", "").replace("Flag.", "")
+            if s.contains(" { 0: ") { s.replace(" { 0: ", "(").replace(" }", ")") } else { s }
+        }
+        .Err(other) => std.text.show(other)
+    }
+}
+
+priv fn asked(m: Member, r: Room, action: Action) -> str { told(try m.access(r).check(action, NOW)) }

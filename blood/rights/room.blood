@@ -1,0 +1,98 @@
+/// Who sees a room, and what decides inside it.
+namespace rights
+
+/// Who a channel admits to one thing. `open` admits everyone; otherwise somebody needs one of the
+/// roles or stands among the people. Nobody on it leaves the owner and the administrators.
+@derive(Eq, Show)
+pub struct List {
+    open: bool = true
+    roles: RoleSet = RoleSet { bits: 0 }
+    /// In growing order.
+    priv people: Vec<model.Id<model.User>> = []
+}
+
+pub fn List.only(roles: RoleSet, move people: Vec<model.Id<model.User>>) -> List {
+    people.sort()
+    List { open: false, roles, people }
+}
+
+pub fn List.admits(l: List, m: Member) -> bool {
+    l.open || m.held.has(.Administrator) || l.roles.meets(m.roles) || l.names(m.user)
+}
+
+priv fn List.names(l: List, user: model.Id<model.User>) -> bool {
+    let low: u64 = 0
+    let high = l.people.len()
+    while low < high {
+        let mid = low + (high - low) / 2
+        let here = l.people[mid]
+        if here == user { return true }
+        if here.n < user.n { low = mid + 1 } else { high = mid }
+    }
+    false
+}
+
+/// What decides about a room of a server. A post has no value of its own: it follows its forum, see
+/// `Member.post_access`.
+@derive(Eq, Show)
+pub struct Room {
+    kind: model.RoomKind
+    seen_by: List = List {}
+    /// Who writes in a text channel and a forum, who speaks in a voice channel.
+    used_by: List = List {}
+    /// The voice channel for people who are away.
+    away: bool = false
+    /// People at once in a voice channel. Zero is no limit.
+    limit: u64 = 0
+}
+
+/// Whether the room exists for this member. Every read, search, push and event asks this.
+pub fn Member.sees(m: Member, r: Room) -> bool {
+    if m.server_closed || !m.held.has(.ViewChannels) { return false }
+    r.seen_by.admits(m)
+}
+
+/// The members of a list who see the room, by their place in it.
+pub fn who_sees(members: [Member], r: Room, mut out: Vec<u64>) {
+    out.clear()
+    for i in 0..members.len() { if members[i].sees(r) { out.push(i) } }
+}
+
+/// A category shows with a channel in it that shows. An empty one shows to whom its own list
+/// admits, so that whoever may fill it finds it.
+pub fn Member.sees_category(m: Member, category: Room, channels: [Room]) -> bool {
+    for c in channels { if m.sees(c) { return true } }
+    channels.is_empty() && m.sees(category)
+}
+
+/// Everything that decides what one person may do in one room.
+@derive(Eq, Show)
+pub struct Access {
+    kind: model.RoomKind
+    sees: bool
+    held: model.Flags
+    hold: Hold
+    /// The room's list admits them to writing, or to speaking in a voice channel.
+    listed: bool
+    away: bool
+    limit: u64
+    muted: bool
+    deafened: bool
+    /// Older messages do not exist for them. Zero is all of it.
+    history_from_ms: i64
+    /// Everything in a direct conversation that is not about rights.
+    talk: Talk = Talk {}
+}
+
+pub fn Member.access(m: Member, r: Room) -> Access { m.access_as(r, r.kind) }
+
+/// The access to a post of this forum.
+pub fn Member.post_access(m: Member, forum: Room) -> Access { m.access_as(forum, .Post) }
+
+priv fn Member.access_as(m: Member, r: Room, kind: model.RoomKind) -> Access {
+    Access {
+        kind, sees: m.sees(r), held: m.held, hold: m.hold, listed: r.used_by.admits(m)
+        away: r.away, limit: r.limit, muted: m.muted, deafened: m.deafened
+        history_from_ms: if m.held.has(.ReadHistory) { 0 } else { m.joined_ms }
+    }
+}

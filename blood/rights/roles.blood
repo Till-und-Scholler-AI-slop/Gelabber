@@ -1,0 +1,130 @@
+/// Who changes roles, and who holds them.
+namespace rights
+
+/// `at` is a place in `Server.roles`.
+@derive(Eq, Show)
+pub enum RoleChange {
+    /// A new role, or a copy of one. It goes below all others.
+    Make { flags: model.Flags, self_assignable: bool }
+    Edit { at: u64, flags: model.Flags, self_assignable: bool }
+    /// What every member may do.
+    EditBase { flags: model.Flags }
+    Delete { at: u64 }
+    /// For each new place the old one.
+    Reorder { from: Vec<u64> }
+    /// All roles of a member after the change.
+    Give { to: Member, roles: RoleSet }
+    /// What people get who come through a link.
+    PutOnInvite { roles: RoleSet }
+}
+
+pub fn Server.check_roles(s: Server, m: Member, change: RoleChange, now_ms: i64) fails { model.Refusal } {
+    if m.server_closed { fail .Denied(.ServerClosed) }
+    m.need(.ManageServer, now_ms)?
+    match change {
+        .Make { flags, self_assignable } => {
+            if s.roles.len() >= model.ROLES_MOST { fail .Denied(.TooMany) }
+            m.check_flags(model.Flags.none(), flags)?
+            check_picked(flags, self_assignable)?
+        }
+        .Edit { at, flags, self_assignable } => {
+            s.check_reach(m, at)?
+            m.check_flags(s.roles[at].flags, flags)?
+            check_picked(flags, self_assignable)?
+            s.check_still_manages(m, s.base, m.roles, at, flags)?
+        }
+        .EditBase { flags } => {
+            if flags.has(.Administrator) { fail .Denied(.AdministratorOnlyByOwner) }
+            m.check_flags(s.base, flags)?
+            s.check_still_manages(m, flags, m.roles, s.roles.len(), flags)?
+        }
+        .Delete { at } => {
+            s.check_reach(m, at)?
+            s.check_still_manages(m, s.base, m.roles, at, model.Flags.none())?
+        }
+        .Reorder { from } => s.check_order(m, from)?
+        .Give { to, roles } => {
+            if to.owner { fail .Denied(.TheOwner) }
+            let added = RoleSet { bits: roles.bits & ~to.roles.bits }
+            let taken = RoleSet { bits: to.roles.bits & ~roles.bits }
+            s.check_give(m, added)?
+            for at in 0..s.roles.len() { if taken.has(at) { s.check_reach(m, at)? } }
+            if to.user == m.user { s.check_still_manages(m, s.base, roles, s.roles.len(), s.base)? }
+        }
+        .PutOnInvite { roles } => {
+            for at in 0..s.roles.len() {
+                if roles.has(at) && s.roles[at].flags.has(.Administrator) { fail .Denied(.AdministratorOnlyByOwner) }
+            }
+            s.check_give(m, roles)?
+        }
+    }
+}
+
+/// Whether a member takes or drops a role that is made for picking. The waiting period does not
+/// matter, a timeout does.
+pub fn Server.check_pick(s: Server, m: Member, at: u64, now_ms: i64) fails { model.Refusal } {
+    if m.server_closed { fail .Denied(.ServerClosed) }
+    if at >= s.roles.len() { fail .Missing }
+    if m.owner { fail .Denied(.TheOwner) }
+    if !s.roles[at].self_assignable { fail .Denied(.NotForPicking) }
+    if m.hold.timeout_until_ms > now_ms { fail .Denied(.TimedOut { until_ms: m.hold.timeout_until_ms }) }
+}
+
+/// Whether a member may hold the token of a bot: with it they do and read what the bot does.
+pub fn Member.check_token(m: Member, bot: Member, rooms: [Room], now_ms: i64) fails { model.Refusal } {
+    if m.server_closed { fail .Denied(.ServerClosed) }
+    m.need(.ManageServer, now_ms)?
+    if m.hold.timeout_until_ms > now_ms { fail .Denied(.TimedOut { until_ms: m.hold.timeout_until_ms }) }
+    if bot.rank != NO_RANK && !m.outranks(bot.rank) { fail .Denied(.Rank) }
+    m.check_held(bot.held)?
+    for r in rooms { if bot.sees(r) && !m.sees(r) { fail .Denied(.NotHeld(.ViewChannels)) } }
+}
+
+priv fn Server.check_reach(s: Server, m: Member, at: u64) fails { model.Refusal } {
+    if at >= s.roles.len() { fail .Missing }
+    if !m.outranks(at.to_u8() + 1) { fail .Denied(.Rank) }
+}
+
+priv fn Server.check_give(s: Server, m: Member, roles: RoleSet) fails { model.Refusal } {
+    for at in 0..s.roles.len() { if roles.has(at) { s.check_reach(m, at)? } }
+    for at in 0..s.roles.len() { if roles.has(at) { m.check_held(s.roles[at].flags)? } }
+}
+
+/// Everything from the highest place down to the member's own highest role stays where it is.
+priv fn Server.check_order(s: Server, m: Member, from: Vec<u64>) fails { model.Refusal } {
+    if from.len() != s.roles.len() { fail .Missing }
+    let seen: u64 = 0
+    for at in from {
+        if at >= s.roles.len() || (seen >> at) & 1 == 1 { fail .Missing }
+        seen |= 1u64 << at
+    }
+    for place in 0..from.len() {
+        if from[place] != place && !m.outranks(place.to_u8() + 1) { fail .Denied(.Rank) }
+    }
+}
+
+/// Administrator goes on and off by the owner's hand. Every other right that changes has to be one
+/// they hold themselves.
+priv fn Member.check_flags(m: Member, from: model.Flags, to: model.Flags) fails { model.Refusal } {
+    let changed = from.changed(to)
+    if changed.has(.Administrator) && !m.owner { fail .Denied(.AdministratorOnlyByOwner) }
+    m.check_held(changed)?
+}
+
+priv fn Member.check_held(m: Member, flags: model.Flags) fails { model.Refusal } {
+    if flags.minus(m.held).first() is .Some(flag) { fail .Denied(.NotHeld(flag)) }
+}
+
+priv fn check_picked(flags: model.Flags, self_assignable: bool) fails { model.Refusal } {
+    if self_assignable && !flags.is_empty() { fail .Denied(.PickedRoleAllowsNothing) }
+}
+
+/// What the member would hold with another base, other roles, and `flags` in the role at `at`.
+priv fn Server.check_still_manages(s: Server, m: Member, base: model.Flags, roles: RoleSet, at: u64, flags: model.Flags) fails { model.Refusal } {
+    if m.owner { return }
+    let held = base
+    for i in 0..s.roles.len() {
+        if roles.has(i) { held = held.union(if i == at { flags } else { s.roles[i].flags }) }
+    }
+    if !held.has(.ManageServer) && !held.has(.Administrator) { fail .Denied(.OwnManagement) }
+}

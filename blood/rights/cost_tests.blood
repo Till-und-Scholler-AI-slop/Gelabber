@@ -1,0 +1,84 @@
+/// The two questions the server asks all day must not touch the heap: who of a list sees a room,
+/// and who gets an event.
+namespace rights
+
+/// A server at its limits: 50 roles, and a channel for 50 of them and 200 people.
+priv fn crowd() -> Vec<Member> {
+    let s = full_server()
+    let out: Vec<Member> = []
+    for i in 0..100 { out.push(s.member(a_facts(1000 + i.to_i64(), [100 + (i % 40).to_i64(), 100 + (i % 7).to_i64()]))) }
+    out
+}
+
+priv fn full_server() -> Server {
+    let s = a_server()
+    s.roles.clear()
+    for i in 0..model.ROLES_MOST {
+        s.roles.push(model.Role {
+            id: a_role(100 + i.to_i64()), server: model.Id<model.Server> { n: 5 }, name: "r", flags: model.Flags.none()
+        })
+    }
+    s
+}
+
+/// Half of the crowd comes in by role, and everyone else is looked up among the people.
+priv fn busy_room() -> Room {
+    let s = full_server()
+    let roles: Vec<model.Id<model.Role>> = []
+    for i in 20..50 { roles.push(a_role(100 + i.to_i64())) }
+    let people: Vec<model.Id<model.User>> = []
+    for i in 0..model.LIST_PEOPLE_MOST { people.push(a_user(1001 + 2 * i.to_i64())) }
+    Room { kind: .Text, seen_by: List.only(s.set_of(roles), people) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn count_without_heap(members: [Member], r: Room, mut out: Vec<u64>) { who_sees(members, r, mut out) }
+
+test "a list of a hundred people for a room allocates nothing" {
+    let members = crowd()
+    let r = busy_room()
+    let out: Vec<u64> = Vec.with_capacity<u64>(100)
+    count_without_heap(members, r, mut out)
+    let slow: Vec<u64> = []
+    for i in 0..100 { if (i % 40) >= 20 || i % 2 == 1 { slow.push(i) } }
+    assert out == slow
+}
+
+@budget(max_heap_allocs: 0)
+priv fn decide_without_heap(m: Member, r: Room) -> u64 {
+    let yes: u64 = 0
+    let a = m.access(r)
+    if a.may(.See, NOW) { yes += 1 }
+    if a.may(.Write(Letter { files: true }), NOW) { yes += 1 }
+    if a.may(.Delete { yours: false }, NOW) { yes += 1 }
+    yes
+}
+
+test "working out an access and asking it allocates nothing" {
+    assert decide_without_heap(crowd()[1], busy_room()) == 2
+}
+
+/// One step is a list of a hundred people.
+pub fn bench_who_sees(mut b: std.perf.Bencher) -> u64 {
+    let members = crowd()
+    let r = busy_room()
+    let out: Vec<u64> = Vec.with_capacity<u64>(100)
+    let sum: u64 = 0
+    while b.step() {
+        who_sees(members, r, mut out)
+        sum = sum.wrapping_add(out.len())
+    }
+    sum
+}
+
+/// One step is the access of one person and one question.
+pub fn bench_access(mut b: std.perf.Bencher) -> u64 {
+    let members = crowd()
+    let r = busy_room()
+    let sum: u64 = 0
+    while b.step() {
+        // Another person each time, so that nothing can be worked out before the loop.
+        if members[sum % 100].access(r).may(.Write(Letter {}), NOW) { sum = sum.wrapping_add(7) } else { sum = sum.wrapping_add(1) }
+    }
+    sum
+}

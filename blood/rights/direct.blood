@@ -1,0 +1,190 @@
+/// Direct conversations, groups and friendship: what holds between two people without a server.
+namespace rights
+
+/// `Mine` also when both did it: whoever blocked knows, and is told.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Block { None, Mine, Theirs }
+
+/// The other person's account. `Away` is deactivated or disabled.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Peer { Here, Away, Gone }
+
+/// Between people who are not friends a conversation starts as a request.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Request {
+    None
+    /// It waits for this person's answer.
+    ToMe
+    /// `sent` messages wait for the other one's answer.
+    FromMe { sent: u64 }
+}
+
+pub const REQUEST_MESSAGES_MOST: u64 = 3
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Talk {
+    block: Block = .None
+    peer: Peer = .Here
+    request: Request = .None
+    /// All servers both share have paused messages between strangers, and they are strangers.
+    paused: bool = false
+}
+
+/// What everyone may do in a conversation. In a group nobody can call everyone.
+priv const TALK: [model.Flag; 10] = [
+    .PinMessages, .SendMessages, .SendFiles, .AddReactions, .EmbedLinks, .JoinVoice, .Speak, .Camera, .OpenMic, .GoLive
+]
+
+/// The access of a person who belongs to the conversation. Nobody else has one.
+pub fn Talk.access(t: Talk) -> Access {
+    let crowd = model.Flags.of([.MentionEveryone])
+    Access { held: model.Flags.of(TALK).union(crowd), talk: t, ..private_access(.Direct, 0) }
+}
+
+/// In a group everyone reads from when they were added.
+pub fn group_access(added_ms: i64) -> Access { private_access(.Group, added_ms) }
+
+priv fn private_access(kind: model.RoomKind, from_ms: i64) -> Access {
+    Access {
+        kind, sees: true, held: model.Flags.of(TALK), hold: Hold {}, listed: true, away: false, limit: 0
+        muted: false, deafened: false, history_from_ms: from_ms
+    }
+}
+
+/// The other person blocked this one, who is not told: what they write is kept for them alone.
+pub fn Access.is_alone(a: Access) -> bool { a.kind == .Direct && a.talk.block == .Theirs }
+
+/// Comes before everything else in a direct conversation. Deleting one's own words and taking
+/// back a reaction always works.
+priv fn check_direct(a: Access, action: Action) fails { model.Refusal } {
+    let t = a.talk
+    let calls = action is .Join { .. } || action is .Ring || action is .WatchPreview || action is .SendPreview
+    let writes = action is .Write(_)
+    let changes = writes || action is .Edit { .. } || action is .React || action is .Pin
+    if calls && t.request != .None { fail .Denied(.Unanswered) }
+    if (calls || writes) && t.peer == .Gone { fail .Denied(.PersonGone) }
+    if (calls || changes) && t.block == .Mine { fail .Denied(.Blocked) }
+    if calls && (t.block == .Theirs || t.peer == .Away) { fail .Denied(.NotTaken) }
+    if !changes { return }
+    match t.request {
+        .None => ()
+        .ToMe => fail .Denied(.Unanswered)
+        .FromMe { sent } => {
+            if t.paused { fail .Denied(.DirectPaused) }
+            match action {
+                .Write(letter) => {
+                    if !letter.plain || letter.files { fail .Denied(.RequestPlain) }
+                    if sent >= REQUEST_MESSAGES_MOST { fail .Denied(.RequestFull) }
+                }
+                .Edit { .. } => ()
+                _ => fail .Denied(.Unanswered)
+            }
+        }
+    }
+}
+
+/// Who may send somebody a friend request.
+@derive(Copy, Eq, Show, std.Json)
+pub enum FriendsFrom { Everyone, Servers, Code, Nobody }
+
+/// What a person lets in from others.
+@derive(Copy, Eq, Show)
+pub struct Doors {
+    peer: Peer = .Here
+    bot: bool = false
+    /// Takes message requests from people in the same servers.
+    message_requests: bool = true
+    friends_from: FriendsFrom = .Everyone
+    /// Only friends see more than name and picture.
+    card_for_friends: bool = false
+}
+
+/// `Paused`: every shared server has paused messages between strangers.
+@derive(Copy, Eq, Show)
+pub enum Shared { None, Paused, Open }
+
+/// How two people stand to each other, seen from the one who acts.
+@derive(Copy, Eq, Show)
+pub struct Bond {
+    oneself: bool = false
+    block: Block = .None
+    friends: bool = false
+    shared: Shared = .None
+    friendship: Asked = .None
+}
+
+/// An open or an old friend request between them.
+@derive(Copy, Eq, Show)
+pub enum Asked {
+    None
+    ByMe
+    ByThem
+    /// They said no to this person, who may ask again after `until_ms`.
+    Declined { until_ms: i64 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Opening { Talk, Request }
+
+/// Whether somebody may start a direct conversation, and as what.
+pub fn open_direct(bond: Bond, doors: Doors) -> Opening fails { model.Refusal } {
+    if bond.oneself { fail .Denied(.Oneself) }
+    if doors.peer == .Gone { fail .Missing }
+    if doors.bot { fail .Denied(.Bot) }
+    if bond.block == .Mine { fail .Denied(.Blocked) }
+    if bond.block == .Theirs { fail .Denied(.NotTaken) }
+    if doors.peer == .Away { fail .Denied(.PersonAway) }
+    if bond.friends { return .Talk }
+    match bond.shared {
+        .None => fail .Denied(.NotTaken)
+        .Paused => if doors.message_requests { fail .Denied(.DirectPaused) } else { fail .Denied(.NotTaken) }
+        .Open => if doors.message_requests { .Request } else { fail .Denied(.NotTaken) }
+    }
+}
+
+/// How somebody named the person they want as a friend.
+@derive(Copy, Eq, Show)
+pub enum Way { Profile, Name, Code }
+
+@derive(Copy, Eq, Show)
+pub enum Befriending {
+    /// A new request.
+    Asks
+    /// The same one is open already.
+    Waits
+    /// The other one had asked. Asking back accepts.
+    Accepts
+}
+
+/// Whether a friend request goes out. Whoever does not take it looks like somebody who does not
+/// exist.
+pub fn befriend(bond: Bond, doors: Doors, way: Way, now_ms: i64) -> Befriending fails { model.Refusal } {
+    if bond.oneself { fail .Denied(.Oneself) }
+    if doors.peer == .Gone || doors.bot { fail .Missing }
+    if bond.block == .Mine { fail .Denied(.Blocked) }
+    if bond.block == .Theirs { fail .Missing }
+    if doors.peer == .Away { fail .Denied(.PersonAway) }
+    if bond.friends { fail .Denied(.AlreadyFriends) }
+    match bond.friendship {
+        .ByThem => return .Accepts
+        .ByMe => return .Waits
+        .Declined { until_ms } => if until_ms > now_ms { fail .Denied(.AskedLately { until_ms }) }
+        .None => ()
+    }
+    let takes = match doors.friends_from {
+        .Everyone => true
+        .Servers => way == .Code || bond.shared != .None
+        .Code => way == .Code
+        .Nobody => false
+    }
+    if takes { .Asks } else { fail .Missing }
+}
+
+/// Banner, colours, "about me", pronouns, status and what both share. Everyone else sees name and
+/// picture.
+pub fn sees_whole_card(viewer: Bond, owner: Doors) -> bool {
+    viewer.oneself || (viewer.block != .Theirs && (viewer.friends || !owner.card_for_friends))
+}
+
+/// To a person one blocked one always looks offline.
+pub fn sees_presence(viewer: Bond) -> bool { viewer.block != .Theirs }
