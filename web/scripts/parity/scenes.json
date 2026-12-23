@@ -104,6 +104,12 @@
       "before": "bot lena home Wetterfrosch Morgen wird es sonnig."
     },
     {
+      "name": "message-webhook",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena",
+      "before": "webhook lena musik Build Version 0.32.0 ist **fertig**."
+    },
+    {
       "name": "message-formatted",
       "path": "/s/{home}/c/{spiele}",
       "user": "lena",

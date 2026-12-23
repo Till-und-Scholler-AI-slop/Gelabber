@@ -97,7 +97,7 @@ where id in (${people}) and password_hash is null;
 delete from user_identities where user_id in (${people});
 -- A server's own emoji (say.mjs emoji); the trigger queues its picture.
 delete from server_emoji;
--- Bots and what they wrote (say.mjs bot).
+-- Bots, webhooks and what they wrote (say.mjs bot, webhook).
 delete from messages where author_id in (select id from users where kind = 'bot');
 delete from users where kind = 'bot';
 delete from oidc_results where subject = 'parity-neu';
