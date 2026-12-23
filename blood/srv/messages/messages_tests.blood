@@ -10,12 +10,16 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Message.Comma
     }
 }
 
-priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } { srv.live.Stage.open([tables()])? }
+priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    let s = srv.live.Stage.open([srv.post.tables()])?
+    s.world.set(.MessagesPerMinute, "1000")?
+    s
+}
 
 priv fn post(mut s: srv.live.Stage, who: srv.live.Actor, key: str, text: str) -> model.Message needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
     let room = s.text
     let got = ask(mut s, who, .Send { key: key.clone(), room, text: text.clone() })?
-    let .Yes(.Message(.Sent(m))) = got else { fail .Broken }
+    let .Yes(.Message(.Sent { message: m, .. })) = got else { fail .Broken }
     m.clone()
 }
 
@@ -40,12 +44,12 @@ test "a message reaches everybody in the room with its files, and nobody else" {
         store.add_file(file, rafi.user, 0)?
         let room = s.text
         let got = ask(mut s, rafi, .Send { key: "k1", room, text: "  Look\r\nhere ", files: [file.id] })?
-        let .Yes(.Message(.Sent(m))) = got else { assert false }
+        let .Yes(.Message(.Sent { message: m, .. })) = got else { assert false }
         assert m.text == "Look\nhere" && m.files == [file.clone()] && m.author == rafi.user
         let event = model.Event.Message(.New { message: m.clone(), key: "k1" })
         assert s.heard(till)? == [event.clone()] && s.heard(rafi)? == [event.clone()] && s.heard(eva)?.is_empty()
         let page = ask(mut s, till, .Read { room, part: .Newest })?
-        assert page == .Yes(.Message(.Page { messages: [m.clone()], people: s.world.people_of([rafi.user]), older: false, newer: false }))
+        assert page == .Yes(.Message(.Page { messages: [m.clone()], people: s.world.people_of([rafi.user]), older: false, newer: false, new_pin: false }))
     }
 }
 
@@ -79,8 +83,8 @@ test "only the author edits, the author and the owner delete" {
         assert heard.len() == 1 && heard[0] is .Message(.Edited(m)) && m.text == "Hello" && m.edited_ms is .Some(_)
         assert ask(mut s, rafi, .Edit { id: mine.id, text: "Hello " })? == done
         assert s.heard(rafi)?.is_empty()
-        assert (try ask(mut s, till, .Edit { id: mine.id, text: "x" })) == .Err(.Forbidden)
-        assert (try ask(mut s, rafi, .Delete { id: his.id })) == .Err(.Forbidden)
+        assert (try ask(mut s, till, .Edit { id: mine.id, text: "x" })) == .Err(.Denied(.NotYours))
+        assert (try ask(mut s, rafi, .Delete { id: his.id })) == .Err(.Denied(.Lacks(.ManageMessages)))
         assert ask(mut s, till, .Delete { id: mine.id })? == done
         let room = s.text
         assert s.heard(rafi)? == [.Message(.Deleted { room, id: mine.id })]
@@ -136,7 +140,7 @@ test "a room is read in pages in both directions and around a message" {
         let on = page(mut s, rafi, .After(ids[69]))?
         assert on.texts[0] == "m70" && on.texts.len() == 50 && !on.newer
         let middle = page(mut s, rafi, .Around(ids[60]))?
-        assert middle.texts[0] == "m35" && middle.texts[25] == "m60" && middle.texts.len() == 50 && middle.older && middle.newer
+        assert middle.texts[0] == "m30" && middle.texts[30] == "m60" && middle.texts.len() == 61 && middle.older && middle.newer
         let past = page(mut s, rafi, .After(ids[119]))?
         assert past.texts.is_empty() && past.older && !past.newer
         let gone = ids[60]
@@ -145,5 +149,30 @@ test "a room is read in pages in both directions and around a message" {
         assert (try ask(mut s, rafi, .Read { room, part: .Around(gone) })) == .Err(.Missing)
         // The page that starts there still works: a client may hold a message that is gone.
         assert page(mut s, rafi, .After(gone))?.texts[0] == "m61"
+    }
+}
+
+test "without the right to read the history a room begins when the person joined" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        std.sys.Clock.Test.advance(std.time.nanos(((model.EPOCH_MS + 10_000) * 1_000_000).to_u64()))
+        let till = s.till.clone()
+        let eva = s.eva.clone()
+        let old = post(mut s, till, "k1", "Before")?
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        let server = s.server
+        s.world.act<()>(.None) { mut w =>
+            w.put_member(server, eva.user, srv.live.now_ms())?
+            w.put_board(model.Board { server, base: model.Flags.of([.ViewChannels, .AddReactions]) })?
+        }?
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        let new = post(mut s, till, "k2", "After")?
+        let got = page(mut s, eva, .Newest)?
+        assert got.texts == ["After"] && !got.older
+        assert page(mut s, eva, .Before(new.id))?.texts.is_empty()
+        assert page(mut s, eva, .After(old.id))?.texts == ["After"]
+        assert (try page(mut s, eva, .Around(old.id))) is .Err(.Missing)
+        assert (try ask(mut s, eva, .Delete { id: old.id })) == .Err(.Missing)
+        assert page(mut s, till, .Newest)?.texts == ["Before", "After"]
     }
 }

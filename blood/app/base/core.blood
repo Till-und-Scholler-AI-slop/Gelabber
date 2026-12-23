@@ -71,7 +71,7 @@ pub struct Core {
     people: Map<model.Id<model.User>, model.User> = Map.new()
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
-    members: Map<model.Id<model.Server>, Vec<model.Id<model.User>>> = Map.new()
+    realms: Map<model.Id<model.Server>, Realm> = Map.new()
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
@@ -143,7 +143,9 @@ pub fn Core.say(mut c: Core, move text: str) {
     c.fx.push(.After { tag: TOAST.clone(), ms: TOAST_MS })
 }
 
+/// The name under which people see somebody here: on a server the one they chose for it.
 pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
+    if c.server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
 }
 
@@ -256,7 +258,7 @@ pub fn Core.forget(mut c: Core) {
     c.people = Map.new()
     c.servers = []
     c.rooms = []
-    c.members = Map.new()
+    c.realms = Map.new()
     c.histories = Map.new()
     c.server = .None
     c.room = .None
@@ -275,8 +277,10 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
-    c.members = Map.new()
-    for m in s.servers.members { c.members.insert(m.server, m.people.clone()) }
+    c.realms = Map.new()
+    for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
+        if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }
+    }
     // The open conversation stays readable until its newest page is here; the others load anew.
     let open = Map.new<model.Id<model.Room>, History>()
     if c.room is .Some(r) && c.histories.remove(r) is .Some(h) {
@@ -289,21 +293,27 @@ fn Core.begin(mut c: Core, move s: model.Start) {
 fn Core.apply(mut c: Core, e: model.Event) {
     match e {
         .Account(.Changed(u)) => c.meet(u)
-        .Server(.Joined { server, rooms, people }) => {
+        .Server(.Joined { server, board, members, rooms, people }) => {
             c.put_server(server)
             for r in rooms { c.put_room(r) }
-            let ids: Vec<model.Id<model.User>> = []
-            for u in people {
-                ids.push(u.id)
-                c.meet(u)
-            }
-            c.members.insert(server.id, move ids)
+            for u in people { c.meet(u) }
+            c.found(server, board, members)
         }
-        .Server(.Changed(server)) => c.put_server(server)
+        .Server(.Changed(server)) => {
+            c.put_server(server)
+            c.rejudge(server.id) { mut r => r.server = server.clone() }
+        }
+        .Server(.Board(board)) => c.rejudge(board.server) { mut r => r.board = board.clone() }
+        .Server(.Holds { server, holds }) => c.rejudge(server) { mut r => r.holds = holds.clone() }
+        .Server(.Member { server, member }) => c.put_seat(server, member)
+        .Server(.Gone { server, user }) => {
+            let _ = c.realms.modify(server, { mut r => let _ = r.members.remove(user) })
+            c.rev += 1
+        }
         .Server(.Left(id)) => {
             c.servers.retain { s => s.id != id }
             c.rooms.retain { r => r.server != .Some(id) }
-            let _ = c.members.remove(id)
+            let _ = c.realms.remove(id)
             if c.server == .Some(id) { c.leave_place() }
         }
         .Server(.Room(r)) => c.put_room(r)
@@ -315,43 +325,65 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 if c.server is .Some(s) { c.open_server(s) }
             }
         }
-        .Server(.Arrived { server, user }) => {
+        .Server(.Arrived { server, member, user }) => {
             c.meet(user)
-            let ids = c.members.remove(server) ?? []
-            if !ids.contains(user.id) { ids.push(user.id) }
-            c.members.insert(server, move ids)
+            c.put_seat(server, member)
         }
-        .Server(.Gone { server, user }) => {
-            let ids = c.members.remove(server) ?? []
-            ids.retain { id => id != user }
-            c.members.insert(server, move ids)
-        }
-        .Message(.New { message, .. } | .Edited(message)) => {
-            let isnew = e is .Message(.New { .. })
-            if c.histories.remove(message.room) is .Some(h) {
-                // With newer messages still on the server this one would stand beside a hole.
-                if h.find(message.id).is_some() || isnew && !h.newer { h.put(message.clone()) }
-                c.histories.insert(message.room, move h)
-            }
-        }
+        .Message(m) => c.apply_message(m)
         .File(.Changed { room, message, file }) => {
             if c.histories.remove(room) is .Some(h) {
-                if h.find(message) is .Some(at) {
-                    let m = h.rows[at].message.clone()
+                if h.at(message) is .Some(m) {
                     for f in mut m.files { if f.id == file.id { f = file.clone() } }
                     h.put(move m)
                 }
                 c.histories.insert(room, move h)
             }
         }
-        .Message(.Deleted { room, id }) => {
-            if c.histories.remove(room) is .Some(h) {
-                h.drop(id)
-                c.histories.insert(room, move h)
-            }
-        }
         .Contact(_) | .Operator(_) => {}
     }
+}
+
+fn Core.apply_message(mut c: Core, e: model.Message.Event) {
+    let room = match e {
+        .New { message, .. } | .Edited(message) => message.room
+        .Deleted { room, .. } | .Reacted { room, .. } | .ReactionCleared { room, .. } | .Pinned { room, .. } | .Unpinned { room, .. } | .Typing { room, .. } => room
+        .PinsSeen(room) => room
+    }
+    let .Some(h) = c.histories.remove(room) else { return }
+    match e {
+        // With newer messages still on the server this one would stand beside a hole.
+        .New { message, .. } => { if h.find(message.id).is_some() || !h.newer { h.put(message.clone()) } }
+        .Edited(message) => h.edit(message)
+        .Deleted { id, .. } => h.drop(id)
+        .Reacted { id, emoji, user, on, .. } => {
+            if h.at(id) is .Some(m) {
+                m.react(emoji, user, c.me, on)
+                h.put(move m)
+            }
+        }
+        .ReactionCleared { id, emoji, .. } => {
+            if h.at(id) is .Some(m) {
+                m.reactions.retain { r => r.emoji != emoji }
+                h.put(move m)
+            }
+        }
+        .Pinned { id, at_ms, by, .. } => {
+            if h.at(id) is .Some(m) {
+                m.pinned_ms = .Some(at_ms)
+                h.put(move m)
+            }
+            if by != c.me { h.new_pin = true }
+        }
+        .Unpinned { id, .. } => {
+            if h.at(id) is .Some(m) {
+                m.pinned_ms = .None
+                h.put(move m)
+            }
+        }
+        .PinsSeen(_) => h.new_pin = false
+        .Typing { .. } => {}
+    }
+    c.histories.insert(room, move h)
 }
 
 fn Core.leave_place(mut c: Core) {

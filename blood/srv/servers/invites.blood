@@ -37,7 +37,7 @@ pub fn handle_invite(mut w: srv.live.World, who: srv.live.Actor, move cmd: model
     match cmd {
         .Make { key, server, terms, another } => .Yes(.Invite(make_invite(mut w, who, key, server, terms, another)?))
         .List { server } => {
-            srv.live.need(w, who, .Manage, .Server(server))?
+            let _ = srv.live.need_server(w, who, server, .Manage)?
             let out: Vec<model.Invite> = []
             for r in working(server)? { out.push(invite_of(w, r)) }
             .Yes(.Invite(.List(out)))
@@ -47,7 +47,7 @@ pub fn handle_invite(mut w: srv.live.World, who: srv.live.Actor, move cmd: model
             .Yes(.Done)
         }
         .RevokeAll { server } => {
-            srv.live.need(w, who, .Manage, .Server(server))?
+            let _ = srv.live.need_server(w, who, server, .Manage)?
             let rows = working(server)?
             for r in rows { drop_invite(r.code)? }
             .Yes(.Invite(.Revoked { count: rows.len().to_i64() }))
@@ -69,7 +69,7 @@ pub fn tick() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
 }
 
 priv fn make_invite(mut w: srv.live.World, who: srv.live.Actor, key: str, server: model.Id<model.Server>, terms: model.Invite.Terms, another: bool) -> model.Invite.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
-    srv.live.need(w, who, .See, .Server(server))?
+    let _ = srv.live.need_server(w, who, server, .Invite)?
     terms.check()?
     // Sent twice, the second one finds the link of the first, which has the same terms.
     let twice = store.made_before(who.user, key)?.is_some()
@@ -101,10 +101,9 @@ priv fn new_code() -> str needs { std.sys.Random } {
     out
 }
 
-priv fn revoke(w: srv.live.World, who: srv.live.Actor, code: str) needs { sql.Db } fails { sql.Error, model.Refusal } {
+priv fn revoke(w: srv.live.World, who: srv.live.Actor, code: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let .Some(r) = find_invite(code)? else { fail .Missing }
-    srv.live.need(w, who, .See, .Server(r.server))?
-    if r.maker != who.user { srv.live.need(w, who, .Manage, .Server(r.server))? }
+    let _ = srv.live.need_server(w, who, r.server, .RevokeInvite { yours: r.maker == who.user })?
     drop_invite(r.code)?
 }
 
