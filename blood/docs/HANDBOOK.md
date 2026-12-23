@@ -200,8 +200,8 @@ fresh Linux arm64 container (150,000 lines, 4,220 tests: about 1 minute). Build 
 
 ### Landing
 
-`tools/land.py` brings your commits onto the shared branch `experimental/blood-rewrite`: lock, merge, all tests of everybody
-(`tools/all.sh`, 90 s), move the branch. Land every finished piece, several times a day of work, never a week at once. Merge the
+`tools/land.py` brings your commits onto the shared branch `experimental/blood-rewrite`: merge, all tests of everybody
+(`tools/all.sh`, 90 s when the store is warm), then a short lock to move the branch. Land every finished piece, several times a day of work, never a week at once. Merge the
 shared branch into yours whenever you start a new piece. A test that fails after the merge is yours to put right, whoever wrote it;
 when the other side is wrong, fix it there and say so in the commit.
 
