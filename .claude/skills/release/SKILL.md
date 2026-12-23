@@ -1,6 +1,6 @@
 ---
 name: release
-description: Prepare and ship a Gelabber release vX.Y.Z from the development line to main, then complete the Linear milestone and sync main back.
+description: Prepare and ship a Gelabber release vX.Y.Z from the development line to main, then complete the Linear milestone and open the next line.
 disable-model-invocation: true
 ---
 
@@ -90,8 +90,10 @@ line by a pull request that keeps the hotfix commits.
    download links would point at them.
 8. **Planning.** In Linear, complete the milestone, move its open issues to
    the next one, and write the next milestone's goal if it has none.
-9. **Sync** `main` into the development line: branch `sync/main-into-vX.Y`,
-   PR to the development line, keeping the release commits.
+9. **Sync**, only after a hotfix or patch release: `main` into the development
+   line, by a pull request from `sync/main-into-<that line>` that is merged
+   with a merge commit, to keep the release commits. A line cut from `main`
+   after the release (step 10) has them already.
 10. **Next line.** Once `vX.(Y+1)` is cut from `main`, the upgrade test
     (`backend/api/tests/upgrade.rs`) starts from vX.Y.Z's schema there. If
     the release shipped a migration that changes a table or column its
