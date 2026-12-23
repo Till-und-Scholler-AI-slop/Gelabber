@@ -1,0 +1,52 @@
+namespace host.system
+
+test "a key is read from its place on the keyboard and has a number on each system" {
+    let k = Key.read("Ctrl+Shift+KeyM") ?? Key { mods: 0, at: 0 }
+    assert k.mods == CTRL | SHIFT && (k.code(.Mac), k.code(.Windows), k.code(.Linux)) == (0x2E, 0x4D, 50) && k.portal() == "CTRL+SHIFT+m"
+    assert Key.read("F13") is .Some(f) && f.mods == 0 && f.portal() == "F13"
+    assert Key.read("Mouse4") is .Some(m) && m.code(.Mac) == -1 && m.code(.Linux) == 275
+    for bad in ["", "Ctrl+", "Hyper+KeyA", "KeyÄ", "KeyA+Ctrl"] { assert Key.read(bad).is_none() }
+}
+
+test "no two keys share a number" {
+    for on in [app.base.System.Mac, .Windows, .Linux] {
+        let seen: Vec<i32> = []
+        for i in 0..KEYS.len() {
+            let n = Key { mods: 0, at: i.to_u32() }.code(on)
+            assert n == -1 || !seen.contains(n)
+            seen.push(n)
+        }
+    }
+}
+
+test "the window opens as large as last time, or 1280 by 800, and never larger than the screen" {
+    let screen: Vec<Rect> = [Rect { x: 0.0, y: 25.0, w: 1512.0, h: 900.0 }]
+    assert size_of(.None, screen) == (1280.0, 800.0) && size_of(.None, []) == (1280.0, 800.0)
+    assert size_of(.Some(Place { x: 0.0, y: 0.0, w: 900.0, h: 700.0 }), screen) == (900.0, 700.0)
+    assert size_of(.Some(Place { x: 0.0, y: 0.0, w: 3000.0, h: 700.0 }), screen) == (1512.0, 700.0)
+    assert size_of(.Some(Place { x: 0.0, y: 0.0, w: 3.0, h: -1.0 }), screen) == (1280.0, 800.0)
+}
+
+test "a place whose title bar nobody could reach is not used" {
+    let two: Vec<Rect> = [Rect { x: 0.0, y: 25.0, w: 1512.0, h: 900.0 }, Rect { x: 1512.0, y: 0.0, w: 1920.0, h: 1080.0 }]
+    let at = Place { x: 2000.0, y: 100.0, w: 900.0, h: 700.0 }
+    assert is_reachable(at, two)
+    // The second screen is gone.
+    assert !is_reachable(at, [two[0]])
+    assert !is_reachable(Place { x: -850.0, y: 100.0, ..at }, two) && !is_reachable(Place { x: 0.0, y: 1000.0, ..at }, [two[0]]) && !is_reachable(at, [])
+}
+
+/// The colour at a point of the icon, 0 to 255 in each direction.
+fn color(i: Icon, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let at = (y * i.size.to_u64() / 256 * i.size.to_u64() + x * i.size.to_u64() / 256) * 4
+    (i.rgba[at], i.rgba[at + 1], i.rgba[at + 2], i.rgba[at + 3])
+}
+
+test "the tray's icon has a disc for the call on the left and one for unread messages on the right" {
+    let plain = icon(.None, .None, 44)
+    assert plain.rgba.len() == 44 * 44 * 4 && color(plain, 1, 1).3 == 0 && color(plain, 110, 80) == (0xEA, 0x9D, 0x5D, 255)
+    let busy = icon(.On, .Count { n: 2 }, 44)
+    assert color(busy, 60, 170) == (0x4C, 0xB8, 0x6C, 255) && color(busy, 196, 196) == (0xE5, 0x48, 0x4D, 255)
+    let quiet = icon(.Silent, .Some, 44)
+    assert color(quiet, 60, 170) == (0xE5, 0x48, 0x4D, 255) && color(quiet, 60, 196) == (255, 255, 255, 255) && color(quiet, 196, 196) == (0xF2, 0xF3, 0xF4, 255)
+}

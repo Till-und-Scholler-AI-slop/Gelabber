@@ -21,15 +21,16 @@ pub struct Seen { session: str, seq: u64 }
 
 @derive(Eq, Show, std.Json)
 pub enum FromServer {
-    /// The client starts from nothing.
-    Welcome { session: str, seq: u64, start: Start }
+    /// The client starts from nothing. `release` is the version of the server.
+    Welcome { session: str, seq: u64, release: str, start: Start }
     /// The client missed nothing that does not follow now as `Event`s.
     Back { seq: u64 }
     /// The client is too old and has to load anew.
     Outdated { version: u32 }
     Yes { id: u64, reply: Reply }
     /// With the id 0 and before anything else: there is no session behind the connection, and it ends.
-    No { id: u64, refusal: Refusal }
+    /// `reference` is there when the server failed. The operator finds the same digits in the log.
+    No { id: u64, refusal: Refusal, reference: str = "" }
     Event { seq: u64, event: Event }
     /// True only now and never repeated, so it has no number.
     Passing { event: Event }

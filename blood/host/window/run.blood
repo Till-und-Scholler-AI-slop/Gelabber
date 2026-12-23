@@ -14,6 +14,8 @@ pub service System {
     fn browse(href: str);
     /// Shows a file in the folder that it lies in.
     fn reveal(path: str);
+    /// Everything that only a program on the desktop can do.
+    fn order(o: app.base.DeskOrder);
 }
 
 /// The bells between the window and the threads behind it.
@@ -118,6 +120,7 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client) needs 
             .Paste { id } => if System.paste() is .Some(text) { tell(mut r, mut c, .Edit { id, op: .Type { text } }) }
             .Browse { href } => System.browse(href)
             .Reveal { path } => System.reveal(path)
+            .Order(o) => System.order(o)
             .Choose { id } => {
                 let files: Vec<Chosen> = []
                 for path in System.choose() { files.push(Chosen { path: path.clone(), size: System.size(path) }) }
