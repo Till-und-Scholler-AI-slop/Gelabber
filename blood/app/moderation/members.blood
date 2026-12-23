@@ -1,0 +1,173 @@
+/// The list of members in the settings of a server.
+namespace app.moderation
+
+/// The members as the page lists them.
+pub fn listed(s: State, c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Id<model.User>> {
+    let .Some(r) = c.realms.get_view(server) else { return [] }
+    let find = std.text.lower(s.members.find.trim())
+    let named: Vec<(str, i64, model.Id<model.User>)> = []
+    for seat in r.members.values_view() {
+        let m: view model.Member = seat.member
+        let fits = match s.members.held { .Any => true, .None => m.roles.is_empty(), .Role(role) => m.roles.contains(role) }
+        if !fits { continue }
+        if s.members.invite is .Some(code) {
+            let through = match s.members.came.get_view(m.user) { .Some(.Link { code: x, .. }) => x == code, _ => false }
+            if !through { continue }
+        }
+        let name = std.text.lower(c.person(m.user))
+        if !find.is_empty() && !name.contains(find) {
+            let .Some(p) = c.people.get_view(m.user) else { continue }
+            if !std.text.lower(p.name).contains(find) && !p.username.contains(find) { continue }
+        }
+        named.push((move name, m.joined_ms, m.user))
+    }
+    match s.members.sort {
+        .Oldest => named.sort_by { a, b => a.1.cmp(b.1) }
+        .Newest => named.sort_by { a, b => b.1.cmp(a.1) }
+        .Name => named.sort_by { a, b => a.0.cmp(b.0) }
+    }
+    let out: Vec<model.Id<model.User>> = []
+    for n in named { out.push(n.2) }
+    out
+}
+
+/// The invites through which somebody here came, by their code.
+fn invites(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for came in s.members.came.values_view() { if came is .Link { code, .. } && !out.contains(code) { out.push(code.clone()) } }
+    out.sort()
+    out
+}
+
+fn draw_members(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    let .Some(realm) = c.realms.get_view(server) else { return }
+    let moderates = c.can(server, .ManageJoins)
+    b.el(.Row, "mod-head") { mut b =>
+        b.words(.Status, "mod-hint", lang.moderation.people(c.language, realm.members.len()))
+        if moderates { kit.button(mut b, kit.Button { label: c.t(lang.moderation.PRUNE) }, .Prune) }
+    }
+    filters(s, c, realm.board.roles, mut b)
+    if !s.members.ticked.is_empty() { bar(s, c, server, realm.board.roles, mut b) }
+    let all = listed(s, c, server)
+    if all.is_empty() {
+        b.words(.Status, "field-hint", c.t(lang.moderation.NOBODY))
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "mod-rows", label: c.t(lang.moderation.MEMBERS) })
+    for i in 0..std.num.min(all.len(), s.members.shown) { row(s, c, server, realm, all[i], mut b) }
+    b.leave()
+    if all.len() > s.members.shown { kit.button(mut b, kit.Button { label: c.t(lang.moderation.MORE) }, .More) }
+}
+
+fn filters(s: State, c: app.base.Core, roles: Vec<model.Role>, mut b: view.Build<Msg>) {
+    kit.search(mut b, kit.Search { label: c.t(lang.moderation.FIND), value: s.members.find.clone(), key: 5 }, .Find { text: "" })
+    b.enter(view.Node { kind: .Row, look: if c.shape is .Phone { "mod-filters-phone" } else { "mod-filters" }, key: 6 })
+    let sorts: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.moderation.OLDEST) }, kit.Choice { label: c.t(lang.moderation.NEWEST) }, kit.Choice { label: c.t(lang.moderation.BY_NAME) }]
+    kit.select(mut b, kit.Select { label: c.t(lang.moderation.SORT), of: move sorts, at: .Some(match s.members.sort { .Oldest => 0, .Newest => 1, .Name => 2 }), key: 7101 }) { i => Msg.Sort(SORTS[i]) }
+
+    let held: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.moderation.ALL_ROLES) }, kit.Choice { label: c.t(lang.moderation.NO_ROLE) }]
+    let at: u64 = match s.members.held { .None => 1, _ => 0 }
+    for i in 0..roles.len() {
+        held.push(kit.Choice { label: roles[i].name.clone() })
+        if s.members.held == Held.Role(roles[i].id) { at = i + 2 }
+    }
+    kit.select(mut b, kit.Select { label: c.t(lang.moderation.ROLE), of: move held, at: .Some(at), key: 7102 }) { i => Msg.Held(if i == 0 { .Any } else if i == 1 { .None } else { .Role(roles[i - 2].id) }) }
+
+    let codes = invites(s)
+    if !codes.is_empty() {
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.moderation.ALL_INVITES) }]
+        let now: u64 = 0
+        for i in 0..codes.len() {
+            of.push(kit.Choice { label: codes[i].clone() })
+            if s.members.invite == .Some(codes[i].clone()) { now = i + 1 }
+        }
+        kit.select(mut b, kit.Select { label: c.t(lang.moderation.INVITE), of: move of, at: .Some(now), key: 7103 }) { i => Msg.Invite(if i == 0 { .None } else { .Some(codes[i - 1].clone()) }) }
+    }
+    b.leave()
+}
+
+const SORTS: [Sort; 3] = [.Oldest, .Newest, .Name]
+
+/// What can be done with everybody who is ticked.
+fn bar(s: State, c: app.base.Core, server: model.Id<model.Server>, roles: Vec<model.Role>, mut b: view.Build<Msg>) {
+    let users = s.members.ticked.clone()
+    b.enter(view.Node { kind: .Group, look: "mod-bar", label: c.t(lang.moderation.CHOSEN), key: 7 })
+    b.words(.Status, "grow", lang.moderation.chosen(c.language, users.len()))
+    if c.can(server, .Manage) && !roles.is_empty() {
+        kit.menu_button(mut b, kit.Button { label: c.t(lang.moderation.GIVE_ROLE) }, 7104) { mut b =>
+            for r in roles { kit.menu_row(mut b, kit.Item { label: r.name.clone(), key: view.mix(r.id.n.to_u64(), 1) | 1 }, .Give { role: r.id, users: users.clone(), on: true }) }
+        }
+    }
+    if c.can(server, .ManageJoins) {
+        kit.button(mut b, kit.Button { label: "${c.t(lang.moderation.TAKE_OUT)} …" }, .Act { deed: .Remove, users: users.clone() })
+        kit.button(mut b, kit.Button { label: "${c.t(lang.moderation.BAN)} …", tone: .Danger }, .Act { deed: .Ban, users: users.clone() })
+    }
+    kit.button(mut b, kit.Button { label: c.t(lang.moderation.CLEAR), tone: .Bare, icon: "close", words: false }, .Untick)
+    b.leave()
+}
+
+fn row(s: State, c: app.base.Core, server: model.Id<model.Server>, realm: app.base.Realm, user: model.Id<model.User>, mut b: view.Build<Msg>) {
+    let .Some(m) = c.member(server, user) else { return }
+    let phone = c.shape is .Phone
+    let name = c.person(user)
+    let owner = realm.server.owner == user
+    let bot = match c.people.get_view(user) { .Some(p) => p.bot, .None => false }
+    b.enter(view.Node { kind: .Item, look: "mod-row", key: view.mix(user.n.to_u64(), 1) | 1 })
+    let on = s.members.ticked.contains(user)
+    let ticks = !owner && !bot && user != c.me
+    if c.can(server, .ManageJoins) || c.can(server, .Manage) {
+        if ticks {
+            let press = b.on(.Press, .Tick(user))
+            b.enter(view.Node { kind: .Check, look: "mod-tick", label: lang.moderation.choose(c.language, name), flags: if on { view.CHECKED } else { 0 }, on: [press] })
+            kit.tick(mut b, on, false)
+            b.leave()
+        } else { b.leaf(view.Node { kind: .Col, look: "mod-gap", flags: view.QUIET }) }
+    }
+    kit.avatar(mut b, name, user.n, 32)
+    b.enter(view.Node { kind: .Row, look: if phone { "mod-cells-phone" } else { "mod-cells" } })
+    b.el(.Col, "mod-lines") { mut b =>
+        b.el(.Row, "mod-names") { mut b =>
+            b.words(.Para, "mod-name", name)
+            if owner { kit.chip(mut b, c.t(lang.moderation.OWNER)) }
+            if bot { kit.chip(mut b, c.t(lang.moderation.BOT)) }
+            if blocked(s, c, m) { mark(mut b, "warning", c.t(lang.moderation.BLOCKED_NAME)) }
+            if timeout_of(c, server, user) is .Some(end) { mark(mut b, "clock", lang.moderation.timeout_until(c.language, c.when(end))) }
+        }
+        if c.people.get_view(user) is .Some(p) { b.words(.Para, "field-hint", "@${p.username}") }
+    }
+    b.el(.Col, if phone { "mod-lines" } else { "mod-came" }) { mut b =>
+        b.words(.Para, "mod-small", lang.moderation.joined(c.language, lang.Moment.at(m.joined_ms, c.zone_min).date(c.language)))
+        if s.members.came.get_view(user) is .Some(came) {
+            let by = match came { .Link { by: .Some(u), .. } => c.person(u), _ => "" }
+            b.words(.Para, "field-hint", lang.moderation.came(c.language, came, by))
+        }
+    }
+    b.el(.Row, if phone { "mod-roles-phone" } else { "mod-roles" }) { mut b => for r in realm.board.roles { if m.roles.contains(r.id) { role_chip(r, mut b) } } }
+    b.leave()
+    if has_rows(c, server, user) {
+        kit.menu_button(mut b, kit.Button { label: lang.moderation.menu(c.language, name), icon: "more", words: false, tone: .Bare, small: true }, view.mix(user.n.to_u64(), 62)) { mut b => person_rows(c, server, user, mut b) }
+    } else if !phone { b.leaf(view.Node { kind: .Col, look: "mod-gap", flags: view.QUIET }) }
+    b.leave()
+}
+
+fn role_chip(r: model.Role, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Row, look: "mod-role", key: view.mix(r.id.n.to_u64(), 1) | 1 })
+    kit.swatch(mut b, r.colour)
+    b.words(.Para, "mod-role-name", r.name)
+    b.leave()
+}
+
+fn mark(mut b: view.Build<Msg>, icon: str, what: str) {
+    b.enter(view.Node { kind: .Row, look: "mod-mark", label: what.clone(), more: kit.extras(what, "", "") })
+    kit.icon(mut b, icon, 14)
+    b.leave()
+}
+
+/// Names from before a word was blocked stay, and moderators see them.
+fn blocked(s: State, c: app.base.Core, m: model.Member) -> bool {
+    let .Some(words) = s.guard.words else { return false }
+    if words.is_empty() { return false }
+    if m.name is .Some(n) && model.Safety.blocks(words, n) { return true }
+    match c.people.get_view(m.user) { .Some(p) => model.Safety.blocks(words, p.name) || model.Safety.blocks(words, p.username), .None => false }
+}

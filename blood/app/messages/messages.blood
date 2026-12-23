@@ -54,6 +54,7 @@ pub enum Msg {
     AskDelete(model.Id<model.Message>)
     Delete
     KeepIt
+    Report { id: model.Id<model.Message>, flag: bool }
     Picture(model.Id<model.Message>, u64)
     ClosePicture
     /// Only in the desktop program: the file opens in the program that the system has for it.
@@ -127,6 +128,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .StopEdit => {
             s.editing = .None
             c.fx.push(.Write)
+        }
+        .Report { id, flag } => {
+            s.menu = .None
+            c.report(.Message(id), flag)
         }
         .KeepUnread(id) => {
             s.menu = .None
@@ -297,7 +302,7 @@ fn show_aim(room: model.Id<model.Room>, mut c: app.base.Core) -> bool {
     c.aim = .None
     // Until the host has scrolled there and says where the end is.
     c.newest = false
-    if still { c.bring(list_key(room), row) } else { c.reveal(list_key(room), row) }
+    if still { c.bring(feed_key(room), row) } else { c.reveal(feed_key(room), row) }
     true
 }
 

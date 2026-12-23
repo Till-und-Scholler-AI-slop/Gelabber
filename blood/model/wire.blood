@@ -46,6 +46,11 @@ pub enum Command {
     Server(Server.Command)
     Invite(Invite.Command)
     Message(Message.Command)
+    Role(Role.Command)
+    Member(Member.Command)
+    Safety(Safety.Command)
+    Report(Report.Command)
+    Audit(Audit.Command)
     Notify(Notify.Command)
     Search(Search.Command)
     Contact(Contact.Command)
@@ -61,6 +66,11 @@ pub enum Reply {
     Server(Server.Reply)
     Invite(Invite.Reply)
     Message(Message.Reply)
+    Role(Role.Reply)
+    Member(Member.Reply)
+    Safety(Safety.Reply)
+    Report(Report.Reply)
+    Audit(Audit.Reply)
     Notify(Notify.Reply)
     Search(Search.Reply)
     Contact(Contact.Reply)
@@ -74,6 +84,7 @@ pub enum Event {
     Account(Account.Event)
     Server(Server.Event)
     Message(Message.Event)
+    Report(Report.Event)
     Notify(Notify.Event)
     Contact(Contact.Event)
     Operator(Operator.Event)
@@ -104,6 +115,8 @@ pub enum Refusal {
     /// It does not exist, or this person may not know that it does.
     Missing
     Forbidden
+    /// With what the moderator wrote for them, or nothing.
+    Banned { reason: str }
     /// They see it, but may not do this.
     Denied(Denial)
     TooOften { wait_ms: u64 }
@@ -129,10 +142,17 @@ pub enum Field {
     Key
     Code
     Emoji
+    Colour
+    Icon
+    Roles
+    People
+    Line
+    Word
+    Pronouns
+    Choice
     Alt
     Hours
     Uses
-    Roles
     Reason
     End
     Setting(Setting)

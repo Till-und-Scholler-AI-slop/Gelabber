@@ -1,0 +1,156 @@
+/// What moderators do to members, the lists of members and bans, and the guard against raids.
+namespace lang.moderation
+
+pub const MEMBERS: lang.Text = lang.Text { de: "Mitglieder", en: "Members" }
+pub const BANS: lang.Text = lang.Text { de: "Sperren", en: "Bans" }
+pub const SAFETY: lang.Text = lang.Text { de: "Sicherheit", en: "Safety" }
+
+pub const REMOVE: lang.Text = lang.Text { de: "Vom Server entfernen", en: "Remove from server" }
+pub const BAN: lang.Text = lang.Text { de: "Sperren", en: "Ban" }
+pub const TIME_OUT: lang.Text = lang.Text { de: "Auszeit geben", en: "Give timeout" }
+pub const LIFT: lang.Text = lang.Text { de: "Auszeit aufheben", en: "Lift timeout" }
+pub const RESET_NAME: lang.Text = lang.Text { de: "Spitznamen zurücksetzen", en: "Reset nickname" }
+pub const ROLES: lang.Text = lang.Text { de: "Rollen", en: "Roles" }
+pub const NO_ROLES: lang.Text = lang.Text { de: "Noch keine Rollen.", en: "No roles yet." }
+
+pub const REASON: lang.Text = lang.Text { de: "Grund (optional)", en: "Reason (optional)" }
+pub const REASON_HINT: lang.Text = lang.Text { de: "Steht im Protokoll des Servers.", en: "Shown in the server's audit log." }
+pub const REASON_BAN: lang.Text = lang.Text { de: "Steht im Protokoll des Servers. Die gesperrte Person sieht ihn, wenn sie wieder beitreten will.", en: "Shown in the server's audit log. The banned person sees it when they try to rejoin." }
+pub const REMOVE_TEXT: lang.Text = lang.Text { de: "Mit einer neuen Einladung ist ein erneuter Beitritt möglich.", en: "They can rejoin with a new invite." }
+pub const BAN_TEXT: lang.Text = lang.Text { de: "Ein erneuter Beitritt ist dann nicht möglich, auch nicht mit einer Einladung.", en: "They can't rejoin, not even with an invite." }
+pub const LENGTH: lang.Text = lang.Text { de: "Dauer", en: "Length" }
+pub const WIPE: lang.Text = lang.Text { de: "Nachrichten löschen", en: "Delete messages" }
+pub const REMOVED: lang.Text = lang.Text { de: "Entfernt.", en: "Removed." }
+pub const BANNED: lang.Text = lang.Text { de: "Gesperrt.", en: "Banned." }
+
+pub fn wipe(ms: i64) -> lang.Text {
+    if ms == 0 { return lang.Text { de: "Keine", en: "None" } }
+    if ms == 3_600_000 { return lang.Text { de: "Letzte Stunde", en: "Last hour" } }
+    if ms == 86_400_000 { return lang.Text { de: "Letzte 24 Stunden", en: "Last 24 hours" } }
+    lang.Text { de: "Letzte 7 Tage", en: "Last 7 days" }
+}
+
+pub fn time_out_text(l: model.Language, name: str) -> str {
+    match l {
+        .German => "Bis zum Ende kann $name auf diesem Server nicht schreiben, reagieren oder Sprachkanälen beitreten."
+        .English => "Until it ends, $name can't write, react or join voice channels on this server."
+    }
+}
+
+/// The people in one dialog, when they are more than one.
+pub fn people(l: model.Language, n: u64) -> str {
+    match l { .German => if n == 1 { "1 Mitglied" } else { "$n Mitglieder" }, .English => if n == 1 { "1 member" } else { "$n members" } }
+}
+
+pub fn menu(l: model.Language, name: str) -> str { match l { .German => "Aktionen für $name", .English => "Actions for $name" } }
+pub fn spared(l: model.Language, names: str) -> str { match l { .German => "Nicht möglich bei: $names", .English => "Not possible for: $names" } }
+pub fn timeout_until(l: model.Language, when: str) -> str { match l { .German => "Auszeit bis $when", .English => "Timeout until $when" } }
+
+pub const FIND: lang.Text = lang.Text { de: "Mitglieder suchen", en: "Search members" }
+pub const SORT: lang.Text = lang.Text { de: "Sortierung", en: "Sort" }
+pub const OLDEST: lang.Text = lang.Text { de: "Älteste zuerst", en: "Oldest first" }
+pub const NEWEST: lang.Text = lang.Text { de: "Neueste zuerst", en: "Newest first" }
+pub const BY_NAME: lang.Text = lang.Text { de: "Name A–Z", en: "Name A–Z" }
+pub const ROLE: lang.Text = lang.Text { de: "Rolle", en: "Role" }
+pub const ALL_ROLES: lang.Text = lang.Text { de: "Alle Rollen", en: "All roles" }
+pub const NO_ROLE: lang.Text = lang.Text { de: "Keine Rolle", en: "No role" }
+pub const INVITE: lang.Text = lang.Text { de: "Einladung", en: "Invite" }
+pub const ALL_INVITES: lang.Text = lang.Text { de: "Alle Einladungen", en: "All invites" }
+pub const NOBODY: lang.Text = lang.Text { de: "Keine Mitglieder gefunden.", en: "No members match." }
+pub const MORE: lang.Text = lang.Text { de: "Mehr anzeigen", en: "Show more" }
+pub const BLOCKED_NAME: lang.Text = lang.Text { de: "Der Name enthält ein gesperrtes Wort", en: "The name contains a blocked word" }
+pub const CHOSEN: lang.Text = lang.Text { de: "Ausgewählte Mitglieder", en: "Selected members" }
+pub const GIVE_ROLE: lang.Text = lang.Text { de: "Rolle geben", en: "Give role" }
+pub const TAKE_OUT: lang.Text = lang.Text { de: "Entfernen", en: "Remove" }
+pub const CLEAR: lang.Text = lang.Text { de: "Auswahl aufheben", en: "Clear selection" }
+pub const OWNER: lang.Text = lang.Text { de: "Inhaber", en: "Owner" }
+pub const BOT: lang.Text = lang.Text { de: "Bot", en: "Bot" }
+
+pub fn joined(l: model.Language, date: str) -> str { match l { .German => "Beigetreten am $date", .English => "Joined $date" } }
+pub fn chosen(l: model.Language, n: u64) -> str { match l { .German => "$n ausgewählt", .English => "$n selected" } }
+pub fn choose(l: model.Language, name: str) -> str { match l { .German => "$name auswählen", .English => "Select $name" } }
+
+pub fn came(l: model.Language, c: model.Came, by: str) -> str {
+    match c {
+        .Unknown => lang.Text { de: "Unbekannt", en: "Unknown" }.to(l)
+        .Founder => lang.Text { de: "Hat den Server erstellt", en: "Created the server" }.to(l)
+        .Directory => lang.Text { de: "Verzeichnis", en: "Directory" }.to(l)
+        .Asked => lang.Text { de: "Beitrittsanfrage", en: "Join request" }.to(l)
+        .Link { code, .. } => match l {
+            .German => if by.is_empty() { "Einladung $code" } else { "Einladung $code von $by" }
+            .English => if by.is_empty() { "Invite $code" } else { "Invite $code by $by" }
+        }
+    }
+}
+
+pub const PRUNE: lang.Text = lang.Text { de: "Inaktive entfernen", en: "Remove inactive" }
+pub const PRUNE_TITLE: lang.Text = lang.Text { de: "Inaktive Mitglieder entfernen", en: "Remove inactive members" }
+pub const PRUNE_HINT: lang.Text = lang.Text { de: "Entfernt Mitglieder, die in dieser Zeit keine Nachricht geschrieben, nicht reagiert und keinen Sprachkanal betreten haben. Sie werden nicht gesperrt und können mit einer Einladung wieder beitreten.", en: "Removes members who in that time sent no message, gave no reaction and joined no voice channel. They are not banned and can rejoin with an invite." }
+pub const PRUNE_FOR: lang.Text = lang.Text { de: "Zeitraum ohne Aktivität", en: "Inactive for" }
+pub const PRUNE_ROLES: lang.Text = lang.Text { de: "Mitglieder mit Rollen einbeziehen", en: "Include members with roles" }
+pub const PRUNE_NEVER: lang.Text = lang.Text { de: "Nie den Inhaber, dich oder wer so hoch steht wie du oder höher.", en: "Never the owner, you, or anyone ranked as high as you or higher." }
+pub const COUNTING: lang.Text = lang.Text { de: "Wird gezählt …", en: "Counting…" }
+
+pub fn days(l: model.Language, ms: i64) -> str { match l { .German => "${ms / 86_400_000} Tage", .English => "${ms / 86_400_000} days" } }
+pub fn prunes(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "Das entfernt 1 Mitglied." } else { "Das entfernt $n Mitglieder." }, .English => if n == 1 { "This removes 1 member." } else { "This removes $n members." } } }
+pub fn prune_yes(l: model.Language, n: u64) -> str { match l { .German => "${people(l, n)} entfernen", .English => "Remove ${people(l, n)}" } }
+pub fn pruned(l: model.Language, n: u64) -> str { match l { .German => "${people(l, n)} entfernt.", .English => "Removed ${people(l, n)}." } }
+
+pub const BANS_HINT: lang.Text = lang.Text { de: "Eine Sperre gilt für das Konto. Gelabber speichert dafür keine IP-Adressen oder Gerätedaten. Mit einem zweiten Konto kann jemand über eine noch gültige Einladung wieder beitreten.", en: "A ban applies to the account. Gelabber stores no IP addresses or device data for it. With a second account someone can rejoin through an invite that still works." }
+pub const NO_BANS: lang.Text = lang.Text { de: "Niemand ist gesperrt.", en: "Nobody is banned." }
+pub const NO_BANS_TEXT: lang.Text = lang.Text { de: "Wen du sperrst, der steht hier mit Grund.", en: "People you ban are listed here with the reason." }
+pub const UNBAN: lang.Text = lang.Text { de: "Entsperren", en: "Unban" }
+pub const UNBAN_TEXT: lang.Text = lang.Text { de: "Ein Beitritt mit einer Einladung ist dann wieder möglich.", en: "They can then join again with an invite." }
+
+pub fn unban(l: model.Language, name: str) -> str { match l { .German => "$name wieder zulassen?", .English => "Let $name back in?" } }
+pub fn unban_name(l: model.Language, name: str) -> str { match l { .German => "$name entsperren", .English => "Unban $name" } }
+pub fn banned_by(l: model.Language, by: str, when: str) -> str {
+    match l {
+        .German => if by.is_empty() { "Von einem gelöschten Konto gesperrt am $when" } else { "Von $by gesperrt am $when" }
+        .English => if by.is_empty() { "Banned by a deleted account on $when" } else { "Banned by $by on $when" }
+    }
+}
+
+pub const OFF: lang.Text = lang.Text { de: "Aus", en: "Off" }
+pub const NEWCOMERS: lang.Text = lang.Text { de: "Neue Mitglieder", en: "New members" }
+pub const NAMES: lang.Text = lang.Text { de: "Nachrichten und Namen", en: "Messages and names" }
+pub const WAIT: lang.Text = lang.Text { de: "Wartezeit für neue Mitglieder", en: "Waiting period for new members" }
+pub const WAIT_HINT: lang.Text = lang.Text { de: "So lange können neue Mitglieder nur lesen. Mitglieder mit einer Rolle warten nicht.", en: "New members can only read for this long. Members with a role don't wait." }
+pub const AGE: lang.Text = lang.Text { de: "Konto muss älter sein als", en: "Account must be older than" }
+pub const AGE_HINT: lang.Text = lang.Text { de: "Bis dahin können Mitglieder mit jüngeren Konten nur lesen. Mitglieder mit einer Rolle sind ausgenommen.", en: "Until then, members with younger accounts can only read. Members with a role are exempt." }
+pub const MENTIONS: lang.Text = lang.Text { de: "Erwähnungen pro Nachricht", en: "Mentions per message" }
+pub const MENTIONS_HINT: lang.Text = lang.Text { de: "5 bis 100, leer für kein Limit. Wer den Server verwaltet oder moderiert, ist ausgenommen.", en: "5 to 100, empty for no limit. Whoever manages or moderates the server is exempt." }
+pub const MENTIONS_WRONG: lang.Text = lang.Text { de: "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer.", en: "Enter a number from 5 to 100 or leave the field empty." }
+pub const WORDS: lang.Text = lang.Text { de: "Gesperrte Wörter in Namen", en: "Blocked words in names" }
+pub const WORDS_HINT: lang.Text = lang.Text { de: "Ein Wort pro Zeile, höchstens 100. Ein Wort zählt auch innerhalb eines längeren und in jeder Schreibweise. Wer so heißt, kann nicht beitreten.", en: "One word per line, up to 100. A word also counts inside a longer one and in any case. People with such a name cannot join." }
+
+pub const PAUSE: lang.Text = lang.Text { de: "Beitritte pausieren", en: "Pause joins" }
+pub const PAUSE_HINT: lang.Text = lang.Text { de: "Niemand kommt auf den Server, weder mit einer Einladung noch über das Verzeichnis oder eine Anfrage.", en: "Nobody gets into the server, neither with an invite nor through the directory or a request." }
+pub const PAUSE_TALKS: lang.Text = lang.Text { de: "Auch neue Direktnachrichten pausieren", en: "Also pause new direct messages" }
+pub const PAUSE_TALKS_HINT: lang.Text = lang.Text { de: "Gilt für Mitglieder, die nicht befreundet sind und keinen anderen Server teilen.", en: "For members who are not friends and share no other server." }
+pub const RESUME: lang.Text = lang.Text { de: "Wieder öffnen", en: "Open again" }
+pub const UNTIL_RESUMED: lang.Text = lang.Text { de: "Bis ich wieder öffne", en: "Until I open again" }
+
+pub fn paused(l: model.Language, until: str) -> str {
+    match l {
+        .German => if until.is_empty() { "Beitritte sind pausiert." } else { "Beitritte sind bis $until pausiert." }
+        .English => if until.is_empty() { "Joins are paused." } else { "Joins are paused until $until." }
+    }
+}
+
+/// What stands in place of the message field.
+pub fn held(l: model.Language, d: model.Denial, when: str) -> str {
+    match d {
+        .TimedOut { .. } => match l { .German => "Du hast eine Auszeit bis $when. Bis dahin kannst du hier nur lesen.", .English => "You are timed out until $when. Until then you can only read here." }
+        .Waiting { .. } => match l { .German => "Neue Mitglieder können hier zuerst nur lesen. Ab $when kannst du schreiben.", .English => "New members can only read here at first. You can write from $when." }
+        _ => lang.denial(l, d)
+    }
+}
+
+pub fn only_these_write(l: model.Language, roles: Vec<str>) -> str {
+    let names = std.text.join(roles, ", ")
+    match l {
+        .German => if roles.is_empty() { "In diesem Kanal schreiben nur der Inhaber und Administratoren." } else { "In diesem Kanal schreiben nur: $names." }
+        .English => if roles.is_empty() { "Only the owner and administrators write in this channel." } else { "Only these write in this channel: $names." }
+    }
+}
