@@ -96,6 +96,7 @@ struct CardRow {
     author_name: String,
     author_avatar_url: Option<String>,
     author_deleted: bool,
+    author_bot: bool,
     created_at: DateTime<Utc>,
     last_activity_at: DateTime<Utc>,
     first_message_id: Option<Uuid>,
@@ -122,6 +123,7 @@ impl CardRow {
                 name: self.author_name,
                 avatar_url: self.author_avatar_url,
                 deleted: self.author_deleted,
+                bot: self.author_bot,
             },
             created_at: self.created_at,
             last_activity_at: self.last_activity_at,
@@ -147,7 +149,8 @@ macro_rules! cards {
     () => {
         "SELECT p.channel_id AS id, c.server_id, p.forum_id, c.name AS title, \
              p.author_id, u.name AS author_name, u.avatar_url AS author_avatar_url, \
-             u.deleted_at IS NOT NULL AS author_deleted, p.created_at, p.last_activity_at, \
+             u.deleted_at IS NOT NULL AS author_deleted, u.kind = 'bot' AS author_bot, \
+             p.created_at, p.last_activity_at, \
              p.first_message_id, m.content, \
              (SELECT count(*) FROM attachments a WHERE a.message_id = p.first_message_id) \
                  + (m.gif IS NOT NULL)::int AS files, \

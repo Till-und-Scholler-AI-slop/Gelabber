@@ -27,8 +27,7 @@ export function channelStart(
   return {
     audience: audienceOf(server, channel),
     edit: can(server, "manage_channels"),
-    invite:
-      empty && peopleCount(server) === 1 && can(server, "create_invites"),
+    invite: empty && peopleCount(server) === 1 && can(server, "create_invites"),
   };
 }
 
