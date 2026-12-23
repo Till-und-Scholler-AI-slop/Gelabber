@@ -633,13 +633,13 @@ gm_engine* gm_engine_new(const char* optionsJson)
 		                    .Build(webrtc::CreateEnvironment(std::make_unique<ApmFieldTrials>()));
 		if (!processing)
 			throw std::runtime_error("failed to create audio processing");
-		gelabber::SystemEcho::Open openSystemSound;
+		gelabber::SystemEcho::System systemSound;
 		MonitoringAudioDevice::OpenRaw openRawMicrophone;
 #if defined(WEBRTC_WIN)
-		openSystemSound   = gelabber::CaptureSystemSound;
+		systemSound       = { gelabber::CaptureSystemSound, gelabber::DefaultOutput };
 		openRawMicrophone = gelabber::CaptureRawMicrophone;
 #endif
-		engine->apm = webrtc::make_ref_counted<EchoReferenceProcessing>(processing, std::move(openSystemSound));
+		engine->apm = webrtc::make_ref_counted<EchoReferenceProcessing>(processing, std::move(systemSound));
 		engine->capture = std::make_unique<CaptureTransport>(engine->apm.get(), engine->dsp, engine->microphones);
 
 		webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
@@ -679,7 +679,8 @@ gm_engine* gm_engine_new(const char* optionsJson)
 			  engine->adm,
 			  engine->capture.get(),
 			  std::move(openRawMicrophone),
-			  [apm = engine->apm](bool on) { apm->Echo().SetCapturing(on); });
+			  [apm = engine->apm](bool on) { apm->Echo().SetCapturing(on); },
+			  [apm = engine->apm](bool on) { apm->Echo().SetPlaying(on); });
 			adm             = engine->monitor;
 		}
 
@@ -852,15 +853,14 @@ int gm_audio_configure(gm_engine* engine, const char* optionsJson)
 					error = "unknown output device " + id;
 					return;
 				}
-				// The monitor passes playout through: the voice pipeline sees
-				// the module's own state and starts it again for its next
-				// stream.
+				// The device side: the voice pipeline sees the module's own
+				// state and starts it again for its next stream.
 				const bool wanted = adm.Playing();
 				const gelabber::DeviceOps ops{
-					[&] { return adm.StopPlayout(); },
+					[&] { return monitor.ClosePlayout(); },
 					[&] { return adm.PlayoutIsInitialized(); },
 					[&](int device) { return SelectPlayoutDevice(adm, device); },
-					[&] { return adm.InitPlayout(); },
+					[&] { return monitor.OpenPlayout(); },
 					[&] { return adm.StartPlayout(); },
 				};
 				const bool previousListed = FindAudioDevice(devices, outputId).has_value();

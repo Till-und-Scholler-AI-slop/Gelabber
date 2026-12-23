@@ -147,10 +147,12 @@ namespace gelabber
 		if (!inner)
 			throw std::runtime_error("failed to create audio processing");
 		auto processing = webrtc::make_ref_counted<EchoReferenceProcessing>(
-		  inner, [&system](const std::string&, SoundCapture::Events events) {
-			  system = std::move(events);
-			  return std::make_unique<NoDevice>();
-		  });
+		  inner,
+		  SystemEcho::System{ [&system](const std::string&, SoundCapture::Events events) {
+			                     system = std::move(events);
+			                     return std::make_unique<NoDevice>();
+		                     },
+		                      {} });
 		auto config                      = processing->GetConfig();
 		config.echo_canceller.enabled    = true;
 		config.high_pass_filter.enabled  = true;

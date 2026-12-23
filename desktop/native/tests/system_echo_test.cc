@@ -33,6 +33,8 @@ namespace
 	struct Device
 	{
 		std::vector<std::string> opened;
+		// The endpoint that is the system's default.
+		std::string standard{ "speakers" };
 		int open{ 0 };
 		SoundCapture::Events events;
 
@@ -49,20 +51,21 @@ namespace
 			Device& device;
 		};
 
-		SystemEcho::Open Open()
+		SystemEcho::System System()
 		{
-			return [this](const std::string& output, SoundCapture::Events to) {
-				opened.push_back(output);
-				events = std::move(to);
-				return std::make_unique<Capture>(*this);
-			};
+			return { [this](const std::string& output, SoundCapture::Events to) {
+				        opened.push_back(output);
+				        events = std::move(to);
+				        return std::make_unique<Capture>(*this);
+			        },
+				     [this] { return standard; } };
 		}
 	};
 
 	void TheReferenceIsTheSystemOnlyWhereItHasAUse()
 	{
 		Device device;
-		SystemEcho echo(device.Open(), [](const float* const*, int) {});
+		SystemEcho echo(device.System(), [](const float* const*, int) {});
 		echo.SetOutput("speakers");
 		echo.SetEchoCancellation(true);
 		echo.SetCapturing(true);
@@ -91,10 +94,48 @@ namespace
 		Expect(device.open == 0 && echo.State() == std::string("playout"), "nor with the switch off");
 	}
 
+	// The call plays on the system's default ("") and the person picks another
+	// one meanwhile.
+	void TheReferenceIsWhereThePlayoutIs()
+	{
+		using Outputs = std::vector<std::string>;
+		Device device;
+		SystemEcho echo(device.System(), [](const float* const*, int) {});
+		echo.SetEchoCancellation(true);
+		echo.SetCapturing(true);
+		echo.SetWanted(true);
+		Expect(device.opened == Outputs{ "" }, "nothing plays: whatever is the default");
+
+		echo.SetPlaying(true);
+		Expect(device.opened.back() == "speakers", "the call plays: its own endpoint");
+		device.events.running(true);
+		device.standard = "headset";
+		echo.SetEchoCancellation(false);
+		echo.SetEchoCancellation(true);
+		Expect(device.opened.back() == "speakers", "it stays there with the playout");
+
+		echo.SetPlaying(false);
+		Expect(device.opened.back().empty(), "the playout ended: the default again");
+		device.events.running(true);
+		echo.SetPlaying(true);
+		Expect(device.opened.back() == "headset", "the next playout is on the new default");
+		Expect(device.open == 1 && !echo.ReplacesPlayout(), "and the old sound is not taken for it");
+
+		const auto times = device.opened.size();
+		echo.SetOutput("monitor");
+		Expect(device.opened.back() == "monitor", "a chosen output");
+		device.standard = "speakers";
+		echo.SetPlaying(false);
+		echo.SetPlaying(true);
+		Expect(device.opened.size() == times + 1, "does not move with the default");
+		echo.SetOutput("");
+		Expect(device.opened.back() == "speakers", "back to the default, where the playout went");
+	}
+
 	void ThePlayoutIsBackWhenTheSystemCannotBeRead()
 	{
 		Device device;
-		SystemEcho echo(device.Open(), [](const float* const*, int) {});
+		SystemEcho echo(device.System(), [](const float* const*, int) {});
 		echo.SetEchoCancellation(true);
 		echo.SetCapturing(true);
 		echo.SetWanted(true);
@@ -219,6 +260,7 @@ namespace
 int main()
 {
 	TheReferenceIsTheSystemOnlyWhereItHasAUse();
+	TheReferenceIsWhereThePlayoutIs();
 	ThePlayoutIsBackWhenTheSystemCannotBeRead();
 	APauseTakesItsTime();
 	AnUnevenDeviceLosesNothing();

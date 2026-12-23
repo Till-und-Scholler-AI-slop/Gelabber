@@ -9,6 +9,10 @@
 // canceller. While it cannot be read, the playout is the reference as without
 // the switch.
 //
+// The system's default output may change during a call. The device module
+// chooses its endpoint when the playout opens and stays on it, so while it
+// plays, the sound is read from that endpoint: the call's voices are there.
+//
 // Free of libwebrtc (../tests/system_echo_test.cc); echo_reference.h puts it
 // in front of the audio processing.
 #ifndef GELABBER_SYSTEM_ECHO_H
@@ -30,12 +34,18 @@ namespace gelabber
 	{
 	public:
 		using Open = std::function<std::unique_ptr<SoundCapture>(const std::string& output, SoundCapture::Events)>;
+		struct System
+		{
+			// Null where the system cannot do it.
+			Open open;
+			// The endpoint that is the default now; "" when unknown.
+			std::function<std::string()> defaultOutput;
+		};
 		// 10 ms of planar samples, LoopbackTimeline::kChannels, for the echo
 		// canceller.
 		using Feed = std::function<void(const float* const* channels, int sampleRate)>;
 
-		// Without `open` the system cannot do it.
-		SystemEcho(Open open, Feed feed) : open(std::move(open)), feed(std::move(feed))
+		SystemEcho(System system, Feed feed) : system(std::move(system)), feed(std::move(feed))
 		{
 		}
 
@@ -64,6 +74,16 @@ namespace gelabber
 			output = id;
 			Update();
 		}
+		// The playout opened its endpoint, or closed it.
+		void SetPlaying(bool on)
+		{
+			std::string endpoint;
+			if (on && system.defaultOutput)
+				endpoint = system.defaultOutput();
+			std::lock_guard lock(mutex);
+			playingOn = std::move(endpoint);
+			Update();
+		}
 
 		// Whether the call's own playout must stay out of the echo canceller.
 		bool ReplacesPlayout() const
@@ -83,8 +103,9 @@ namespace gelabber
 		// the capture, which waits for them, may happen here.
 		void Update()
 		{
-			const bool needed = wanted && echoCancellation && capturing;
-			if (capture && (!needed || opened != output))
+			const bool needed        = wanted && echoCancellation && capturing;
+			const std::string& source = output.empty() ? playingOn : output;
+			if (capture && (!needed || opened != source))
 			{
 				capture.reset();
 				delivers = false;
@@ -96,15 +117,15 @@ namespace gelabber
 			}
 			if (capture)
 				return;
-			if (!open)
+			if (!system.open)
 			{
 				failed = true;
 				return;
 			}
 			failed  = false;
-			opened  = output;
-			capture = open(
-			  output,
+			opened  = source;
+			capture = system.open(
+			  source,
 			  { [this](bool on) {
 				   timeline.Reset();
 				   delivers = on;
@@ -114,13 +135,15 @@ namespace gelabber
 			    [this](double now) { timeline.Tick(now, feed); } });
 		}
 
-		const Open open;
+		const System system;
 		const Feed feed;
 		std::mutex mutex;
 		bool wanted{ false };
 		bool echoCancellation{ false };
 		bool capturing{ false };
 		std::string output;
+		// The default endpoint when the playout opened, while it is open.
+		std::string playingOn;
 		// The output `capture` was opened for.
 		std::string opened;
 		std::atomic<bool> delivers{ false };

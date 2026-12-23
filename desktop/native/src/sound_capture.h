@@ -45,9 +45,13 @@ namespace gelabber
 		virtual ~SoundCapture() = default;
 	};
 
-	// Everything the output device `id` plays ("" = the system's default), of
-	// every program. Returns at once; Events::running tells how it went.
+	// Everything the output device `id` plays ("" = the system's default, also
+	// after it changes), of every program. Returns at once; Events::running
+	// tells how it went.
 	std::unique_ptr<SoundCapture> CaptureSystemSound(const std::string& id, SoundCapture::Events events);
+
+	// The id of the system's default output now, "" when there is none.
+	std::string DefaultOutput();
 
 	// The microphone `id` without the processing of Windows and its driver.
 	// Null when the device has no raw mode or does not open in it.

@@ -32,6 +32,8 @@ namespace gelabber
 	namespace
 	{
 		constexpr DWORD kReopenMs = 3000;
+		// How often the default output is looked up, in seconds.
+		constexpr double kDefaultCheck = 1.0;
 		// The client's buffer, in 100 ns; it is read about every 10 ms.
 		constexpr REFERENCE_TIME kBuffer = 1'000'000;
 
@@ -87,6 +89,14 @@ namespace gelabber
 			else
 				winrt::check_hresult(endpoints->GetDevice(winrt::to_hstring(id).c_str(), device.put()));
 			return device;
+		}
+
+		std::string IdOf(IMMDevice& device)
+		{
+			LPWSTR id = nullptr;
+			winrt::check_hresult(device.GetId(&id));
+			const std::unique_ptr<WCHAR, decltype(&CoTaskMemFree)> owned(id, &CoTaskMemFree);
+			return Utf8(id);
 		}
 
 		// A mix format as this file reads it.
@@ -177,7 +187,8 @@ namespace gelabber
 				{
 					try
 					{
-						Read([&] { tellOpened(true); });
+						while (!Read([&] { tellOpened(true); }))
+							RTC_LOG(LS_INFO) << Name() << ": the default output changed";
 						break;
 					}
 					catch (const winrt::hresult_error& error)
@@ -200,10 +211,11 @@ namespace gelabber
 				return side == Side::Loopback ? "system sound" : "raw microphone";
 			}
 
-			// Opens the device and reads it until the capture ends; throws
-			// when Windows does not let it.
+			// Opens the device and reads it until the capture ends, or, for
+			// false, until another output is the default; throws when Windows
+			// does not let it.
 			template <class Open>
-			void Read(Open&& open)
+			bool Read(Open&& open)
 			{
 				const auto device = FindEndpoint(side == Side::Loopback ? eRender : eCapture, id);
 				winrt::com_ptr<IAudioClient2> client;
@@ -235,14 +247,24 @@ namespace gelabber
 				RTC_LOG(LS_INFO) << Name() << ": " << format.sampleRate << " Hz, " << format.channels
 				                 << " channel(s)";
 				open();
+				const bool follows     = side == Side::Loopback && id.empty();
+				const auto endpoint    = IdOf(*device);
+				double checked         = Now();
+				bool moved             = false;
 				const HANDLE handles[] = { stop.handle, ready.handle };
 				// Also without an event: nothing playing raises none.
-				while (WaitForMultipleObjects(2, handles, FALSE, 10) != WAIT_OBJECT_0)
+				while (!moved && WaitForMultipleObjects(2, handles, FALSE, 10) != WAIT_OBJECT_0)
 				{
 					Drain(*capture, format);
-					events.tick(Now());
+					const double now = Now();
+					events.tick(now);
+					if (!follows || now - checked < kDefaultCheck)
+						continue;
+					checked = now;
+					moved   = IdOf(*FindEndpoint(eRender, "")) != endpoint;
 				}
 				client->Stop();
+				return !moved;
 			}
 
 			void Drain(IAudioCaptureClient& capture, const Format& format)
@@ -292,6 +314,19 @@ namespace gelabber
 		return std::make_unique<EndpointCapture>(Side::Loopback, id, std::move(events));
 	}
 
+	std::string DefaultOutput()
+	{
+		try
+		{
+			return InMta("default output", [] { return IdOf(*FindEndpoint(eRender, "")); });
+		}
+		catch (const std::exception& error)
+		{
+			RTC_LOG(LS_WARNING) << error.what();
+			return {};
+		}
+	}
+
 	std::unique_ptr<SoundCapture> CaptureRawMicrophone(const std::string& id, SoundCapture::Events events)
 	{
 		auto capture = std::make_unique<EndpointCapture>(Side::RawMicrophone, id, std::move(events));
@@ -312,11 +347,8 @@ namespace gelabber
 			for (UINT i = 0; i < count; ++i)
 			{
 				winrt::com_ptr<IMMDevice> device;
-				LPWSTR id = nullptr;
-				if (FAILED(devices->Item(i, device.put())) || !SupportsRaw(*device) || FAILED(device->GetId(&id)))
-					continue;
-				out.insert(Utf8(id));
-				CoTaskMemFree(id);
+				if (SUCCEEDED(devices->Item(i, device.put())) && SupportsRaw(*device))
+					out.insert(IdOf(*device));
 			}
 			winrt::com_ptr<IMMDevice> standard;
 			if (SUCCEEDED(endpoints->GetDefaultAudioEndpoint(eCapture, eConsole, standard.put())) &&

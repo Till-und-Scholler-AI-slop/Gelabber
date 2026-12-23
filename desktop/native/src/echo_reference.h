@@ -22,9 +22,9 @@ namespace gelabber
 	class EchoReferenceProcessing : public webrtc::AudioProcessing
 	{
 	public:
-		EchoReferenceProcessing(webrtc::scoped_refptr<webrtc::AudioProcessing> inner, SystemEcho::Open open)
+		EchoReferenceProcessing(webrtc::scoped_refptr<webrtc::AudioProcessing> inner, SystemEcho::System system)
 		  : inner(std::move(inner)),
-		    echo(std::move(open), [this](const float* const* channels, int sampleRate) {
+		    echo(std::move(system), [this](const float* const* channels, int sampleRate) {
 			    this->inner->AnalyzeReverseStream(
 			      channels, webrtc::StreamConfig(sampleRate, LoopbackTimeline::kChannels));
 		    })

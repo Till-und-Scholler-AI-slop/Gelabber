@@ -561,14 +561,16 @@ namespace gelabber
 		// Null when the microphone has no raw mode.
 		using OpenRaw = std::function<std::unique_ptr<SoundCapture>(const std::string& id, SoundCapture::Events)>;
 
-		// `capturing` hears whenever capture starts or stops.
+		// `capturing` hears whenever capture starts or stops, `playing`
+		// whenever the playout has opened its device or closes it.
 		MonitoringAudioDevice(
 		  webrtc::scoped_refptr<webrtc::AudioDeviceModule> inner,
 		  CaptureTransport* capture,
 		  OpenRaw openRaw,
-		  std::function<void(bool)> capturing)
+		  std::function<void(bool)> capturing,
+		  std::function<void(bool)> playing)
 		  : inner(std::move(inner)), capture(capture), openRaw(std::move(openRaw)),
-		    capturing(std::move(capturing))
+		    capturing(std::move(capturing)), playing(std::move(playing))
 		{
 		}
 
@@ -625,6 +627,23 @@ namespace gelabber
 			return inner->StopRecording();
 		}
 
+		// The device side of playout. The module chooses the endpoint of the
+		// default device here, not when it starts.
+		int32_t OpenPlayout()
+		{
+			if (inner->Playing() || inner->PlayoutIsInitialized())
+				return 0;
+			const int32_t result = inner->InitPlayout();
+			if (result == 0)
+				playing(true);
+			return result;
+		}
+		int32_t ClosePlayout()
+		{
+			playing(false);
+			return inner->StopPlayout();
+		}
+
 		// The test's side; returns false if capture cannot start.
 		bool SetMonitoring(bool on)
 		{
@@ -648,7 +667,7 @@ namespace gelabber
 		void ReleasePlayout()
 		{
 			if (--sounds == 0 && !streamsPlaying)
-				inner->StopPlayout();
+				ClosePlayout();
 		}
 
 		// Whether capture should run, for a stream or for the test. The
@@ -753,7 +772,7 @@ namespace gelabber
 		}
 		int32_t InitPlayout() override
 		{
-			return inner->Playing() ? 0 : inner->InitPlayout();
+			return OpenPlayout();
 		}
 		bool PlayoutIsInitialized() const override
 		{
@@ -776,7 +795,7 @@ namespace gelabber
 		int32_t StopPlayout() override
 		{
 			streamsPlaying = false;
-			return sounds > 0 ? 0 : inner->StopPlayout();
+			return sounds > 0 ? 0 : ClosePlayout();
 		}
 		// Also false after a device switch that failed stopped the module:
 		// the voice pipeline then starts it again for its next stream.
@@ -959,6 +978,7 @@ namespace gelabber
 		CaptureTransport* const capture;
 		const OpenRaw openRaw;
 		const std::function<void(bool)> capturing;
+		const std::function<void(bool)> playing;
 		bool rawWanted{ false };
 		std::atomic<const char*> rawState{ "off" };
 		// The selected microphone's id; "" is the default.
