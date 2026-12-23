@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::whiteboard::{Place, WhiteboardCursor, WhiteboardFrame};
 use crate::auth::user::ProfileSummary;
 use crate::i18n::{Locale, TimeFormat};
 use crate::operator::messages::Arrived;
@@ -764,6 +765,16 @@ pub enum ClientFrame {
         #[serde(default)]
         text: Option<String>,
     },
+    /// Opens the server's whiteboard on this socket (GEL-284), or closes it.
+    #[serde(rename = "wb")]
+    Whiteboard { s: Uuid, on: bool },
+    /// Where the user points on the open whiteboard.
+    #[serde(rename = "wbc")]
+    WhiteboardCursor {
+        s: Uuid,
+        #[serde(flatten)]
+        at: Place,
+    },
 }
 
 impl ClientFrame {
@@ -1141,6 +1152,13 @@ pub enum ServerFrame {
     /// sockets that know events ([`crate::knows`]).
     #[serde(rename = "ev")]
     ServerEvent { n: EventNotice },
+    /// The server's whiteboard changed (GEL-284). Only to the sockets that
+    /// opened it.
+    #[serde(rename = "wb")]
+    Whiteboard(WhiteboardFrame),
+    /// Someone points on the whiteboard, likewise.
+    #[serde(rename = "wbc")]
+    WhiteboardCursor(WhiteboardCursor),
     /// Someone blocked or unblocked the account (GEL-316). Never written to
     /// a socket: the connection task updates whom it hides
     /// ([`BlockChange::apply`]) and sends what follows from it.
@@ -1422,6 +1440,16 @@ impl ServerFrame {
         }
     }
 
+    /// A whiteboard that was not opened (GEL-284).
+    pub fn whiteboard_refused(code: &'static str, server_id: Uuid) -> Self {
+        Self::Err {
+            e: code,
+            r: Some(super::whiteboard::REFUSED),
+            s: Some(server_id),
+            c: None,
+        }
+    }
+
     pub fn sig(event: SigEvent) -> Self {
         Self::Sig {
             t: event.t,
@@ -1528,6 +1556,11 @@ impl ServerFrame {
         } else {
             self.behind_blocks(blockers)
         };
+        if let Self::WhiteboardCursor(cursor) = &frame
+            && blockers.contains(&cursor.u)
+        {
+            return None;
+        }
         let (t, s, c, n, ep, i, d, r) = match frame {
             Self::Event {
                 t,

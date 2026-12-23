@@ -28,6 +28,7 @@ mod server_tag;
 pub mod store;
 pub mod version;
 mod voice;
+mod whiteboard;
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -38,7 +39,7 @@ use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 pub use api::{FriendTarget, HistoryQuery, SearchQuery, SearchScope};
 pub use commands::{
     BookmarkChange, ForwardTarget, InviteSend, SAVE_EVENT, ScheduledChange, SettingTarget,
-    call_answer_op,
+    call_answer_op, clear_whiteboard_op,
 };
 pub use device_sign_in::{
     DeviceSignInCode, DeviceSignInLookup, DeviceSignInPoll, approve_device_url, format_device_code,
@@ -60,9 +61,13 @@ pub use server_tag::{SET_SERVER_TAG, ServerTagChoice, ServerTagChoices};
 pub use store::{
     AccountClosed, ChannelMessages, LivePicture, Notice, Occupancy, OpState, OutgoingFile,
     PendingMessage, ProfileOf, SendError, SendStatus, Session, SessionEnd, State, StatusRights,
-    StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf, profile_op,
+    StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf, Whiteboard, profile_op,
 };
 pub use voice::Voice;
+pub use whiteboard::{
+    BOARD_NOTE_MAX, BOARD_POINTS_MAX, BOARD_REACH, BoardColor, BoardElement, BoardPage,
+    BoardRemoval, BoardShape, BoardSize,
+};
 
 /// Called whenever the state changes, so the interface repaints.
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;

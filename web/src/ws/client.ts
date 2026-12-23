@@ -15,6 +15,8 @@ import {
   type PinFrame,
   type TypingFrame,
   type VoiceStatusFrame,
+  type WhiteboardCursorFrame,
+  type WhiteboardFrame,
   decode,
   encode,
   nextCursor,
@@ -151,6 +153,9 @@ export class Gateway {
   private pinListeners = new Set<(frame: PinFrame) => void>();
   private voiceStatusListeners = new Set<(frame: VoiceStatusFrame) => void>();
   private livePreviewListeners = new Set<(frame: LivePreviewFrame) => void>();
+  private whiteboardListeners = new Set<
+    (frame: WhiteboardFrame | WhiteboardCursorFrame) => void
+  >();
   private statusListeners = new Set<(status: GatewayStatus) => void>();
   private currentStatus: GatewayStatus = "idle";
 
@@ -370,6 +375,15 @@ export class Gateway {
     this.livePreviewListeners.add(listener);
     return () => {
       this.livePreviewListeners.delete(listener);
+    };
+  }
+
+  onWhiteboard(
+    listener: (frame: WhiteboardFrame | WhiteboardCursorFrame) => void,
+  ): () => void {
+    this.whiteboardListeners.add(listener);
+    return () => {
+      this.whiteboardListeners.delete(listener);
     };
   }
 
@@ -840,6 +854,13 @@ export class Gateway {
         return;
       case "lp":
         for (const listener of this.livePreviewListeners) {
+          if (!alive()) return;
+          listener(frame);
+        }
+        return;
+      case "wb":
+      case "wbc":
+        for (const listener of this.whiteboardListeners) {
           if (!alive()) return;
           listener(frame);
         }

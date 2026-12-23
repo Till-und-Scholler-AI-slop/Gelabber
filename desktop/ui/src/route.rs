@@ -19,6 +19,8 @@ pub enum Route {
     Server(Uuid),
     Channel(Uuid, Uuid),
     ServerSettings(Uuid),
+    /// `/s/<server>/whiteboard` (GEL-284).
+    Whiteboard(Uuid),
     /// `/settings` and `/settings/$area`.
     Settings(Option<String>),
     Dms,
@@ -186,6 +188,9 @@ impl Route {
             ["s", s, "settings"] => {
                 id(s).map_or_else(|| Self::NotFound(path.to_owned()), Self::ServerSettings)
             }
+            ["s", s, "whiteboard"] => {
+                id(s).map_or_else(|| Self::NotFound(path.to_owned()), Self::Whiteboard)
+            }
             ["s", s, "c", c] => match (id(s), id(c)) {
                 (Some(s), Some(c)) => Self::Channel(s, c),
                 _ => Self::NotFound(path.to_owned()),
@@ -220,6 +225,7 @@ impl Route {
             Self::Server(s) => format!("/s/{s}"),
             Self::Channel(s, c) => format!("/s/{s}/c/{c}"),
             Self::ServerSettings(s) => format!("/s/{s}/settings"),
+            Self::Whiteboard(s) => format!("/s/{s}/whiteboard"),
             Self::Settings(None) => "/settings".into(),
             Self::Settings(Some(area)) => format!("/settings/{area}"),
             Self::Dms => "/d".into(),
@@ -243,6 +249,17 @@ impl Route {
     pub fn conversation(&self) -> Option<Uuid> {
         match self {
             Self::Channel(_, c) | Self::Dm(c) => Some(*c),
+            _ => None,
+        }
+    }
+
+    /// The server the page belongs to.
+    pub fn server(&self) -> Option<Uuid> {
+        match self {
+            Self::Server(s)
+            | Self::Channel(s, _)
+            | Self::ServerSettings(s)
+            | Self::Whiteboard(s) => Some(*s),
             _ => None,
         }
     }
@@ -274,6 +291,7 @@ mod tests {
             Route::Server(s),
             Route::Channel(s, c),
             Route::ServerSettings(s),
+            Route::Whiteboard(s),
             Route::Settings(None),
             Route::Settings(Some("appearance".into())),
             Route::Dms,
@@ -287,6 +305,23 @@ mod tests {
         ] {
             assert_eq!(Route::parse(&route.path()), route);
         }
+    }
+
+    /// Leaving a server leaves its pages, and only its pages: from the
+    /// rail, another server's page or the DMs stay open.
+    #[test]
+    fn a_servers_pages_name_it() {
+        let (a, c) = (Uuid::from_u128(1), Uuid::from_u128(3));
+        for route in [
+            Route::Channel(a, c),
+            Route::Server(a),
+            Route::ServerSettings(a),
+            Route::Whiteboard(a),
+        ] {
+            assert_eq!(route.server(), Some(a));
+        }
+        assert_eq!(Route::Dms.server(), None);
+        assert_eq!(Route::Dm(c).server(), None);
     }
 
     fn discover(q: Option<&str>, lang: Option<&str>) -> Route {

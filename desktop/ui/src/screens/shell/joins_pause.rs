@@ -23,9 +23,7 @@ const GAP: f32 = 8.0;
 /// Shows the banner while the route's server pauses its ways in; a preview
 /// of the server as a role (GEL-110) shows none.
 pub fn banner(ctx: &Context, app: &mut AppCtx, route: &Route) {
-    let (Route::Server(server) | Route::Channel(server, _) | Route::ServerSettings(server)) =
-        *route
-    else {
+    let Some(server) = route.server() else {
         return;
     };
     let now = app.client.http().server_now();

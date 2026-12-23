@@ -47,7 +47,8 @@
 //!   opened a pin list in `pins.json` (GEL-673), and the DMs they pinned
 //!   or closed in their list in `dm_list.json` (GEL-282). A call they
 //!   started is a message of theirs (GEL-322); the calls of others that
-//!   they missed are in `missed_calls.json`;
+//!   they missed are in `missed_calls.json`. What they drew on whiteboards
+//!   is in `whiteboard.json` (GEL-284);
 //! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
@@ -83,7 +84,7 @@ use crate::avatars::{self, ImageKind};
 use crate::error::ApiError;
 use crate::i18n::{self, Locale, TimeFormat};
 use crate::mail::Mail;
-use crate::servers::{self, content_warning::ContentWarning};
+use crate::servers::{self, content_warning::ContentWarning, whiteboard};
 use crate::state::{AppState, Worker};
 use crate::storage::{ObjectStore, StoreError};
 
@@ -840,6 +841,7 @@ impl Archive {
             self.pins()?;
             self.dm_list()?;
             self.missed_calls()?;
+            self.whiteboard()?;
         }
         if self.options.servers {
             self.owned_servers()?;
@@ -1478,6 +1480,21 @@ impl Archive {
         self.json("missed_calls.json", &rows)
     }
 
+    /// `whiteboard.json`, only if there is any: what the person drew on the
+    /// whiteboards of servers (GEL-284).
+    fn whiteboard(&mut self) -> Result<(), ApiError> {
+        let elements = WhiteboardPages {
+            db: self.db.clone(),
+            handle: self.handle.clone(),
+            user_id: self.user_id,
+        };
+        let first = elements.page((Uuid::nil(), Uuid::nil()), 1);
+        if self.wait(first)?.is_empty() {
+            return Ok(());
+        }
+        self.json_stream("whiteboard.json", &elements)
+    }
+
     /// `feedback.json`: the person's feedback and the replies to it.
     fn feedback(&mut self, copied: &HashSet<Uuid>) -> Result<(), ApiError> {
         let entries = FeedbackPages {
@@ -2004,6 +2021,45 @@ impl Serialize for ReactionPages {
             }
             if !full {
                 break;
+            }
+        }
+        seq.end()
+    }
+}
+
+/// Every whiteboard element of the person, read page by page while
+/// serialized.
+struct WhiteboardPages {
+    db: PgPool,
+    handle: Handle,
+    user_id: Uuid,
+}
+
+impl WhiteboardPages {
+    fn page(
+        &self,
+        after: (Uuid, Uuid),
+        limit: i64,
+    ) -> impl Future<Output = Result<Vec<whiteboard::Exported>, sqlx::Error>> {
+        whiteboard::drawn_by(&self.db, self.user_id, after, limit)
+    }
+}
+
+impl Serialize for WhiteboardPages {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(None)?;
+        let mut after = (Uuid::nil(), Uuid::nil());
+        loop {
+            let page = self
+                .handle
+                .block_on(self.page(after, PAGE))
+                .map_err(S::Error::custom)?;
+            for element in &page {
+                seq.serialize_element(element)?;
+            }
+            match page.last() {
+                Some(last) if page.len() as i64 == PAGE => after = (last.server_id, last.id),
+                _ => break,
             }
         }
         seq.end()

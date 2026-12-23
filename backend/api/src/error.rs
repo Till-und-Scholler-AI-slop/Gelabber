@@ -107,6 +107,9 @@ pub enum ApiError {
     /// 409: the other person of this DM deleted their account (GEL-291):
     /// the conversation stays readable and takes nothing new.
     PeerDeleted,
+    /// 409: the server's whiteboard holds as many elements as it can
+    /// (GEL-284).
+    WhiteboardFull,
     /// 403: registration on an invitation-only instance without a beta
     /// invitation or a server invite (`operator::admission`).
     InvitationRequired,
@@ -344,6 +347,7 @@ impl ApiError {
             Self::AccountDeactivated { .. } => "account_deactivated",
             Self::UserDeactivated => "user_deactivated",
             Self::PeerDeleted => "peer_deleted",
+            Self::WhiteboardFull => "whiteboard_full",
             Self::InvitationRequired => "invitation_required",
             Self::InvitationInvalid => "invitation_invalid",
             Self::ServerBlocked => "server_blocked",
@@ -421,7 +425,9 @@ impl ApiError {
             Self::UpstreamQuota { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::AccountDisabled(_) | Self::AccountDeactivated { .. } => StatusCode::FORBIDDEN,
-            Self::UserDeactivated | Self::PeerDeleted | Self::CallOver => StatusCode::CONFLICT,
+            Self::UserDeactivated | Self::PeerDeleted | Self::CallOver | Self::WhiteboardFull => {
+                StatusCode::CONFLICT
+            }
             Self::InvitationRequired => StatusCode::FORBIDDEN,
             Self::InvitationInvalid => StatusCode::GONE,
             Self::ServerBlocked => StatusCode::FORBIDDEN,
@@ -512,6 +518,7 @@ impl ApiError {
                 "This account is deactivated."
             }
             Self::PeerDeleted => "This account was deleted.",
+            Self::WhiteboardFull => "This whiteboard is full.",
             Self::InvitationRequired => "Registration needs an invitation.",
             Self::InvitationInvalid => "This invitation is unknown, expired or already used.",
             Self::ServerBlocked => "This server has been blocked by the operator.",

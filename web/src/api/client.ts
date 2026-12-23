@@ -140,6 +140,8 @@ export type ApiErrorCode =
   | "scheduled_full"
   /** The conversation pins as many messages as it may (GEL-116). */
   | "pins_full"
+  /** The server's whiteboard holds as many elements as it may (GEL-284). */
+  | "whiteboard_full"
   /** As many saved messages as an account may have (GEL-120). */
   | "bookmarks_full"
   /** As many planned events as a server may have (GEL-280). */
@@ -624,6 +626,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "gif_favourites_full",
   "scheduled_full",
   "pins_full",
+  "whiteboard_full",
   "bookmarks_full",
   "events_full",
   "accounts_full",

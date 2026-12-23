@@ -717,7 +717,7 @@ pub fn contrast(a: Color32, b: Color32) -> f64 {
 
 const INK_DARK: Color32 = hex(0x111111);
 
-fn readable_ink(background: Color32) -> Color32 {
+pub(crate) fn readable_ink(background: Color32) -> Color32 {
     if contrast(Color32::WHITE, background) > contrast(INK_DARK, background) {
         Color32::WHITE
     } else {

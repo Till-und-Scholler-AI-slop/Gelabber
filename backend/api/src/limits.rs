@@ -156,6 +156,17 @@ pub const WS_PRESENCE: FrameRate = FrameRate {
     burst: 10,
 };
 
+/// Cursor frames on a whiteboard (`wbc`, GEL-284) per socket. The clients
+/// send at most eight a second.
+pub const WS_CURSOR: FrameRate = FrameRate {
+    per_min: 600,
+    burst: 10,
+};
+/// Elements an account draws, changes and removes on whiteboards a minute
+/// (bucket `board`, instead of `api`): a fast hand writes three strokes a
+/// second, and the eraser takes several with one move.
+pub const BOARD_PER_MIN: u32 = 600;
+
 pub(crate) const MINUTE: Duration = Duration::from_secs(60);
 pub(crate) const HOUR: Duration = Duration::from_secs(3600);
 
@@ -540,7 +551,7 @@ pub async fn gate(
                 }
             },
         };
-        let outcome = session_buckets(&state, &actor_key(owner, &ip), upload, message);
+        let outcome = session_buckets(&state, &actor_key(owner, &ip), path, upload, message);
         if outcome.is_ok() {
             // Let through: the handler gets the session as it is now.
             let session = match (resolved, raw.as_deref()) {
@@ -581,13 +592,18 @@ fn memo_key(raw: &str) -> [u8; 16] {
     key
 }
 
-/// `up` or `msg` where they apply, then `api`, all for `actor`.
+/// `up` or `msg` where they apply, then `api`, all for `actor`; `board`
+/// alone for an element of a whiteboard.
 fn session_buckets(
     state: &AppState,
     actor: &str,
+    path: &str,
     upload: bool,
     message: bool,
 ) -> Result<(), (&'static str, u64)> {
+    if is_board_path(path) {
+        return check(&state.limiter, "board", actor, BOARD_PER_MIN, MINUTE);
+    }
     if upload {
         check(
             &state.limiter,
@@ -643,6 +659,10 @@ pub fn shared_page(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
         state.metrics.rate_limited(bucket);
         ApiError::RateLimited { retry_after }
     })
+}
+
+fn is_board_path(path: &str) -> bool {
+    path.starts_with("/api/servers/") && path.contains("/whiteboard/elements/")
 }
 
 /// Requests that store a file and count in the `up` bucket.

@@ -9,7 +9,7 @@
 // The base URL is the web origin (Vite proxies /api), default 127.0.0.1:5180.
 // Start that Vite with GELABBER_DEV_PUBLIC_PAGES=scripts/parity/public-pages.json:
 // the sign-in scenes show the legal links of all three pages.
-/* global process, console, fetch */
+/* global process, console, crypto, fetch */
 import { writeFile } from "node:fs/promises";
 
 const BASE = process.argv[2] ?? "http://127.0.0.1:5180";
@@ -268,6 +268,25 @@ await lena.call("PATCH", `/channels/${music.id}`, {
     "- Die Liste steht unter https://example.org/musik",
   ].join("\n"),
 });
+
+// The whiteboard (v0.32) of Wohnzimmer, by Lena and Mira: every kind of
+// element, in all seven colours.
+const wave = (x, y, length) =>
+  Array.from({ length }, (_, i) => [x + i * 6, Math.round(y + 24 * Math.sin(i / 4))]).flat();
+for (const [client, kind, data] of [
+  [lena, "rect", { color: "blue", size: "m", x: -420, y: -220, w: 340, h: 220 }],
+  [lena, "note", { color: "amber", x: -390, y: -190, text: "Freitag, 20 Uhr\nJonas bringt Snacks mit" }],
+  [mira, "note", { color: "green", x: 60, y: -200, text: "Karten mischen und die Spielfiguren nach Farben sortieren" }],
+  [mira, "arrow", { color: "text", size: "s", x: -60, y: -110, x2: 40, y2: -160 }],
+  [mira, "pen", { color: "red", size: "l", points: wave(-400, 90, 60) }],
+  [lena, "pen", { color: "violet", size: "s", points: wave(60, 60, 40) }],
+  [lena, "pen", { color: "accent", size: "l", points: [330, 100] }],
+])
+  await client.call(
+    "PUT",
+    `/servers/${home.id}/whiteboard/elements/${crypto.randomUUID()}`,
+    { kind, data },
+  );
 
 // Betrieb (v0.10), for the operator scenes: two beta invitations by Lena,
 // one bound to an address and one for anyone with the link, and an open

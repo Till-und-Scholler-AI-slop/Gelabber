@@ -716,6 +716,7 @@ pub fn is_workspace(route: &Route) -> bool {
             | Route::Server(_)
             | Route::Channel(_, _)
             | Route::ServerSettings(_)
+            | Route::Whiteboard(_)
             | Route::Settings(_)
             | Route::Dms
             | Route::Friends

@@ -229,6 +229,9 @@ impl ConnTable {
             }
             return;
         }
+        if self.deliver_whiteboard(channel, raw).await {
+            return;
+        }
         if let Some(live) = LiveTopic::from_redis_channel(channel) {
             match serde_json::from_str::<super::super::protocol::LiveFrame>(raw) {
                 Ok(frame) => self.deliver_live(live, frame.into()).await,

@@ -26,6 +26,7 @@ mod live;
 mod live_preview;
 pub mod protocol;
 mod signal;
+mod whiteboard;
 
 use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
@@ -45,6 +46,7 @@ pub use hub::{ConnId, ConnTable, EventLog, Gateway, Recheck, VoiceRoster};
 pub use leases::{ROOM_SEATS, SEAT_CHANGES, STATUS_CHANGES, SeatChange, StatusChange, VoiceJoin};
 pub use live::{ModeCheck, Present};
 pub use live_preview::{PREVIEW_EVERY, PREVIEW_KEPT, PreviewUpload};
+pub use whiteboard::{WhiteboardChange, WhiteboardCursor, WhiteboardFrame};
 
 /// Sockets one account may hold on one API process: several tabs, a phone
 /// and the desktop app fit. Each socket can hold a pool connection while it

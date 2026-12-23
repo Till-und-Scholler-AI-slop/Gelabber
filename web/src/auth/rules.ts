@@ -875,6 +875,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.blocksFull");
     case "gif_favourites_full":
       return translate(auth, "error.gifFavouritesFull");
+    case "whiteboard_full":
+      return translate(servers, "whiteboard.full");
     case "scheduled_full":
       return translate(chat, "error.scheduledFull");
     case "pins_full":

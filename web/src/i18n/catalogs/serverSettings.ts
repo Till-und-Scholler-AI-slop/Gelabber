@@ -547,6 +547,7 @@ export const serverSettings = defineCatalog(
       "{actor} hat den Verzeichniseintrag geändert",
     "audit.action.server.safety":
       "{actor} hat die Sicherheitseinstellungen geändert",
+    "audit.action.server.whiteboardClear": "{actor} hat das Whiteboard geleert",
     "audit.action.message.reactionRemove":
       "{actor} hat die Reaktion {target} von {user} entfernt",
     "audit.action.message.reactionClear":
@@ -1249,6 +1250,7 @@ export const serverSettings = defineCatalog(
     "audit.action.server.transfer": "{actor} transferred the server to {user}",
     "audit.action.server.listing": "{actor} changed the directory listing",
     "audit.action.server.safety": "{actor} changed the safety settings",
+    "audit.action.server.whiteboardClear": "{actor} cleared the whiteboard",
     "audit.action.message.reactionRemove":
       "{actor} removed {user}’s {target} reaction",
     "audit.action.message.reactionClear":

@@ -157,6 +157,7 @@ export const isServer: Check<Server> = (value): value is Server =>
   textOrNull(value.join_request_prompt) &&
   flag(value.join_message_required) &&
   flag(value.needs_rules) &&
+  absentOr(value.whiteboard, flag) &&
   absentOr(
     value.rail_folder,
     (folder) => folder === null || isRailFolder(folder),

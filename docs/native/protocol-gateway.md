@@ -82,6 +82,7 @@ Server (env-configurable, defaults shown) — `backend/api/src/config.rs:20-25,8
 | typing budget | `API_RATE_WS_TYPING_PER_MIN`, `API_RATE_WS_TYPING_BURST` | 30/min, burst 10 | `y` frames per socket; past it they are dropped | `limits.rs` (`WS_TYPING`) |
 | signal budget | `API_RATE_WS_SIG_PER_MIN`, `API_RATE_WS_SIG_BURST` | 120/min, burst 20 | `sig` frames per socket; past it they wait like other frames | `limits.rs` (`WS_SIG`) |
 | presence budget | `API_RATE_WS_PRESENCE_PER_MIN`, `API_RATE_WS_PRESENCE_BURST` | 30/min, burst 10 | `p` frames per socket; past it they wait like other frames | `limits.rs` (`WS_PRESENCE`) |
+| cursor budget (v0.32) | — | 600/min, burst 10 | `wbc` frames per socket (§6.7); past it they are dropped | `limits.rs` (`WS_CURSOR`) |
 
 Client (web) — `web/src/ws/client.ts:48-51`:
 
@@ -214,6 +215,7 @@ Web mirror: `web/src/ws/protocol.ts:25-44`. Unknown `op` or bad JSON →
 | `p` | `{"op":"p"}` / `{"op":"p","st":"o"[,"a":<bool>]}` / `{"op":"p","st":"i"[,"a":<bool>]}` | absent `st` or `"o"` = active; `"i"` = this socket goes idle. `a` (v0.25, GEL-198): whether there was input or speech on this device since the last `a` (§5.2.4); v0.25 web clients leave it out of the `i` they repeat after a `resync` | Activity / Idle | `protocol.rs:411-416`, `conn.rs:362-365` |
 | `y` | `{"op":"y","s":"<srv-or-dm>","c":"<chan>","on":true}` | typing start/stop; for DMs `s == c == dmId` | Activity | `protocol.rs:417-418`, `conn.rs:366-369,468-510` |
 | `vst` | `{"op":"vst","s":"<srv>","c":"<voiceChan>","text":"Raid 🎮"}` | v0.25 (GEL-162): the status of a voice channel, one line of at most 100 characters; without `text`, or with a blank one, it is cleared. See §5.2.2 | Activity | `signal.rs` (`set_status`) |
+| `wb`, `wbc` | §6.7 | v0.32 (GEL-284): opens or closes the server's whiteboard; the own cursor on it | `wb` Activity | `conn.rs` |
 
 "Activity" frames reset the server idle timer, flip `i`→`o` and slide the
 session expiry (throttled) — `conn.rs:122-129,165-168,247-273`. A heartbeat does none of that.
@@ -339,6 +341,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `pin` | `{"op":"pin","s":"<srv-or-dm>","c":"<chan>","m":"<message>","on":true}` | v0.24 (GEL-116): message `m` was pinned in `c`, or with `on: false` its pin was taken away → refetch `GET /api/channels/{c}/pins` if `c` is open. To the subscribers of channel topic `c`, for DMs `s == c`. It has no `n` and is not replayed: refetch also after a gap, a `resync` and a new connection, and when a pinned message is edited or deleted. A sender-only message (GEL-21) sends none. Older clients ignore it | `protocol.rs` (`ServerFrame::Pin`, `LiveFrame::Pin`), `messages/pins.rs` |
 | `vst` | `{"op":"vst","s":"<srv>","c":"<voiceChan>"[,"text":"Raid 🎮"]}` | v0.25 (GEL-162): the status of voice channel `c` is now `text`, without it none. To the sockets that get `c`'s `sig` frames | `fanout.rs` (`deliver_voice`) |
 | `lp` | `{"op":"lp","s":"<srv>","c":"<voiceChan>","u":"<owner>"[,"n":1766000000000]}` | v0.26 (GEL-222): the Live of `u` in `c` has a new preview image, or without `n` none any more (§5.2.6). To the sockets that get `c`'s `sig` frames; not replayed. Older clients ignore it | `fanout.rs` (`deliver_voice`) |
+| `wb`, `wbc` | §6.7 | v0.32 (GEL-284): a change of the whiteboard, someone's cursor on it. Only to sockets that opened the board; not replayed | `whiteboard.rs` |
 | `ns` | `{"op":"ns"}` | notification settings changed on some device, or (v0.21, GEL-203) the default level of one of the account's servers changed → refetch them and the unread rows | `protocol.rs:512-515` |
 | `ds` | `{"op":"ds"}` | v0.32 (GEL-244): the account changed how messages are shown on some device (`PUT /api/me/display-settings`) → refetch `GET /api/me/display-settings`. Older clients ignore it | `protocol.rs` (`ServerFrame::DisplaySettings`) |
 | `rd` | `{"op":"rd","d":[ReadSync,…]}` | read positions moved on another device | `protocol.rs:516-534` |
@@ -1018,6 +1021,43 @@ default themes "Gelabber Dunkel" / "Gelabber Hell" (`web/src/theme/defaults.json
 | dot | 8×8 px circle, `flex-shrink: 0`, fill `--lr-warning`: dark `#d8a657`, light `#a27e44` |
 | enter | from opacity 0, translate `0 -6px` to rest, 180 ms `cubic-bezier(0.2, 0.8, 0.2, 1)` (`--lr-dur`, `--lr-ease-enter`); 0 ms under reduced motion. Exit is instant (element removed). The `restored` pill re-enters (new React `key`), the offline→reconnecting swap does not |
 | resulting height | 6 + 17.55 + 6 + 2 = ≈ 31.5 px |
+
+### 6.7 The whiteboard (`wb`, `wbc`; v0.32, GEL-284)
+
+Only a socket that opened a server's board gets its frames, so clients before
+v0.32 get none. The elements are read and written with REST
+(protocol-rest-auth §4.10); how a client keeps its copy is in
+ui-whiteboard §4.1.
+
+Client → server:
+
+| Frame | Meaning |
+|---|---|
+| `{"op":"wb","s":"<srv>","on":true}` | opens the board; every member may. Again after each reconnect and `resync`. |
+| `{"op":"wb","s":"<srv>","on":false}` | closes it; so does losing the server or the socket |
+| `{"op":"wbc","s":"<srv>","x":12,"y":-40}` | the pointer's place in board units, both from -100000 to 100000. Ignored without the board open |
+
+Server → client:
+
+| Frame | Meaning |
+|---|---|
+| `{"op":"wb","s","n":7,"on":true}` | the board is open; `n` is its revision now |
+| `{"op":"wb","s","n":8,"set":<Element>}` | an element is new, back or changed |
+| `{"op":"wb","s","n":9,"del":"<id>"}` | an element is gone |
+| `{"op":"wb","s","n":10,"reset":true}` | the board was cleared, or everything of a deleted account left it: read it again |
+| `{"op":"wbc","s","u":"<user>","x":12,"y":-40}` | someone's cursor, the own devices' too |
+| `{"op":"wbc","s","u":"<user>"}` | it is gone: they closed the board on that device |
+| `{"op":"err","e":"not_found"\|"server_blocked","r":"whiteboard","s"}` | the board was not opened. No subscription is concerned |
+
+`n` is the board's revision: each change raises it by one. Frames are sent once
+the change is stored; two of them can arrive in the wrong order, and one can be
+missing.
+
+**Cursors** are relayed, never stored, and never in the replay log. A person's
+go out at most 10 times a second over all their sockets, further ones are
+dropped. They have a budget of their own (`WS_CURSOR`, 600/min, burst 10); past
+it they cost a token of the frame budget and are dropped. While the account is
+invisible (§6.1) none goes out, and none reaches someone the person blocked.
 
 ---
 

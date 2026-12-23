@@ -73,6 +73,7 @@ import { membersWhoSee, onlyRolesNote, talksIn } from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { holdSentence, useActiveHold } from "../servers/timeout.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
+import { WhiteboardLink } from "../whiteboard/WhiteboardLink.tsx";
 import { useTypingInput } from "../ws/useLive.ts";
 import { memberPicture } from "../people/displayName.ts";
 
@@ -231,6 +232,7 @@ function VoiceChannel({
       stage={(toggle) => {
         const actions = (
           <>
+            <WhiteboardLink server={server} from={channel.id} />
             {toggle}
             <MemberPanelToggle />
           </>

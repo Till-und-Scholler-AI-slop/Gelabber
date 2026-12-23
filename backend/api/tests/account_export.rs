@@ -1736,6 +1736,43 @@ async fn scheduled_messages_and_their_files_are_in_the_archive(pool: PgPool) {
     assert_eq!(entries[&path], b"Plan");
 }
 
+/// What the person drew on whiteboards, theirs alone and without what they
+/// removed (GEL-284).
+#[sqlx::test]
+async fn the_archive_holds_what_the_person_drew(pool: PgPool) {
+    let state = without_worker(pool);
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
+    let team = json!({ "name": "Team" });
+    let res = ada.send(Method::POST, "/api/servers", Some(team)).await;
+    let server = id_of(&res.body);
+    let note = json!({ "color": "red", "x": 1, "y": 2, "text": "Hallo" });
+    let shape = json!({ "kind": "note", "data": note });
+    let [kept, removed] = [Uuid::new_v4(), Uuid::new_v4()];
+    let element = |id: Uuid| format!("/api/servers/{server}/whiteboard/elements/{id}");
+    for id in [kept, removed] {
+        let res = ada
+            .send(Method::PUT, &element(id), Some(shape.clone()))
+            .await;
+        assert!(res.status.is_success(), "{}", res.body);
+    }
+    ada.send(Method::DELETE, &element(removed), None).await;
+
+    for client in [&mut ada, &mut bob] {
+        request_parts(client, json!({ "messages": true })).await;
+        assert_eq!(built(&state, uuid(client.user_id())).await, "ready");
+    }
+    let drawn = json_entry(&download(&mut ada).await, "whiteboard.json");
+    assert_eq!(drawn.as_array().unwrap().len(), 1, "{drawn}");
+    assert_eq!(drawn[0]["id"], kept.to_string());
+    assert_eq!(drawn[0]["server_id"], server.as_str());
+    assert_eq!(drawn[0]["server_name"], "Team");
+    assert_eq!(drawn[0]["kind"], "note");
+    assert_eq!(drawn[0]["data"], note);
+    assert!(drawn[0]["created_at"].is_string());
+    assert!(!download(&mut bob).await.contains_key("whiteboard.json"));
+}
+
 /// GEL-282: the DMs the person pinned or closed in their list, with when,
 /// and nothing of the peer's.
 #[sqlx::test]

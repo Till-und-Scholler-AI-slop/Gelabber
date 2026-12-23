@@ -64,6 +64,24 @@ export type LivePreviewFrame = {
   n?: number;
 };
 
+/** The whiteboard of server `s` (GEL-284): open on this socket (`on`), or its
+ * change `n`; checked in whiteboard/elements.ts. */
+export type WhiteboardFrame = {
+  op: "wb";
+  s: string;
+  [field: string]: unknown;
+};
+
+/** Where `u` points on the whiteboard of server `s`, in board units; without
+ * a place they closed it on that device. */
+export type WhiteboardCursorFrame = {
+  op: "wbc";
+  s: string;
+  u: string;
+  x?: number;
+  y?: number;
+};
+
 export type SigClientFrame = {
   op: "sig";
   t: Exclude<SigType, "r" | "sm" | "sd">;
@@ -110,6 +128,9 @@ export type ClientFrame =
    * `c`: the conversation it shows there, for the account's `nf` (GEL-125). */
   | { op: "f"; on: boolean; c?: string }
   | { op: "y"; s: string; c: string; on: boolean }
+  /** Opens or closes a server's whiteboard; the own pointer on it. */
+  | { op: "wb"; s: string; on: boolean }
+  | { op: "wbc"; s: string; x: number; y: number }
   | VoiceStatusFrame
   | SigClientFrame;
 
@@ -157,11 +178,16 @@ export type ErrFrame = {
   e: string;
   /** Why, where `e` alone does not say: "channel_full" (GEL-158). On a
    * refused `vst` "voice_status" (GEL-162), on a refused seat of the room view
-   * "voice_seat" (GEL-205): being in the call is not concerned. */
+   * "voice_seat" (GEL-205): being in the call is not concerned. On a
+   * whiteboard that was not opened "whiteboard" (GEL-284): the server's topic
+   * is not. */
   r?: string;
   s?: string;
   c?: string;
 };
+
+/** The `r` of an `err` about opening a whiteboard. */
+export const WHITEBOARD_REFUSED = "whiteboard";
 
 export type PresenceEntry = { u: string; st: PresenceStatus };
 
@@ -468,6 +494,8 @@ export type ServerFrame =
   | PinFrame
   | VoiceStatusFrame
   | LivePreviewFrame
+  | WhiteboardFrame
+  | WhiteboardCursorFrame
   | AccountFrame;
 
 export function topicKey(topic: Topic): string {
@@ -501,6 +529,8 @@ export function decode(raw: string): ServerFrame | null {
     op === "pin" ||
     op === "vst" ||
     op === "lp" ||
+    op === "wb" ||
+    op === "wbc" ||
     op === "resync" ||
     op === "dm" ||
     op === "group" ||

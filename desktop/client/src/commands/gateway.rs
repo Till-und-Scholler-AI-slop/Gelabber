@@ -4,7 +4,7 @@ use crate::api::HistoryQuery;
 use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
 use crate::models::{
     EventKind, ModeState, Notifiers, ServerFrame, SigKind, Topic, TypingStyle, VOICE_SEAT,
-    VOICE_STATUS,
+    VOICE_STATUS, WHITEBOARD,
 };
 use crate::store::{CallAnswers, Notice, PAGE_SIZE, SessionEnd, State};
 use futures_util::future::join_all;
@@ -91,6 +91,7 @@ impl Client {
                     s.session_end_said = None;
                     s.live_previews_missed();
                 });
+                self.reopen_whiteboards();
                 let this = self.clone();
                 self.spawn(async move {
                     tokio::join!(
@@ -198,17 +199,20 @@ impl Client {
                 }
             }
             GatewayEvent::Gap(_) => self.schedule_recovery(false),
-            GatewayEvent::Resync => self.schedule_recovery(false),
+            GatewayEvent::Resync => {
+                self.reopen_whiteboards();
+                self.schedule_recovery(false);
+            }
             GatewayEvent::Refused(reason) => self.write(|s| s.gateway_refused = reason),
             GatewayEvent::SessionEnded(reason) => {
                 self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
             }
             GatewayEvent::Frame(frame) => {
                 let voice = match &frame {
-                    // A refused channel status or room seat leaves the call
-                    // alone.
+                    // A refused channel status, room seat or whiteboard
+                    // leaves the call alone.
                     ServerFrame::Err { r, .. } => {
-                        !matches!(r.as_deref(), Some(VOICE_STATUS | VOICE_SEAT))
+                        !matches!(r.as_deref(), Some(VOICE_STATUS | VOICE_SEAT | WHITEBOARD))
                     }
                     ServerFrame::Sig(_)
                     | ServerFrame::VoiceMoved { .. }
@@ -269,6 +273,14 @@ impl Client {
                     "rate_limited" => self.notify(Notice::Info(voice::room_seat_limited().into())),
                     _ => self.notify(Notice::Info(voice::room_seat_refused().into())),
                 }
+            }
+            ServerFrame::Err {
+                r, s: Some(server), ..
+            } if r.as_deref() == Some(WHITEBOARD) => self.whiteboard_refused(server),
+            frame @ ServerFrame::Whiteboard { .. } => self.whiteboard_frame(frame),
+            ServerFrame::WhiteboardCursor { s, u, x, y } => {
+                let now = Instant::now();
+                self.write(|st| st.apply_board_cursor(s, u, x.zip(y), now));
             }
             ServerFrame::Presence { s, u, st, snap } => {
                 self.write(|state| state.apply_presence(s, u, st, snap.as_deref()));

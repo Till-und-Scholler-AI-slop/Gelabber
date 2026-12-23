@@ -235,6 +235,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `mfa` (v0.22) | user | 5 wrong codes in a row → `429` for 15 min from the last one, also for the right code; a right one starts the count over | every place that takes a two-factor code (§2.5) |
 | `api` | `u:{user_id}` if cookie is a live session, else IP | 180 / min | every other mutation |
 | `msg` | same | 60 / min (plus `api`) | `POST …/messages`; a scheduled message as it goes out (§6.3a) |
+| `board` (v0.32) | same | 600 / min, instead of `api` | writing one element of a whiteboard (§4.10) |
 | `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10), `PUT /api/servers/{id}/members/me/avatar` and `…/banner` (v0.29), `PUT /api/servers/{id}/banner` (v0.30) |
 | upload bytes | user, Postgres | 1 GiB / day → `429 quota_exceeded` | presign, avatar, banner, icon, feedback images (v0.10), a server profile's avatar and banner (v0.29), a server's banner (v0.30) |
 | `read_bulk` | user | 20 / min | `PUT /api/servers/{id}/read`, `PUT /api/categories/{id}/read` (v0.31), `PUT /api/messages/read-all` (`messages/workflows.rs:363-378`) |
@@ -565,7 +566,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions`:
 
 - `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`, `join_requests.json` (v0.30, only if there are any), `events.json` (v0.32, only if there are any)
-- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25), `dm_list.json` (v0.28, only if there are any), `missed_calls.json` (v0.32, only if there are any)
+- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25), `dm_list.json` (v0.28, only if there are any), `missed_calls.json` (v0.32, only if there are any), `whiteboard.json` (v0.32, only if there are any)
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
 
@@ -1166,6 +1167,20 @@ An event is deleted with its marks 30 days after it was over. Every change sends
 
 A v0.31 server answers these routes `404`: the clients then show no section (remove in v0.33).
 
+### 4.10 The whiteboard (v0.32, GEL-284, `servers/whiteboard.rs`)
+
+One board per server. `ServerView` says `whiteboard: true`; a v0.31 server sends no such field, and the clients then offer no board (`remove in v0.33`). `Element`: `{id, author_id, z, revision, kind, data}`; the kinds and what `data` holds are in ui-whiteboard §1.
+
+| Route | Body | Success | Errors |
+|---|---|---|---|
+| `GET /api/servers/{id}/whiteboard?since=<revision>` | — | `200 {revision, floor, more, limit, elements: Element[], removed: {id, revision}[]}`: what changed after `since` (default 0), oldest change first, up to 250 per answer. With `more`, ask again with `since=revision`. `floor`: removals up to this revision are not listed any more. `limit`: how many elements fit (5000) | `404` non-member, `403 server_blocked` |
+| `PUT /api/servers/{id}/whiteboard/elements/{element}` | `{kind, data}` | `200 Element`: a new element under an id of the client's own, or the caller's own one again: replaced, or put back in its old place after it was removed. Repeating it is safe | `403 forbidden`/`timed_out`/`rules_not_accepted`/`waiting_period` as `send_messages` answers; `403 forbidden` someone else's; `409 whiteboard_full`; `422 validation_failed` (`fields.data`) |
+| `PATCH …/elements/{element}` | `{kind, data}` | `200 Element`: the caller's own element changed | as `PUT`; `404` no such element (any more) |
+| `DELETE …/elements/{element}` | — | `204`, also when it is gone already | as `PUT`; someone else's needs `manage_server` |
+| `DELETE /api/servers/{id}/whiteboard` | — | `204`: the board is empty | `403 forbidden` without `manage_server` |
+
+The three element routes count against the bucket `board` (600 a minute per account) instead of `api`: a fast hand draws several strokes a second. Clearing writes `server.whiteboard_clear` to the server's audit log. Every change reaches the sockets that have the board open (protocol-gateway §6.7). The data export has the person's own elements in `whiteboard.json` (§3.4), and deleting an account deletes them.
+
 ---
 
 ## 5. Direct messages, message requests and friends (`backend/api/src/dms/`, `backend/api/src/friends/`; web `web/src/dms/`, `web/src/friends/`)
@@ -1740,6 +1755,8 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET, POST | /api/servers/{id}/events | yes (v0.32) | 4.9 |
 | PUT, DELETE | /api/events/{id} | yes (v0.32) | 4.9 |
 | PUT, DELETE | /api/events/{id}/going | yes (v0.32) | 4.9 |
+| GET, DELETE | /api/servers/{id}/whiteboard | yes (v0.32) | 4.10 |
+| PUT, PATCH, DELETE | /api/servers/{id}/whiteboard/elements/{element} | yes (v0.32) | 4.10 |
 | GET | /api/server-emoji/{server}/{id} | img (v0.23) | 4.8 |
 | POST | /api/servers/{id}/categories | yes | 4 |
 | PATCH, DELETE | /api/categories/{id} | yes | 4 |

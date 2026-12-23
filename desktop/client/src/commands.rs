@@ -22,6 +22,7 @@ mod servers;
 mod session;
 mod shared;
 mod voice;
+mod whiteboard;
 
 pub use bookmarks::BookmarkChange;
 pub use events::SAVE_EVENT;
@@ -29,6 +30,7 @@ pub use messages::{ForwardTarget, InviteSend};
 pub use scheduled::ScheduledChange;
 use uuid::Uuid;
 pub use voice::call_answer_op;
+pub use whiteboard::clear_whiteboard_op;
 
 use crate::http::ApiError;
 use crate::models::*;
@@ -309,3 +311,5 @@ mod tests_polls;
 mod tests_rail;
 #[cfg(test)]
 mod tests_shared;
+#[cfg(test)]
+mod tests_whiteboard;

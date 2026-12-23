@@ -413,6 +413,13 @@ describe("an audit entry's text", () => {
     );
   });
 
+  it("names who cleared the whiteboard (GEL-284)", () => {
+    expect(auditText(entry({ action: "server.whiteboard_clear" }))).toEqual({
+      sentence: "Ada hat das Whiteboard geleert",
+      changes: [],
+    });
+  });
+
   it("says Gelöschtes Konto for a deleted actor or member", () => {
     const kick = entry({ action: "member.kick", actor: null, user: null });
     expect(auditText(kick).sentence).toBe(

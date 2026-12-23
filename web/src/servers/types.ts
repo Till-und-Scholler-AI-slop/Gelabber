@@ -113,6 +113,9 @@ export type Server = {
   /** The caller has not confirmed that yet. Absent likewise (remove in
    * v0.33). */
   adult_notice?: boolean;
+  /** The server has a whiteboard (GEL-284). Absent from a v0.31 server, which
+   * has none (remove in v0.33). */
+  whiteboard?: boolean;
 };
 
 /** A folder of servers on the account's rail. */

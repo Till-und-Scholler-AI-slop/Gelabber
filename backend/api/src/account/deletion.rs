@@ -60,12 +60,12 @@ use crate::avatars::{self, ImageKind};
 use crate::directory;
 use crate::error::{ApiError, OwnedServer};
 use crate::gateway::protocol::UserFrame;
-use crate::gateway::{Recheck, delivery};
+use crate::gateway::{Recheck, WhiteboardChange, delivery};
 use crate::i18n::Locale;
 use crate::mail::Mail;
 use crate::operator::servers::{mail_transferred, recipient};
 use crate::servers::stats::{self, Tally};
-use crate::servers::{self, ServerRemoval, membership, moderation};
+use crate::servers::{self, ServerRemoval, membership, moderation, whiteboard};
 use crate::state::{AppState, Worker};
 
 /// How often the worker looks for deleted accounts without being woken.
@@ -625,6 +625,23 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
         tx.commit().await?;
         crate::dms::group::after_leaving(state, left).await;
         info!(%user_id, %channel_id, "deleted account left a group");
+    }
+
+    // What they drew on whiteboards (GEL-284), one board per transaction.
+    // Whoever has it open reads it again.
+    loop {
+        let Some((mut tx, _)) = begin(state, user_id).await? else {
+            return Ok(false);
+        };
+        let board = whiteboard::forget_author(&mut tx, user_id).await?;
+        tx.commit().await?;
+        let Some((server_id, revision)) = board else {
+            break;
+        };
+        state
+            .gateway
+            .publish_whiteboard(server_id, revision, WhiteboardChange::Reset(true))
+            .await;
     }
 
     // 3. Uploads not bound to a message.
