@@ -23,7 +23,7 @@ priv fn register(mut w: srv.live.World, r: model.Account.Register) -> srv.live.R
     if w.job_done() is .Some(.Hashed(hash)) {
         let user: model.Id<model.User> = w.new_id()
         w.put_person(model.User { id: user, name: r.name.trim().clone(), username: r.username.clone() })?
-        let language = std.text.show(r.language)
+        let language = r.language.code()
         let _ = sql"INSERT INTO accounts(user, email, password, language) VALUES($user, $email, $hash, $language)".exec()?
         return signed_in(mut w, 201, user)?
     }
