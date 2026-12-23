@@ -118,7 +118,7 @@ fn hues(e: Edit, c: app.base.Core, accent: bool, mut b: view.Build<Msg>) {
     for (name, n) in lang.profile.HUES {
         let on = b.on(.Press, Msg.Edit(.Hue { accent, to: .Some(n) }))
         b.enter(view.Node { kind: .Radio, look: if now == .Some(n) { "hue-on" } else { "hue" }, label: "$title: ${c.t(name)}", flags: if now == .Some(n) { view.CHECKED } else { 0 }, on: [on] })
-        b.leaf(view.Node { kind: .Col, look: "hue-dot", w: 24, h: 24, flags: view.QUIET, more: [.Paint { back: .Some(n) }] })
+        b.leaf(view.Node { kind: .Col, look: "hue-dot", w: 24, h: 24, flags: view.QUIET, more: [.Tint { fill: .Some(n) }] })
         b.leave()
     }
     b.leave()

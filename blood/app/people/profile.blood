@@ -358,7 +358,8 @@ fn ask_card(user: model.Id<model.User>, mut c: app.base.Core) { c.ask(.Profile(.
 
 /// A page or a side pane was opened.
 fn went_profile(mut s: State, mut c: app.base.Core) {
-    if c.place is .Settings { of: .You, section } && section == "profile" && draft(s) is .None { ask_mine(s.edit, mut c) }
+    // Without a section the settings show their first one, which is this.
+    if c.place is .Settings { of: .You, section } && (section == "profile" || section.is_empty()) && draft(s) is .None { ask_mine(s.edit, mut c) }
     if c.side is .Some(.Profile(user)) { ask_card(user, mut c) }
 }
 

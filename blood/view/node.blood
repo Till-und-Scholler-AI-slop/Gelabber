@@ -129,9 +129,6 @@ pub enum More {
     Range { least: i32, most: i32, value: i32, step: i32 = 1 }
     /// The size of a picture, and the part of it in the frame. Any unit will do.
     Window { width: i32, height: i32, x: i32, y: i32, w: i32 }
-    /// Colours that somebody chose, as 0xRRGGBB, in place of the ground and the line of its look. Words on them are up
-    /// to whoever draws it.
-    Paint { back: Option<u32> = .None, line: Option<u32> = .None }
     /// Can be dragged. The part before the colon says what it is: `room:12`.
     Drag { name: str }
     /// Hears `Drop` of these, parted by spaces: `room category`. With `into` also onto its middle.
@@ -140,6 +137,15 @@ pub enum More {
     Mark { name: str }
     /// What a field is for: `search`, `number`, `code`, `date`, `time`.
     Typing { kind: str }
+    /// Colours that somebody chose, as `0xRRGGBB`, in place of the look's: the fill and the text of the node
+    /// and of what is in it. Text needs `kit.readable` first. `to` and `angle` let the fill run into another.
+    Tint { fill: Option<u32> = .None, ink: Option<u32> = .None, to: Option<u32> = .None, angle: u16 = 0 }
+}
+
+/// What `More.Tint` says of the fill and of the text.
+pub fn Node.tint(n: Node) -> (Option<u32>, Option<u32>) {
+    for m in n.more { if m is .Tint { fill, ink, .. } { return (fill, ink) } }
+    (.None, .None)
 }
 
 pub const DISABLED: u32 = 1
@@ -203,11 +209,6 @@ pub struct Node {
 
 pub fn Node.gone() -> Node { Node { kind: .Keep } }
 pub fn Node.has(n: Node, flag: u32) -> bool { n.flags & flag != 0 }
-/// The colours that somebody chose for it: ground and line.
-pub fn Node.paint(n: Node) -> (Option<u32>, Option<u32>) {
-    for m in n.more { if m is .Paint { back, line } { return (back, line) } }
-    (.None, .None)
-}
 /// What a slider, a progress bar or a grip measures.
 pub fn Node.range(n: Node) -> Option<(i32, i32, i32, i32)> {
     for m in n.more { if m is .Range { least, most, value, step } { return .Some((least, most, value, step)) } }

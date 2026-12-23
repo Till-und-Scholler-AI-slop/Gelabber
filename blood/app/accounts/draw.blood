@@ -71,12 +71,14 @@ fn with_count(label: str, n: i64) -> str { if n == 0 { label.clone() } else if n
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if !s.menu { return }
     kit.menu(mut b, c.t(lang.accounts.MINE), Msg.Shut) { mut b =>
-        kit.menu_item(mut b, "settings", c.t(lang.settings.TITLE), false, Msg.Go(.Settings { of: .You, section: "" }))
+        kit.menu_item(mut b, "search", c.t(lang.shell.FINDER), false, Msg.Find)
+        kit.menu_item(mut b, "settings", c.t(lang.settings.TITLE), false, Msg.Settings)
         if c.contact.feedback is .Some(_) {
             kit.menu_row(mut b, kit.Item { icon: "chat", label: with_count(c.t(lang.contact.FEEDBACK), c.contact.feedback ?? 0) }, Msg.Go(.Settings { of: .You, section: "feedback" }))
         }
         if c.contact.official is .Some(_) { kit.menu_row(mut b, kit.Item { icon: "shield", label: with_count(c.t(lang.contact.FROM_OPERATORS), c.contact.unread) }, Msg.Go(.Official)) }
         if c.operator is .Some(o) { kit.menu_row(mut b, kit.Item { icon: "server", label: with_count(c.t(lang.settings.OPERATOR), o.waiting.reports + o.waiting.feedback) }, Msg.Go(.Settings { of: .Operator, section: "" })) }
+        if !c.coarse { kit.menu_item(mut b, "keyboard", c.t(lang.shell.KEYS), false, Msg.Go(.Settings { of: .You, section: "keys" })) }
         kit.menu_item(mut b, "sign-out", c.t(lang.accounts.SIGN_OUT), true, Msg.SignOut)
     }
 }

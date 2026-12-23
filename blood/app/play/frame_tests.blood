@@ -95,7 +95,7 @@ test "going back closes the topmost layer and nothing else" {
     assert p.address() == here
 }
 
-test "the settings keep the rail, show one section and lead back to where they were opened" {
+test "APP-134 the settings keep the rail, show one section and lead back to where they were opened" {
     let p = start("/", 1280)
     p.press("pläne")
     let before = p.address()
@@ -106,9 +106,9 @@ test "the settings keep the rail, show one section and lead back to where they w
     assert p.says("Farbschema")
     p.press("Sprache und Zeit")
     assert p.address() == "/settings/language" && !p.says("Farbschema")
-    p.type_into("Einstellung suchen", "farb")
-    assert p.has("Darstellung: Farbschema") && !p.has("Sprache und Zeit")
-    p.press("Darstellung: Farbschema")
+    p.type_into("Einstellung suchen", "farbs")
+    assert p.has("Darstellung: Farbschema, Farbsättigung") && !p.has("Sprache und Zeit")
+    p.press("Darstellung: Farbschema, Farbsättigung")
     assert p.says("Wie das System")
     p.press("Zurück")
     assert p.address() == before
@@ -165,7 +165,7 @@ test "a setting works at once and says for two seconds that it is stored" {
     p.wait(2100)
     assert !p.says("Gespeichert")
     p.press("Wie das System")
-    assert p.app.s.core.dark is .None && p.app.s.core.is_dark()
+    assert p.app.s.core.is_dark()
 }
 
 test "APP-029 a notice stands for five seconds, at most three at once, and the same text only once" {

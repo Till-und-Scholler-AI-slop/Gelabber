@@ -2,11 +2,11 @@ namespace app.servers
 
 const TILE: kit.Style = kit.Style { row: true, w: .Px(44), h: .Px(44), align: .Center, justify: .Center, radius: .Lg, text: .Label, strong: true, bg: .Field, ink: .Text, hover: kit.Paint { bg: .Pressed }, pressed: kit.Paint { bg: .Selected } }
 const MARK: kit.Style = kit.Style { w: .Px(4), h: .Px(24), radius: .Sm }
-const ROOM: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(32), pad: kit.Pad { r: 8 }, gap: 8, align: .Center, radius: .Md, text: .Body, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN }
+const ROOM: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(32), dense: true, pad: kit.Pad { r: 8 }, gap: 8, align: .Center, radius: .Md, text: .Body, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN }
 const CHOICE: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(36), pad: kit.sides(4, 0), align: .Center, justify: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
 
 pub fn looks() -> Vec<kit.Look> { [
-    kit.Look { name: "rail", is: kit.Style { w: .Px(64), h: .Fill, pad: kit.sides(0, 12), gap: 8, bg: .Rail } }
+    kit.Look { name: "rail", is: kit.Style { apart: true, w: .Px(64), h: .Fill, pad: kit.sides(0, 12), gap: 8, bg: .Rail } }
     kit.Look { name: "rail-list", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "rail-row", is: kit.Style { row: true, w: .Fill, gap: 6, align: .Center } }
     kit.Look { name: "rail-mark", is: MARK }
@@ -31,7 +31,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "people-title", is: kit.Style { w: .Fill, pad: kit.Pad { t: 16, r: 16, b: 4, l: 16 }, text: .Caps, ink: .Muted } }
     kit.Look { name: "people-list", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(8, 0), scroll: true } }
     kit.Look { name: "person-item", is: kit.Style { w: .Fill } }
-    kit.Look { name: "person", is: kit.Style { row: true, w: .Fill, h: .Px(44), pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "person", is: kit.Style { row: true, w: .Fill, h: .Px(44), dense: true, pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "person-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
     kit.Look { name: "person-user", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "choices", is: kit.Style { row: true, w: .Fill, gap: 8 } }

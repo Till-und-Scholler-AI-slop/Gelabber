@@ -56,6 +56,7 @@ fn place(c: app.base.Core, to: app.base.Place, icon: str, label: str, n: u64, mu
     let here = c.place == to || to is .Friends && c.place is .Home && !(c.shape is .Phone)
     let on = b.on(.Press, Msg.Go(to.clone()))
     b.enter(view.Node { kind: .Button, look: if here { "room-here" } else { "room" }, flags: if here { view.SELECTED } else { 0 }, label: if n > 0 { "$label, ${lang.talks.waiting(c.language, n)}" } else { "" }, on: [on] })
+    kit.dot(mut b, false)
     kit.icon(mut b, icon, 16)
     b.words(.Para, "room-name", label)
     kit.badge(mut b, n, "$n")

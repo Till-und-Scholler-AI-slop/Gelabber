@@ -7,6 +7,14 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
         toasts(s.core, mut b)
         return
     }
+    if s.core.link.phase is .Outdated {
+        too_old(s.core, mut b)
+        return
+    }
+    if s.core.session is .Unknown {
+        starting(s.core, mut b)
+        return
+    }
     if s.core.session is .In { draw_in(s, mut b) } else {
         b.el(.Col, "app-out") { mut b =>
             notices(s, mut b)
@@ -27,10 +35,10 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
             match c.level() { .Lists => lists(s, mut b), .Page => page(s, mut b), .Side => side(s, mut b) }
         } else {
             lists(s, mut b)
-            b.leaf(view.Node { kind: .Col, look: "line-down", flags: view.QUIET, key: 11 })
+            edge(c, false, mut b)
             page(s, mut b)
             if c.side.is_some() && !over {
-                b.leaf(view.Node { kind: .Col, look: "line-down", flags: view.QUIET, key: 12 })
+                edge(c, true, mut b)
                 side(s, mut b)
             }
         }
@@ -43,15 +51,28 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
     }
 }
 
+/// The line between two panes. A mouse can pull it, and the arrow keys move it.
+fn edge(c: app.base.Core, right: bool, mut b: view.Build<Msg>) {
+    b.leaf(view.Node { kind: .Col, look: "line-down", flags: view.QUIET, key: if right { 12 } else { 11 } })
+    if c.coarse { return }
+    let value = if right { c.side_width() } else if c.is_folded() { 0 } else { c.rooms_width() }
+    let g = kit.Grip { label: c.t(if right { lang.shell.SIDE_WIDTH } else { lang.shell.ROOMS_WIDTH }), least: app.base.PANE_LEAST.to_i32(), most: app.base.PANE_MOST.to_i32(), value: value.to_i32(), leftwards: right, key: if right { 14 } else { 13 } }
+    if right { kit.grip(mut b, g, Msg.SideWidth { to: "" }, Msg.SideWidth { to: "" }) } else { kit.grip_on(mut b, g, Msg.RoomsWidth { to: "" }, Msg.RoomsWidth { to: "" }, if c.can_fold() { .Some(Msg.Fold) } else { .None }) }
+}
+
 /// The rail, and beside it the places inside of what is open there. The person's own row is under both.
 fn lists(s: State, mut b: view.Build<Msg>) {
     let phone = s.core.shape is .Phone
-    b.enter(view.Node { kind: .Row, look: if phone { "lists-phone" } else { "lists" }, key: 1 })
+    b.enter(view.Node { kind: .Row, look: if phone { "lists-phone" } else { "lists" }, w: if phone { 0 } else { (app.base.RAIL_W + (if s.core.is_folded() { 0 } else { s.core.rooms_width() })).to_u32() }, key: 1 })
     b.enter(view.Node { kind: .Nav, look: "rail", label: s.core.t(lang.servers.SERVERS) })
     b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_home(s.core, app.people.waiting(s.core), mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rail(s.servers, s.core, mut b) }
     b.leave()
-    b.el(.Col, "rooms-pane") { mut b =>
+    if !phone && s.core.is_folded() {
+        b.leave()
+        return
+    }
+    b.node(view.Node { kind: .Col, look: "rooms-pane", w: if phone { 0 } else { s.core.rooms_width().to_u32() } }) { mut b =>
         if phone { notices(s, mut b) }
         b.enter(view.Node { kind: .Col, look: "rooms-top" })
         if s.core.place is .Settings { of, section } { setting_list(s, of, section, mut b) }
@@ -101,26 +122,5 @@ fn ask_leave(c: app.base.Core, mut b: view.Build<Msg>) {
     kit.dialog(mut b, phone, c.t(lang.settings.LOSE), Msg.Stay) { mut b =>
         b.words(.Para, "dialog-text", c.t(lang.settings.LOSE_TEXT))
         kit.dialog_end(mut b, phone, c.t(lang.settings.STAY), Msg.Stay, kit.Button { label: c.t(lang.settings.LOSE_YES), tone: .Danger }, Msg.Leave)
-    }
-}
-
-/// Says that the connection is gone, over the content that stays readable.
-fn notices(s: State, mut b: view.Build<Msg>) {
-    let c = s.core
-    b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_notices(s.desktop, c, mut b) }
-    b.part({ move x => Msg.Contact(move x) }) { mut b => app.contact.draw_notice(c, mut b) }
-    if c.link.phase is .Outdated {
-        b.el(.Row, "notice") { mut b =>
-            kit.icon(mut b, "warning", 16)
-            b.words(.Alert, "grow", c.t(lang.OUTDATED))
-            kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), small: true }, Msg.Reload)
-        }
-        return
-    }
-    if !c.link.broken() { return }
-    b.el(.Row, "notice-danger") { mut b =>
-        kit.icon(mut b, "offline", 16)
-        b.words(.Status, "grow", c.t(lang.RECONNECTING))
-        kit.button(mut b, kit.Button { label: c.t(lang.CONNECT_NOW), small: true }, Msg.Hurry)
     }
 }

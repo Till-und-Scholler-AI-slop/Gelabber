@@ -81,7 +81,7 @@ fn top(c: app.base.Core, f: Face, live: bool, mut b: view.Build<Msg>) {
     if p.banner is .Some(x) { b.leaf(view.Node { kind: .Image, look: "card-banner", href: picture_at(x, false), w: 288, h: 96, flags: view.QUIET }) } else {
         let accent: Option<u32> = if f.profile.is_some() && f.user.wear is .Some(w) { w.accent } else { .None }
         let ground = if p.colour.is_some() { p.colour } else { accent }
-        if ground is .Some(n) { b.leaf(view.Node { kind: .Col, look: "card-ground", flags: view.QUIET, more: [.Paint { back: .Some(n) }] }) }
+        if ground is .Some(n) { b.leaf(view.Node { kind: .Col, look: "card-ground", flags: view.QUIET, more: [.Tint { fill: .Some(n) }] }) }
     }
     let face = kit.Face { name: f.name.clone(), id: id.n, size: 80, picture: f.picture.clone(), presence: .Some(dot(c.social.presence(id))), on: .Raised }
     if live && !f.picture.is_empty() {
