@@ -92,7 +92,7 @@ export const landing = defineCatalog(
       "Dein Browser zeichnet beide Bilder gerade live: links 1280 × 720 Pixel mit 30 FPS, rechts in der Auflösung deines Bildschirms.",
 
     "features.title": "Probier es aus.",
-    "themes.title": "15 Themes und ein Editor für dein eigenes.",
+    "themes.title": "{count} Themes und ein Editor für dein eigenes.",
     "themes.app": "Gelabber im gewählten Theme",
     "themes.label": "Themes",
     "themes.pick": "Theme {name}",
@@ -291,7 +291,7 @@ export const landing = defineCatalog(
       "Your browser is drawing both pictures live: 1280 × 720 pixels at 30 FPS on the left, your screen’s own resolution on the right.",
 
     "features.title": "Try it out.",
-    "themes.title": "15 themes, and an editor for your own.",
+    "themes.title": "{count} themes, and an editor for your own.",
     "themes.app": "Gelabber in the chosen theme",
     "themes.label": "Themes",
     "themes.pick": "Theme {name}",
