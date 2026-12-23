@@ -15,6 +15,7 @@ Each slice is one subject, built from database to screen by one agent.
 | `shell` | layout, navigation, routes and links, quick switcher, shortcuts and their editor, phone layout and gestures, installed web app, offline, reconnecting, error pages, accessibility |
 | `settings` | the settings frame and every setting that has no other home, themes and theme editor, appearance, languages, what's new |
 | `calls` | voice channels, calls in conversations, seats, stage views, call bar, Go Live, watching, call settings and tests as seen in the app, moderating a call |
+| `pictures` | cameras, Go Live, stage views and watching, cut out of `calls` because two agents work on calls |
 | `engine` | the call engine without a screen: capture chain, noise filters, gate, levels, mixing, jitter buffer, loss, bandwidth, quality choices, reconnecting |
 | `sfu` | the media service: rooms, forwarding, layers, limits, admission, its measurements |
 | `hosts` | sound, camera, screen and codecs per platform: browser, macOS, Linux, Windows |

@@ -22,19 +22,19 @@ where it says "at the same time".
 - [x] `tools/progress`: which functions have a test
 - [x] Architecture
 
-### 1. One thin thread through everything
+### 1. One thin thread through everything. Done but for `sim`, which goes on in step 2
 
 Few hands, because every later package copies what is built here.
 
-- [ ] Workspace, pinned toolchain, vendored `ui`, `quic` and `http.h3` with our patches, one command
+- [x] Workspace, pinned toolchain, vendored `ui`, `quic` and `http.h3` with our patches, one command
       that checks a package before it goes on the branch
-- [ ] `model`, `rights`, `mark`, `lang` with what this step needs
-- [ ] Server: `edge`, `store`, `jobs`, `srv.live`; register, sign in, one server, one channel, send and
+- [x] `model`, `rights`, `mark`, `lang` with what this step needs
+- [x] Server: `edge`, `store`, `jobs`, `srv.live`; register, sign in, one server, one channel, send and
       receive a message, upload a picture
-- [ ] Client: `view`, `kit`, `app.base`; the same screens in the browser and on the desktop
+- [x] Client: `view`, `kit`, `app.base`; the same screens in the browser and on the desktop
 - [ ] `sim`: server and two clients in one test on a bad network
-- [ ] `tools/shot`: pictures of any screen, web and desktop, light and dark, wide and phone
-- [ ] Calls without a screen: `sfu`, `call`, `dsp`, `opus` on the fake host, moved in from the prototypes
+- [x] `tools/shot`: pictures of any screen, web and desktop, light and dark, wide and phone
+- [x] Calls without a screen: `sfu`, `call`, `dsp`, `opus` on the fake host, moved in from the prototypes
 
 **Shown by:** a recorded run of two clients chatting, and the seeded test that does the same.
 
