@@ -1,0 +1,77 @@
+namespace host.outside
+
+fn a_panel() -> Panel {
+    Panel { icon: host.system.Icon { size: 1, rgba: [1, 2, 3, 4] }, tip: "Lounge · Muted\nGelabber: 2 new messages", turn: 3, items: [
+        app.base.TrayItem { act: .Some(.Open), label: "Open_it" }
+        app.base.TrayItem { act: .None, label: "Lounge", can: false }
+        app.base.TrayItem { act: .Some(.Mute), label: "Mute", on: true }
+    ] }
+}
+
+fn ask(path: str, interface: str, member: str, move body: Vec<host.dbus.Value>) -> host.dbus.Message {
+    let m = host.dbus.call("org.kde.StatusNotifierItem-1-1", path, interface, member, move body)
+    m.serial = 9
+    m.from = ":1.5"
+    m
+}
+
+/// The first value of the answer, after a trip over the bus.
+fn first(p: Panel, m: host.dbus.Message) -> host.dbus.Value {
+    let (back, _) = p.hear(m)
+    let .Some(b) = back else { return .Bool(false) }
+    b.serial = 1
+    let read: Option<host.dbus.Message> = try host.dbus.Message.read(b.write().view_of())
+    let .Some(r) = read else { return .Bool(false) }
+    assert r.answers == 9 && r.to == ":1.5"
+    r.body[0].clone()
+}
+
+test "a panel finds the icon, the tip and where the menu is" {
+    let p = a_panel()
+    let all = first(p, ask(ITEM_AT, PROPERTIES, "GetAll", [text(ITEM)]))
+    assert all.at("Id") is .Some(id) && id.str() == .Some("gelabber")
+    assert all.at("Menu") is .Some(m) && m.str() == .Some("/MenuBar")
+    let .Some(icon) = all.at("IconPixmap") else {
+        assert false
+        return
+    }
+    assert icon.items() == [.Struct([.I32(1), .I32(1), .Bytes([4, 1, 2, 3])])]
+    let .Some(tip) = all.at("ToolTip") else {
+        assert false
+        return
+    }
+    assert tip.items()[2].str() == .Some("Lounge · Muted") && tip.items()[3].str() == .Some("Gelabber: 2 new messages")
+    assert first(p, ask(ITEM_AT, PROPERTIES, "Get", [text(ITEM), text("Title")])).str() == .Some("Gelabber")
+}
+
+test "the menu has its lines, headings cannot be picked, and a click is told" {
+    let p = a_panel()
+    let (back, _) = p.hear(ask(MENU_AT, MENU, "GetLayout", [.I32(0), .I32(-1), .List { of: "s", items: [] }]))
+    let .Some(b) = back else {
+        assert false
+        return
+    }
+    assert b.body[0] == .U32(3)
+    let lines = b.body[1].items()[2].items()
+    assert lines.len() == 3
+    let of = lines[0].items()[1].clone()
+    assert of.at("label") is .Some(l) && l.str() == .Some("Open__it")
+    let heading = lines[1].items()[1].clone()
+    assert heading.at("enabled") is .Some(e) && e.number() == .Some(0)
+    let mute = lines[2].items()[1].clone()
+    assert mute.at("toggle-state") is .Some(t) && t.number() == .Some(1)
+    let (_, sign) = p.hear(ask(MENU_AT, MENU, "Event", [.I32(3), text("clicked"), host.dbus.Value.any(.I32(0)), .U32(0)]))
+    assert sign == .Some(.Tray { line: 2 })
+    let (_, hovered) = p.hear(ask(MENU_AT, MENU, "Event", [.I32(3), text("hovered"), host.dbus.Value.any(.I32(0)), .U32(0)]))
+    assert hovered is .None
+    let (_, group) = p.hear(ask(MENU_AT, MENU, "EventGroup", [.List { of: "(isvu)", items: [.Struct([.I32(1), text("clicked"), host.dbus.Value.any(.I32(0)), .U32(0)])] }]))
+    assert group == .Some(.Tray { line: 0 })
+    let (_, left) = p.hear(ask(ITEM_AT, ITEM, "Activate", [.I32(1), .I32(2)]))
+    assert left == .Some(.Tray { line: -1 })
+}
+
+test "what we do not know is refused and not left without an answer" {
+    let (back, sign) = a_panel().hear(ask("/Other", "org.example.X", "Do", []))
+    assert back is .Some(b) && b.kind is .Error
+    assert sign is .None
+}

@@ -6,9 +6,17 @@ pub enum Order {
     /// Sends the file at `from` as it is.
     Upload { tag: str, from: str, path: str, token: str }
     Picture { href: str, token: str }
-    /// Keeps the file under the name that the server says, in `folder`.
-    Download { href: str, token: str, folder: str }
+    /// Keeps the file under the name that the server says, in a new folder in `folder`.
+    Download { href: str, token: str, folder: str, goal: Goal }
+    /// Looks for a new version of the program.
+    Newest { url: str, platform: str }
+    /// Loads the installer and keeps it in `folder` if it is really ours.
+    Installer { offer: host.system.Offer, folder: str }
 }
+
+/// What a loaded file is for.
+@derive(Copy, Eq, Show)
+pub enum Goal { Open, Save }
 
 pub enum LineOrder {
     /// Opens the live connection. All news about it carries `turn`.
@@ -26,7 +34,15 @@ pub enum News {
     Answer { tag: str, status: i64, body: str, token: Option<str> }
     Picture { href: str, picture: Option<image.Image> }
     /// Where it lies now, or that it failed.
-    Downloaded { path: Option<str> }
+    Downloaded { path: Option<str>, goal: Goal }
+    /// Another copy of the program was started.
+    Called(host.system.Call)
+    Newest(host.system.Offer)
+    /// So much of the installer is here.
+    Loading { percent: i64 }
+    /// The installer lies there and is ours.
+    Installer { path: str }
+    NoUpdate { why: app.base.NoUpdate, detail: str }
 }
 
 /// Where the server is.
