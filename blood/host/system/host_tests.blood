@@ -72,7 +72,7 @@ test "opened files make room for new ones, the oldest first" {
     }
 }
 
-test "a long log is put aside once" {
+test "APP-293 a long log is put aside once" {
     provide { std.sys.MemFs } {
         std.sys.write_text("/g.log", "12345")?
         turn_log("/g.log", 5)

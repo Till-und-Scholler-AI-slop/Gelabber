@@ -1,0 +1,203 @@
+/// The fake server's side of the operators: the notice, official messages, feedback, and their own area.
+namespace app.fake
+
+/// The area is there for whoever is signed in, once a test calls this.
+pub fn Fake.run_it(mut f: Fake) {
+    f.contact.feedback = .Some(0)
+    f.operator = .Some(model.Operator.Start { waiting: model.Operator.Waiting { feedback: f.open() }, choices: model.Operator.Choices {}, mail: true, warnings: f.warnings.clone() })
+}
+
+/// Tells the operator how much waits, as the server does after each entry.
+pub fn Fake.recount(mut f: Fake) { f.tell(.Operator(.Feedback(f.open()))) }
+
+pub fn Fake.announce(mut f: Fake, n: Option<model.Notice>) {
+    f.contact.notice = n.clone()
+    f.tell(.Contact(.Notice(n.clone())))
+}
+
+pub fn Fake.write_officially(mut f: Fake, text: str) {
+    let o = model.Official { id: model.Id<model.Official> { n: f.id() }, text: text.clone(), made_ms: f.now_ms }
+    f.officials.push(o.clone())
+    f.contact.official = .Some(o.clone())
+    f.contact.unread += 1
+    f.tell(.Contact(.Official(move o)))
+}
+
+/// Somebody else sent feedback, or the person themselves with `mine`.
+pub fn Fake.add_feedback(mut f: Fake, kind: model.Feedback.Kind, text: str, mine: bool, email: str) -> model.Id<model.Feedback> {
+    let id = model.Id<model.Feedback> { n: f.id() }
+    let author: Option<model.User> = if mine { match f.me { .Some(me) => .Some(f.user(me)), .None => .None } } else { .None }
+    f.feedback.push(model.Feedback {
+        id, kind, text: text.clone(), made_ms: f.now_ms, active_ms: f.now_ms
+        inside: .Some(model.Feedback.Inside { author, email: email.clone(), visitor: !mine, about: model.Feedback.About { program: "web", system: "linux", version: model.RELEASE.clone(), page: "/s/3/c/7" } })
+    })
+    id
+}
+
+/// An operator answers one's own entry.
+pub fn Fake.answer_feedback(mut f: Fake, id: model.Id<model.Feedback>, text: str) {
+    let now = f.now_ms
+    for e in mut f.feedback {
+        if e.id != id { continue }
+        e.answers.push(model.Feedback.Line { text: text.clone(), made_ms: now, operator: true, by: "ada@example.test" })
+        e.fresh = true
+        e.active_ms = now
+    }
+    f.count_fresh()
+}
+
+fn Fake.open(f: Fake) -> i64 {
+    let n: i64 = 0
+    for e in f.feedback { if !e.done { n += 1 } }
+    n
+}
+
+fn Fake.is_mine(f: Fake, e: model.Feedback) -> bool { e.inside is .Some(i) && i.author is .Some(u) && f.me == .Some(u.id) }
+
+fn Fake.count_fresh(mut f: Fake) {
+    let unread: i64 = 0
+    for e in f.feedback { if e.fresh && f.is_mine(e) { unread += 1 } }
+    f.contact.feedback = .Some(unread)
+    f.tell(.Contact(.Feedback { unread }))
+}
+
+fn Fake.find_feedback(f: Fake, id: model.Id<model.Feedback>) -> u64 fails { model.Refusal } {
+    for i in 0..f.feedback.len() { if f.feedback[i].id == id { return i } }
+    fail .Missing
+}
+
+/// Without what only operators see.
+fn plain(e: model.Feedback) -> model.Feedback {
+    let answers: Vec<model.Feedback.Line> = []
+    for a in e.answers { answers.push(model.Feedback.Line { by: "", mail: .None, ..a.clone() }) }
+    model.Feedback { inside: .None, answers, ..e.clone() }
+}
+
+fn Fake.contact_act(mut f: Fake, me: model.Id<model.User>, c: model.Contact.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Official => .Contact(.Official(f.officials.clone()))
+        .OfficialSeen => {
+            f.contact.unread = 0
+            f.tell(.Contact(.OfficialSeen))
+            .Done
+        }
+        .Feedback(.Send { kind, text, about, picture, .. }) => {
+            let clean = model.Feedback.clean(text)?
+            let id = f.add_feedback(kind, clean, true, "rafi@example.test")
+            let shot: Option<model.File> = if picture is .Some(p) { .Some(f.file(p)?) } else { .None }
+            for e in mut f.feedback { if e.id == id {
+                e.picture = shot.clone()
+                if e.inside is .Some(i) { e.inside = .Some(model.Feedback.Inside { about: about.clone(), ..i.clone() }) }
+            } }
+            .Done
+        }
+        .Feedback(.Mine { skip }) => {
+            let mine: Vec<model.Feedback> = []
+            for e in f.feedback { if f.is_mine(e) { mine.push(plain(e)) } }
+            mine.sort_by { a, b => b.active_ms.cmp(a.active_ms) }
+            let entries: Vec<model.Feedback> = []
+            for i in skip.to_u64()..std.num.min(mine.len(), (skip + model.FEEDBACK_PAGE).to_u64()) { entries.push(mine[i].clone()) }
+            .Contact(.Feedback(model.Feedback.Page { entries, all: mine.len().to_i64() }))
+        }
+        .Feedback(.Answer { id, text }) => {
+            let clean = model.Feedback.clean(text)?
+            let i = f.find_feedback(id)?
+            f.feedback[i].answers.push(model.Feedback.Line { text: clean, made_ms: f.now_ms, operator: false })
+            f.feedback[i].done = false
+            f.feedback[i].active_ms = f.now_ms
+            .Done
+        }
+        .Feedback(.Seen { id }) => {
+            let i = f.find_feedback(id)?
+            f.feedback[i].fresh = false
+            f.count_fresh()
+            .Done
+        }
+    }
+}
+
+fn Fake.operate(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { model.Refusal } {
+    let .Some(mine) = f.operator.clone() else { fail .Missing }
+    match c {
+        .Overview => .Operator(.Overview(model.Operator.Overview {
+            accounts: model.Operator.Accounts { all: 1284, pending: 3, disabled: .None, week: 17, month: 64, signed_in: 912 }
+            servers: model.Operator.Servers { all: 87, blocked: .None, unlisted: .Some(2) }
+            messages: model.Operator.Messages { day: 5310, week: 38_204, direct_week: 9120 }
+            files: model.Operator.Files { count: 20_418, bytes: 48_300_000_000, today: 212_000_000 }
+            connections: 143, in_voice: .Some(12), live: .Some(2), mail_broke_ms: .Some(f.now_ms - 3_600_000)
+            warnings: f.warnings.clone()
+        }))
+        .Settings => .Operator(f.settings())
+        .Set { values } => {
+            let clean: Vec<model.Setting.Value> = []
+            for v in values { clean.push(model.Setting.Value { of: v.of, value: if v.value.trim().is_empty() { v.of.usual() } else { v.of.clean(v.value)? } }) }
+            for v in clean { f.setup.insert(v.of, v.value.clone()) }
+            .Operator(f.settings())
+        }
+        .Choose(x) => {
+            f.operator = .Some(model.Operator.Start { choices: x, ..mine })
+            f.tell(.Operator(.Choices(x)))
+            .Done
+        }
+        .PutNotice(n) => {
+            let clean = n.clean(f.now_ms)?
+            f.announce(.Some(model.Notice { id: model.Id<model.Notice> { n: f.id() }, ..clean }))
+            .Done
+        }
+        .DropNotice => {
+            f.announce(.None)
+            .Done
+        }
+        .Write { text, .. } => {
+            let _ = model.Official.clean(text)?
+            .Done
+        }
+        .Written { .. } => .Operator(.Written([]))
+        .Feedback(w) => f.work_off(w)?
+    }
+}
+
+fn Fake.settings(f: Fake) -> model.Operator.Reply {
+    let values: Vec<model.Setting.Value> = []
+    for s in model.SETTINGS { values.push(model.Setting.Value { of: s, value: f.setup.lookup(s) ?? s.usual() }) }
+    .Settings { values, fixed: [
+        model.Operator.Fixed { name: "GELABBER_PUBLIC", value: PUBLIC.clone(), given: true }
+        model.Operator.Fixed { name: "GELABBER_DATA", value: "/data", given: false }
+        model.Operator.Fixed { name: "GELABBER_MAIL", value: "mail.example.test:587", given: true }
+    ] }
+}
+
+fn Fake.work_off(mut f: Fake, w: model.Feedback.Work) -> model.Reply fails { model.Refusal } {
+    match w {
+        .List { done, kind, skip } => {
+            let hits: Vec<model.Feedback> = []
+            for e in f.feedback { if e.done == done && (kind is .None || kind == .Some(e.kind)) { hits.push(e.clone()) } }
+            hits.sort_by { a, b => b.active_ms.cmp(a.active_ms) }
+            let end = std.num.min(hits.len(), (skip + model.OPERATOR_PAGE).to_u64())
+            let entries: Vec<model.Feedback> = []
+            for i in skip.to_u64()..end { entries.push(hits[i].clone()) }
+            .Operator(.Feedback(model.Feedback.Page { entries, all: end.to_i64(), more: end < hits.len() }))
+        }
+        .Open { id } => .Operator(.Entry(f.feedback[f.find_feedback(id)?].clone()))
+        .Answer { id, text } => {
+            let clean = model.Feedback.clean(text)?
+            let i = f.find_feedback(id)?
+            let mail: Option<model.Feedback.Mail> = if f.feedback[i].inside is .Some(x) && x.visitor { .Some(.Pending) } else { .None }
+            f.feedback[i].answers.push(model.Feedback.Line { text: clean, made_ms: f.now_ms, operator: true, by: "rafi@example.test", mail })
+            .Operator(.Entry(f.feedback[i].clone()))
+        }
+        .Finish { id, done } => {
+            let i = f.find_feedback(id)?
+            f.feedback[i].done = done
+            f.recount()
+            .Operator(.Entry(f.feedback[i].clone()))
+        }
+        .Delete { id } => {
+            let i = f.find_feedback(id)?
+            let done = f.feedback[i].done
+            f.feedback.retain { e => e.id != id }
+            f.recount()
+            f.work_off(.List { done })?
+        }
+    }
+}
