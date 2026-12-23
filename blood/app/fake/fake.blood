@@ -374,7 +374,11 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members },
+<<<<<<< HEAD
         social: f.social.clone(), talks: f.talks_start(), later: f.later.clone()
+=======
+        social: f.social.clone()
+>>>>>>> o/blood-people
     } })
 }
 
@@ -446,6 +450,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
         .People(p) => f.people_act(me, p)?
+<<<<<<< HEAD
         .Talk(t) => f.talks_act(me, t)?
         .Poll(p) => f.poll_act(me, p)?
         .Later(l) => f.later_act(me, l)?
@@ -492,6 +497,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         }
         .Message(.Typing { .. }) => .Done
         .Message(.Crowd { .. }) => .Message(.Crowd(f.crowd))
+=======
+>>>>>>> o/blood-people
         .File(c) => .File(f.file_act(c)?)
     }
 }
