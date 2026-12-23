@@ -122,7 +122,7 @@ impl Client {
             let shown_ok = match server.map_or(Holds::Messages, |id| s.holds(id, channel)) {
                 Holds::Posts => s.post_lists.get(&channel).is_some_and(|l| l.read > 0),
                 Holds::MaybeReplies => match s.op(&post_op(channel)) {
-                    Some(OpState::Failed(_)) => true,
+                    Some(OpState::Failed(_)) if !s.posts.contains_key(&channel) => true,
                     Some(_) => history_ok,
                     None => false,
                 },
@@ -160,14 +160,13 @@ impl Client {
                 Some(Holds::MaybeReplies) => {
                     let key = post_op(channel);
                     // What is held of it may be old: nothing told this
-                    // client of a change while it was not open.
-                    let there = if opened || this.with_state(|s| s.op(&key).is_none()) {
+                    // client of a change while it was not open. If it cannot
+                    // be read again, the replies still are.
+                    if opened || this.with_state(|s| s.op(&key).is_none()) {
                         let op = this.begin(key);
-                        this.read_post(&op, channel).await
-                    } else {
-                        this.with_state(|s| s.posts.contains_key(&channel))
-                    };
-                    if !there {
+                        this.read_post(&op, channel).await;
+                    }
+                    if !this.with_state(|s| s.posts.contains_key(&channel)) {
                         this.inner.opening.lock().remove(&view);
                         return;
                     }

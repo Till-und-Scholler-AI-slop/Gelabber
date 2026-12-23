@@ -118,20 +118,19 @@ impl Client {
         });
     }
 
-    /// Whether the post is there now.
-    pub(super) async fn read_post(&self, op: &PendingOp, post: Uuid) -> bool {
+    /// The answer goes to `State::posts`.
+    pub(super) async fn read_post(&self, op: &PendingOp, post: Uuid) {
         if self.epoch() != op.epoch {
-            return false;
+            return;
         }
         // The page takes the end of the op without a card for the answer
         // that there is no such post here.
         match self.http().post(post).await {
             Ok(card) => {
-                let taken = self.write_in(op.epoch, |s| {
+                self.write_in(op.epoch, |s| {
                     s.take_post(card);
                     s.ops.insert(op.key.clone(), OpState::Done);
                 });
-                taken.is_some()
             }
             Err(error) => {
                 let current = self.write_in(op.epoch, |s| {
@@ -142,7 +141,6 @@ impl Client {
                 if current.is_some() {
                     self.fail_op(&op.key, error);
                 }
-                false
             }
         }
     }

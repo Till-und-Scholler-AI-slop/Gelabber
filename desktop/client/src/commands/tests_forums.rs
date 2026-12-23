@@ -86,6 +86,31 @@ fn a_forum_opens_with_its_posts_and_a_post_with_its_messages() {
     });
 }
 
+/// From its forum, whose list has the card, while the card alone cannot be
+/// read again.
+#[test]
+fn a_post_opens_with_its_messages_when_its_card_fails_to_load() {
+    let (url, _) = routes(|line| {
+        if line.starts_with(&format!("GET /api/posts/{POST} ")) {
+            return (
+                "500 Internal Server Error",
+                r#"{"error":"internal"}"#.into(),
+            );
+        }
+        posts(line)
+    });
+    let client = client(&url);
+    client.open_server_channel(SERVER, FORUM);
+    wait("the list", || {
+        client.with_state(|s| s.post_lists.get(&FORUM).is_some_and(|l| l.loaded))
+    });
+    client.open_server_channel(SERVER, POST);
+    wait("the messages", || {
+        client.with_state(|s| s.messages(POST).is_some_and(|h| h.loaded))
+    });
+    client.with_state(|s| assert_eq!(s.posts[&POST].title, "Eins"));
+}
+
 #[test]
 fn a_burst_of_changes_reads_the_post_once() {
     let (url, seen) = routes(posts);

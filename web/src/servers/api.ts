@@ -242,6 +242,9 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
         ? { audio_quality: patch.audio_quality }
         : {}),
       ...(patch.topic !== undefined ? { topic: patch.topic } : {}),
+      ...(patch.require_tag !== undefined
+        ? { require_tag: patch.require_tag }
+        : {}),
       ...accessFields(patch),
     },
   }).then(wholeChannel);
