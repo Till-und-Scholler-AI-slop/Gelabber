@@ -1,0 +1,70 @@
+/// The section that lists every fixed key.
+namespace app.settings
+
+/// One line of the list.
+struct Fixed { key: app.base.Key, what: lang.Text }
+
+/// The fixed keys by their groups. Whoever adds a key adds its line here.
+fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
+    let ctrl = c.combo("", false)
+    let both = app.base.Key { alt: true, ..ctrl.clone() }
+    let all: Vec<(lang.Text, Vec<Fixed>)> = [
+        (lang.shell.GENERAL, [
+            Fixed { key: c.combo("k", false), what: lang.shell.FINDER }
+            Fixed { key: c.combo("/", false), what: lang.shell.KEYS }
+            Fixed { key: app.base.Key { key: ",", ctrl: true }, what: lang.settings.TITLE }
+            Fixed { key: app.base.Key { key: "s", ..both.clone() }, what: lang.shell.FOLD }
+            Fixed { key: app.base.Key { key: "y", ..both.clone() }, what: lang.servers.MEMBERS }
+            Fixed { key: app.base.Key { key: "ArrowUp", alt: true }, what: lang.shell.ROOM_UP }
+            Fixed { key: app.base.Key { key: "ArrowDown", alt: true }, what: lang.shell.ROOM_DOWN }
+            Fixed { key: app.base.Key { key: "ArrowUp", ..both.clone() }, what: lang.shell.SERVER_UP }
+            Fixed { key: app.base.Key { key: "ArrowDown", ..both.clone() }, what: lang.shell.SERVER_DOWN }
+            Fixed { key: c.combo("i", false), what: lang.notify.OPEN_INBOX }
+            Fixed { key: app.base.Key { key: "PageUp", shift: true }, what: lang.notify.TO_FIRST }
+            Fixed { key: app.base.Key { key: "Escape", shift: true }, what: lang.notify.READ_SERVER }
+            Fixed { key: app.base.Key { key: "F6" }, what: lang.shell.NEXT_PANE }
+            Fixed { key: app.base.Key { key: "Escape" }, what: lang.shell.ESCAPE }
+        ])
+        (lang.shell.WRITING, [
+            Fixed { key: app.base.Key { key: "Enter" }, what: lang.messages.SEND }
+            Fixed { key: app.base.Key { key: "Enter", shift: true }, what: lang.shell.NEW_LINE }
+        ])
+        (lang.shell.LISTS, [
+            Fixed { key: app.base.Key { key: "ArrowUp" }, what: lang.shell.ROW_UP }
+            Fixed { key: app.base.Key { key: "ArrowDown" }, what: lang.shell.ROW_DOWN }
+            Fixed { key: app.base.Key { key: "Home" }, what: lang.shell.ROW_FIRST }
+            Fixed { key: app.base.Key { key: "End" }, what: lang.shell.ROW_LAST }
+            Fixed { key: app.base.Key { key: "F10", shift: true }, what: lang.shell.ROW_MENU }
+            Fixed { key: c.combo("ArrowUp", true), what: lang.shell.MOVE_UP }
+            Fixed { key: c.combo("ArrowDown", true), what: lang.shell.MOVE_DOWN }
+        ])
+    ]
+    if !c.browser {
+        all[0].1.push(Fixed { key: c.combo("+", false), what: lang.settings.LARGER })
+        all[0].1.push(Fixed { key: c.combo("-", false), what: lang.settings.SMALLER })
+        all[0].1.push(Fixed { key: c.combo("0", false), what: lang.settings.USUAL })
+    }
+    all
+}
+
+fn keys(c: app.base.Core, mut b: view.Build<Msg>) {
+    for (title, rows) in fixed(c) {
+        kit.group(mut b, kit.Group { title: c.t(title) }) { mut b =>
+            for r in rows {
+                b.el(.Row, "keys-row") { mut b =>
+                    b.words(.Para, "grow", c.t(r.what))
+                    b.words(.Para, "keys-key", c.key_name(r.key))
+                }
+            }
+        }
+    }
+}
+
+fn advanced(c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.settings.ID), text: c.t(lang.settings.ID_TEXT) }) { mut b =>
+        b.el(.Row, "keys-row") { mut b =>
+            b.words(.Para, "keys-key", "${c.me.n}")
+            kit.button(mut b, kit.Button { label: c.t(lang.settings.COPY_ID), icon: "copy", small: true }, Msg.CopyId)
+        }
+    }
+}

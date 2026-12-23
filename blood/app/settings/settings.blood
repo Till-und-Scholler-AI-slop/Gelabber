@@ -1,27 +1,122 @@
 namespace app.settings
 
-pub struct State {}
+pub struct State {
+    /// What the server has, and what was changed here since.
+    server: model.Look.Doc = model.Look.Doc {}
+    ops: Vec<Op> = []
+    /// The revision that `ops` were made from.
+    from: i64 = 0
+    /// How many of `ops` are on their way to the server.
+    flown: u64 = 0
+    /// Another device changed the themes too, and the person has to decide.
+    asks: bool = false
+    /// A theme that the whole app wears until somebody keeps it or goes back.
+    trying: Option<model.Theme> = .None
+    /// Which themes the gallery shows: 0 all, 1 light, 2 dark, 3 own.
+    shown: u64 = 0
+    edit: Option<Edit> = .None
+    /// Why the last file was no theme.
+    refused: Option<lang.Text> = .None
+}
+
+/// A theme in the editor.
+pub struct Edit {
+    /// As it is stored. None for a new one.
+    was: Option<model.Theme>
+    now: model.Theme
+    /// A colour field that holds no colour yet, and its text.
+    typed: Option<(Spot, str)> = .None
+    /// Somebody tried to store it as it is.
+    tried: bool = false
+}
+
+/// A colour of the editor.
+@derive(Copy, Eq, Show)
+pub enum Spot { Background, Panel, Surface, Rail, Text, Muted, Accent, Border, SideText, SideMuted, Run(model.Theme.Area) }
 
 @derive(Eq, Show)
 pub enum Msg {
     /// 0 the system decides, 1 dark, 2 light.
     Scheme(u64)
     Language(model.Language)
+    /// Each with its place in the list that the page shows.
+    Size(u64)
+    Dense(u64)
+    Bright(u64)
+    Motion(u64)
+    /// Ctrl or ⌘ with +, − and 0: 1, -1 or 0.
+    Step(i64)
+    Shown(u64)
+    /// What the system shows while it is dark, or while it is light.
+    Pair { dark: bool, id: str }
+    /// Wears a theme for a look.
+    Try(str)
+    Wear
+    Back
+    /// A theme for this device alone. An empty name gives it up.
+    Alone(str)
+    New
+    Copy(str)
+    Edit(str)
+    Drop(str)
+    Export(str)
+    /// A file that somebody picked, as the host tells it.
+    Import { files: str }
+    CloseEdit
+    Name { text: str }
+    Dark(bool)
+    Corners(model.Theme.Corners)
+    Hex { of: Spot, text: str }
+    Turn { of: Spot, axis: u64, to: str }
+    Dropper(Spot)
+    OwnSides
+    Run(model.Theme.Area)
+    Angle { of: model.Theme.Area, to: u16 }
+    Roll
+    Mend
+    /// The answer after another device was faster: once more, or as it is stored.
+    Again
+    Load
+    HideHint
+    CopyId
 }
 
 impl view.Typed for Msg {
-    fn with_text(move m: Msg, _: str) -> Msg { m }
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match move m {
+            .Import { .. } => .Import { files: text.clone() }
+            .Name { .. } => .Name { text: text.clone() }
+            .Hex { of, .. } => .Hex { of, text: text.clone() }
+            .Turn { of, axis, .. } => .Turn { of, axis, to: text.clone() }
+            other => other
+        }
+    }
 }
 
-const SCHEME: str = "dark"
-const LANGUAGE: str = "language"
+pub const SCHEME: str = "scheme"
+pub const LANGUAGE: str = "language"
+/// The names under which this device keeps its choices.
+pub const SIZE: str = "size"
+pub const DENSE: str = "dense"
+pub const BRIGHT: str = "bright"
+pub const MOTION: str = "motion"
+pub const ALONE: str = "theme-here"
+const NO_HINT: str = "no-contrast-hint"
+const FILE: str = "theme-file"
+const DROP: str = "theme-drop:"
+
+pub fn begin(mut s: State, mut c: app.base.Core) {
+    s.recall(c)
+    s.put_on(mut c)
+}
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
-    match m {
+    match move m {
         .Scheme(i) => {
-            c.dark = match i { 1 => .Some(true), 2 => .Some(false), _ => .None }
-            c.save(SCHEME, match i { 1 => "yes", 2 => "no", _ => "" })
-            c.look()
+            let id = match i { 0 => model.SYSTEM_THEME.clone(), 1 => s.fitting(true, c), _ => s.fitting(false, c) }
+            c.save(ALONE, "")
+            s.trying = .None
+            s.change(.Apply(id), mut c)
             c.done(SCHEME)
         }
         .Language(l) => {
@@ -30,15 +125,126 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.look()
             c.done(LANGUAGE)
         }
+        .Size(i) => s.keep(SIZE, "${SIZES[std.num.min(i, SIZES.len() - 1)]}", mut c)
+        .Dense(i) => s.keep(DENSE, match i { 0 => "-4", 2 => "4", _ => "" }, mut c)
+        .Bright(i) => s.keep(BRIGHT, "${BRIGHTS[std.num.min(i, BRIGHTS.len() - 1)]}", mut c)
+        .Motion(i) => s.keep(MOTION, match i { 1 => "still", 2 => "full", _ => "" }, mut c)
+        .Step(by) => {
+            let at = place_of(wanted(c))
+            let to = if by == 0 { place_of(1000) } else if by > 0 { std.num.min(at + 1, SIZES.len() - 1) } else if at == 0 { 0 } else { at - 1 }
+            s.keep(SIZE, "${SIZES[to]}", mut c)
+            c.say("${c.t(lang.settings.SIZE)}: ${percent(c, SIZES[to])}")
+        }
+        .Shown(i) => s.shown = i
+        .Pair { dark, id } => s.change(.Pair { dark, id: move id }, mut c)
+        .Try(id) => {
+            s.trying = s.theme(id)
+            s.put_on(mut c)
+        }
+        .Wear => {
+            let .Some(t) = std.mem.replace(mut s.trying, .None) else { return }
+            c.save(ALONE, "")
+            s.change(.Apply(t.id.clone()), mut c)
+            c.say(c.t(lang.themes.WORN).replace("{name}", theme_name(c, t)))
+        }
+        .Back => {
+            s.trying = .None
+            s.put_on(mut c)
+        }
+        .Alone(id) => {
+            s.trying = .None
+            s.keep(ALONE, id, mut c)
+        }
+        .CopyId => {
+            c.fx.push(.Copy { text: "${c.me.n}" })
+            c.say(c.t(lang.COPIED))
+        }
+        .HideHint => {
+            c.choose(NO_HINT, true)
+        }
+        .Again => {
+            s.asks = false
+            s.from = s.server.revision
+            s.send(mut c)
+        }
+        .Load => {
+            s.asks = false
+            s.ops = []
+            s.remember(mut c)
+            s.put_on(mut c)
+        }
+        other => s.craft(move other, mut c)
     }
 }
 
-pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {}
+/// Keeps a choice for this device and shows it at once.
+fn State.keep(mut s: State, key: str, value: str, mut c: app.base.Core) {
+    c.save(key, value)
+    s.put_on(mut c)
+    c.done(key)
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started => {
+            s.server = c.looks.clone()
+            if s.flown == 0 { s.resume(mut c) }
+            s.put_on(mut c)
+        }
+        .Event(.Look(.Changed(doc))) => {
+            if doc.revision > s.server.revision {
+                s.server = doc.clone()
+                if s.ops.is_empty() { s.from = doc.revision }
+            }
+            s.put_on(mut c)
+        }
+        .Yes { command: .Look(.Put { .. }), reply: .Look(.Put(doc)) } => s.stored(doc, mut c)
+        .No { command: .Look(.Put { .. }), refusal } => s.refused_by(refusal, mut c)
+        .Dress => {
+            // Whoever says "not now" is asked again once the system stopped asking and starts anew.
+            if !c.system_strong { c.choose(NO_HINT, false) }
+            s.put_on(mut c)
+        }
+        .Went => {
+            if s.edit.is_some() && !(c.place is .Settings { of: .You, .. }) {
+                s.edit = .None
+                s.put_on(mut c)
+            }
+        }
+        .Http { tag, status, body } => s.brought(tag, status, body, mut c)
+        .Store => { if s.edit.is_some() { s.store(mut c) } }
+        .Discard => s.discard(mut c)
+        .SignedOut => {
+            s = State {}
+            s.remember(mut c)
+            s.put_on(mut c)
+        }
+        _ => {}
+    }
+}
+
+pub fn draft(s: State) -> app.base.Draft { match s.edit { .Some(e) => if e.was == .Some(e.now.clone()) { .None } else { .Changed }, .None => .None } }
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
-    [
-        app.base.Section { key: "appearance", title: lang.settings.APPEARANCE, icon: "palette", group: lang.settings.GROUP_APP, rank: 200, holds: [lang.settings.SCHEME] }
+    let out: Vec<app.base.Section> = [
+        app.base.Section { key: "appearance", title: lang.settings.APPEARANCE, icon: "light", group: lang.settings.GROUP_APP, rank: 200, holds: [lang.settings.SCHEME, lang.settings.SIZE, lang.settings.DENSE, lang.settings.BRIGHT, lang.settings.MOTION] }
+        app.base.Section { key: "themes", title: lang.themes.TITLE, icon: "palette", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.themes.GALLERY, lang.themes.PAIR, lang.themes.OWN, lang.themes.ALONE] }
         app.base.Section { key: "language", title: lang.settings.LANGUAGE, icon: "language", group: lang.settings.GROUP_APP, rank: 220, holds: [lang.settings.TONGUE] }
+        app.base.Section { key: "advanced", title: lang.settings.ADVANCED, icon: "settings", group: lang.settings.GROUP_APP, rank: 290, holds: [lang.settings.ID] }
     ]
+    // Nobody has these keys on glass.
+    if !c.coarse { out.push(app.base.Section { key: "keys", title: lang.shell.KEYS, icon: "keyboard", group: lang.settings.GROUP_APP, rank: 250, holds: [lang.shell.GENERAL, lang.shell.WRITING, lang.shell.LISTS] }) }
+    out
+}
+
+pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    let out: Vec<app.base.Short<Msg>> = []
+    if s.trying.is_some() { out.push(app.base.Short<Msg> { key: app.base.Key { key: "Escape" }, what: c.t(lang.themes.BACK), msg: .Back }) }
+    // In a browser these keys belong to the browser.
+    if !c.browser {
+        let keys: Vec<(str, bool, i64, lang.Text)> = [("+", false, 1, lang.settings.LARGER), ("+", true, 1, lang.settings.LARGER), ("=", false, 1, lang.settings.LARGER), ("-", false, -1, lang.settings.SMALLER), ("0", false, 0, lang.settings.USUAL)]
+        for (key, shift, by, what) in keys { out.push(app.base.Short<Msg> { key: c.combo(key, shift), what: c.t(what), msg: .Step(by), anywhere: true }) }
+    }
+    out
 }

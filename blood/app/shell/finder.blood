@@ -1,0 +1,162 @@
+/// The quick switcher: a few letters lead to any place.
+namespace app.shell
+
+pub struct Finder {
+    typed: str = ""
+    /// The row that Enter opens.
+    at: u64 = 0
+}
+
+/// Something that the switcher leads to.
+@derive(Eq, Show)
+pub enum Goal {
+    To(app.base.Place)
+    Person(model.Id<model.User>)
+    /// An invite of another installation, by its address.
+    Outside(str)
+}
+
+struct Hit { name: str, where: str, icon: str, to: Goal, rank: u64 = 0 }
+
+const HITS: u64 = 50
+const PEOPLE: u64 = 10
+
+fn hit(mut out: Vec<Hit>, typed: str, move h: Hit) {
+    if typed.is_empty() { return }
+    if app.base.fits(app.base.folded(h.name), typed) is .Some(rank) {
+        h.rank = rank
+        out.push(move h)
+    }
+}
+
+/// What fits, the best first. The first character can ask for one kind: `#` text channels, `!` voice
+/// channels, `*` servers, `@` people.
+fn hits(s: State, f: Finder) -> Vec<Hit> {
+    let c = s.core
+    let text = f.typed.trim()
+    if text.is_empty() { return recent(c) }
+    if linked(c, text) is .Some(h) { return [move h] }
+    let first = text[0..text.floor_char_boundary(1)].clone()
+    let kind = if first == "#" || first == "!" || first == "*" || first == "@" { first } else { "" }
+    let typed = app.base.folded(text[kind.len()..].clone())
+    let all = typed.is_empty() && !kind.is_empty()
+    let out: Vec<Hit> = []
+    let add = typed.clone()
+    if kind.is_empty() || kind == "*" { for x in c.servers {
+        let h = Hit { name: x.name.clone(), where: c.t(lang.shell.SERVER), icon: "server", to: .To(.Server(x.id)) }
+        if all { out.push(move h) } else { hit(mut out, add, move h) }
+    } }
+    for r in c.rooms {
+        let voice = r.kind is .Voice
+        if !(r.kind is .Text) && !voice || !kind.is_empty() && kind != (if voice { "!" } else { "#" }) { continue }
+        let .Some(server) = r.server else { continue }
+        let h = Hit { name: r.name.clone(), where: match c.server_at(server) { .Some(x) => x.name.clone(), .None => "" }, icon: if voice { "voice-room" } else { "text-room" }, to: .To(.Room { server, room: r.id }) }
+        if all { out.push(move h) } else { hit(mut out, add, move h) }
+    }
+    if kind.is_empty() {
+        for x in sections(s, .You) { hit(mut out, add, Hit { name: c.t(x.it.title), where: c.t(lang.settings.TITLE), icon: x.it.icon.clone(), to: .To(.Settings { of: .You, section: x.it.key.clone() }) }) }
+    }
+    out.sort_by { a, b => a.rank.cmp(b.rank) }
+    if kind.is_empty() || kind == "@" { for h in people(c, add) { out.push(h.clone()) } }
+    // A bare code looks like a word, so it only counts when nothing has that name.
+    if out.is_empty() && kind.is_empty() && text.len() >= 6 && model.Invite.clean_code(text) is .Some(code) { out.push(Hit { name: c.t(lang.shell.OPEN_INVITE), where: code.clone(), icon: "link", to: .To(.Invite { code }) }) }
+    out.sort_by { a, b => a.rank.cmp(b.rank) }
+    while out.len() > HITS { let _ = out.try_pop() }
+    out
+}
+
+fn people(c: app.base.Core, typed: str) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    for u in c.people.values_view() {
+        if u.id == c.me { continue }
+        let name = c.person(u.id)
+        let best: Option<u64> = if typed.is_empty() { .Some(0) } else { .None }
+        for x in [name.clone(), u.name.clone(), u.username.clone()] {
+            if app.base.fits(app.base.folded(x), typed) is .Some(r) && r < (best ?? 9) { best = .Some(r) }
+        }
+        if best is .Some(rank) { out.push(Hit { name, where: "@${u.username}", icon: "person", to: .Person(u.id), rank }) }
+    }
+    out.sort_by { a, b => if a.rank == b.rank { app.base.folded(a.name).cmp(app.base.folded(b.name)) } else { a.rank.cmp(b.rank) } }
+    while out.len() > PEOPLE { let _ = out.try_pop() }
+    out
+}
+
+/// An invite or a template that somebody pasted.
+fn linked(c: app.base.Core, text: str) -> Option<Hit> {
+    if !text.contains("/") { return .None }
+    match model.Invite.read(c.public, text) {
+        .Code(code) => return .Some(Hit { name: c.t(lang.shell.OPEN_INVITE), where: code.clone(), icon: "link", to: .To(.Invite { code }) })
+        .Elsewhere { host, address } => return .Some(Hit { name: c.t(lang.shell.OPEN_THERE), where: host, icon: "link", to: .Outside(address) })
+        .Nothing => {}
+    }
+    let bare = text.replace("https://", "").replace("http://", "")
+    let own = c.public.replace("https://", "").replace("http://", "")
+    if own.is_empty() || !bare.starts_with("$own/") { return .None }
+    let to = app.base.Address.of(bare[own.len()..].clone()).place
+    if to is .Lost { .. } { return .None }
+    .Some(Hit { name: c.t(lang.shell.OPEN_LINK), where: bare, icon: "link", to: .To(to) })
+}
+
+/// The places that were open last, without the one on the screen.
+fn recent(c: app.base.Core) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    for p in c.recent() {
+        if out.len() == 8 { break }
+        if p == c.place || !c.is_there(p) { continue }
+        match p {
+            .Room { server, room } => { if c.room_at(room) is .Some(r) && c.server_at(server) is .Some(x) { out.push(Hit { name: r.name.clone(), where: x.name.clone(), icon: if r.kind is .Voice { "voice-room" } else { "text-room" }, to: .To(p.clone()) }) } }
+            .Server(id) | .Overview(id) => { if c.server_at(id) is .Some(x) { out.push(Hit { name: x.name.clone(), where: c.t(lang.shell.SERVER), icon: "server", to: .To(p.clone()) }) } }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn State.open_hit(mut s: State, i: u64) {
+    let .Some(f) = std.mem.replace(mut s.finder, .None) else { return }
+    let all = hits(s, f)
+    if i >= all.len() {
+        s.finder = .Some(move f)
+        return
+    }
+    match all[i].to.clone() {
+        .To(p) => match p {
+            .Server(id) => s.core.open_server(id)
+            _ => s.core.go(p.clone())
+        }
+        .Person(id) => s.core.open_side(.Profile(id))
+        .Outside(address) => s.core.fx.push(.Visit { href: move address })
+    }
+}
+
+fn draw_finder(s: State, f: Finder, mut b: view.Build<Msg>) {
+    let c = s.core
+    let shut = b.on(.Dismiss, Msg.ShutFinder)
+    b.enter(view.Node { kind: .Dialog, look: if c.shape is .Phone { "finder-phone" } else { "finder" }, key: 31, label: c.t(lang.shell.FINDER), on: [shut] })
+    let typed = b.on(.Input, Msg.FinderText { text: "" })
+    let walk = b.on(.Walk, Msg.FinderWalk { by: "" })
+    let take = b.on(.Take, Msg.FinderTake(f.at))
+    let phone = c.shape is .Phone
+    b.el(.Row, "finder-head") { mut b =>
+        b.el(.Col, "grow") { mut b =>
+            kit.search_on(mut b, kit.Search { label: c.t(lang.shell.FINDER_HINT), value: f.typed.clone(), flags: view.AUTOFOCUS }, [typed, walk, take], [view.On { event: .Press, act: typed.act }])
+        }
+        if phone { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false }, Msg.ShutFinder) }
+    }
+    let all = hits(s, f)
+    b.enter(view.Node { kind: .Group, look: if c.shape is .Phone { "finder-list-phone" } else { "finder-list" }, label: c.t(lang.shell.PLACES) })
+    if f.typed.trim().is_empty() && !all.is_empty() { b.words(.Heading, "set-caps", c.t(lang.shell.RECENT)) }
+    for i in 0..all.len() {
+        let on = b.on(.Press, Msg.FinderTake(i))
+        let h: view Hit = all[i]
+        b.enter(view.Node { kind: .Button, look: if i == f.at { "finder-row-on" } else { "finder-row" }, flags: if i == f.at { view.SELECTED } else { 0 }, key: view.mix(view.key_of(h.name), view.mix(view.key_of(h.where), i)) | 1, more: if i == f.at { [.Mark { name: "finder-at" }] } else { [] }, on: [on] })
+        kit.icon(mut b, h.icon, 16)
+        b.words(.Para, "menu-words", h.name)
+        b.words(.Para, "finder-where", h.where)
+        b.leave()
+    }
+    if all.is_empty() { b.words(.Status, "menu-none", c.t(if f.typed.trim().is_empty() { lang.shell.FINDER_EMPTY } else { lang.shell.FINDER_NONE })) }
+    b.leave()
+    if !(c.shape is .Phone) { b.words(.Para, "finder-help", c.t(lang.shell.FINDER_HELP)) }
+    b.leave()
+}

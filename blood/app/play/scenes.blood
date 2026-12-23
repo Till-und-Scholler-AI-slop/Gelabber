@@ -12,7 +12,7 @@ pub enum Step {
 }
 
 /// The screens of `tools/shot`. Each starts from the same small world.
-/// One line per subject, so that parallel additions merge.
+/// One per line, so that parallel additions merge.
 pub fn scenes() -> Vec<str> {
     [
         "sign-in"
@@ -42,6 +42,24 @@ pub fn scenes() -> Vec<str> {
         "settings-list"
         "members"
         "lost"
+        "themes"
+        "theme-menu"
+        "theme-edit"
+        "theme-color"
+        "theme-try"
+        "finder"
+        "finder-none"
+        "keys"
+        "advanced"
+        "folded"
+        "no-answer"
+        "too-old"
+        "restored"
+        "parts"
+        "parts-menu"
+        "parts-select"
+        "parts-ask"
+        "parts-card"
         "notice"
         "official"
         "feedback"
@@ -52,11 +70,6 @@ pub fn scenes() -> Vec<str> {
         "operator-feedback"
         "operator-entry"
         "operator-config"
-        "parts"
-        "parts-menu"
-        "parts-select"
-        "parts-ask"
-        "parts-card"
         "unread"
         "unread-many"
         "notify"
@@ -83,6 +96,9 @@ priv fn address(name: str, entry: i64) -> str {
         "operator-feedback" => "/operator/feedback"
         "operator-entry" => "/operator/feedback-$entry"
         "operator-config" => "/operator/config"
+        "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
+        "keys" => "/settings/keys"
+        "advanced" => "/settings/advanced"
         "lost" => "/quatsch"
         _ => "/"
     }
@@ -91,6 +107,7 @@ priv fn address(name: str, entry: i64) -> str {
 /// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
 pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let s = sample()
+    if !b.dark { s.fake.look.active = "light" }
     if name.starts_with("sign-in") || name == "register" { s.fake.me = .None }
     if name == "no-server" {
         let id = s.fake.add_person("Neu Hier", "neu")
@@ -133,6 +150,13 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "invite" => [.Press { name: "Servermenü" }, .Press { name: "Leute einladen" }]
         "join" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }]
         "join-card" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }, .Type { into: "Einladungslink oder Code", text: code }, .Press { name: "Weiter" }]
+        "theme-menu" => [.Press { name: "Mehr zu Nord" }]
+        "theme-edit" => [.Press { name: "Neues Theme" }]
+        "theme-color" => [.Press { name: "Neues Theme" }, .Press { name: "Akzent: Farbe einstellen" }]
+        "theme-try" => [.Press { name: "Catppuccin Latte" }]
+        "finder" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }, .Type { into: "Wohin?", text: "a" }]
+        "finder-none" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }, .Type { into: "Wohin?", text: "xyz" }]
+        "folded" => if b.width < 720 { [] } else { [.Press { name: "Kanalliste einklappen" }] }
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
         "unread-many" => [.Press { name: "pläne, ungelesen" }]
@@ -153,6 +177,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "new-server"
         "new-room"
         "account"
+        "finder"
+        "finder-none"
         "no-server"
         "invite"
         "join"
@@ -167,10 +193,20 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))
         if name == "app-update" { p.tell(.Desk(.Update(.Newest { version: "0.35.0", page: "https://example.org", installs: false }))) }
     }
-    if name == "offline" {
+    if name == "no-answer" {
+        let t = sample()
+        t.fake.up = false
+        p = Play.start(move t.fake, app.base.Begin { saved: [app.base.Saved { key: "signed-in", value: "yes" }], ..b.clone() })
+    }
+    if name == "too-old" { p.tell(.Text { text: std.json.encode(model.FromServer.Outdated { version: 2 }) }) }
+    if name == "offline" || name == "restored" {
         p.fake.cut(false)
         p.settle()
         for _ in 0..3 { p.wait(20_000) }
+        if name == "restored" {
+            p.fake.up = true
+            p.wait(2000)
+        }
     }
     (move p, move steps)
 }

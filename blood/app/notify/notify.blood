@@ -176,7 +176,7 @@ fn prefer(mut s: State, key: str, mut c: app.base.Core, how: (mut model.Notify.P
 
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
     let out: Vec<app.base.Short<Msg>> = []
-    if c.place.is_settings() { return out }
+    if c.place.is_settings() || !(c.session is .In) { return out }
     out.push(app.base.Short<Msg> { key: c.combo("i", false), what: c.t(lang.notify.OPEN_INBOX), msg: .Inbox(.Flip) })
     if c.room is .Some(room) && c.unread.contains(room) {
         if c.line.is_some() { out.push(app.base.Short<Msg> { key: app.base.Key { key: "PageUp", shift: true }, what: c.t(lang.notify.TO_FIRST), msg: .ToFirst }) }

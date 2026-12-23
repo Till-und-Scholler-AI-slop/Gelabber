@@ -14,7 +14,7 @@ pub fn App.begin(b: app.base.Begin) -> App {
     let c = a.s.core.kept("signed-in")
     // Whoever was never signed in here sees the form at once and does not wait for the server's answer.
     if c != .Some("yes") { a.s.core.session = .Out }
-    a.s.core.look()
+    app.settings.begin(mut a.s.settings, mut a.s.core)
     a.s.core.link.open(b.now_ms, mut a.s.core.fx)
     a.show()
     a
@@ -51,8 +51,9 @@ fn App.want(mut a: App) {
             .Focus { mark } => .Focus { node: a.screen.root.marked(mark) }
             .Sight { mark } => .Sight { node: a.screen.root.marked(mark) }
             .Row { list, row, still } => .Sight { node: row_of(a.screen.root, list, row), still, list, row }
+            .Near { mark } => .Near { node: a.screen.root.marked(mark) }
         }
-        if !(fx is .Focus { node: 0 } | .Sight { node: 0, .. }) { a.s.core.fx.push(move fx) }
+        if !(fx is .Focus { node: 0 } | .Sight { node: 0, .. } | .Near { node: 0 }) { a.s.core.fx.push(move fx) }
     }
 }
 
@@ -129,16 +130,17 @@ pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool 
 }
 
 /// A key that the focused control does not need. False if the app has no use for it. Over an open menu
-/// or dialog no shortcut works.
+/// or dialog only few shortcuts work.
 pub fn App.key(mut a: App, now: i64, k: app.base.Key) -> bool {
-    if a.top_layer() != 0 { return false }
+    let over = a.top_layer() != 0
     a.s.core.clock(now)
     for x in shortcuts(a.s) {
-        if !x.key.hit(k) { continue }
+        if !x.key.hit(k) || over && !x.anywhere { continue }
         update(mut a.s, x.msg.clone())
         a.show()
         return true
     }
+    if over { return false }
     if k.key == "Escape" && !(k.repeat || k.shift || k.ctrl || k.meta || k.alt) && a.s.core.place.is_settings() {
         update(mut a.s, .Up)
         a.show()
