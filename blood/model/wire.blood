@@ -39,6 +39,7 @@ pub enum Command {
     Account(Account.Command)
     Server(Server.Command)
     Message(Message.Command)
+    File(File.Command)
 }
 
 @derive(Eq, Show, std.Json)
@@ -47,6 +48,7 @@ pub enum Reply {
     Account(Account.Reply)
     Server(Server.Reply)
     Message(Message.Reply)
+    File(File.Reply)
 }
 
 @derive(Eq, Show, std.Json)
@@ -54,6 +56,7 @@ pub enum Event {
     Account(Account.Event)
     Server(Server.Event)
     Message(Message.Event)
+    File(File.Event)
 }
 
 /// What a client needs before it can draw its first screen.
@@ -76,6 +79,7 @@ pub enum Refusal {
     Denied(Denial)
     TooOften { wait_ms: u64 }
     Account(Account.No)
+    File(File.Problem)
     Bad { field: Field, why: Why }
     /// The server failed. Trying again may help.
     Broken
@@ -84,6 +88,7 @@ pub enum Refusal {
 /// The input a refusal is about.
 @derive(Copy, Eq, Show, std.Json)
 pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key, Code }
+pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key, Alt }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Why { Empty, Short, Long, Letters, Taken, Common, Wrong }

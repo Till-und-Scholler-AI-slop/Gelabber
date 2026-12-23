@@ -1,0 +1,60 @@
+// What the window needs from the system beyond `pkg/ui`. Every function is called on the thread of the
+// window. News waits in a queue; each piece rings the bell, a socket that the window's loop watches.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+enum {
+    GAB_NEWS_NONE = 0,
+    GAB_NEWS_TRAY = 1,   // the number of the item that was picked, or -1 for the icon itself
+    GAB_NEWS_LINK = 2,   // an address
+    GAB_NEWS_DROP = 3,   // "x\ty\n", then one path per line
+    GAB_NEWS_REOPEN = 4, // the person wants to see the window
+    GAB_NEWS_KEY = 5,    // "1\tACT" when it goes down, "0\tACT" when it comes up
+    GAB_NEWS_TRAY_GONE = 6,
+    GAB_NEWS_TRAY_HERE = 7,
+};
+
+// Everything that the program writes to stderr goes to the end of this file from now on, a crash too.
+uint32_t gab_desk_log(const uint8_t *path, size_t len);
+
+// Opens a file in the program that the system has for it; 1 when there is one.
+uint32_t gab_desk_open(const uint8_t *path, size_t len);
+// Starts a program with this command line and does not wait for it. The system may ask for rights.
+uint32_t gab_desk_run(const uint8_t *path, size_t path_len, const uint8_t *line, size_t line_len);
+// Says something before there is a window, and waits until it is read.
+void gab_desk_alert(const uint8_t *title, size_t title_len, const uint8_t *text, size_t text_len);
+// 1: the window can leave the screen and come back.
+uint32_t gab_desk_can_hide(void);
+// Drawing without the graphics card: whether that is possible, and the wish for it, before there is a window.
+uint32_t gab_desk_can_draw_alone(void);
+void gab_desk_draw_alone(void);
+
+// `bell` is a socket to write one byte to.
+void gab_desk_begin(int32_t bell);
+void gab_desk_attach(uint64_t host);
+// The oldest news: its kind, with the text in `out`. A text that does not fit is dropped whole.
+uint32_t gab_desk_take(uint8_t *out, size_t cap, uint64_t *len);
+
+// `rgba` is the icon, `size` pixels on each side; `items` holds a line per item: "FLAGS LABEL", where
+// FLAGS is a digit of 1 (can be picked), 2 (is on) and 4 (heading). Answers 0 when there is no tray.
+uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, const uint8_t *tip, size_t tip_len, const uint8_t *items, size_t items_len);
+void gab_desk_badge(const uint8_t *text, size_t len);
+void gab_desk_flash(void);
+void gab_desk_raise(void);
+
+// Left, top, width, height in points from the top left of the first screen, and 1 when the window is
+// maximised. Answers how many numbers it wrote.
+uint32_t gab_desk_place(float *out, size_t n);
+void gab_desk_move(float x, float y, float w, float h, uint32_t maximised);
+// The usable part of every screen, four numbers each.
+uint32_t gab_desk_screens(float *out, size_t n);
+
+// A password store that never asks the person. 1: done, 0: nothing there, -1: no.
+int32_t gab_desk_secret_get(const uint8_t *name, size_t name_len, uint8_t *out, size_t cap, uint64_t *len);
+int32_t gab_desk_secret_set(const uint8_t *name, size_t name_len, const uint8_t *secret, size_t secret_len);
+
+// Keys that work while another program is in front: a line per key, "ACT\tMODS\tCODE" with MODS of 1 (Ctrl),
+// 2 (Shift), 4 (Alt) and 8 (Meta), and CODE as the system numbers its keys (`keys.blood`). Answers a digit
+// per line in `out`: 1 works, 2 taken, 3 not possible.
+uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t cap);

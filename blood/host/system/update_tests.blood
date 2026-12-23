@@ -1,0 +1,80 @@
+namespace host.system
+
+const SEED: [u8; 32] = [7; 32]
+
+fn packed(b: [u8]) -> str { std.enc.base64_str(b, .Standard) }
+
+fn key() -> str {
+    let k: Vec<u8> = ['E', 'd', 1, 2, 3, 4, 5, 6, 7, 8]
+    let public = std.crypto.ed25519_public(SEED)
+    k.push_bytes(public)
+    packed(k.view_of())
+}
+
+/// What minisign writes for `data`.
+fn signed(data: [u8], comment: str, kind: u8 = 'D') -> str {
+    let s: Vec<u8> = ['E', kind, 1, 2, 3, 4, 5, 6, 7, 8]
+    let hash = std.crypto.blake2b_512(data)
+    let sig = std.crypto.ed25519_sign_bytes(SEED, hash)
+    s.push_bytes(sig)
+    let said: Vec<u8> = []
+    said.push_bytes(sig)
+    said.push_bytes(std.bytes.of_str(comment).view_of())
+    let whole = std.crypto.ed25519_sign_bytes(SEED, said.view_of())
+    let text = "untrusted comment: signature\n${packed(s.view_of())}\ntrusted comment: $comment\n${packed(whole)}\n"
+    packed(std.bytes.of_str(text).view_of())
+}
+
+test "only a file that we signed as this very version is ours" {
+    let data: Vec<u8> = [1, 2, 3, 4]
+    let good = signed(data.view_of(), "timestamp:1\tversion:v0.35.0\tfile:setup.exe")
+    assert is_ours(data.view_of(), good, key(), "0.35.0")
+    assert !is_ours(data.view_of(), good, key(), "0.36.0")
+    assert !is_ours([1, 2, 3, 5], good, key(), "0.35.0")
+    assert !is_ours(data.view_of(), good, RELEASE_KEY, "0.35.0")
+    assert !is_ours(data.view_of(), signed(data.view_of(), "timestamp:1"), key(), "0.35.0")
+    assert !is_ours(data.view_of(), signed(data.view_of(), "version:0.35.0", 'd'), key(), "0.35.0")
+    assert !is_ours(data.view_of(), "", key(), "0.35.0")
+    assert !is_ours(data.view_of(), "bm9uc2Vuc2U=", key(), "0.35.0")
+    // A comment that somebody changed afterwards.
+    let text = std.text.from_utf8_lossy((unpack(good) ?? []).view_of()).replace("v0.35.0", "v0.36.0")
+    assert !is_ours(data.view_of(), packed(std.bytes.of_str(text).view_of()), key(), "0.36.0")
+}
+
+test "the manifest names a version, and an installer only over https" {
+    let text = "{\"version\":\"v0.35.0\",\"notes\":\"x\",\"platforms\":{\"windows-x86_64\":{\"url\":\"https://x/setup.exe\",\"signature\":\"abc\"},\"linux-x86_64\":{\"url\":\"http://x/a\",\"signature\":\"abc\"}}}"
+    let .Some(o) = Offer.read(text, "windows-x86_64") else {
+        assert false
+        return
+    }
+    assert o.version == "0.35.0"
+    assert o.page == "$REPOSITORY/releases/tag/v0.35.0"
+    assert o.package == .Some(Package { url: "https://x/setup.exe", signature: "abc" })
+    assert Offer.read(text, "linux-x86_64") is .Some(l) && l.package is .None
+    assert Offer.read(text, "darwin-aarch64") is .Some(m) && m.package is .None
+    assert Offer.read("{\"version\":\"new\"}", "linux-x86_64") is .None
+    assert Offer.read("<html>", "linux-x86_64") is .None
+}
+
+test "APP-300 another address for the search has to be https" {
+    assert look_at("https://test.example/latest.json") == "https://test.example/latest.json"
+    assert look_at("http://test.example/latest.json") == MANIFEST
+    assert look_at("") == MANIFEST
+}
+
+test "how the program was installed is read from where it lies" {
+    provide { std.sys.MemFs } {
+        assert setup_of(.Linux, "/opt/gelabber/gelabber") is .Pacman
+        assert setup_of(.Linux, "/home/a/gelabber/gelabber") is .Archive
+        assert setup_of(.Windows, "/g/gelabber.exe") is .Archive
+        std.sys.Fs.make_dir_all("/g")?
+        std.sys.write_text("/g/uninstall.exe", "x")?
+        assert setup_of(.Windows, "/g/gelabber.exe") is .Installer
+        std.sys.write_text("/.flatpak-info", "x")?
+        assert setup_of(.Linux, "/app/bin/gelabber") is .Flatpak
+    }
+}
+
+test "the installer gets the folder last and the program's own arguments quoted" {
+    assert installer_line(["--server", "https://a b/", "say \"x\\\""], "C:\\Users\\A B\\Gelabber") == "/P /UPDATE /R /ARGS --server \"https://a b/\" \"say \\\"x\\\\\\\"\" /D=C:\\Users\\A B\\Gelabber"
+}

@@ -1,0 +1,49 @@
+/// The system around the window, as far as `pkg/ui` does not cover it.
+namespace host.system
+
+/// What somebody did outside of the window.
+@derive(Eq, Show)
+pub enum Sign {
+    /// The line of the tray's menu, or `-1` for the icon itself.
+    Tray { line: i64 }
+    TrayGone
+    TrayHere
+    Link { href: str }
+    Dropped { x: f32, y: f32, paths: Vec<str> }
+    /// The person wants to see the window.
+    Reopen
+    Hotkey { act: str, down: bool }
+}
+
+/// What a password store says.
+@derive(Eq, Show)
+pub enum Secret {
+    Has { text: str }
+    Empty
+    /// There is no store, it is locked, or it would ask the person.
+    Closed
+}
+
+/// Every operation runs on the thread of the window.
+pub service Outside {
+    /// The oldest sign that nobody has taken yet.
+    fn next() -> Option<Sign>;
+    /// The window is there: takes files that are dropped on it and the right mouse button.
+    fn attach(window: u64);
+    /// The tray shows exactly this. False when the system has no tray.
+    fn tray(icon: Icon, tip: str, items: Vec<app.base.TrayItem>) -> bool;
+    /// A few characters on the taskbar or the dock.
+    fn badge(text: str);
+    fn flash();
+    /// Brings the window to the front, also out of the tray.
+    fn raise();
+    fn place() -> Option<Place>;
+    fn move_to(p: Place);
+    /// The usable part of every screen.
+    fn screens() -> Vec<Rect>;
+    fn secret(name: str) -> Secret;
+    /// Forgets it when `text` is empty. False when the store does not take it.
+    fn keep_secret(name: str, text: str) -> bool;
+    /// Exactly these keys work from now on while another program is in front.
+    fn hotkeys(keys: Vec<app.base.Hotkey>) -> Vec<app.base.Bound>;
+}

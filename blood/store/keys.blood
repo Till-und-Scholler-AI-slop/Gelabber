@@ -18,6 +18,27 @@ pub fn tables() -> Tables {
             CREATE INDEX files_message ON files(room, message, place);
             CREATE INDEX files_state ON files(state, at_ms);
             """
+            """
+            ALTER TABLE files ADD COLUMN alt TEXT NOT NULL DEFAULT '';
+            ALTER TABLE files ADD COLUMN spoiler INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE files ADD COLUMN moves INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE files ADD COLUMN small INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE files ADD COLUMN small_mime TEXT NOT NULL DEFAULT '';
+            ALTER TABLE files ADD COLUMN colour INTEGER;
+            ALTER TABLE files ADD COLUMN voice_ms INTEGER;
+            ALTER TABLE files ADD COLUMN bars TEXT NOT NULL DEFAULT '';
+            ALTER TABLE files ADD COLUMN shown INTEGER NOT NULL DEFAULT 2;
+            ALTER TABLE files ADD COLUMN body INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE files ADD COLUMN pos INTEGER NOT NULL DEFAULT 0;
+            UPDATE files SET body = id, pos = coalesce(message, 0) * 16 + 15 - place, shown = CASE WHEN width > 0 THEN 1 ELSE 2 END;
+            CREATE INDEX files_shown ON files(room, shown, pos);
+            CREATE INDEX files_body ON files(body);
+            CREATE INDEX files_owner ON files(owner, at_ms);
+            CREATE TABLE upload_days(user INTEGER NOT NULL, day INTEGER NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(user, day)) WITHOUT ROWID;
+            CREATE TABLE upload_plans(id INTEGER PRIMARY KEY, user INTEGER NOT NULL, bytes INTEGER NOT NULL, at_ms INTEGER NOT NULL);
+            CREATE INDEX upload_plans_user ON upload_plans(user, at_ms);
+            CREATE INDEX upload_plans_age ON upload_plans(at_ms);
+            """
         ]
     }
 }
