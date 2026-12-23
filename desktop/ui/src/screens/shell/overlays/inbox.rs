@@ -153,7 +153,7 @@ pub(crate) fn unread_groups(
             };
             let place = match ch.kind {
                 ChannelKind::Voice => Place::Voice(server.id),
-                ChannelKind::Forum => {
+                kind if kind.holds_posts() => {
                     let of_forum = posts.iter().filter(|(_, post)| post.forum == id);
                     rows.extend(of_forum.filter_map(|(id, post)| {
                         let name = forums::place(ch.name(), &post.title);

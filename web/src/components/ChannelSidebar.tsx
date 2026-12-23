@@ -176,6 +176,7 @@ import {
 import { memberPicture } from "../people/displayName.ts";
 import { channelTag } from "../servers/overview.ts";
 import { ChannelIcon } from "./ChannelIcon.tsx";
+import { holdsPosts } from "../servers/holdsPosts.ts";
 
 // Touch screens get finger-sized channel and category rows; index.css sizes
 // their content to match under the same media query.
@@ -1374,7 +1375,7 @@ function SidebarRowMenu({
         name: channelTag(channel),
         serverId: channel.server_id,
         voiceChat: channel.kind === "voice",
-        forum: channel.kind === "forum",
+        forum: holdsPosts(channel.kind),
       }}
       anchor={anchor}
       onClose={onClose}
@@ -1818,7 +1819,7 @@ export function ChannelRow({
         channelId={channel.id}
         showDot={false}
         // A forum's number counts replies.
-        mention={channel.kind !== "forum"}
+        mention={!holdsPosts(channel.kind)}
       />
       {live.length > 0 ? (
         <span className="channel-row-live" title={liveSentence(live, false)}>

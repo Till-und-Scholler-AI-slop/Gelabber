@@ -67,7 +67,12 @@ function PostForm({
   );
 }
 
-export function PostTitleDialog({ post, open, onClose }: DialogProps) {
+export function PostTitleDialog({
+  post,
+  forum,
+  open,
+  onClose,
+}: DialogProps & { forum: Channel }) {
   const t = useT(forums);
   const [title, setTitle] = useState<string | null>(null);
   const close = () => {
@@ -84,6 +89,7 @@ export function PostTitleDialog({ post, open, onClose }: DialogProps) {
       {open ? (
         <TitleForm
           post={post}
+          optional={forum.kind === "media"}
           title={title ?? post.title}
           onTitle={setTitle}
           onClose={close}
@@ -95,11 +101,14 @@ export function PostTitleDialog({ post, open, onClose }: DialogProps) {
 
 function TitleForm({
   post,
+  optional,
   title,
   onTitle,
   onClose,
 }: {
   post: PostCard;
+  /** A media channel's post may go without. */
+  optional: boolean;
   title: string;
   onTitle: (title: string) => void;
   onClose: () => void;
@@ -117,14 +126,15 @@ function TitleForm({
       onClose={onClose}
       onSubmit={() => {
         const next = title.trim();
-        if (!next) setFields({ title: fieldMessage("title", "required") });
+        if (!next && !optional)
+          setFields({ title: fieldMessage("title", "required") });
         else if (next === post.title) onClose();
         else save({ title: next });
       }}
     >
       <Field
         id={id}
-        label={t("new.titleLabel")}
+        label={t(optional ? "new.titleOptional" : "new.titleLabel")}
         autoFocus
         autoComplete="off"
         maxLength={POST_TITLE_MAX}

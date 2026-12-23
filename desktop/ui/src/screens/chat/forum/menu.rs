@@ -110,13 +110,16 @@ pub fn entries(ctx: &egui::Context, app: &AppCtx, post: Uuid) -> Vec<Entry> {
 
 pub fn run(ctx: &egui::Context, app: &mut AppCtx, post: Uuid, act: PostAct) {
     let client = app.client;
-    let Some(card) = client.with_state(|s| s.posts.get(&post).cloned()) else {
+    let Some((card, title)) = client.with_state(|s| {
+        let card = s.posts.get(&post)?;
+        Some((card.clone(), s.post_title(card)))
+    }) else {
         return;
     };
     match act {
         PostAct::MarkRead => client.mark_read_with_undo(
             ReadTarget::Conversation(post),
-            notifications::done_marked_read(&card.title),
+            notifications::done_marked_read(&title),
         ),
         PostAct::Follow(on) => client.follow_post(post, on),
         PostAct::CopyLink => {
@@ -136,7 +139,7 @@ pub fn run(ctx: &egui::Context, app: &mut AppCtx, post: Uuid, act: PostAct) {
             ctx,
             overlays::Question::danger(
                 texts::post_delete_title(),
-                Some(&texts::post_delete_text(&card.title)),
+                Some(&texts::post_delete_text(&title)),
                 texts::post_delete(),
                 overlays::ConfirmAction::DeletePost {
                     forum: card.forum_id,

@@ -6,13 +6,17 @@
 mod card;
 pub(super) mod chips;
 pub(crate) mod edit;
+mod grid;
 pub(crate) mod menu;
 pub(crate) mod new_post;
+pub(super) mod stage;
 
 use std::collections::HashMap;
 
 use egui::{Rect, Sense, Ui, UiBuilder, vec2};
-use gelabber_client::{Channel, Client, PostCard, PostQuery, PostSort, Timestamp};
+use gelabber_client::{
+    Channel, ChannelKind, Client, ContentWarning, PostCard, PostQuery, PostSort, Timestamp,
+};
 use gelabber_i18n::forums as texts;
 use uuid::Uuid;
 
@@ -52,6 +56,17 @@ pub(super) struct Page<'a> {
     pub channels: &'a mentions::Channels,
     pub guideline: Option<&'a Topic<'a>>,
     pub now: Timestamp,
+}
+
+impl Page<'_> {
+    /// A media channel, whose posts show as a gallery (GEL-276).
+    fn gallery(&self) -> bool {
+        self.forum.kind == ChannelKind::Media
+    }
+
+    fn can_post(&self) -> bool {
+        self.conv.can_send && (!self.gallery() || self.conv.can_send_files)
+    }
 }
 
 /// What the posts' list holds in this frame.
@@ -129,7 +144,8 @@ pub(super) fn show(
         .id_salt(("gelabber-forum", forum.id))
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
-            let width = (ui.available_width() - 40.0).clamp(0.0, COLUMN);
+            let most = if page.gallery() { grid::COLUMN } else { COLUMN };
+            let width = (ui.available_width() - 40.0).clamp(0.0, most);
             let left = (ui.available_width() - width) / 2.0;
             ui.add_space(16.0);
             ui.horizontal_top(|ui| {
@@ -139,13 +155,17 @@ pub(super) fn show(
                     ui.spacing_mut().item_spacing.y = 12.0;
                     let listed = !list.cards.is_empty() || !wanted.tags.is_empty();
                     write = tools(ui, page, listed, &mut query.sort);
-                    if !page.conv.can_send {
+                    if !page.can_post() {
                         let conv = page.conv;
-                        let note = composer::read_only_note(
-                            conv.held.as_deref(),
-                            conv.only_roles.as_deref(),
-                            conv.preview_writes,
-                        );
+                        let note = if conv.can_send {
+                            texts::list_no_files().into()
+                        } else {
+                            composer::read_only_note(
+                                conv.held.as_deref(),
+                                conv.only_roles.as_deref(),
+                                conv.preview_writes,
+                            )
+                        };
                         said(ui, "read-only", &note, controls::HINT);
                     }
                     if !forum.tags.is_empty()
@@ -170,7 +190,13 @@ pub(super) fn show(
                         write |= empty(ui, page, filtered, &mut action);
                         return;
                     }
-                    open = cards(ui, app, &list, page.now);
+                    open = if page.gallery() {
+                        let covered = forum.content_warning == Some(ContentWarning::Spoiler);
+                        let shown = prefs::get(ui.ctx()).spoilers.shown(page.conv.can_moderate);
+                        grid::show(ui, app, forum.id, &list.cards, (covered, shown))
+                    } else {
+                        cards(ui, app, &list, page.now)
+                    };
                     if list.failed {
                         let c = Theme::of(ui.ctx()).c;
                         let line = text::label(ui, texts::list_failed(), text::META, c.danger);
@@ -254,7 +280,7 @@ fn new_button(page: &Page) -> Button<'static> {
     Button::new(texts::list_new())
         .icon(Icon::Plus)
         .primary()
-        .disabled(!page.conv.can_send)
+        .disabled(!page.can_post())
 }
 
 /// The cards; the post pressed.

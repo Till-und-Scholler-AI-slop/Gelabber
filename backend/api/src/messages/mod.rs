@@ -2215,6 +2215,8 @@ pub(crate) async fn attachments_ready(state: &AppState, message_id: Uuid) -> Res
     persist_event(&mut tx, server_id, EventKind::E, &mut message, None).await?;
     tx.commit().await?;
     delivery::wake(state);
+    // A media channel's grid shows it without the post open (GEL-276).
+    posts::changed_in(state, channel_id).await;
     Ok(())
 }
 
@@ -2260,9 +2262,9 @@ impl MessagingChannel {
     /// A post follows its forum, which takes no message itself (GEL-272).
     pub(crate) fn require_send(&self) -> Result<(), ApiError> {
         match self {
-            Self::Server { channel, .. } if channel.kind == ChannelKind::Forum => Err(
-                ApiError::Forbidden("A forum takes posts. Write in one of them."),
-            ),
+            Self::Server { channel, .. } if channel.kind.holds_posts() => Err(ApiError::Forbidden(
+                "A forum takes posts. Write in one of them.",
+            )),
             Self::Server { member, channel } => writes(member, channel),
             Self::Dm { .. } | Self::Group { .. } => Ok(()),
         }
@@ -2271,7 +2273,7 @@ impl MessagingChannel {
     /// Opening a post in this forum, by the rules of [`Self::require_send`].
     pub(crate) fn require_post(&self) -> Result<(), ApiError> {
         match self {
-            Self::Server { member, channel } if channel.kind == ChannelKind::Forum => {
+            Self::Server { member, channel } if channel.kind.holds_posts() => {
                 writes(member, channel)
             }
             _ => Err(ApiError::NotFound),

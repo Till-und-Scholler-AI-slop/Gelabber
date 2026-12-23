@@ -61,6 +61,8 @@ export type Elsewhere = {
   /** A hit in a channel or `post` whose content warning the user has not
    * confirmed (GEL-264) shows only where it is. */
   hidden?: (message: Message, post?: PostPlace) => boolean;
+  /** The forum of a post whose title is hidden for the same reason. */
+  postHiddenIn?: (post: PostCard) => string | undefined;
   /** Opens another conversation at this message. */
   open: (message: Message) => void;
   /** Opens a post whose title matches. */
@@ -274,6 +276,7 @@ export function MessageSearch({
         ) : null}
         <PostHits
           posts={posts}
+          hiddenIn={elsewhere?.postHiddenIn}
           onOpen={
             elsewhere?.openPost &&
             ((post) =>

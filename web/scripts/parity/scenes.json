@@ -217,6 +217,23 @@
       "actions": [{ "link": "/^hilfe/" }, { "wait": 1000 }]
     },
     {
+      "name": "media-grid",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "/^fotos/" }, { "wait": 1500 }]
+    },
+    {
+      "name": "media-post",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [
+        { "link": "/^fotos/" },
+        { "wait": 1500 },
+        { "link": "/^Unser Wohnzimmer/" },
+        { "wait": 1500 }
+      ]
+    },
+    {
       "name": "dm-list",
       "path": "/d",
       "user": "lena"

@@ -17,7 +17,7 @@ use crate::json::Body;
 use crate::knows::Knows;
 use crate::path::Id;
 use crate::servers::audit::{self, Action, Changes, Entry};
-use crate::servers::channel::{self, Channel, ChannelKind};
+use crate::servers::channel::{self, Channel};
 use crate::servers::permissions::Permission;
 use crate::servers::{access, membership, validate};
 use crate::state::AppState;
@@ -180,7 +180,7 @@ async fn lock_forum(
     user: Uuid,
 ) -> Result<Channel, ApiError> {
     let (member, forum) = channel::channel_for_conn(tx, forum_id, user).await?;
-    if forum.kind != ChannelKind::Forum {
+    if !forum.kind.holds_posts() {
         return Err(ApiError::NotFound);
     }
     member.require(Permission::ManageChannels)?;

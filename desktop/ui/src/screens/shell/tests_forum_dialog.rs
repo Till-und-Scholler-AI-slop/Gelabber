@@ -116,6 +116,24 @@ fn a_new_forum_is_made_with_its_tags() {
     assert_eq!(created, Some(json!({"name": "Frage", "emoji": null})));
 }
 
+/// It has what a forum has: the guideline and tags (GEL-276).
+#[test]
+fn a_media_channel_is_offered_beside_the_forum() {
+    let _config = TempConfig::new("media-create");
+    let (board, _api, mut harness) = manager().open(&format!("/s/{HOME}"));
+    wait_for_label(&mut harness, "allgemein");
+    wait_until_idle(&mut harness);
+    open_new(&mut harness);
+    click_role(&mut harness, Role::RadioButton, "Medien");
+    wait_for_label(&mut harness, ADD_TAG);
+    assert!(painted(&harness, "Leitfaden"));
+    write(&mut harness, name, "Clips");
+    submit(&mut harness);
+    saved(&mut harness);
+    let body = wrote(&board, &format!("POST /servers/{HOME}/channels")).expect("the channel");
+    assert_eq!(body["kind"], json!("media"));
+}
+
 #[test]
 fn a_forums_tags_are_saved_with_its_dialog() {
     let _config = TempConfig::new("forum-tags");

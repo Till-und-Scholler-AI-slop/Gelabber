@@ -41,6 +41,7 @@ export type SwitchEntry = {
     | "text"
     | "voice"
     | "forum"
+    | "media"
     /** A forum post the user follows (GEL-272). */
     | "post"
     | "dm"
@@ -161,7 +162,8 @@ export function switchEntries({
     entries.push({
       id: `channel:${row.channel_id}`,
       kind: "post",
-      label: row.title,
+      // A media channel's post may have no title (GEL-276).
+      label: row.title || forum.name,
       detail: forum.name,
       target: {
         kind: "channel",
@@ -352,7 +354,7 @@ export function rankEntries<Entry extends SwitchEntry>(
 
 /** What a query's first character narrows the switcher to. */
 const PREFIXES: ReadonlyMap<string, readonly SwitchEntry["kind"][]> = new Map([
-  ["#", ["text", "forum", "post"]],
+  ["#", ["text", "forum", "media", "post"]],
   ["!", ["voice"]],
   ["*", ["server"]],
   ["@", ["dm", "person"]],

@@ -203,7 +203,8 @@ export const isPostCard: Check<PostCard> = (value): value is PostCard =>
   flag(value.pinned) &&
   flag(value.closed) &&
   flag(value.following) &&
-  count(value.unread_count);
+  count(value.unread_count) &&
+  absentOr(value.media, (media) => listOf(media, isAttachment));
 
 /** A page of a forum's posts with its whole cards. */
 export function wholePostPage(value: unknown): PostPage {

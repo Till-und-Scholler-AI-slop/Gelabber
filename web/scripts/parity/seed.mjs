@@ -9,8 +9,8 @@
 // The base URL is the web origin (Vite proxies /api), default 127.0.0.1:5180.
 // Start that Vite with GELABBER_DEV_PUBLIC_PAGES=scripts/parity/public-pages.json:
 // the sign-in scenes show the legal links of all three pages.
-/* global process, console, crypto, fetch */
-import { writeFile } from "node:fs/promises";
+/* global process, console, crypto, fetch, URL */
+import { readFile, writeFile } from "node:fs/promises";
 
 const BASE = process.argv[2] ?? "http://127.0.0.1:5180";
 const OUT = process.argv[3] ?? "scripts/parity/fixture.json";
@@ -81,6 +81,30 @@ class Client {
 
 const say = (client, channel, content, extra = {}) =>
   client.call("POST", `/channels/${channel}/messages`, { content, ...extra });
+
+/** Uploads a file for a message of `client` in `channel`; its id. */
+async function upload(client, channel, path, content_type) {
+  const data = await readFile(new URL(path, import.meta.url));
+  const file = await client.call("POST", `/channels/${channel}/attachments`, {
+    filename: path.split("/").pop(),
+    content_type,
+    size: data.length,
+  });
+  const own = file.upload_url.startsWith("/");
+  const put = await fetch(own ? BASE + file.upload_url : file.upload_url, {
+    method: "PUT",
+    headers: {
+      ...file.headers,
+      ...(own && {
+        Cookie: [...client.cookies].map(([k, v]) => `${k}=${v}`).join("; "),
+        "X-CSRF-Token": client.csrf,
+      }),
+    },
+    body: data,
+  });
+  if (!put.ok) throw new Error(`upload → ${put.status} ${await put.text()}`);
+  return file.id;
+}
 
 const people = {};
 for (const [handle, name] of PEOPLE)
@@ -270,6 +294,35 @@ await say(jonas, posts.followed, "Stell sie mal auf *Standard*, bei mir war es d
 await jonas.call("PATCH", `/posts/${posts.closed}`, { closed: true });
 await jonas.call("PATCH", `/posts/${posts.pinned}`, { pinned: true });
 
+// A media channel (v0.32), below the forum: a picture with a title and
+// replies, one without a title, a spoiler and a file.
+const media = await jonas.call("POST", `/servers/${evening.id}/channels`, {
+  name: "fotos",
+  kind: "media",
+  category_id: forum.category_id,
+});
+const share = async (client, path, type, body = {}, spoiler = false) => {
+  const file = await upload(client, media.id, path, type);
+  const post = await client.call("POST", `/channels/${media.id}/posts`, {
+    attachment_ids: [file],
+    ...(spoiler && { attachment_spoilers: { [file]: true } }),
+    ...body,
+  });
+  return post.id;
+};
+const banner = "../../public/images/living-room/community-banner.png";
+const gallery = {
+  file: await share(jonas, "files/playlist.txt", "text/plain", { title: "Musik für den Freitag" }),
+  spoiler: await share(tom, banner, "image/png", { title: "So endet die Kampagne" }, true),
+  untitled: await share(tom, "files/party.png", "image/png"),
+  picture: await share(jonas, banner, "image/png", {
+    title: "Unser Wohnzimmer",
+    content: "So sah es am Freitag aus.",
+  }),
+};
+await say(tom, gallery.picture, "Schön geworden!");
+await say(lena, gallery.picture, "Nächstes Mal bin ich auch dabei.");
+
 // Roles (v0.10), as in roles-editor.png: Moderation for Jonas, Stammgäste
 // for Jonas, Mira and Tom; spiele is only for them, so Ada does not see it.
 const moderators = await lena.call("POST", `/servers/${home.id}/roles`, {
@@ -420,7 +473,7 @@ const fixture = {
   ),
   servers: {
     home: { id: home.id, channels: { allgemein: g, spiele: games.id, musik: music.id, Sofa: sofa.id, Kino: cinema.id } },
-    evening: { id: evening.id, polls, poll: game.id, forum: forum.id, posts },
+    evening: { id: evening.id, polls, poll: game.id, forum: forum.id, posts, gallery },
   },
   dm: dm.id,
 };

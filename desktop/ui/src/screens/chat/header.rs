@@ -4,12 +4,14 @@
 //! in a DM the profile's.
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
+use gelabber_client::ChannelKind;
 use gelabber_i18n::{chat as texts, forums};
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::layout;
+use crate::screens::shell::common::channel_icon;
 use crate::screens::shell::overlays::shortcut_sheet::{self, Row};
 use crate::screens::shell::row_menu;
 use crate::text::{Block, TextStyle};
@@ -24,8 +26,8 @@ const SEARCH: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
 pub enum Title<'a> {
     Channel {
         name: &'a str,
-        /// It is a forum (GEL-272).
-        forum: bool,
+        /// Decides the icon, and the "#" of a text channel.
+        kind: ChannelKind,
         /// Limited to roles: a lock after the name.
         limited: bool,
     },
@@ -346,7 +348,9 @@ pub fn show(
     // the person.
     let bell_name = match &title {
         Title::Channel {
-            name, forum: false, ..
+            name,
+            kind: ChannelKind::Text,
+            ..
         } => texts::header_bell_label(&format!("#{name}"), muted),
         // The bell is the forum's, also from a post of it.
         Title::Channel { name, .. } | Title::Post { forum: name, .. } => {
@@ -360,8 +364,7 @@ pub fn show(
     // What a click on opens the details: the name as shown.
     let mut name_shown = None;
     let glyph = match title {
-        Title::Channel { forum: false, .. } => Some(Icon::Hash),
-        Title::Channel { .. } => Some(Icon::Forum),
+        Title::Channel { kind, .. } => Some(channel_icon(kind)),
         Title::VoiceChat { column: false, .. } => Some(Icon::Speaker),
         Title::VoiceChat { .. } => Some(Icon::ChatLines),
         Title::Dm { .. } | Title::Group { .. } | Title::Post { .. } => None,

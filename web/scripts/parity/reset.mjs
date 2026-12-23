@@ -46,7 +46,8 @@ const home = uuid(fixture.servers.home.id);
 const polls = uuid(fixture.servers.evening.polls);
 const poll = uuid(fixture.servers.evening.poll);
 const posts = fixture.servers.evening.posts;
-const forumPosts = Object.values(posts).map(uuid).join(", ");
+const gallery = fixture.servers.evening.gallery;
+const forumPosts = [...Object.values(posts), ...Object.values(gallery)].map(uuid).join(", ");
 const people = Object.values(fixture.users)
   .map((u) => uuid(u.id))
   .join(", ");
@@ -83,7 +84,11 @@ update posts p set last_activity_at = now() - v.age, created_at = now() - v.age 
 from (values (${uuid(posts.followed)}::uuid, interval '2 hours 5 minutes'),
              (${uuid(posts.own)}::uuid, interval '5 hours 5 minutes'),
              (${uuid(posts.closed)}::uuid, interval '2 days 5 minutes'),
-             (${uuid(posts.pinned)}::uuid, interval '9 days 5 minutes')) v(id, age)
+             (${uuid(posts.pinned)}::uuid, interval '9 days 5 minutes'),
+             (${uuid(gallery.picture)}::uuid, interval '1 hour 5 minutes'),
+             (${uuid(gallery.untitled)}::uuid, interval '3 hours 5 minutes'),
+             (${uuid(gallery.spoiler)}::uuid, interval '1 day 5 minutes'),
+             (${uuid(gallery.file)}::uuid, interval '4 days 5 minutes')) v(id, age)
 where p.channel_id = v.id;
 -- The running poll always has the same time left, also after it ran out.
 delete from messages where reply_to = ${poll} and system is not null;

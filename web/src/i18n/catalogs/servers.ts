@@ -76,6 +76,8 @@ export const servers = defineCatalog(
     "channel.kindVoiceHint": "Reden, Kamera, Live",
     "channel.kindForum": "Forum",
     "channel.kindForumHint": "Beiträge mit Titel, Tags und eigenen Antworten",
+    "channel.kindMedia": "Medien",
+    "channel.kindMediaHint": "Bilder, Videos und Dateien als Galerie",
     "channel.savedAs": "Wird gespeichert als #{name}",
     "channel.savedAsForum": "Wird gespeichert als {name}",
     "channel.nameInUse": "Es gibt schon einen Kanal mit diesem Namen",
@@ -103,7 +105,7 @@ export const servers = defineCatalog(
     "channel.guidelineLabel": "Leitfaden",
     "channel.guidelineOpen": "Ganzen Leitfaden anzeigen",
     "channel.guidelineHint":
-      "Was hierher gehört. Steht oben im Forum und im Fenster für neue Beiträge. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten.",
+      "Was hierher gehört. Steht oben im Kanal und im Fenster für neue Beiträge. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten.",
     "channel.categoryLabel": "Kategorie",
     "channel.noCategory": "Ohne Kategorie",
     // GEL-158: what a voice channel allows.
@@ -500,6 +502,8 @@ export const servers = defineCatalog(
     "channel.kindVoiceHint": "Talk, camera, Live",
     "channel.kindForum": "Forum",
     "channel.kindForumHint": "Posts with a title, tags and their own replies",
+    "channel.kindMedia": "Media",
+    "channel.kindMediaHint": "Pictures, videos and files as a gallery",
     "channel.savedAs": "Will be saved as #{name}",
     "channel.savedAsForum": "Will be saved as {name}",
     "channel.nameInUse": "A channel with this name already exists",
@@ -522,7 +526,7 @@ export const servers = defineCatalog(
     "channel.guidelineLabel": "Guidelines",
     "channel.guidelineOpen": "Show the whole guidelines",
     "channel.guidelineHint":
-      "What belongs here. Shows at the top of the forum and in the window for new posts. Formatting, links, @names, #channels and emoji work as in messages.",
+      "What belongs here. Shows at the top of the channel and in the window for new posts. Formatting, links, @names, #channels and emoji work as in messages.",
     "channel.categoryLabel": "Category",
     "channel.noCategory": "No category",
     "channel.userLimitLabel": "User limit",

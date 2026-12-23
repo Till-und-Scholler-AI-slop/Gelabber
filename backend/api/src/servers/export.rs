@@ -125,7 +125,7 @@ impl From<Channel> for OwnedChannel {
             audio_quality: channel.audio_quality,
             topic: channel.topic.as_deref().map(without_members),
             content_warning: channel.content_warning,
-            forum: (channel.kind == ChannelKind::Forum).then_some(OwnedForum {
+            forum: channel.kind.holds_posts().then_some(OwnedForum {
                 require_tag: channel.require_tag,
                 tags: channel.tags.0,
             }),

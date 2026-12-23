@@ -1563,6 +1563,7 @@ impl State {
             post.author.avatar_url = None;
             post.first_message_id = None;
             post.excerpt = None;
+            post.media.clear();
             post.files = 0;
         }
     }
@@ -1720,7 +1721,7 @@ impl State {
         if let Some(server) = self.view.server.or(self.last_server) {
             topics.push(Topic::server(server));
             if let Some(detail) = self.server_details.get(&server) {
-                let forum = |c: &&Channel| c.kind == ChannelKind::Forum;
+                let forum = |c: &&Channel| c.kind.holds_posts();
                 for channel in detail.channels.iter().filter(|c| !forum(c)) {
                     topics.push(Topic::channel(server, channel.id));
                 }

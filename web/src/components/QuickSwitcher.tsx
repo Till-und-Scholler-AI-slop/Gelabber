@@ -286,9 +286,11 @@ export function SwitchIcon({
   return (
     <ChannelIcon
       kind={
-        entry.kind === "voice"
-          ? "voice"
-          : entry.kind === "forum" || entry.kind === "post"
+        entry.kind === "voice" ||
+        entry.kind === "forum" ||
+        entry.kind === "media"
+          ? entry.kind
+          : entry.kind === "post"
             ? "forum"
             : "text"
       }

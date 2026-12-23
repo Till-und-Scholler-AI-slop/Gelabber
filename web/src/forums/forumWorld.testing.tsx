@@ -21,7 +21,7 @@ import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { Toasts } from "../components/Toasts.tsx";
 import { useToasts } from "../components/toasts.ts";
 import { useReadBridge, type ReadState } from "../messages/readState.ts";
-import type { Message } from "../messages/types.ts";
+import type { Attachment, Message } from "../messages/types.ts";
 import { useBadge } from "../messages/useBadge.ts";
 import { ChannelPage } from "../pages/ChannelPage.tsx";
 import { CommunityOverview } from "../pages/CommunityOverview.tsx";
@@ -117,6 +117,34 @@ export const card = (
   ...patch,
 });
 
+/** A file of a post in the media channel. */
+export const file = (
+  id: string,
+  content_type: string,
+  patch: Partial<Attachment> = {},
+): Attachment => ({
+  id,
+  filename: `${id}.${content_type.split("/")[1]}`,
+  content_type,
+  size: 2048,
+  ...patch,
+});
+
+/** A post of the media channel whose first message has `media`. */
+export const shot = (
+  id: string,
+  n: number,
+  media: Attachment[],
+  patch: Partial<PostCard> = {},
+) =>
+  card(id, n, {
+    forum_id: "galerie",
+    excerpt: null,
+    files: media.length,
+    media,
+    ...patch,
+  });
+
 /** The unread row of a followed post. */
 export const followed = (post: PostCard, unread: number): ReadState => ({
   channel_id: post.id,
@@ -193,6 +221,10 @@ export class World {
           { id: "regeln", name: "Regeln", emoji: null },
         ],
       }),
+      channel("galerie", {
+        kind: "media",
+        tags: [{ id: "natur", name: "Natur", emoji: null }],
+      }),
     ],
     members: [member(ME, "Lena"), member("tom", "Tom")],
     roles: [],
@@ -227,12 +259,16 @@ export class World {
     this.posts = this.posts.map((post) =>
       post.id === id ? { ...post, ...patch } : post,
     );
-    this.says({ op: "po", s: "s1", c: "hilfe", p: id });
+    this.says({ op: "po", s: "s1", c: this.forumOf(id), p: id });
   }
   /** Someone else deleted the post. */
   drop(id: string) {
+    const forum = this.forumOf(id);
     this.posts = this.posts.filter((post) => post.id !== id);
-    this.says({ op: "po", s: "s1", c: "hilfe", p: id, x: true });
+    this.says({ op: "po", s: "s1", c: forum, p: id, x: true });
+  }
+  private forumOf(id: string) {
+    return this.posts.find((post) => post.id === id)?.forum_id;
   }
   /** Someone else deleted a tag of the forum; the client reads it again. */
   dropTag(id: string) {
@@ -243,14 +279,16 @@ export class World {
     this.socket.emit("message", JSON.stringify(frame));
   }
 
-  private page({ search }: Call): Answer {
+  private page(forum: string, { search }: Call): Answer {
     const tags = search.get("tags")?.split(",") ?? [];
     const key =
       search.get("sort") === "newest" ? "created_at" : "last_activity_at";
     const fitting = this.posts
       .filter(
         (post) =>
-          tags.length === 0 || post.tag_ids.some((id) => tags.includes(id)),
+          post.forum_id === forum &&
+          (forum !== "galerie" || post.media) &&
+          (tags.length === 0 || post.tag_ids.some((id) => tags.includes(id))),
       )
       .toSorted((a, b) => b[key].localeCompare(a[key]));
     const rest = fitting.filter((post) => !post.pinned);
@@ -266,10 +304,11 @@ export class World {
     };
   }
 
-  private publish(input: NewPost): Answer {
+  private publish(forum: string, input: NewPost): Answer {
     const made =
       this.byNonce.get(input.nonce) ??
       card(`post-${this.byNonce.size + 1}`, 20, {
+        forum_id: forum,
         title: input.title,
         excerpt: input.content,
         tag_ids: input.tag_ids,
@@ -308,7 +347,7 @@ export class World {
         content: post.excerpt ?? "",
         created_at: post.created_at,
         edited_at: null,
-        attachments: [],
+        attachments: post.media ?? [],
         reactions: [],
         mentions: [],
         mention_everyone: false,
@@ -352,8 +391,8 @@ export class World {
     if (kind === "posts") return this.post(id, call, body);
     if (kind === "channels" && part === "posts")
       return call.method === "POST"
-        ? this.publish(body as NewPost)
-        : this.page(call);
+        ? this.publish(id, body as NewPost)
+        : this.page(id, call);
     if (kind === "channels" && part === "messages")
       return {
         status: 200,

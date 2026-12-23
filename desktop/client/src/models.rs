@@ -1930,11 +1930,20 @@ pub enum ChannelKind {
     Group,
     /// A channel that holds posts instead of messages (GEL-272).
     Forum,
+    /// A forum that shows its posts as a gallery of their files (GEL-276).
+    Media,
     /// A post of a forum: a conversation that no channel list has.
     Post,
     /// One a newer server names; whatever is of it is left out.
     #[serde(other)]
     Unknown,
+}
+
+impl ChannelKind {
+    /// Whether such a channel holds posts instead of messages.
+    pub fn holds_posts(self) -> bool {
+        matches!(self, Self::Forum | Self::Media)
+    }
 }
 
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158): `reason`

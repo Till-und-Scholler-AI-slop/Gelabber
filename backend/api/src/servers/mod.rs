@@ -551,7 +551,7 @@ async fn load_detail(
         content_warning::unconfirmed_channels(db, server_id, member.user_id),
     )?;
     let (categories, mut channels) = visible_to(&member, categories, channels);
-    channels.retain(|channel| knows.forums || channel.kind != ChannelKind::Forum);
+    channels.retain(|channel| knows.forums || !channel.kind.holds_posts());
     channel_notices.retain(|id| channels.iter().any(|channel| channel.id == *id));
     let moderates = member.can(Permission::ModerateMembers);
     let members = members

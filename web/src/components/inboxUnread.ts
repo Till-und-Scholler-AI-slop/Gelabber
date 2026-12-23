@@ -8,6 +8,7 @@ import { channelOrder } from "../servers/rows.ts";
 import type { ChannelKind, Server, ServerDetail } from "../servers/types.ts";
 import { postName } from "../forums/postName.ts";
 import { conversationName, otherMembers } from "../dms/group.ts";
+import { holdsPosts } from "../servers/holdsPosts.ts";
 
 export type UnreadEntry = {
   channelId: string;
@@ -92,7 +93,7 @@ export function unreadGroups({
     if (serverId !== null && server.id !== serverId) continue;
     const detail = details.find((row) => row.id === server.id);
     const entries = (detail ? channelOrder(detail) : []).flatMap((channel) => {
-      if (channel.kind === "forum")
+      if (holdsPosts(channel.kind))
         return [...unread.values()]
           .filter((row) => row.forum_id === channel.id)
           .sort((a, b) => (b.latest_order ?? 0) - (a.latest_order ?? 0))

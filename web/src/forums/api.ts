@@ -1,6 +1,7 @@
 import { api } from "../api/client.ts";
 import { record, text, texts } from "../api/shapes.ts";
 import { isForumTag, isPostCard, whole, wholePostPage } from "../api/wire.ts";
+import type { PostView } from "./pages.ts";
 import type {
   ForumTag,
   NewPost,
@@ -8,10 +9,10 @@ import type {
   PostPage,
   PostPatch,
   PostPlace,
-  PostSort,
 } from "./types.ts";
 
-export const POST_PAGE_SIZE = 25;
+const POST_PAGE_SIZE = 25;
+const GALLERY_PAGE_SIZE = 50;
 
 const wholePost = (value: unknown): PostCard =>
   whole(value, isPostCard, "post");
@@ -20,14 +21,13 @@ const wholeTag = (value: unknown): ForumTag =>
 
 export function listPosts(
   forumId: string,
-  {
-    sort,
-    tags,
-    before,
-  }: { sort: PostSort; tags: readonly string[]; before?: string },
+  { sort, tags, gallery, before }: PostView & { before?: string },
   signal?: AbortSignal,
 ): Promise<PostPage> {
-  const search = new URLSearchParams({ sort, limit: String(POST_PAGE_SIZE) });
+  const search = new URLSearchParams({
+    sort,
+    limit: String(gallery ? GALLERY_PAGE_SIZE : POST_PAGE_SIZE),
+  });
   if (tags.length > 0) search.set("tags", tags.join(","));
   if (before) search.set("before", before);
   return api<unknown>(`/channels/${forumId}/posts?${search}`, { signal }).then(

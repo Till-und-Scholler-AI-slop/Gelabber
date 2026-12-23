@@ -207,8 +207,11 @@ impl Start {
         let mut lines = 25.0 + 4.0 + 17.55;
         let head = match self {
             Start::Channel { .. } | Start::Group { .. } => 24.0,
-            Start::Post { title, .. } => {
-                lines = post_title(ui, title, width).height() + 4.0 + chips::HEIGHT;
+            Start::Post { title, tags } => {
+                lines = post_title(ui, title, width).height();
+                if !tags.is_empty() {
+                    lines += 4.0 + chips::HEIGHT;
+                }
                 24.0
             }
             Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0,
@@ -447,6 +450,8 @@ pub struct ListInput<'a> {
     /// The rows' and the history start's inline padding (`row::PAD_X`, or
     /// `row::PAD_X_COLUMN` in a voice chat beside the stage).
     pub pad_x: f32,
+    /// The message whose files stand above the list (GEL-276).
+    pub files_above: Option<Uuid>,
 }
 
 /// What the list asks for once the state lock is released.
@@ -792,6 +797,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         author_style: input.author_styles.get(&m.author.id),
         author_frame: input.author_frames.get(&m.author.id).copied(),
         saved: input.state.bookmark(m.id).is_some(),
+        files_above: input.files_above == Some(m.id) && !m.attachments.is_empty(),
         author: Some(input.state.shown(
             server,
             m.author.id,
@@ -834,6 +840,7 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
         cx.own.widths(ctx, &r.emoji).hash(&mut h);
     }
     cx.msg.attachments.len().hash(&mut h);
+    cx.files_above.hash(&mut h);
     for att in &cx.msg.attachments {
         // A file that plays is taller, and one that failed to play lower.
         (
@@ -1820,9 +1827,8 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
                 let mid = y + 25.0 + 4.0 + chips::HEIGHT / 2.0;
                 let id = egui::Id::unique("gelabber-post-start");
                 chips::line(ui, tags, (x, at.x + width - input.pad_x), mid, id);
-                return None;
             }
-            gelabber_i18n::forums::post_start()
+            return None;
         }
     };
     y += 25.0 + 4.0;

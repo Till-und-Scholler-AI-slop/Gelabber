@@ -1459,10 +1459,7 @@ fn card_path(server: Uuid, card: &Unread) -> String {
 fn forums_read(app: &AppCtx, detail: &ServerDetail) -> bool {
     let now = Utc::now();
     app.client.with_state(|s| {
-        let mut forums = detail
-            .channels
-            .iter()
-            .filter(|ch| ch.kind == ChannelKind::Forum);
+        let mut forums = detail.channels.iter().filter(|ch| ch.kind.holds_posts());
         forums.all(|forum| s.channel_badge(forum.id, now).count == 0)
     })
 }
@@ -2588,7 +2585,7 @@ fn shared_column(
                     }),
             );
             if covered {
-                attachments::paint_spoiler(ui, tile);
+                attachments::paint_spoiler(ui, tile, attachments::RADIUS);
             } else {
                 picture(ui, app, theme, &f.attachment, tile, radius);
             }

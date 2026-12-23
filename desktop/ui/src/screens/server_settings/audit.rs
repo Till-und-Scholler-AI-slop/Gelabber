@@ -631,7 +631,10 @@ pub(super) fn describe(e: &AuditEntry) -> Described {
         (Some((_, says, _)), _) => (says(), change_lines(changes, shown)),
         (None, _) => (texts::audit_unknown(), change_lines(changes, shown)),
     };
-    let template = paused.unwrap_or(template);
+    // A media channel's post may have no title (GEL-276).
+    let untitled = (e.action == "channel.post_delete" && target.is_empty())
+        .then(texts::audit_channel_post_delete_untitled);
+    let template = paused.or(untitled).unwrap_or(template);
     let (old, new) = renamed.unwrap_or_default();
     let sentence = fill(
         template,
@@ -1033,6 +1036,15 @@ mod tests {
         assert_eq!(
             describe(&deleted).sentence,
             "Ada hat den Beitrag „Mein Mikrofon knackt“ von Bo gelöscht"
+        );
+        let untitled = entry(json!({
+            "action": "channel.post_delete",
+            "user": {"id": Uuid::from_u128(2), "name": "Bo", "avatar_url": null},
+            "target": {"id": Uuid::from_u128(5), "name": ""}
+        }));
+        assert_eq!(
+            describe(&untitled).sentence,
+            "Ada hat einen Beitrag ohne Titel von Bo gelöscht"
         );
         let changed = entry(json!({
             "action": "channel.update",

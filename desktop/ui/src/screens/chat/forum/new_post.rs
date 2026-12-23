@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use egui::{Id, Ui, Vec2, vec2};
 use gelabber_client::store::rejected_uploads;
 use gelabber_client::{
-    ApiError, AttachmentLimits, Channel, NewPost, OpState, OutgoingFile, POST_TITLE_MAX,
-    Permission, Publication, ServerDetail, State, new_post_op,
+    ApiError, AttachmentLimits, Channel, ChannelKind, NewPost, OpState, OutgoingFile,
+    POST_TITLE_MAX, Permission, Publication, ServerDetail, State, new_post_op,
 };
 use gelabber_i18n::{chat, common, forums as texts};
 use uuid::Uuid;
@@ -262,11 +262,14 @@ impl Draft {
     /// said that it may notify so many people.
     fn submit(&mut self, app: &AppCtx, forum: &Channel, text: &Shown, confirmed: bool) {
         let mut wrong = Vec::new();
-        if self.title.trim().is_empty() {
+        let gallery = is_gallery(forum);
+        if self.title.trim().is_empty() && !gallery {
             wrong.push(("title", field_message("title", "required")));
         }
         if let Some(code) = text.code {
             wrong.push(("content", field_message("content", code)));
+        } else if gallery && self.files.attached.is_empty() {
+            wrong.push(("content", texts::new_file_required().to_owned()));
         } else if text.wire.is_empty() && self.files.attached.is_empty() {
             wrong.push(("content", texts::new_text_required().to_owned()));
         }
@@ -332,6 +335,11 @@ fn refused_files(
     Some(said.collect::<Vec<_>>().join(" "))
 }
 
+/// A post there needs a file, and neither title nor text (GEL-276).
+fn is_gallery(forum: &Channel) -> bool {
+    forum.kind == ChannelKind::Media
+}
+
 fn needs_tag(forum: &Channel) -> bool {
     forum.require_tag && !forum.tags.is_empty()
 }
@@ -385,6 +393,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
     if draft.files.arrive(limits) {
         draft.errors.clear_field("content");
     }
+    let gallery = is_gallery(&forum);
     let mut done = false;
     let output = Modal::new("new-post", texts::list_new())
         .width(ModalWidth::Wide)
@@ -396,7 +405,11 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
                 ui.spacing_mut().item_spacing.y = 16.0;
                 guideline(ui, app, &detail, &forum, &named, &mut draft.revealed);
                 let field = TextField::new("new-post-title", &mut draft.title)
-                    .label(texts::new_title_label())
+                    .label(if gallery {
+                        texts::new_title_optional()
+                    } else {
+                        texts::new_title_label()
+                    })
                     .autofocus(true)
                     .char_limit(POST_TITLE_MAX)
                     .error(draft.errors.field("title"))
@@ -404,7 +417,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
                 if field.response.changed() {
                     draft.errors.clear_field("title");
                 }
-                let text = written(ui, app, draft, &named, me, attaches);
+                let text = written(ui, app, draft, &named, me, (gallery, attaches));
                 tools(ui, &ctx, draft, attaches);
                 draft.files.show(ui);
                 if !forum.tags.is_empty() {
@@ -502,13 +515,18 @@ fn written(
     draft: &mut Draft,
     named: &Named,
     me: Uuid,
-    attaches: bool,
+    (gallery, attaches): (bool, bool),
 ) -> Shown {
+    let (label, hint) = match (gallery, attaches) {
+        (true, _) => (texts::new_text_optional(), texts::new_file_hint()),
+        (false, true) => (texts::new_text_label(), texts::new_text_hint()),
+        (false, false) => (texts::new_text_label(), ""),
+    };
     let look = Look {
         id: Id::unique("new-post-text"),
         field: "content",
-        label: texts::new_text_label(),
-        hint: if attaches { texts::new_text_hint() } else { "" },
+        label,
+        hint,
         max: CONTENT_MAX,
         gap: 10.0,
         min_height: TEXT_HEIGHT,

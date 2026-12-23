@@ -27,10 +27,7 @@ use crate::{
     knows::Knows,
     path::{Id, Ids},
     push,
-    servers::{
-        channel::{self, ChannelKind},
-        membership,
-    },
+    servers::{channel, membership},
     state::AppState,
 };
 
@@ -121,7 +118,7 @@ pub(crate) const UNREAD: &str = concat!(
     FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
     -- A blocked server's channels count as gone.
     JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
-    WHERE c.parent_id IS NULL AND (c.kind IN ('text','voice') OR (c.kind='forum' AND $4))
+    WHERE c.parent_id IS NULL AND (c.kind IN ('text','voice') OR (c.kind IN ('forum','media') AND $4))
       AND ($2::uuid IS NULL OR c.id=$2) AND ($3::uuid[] IS NULL OR c.id=ANY($3))
       AND channel_visible_to(c.id, $1)
     UNION ALL
@@ -722,7 +719,7 @@ async fn mark_forum_read(
     knows.require_forums()?;
     let user = &session.user;
     let (member, channel) = channel::channel_for(&state.db, forum, user.id).await?;
-    if channel.kind != ChannelKind::Forum {
+    if !channel.kind.holds_posts() {
         return Err(ApiError::NotFound);
     }
     bulk_read_limit(&state, user.id)?;

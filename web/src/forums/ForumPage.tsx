@@ -41,11 +41,15 @@ export function ForumPage(props: Props) {
 function ForumPane({ server, forum, title, notice }: Props) {
   const t = useT(forums);
   const tChat = useT(chat);
+  const gallery = forum.kind === "media";
   const userId = useUserId();
   const { members } = useMentions();
   const { data: rows } = useReadState();
   const now = useMuteClock();
-  const elsewhere = useServerSearch(server, t("list.here"));
+  const elsewhere = useServerSearch(
+    server,
+    t(gallery ? "list.hereChannel" : "list.here"),
+  );
   // The server's search shows what the previewed role may not see.
   const wide = usePreview(server.id) === null ? elsewhere : undefined;
   const search = usePaneSearch({
@@ -67,7 +71,7 @@ function ForumPane({ server, forum, title, notice }: Props) {
           label={
             search.searchesWide
               ? tChat("pane.searchLabelServer")
-              : t("list.search")
+              : t(gallery ? "list.searchChannel" : "list.search")
           }
         />
         <NotificationBell
