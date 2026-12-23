@@ -45,6 +45,7 @@ import {
   useDisplaySettings,
   type DisplaySettings,
 } from "../messages/displaySettings.ts";
+import { accessibilityUrl } from "../public/urls.ts";
 import { retryThemes, syncThemes, useAccountThemes } from "../theme/account.ts";
 import { chooseTheme, ownThemeId, useDeviceTheme } from "../theme/device.ts";
 import { endThemePreview } from "../theme/preview.ts";
@@ -215,13 +216,23 @@ function MessageSettings() {
   );
 }
 
+/** Elsewhere the switch would do nothing. */
+function canLimitHdr(): boolean {
+  return (
+    typeof CSS !== "undefined" &&
+    CSS.supports("dynamic-range-limit", "standard")
+  );
+}
+
 /** Settings area "Darstellung": light or dark, text size, how messages are
  * laid out and their own text size, density, the DM list's message
- * preview, smaller uploads, colour saturation, and what messages show. */
+ * preview, smaller uploads, colour saturation, HDR brightness, and what
+ * messages show. */
 export function AppearanceSettings() {
   const t = useT(settings);
   const tc = useT(common);
   const preferences = useInterfacePreferences();
+  const locale = useCurrentLocale();
   const drawnScale = useDrawnScale();
   const themes = useAccountThemes();
   const status = useInlineStatus();
@@ -464,6 +475,17 @@ export function AppearanceSettings() {
             ))}
           </Select>
         </div>
+        {canLimitHdr() ? (
+          <Switch
+            className="settings-row"
+            label={t("appearance.hdrLimit")}
+            description={t("appearance.hdrLimitHint")}
+            checked={preferences.hdrLimit}
+            onChange={(event) =>
+              preferences.patch({ hdrLimit: event.target.checked })
+            }
+          />
+        ) : null}
         <div className="settings-row settings-row--stacked">
           <label htmlFor="reduced-motion" className="ui-choice-text">
             {t("appearance.reducedMotion")}
@@ -512,6 +534,16 @@ export function AppearanceSettings() {
             </Select>
           </div>
         </div>
+        <p className="settings-hint settings-accessibility">
+          <a
+            href={accessibilityUrl(locale)}
+            target="_blank"
+            rel="noopener"
+            className="settings-link"
+          >
+            {t("appearance.accessibility")}
+          </a>
+        </p>
       </SettingsGroup>
 
       <MessageSettings />

@@ -51,10 +51,7 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
   useRawServer: () => ({ data: server }),
 }));
 
-import {
-  settingsKey,
-  useCategoriesSupported,
-} from "../messages/notificationSettings.ts";
+import { settingsKey } from "../messages/notificationSettings.ts";
 import { ChannelList } from "./ChannelSidebar.tsx";
 import { useSidebarRows } from "./voiceRows.ts";
 
@@ -70,6 +67,7 @@ const channel = (id: string, kind: Channel["kind"] = "text"): Channel => ({
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 });
 const server: ServerDetail = {
   default_notify_level: "all",
@@ -83,6 +81,7 @@ const server: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -170,7 +169,6 @@ beforeEach(() => {
   useVoice.setState({ ...IDLE_VOICE });
   useVoiceRoster.setState({ byServer: {}, live: {}, watches: {}, calls: {} });
   useCollapsedCategories.setState({ byUser: {} });
-  useCategoriesSupported.setState({ supported: true });
 });
 
 describe("folding a category", () => {
@@ -268,16 +266,5 @@ describe("a category's menu", () => {
     await expect
       .element(category())
       .toHaveAccessibleDescription(/Stumm, bis du es aufhebst/);
-  });
-
-  // A v0.30 server (remove in v0.32).
-  it("is missing on a server without category settings, which still folds", async () => {
-    useCategoriesSupported.setState({ supported: false });
-    await show();
-    await expect
-      .element(page.getByRole("button", { name: /Aktionen für Kategorie/ }))
-      .not.toBeInTheDocument();
-    await category().click();
-    expect(channels()).toEqual([]);
   });
 });

@@ -22,14 +22,13 @@ type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 const LABEL: &str = "Thema";
 const WHOLE: &str = "Ganzes Thema anzeigen";
 
-/// #allgemein's `topic` as the API holds it, no key at all from a v0.30
-/// server, and the bodies the app sent.
+/// #allgemein's `topic` as the API holds it, and the bodies the app sent.
 struct Held {
-    topic: Option<Value>,
+    topic: Value,
     sent: Vec<Value>,
 }
 
-fn opened(topic: Option<Value>, size: egui::Vec2) -> (Harness, FakeApi, Arc<Mutex<Held>>) {
+fn opened(topic: Value, size: egui::Vec2) -> (Harness, FakeApi, Arc<Mutex<Held>>) {
     let held = Arc::new(Mutex::new(Held {
         topic,
         sent: Vec::new(),
@@ -43,12 +42,14 @@ fn opened(topic: Option<Value>, size: egui::Vec2) -> (Harness, FakeApi, Arc<Mute
             held.sent.push(serde_json::from_str(body).unwrap());
         }
         let mut reply = workspace(method, path)?;
-        if (method, path) == ("GET", format!("/servers/{HOME}").as_str())
-            && let Some(topic) = &held.topic
-        {
+        if (method, path) == ("GET", format!("/servers/{HOME}").as_str()) {
             for channel in reply.body["channels"].as_array_mut().unwrap() {
                 let here = channel["id"] == ALLGEMEIN;
-                channel["topic"] = if here { topic.clone() } else { Value::Null };
+                channel["topic"] = if here {
+                    held.topic.clone()
+                } else {
+                    Value::Null
+                };
             }
         }
         Some(reply)
@@ -81,12 +82,12 @@ fn wait_for_line(h: &mut Harness, text: Option<&str>) {
 fn the_header_shows_the_first_line() {
     let _config = TempConfig::new("topic-header");
     let first = format!("Fragen an <@{LENA}> und **mehr** in <#{SPIELE}>\nZweite Zeile");
-    let (mut h, _api, held) = opened(Some(json!(first)), WIDE);
+    let (mut h, _api, held) = opened(json!(first), WIDE);
     wait_for_line(&mut h, Some("Fragen an @Lena und mehr in #spiele"));
     assert!(!painted(&h, "Zweite Zeile"));
 
     let mut change = |topic: Value| {
-        held.lock().topic = Some(topic);
+        held.lock().topic = topic;
         let client = h.state_mut().app().expect("the app").client().clone();
         client.refresh_server(HOME.parse::<Uuid>().unwrap());
     };
@@ -98,7 +99,7 @@ fn the_header_shows_the_first_line() {
 #[test]
 fn a_long_line_is_cut_off() {
     let _config = TempConfig::new("topic-long");
-    let (mut h, _api, _) = opened(Some(json!("Sehr lang ".repeat(60))), vec2(1000.0, 700.0));
+    let (mut h, _api, _) = opened(json!("Sehr lang ".repeat(60)), vec2(1000.0, 700.0));
     wait_for(&mut h, "the line", |h| line(h).is_some());
     let end = line(&h).unwrap().rect().right();
     let search = h.get_by_role_and_label(Role::TextInput, "Suchen").rect();
@@ -112,7 +113,7 @@ fn a_long_line_is_cut_off() {
 fn enter_opens_the_whole_topic() {
     let _config = TempConfig::new("topic-card");
     let text = format!("Was ansteht\nMehr in <#{SPIELE}>");
-    let (mut h, _api, _) = opened(Some(json!(text)), WIDE);
+    let (mut h, _api, _) = opened(json!(text), WIDE);
     wait_for_line(&mut h, Some("Was ansteht"));
     line(&h).unwrap().focus();
     h.step();
@@ -140,7 +141,7 @@ fn enter_opens_the_whole_topic() {
 fn a_narrow_window_has_it_in_the_details() {
     let _config = TempConfig::new("topic-details");
     let topic = json!("Was ansteht\nund wann");
-    let (mut h, _api, _) = opened(Some(topic), vec2(480.0, 800.0));
+    let (mut h, _api, _) = opened(topic, vec2(480.0, 800.0));
     assert!(line(&h).is_none());
     assert!(!painted(&h, "und wann"));
     click_role(&mut h, Role::Button, "allgemein");
@@ -194,7 +195,7 @@ fn wait_for_sent(h: &mut Harness, held: &Mutex<Held>, count: usize) -> Value {
 #[test]
 fn the_dialog_writes_the_topic() {
     let _config = TempConfig::new("topic-dialog");
-    let (mut h, _api, held) = opened(Some(json!(format!("Für <@{LENA}>"))), WIDE);
+    let (mut h, _api, held) = opened(json!(format!("Für <@{LENA}>")), WIDE);
     open_dialog(&mut h, false);
     let shown = field(&h).accesskit_node().value();
     assert_eq!(shown.as_deref(), Some("Für @Lena"));
@@ -227,7 +228,7 @@ fn the_dialog_writes_the_topic() {
 #[test]
 fn the_dialog_refuses_a_topic_that_is_too_long() {
     let _config = TempConfig::new("topic-too-long");
-    let (mut h, _api, held) = opened(Some(Value::Null), WIDE);
+    let (mut h, _api, held) = opened(Value::Null, WIDE);
     open_dialog(&mut h, false);
     write(&mut h, &"x".repeat(1025));
     save(&mut h);
@@ -241,7 +242,7 @@ fn the_dialog_refuses_a_topic_that_is_too_long() {
 #[test]
 fn escape_closes_the_suggestions_before_the_dialog() {
     let _config = TempConfig::new("topic-escape");
-    let (mut h, _api, _) = opened(Some(Value::Null), WIDE);
+    let (mut h, _api, _) = opened(Value::Null, WIDE);
     open_dialog(&mut h, false);
     write(&mut h, "#spi");
     wait_for_painted(&mut h, "Plaudern");
@@ -256,7 +257,7 @@ fn escape_closes_the_suggestions_before_the_dialog() {
 #[test]
 fn a_suggestion_is_picked_with_the_pointer() {
     let _config = TempConfig::new("topic-suggest");
-    let (mut h, _api, _) = opened(Some(Value::Null), WIDE);
+    let (mut h, _api, _) = opened(Value::Null, WIDE);
     open_dialog(&mut h, false);
     write(&mut h, "#m");
     wait_for_painted(&mut h, "Plaudern");
@@ -274,17 +275,4 @@ fn a_suggestion_is_picked_with_the_pointer() {
             .value()
             .is_some_and(|text| text == "#musik ")
     });
-}
-
-/// A v0.30 server keeps no topics: no field for one (remove in v0.32).
-#[test]
-fn an_older_server_has_no_topic() {
-    let _config = TempConfig::new("topic-v030");
-    let (mut h, _api, _) = opened(None, WIDE);
-    assert!(line(&h).is_none());
-    open_dialog(&mut h, false);
-    assert!(
-        h.query_by_role_and_label(Role::MultilineTextInput, LABEL)
-            .is_none()
-    );
 }

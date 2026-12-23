@@ -34,6 +34,7 @@ const server: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "srv",
   name: "Runde",
   owner_id: "owner",
@@ -58,6 +59,7 @@ const server: ServerDetail = {
       role_ids: [],
       user_limit: null,
       audio_quality: "standard",
+      topic: null,
     },
     {
       id: "bar",
@@ -70,6 +72,7 @@ const server: ServerDetail = {
       role_ids: [],
       user_limit: null,
       audio_quality: "standard",
+      topic: null,
     },
     {
       id: "chat",
@@ -82,6 +85,7 @@ const server: ServerDetail = {
       role_ids: [],
       user_limit: null,
       audio_quality: "standard",
+      topic: null,
     },
   ],
   members: [

@@ -1575,7 +1575,7 @@ async fn rail(client: &mut Client) -> Vec<(String, Option<String>)> {
     servers
         .iter()
         .map(|server| {
-            // A client takes a server without the key for one of v0.30.
+            // The clients need the key, also without a folder.
             let folder = server.get("rail_folder").expect("rail_folder");
             let name = server["name"].as_str().unwrap().to_owned();
             (name, folder["id"].as_str().map(str::to_owned))
@@ -1880,11 +1880,10 @@ async fn a_new_servers_first_channels_say_which_they_are(pool: PgPool) {
                 ("Living room", Some("living_room"))
             ]
         );
-        // The clients tell by the times that nobody added these.
-        let made = |row: &Value| row["created_at"].as_str().unwrap().parse().unwrap();
-        let created: chrono::DateTime<chrono::Utc> = made(seen);
-        let after = |n: usize| (made(&seen["channels"][n]) - created).num_microseconds();
-        assert_eq!((after(0), after(1)), (Some(0), Some(1)));
+        // The clients tell by the time that nobody added these.
+        for channel in seen["channels"].as_array().unwrap() {
+            assert_eq!(channel["created_at"], seen["created_at"]);
+        }
     }
     assert!(server["members"][0].get("locale").is_none());
 

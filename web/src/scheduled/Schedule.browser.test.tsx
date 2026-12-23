@@ -148,6 +148,7 @@ const verein: Body = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   categories: [],
   channels: [],
   members: [],
@@ -768,6 +769,7 @@ describe("the list", () => {
           member_ids: ["u1", "u3"],
           user_limit: null,
           audio_quality: "standard",
+          topic: null,
         },
       ],
       members: [

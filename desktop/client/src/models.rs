@@ -1032,15 +1032,13 @@ pub struct Server {
     /// react or join voice (GEL-160); read it through [`Server::hold`].
     pub needs_rules: bool,
     /// The folder the account keeps the server in on its rail (GEL-192),
-    /// `Some(None)` in none; the list comes in the rail's order. `None` from
-    /// a v0.30 server, which takes no arrangement from here (remove in
-    /// v0.32).
+    /// `None` in none; the list comes in the rail's order.
     #[serde(
         default,
-        deserialize_with = "present",
+        deserialize_with = "lenient_opt",
         skip_serializing_if = "Option::is_none"
     )]
-    pub rail_folder: Option<Option<RailFolder>>,
+    pub rail_folder: Option<RailFolder>,
     /// Since when the statistics count (GEL-288). `None` from a v0.31
     /// server, which has none (remove in v0.33).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1475,12 +1473,6 @@ impl ServerDetail {
     /// would drop what the dialogs send (remove in v0.33).
     pub fn knows_warnings(&self) -> bool {
         self.server.adult.is_some()
-    }
-
-    /// Whether the server keeps channel topics (GEL-186); a v0.30 one would
-    /// drop what a dialog sends (remove in v0.32).
-    pub fn knows_topics(&self) -> bool {
-        self.channels.iter().all(|c| c.topic.is_some())
     }
 
     pub fn role(&self, id: Uuid) -> Option<&ServerRole> {
@@ -2058,15 +2050,9 @@ pub struct Channel {
     /// Standard in a text channel.
     #[serde(default)]
     pub audio_quality: AudioQuality,
-    /// What it is for, written like a message (GEL-186); `Some(None)` for
-    /// none. `None` from a v0.30 server, which keeps no topics (remove in
-    /// v0.32).
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub topic: Option<Option<String>>,
+    /// What it is for, written like a message (GEL-186).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
     /// What a notice warns of before the channel (GEL-264); none also for a
     /// warning this client does not know.
     #[serde(
@@ -6932,7 +6918,7 @@ pub struct PublicPages {
     pub landing: bool,
     /// The published legal pages, in [`LegalPageKind::ALL`]'s order.
     pub legal: Vec<(LegalPageKind, LegalPage)>,
-    /// The help pages (GEL-206); servers before v0.31 have none.
+    /// The help pages (GEL-206).
     pub help: Option<LegalPage>,
     /// The instance's status page (`GELABBER_STATUS_URL`, GEL-308), which
     /// the "Server antwortet nicht" card links to: an http or https

@@ -443,20 +443,16 @@ fn server_entries(
     entries
 }
 
-/// Which ways the server or folder `id` can go, where the rail can be
-/// arranged.
-fn rail_moves(client: &gelabber_client::Client, id: Uuid) -> Option<Moves> {
-    client.with_state(|s| {
-        let beside = s.rail_layout().siblings(id);
-        s.arranges_rail().then(|| Moves {
-            up: beside.first() != Some(&id),
-            down: beside.last() != Some(&id),
-        })
-    })
+/// Which ways the server or folder `id` can go on the rail.
+fn rail_moves(client: &gelabber_client::Client, id: Uuid) -> Moves {
+    let beside = client.with_state(|s| s.rail_layout().siblings(id));
+    Moves {
+        up: beside.first() != Some(&id),
+        down: beside.last() != Some(&id),
+    }
 }
 
-/// Which ways a row of the channel list can go (GEL-174), where the server
-/// keeps an order.
+/// Which ways a row of the channel list can go (GEL-174).
 fn list_moves(
     client: &gelabber_client::Client,
     server: Uuid,
@@ -464,7 +460,7 @@ fn list_moves(
     unseen: &[Uuid],
 ) -> Option<Moves> {
     client.with_state(|s| {
-        let detail = s.detail(server).filter(|d| d.keeps_order())?;
+        let detail = s.detail(server)?;
         Some(Moves {
             up: detail.stepped(row, Direction::Up, unseen).is_some(),
             down: detail.stepped(row, Direction::Down, unseen).is_some(),
@@ -475,8 +471,7 @@ fn list_moves(
 /// The rail's folders for the server, where there is another server to
 /// share one with.
 fn rail_folders(client: &gelabber_client::Client, server: Uuid) -> Option<FolderChoices> {
-    let (layout, offered) =
-        client.with_state(|s| (s.rail_layout(), s.arranges_rail() && s.servers.len() > 1));
+    let (layout, offered) = client.with_state(|s| (s.rail_layout(), s.servers.len() > 1));
     if !offered {
         return None;
     }
@@ -752,11 +747,7 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         }),
         _ => false,
     };
-    // A v0.30 server knows no category settings (remove in v0.32).
-    let target = owner.target().filter(|target| {
-        target.scope != SettingScope::Category || app.client.with_state(|s| s.category_settings)
-    });
-    let mut out = match target {
+    let mut out = match owner.target() {
         Some(target) => {
             let (own, follows, above, unread) = app.client.with_state(|s| {
                 (
@@ -867,7 +858,7 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 })
             });
             if !previewing {
-                let moves = rail_moves(app.client, *id);
+                let moves = Some(rail_moves(app.client, *id));
                 let folders = rail_folders(app.client, *id);
                 out.push(Entry::Leaf(Leaf::Separator));
                 out.extend(server_entries(owner, can_invite, moves, folders));
@@ -878,10 +869,8 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             let color = app
                 .client
                 .with_state(|s| Some(s.rail_layout().folder(*id)?.0.role_color()));
-            if let Some(color) = color
-                && let Some(moves) = rail_moves(app.client, *id)
-            {
-                out.extend(folder_entries(moves, color));
+            if let Some(color) = color {
+                out.extend(folder_entries(rail_moves(app.client, *id), color));
             }
         }
         // No entries close the menu: it does not outlast the Live.

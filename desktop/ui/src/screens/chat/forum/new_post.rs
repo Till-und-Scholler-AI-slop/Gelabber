@@ -479,7 +479,7 @@ fn guideline(
     named: &Named,
     revealed: &mut HashSet<usize>,
 ) {
-    let Some(text) = forum.topic.as_ref().and_then(Option::as_deref) else {
+    let Some(text) = forum.topic.as_deref() else {
         return;
     };
     let every_role: Vec<Uuid> = named.roles.keys().copied().collect();

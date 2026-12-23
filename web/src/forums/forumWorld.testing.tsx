@@ -90,6 +90,7 @@ const channel = (id: string, patch: Partial<Channel>): Channel => ({
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
   ...patch,
 });
 
@@ -208,6 +209,7 @@ export class World {
     join_request_prompt: null,
     join_message_required: false,
     needs_rules: false,
+    rail_folder: null,
     welcome: null,
     directory_join_mode: null,
     rules: null,

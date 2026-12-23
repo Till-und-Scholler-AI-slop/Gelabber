@@ -70,6 +70,7 @@ const secretServer: Server = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "srv-a",
   name: "secret-server-a",
   owner_id: ada.id,

@@ -29,6 +29,7 @@ const channel = (id: string, created: string): Channel => ({
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 });
 const NEW: ServerDetail = {
   default_notify_level: "all",
@@ -41,6 +42,7 @@ const NEW: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   afk_timeout_s: 900,
   id: "s1",
   name: "Werkstatt",

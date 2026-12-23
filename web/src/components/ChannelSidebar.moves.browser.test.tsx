@@ -374,11 +374,4 @@ describe("no moves", () => {
 
   it("offers a member none", () =>
     offersNone({ ...serverOf("t u"), role: "member", permissions: [] }));
-
-  // Remove in v0.32.
-  it("offers none on a v0.30 server, which keeps no order", () => {
-    const server = serverOf("t u");
-    delete server.rail_folder;
-    return offersNone(server);
-  });
 });

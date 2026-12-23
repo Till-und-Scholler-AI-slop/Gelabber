@@ -159,10 +159,7 @@ export const isServer: Check<Server> = (value): value is Server =>
   flag(value.join_message_required) &&
   flag(value.needs_rules) &&
   absentOr(value.whiteboard, flag) &&
-  absentOr(
-    value.rail_folder,
-    (folder) => folder === null || isRailFolder(folder),
-  ) &&
+  (value.rail_folder === null || isRailFolder(value.rail_folder)) &&
   absentOr(value.stats_since, text) &&
   absentOr(value.adult, flag) &&
   absentOr(value.adult_notice, flag) &&
@@ -233,7 +230,7 @@ export const isChannel: Check<Channel> = (value): value is Channel =>
   absentOr(value.send_role_ids, texts) &&
   (value.user_limit === null || count(value.user_limit)) &&
   text(value.audio_quality) &&
-  absentOr(value.topic, textOrNull) &&
+  textOrNull(value.topic) &&
   absentOr(value.content_warning, textOrNull) &&
   absentOr(value.tags, (tags) => listOf(tags, isForumTag)) &&
   absentOr(value.require_tag, flag);

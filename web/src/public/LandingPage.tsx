@@ -20,6 +20,7 @@ import { Brand, type PageAssets, PublicFrame } from "./PublicFrame.tsx";
 import { If } from "./Template.tsx";
 import { type LandingTexts, landingTextsIn, textsIn } from "./text.ts";
 import {
+  accessibilityUrl,
   feedbackUrl,
   LEGAL_PAGES,
   landingUrl,
@@ -182,6 +183,7 @@ function Footer({ locale, text }: { locale: Locale; text: LandingTexts }) {
             <a href={legalUrl(locale, page)}>{legal(`legal.${page}`)}</a>
           </If>
         ))}
+        <a href={accessibilityUrl(locale)}>{legal("accessibility.link")}</a>
         <If when={KEY.feedback}>
           <a href={feedbackUrl(locale)}>{legal("feedback.link")}</a>
         </If>

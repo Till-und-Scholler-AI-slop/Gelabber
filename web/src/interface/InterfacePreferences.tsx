@@ -9,6 +9,7 @@ import { useReducedMotion } from "./useReducedMotion.ts";
 
 export function InterfacePreferences() {
   const density = useInterfacePreferences((s) => s.density);
+  const hdrLimit = useInterfacePreferences((s) => s.hdrLimit);
   const messageScale = useInterfacePreferences((s) => s.messageScale);
   const reducedMotion = useReducedMotion();
   const drawn = useDrawnScale();
@@ -16,12 +17,13 @@ export function InterfacePreferences() {
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.density = density;
+    root.dataset.hdrLimit = String(hdrLimit);
     root.dataset.reducedMotion = String(reducedMotion);
     root.style.setProperty("--lr-ui-scale", String(scaleFactor(drawn)));
     root.style.setProperty(
       "--lr-message-font-scale",
       String(messageScaleFactor(messageScale)),
     );
-  }, [density, messageScale, reducedMotion, drawn]);
+  }, [density, hdrLimit, messageScale, reducedMotion, drawn]);
   return null;
 }

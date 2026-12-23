@@ -6,7 +6,6 @@ import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { unreadEdges, type EdgeHint } from "./unreadEdges.ts";
 import { openNotificationSettings } from "./notificationTarget.ts";
 import {
-  useCategoriesSupported,
   useCategorySetting,
   useChannelMute,
   useOwnLevel,
@@ -1232,7 +1231,6 @@ function SidebarRowMenu({
 }) {
   const t = useT(shell);
   const tv = useT(voiceCatalog);
-  const categoriesSupported = useCategoriesSupported((s) => s.supported);
   if (menu.kind === "category") {
     const { category } = menu;
     const managing: MenuEntry[] = manage
@@ -1261,17 +1259,6 @@ function SidebarRowMenu({
         ]
       : [];
     const label = t("rowMenu.categoryLabel", { name: category.name });
-    // A v0.30 server knows no category settings (remove in v0.32).
-    if (!categoriesSupported)
-      return (
-        <RowMenu
-          open
-          onClose={onClose}
-          anchor={anchor}
-          label={label}
-          entries={managing}
-        />
-      );
     return (
       <NotificationRowMenu
         target={categoryTarget(category)}
@@ -1620,10 +1607,7 @@ function CategoryRow({
 }) {
   const t = useT(shell);
   const pending = isPendingId(category.id);
-  // On a v0.30 server only who manages channels has a menu here (remove in
-  // v0.32).
-  const supported = useCategoriesSupported((s) => s.supported);
-  const actions = !pending && (manage || supported);
+  const actions = !pending;
   const { mute, level } = useCategorySetting(category.id);
   const bell = useRowBell(rowBell(mute, level));
   const roving = useRovingRow(actions, stop);
