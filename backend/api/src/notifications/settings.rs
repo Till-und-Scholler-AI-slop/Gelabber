@@ -111,9 +111,8 @@ pub struct SettingBody {
     suppress_everyone: Option<bool>,
 }
 
-/// The settings of servers and channels. Categories have a route of their
-/// own: a v0.30 desktop app reads no other scope and would drop the whole
-/// list.
+/// The settings of servers and channels; categories have a route of their
+/// own.
 async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
