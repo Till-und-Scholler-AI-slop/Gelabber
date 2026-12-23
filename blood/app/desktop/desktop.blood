@@ -119,6 +119,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Desk(.NotOpened { href }) => c.say(c.t(if href.starts_with("mailto:") { lang.desktop.MAIL_FAILED } else { lang.desktop.BROWSER_FAILED }))
         .Desk(.Saved { path }) => c.say(lang.desktop.saved(c.language, name_of(path)))
         .Desk(.NotSaved) => c.say(c.t(lang.desktop.NOT_SAVED))
+        .Desk(.NoChooser) => c.say(c.t(lang.desktop.NO_CHOOSER))
         _ => {}
     }
     show(mut s, mut c)

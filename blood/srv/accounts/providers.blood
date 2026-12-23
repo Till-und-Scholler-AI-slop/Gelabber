@@ -1,0 +1,255 @@
+/// Sign-in with an account somewhere else, by OpenID Connect: the code flow with PKCE.
+///
+/// The browser gets a secret, goes to the provider, and the provider sends it to `BACK`. That request only
+/// writes down what the provider said and sends the browser to a page of the client with a second secret.
+/// The page shows both. So neither a link that somebody else sent nor one they began can sign anybody in.
+namespace srv.accounts
+
+/// The path that operators register at the provider.
+priv const BACK: str = "/api/auth/oidc/"
+priv const AT_PROVIDER_MINUTES: i64 = 10
+priv const RESULT_MINUTES: i64 = 5
+priv const NAMES_MINUTES: i64 = 30
+/// Clocks differ.
+priv const LEEWAY_S: i64 = 60
+
+/// What waits while the person is at the provider.
+@derive(std.Json)
+priv struct Flow { provider: str, what: str, sign_in: i64, tokens: str, nonce: str, verifier: str }
+
+/// What the provider said. `no` is why there is nothing to say.
+@derive(std.Json)
+priv struct Claims { provider: str, what: str = "", sign_in: i64 = 0, subject: str = "", email: str = "", vouched: bool = false, name: str = "", no: Option<model.Account.No> = .None }
+
+@derive(sql.Row)
+priv struct Identity { user: model.Id<model.User>, provider: str, email: str, made_ms: i64 }
+
+priv fn provider(w: srv.live.World, id: str) -> Option<srv.live.Provider> {
+    for p in w.settings.accounts.providers { if p.id == id { return .Some(p.clone()) } }
+    .None
+}
+
+priv fn offered(w: srv.live.World) -> Vec<model.Door.Provider> {
+    let out: Vec<model.Door.Provider> = []
+    for p in w.settings.accounts.providers { out.push(model.Door.Provider { id: p.id.clone(), name: p.name.clone() }) }
+    out
+}
+
+/// Those that this server still offers and those it does not any more.
+priv fn connected(w: srv.live.World, user: model.Id<model.User>) -> Vec<model.Account.Connected> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Account.Connected> = []
+    for i in sql"SELECT user, provider, email, made_ms FROM identities WHERE user = $user ORDER BY provider".query_as<Identity>()? {
+        let name = if provider(w, i.provider) is .Some(p) { p.name.clone() } else { i.provider.clone() }
+        out.push(model.Account.Connected { provider: i.provider.clone(), name, email: i.email.clone(), made_ms: i.made_ms })
+    }
+    out
+}
+
+priv enum Begun { Later(jobs.Job), Go { address: str, wait: str } }
+
+/// Sends the browser to a provider. `what` is `enter`, `connect` or `renew`.
+priv fn begin(mut w: srv.live.World, id: str, what: str, who: Option<srv.live.Actor>) -> Begun needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let p = provider(w, id) ?? fail .Missing
+    // The operator named the provider, so it may stand in the same network.
+    let .Some(.Told(told)) = w.job_done() else { return .Later(.Ask(jobs.Fetch { url: "${p.issuer}/.well-known/openid-configuration", private: true })) }
+    let (page, tokens) = pages(p, told) ?? fail .Account(.Provider)
+    let state = srv.live.secret()
+    let nonce = srv.live.secret()
+    let verifier = srv.live.secret()
+    let sign_in: i64 = if who is .Some(a) { a.sign_in.n } else { 0 }
+    let user: Option<model.Id<model.User>> = if who is .Some(a) { .Some(a.user) } else { .None }
+    let flow = Flow { provider: p.id.clone(), what: what.clone(), sign_in, tokens, nonce: nonce.clone(), verifier: verifier.clone() }
+    let wait = new_ask(mut w, "at provider", user, .Some(state.clone()), std.json.encode(flow), AT_PROVIDER_MINUTES)?
+    let mark = if page.contains("?") { "&" } else { "?" }
+    let address = "$page${mark}response_type=code&scope=openid%20email%20profile&code_challenge_method=S256"
+    add(mut address, "client_id", p.client)
+    add(mut address, "redirect_uri", back_address(w, p))
+    add(mut address, "state", state)
+    add(mut address, "nonce", nonce)
+    add(mut address, "code_challenge", std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad))
+    // Whoever renews a sign-in shows it to the provider too, instead of being waved through.
+    if what == "renew" { address.push("&prompt=login&max_age=0") } else if what == "enter" { address.push("&prompt=select_account") }
+    .Go { address, wait }
+}
+
+priv fn add(mut to: str, name: str, value: str) {
+    to.push("&")
+    std.url.push_query(mut to, name, value)
+}
+
+priv fn back_address(w: srv.live.World, p: srv.live.Provider) -> str { "${w.settings.public}$BACK${p.id}/callback" }
+
+/// The page for people and the address for tokens, as the provider describes itself.
+priv fn pages(p: srv.live.Provider, told: Option<jobs.Fetched>) -> Option<(str, str)> {
+    let .Some(f) = told else { return .None }
+    if f.status != 200 { return .None }
+    try {
+        let c = std.json.Cursor.new(f.body)
+        let page = c.field("authorization_endpoint")?.as_str()?
+        let tokens = c.field("token_endpoint")?.as_str()?
+        let plain = p.issuer.starts_with("http://")
+        let safe = page.starts_with("https://") && tokens.starts_with("https://")
+        let near = plain && page.starts_with("http://") && tokens.starts_with("http://")
+        if !safe && !near { return .None }
+        if c.field("issuer")?.as_str()? != p.issuer { return .None }
+        .Some((page, tokens))
+    } catch { std.json.Bad { .. } => .None }
+}
+
+/// The provider sent the browser back.
+priv fn returned(mut w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let now = srv.live.now_ms()
+    let state = r.asked("state") ?? ""
+    let known = sql"SELECT id, user, data FROM asks WHERE theirs = ${stamp(state)} AND kind = 'at provider' AND until_ms > $now".query_opt<Open>()?
+    let .Some(open) = known else { return .Go { to: "${w.settings.public}/sign-in/back" } }
+    let flow = std.json.decode<Flow>(open.data) catch { std.json.Bad { .. } => fail .Broken }
+    let said = Claims { provider: flow.provider.clone(), what: flow.what.clone(), sign_in: flow.sign_in, no: .Some(.Provider) }
+    let p = provider(w, flow.provider) ?? fail .Missing
+    if r.asked("code") is .Some(code) {
+        let .Some(.Told(told)) = w.job_done() else { return .Later(.Ask(exchange(w, p, flow, code))) }
+        if claims(p, flow, told, now / 1000) is .Some(c) { said = c }
+    } else if r.asked("error") == .Some("access_denied") { said.no = .Some(.Cancelled) }
+    let theirs = srv.live.secret()
+    let _ = sql"UPDATE asks SET kind = 'back', theirs = ${stamp(theirs)}, data = ${std.json.encode(said)}, until_ms = ${now + RESULT_MINUTES * srv.live.MINUTE_MS} WHERE id = ${open.id}".exec()?
+    .Go { to: "${w.settings.public}/sign-in/back#$theirs" }
+}
+
+priv fn exchange(w: srv.live.World, p: srv.live.Provider, f: Flow, code: str) -> jobs.Fetch {
+    let body = "grant_type=authorization_code"
+    add(mut body, "code", code)
+    add(mut body, "redirect_uri", back_address(w, p))
+    add(mut body, "client_id", p.client)
+    add(mut body, "client_secret", p.secret)
+    add(mut body, "code_verifier", f.verifier)
+    jobs.Fetch { post: true, url: f.tokens.clone(), headers: [("Content-Type", "application/x-www-form-urlencoded"), ("Accept", "application/json")].to_vec(), body: std.bytes.of_str(body), private: true }
+}
+
+/// What the ID token says about the person. Its signature is not looked at: it came straight from the
+/// provider over TLS, which OpenID Connect takes for the same (Core 1.0, 3.1.3.7).
+priv fn claims(p: srv.live.Provider, f: Flow, told: Option<jobs.Fetched>, now_s: i64) -> Option<Claims> {
+    let .Some(got) = told else { return .None }
+    if got.status != 200 { return .None }
+    try {
+        let token = std.json.Cursor.new(got.body).field("id_token")?.as_str()?
+        let parts = token.split(".")
+        if parts.len() != 3 { return .None }
+        let raw = std.enc.base64_decode_vec(parts[1], .UrlNoPad)?
+        let c = std.json.Cursor.new(raw)
+        let issuer = c.field("iss")?.as_str()?
+        // Google also writes its name without `https://`.
+        if issuer != p.issuer && "https://$issuer" != p.issuer { return .None }
+        if !is_for(c.field("aud")?, p.client)? || c.field("nonce")?.as_str()? != f.nonce || c.field("exp")?.as_i64()? + LEEWAY_S < now_s { return .None }
+        let subject = c.field("sub")?.as_str()?
+        if subject.is_empty() || subject.len() > 255 { return .None }
+        let vouched = match c.opt_field("email_verified")? {
+            .Some(v) => { if v.kind()? is .Bool { v.as_bool()? } else { v.as_str()? == "true" } }
+            .None => false
+        }
+        let email = srv.live.plain_email(c.str_or("email", "")?)
+        let fits = (try model.Account.check_email(email)).is_ok()
+        .Some(Claims { provider: p.id.clone(), what: f.what.clone(), sign_in: f.sign_in, subject, email: if fits { email } else { "" }, vouched: vouched && fits, name: c.str_or("name", "")? })
+    } catch { std.json.Bad { .. } => .None, std.Malformed { .. } => .None }
+}
+
+/// One name or a list of names.
+priv fn is_for(aud: std.json.Cursor, client: str) -> bool fails { std.json.Bad } {
+    if aud.kind()? is .Str { return aud.as_str()? == client }
+    let all = aud.decode<Vec<str>>()?
+    all.len() == 1 && all[0] == client
+}
+
+/// The browser is back, and shows that it is the one that went.
+priv fn back(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request, wait: str, theirs: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    if sql"SELECT id FROM asks WHERE theirs = ${stamp(theirs)} AND mine = ${stamp(wait)}".scalar_opt<i64>()? is .None { fail .Account(.Old) }
+    let ask = take_ask("back", wait)?
+    let c = std.json.decode<Claims>(ask.data) catch { std.json.Bad { .. } => fail .Broken }
+    if c.no is .Some(no) { fail .Account(no.clone()) }
+    if c.what == "enter" { return enter(mut w, r, c)? }
+    let me = who ?? fail .SignedOut
+    if ask.user != .Some(me.user) || c.sign_in != me.sign_in.n { fail .Account(.Old) }
+    let owner = owner_of(c)?
+    if c.what == "renew" {
+        if owner != .Some(me.user) { fail .Account(.Elsewhere) }
+        let _ = sql"UPDATE sign_ins SET proved_ms = ${srv.live.now_ms()} WHERE id = ${me.sign_in}".exec()?
+        return answer(200, .Renewed, .None)
+    }
+    if owner is .Some(other) && other != me.user { fail .Account(.Elsewhere) }
+    if owner is .None {
+        let a = account(me.user)? ?? fail .Missing
+        connect(mut w, me.user, c)?
+        // Whoever has the mailbox at the provider has the address here too.
+        if c.vouched && c.email == a.email && a.confirmed_ms is .None { let _ = sql"UPDATE accounts SET confirmed_ms = ${srv.live.now_ms()} WHERE user = ${me.user}".exec()? }
+    }
+    w.tell(.User(me.user), .Account(.Security))
+    answer(200, .Connected { provider: c.provider.clone() }, .None)
+}
+
+priv fn owner_of(c: Claims) -> Option<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT user FROM identities WHERE provider = ${c.provider} AND subject = ${c.subject}".scalar_opt<model.Id<model.User>>()?
+}
+
+priv fn connect(mut w: srv.live.World, user: model.Id<model.User>, c: Claims) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if sql"SELECT id FROM identities WHERE user = $user AND provider = ${c.provider}".scalar_opt<i64>()? is .Some(_) { fail .Account(.Elsewhere) }
+    let id: model.Id<Identity> = w.new_id()
+    let _ = sql"INSERT INTO identities(id, user, provider, subject, email, made_ms) VALUES($id, $user, ${c.provider}, ${c.subject}, ${c.email}, ${srv.live.now_ms()})".exec()?
+}
+
+/// Says whether there was a connection.
+priv fn disconnect(user: model.Id<model.User>, provider: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(id) = store.ids<Identity>(sql"SELECT id FROM identities WHERE user = $user AND provider = $provider")?.get_cloned(0) else { return false }
+    let _ = sql"DELETE FROM identities WHERE id = $id".exec()?
+    true
+}
+
+/// Which account the person at the provider gets.
+priv fn enter(mut w: srv.live.World, r: srv.live.Request, c: Claims) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    if owner_of(c)? is .Some(user) {
+        // The address follows the provider, because a reset asks whether it is that of the account.
+        if !c.email.is_empty() { for id in store.ids<Identity>(sql"SELECT id FROM identities WHERE user = $user AND provider = ${c.provider}")? { let _ = sql"UPDATE identities SET email = ${c.email} WHERE id = $id".exec()? } }
+        return go_in(mut w, r, account(user)? ?? fail .Account(.Old), .Mailbox, [])?
+    }
+    // A provider must not hand out somebody else's address.
+    if !c.vouched { fail .Account(.Unvouched) }
+    if account_at(c.email)? is .Some(a) {
+        if shut(a, srv.live.now_ms()) is .Some(no) { fail no }
+        // Whoever made it may have been somebody else, who still knows the password.
+        if a.confirmed_ms is .None { fail .Account(.Unproven) }
+        connect(mut w, a.user, c)?
+        let name = if provider(w, c.provider) is .Some(p) { p.name.clone() } else { c.provider.clone() }
+        w.mail(.Person(a.user), lang.mail.new_provider(w.settings.public, w.settings.instance(), name))?
+        w.tell(.User(a.user), .Account(.Security))
+        return go_in(mut w, r, a, .Mailbox, [])?
+    }
+    let step = new_ask(mut w, "names", .None, .None, std.json.encode(c), NAMES_MINUTES)?
+    answer(200, .Newcomer { step, name: c.name.clone(), email: c.email.clone() }, .None)
+}
+
+/// Makes the account of somebody who came through a provider. It has no password.
+priv fn join(mut w: srv.live.World, r: srv.live.Request, half: str, p: Waiting, guest: bool) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    model.Account.check_name(p.name)?
+    model.Account.check_username(p.username)?
+    if w.settings.accounts.least_age > 0 && p.adult_ms is .None { fail .Account(.TooYoung) }
+    let ask = take_ask("names", half)?
+    let c = std.json.decode<Claims>(ask.data) catch { std.json.Bad { .. } => fail .Broken }
+    // Meanwhile somebody may have come with the same address or the same account at the provider.
+    if owner_of(c)? is .Some(_) || account_at(c.email)? is .Some(_) { fail .Account(.Old) }
+    check_invite(w, p.invite, c.email, guest)?
+    let user = settle(mut w, Waiting { email: c.email.clone(), ..p.clone() }, true)?
+    // A registration of this address that nobody confirmed is over, together with its password.
+    if waiting_at(c.email)? is .Some(old) { let _ = sql"DELETE FROM waiting WHERE id = ${old.id}".exec()? }
+    connect(mut w, user, c)?
+    sign_in_here(mut w, r, 201, user, [])?
+}
+
+/// Cuts off the providers that the mailbox of this account does not vouch for. Says which.
+priv fn cut_off(w: srv.live.World, a: Holder) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<str> = []
+    for c in connected(w, a.user)? {
+        if a.confirmed_ms is .Some(_) && c.email == a.email { continue }
+        let _ = disconnect(a.user, c.provider)?
+        out.push(c.name.clone())
+    }
+    out
+}

@@ -29,7 +29,7 @@ fn first(p: Panel, m: host.dbus.Message) -> host.dbus.Value {
 test "a panel finds the icon, the tip and where the menu is" {
     let p = a_panel()
     let all = first(p, ask(ITEM_AT, PROPERTIES, "GetAll", [text(ITEM)]))
-    assert all.at("Id") is .Some(id) && id.str() == .Some("gelabber")
+    assert all.at("Id") is .Some(id) && id.str() == .Some("gelabber-blood")
     assert all.at("Menu") is .Some(m) && m.str() == .Some("/MenuBar")
     let .Some(icon) = all.at("IconPixmap") else {
         assert false
