@@ -782,14 +782,15 @@ namespace gelabber
 					if (InTreeOf(session.process, self, parents))
 						continue;
 					const auto volume = session.control.try_as<ISimpleAudioVolume>();
-					LPWSTR instance   = nullptr;
 					float level       = 0.0f;
-					if (!volume || FAILED(volume->GetMasterVolume(&level)) ||
-					    FAILED(session.control->GetSessionInstanceIdentifier(&instance)) || !instance)
+					if (!volume || FAILED(volume->GetMasterVolume(&level)))
 						continue;
-					ProgramStream stream{ Utf8(instance), Programs(session.process, parents), { level } };
-					CoTaskMemFree(instance);
-					if (stream.apps.empty() || !now.emplace(stream.id, volume).second)
+					// The identifier is the same for the program's next session.
+					ProgramStream stream{ Text(*session.control, &IAudioSessionControl2::GetSessionInstanceIdentifier),
+						                  Programs(session.process, parents),
+						                  Text(*session.control, &IAudioSessionControl2::GetSessionIdentifier),
+						                  { level } };
+					if (stream.id.empty() || stream.keptAs.empty() || stream.apps.empty() || !now.emplace(stream.id, volume).second)
 						continue;
 					out.push_back(std::move(stream));
 				}
@@ -826,6 +827,17 @@ namespace gelabber
 			}
 
 		private:
+			static std::string
+			Text(IAudioSessionControl2& control, HRESULT (STDMETHODCALLTYPE IAudioSessionControl2::*get)(LPWSTR*))
+			{
+				LPWSTR text = nullptr;
+				if (FAILED((control.*get)(&text)) || !text)
+					return {};
+				std::string out = Utf8(text);
+				CoTaskMemFree(text);
+				return out;
+			}
+
 			// The program of a process, then those that started it: a Live
 			// takes the sound of a whole process tree.
 			static std::vector<std::string> Programs(DWORD process, const std::map<DWORD, DWORD>& parents)

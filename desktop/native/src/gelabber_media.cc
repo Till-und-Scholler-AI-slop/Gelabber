@@ -1368,7 +1368,7 @@ char* gm_programs_list(gm_programs* programs)
 	return guarded<char*>(nullptr, [&] {
 		json out = json::array();
 		for (const auto& stream : programs->volumes->List())
-			out.push_back({ { "id", stream.id }, { "apps", stream.apps }, { "volumes", stream.volumes } });
+			out.push_back({ { "id", stream.id }, { "apps", stream.apps }, { "keptAs", stream.keptAs }, { "volumes", stream.volumes } });
 		return dupString(out.dump(-1, ' ', false, json::error_handler_t::replace));
 	});
 }

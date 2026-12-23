@@ -339,11 +339,12 @@ GM_API char* gm_audio_apps(gm_engine* engine);
  * server is not there to ask (Linux: PipeWire). */
 GM_API gm_programs* gm_programs_open(void);
 GM_API void gm_programs_free(gm_programs* programs);
-/* [{"id","apps","volumes"}]: every stream of another program (Linux: PipeWire
+/* [{"id","apps","keptAs","volumes"}]: every stream of another program (Linux: PipeWire
  * playback streams; Windows: audio sessions) but those that may not be
  * changed. "apps" are the ids that make gm_source_new_app_audio capture it,
- * the program's own first; "volumes" are linear, one per channel (Windows:
- * one). Null once the sound server is gone. */
+ * the program's own first; "keptAs" is what the system keeps the volume under
+ * for the next stream; "volumes" are linear, one per channel (Windows: one).
+ * Null once the sound server is gone. */
 GM_API char* gm_programs_list(gm_programs* programs);
 /* The volumes of a listed stream now, up to `size` of them; returns how many,
  * 0 once it is gone. */

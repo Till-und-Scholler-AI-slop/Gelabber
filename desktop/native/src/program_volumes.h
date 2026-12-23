@@ -19,6 +19,10 @@ namespace gelabber
 		// The program's id as ListAudioApps has it, then the other ids that
 		// make a Live capture this stream.
 		std::vector<std::string> apps;
+		// What the system keeps the volume under for the next stream: not the
+		// program. Programs on one binary may differ in it, and different
+		// programs share it.
+		std::string keptAs;
 		// Linear, per channel. Windows has one for all of them.
 		std::vector<float> volumes;
 	};

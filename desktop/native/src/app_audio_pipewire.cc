@@ -185,6 +185,17 @@ namespace gelabber
 			return !Lookup(props, "node.link-group").empty();
 		}
 
+		// What WirePlumber keeps a stream's volume under: its first property of
+		// these (formKey in its state-stream.lua).
+		std::string KeptAs(const spa_dict* props)
+		{
+			for (const char* key :
+			     { PW_KEY_MEDIA_ROLE, PW_KEY_APP_ID, PW_KEY_APP_NAME, PW_KEY_MEDIA_NAME, PW_KEY_NODE_NAME })
+				if (const auto value = Lookup(props, key); !value.empty())
+					return std::string(key) + ":" + value;
+			return {};
+		}
+
 		struct PlaybackStream
 		{
 			uint32_t node{ 0 };
@@ -192,6 +203,8 @@ namespace gelabber
 			AudioApp app;
 			// The id up to 0.5.2 (application.name); clients may have stored it.
 			std::string oldId;
+			// See ProgramStream.
+			std::string keptAs;
 
 			// Whether choosing `id` means this stream.
 			bool ChosenBy(const std::string& id) const
@@ -442,6 +455,7 @@ namespace gelabber
 				std::string serial;
 				std::string appName;
 				std::string nodeName;
+				std::string keptAs;
 				enum { Waiting, Skipped, Reported } state{ Waiting };
 			};
 
@@ -600,6 +614,7 @@ namespace gelabber
 					return;
 				stream.known  = true;
 				stream.device = VirtualDevice(info->props);
+				stream.keptAs = KeptAs(info->props);
 				Decide(stream);
 			}
 
@@ -639,6 +654,7 @@ namespace gelabber
 				playback.node     = stream.id;
 				playback.serial   = stream.serial;
 				playback.oldId    = !stream.appName.empty() ? stream.appName : stream.nodeName;
+				playback.keptAs   = stream.keptAs;
 				playback.app.id   = owner && !owner->binary.empty() ? owner->binary : playback.oldId;
 				const auto& name  = !stream.appName.empty() || !owner ? stream.appName : owner->name;
 				playback.app.name = GenericName(name) ? playback.app.id : name;
@@ -996,7 +1012,7 @@ namespace gelabber
 					auto volumes = watcher->Volumes(playback.node);
 					if (volumes.empty())
 						continue;
-					ProgramStream stream{ Id(playback), { playback.app.id }, std::move(volumes) };
+					ProgramStream stream{ Id(playback), { playback.app.id }, playback.keptAs, std::move(volumes) };
 					if (playback.oldId != playback.app.id)
 						stream.apps.push_back(playback.oldId);
 					out.push_back(std::move(stream));
