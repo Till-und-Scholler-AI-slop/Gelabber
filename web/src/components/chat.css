@@ -2975,6 +2975,17 @@ video.lr-preview-media {
   border-radius: var(--lr-radius-small);
   object-fit: cover;
 }
+/* Tapped, it opens the editor (GEL-345). */
+.lr-composer-attachment > button.lr-composer-picture {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  margin: 0;
+  border-radius: var(--lr-radius-small);
+}
+.lr-composer-picture:hover img {
+  opacity: 0.8;
+}
 .lr-composer-attachment > div {
   min-width: 0;
 }

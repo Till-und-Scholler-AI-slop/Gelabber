@@ -24,7 +24,7 @@ import {
   useReplyCheck,
   useReplyTarget,
 } from "../messages/replyTarget.ts";
-import { useChatDraft } from "../messages/drafts.ts";
+import { loadDraft, useChatDraft } from "../messages/drafts.ts";
 import {
   takeMention,
   useMentionRequest,
@@ -44,6 +44,7 @@ import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
 import { fileNameOf } from "../messages/fileName.ts";
+import { moveMarks, shrinkPicture } from "../messages/pictures.ts";
 import { isSpoiler } from "../messages/spoilers.ts";
 import { AttachmentDialog } from "./AttachmentDialog.tsx";
 import {
@@ -105,8 +106,11 @@ import { Button } from "./ui/Button.tsx";
 import { Switch } from "./ui/Switch.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { useFormatting } from "./useFormatting.tsx";
+import { PictureEditor } from "./PictureEditor.tsx";
+import { useEditable } from "./useEditable.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { useFileNote } from "./useFileNote.ts";
 import type { TextCommands } from "./useTextCommands.ts";
@@ -384,9 +388,14 @@ export function Composer({
         : null;
   const scheduling = useScheduling(channelId);
   const [pickingTime, setPickingTime] = useState(false);
+  /** The channels whose picked pictures are being made smaller, once for
+   *  each time some were picked. */
+  const [shrinking, setShrinking] = useState<readonly string[]>([]);
   const blocked = (plan: Plan) =>
     !canSend ||
     !author ||
+    // Its pictures are still to come.
+    shrinking.includes(channelId) ||
     // What is here is being scheduled: it must not go out as well.
     scheduling.running !== undefined ||
     plan.kind === "incomplete" ||
@@ -404,7 +413,9 @@ export function Composer({
    *  Returns the files the draft holds now. */
   const addFiles = (next: File[], folders = 0): File[] => {
     fileNote.close();
-    if (attachedGif) {
+    // As the draft is now: pictures made smaller first come later.
+    const { files, gif } = loadDraft(author?.id ?? "", channelId);
+    if (gif) {
       if (next.length > 0 || folders > 0)
         fileNote.show(t("composer.filesWithGif"));
       return files;
@@ -446,6 +457,34 @@ export function Composer({
     setFiles(kept);
     return kept;
   };
+  /** Pictures from the photo picker and the camera, made smaller first where
+   *  this device saves data. */
+  const addMedia = async (picked: File[]) => {
+    if (!useInterfacePreferences.getState().uploadSaver) {
+      addFiles(picked);
+      return;
+    }
+    setShrinking((channels) => [...channels, channelId]);
+    // One after the other: each is large in memory while it is open.
+    const smaller: File[] = [];
+    for (const file of picked) smaller.push(await shrinkPicture(file));
+    setShrinking((channels) =>
+      channels.toSpliced(channels.indexOf(channelId), 1),
+    );
+    addFiles(smaller);
+  };
+  /** Puts an edited picture in the place of `file`; says why it cannot. */
+  const replaceFile = (file: File, edited: File): string | null => {
+    const { files } = loadDraft(author?.id ?? "", channelId);
+    const next = files.map((other) => (other === file ? edited : other));
+    const over =
+      validateAttachment({ name: edited.name, size: edited.size }, limits) ??
+      validateAttachmentSet(next, limits);
+    if (over) return fieldMessage(over.field, over.code, limits);
+    moveMarks(file, edited);
+    setFiles(next);
+    return null;
+  };
   const removeFile = (index: number) => {
     fileNote.close();
     setFiles(files.filter((_, i) => i !== index));
@@ -461,6 +500,8 @@ export function Composer({
   };
   // The file whose name or alt text is being written.
   const [editing, setEditing] = useState<File | null>(null);
+  // The picture being cropped or turned, straight from the tray.
+  const [cropping, setCropping] = useState<File | null>(null);
 
   // Files dropped anywhere on the conversation attach like the paperclip.
   const [dropping, setDropping] = useState(false);
@@ -962,7 +1003,13 @@ export function Composer({
                     key={`${index}:${attached.name}:${attached.size}:${attached.lastModified}`}
                     className="lr-composer-attachment"
                   >
-                    {preview ? <img src={preview} alt="" /> : null}
+                    {preview ? (
+                      <TrayPicture
+                        file={attached}
+                        preview={preview}
+                        onEdit={() => setCropping(attached)}
+                      />
+                    ) : null}
                     <div>
                       <p>{name}</p>
                       <p>
@@ -1035,8 +1082,9 @@ export function Composer({
                 filesRef={attachInput}
                 onFiles={
                   canSendFiles
-                    ? (selected) => {
-                        addFiles(selected);
+                    ? (selected, media) => {
+                        if (media) void addMedia(selected);
+                        else addFiles(selected);
                         if (selected.length > 0) composerInput.current?.focus();
                       }
                     : undefined
@@ -1161,6 +1209,9 @@ export function Composer({
           </div>
         </FieldShell>
         <div className="lr-composer-status" role="status">
+          {shrinking.includes(channelId) ? (
+            <span>{t("composer.shrinking")}</span>
+          ) : null}
           {remaining < 200 ? (
             <span
               className={remaining < 0 ? "lr-field-error" : undefined}
@@ -1258,10 +1309,54 @@ export function Composer({
         <AttachmentDialog
           file={editing}
           preview={previews.get(editing)}
+          onReplace={(edited) => {
+            const refused = replaceFile(editing, edited);
+            if (refused === null) setEditing(edited);
+            return refused;
+          }}
           onClose={() => setEditing(null)}
         />
       ) : null}
+      {cropping ? (
+        <PictureEditor
+          file={cropping}
+          onApply={(edited) => {
+            const refused = replaceFile(cropping, edited);
+            // Its place in the tray is new, and what opened this gone.
+            if (refused === null)
+              requestAnimationFrame(() => composerInput.current?.focus());
+            return refused;
+          }}
+          onClose={() => setCropping(null)}
+        />
+      ) : null}
     </>
+  );
+}
+
+/** A picture in the tray; a tap edits it, where that is possible. */
+function TrayPicture({
+  file,
+  preview,
+  onEdit,
+}: {
+  file: File;
+  preview: string;
+  onEdit: () => void;
+}) {
+  const t = useT(chat);
+  const picture = <img src={preview} alt="" />;
+  if (!useEditable(file)) return picture;
+  return (
+    <button
+      type="button"
+      className="lr-composer-picture"
+      aria-label={`${t("picture.edit")}: ${fileNameOf(file)}`}
+      title={t("picture.edit")}
+      onClick={onEdit}
+    >
+      {picture}
+    </button>
   );
 }
 
@@ -1321,9 +1416,9 @@ function normalisedLength(raw: string): string {
 
 /** The paperclip (#574): a small menu. On touch screens "Fotos & Videos"
  *  opens the system photo picker (`image/*,video/*`, which Android gives
- *  its photo picker and not the file chooser) and "Kamera" takes one picture;
- *  "Datei" is the full list of types. With nothing else to offer, a mouse
- *  opens the file dialog at once. */
+ *  its photo picker and not the file chooser), "Kamera" takes one picture and
+ *  "Video aufnehmen" records one video; "Datei" is the full list of types.
+ *  With nothing else to offer, a mouse opens the file dialog at once. */
 function AttachPicker({
   filesRef: files,
   onFiles,
@@ -1331,7 +1426,8 @@ function AttachPicker({
 }: {
   /** The input of "Datei": its click opens the file dialog. */
   filesRef: RefObject<HTMLInputElement | null>;
-  onFiles?: (files: File[]) => void;
+  /** `media`: from the photo picker or the camera, not from "Datei". */
+  onFiles?: (files: File[], media: boolean) => void;
   onPoll?: () => void;
 }) {
   const t = useT(chat);
@@ -1340,6 +1436,7 @@ function AttachPicker({
   const [open, setOpen] = useState(false);
   const photos = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
+  const video = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -1357,7 +1454,7 @@ function AttachPicker({
   const picked = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
     event.target.value = "";
-    onFiles?.(selected);
+    onFiles?.(selected, event.target !== files.current);
   };
   const choose = (input: RefObject<HTMLInputElement | null>) => {
     setOpen(false);
@@ -1387,6 +1484,16 @@ function AttachPicker({
         ref={camera}
         type="file"
         accept="image/*"
+        capture="environment"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={picked}
+      />
+      <input
+        ref={video}
+        type="file"
+        accept="video/*"
         capture="environment"
         className="sr-only"
         tabIndex={-1}
@@ -1440,6 +1547,14 @@ function AttachPicker({
               >
                 <span aria-hidden="true">📷</span>
                 {t("composer.attachCamera")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => choose(video)}
+              >
+                <span aria-hidden="true">🎥</span>
+                {t("composer.attachVideo")}
               </button>
             </>
           ) : null}

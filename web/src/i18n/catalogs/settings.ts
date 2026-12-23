@@ -103,6 +103,9 @@ export const settings = defineCatalog(
       "Animationen stehen still, auch wenn dein Gerät sie erlaubt.",
     "appearance.motion.fullHint":
       "Animationen laufen, auch wenn dein Gerät sie reduziert.",
+    "appearance.uploadSaver": "Datensparen beim Hochladen",
+    "appearance.uploadSaverHint":
+      "Auf Touchscreens werden Bilder aus „Fotos & Videos“ und „Kamera“ auf höchstens 2048 Pixel verkleinert. „Datei“ lässt sie unverändert.",
     "appearance.appIcon": "App-Symbol",
     "appearance.appIcon.amber": "Bernstein",
     "appearance.appIcon.light": "Hell",
@@ -524,6 +527,9 @@ export const settings = defineCatalog(
       "Animations stay still, even if your device allows them.",
     "appearance.motion.fullHint":
       "Animations play, even if your device reduces them.",
+    "appearance.uploadSaver": "Data saver for uploads",
+    "appearance.uploadSaverHint":
+      "On touch screens, images from “Photos & videos” and “Camera” are reduced to at most 2048 pixels. “File” leaves them unchanged.",
     "appearance.appIcon": "App icon",
     "appearance.appIcon.amber": "Amber",
     "appearance.appIcon.light": "Light",
