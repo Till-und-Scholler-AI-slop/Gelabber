@@ -182,6 +182,7 @@ export function MessagePane({
   actions,
   channelId,
   channelName,
+  about,
   path,
   canSend,
   readOnlyNote,
@@ -215,6 +216,8 @@ export function MessagePane({
   actions?: ReactNode;
   channelId: string;
   channelName: string;
+  /** What the conversation is about, at the top of its details. */
+  about?: ReactNode;
   /** The conversation's address (`appLinks.conversationPath`). */
   path: string;
   canSend: boolean;
@@ -1095,6 +1098,7 @@ export function MessagePane({
                               <DetailsPanel
                                 key={searchScope}
                                 {...pinList}
+                                about={about}
                                 tab={detailsTab}
                                 onTab={setDetailsTab}
                                 onClose={closePanel}

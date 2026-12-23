@@ -47,6 +47,13 @@ const server: ServerDetail = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Spieleabend",
   owner_id: "bob",
@@ -78,6 +85,9 @@ const server: ServerDetail = {
   ),
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 
 /** The gateway's snapshot: `people` sit in "Sofa". */
@@ -119,11 +129,13 @@ function Screen() {
           liveChannels={{}}
           manageChannels={false}
           onEditChannel={noop}
+          onDuplicateChannel={() => {}}
           onCreateChannel={noop}
           onEditCategory={noop}
           onOpenProfile={noop}
           onSetStatus={noop}
           onChannelNotifications={noop}
+          onCategoryNotifications={noop}
         />
       </div>
     </>

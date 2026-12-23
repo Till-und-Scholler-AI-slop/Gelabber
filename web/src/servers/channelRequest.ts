@@ -95,8 +95,11 @@ export function channelRequest(
     roles: readonly Pick<ServerRole, "id">[];
     /** The server's members now. */
     members: readonly Pick<Member, "user_id">[];
-    /** A voice channel's settings that changed (GEL-158). */
+    /** A voice channel's settings (GEL-158): those that changed, or a new
+     * channel's. */
     voice?: Pick<UpdateChannelInput, "user_limit" | "audio_quality"> | null;
+    /** The topic (GEL-186) where it changed, empty for none. */
+    topic?: string;
   },
 ):
   | { mode: "edit"; id: string; patch: UpdateChannelInput }
@@ -112,6 +115,7 @@ export function channelRequest(
       member_ids: see.members,
     }),
     ...(talk && { send_limited: talk.limited, send_role_ids: talk.roles }),
+    ...(form.topic !== undefined && { topic: form.topic }),
   };
   const category_id = form.categoryId || null;
   if (editing)
@@ -131,7 +135,13 @@ export function channelRequest(
     };
   return {
     mode: "create",
-    input: { name: form.name, kind: form.kind, category_id, ...fields },
+    input: {
+      name: form.name,
+      kind: form.kind,
+      category_id,
+      ...fields,
+      ...form.voice,
+    },
   };
 }
 

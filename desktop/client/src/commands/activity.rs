@@ -50,7 +50,9 @@ impl Client {
     /// moved.
     pub fn mark_read_with_undo(&self, target: ReadTarget, text: String) {
         let op = match target {
-            ReadTarget::Conversation(id) | ReadTarget::Server(id) => format!("read:{id}"),
+            ReadTarget::Conversation(id) | ReadTarget::Server(id) | ReadTarget::Category(id) => {
+                format!("read:{id}")
+            }
             ReadTarget::All(_) => "read_all".to_owned(),
         };
         let before = self.with_state(|s| s.read.clone());
@@ -89,6 +91,7 @@ impl Client {
                         http.mark_read(channel, None).await.map(|row| vec![row])
                     }
                     ReadTarget::Server(server) => http.mark_server_read(server).await,
+                    ReadTarget::Category(category) => http.mark_category_read(category).await,
                     ReadTarget::All(scope) => http.mark_all_read(scope).await,
                 }
             },
@@ -134,10 +137,11 @@ impl Client {
 
     /// Opens (or creates) the DM with a user and shows it. Op key `dm`.
     pub fn start_dm(&self, user: Uuid) {
+        let op = self.begin("dm");
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
-            if let Some(dm) = this.op("dm", http.open_dm(user)).await {
+            if let Some(dm) = this.op(&op, http.open_dm(user)).await {
                 let id = dm.id;
                 this.write(|s| {
                     if s.dm(id).is_none() {

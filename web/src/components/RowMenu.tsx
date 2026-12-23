@@ -15,14 +15,18 @@ import {
 import { pageZoom } from "../interface/zoom.ts";
 import { notifyError } from "./toasts.ts";
 import {
+  ArrowDownIcon,
   ArrowRightIcon,
+  ArrowUpIcon,
   BellIcon,
   BellOffIcon,
   CheckCheckIcon,
   CheckIcon,
   ChevronIcon,
   CloseIcon,
+  CopyIcon,
   EyeIcon,
+  FolderIcon,
   GearIcon,
   LinkIcon,
   PencilIcon,
@@ -33,6 +37,7 @@ import {
   TrashIcon,
   UsersIcon,
 } from "./Icons.tsx";
+import { RoleDot } from "./RoleDot.tsx";
 import { confirmedActions } from "./confirmedActions.ts";
 import { useNotificationActions } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
@@ -53,6 +58,7 @@ const ICONS = {
   "bell-off": BellOffIcon,
   gear: GearIcon,
   pencil: PencilIcon,
+  copy: CopyIcon,
   phone: PhoneIcon,
   plus: PlusIcon,
   trash: TrashIcon,
@@ -61,8 +67,11 @@ const ICONS = {
   eye: EyeIcon,
   users: UsersIcon,
   "arrow-right": ArrowRightIcon,
+  "arrow-up": ArrowUpIcon,
+  "arrow-down": ArrowDownIcon,
   pin: PinIcon,
   close: CloseIcon,
+  folder: FolderIcon,
 } satisfies Record<MenuIcon, unknown>;
 
 function EntryIcon({ icon }: { icon: MenuIcon | undefined }) {
@@ -107,10 +116,13 @@ export function RowMenu({
   const sheet = useMediaQuery(POPOVER_SHEET_QUERY);
   const hintIds = useId();
   // The submenu open now, by its index in `entries`; `focus` when a key
-  // opened it, so focus moves into it.
-  const [shown, setShown] = useState<{ index: number; focus: boolean } | null>(
-    null,
-  );
+  // opened it, so focus moves into it; `hover` when the mouse only rests on
+  // its entry, so the click that follows does not close it again.
+  const [shown, setShown] = useState<{
+    index: number;
+    focus: boolean;
+    hover?: boolean;
+  } | null>(null);
   const sub = shown?.index ?? null;
   const triggers = useRef(new Map<number, HTMLButtonElement>());
   const closeSub = (focusTrigger: boolean) => {
@@ -207,10 +219,10 @@ export function RowMenu({
                 className="shell-menu-item"
                 onPointerEnter={(event) => {
                   if (event.pointerType === "mouse" && !sheet)
-                    openSub(index, false);
+                    setShown({ index, focus: false, hover: true });
                 }}
                 onClick={(event) =>
-                  sub === index && event.detail > 0
+                  sub === index && !shown?.hover && event.detail > 0
                     ? setShown(null)
                     : // A key (Enter, Space) opens it with focus inside.
                       openSub(index, event.detail === 0)
@@ -294,6 +306,7 @@ function Entry({
         ) : (
           <span className="shell-menu-icon-space" aria-hidden="true" />
         )}
+        {entry.swatch ? <RoleDot color={entry.swatch} /> : null}
         <span className="shell-menu-label">{entry.label}</span>
       </button>
     );
@@ -401,6 +414,7 @@ export function NotificationRowMenu({
   extra = [],
   onSettings,
   intro,
+  label = target.name,
 }: {
   target: NotificationTarget;
   anchor: RefObject<HTMLElement | null>;
@@ -411,6 +425,8 @@ export function NotificationRowMenu({
   intro?: ReactNode;
   /** Opens the dialog another way, e.g. after the phone drawer closed. */
   onSettings?: () => void;
+  /** The menu's name, where the target's alone does not say enough. */
+  label?: string;
 }) {
   const actions = confirmedActions(target, useNotificationActions(target));
   const entries = notificationEntries(
@@ -423,7 +439,7 @@ export function NotificationRowMenu({
       open
       onClose={onClose}
       anchor={anchor}
-      label={target.name}
+      label={label}
       intro={intro}
       entries={[
         ...lead,

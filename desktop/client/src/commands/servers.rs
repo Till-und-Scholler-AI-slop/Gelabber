@@ -1,8 +1,8 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, ListingSettings,
-    NewRole, NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch,
+    AudioQuality, CategoryPatch, Channel, ChannelPatch, DeleteMessages, ListingSettings,
+    NewChannel, NewRole, NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch,
     ServerPicture, ServerProfile, ServerProfilePatch, UpdatedServer,
 };
 use crate::store::{Notice, OpState, State};
@@ -21,9 +21,10 @@ impl Client {
     ) {
         let name = name.to_owned();
         let template = template.map(str::to_owned);
+        let op = self.begin("create_server");
+        let epoch = op.epoch;
         let this = self.clone();
         self.spawn(async move {
-            let epoch = this.epoch();
             let http = this.http().clone();
             // In the list before the operation is done: the dialog then opens
             // the newest server there.
@@ -38,7 +39,7 @@ impl Client {
                 });
                 Ok(id)
             };
-            if let Some(id) = this.op("create_server", work).await {
+            if let Some(id) = this.op(&op, work).await {
                 // Now that the state has it.
                 this.sync_topics();
                 if let Some((data, kind)) = picture {
@@ -56,11 +57,12 @@ impl Client {
 
     /// Op key `join`; refetches the list.
     pub fn join_invite(&self, code: &str) {
+        let op = self.begin("join");
         let this = self.clone();
         let code = code.to_owned();
         self.spawn(async move {
             let http = this.http().clone();
-            if this.op("join", http.join_invite(&code)).await.is_some() {
+            if this.op(&op, http.join_invite(&code)).await.is_some() {
                 this.reload_servers().await;
                 this.reload_unread().await;
             }
@@ -144,14 +146,13 @@ impl Client {
     /// owner asked everyone again since, the server is read again and so
     /// shows the newer ones. Op key `accept_rules:<server>`.
     pub fn accept_rules(&self, server: Uuid, version: i32) {
+        let op = self.begin(format!("accept_rules:{server}"));
         let this = self.clone();
         self.spawn(async move {
-            let epoch = this.epoch();
-            let key = format!("accept_rules:{server}");
             let http = this.http().clone();
-            let accepted = this.op(&key, http.accept_rules(server, version)).await;
+            let accepted = this.op(&op, http.accept_rules(server, version)).await;
             if accepted.is_some() {
-                this.write_in(epoch, |s| rules_accepted(s, server));
+                this.write_in(op.epoch, |s| rules_accepted(s, server));
             } else {
                 let _ = this.reload_server(server).await;
             }
@@ -167,7 +168,7 @@ impl Client {
             async move { http.ask_rules_again(server).await },
             move |s, rules| {
                 if let Some(detail) = s.server_details.get_mut(&server) {
-                    detail.rules = Some(Some(rules));
+                    detail.rules = Some(rules);
                 }
             },
         );
@@ -247,23 +248,17 @@ impl Client {
     }
 
     /// The listing form saved the server's description (GEL-130) and what a
-    /// request to join is asked (GEL-153). A v0.29 server keeps them with
-    /// the listing (remove in v0.31).
+    /// request to join is asked (GEL-153).
     pub fn listing_saved(&self, id: Uuid, settings: &ListingSettings) {
         self.write(|s| {
             let listed = s.servers.iter_mut().find(|v| v.id == id);
             let detail = s.server_details.get_mut(&id).map(|d| &mut d.server);
             for server in listed.into_iter().chain(detail) {
-                if let Some(text) = &mut server.description {
-                    text.clone_from(&settings.description);
-                }
-                if server.join_approval.is_some() {
-                    let required = settings.message_required;
-                    server
-                        .join_request_prompt
-                        .clone_from(&settings.request_prompt);
-                    server.join_message_required = required.unwrap_or_default();
-                }
+                server.description.clone_from(&settings.description);
+                server
+                    .join_request_prompt
+                    .clone_from(&settings.request_prompt);
+                server.join_message_required = settings.message_required;
             }
         });
     }
@@ -292,9 +287,7 @@ impl Client {
         } else {
             format!("leave:{id}")
         };
-        // Pending at once: the shell reads an earlier failure of this key
-        // as this request's end and would offer the server again.
-        self.write(|s| s.ops.insert(key.clone(), OpState::Pending));
+        let op = self.begin(key);
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
@@ -305,7 +298,7 @@ impl Client {
                     http.leave_server(id).await
                 }
             };
-            if this.op(&key, work).await.is_some() {
+            if this.op(&op, work).await.is_some() {
                 this.write(|s| s.forget_server(id));
                 this.sync_topics();
             }
@@ -321,9 +314,9 @@ impl Client {
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
     {
         let this = self.clone();
-        let op = op.into();
+        let op = self.begin(op);
         self.spawn(async move {
-            if this.op(&op, work).await.is_some() || this.failed_on_stale_ids(&op) {
+            if this.op(&op, work).await.is_some() || this.failed_on_stale_ids(&op.key) {
                 let _ = this.reload_server(server).await;
             }
         });
@@ -346,22 +339,37 @@ impl Client {
         })
     }
 
-    /// `lists` limits who sees the new channel and who talks in it; a list
-    /// left out is open.
-    pub fn create_channel(
-        &self,
-        server: Uuid,
-        name: &str,
-        kind: ChannelKind,
-        category: Option<Uuid>,
-        lists: ChannelLists,
-    ) {
-        let http = self.http().clone();
-        let name = name.to_owned();
-        self.server_change("create_channel", server, async move {
-            http.create_channel(server, &name, kind, category, &lists)
-                .await
-        });
+    /// The channel once the server has it and its detail is fetched again;
+    /// `None` when creating it failed. If only its voice settings fail, it
+    /// is there without them.
+    pub async fn create_channel(&self, server: Uuid, new: NewChannel) -> Option<Channel> {
+        let epoch = self.epoch();
+        let http = self.http();
+        let create = http.create_channel(
+            server,
+            &new.name,
+            new.kind,
+            new.category,
+            &new.lists,
+            new.topic.as_deref(),
+        );
+        let created = self.op_in(epoch, "create_channel", create).await;
+        if let Some(channel) = &created
+            && (new.user_limit.is_some() || new.audio_quality != AudioQuality::Standard)
+        {
+            let settings = ChannelPatch {
+                user_limit: new.user_limit,
+                audio_quality: Some(new.audio_quality),
+                ..ChannelPatch::default()
+            };
+            let save = http.update_channel(channel.id, &settings);
+            self.op_in(epoch, &format!("channel:{}", channel.id), save)
+                .await;
+        }
+        if created.is_some() || self.failed_on_stale_ids("create_channel") {
+            let _ = self.reload_server(server).await;
+        }
+        created
     }
 
     pub fn update_channel(&self, server: Uuid, channel: Uuid, patch: ChannelPatch) {
@@ -550,6 +558,7 @@ impl Client {
         op: String,
         work: impl Future<Output = Result<T, ApiError>> + Send + 'static,
     ) {
+        let op = self.begin(op);
         let this = self.clone();
         self.spawn(async move {
             this.op(&op, work).await;
@@ -604,15 +613,13 @@ impl Client {
         T: Send + 'static,
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
     {
-        // Pending before the task runs: the panel reads a state left by an
-        // earlier write of the same key as this one's answer otherwise.
-        self.write(|s| s.ops.insert(op.clone(), OpState::Pending));
+        let op = self.begin(op);
         let this = self.clone();
         self.spawn(async move {
             if this.op(&op, work).await.is_some() {
                 this.reload_servers().await;
                 let _ = this.reload_server(server).await;
-            } else if this.failed_on_stale_ids(&op) {
+            } else if this.failed_on_stale_ids(&op.key) {
                 let _ = this.reload_server(server).await;
             }
         });
@@ -745,10 +752,11 @@ impl Client {
         if under_way {
             return;
         }
+        let op = self.begin(format!("choose_role:{role}"));
+        let epoch = op.epoch;
         let http = self.http().clone();
         let this = self.clone();
         self.spawn(async move {
-            let epoch = this.epoch();
             let work = async {
                 let mut sending = chosen;
                 loop {
@@ -779,11 +787,7 @@ impl Client {
                     }
                 }
             };
-            if this
-                .op(&format!("choose_role:{role}"), work)
-                .await
-                .is_some()
-            {
+            if this.op(&op, work).await.is_some() {
                 this.reload_servers().await;
             }
             let _ = this.reload_server(server).await;

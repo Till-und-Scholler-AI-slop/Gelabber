@@ -6,7 +6,7 @@
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
     ApiError, AudioQuality, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client,
-    Invite, OpState, StarterLayout, version,
+    Invite, NewChannel, OpState, ServerDetail, StarterLayout,
 };
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::collections::BTreeSet;
@@ -17,16 +17,20 @@ use uuid::Uuid;
 use super::access::{Edit, List, Selection};
 use super::common::{self, line, paint_mid};
 use super::invite_roles;
+use super::new_channel;
 use super::overlays::picker::{PickerState, Row, RowIcon};
+use super::people::Candidate;
 pub use super::state::InviteState;
 use super::state::{
     self, AddStep, Created, Dialog, NewMessage, NewPicture, PickedPicture, Structure, Terms,
 };
-use super::state::{ChannelAccess, VoiceEdit, VoiceSettings};
+use super::state::{ChannelAccess, TopicEdit, VoiceEdit, VoiceSettings};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::route::Route;
 use crate::rules;
+use crate::screens::chat::mentions::{self, Member};
+use crate::screens::chat::message_text;
 use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -87,31 +91,59 @@ pub fn open_channel(
     editing: Option<&Channel>,
     category: Option<Uuid>,
 ) {
+    let name = editing.map(|c| c.name().to_owned()).unwrap_or_default();
+    let id = editing.map(|c| c.id);
+    show_channel_form(ctx, server, id, editing, name, category);
+}
+
+/// The create dialog with what `source` has (GEL-178).
+pub(super) fn open_duplicate(ctx: &egui::Context, app: &AppCtx, server: Uuid, source: &Channel) {
+    let name = app.client.with_state(|s| {
+        let channels = s.detail(server).map(|d| d.channels.as_slice());
+        new_channel::copy_name(source, channels.unwrap_or_default())
+    });
+    show_channel_form(ctx, server, None, Some(source), name, None);
+}
+
+/// The channel dialog with what `source` has, under `name`; without a source
+/// a new channel in `category`.
+fn show_channel_form(
+    ctx: &egui::Context,
+    server: Uuid,
+    editing: Option<Uuid>,
+    source: Option<&Channel>,
+    name: String,
+    category: Option<Uuid>,
+) {
     super::overlays::opened(ctx);
     state::with(ctx, |s| {
         s.dialog = Some(Dialog::Channel {
             server,
-            editing: editing.map(|c| c.id),
-            voice: editing.is_some_and(|c| c.kind == ChannelKind::Voice),
-            name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
-            category: editing.map_or(category, |c| c.category_id),
+            editing,
+            voice: source.is_some_and(|c| c.kind == ChannelKind::Voice),
+            name: name.clone(),
+            category: source.map_or(category, |c| c.category_id),
             error: None,
-            initial_name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
+            initial_name: name,
             access: Box::new(ChannelAccess {
-                value: editing.and_then(|c| List::See.of(c)),
-                talk: editing.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
+                value: source.and_then(|c| List::See.of(c)),
+                talk: source.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
                 member_query: String::new(),
-                initial: editing.and_then(|c| List::See.of(c)),
-                initial_talk: editing.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
+                initial: source.and_then(|c| List::See.of(c)),
+                initial_talk: source.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
             }),
-            voice_edit: editing.and_then(VoiceSettings::of).map(|settings| {
+            voice_edit: source.and_then(VoiceSettings::of).map(|settings| {
                 Box::new(VoiceEdit {
                     value: settings.clone(),
                     initial: settings,
                     error: false,
                 })
             }),
-            follow: editing.is_none(),
+            topic: Box::new(TopicEdit {
+                saved: source.and_then(|c| c.topic.clone()?).unwrap_or_default(),
+                ..TopicEdit::default()
+            }),
+            follow: source.is_none(),
         });
     });
 }
@@ -219,6 +251,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             initial_name,
             access,
             voice_edit,
+            topic,
             follow,
         } => channel_dialog(
             ui,
@@ -232,6 +265,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             initial_name,
             access,
             voice_edit.as_deref_mut(),
+            topic,
             follow,
         ),
         Dialog::Category {
@@ -265,6 +299,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Dialog::ServerProfile(edit) => super::server_profile::dialog(ui, app, edit),
         Dialog::RoleChoice(edit) => super::role_choice::dialog(ui, app, *edit),
         Dialog::Rules(reading) => super::rules::dialog(ui, app, reading),
+        Dialog::RailFolder(edit) => super::rail::folder_dialog::dialog(ui, app, edit),
         Dialog::Group(group) => super::groups::dialog(ui, app, group),
         Dialog::NewMessage(form) => new_message(ui, app, form),
     };
@@ -355,7 +390,6 @@ fn add_server(
     if *step == AddStep::Create {
         structure.load(app);
     }
-    let templates = version::server_templates(app.client.http().server_version().as_deref());
     let mut close = false;
     let output = Modal::new("add-server", title)
         .dirty(
@@ -383,11 +417,7 @@ fn add_server(
                         if create.clicked() {
                             *step = AddStep::Create;
                         }
-                        let hint = if templates {
-                            servers::join_hint()
-                        } else {
-                            servers::join_hint_invites()
-                        };
+                        let hint = servers::join_hint();
                         if choice(ui, Icon::Link, servers::join_title(), hint).clicked() {
                             *step = AddStep::Join;
                         }
@@ -708,15 +738,9 @@ impl InviteError {
     }
 }
 
-/// [`parse_invite`] on the instance the app is signed in to. A v0.29 server
-/// has no template links (remove in v0.31).
+/// [`parse_invite`] on the instance the app is signed in to.
 pub fn read_link(http: &gelabber_client::Http, input: &str) -> Result<Linked, InviteError> {
-    let linked = parse_invite(input, &http.invite_link("x"))?;
-    let templates = version::server_templates(http.server_version().as_deref());
-    match linked {
-        Linked::Template(_) if !templates => Err(InviteError::Invalid),
-        linked => Ok(linked),
-    }
+    parse_invite(input, &http.invite_link("x"))
 }
 
 /// `parseInvite`: a full link, a link without scheme, `/invite/<code>` or
@@ -1092,7 +1116,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
             // Where new members need approval (GEL-153).
             let approval = app.client.with_state(|st| {
                 let server = st.server(s.server);
-                server.is_some_and(|server| server.join_approval == Some(true))
+                server.is_some_and(|server| server.join_approval)
             });
             if approval && matches!(&s.invite, Some((invite, _)) if !invite.admits_directly) {
                 let note = servers::invite_leads_to_request();
@@ -1286,7 +1310,7 @@ fn chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
 }
 
 /// "Wird gespeichert als #slug" (lower case, spaces/underscores → `-`).
-fn slug(name: &str) -> String {
+pub(super) fn slug(name: &str) -> String {
     let mut out = String::new();
     for ch in name.trim().chars() {
         let ch = match ch {
@@ -1314,7 +1338,8 @@ fn channel_dialog(
     error: &mut Option<String>,
     initial_name: &str,
     access: &mut ChannelAccess,
-    mut voice_edit: Option<&mut VoiceEdit>,
+    voice_edit: Option<&mut VoiceEdit>,
+    topic: &mut TopicEdit,
     follow: &mut bool,
 ) -> bool {
     let ctx = ui.ctx().clone();
@@ -1353,10 +1378,13 @@ fn channel_dialog(
     // Lists that still show the category's are no input of the user's.
     let dirty = name.as_str() != initial_name
         || voice_edit.as_ref().is_some_and(|v| v.value != v.initial)
+        || topic.text.dirty()
         || !*follow
             && (!super::access::same(&access.value, &access.initial)
                 || !super::access::same(&access.talk, &access.initial_talk));
-    let modal = Modal::new(("channel-dialog", server), title).dirty(dirty);
+    let modal = Modal::new(("channel-dialog", server), title)
+        .dirty(dirty)
+        .covered(topic.text.takes_esc());
     let output = modal.show(
         &ctx,
         |ui| {
@@ -1435,20 +1463,27 @@ fn channel_dialog(
                     });
                 });
             }
-            let hint = (!*voice)
+            let saved_as = (!*voice)
                 .then(|| slug(name))
                 .filter(|s| !s.is_empty() && *s != name.trim())
                 .map(|s| servers::channel_saved_as(&s));
+            let in_use = new_channel::name_in_use(name, *voice, &detail.channels, editing)
+                .then(|| servers::channel_name_in_use().to_owned());
+            let hints: Vec<String> = [saved_as, in_use].into_iter().flatten().collect();
+            let hint = hints.join(" · ");
             let field = TextField::new("channel-name", name)
                 .label(servers::form_name_label())
                 .autofocus(true)
                 .char_limit(100)
-                .hint(hint.as_deref())
+                .hint((!hint.is_empty()).then_some(hint.as_str()))
                 .error(error.as_deref())
                 .show(ui);
             if field.response.changed() {
                 *error = None;
             }
+            let shown_topic = detail
+                .knows_topics()
+                .then(|| topic_field(ui, app, &detail, topic));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 text::label(ui, servers::channel_category_label(), text::UI, c.text);
@@ -1468,6 +1503,8 @@ fn channel_dialog(
                 )
             });
             let mut submit = field.submitted;
+            // A copy that is made a text channel has none of them.
+            let mut voice_edit = voice_edit.filter(|_| *voice);
             if let Some(edit) = voice_edit.as_deref_mut() {
                 submit |= voice_settings(ui, quality_id, edit);
             }
@@ -1534,9 +1571,13 @@ fn channel_dialog(
                     edit.error = edit.value.user_limit().is_none();
                 }
                 let limit_refused = voice_edit.as_ref().is_some_and(|v| v.error);
+                let topic_refused = shown_topic.as_ref().filter(|t| t.code.is_some());
                 match rules::validate_name(name) {
                     Some(code) => *error = Some(rules::field_message("name", code)),
                     None if limit_refused => {}
+                    None if let Some(refused) = topic_refused => {
+                        ui.memory_mut(|m| m.request_focus(refused.id));
+                    }
                     None => {
                         let name = name.trim();
                         // A new channel sends both lists as shown, its
@@ -1559,6 +1600,13 @@ fn channel_dialog(
                             .channels
                             .iter()
                             .any(|c| Some(c.id) == editing && c.starter_key.is_some());
+                        let topic = if topic.text.dirty() {
+                            shown_topic.map(|t| t.wire)
+                        } else {
+                            // A copy takes its source's.
+                            Some(topic.saved.clone())
+                                .filter(|saved| editing.is_none() && !saved.is_empty())
+                        };
                         match editing {
                             Some(channel) => app.client.update_channel(
                                 server,
@@ -1580,19 +1628,30 @@ fn channel_dialog(
                                         .as_ref()
                                         .filter(|v| v.value.quality != v.initial.quality)
                                         .map(|v| v.value.quality),
+                                    topic,
                                 },
                             ),
-                            None => app.client.create_channel(
-                                server,
-                                name,
-                                if *voice {
+                            None => {
+                                let kind = if *voice {
                                     ChannelKind::Voice
                                 } else {
                                     ChannelKind::Text
-                                },
-                                *category,
-                                lists,
-                            ),
+                                };
+                                let settings = voice_edit.as_ref().map(|v| &v.value);
+                                let new = NewChannel {
+                                    name: name.to_owned(),
+                                    kind,
+                                    category: *category,
+                                    lists,
+                                    topic,
+                                    user_limit: settings
+                                        .and_then(VoiceSettings::user_limit)
+                                        .filter(|limit| *limit > 0),
+                                    audio_quality: settings
+                                        .map_or(AudioQuality::Standard, |v| v.quality),
+                                };
+                                new_channel::create(ui.ctx(), app, server, new);
+                            }
                         }
                         done = true;
                     }
@@ -1602,6 +1661,38 @@ fn channel_dialog(
         None,
     );
     !(output.close_requested || done)
+}
+
+/// "Thema" (GEL-186). It can name anyone and anything of the server, as
+/// nobody is notified.
+fn topic_field(
+    ui: &mut Ui,
+    app: &AppCtx,
+    detail: &ServerDetail,
+    topic: &mut TopicEdit,
+) -> message_text::Shown {
+    let look = message_text::Look {
+        id: Id::unique("channel-topic"),
+        field: "topic",
+        label: servers::channel_topic_label(),
+        hint: servers::channel_topic_hint(),
+        max: 1024,
+        min_height: 59.0,
+        list_below: true,
+    };
+    let (me, members) = app.client.with_state(|s| {
+        let me = s.me().map(|m| m.id).unwrap_or_default();
+        let members = mentions::server_members(detail);
+        (me, Member::with_nicknames(members, s))
+    });
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let saved = &topic.saved;
+        topic
+            .text
+            .show(ui, app.images, &look, me, &members, saved, None)
+    })
+    .inner
 }
 
 /// "Benutzerlimit" and "Audioqualität" of a voice channel (GEL-158), with
@@ -1876,95 +1967,21 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
             *waiting = None;
         }
     }
-    // dmCandidates (#563): people already written to first, in DM order,
-    // then friends, then everyone else you share a server with (details
-    // loaded on demand), by name; with them a DM starts as a request.
     let (people, missing) = app.client.with_state(|s| {
-        let me = s.me().map(|m| m.id);
-        // id, name, avatar, servers, friend, has a DM.
-        type Person = (Uuid, String, Option<String>, Vec<String>, bool, bool);
-        let mut people: Vec<Person> = Vec::new();
-        fn add<'a>(
-            people: &'a mut Vec<Person>,
-            id: Uuid,
-            name: &str,
-            avatar: Option<&str>,
-        ) -> &'a mut Person {
-            let i = match people.iter().position(|p| p.0 == id) {
-                Some(i) => i,
-                None => {
-                    people.push((
-                        id,
-                        name.to_owned(),
-                        avatar.map(str::to_owned),
-                        Vec::new(),
-                        false,
-                        false,
-                    ));
-                    people.len() - 1
-                }
-            };
-            &mut people[i]
-        }
         let missing: Vec<Uuid> = s
             .servers
             .iter()
             .filter(|v| s.detail(v.id).is_none())
             .map(|v| v.id)
             .collect();
-        for server in &s.servers {
-            let Some(detail) = s.detail(server.id) else {
-                continue;
-            };
-            for m in &detail.members {
-                if Some(m.user_id) == me {
-                    continue;
-                }
-                add(&mut people, m.user_id, &m.name, m.avatar_url.as_deref())
-                    .3
-                    .push(server.name.clone());
-            }
-        }
-        for friend in s.friends.iter().flat_map(|f| f.friends.iter()) {
-            if Some(friend.user.id) != me {
-                add(
-                    &mut people,
-                    friend.user.id,
-                    &friend.user.name,
-                    friend.user.avatar_url.as_deref(),
-                )
-                .4 = true;
-            }
-        }
-        let mut recent = Vec::new();
-        // A deleted account (GEL-291) takes no new message.
-        let listed = s
-            .dms
-            .iter()
-            .filter_map(gelabber_client::Conversation::as_dm);
-        for dm in listed.filter(|dm| !dm.peer.deleted) {
-            // An accepted DM stays open whatever the two share now.
-            add(
-                &mut people,
-                dm.peer.id,
-                &dm.peer.name,
-                dm.peer.avatar_url.as_deref(),
-            )
-            .5 = true;
-            if let Some(i) = people.iter().position(|p| p.0 == dm.peer.id) {
-                recent.push(people.remove(i));
-            }
-        }
-        people.sort_by_cached_key(|p| (!p.4, gelabber_client::store::collation_key(&p.1)));
-        recent.extend(people);
         // id, name, avatar, detail, note, friend.
         type Shown = (Uuid, String, Option<String>, String, Option<String>, bool);
-        let rows: Vec<Shown> = recent
+        let rows: Vec<Shown> = super::people::candidates(s)
             .into_iter()
-            .map(|(id, name, avatar, servers, friend, dm)| {
-                let (detail, note) = if dm {
+            .map(|person| {
+                let (detail, note) = if person.dm.is_some() {
                     (dms::new_message_continue().to_owned(), None)
-                } else if friend {
+                } else if person.friend {
                     (
                         gelabber_i18n::friends::new_message_friend().to_owned(),
                         None,
@@ -1973,12 +1990,19 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
                     // The rule on a line of its own: with the servers it
                     // would not fit.
                     (
-                        gelabber_i18n::friends::new_message_request(&servers.join(", ")),
+                        gelabber_i18n::friends::new_message_request(&person.servers.join(", ")),
                         Some(gelabber_i18n::friends::new_message_request_rule(
                             gelabber_client::REQUEST_MESSAGE_LIMIT,
                         )),
                     )
                 };
+                let Candidate {
+                    id,
+                    name,
+                    avatar,
+                    friend,
+                    ..
+                } = person;
                 (id, name, avatar, detail, note, friend)
             })
             .collect();
@@ -2357,7 +2381,7 @@ mod tests {
             "code": code, "server_id": Uuid::nil(), "created_by": Uuid::nil(),
             "created_at": "2026-01-01T00:00:00Z", "expires_at": null,
             "max_uses": null, "uses": 0,
-            "creator_name": "Lena", "creator_avatar_url": null
+            "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
         }))
         .expect("invite")
     }
@@ -2449,7 +2473,7 @@ mod tests {
                     "code": code, "server_id": HOME, "created_by": HOME,
                     "created_at": "2026-01-01T00:00:00Z", "expires_at": null,
                     "max_uses": null, "uses": 0,
-                    "creator_name": "Lena", "creator_avatar_url": null
+                    "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
                 })));
             }
             if method == "DELETE" && path.starts_with("/invites/") {
@@ -2501,7 +2525,7 @@ mod tests {
             "code": code, "server_id": Uuid::nil(), "created_by": Uuid::nil(),
             "created_at": created, "expires_at": expires,
             "max_uses": max_uses, "uses": 0,
-            "creator_name": "Lena", "creator_avatar_url": null
+            "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
         }))
         .expect("invite")
     }
@@ -2589,7 +2613,7 @@ mod tests {
 
         FakeApi::start(true, move |method, path, _| match (method, path) {
             ("GET", "/directory") => Some(Reply::json(
-                serde_json::json!({"enabled": on, "languages": []}),
+                serde_json::json!({"enabled": on, "languages": [], "topics": []}),
             )),
             _ => None,
         })
@@ -2761,7 +2785,7 @@ mod tests {
             "created_at": made.to_rfc3339(),
             "expires_at": (made + chrono::Duration::hours(168)).to_rfc3339(),
             "max_uses": null, "uses": 3,
-            "creator_name": "Lena", "creator_avatar_url": null
+            "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
         })
     }
 
@@ -2786,7 +2810,7 @@ mod tests {
                     "created_at": "2026-01-01T00:00:00Z",
                     "expires_at": "2026-01-08T00:00:00Z",
                     "max_uses": null, "uses": 0,
-                    "creator_name": "Lena", "creator_avatar_url": null
+                    "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
                 })));
             }
             if method == "DELETE" && path.starts_with("/invites/") {

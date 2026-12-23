@@ -6,10 +6,13 @@
 
 pub(crate) mod access;
 mod active_calls;
+mod arranging;
 mod blocked;
 pub mod blocks;
 pub(crate) mod call_status;
+mod channel_moves;
 pub(crate) mod channel_sidebar;
+mod collapsed;
 pub(crate) mod common;
 pub mod connection;
 pub mod dialogs;
@@ -26,12 +29,15 @@ mod join_steps;
 mod joins_pause;
 pub(crate) mod member_messages;
 mod members;
+mod new_channel;
 pub(crate) mod operator;
 pub(crate) mod operator_messages;
 pub mod operator_notice;
 pub mod overlays;
 pub(crate) mod overview;
+mod people;
 pub(crate) mod person_menu;
+mod personal_list;
 pub(crate) mod preview;
 mod rail;
 mod role_choice;
@@ -47,7 +53,13 @@ mod tests_join;
 #[cfg(test)]
 mod tests_join_requests;
 #[cfg(test)]
+mod tests_list_options;
+#[cfg(test)]
+mod tests_list_order;
+#[cfg(test)]
 mod tests_narrow;
+#[cfg(test)]
+mod tests_new_channel;
 #[cfg(test)]
 mod tests_new_server;
 #[cfg(test)]
@@ -56,6 +68,8 @@ mod tests_role_choice;
 mod tests_rules;
 #[cfg(test)]
 mod tests_server_tags;
+#[cfg(test)]
+mod tests_switcher;
 #[cfg(test)]
 mod tests_welcome;
 pub mod top_notices;
@@ -72,6 +86,7 @@ use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::route::Route;
+use crate::screens::chat::composer::Tool;
 use crate::screens::layout::{self, Columns, RAIL_WIDTH};
 use crate::screens::{chat, discover, server_settings, settings, voice};
 use crate::theme::{Theme, layout::DOCK_HEIGHT};
@@ -88,6 +103,17 @@ pub fn memory_of(ctx: &egui::Context, user: Uuid) -> Option<Memory> {
 pub fn restore_memory(ctx: &egui::Context, user: Uuid, memory: Memory) {
     state::with(ctx, |s| {
         s.memory.entry(user).or_insert(memory);
+    });
+}
+
+/// The settings area `user` opened last.
+pub(crate) fn last_settings_area(ctx: &egui::Context, user: Option<Uuid>) -> Option<String> {
+    state::memory(ctx, user).settings_area
+}
+
+pub(crate) fn remember_settings_area(ctx: &egui::Context, user: Uuid, area: &str) {
+    state::remember(ctx, Some(user), |m| {
+        m.settings_area = Some(area.to_owned());
     });
 }
 
@@ -672,6 +698,7 @@ fn members_rect(screen: Rect, cols: Columns) -> Rect {
 /// What a route does besides drawing: the client's view (topics, history,
 /// read marks), the remembered places, and leaving a server that is gone.
 fn effects(ui: &Ui, app: &mut AppCtx) {
+    new_channel::settle(ui.ctx(), app);
     let route = app.nav.route().clone();
     let href = app.nav.location().href();
     let first = state::with(ui.ctx(), |s| {
@@ -726,6 +753,7 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
                 state::remember(ui.ctx(), user, |m| {
                     m.place = Some(Place::Server(*s));
                     m.channels.insert(*s, *c);
+                    m.visit(*c);
                 });
             }
         }
@@ -736,6 +764,7 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
                 state::remember(ui.ctx(), user, |m| {
                     m.place = Some(Place::Dm(*c));
                     m.dm = Some(*c);
+                    m.visit(*c);
                 });
             }
         }
@@ -809,16 +838,50 @@ fn step_of(m: Modifiers) -> Option<Step> {
     }
 }
 
-/// The arrow keys of [`step_of`]. Strg+Alt+S folds the channel list
-/// (GEL-89), except in Kino, which has none. Alt Gr does not count:
-/// egui-winit reports it without Strg and Alt (`composer`).
+/// What the shell's own keys do ([`shortcuts`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShellKey {
+    /// Fold the channel list, or bring it back.
+    Fold,
+    /// Show or hide the member list, in a DM the profile.
+    Members,
+    Settings,
+    /// Open the running call's voice channel.
+    Call,
+    /// Open one of the composer's tools.
+    Tool(Tool),
+    /// By one, forwards (1) or back (-1).
+    Step(Step, i32),
+}
+
+fn shell_key(key: Key, modifiers: Modifiers) -> Option<ShellKey> {
+    let step = |by| step_of(modifiers).map(|step| ShellKey::Step(step, by));
+    // Why these letters: shellShortcuts.ts.
+    let letters = modifiers.command && modifiers.alt && !modifiers.shift;
+    match key {
+        Key::ArrowDown => step(1),
+        Key::ArrowUp => step(-1),
+        Key::Comma if modifiers.command && !modifiers.alt && !modifiers.shift => {
+            Some(ShellKey::Settings)
+        }
+        Key::S if letters => Some(ShellKey::Fold),
+        Key::Y if letters => Some(ShellKey::Members),
+        Key::V if letters => Some(ShellKey::Call),
+        Key::O if letters => Some(ShellKey::Tool(Tool::Emoji)),
+        Key::G if letters => Some(ShellKey::Tool(Tool::Gif)),
+        Key::A if letters => Some(ShellKey::Tool(Tool::Attach)),
+        _ => None,
+    }
+}
+
+/// The keys of [`shell_key`]. Kino has no channel or member list to fold.
+/// Alt Gr does not count: egui-winit reports it without Strg and Alt
+/// (`composer`).
 fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: bool) {
     if other_modal || dialog_open(ui.ctx()) || overlays::is_open(ui.ctx()) {
         return;
     }
-    let mut step = 0i32;
-    let mut kind = Step::Channel;
-    let mut fold = false;
+    let mut pressed = Vec::new();
     ui.ctx().input_mut(|i| {
         i.events.retain(|event| {
             let egui::Event::Key {
@@ -831,29 +894,32 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
             else {
                 return true;
             };
-            if *key == Key::S && modifiers.command && modifiers.alt && !modifiers.shift {
-                fold = true;
-                return false;
-            }
-            let dir = match key {
-                Key::ArrowDown => 1,
-                Key::ArrowUp => -1,
-                _ => return true,
-            };
-            let Some(which) = step_of(*modifiers) else {
-                return true;
-            };
-            step = dir;
-            kind = which;
-            false
+            let does = shell_key(*key, *modifiers);
+            pressed.extend(does);
+            does.is_none()
         });
     });
-    if fold && !kino {
-        layout::set_collapsed(ui.ctx(), !layout::collapsed(ui.ctx()));
-    }
-    if step == 0 {
-        return;
-    }
+    let ctx = ui.ctx();
+    let Some(does) = pressed.pop() else { return };
+    let (kind, step) = match does {
+        ShellKey::Step(kind, step) => (kind, step),
+        ShellKey::Fold if !kino => {
+            return layout::set_collapsed(ctx, !layout::collapsed(ctx));
+        }
+        ShellKey::Members if !kino => return toggle_side_panel(ctx, app, route),
+        ShellKey::Fold | ShellKey::Members => return,
+        ShellKey::Settings => {
+            let href = settings::entry(ctx, app);
+            return settings::go(ctx, app, &href);
+        }
+        ShellKey::Call => {
+            if let Some((server, channel)) = app.call.with_state(voice::session::joined) {
+                settings::go(ctx, app, &format!("/s/{server}/c/{channel}"));
+            }
+            return;
+        }
+        ShellKey::Tool(tool) => return chat::composer::open_tool(ctx, tool),
+    };
     let server = match route {
         Route::Server(s) | Route::Channel(s, _) | Route::ServerSettings(s) => Some(*s),
         _ => None,
@@ -884,11 +950,12 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
         return;
     }
     let now = chrono::Utc::now();
-    let ids: Vec<Uuid> = app.client.with_state(|s| match server {
-        Some(server) => s
-            .detail(server)
-            .map(channel_sidebar::channel_order)
-            .unwrap_or_default(),
+    let ids: Vec<Uuid> = match server {
+        Some(server) => {
+            let detail = app.client.with_state(|s| s.detail(server).cloned());
+            let order = |d| personal_list::Personal::of(ctx, app, d).order(d);
+            detail.as_ref().map(order).unwrap_or_default()
+        }
         None if matches!(
             route,
             Route::Dms
@@ -898,13 +965,13 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
                 | Route::Dm(_)
         ) =>
         {
-            s.dms
-                .iter()
-                .map(gelabber_client::Conversation::id)
-                .collect()
+            app.client.with_state(|s| {
+                let ids = s.dms.iter().map(gelabber_client::Conversation::id);
+                ids.collect()
+            })
         }
         None => Vec::new(),
-    });
+    };
     let index = current.and_then(|c| ids.iter().position(|x| *x == c));
     let at = if kind == Step::Channel {
         step_index(ids.len(), index, step)
@@ -922,6 +989,18 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
     match server {
         Some(server) => app.nav.navigate(&format!("/s/{server}/c/{next}")),
         None => app.nav.navigate(&format!("/d/{next}")),
+    }
+}
+
+/// The member list, or a DM's profile, where the page has one
+/// (`toggleSidePanel`).
+fn toggle_side_panel(ctx: &egui::Context, app: &AppCtx, route: &Route) {
+    match route {
+        Route::Server(_) | Route::Channel(..) if blocked_route(app, route).is_none() => {
+            layout::toggle_members(ctx);
+        }
+        Route::Dm(c) if profile_peer(app, *c).is_some() => layout::toggle_profile(ctx),
+        _ => {}
     }
 }
 
@@ -1124,6 +1203,95 @@ mod tests {
         harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::S);
         harness.run_steps(2);
         assert!(!layout::collapsed(&ctx));
+    }
+
+    /// GEL-210: Strg+, leads to Appearance first, then to the area open
+    /// last, during a call to Audio; Strg+Alt+V to the call's channel,
+    /// nowhere without one. A held key and a key under a dialog do nothing.
+    #[test]
+    fn the_settings_and_call_keys_lead_there() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, launcher, wait_for_label, wait_for_path, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use overlays::shortcut_sheet::{Row, keys_of, press};
+
+        const VOICE: &str = "00000000-0000-4000-8000-0000000000c2";
+        let _config = TempConfig::new("settings-and-call-keys");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let channel = format!("/s/{HOME}/c/{ALLGEMEIN}");
+        let mut harness = launcher(&api, &channel);
+        wait_for_label(&mut harness, "musik");
+
+        press(&mut harness, Row::CallChannel, 0);
+        harness.run_steps(3);
+        wait_for_path(&mut harness, &channel);
+
+        let go = |harness: &mut egui_kittest::Harness<'_, _>, to: &str| {
+            let launcher: &mut crate::setup::Launcher = harness.state_mut();
+            launcher.app().expect("app").navigate(to);
+            harness.run_steps(3);
+            wait_for_path(harness, to);
+        };
+        let (held, on) = keys_of(Row::Settings);
+        let key = |pressed| egui::Event::Key {
+            key: on[0],
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: held,
+        };
+        harness.event(key(true));
+        wait_for_path(&mut harness, "/settings/appearance");
+        go(&mut harness, &channel);
+        // Still down: egui marks the next press as a repeat.
+        harness.event(key(true));
+        harness.run_steps(3);
+        wait_for_path(&mut harness, &channel);
+        harness.event(key(false));
+
+        go(&mut harness, "/settings/security");
+        go(&mut harness, &channel);
+        press(&mut harness, Row::Settings, 0);
+        wait_for_path(&mut harness, "/settings/security");
+
+        let call = harness.state_mut().app().expect("app").call().clone();
+        call.set_state(gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: HOME.parse().ok(),
+            channel: VOICE.parse().ok(),
+            ..Default::default()
+        });
+        press(&mut harness, Row::Settings, 0);
+        wait_for_path(&mut harness, "/settings/audio");
+        press(&mut harness, Row::CallChannel, 0);
+        wait_for_path(&mut harness, &format!("/s/{HOME}/c/{VOICE}"));
+
+        press(&mut harness, Row::Help, 0);
+        wait_for_label(&mut harness, "Tastenkürzel");
+        press(&mut harness, Row::Settings, 0);
+        harness.run_steps(3);
+        wait_for_path(&mut harness, &format!("/s/{HOME}/c/{VOICE}"));
+    }
+
+    /// GEL-210: Strg+Alt+Y hides the member list and brings it back.
+    #[test]
+    fn ctrl_alt_y_hides_the_member_list() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, launcher, wait_for, wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use egui_kittest::kittest::Queryable;
+        use overlays::shortcut_sheet::{Row, press};
+
+        let _config = TempConfig::new("member-list-key");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "musik");
+        for label in ["Mitgliederliste einblenden", "Mitgliederliste ausblenden"] {
+            press(&mut harness, Row::MemberList, 0);
+            wait_for(&mut harness, label, |h| h.query_by_label(label).is_some());
+        }
     }
 
     /// A channel of a server whose detail fails to load: the shell and the

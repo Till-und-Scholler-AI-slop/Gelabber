@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use egui::{Id, Role, Ui, Vec2};
-use gelabber_client::{ServerRole, version};
+use gelabber_client::ServerRole;
 use gelabber_i18n::servers;
 use uuid::Uuid;
 
@@ -27,12 +27,8 @@ pub struct InviteRoles {
     asking: Option<Pending<bool>>,
 }
 
-/// The roles the user may put on a link to `server`. None on a v0.29
-/// server, which would leave them out without a word (remove in v0.31).
+/// The roles the user may put on a link to `server`.
 pub fn offered(app: &AppCtx, server: Uuid) -> Vec<ServerRole> {
-    if !version::invite_roles(app.client.http().server_version().as_deref()) {
-        return Vec::new();
-    }
     let Some(me) = crate::screens::settings::me(app).map(|user| user.id) else {
         return Vec::new();
     };
@@ -131,26 +127,22 @@ mod tests {
 
     use crate::Launcher;
     use crate::app::testkit::{
-        FakeApi, HOME, Reply, STAMMGAESTE, click, click_role, launcher, lena, wait_for,
-        wait_for_label, wait_until_idle, workspace,
+        FakeApi, HOME, Reply, STAMMGAESTE, click, click_role, launcher, wait_for, wait_for_label,
+        wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
 
     const WARNING: &str = "Wer diesen Link hat, bekommt diese Rollen.";
     const NO_WAIT: &str = "Mitglieder mit einer Rolle haben keine Wartezeit.";
 
-    /// Lena's server on an API of `version`, where new members wait
-    /// `wait_minutes`; the bodies of the links made are kept.
-    fn api(version: &'static str, wait_minutes: Option<u16>) -> (FakeApi, Arc<Mutex<Vec<Value>>>) {
+    /// Lena's server, where new members wait `wait_minutes`; the bodies of
+    /// the links made are kept.
+    fn api(wait_minutes: Option<u16>) -> (FakeApi, Arc<Mutex<Vec<Value>>>) {
         let made = Arc::new(Mutex::new(Vec::new()));
         let log = made.clone();
         let api = FakeApi::start(true, move |method, path, body| {
             let invites = format!("/servers/{HOME}/invites");
             match (method, path) {
-                ("GET", "/auth/session") => Some(Reply::json(json!({
-                    "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": version,
-                }))),
                 ("GET", at) if at == format!("{invites}/mine") => Some(Reply::json(json!([]))),
                 ("GET", at) if at == format!("/servers/{HOME}/safety") => {
                     Some(Reply::json(json!({
@@ -167,7 +159,7 @@ mod tests {
                         "code": format!("neuerlink22{}", log.len()), "server_id": HOME,
                         "created_by": HOME, "created_at": "2026-12-01T12:00:00Z",
                         "expires_at": "2026-12-08T12:00:00Z", "max_uses": null, "uses": 0,
-                        "creator_name": "Lena", "creator_avatar_url": null, "role_ids": roles,
+                        "creator_name": "Lena", "creator_avatar_url": null, "role_ids": roles, "admits_directly": false,
                     })))
                 }
                 ("DELETE", at) if at.starts_with("/invites/") => Some(Reply::json(Value::Null)),
@@ -204,7 +196,7 @@ mod tests {
     #[test]
     fn a_checked_role_goes_on_the_link_with_a_warning() {
         let _config = TempConfig::new("invite-roles");
-        let (api, made) = api("0.30.0", Some(10));
+        let (api, made) = api(Some(10));
         let mut h = options(&api);
         assert!(api.asked(&format!("GET /api/servers/{HOME}/invites/mine?roles=true")));
         assert_eq!(made.lock().as_slice(), [json!({"expires_in_hours": 168})]);
@@ -225,7 +217,7 @@ mod tests {
     #[test]
     fn nothing_is_said_of_a_wait_the_server_does_not_have() {
         let _config = TempConfig::new("invite-roles-no-wait");
-        let (api, _made) = api("0.30.0", None);
+        let (api, _made) = api(None);
         let mut h = options(&api);
         click_role(&mut h, A11y::CheckBox, "Moderation");
         wait_for_label(&mut h, WARNING);
@@ -240,7 +232,7 @@ mod tests {
     #[test]
     fn a_role_members_pick_does_not_spare_them_the_wait() {
         let _config = TempConfig::new("invite-roles-picked");
-        let (api, _made) = api("0.30.0", Some(10));
+        let (api, _made) = api(Some(10));
         let mut h = options(&api);
         click_role(&mut h, A11y::CheckBox, "Spielrunde");
         wait_for_label(&mut h, WARNING);
@@ -251,18 +243,5 @@ mod tests {
         assert!(h.query_by_label(NO_WAIT).is_none());
         click_role(&mut h, A11y::CheckBox, "Stammgäste");
         wait_for_label(&mut h, NO_WAIT);
-    }
-
-    /// It would make the link without the roles (remove in v0.31).
-    #[test]
-    fn a_v029_server_is_not_offered_the_option() {
-        let _config = TempConfig::new("invite-roles-v029");
-        let (api, _made) = api("0.29.0", None);
-        let h = options(&api);
-        assert!(h.query_by_label("ROLLEN VERGEBEN").is_none());
-        assert!(
-            h.query_by_role_and_label(A11y::CheckBox, "Stammgäste")
-                .is_none()
-        );
     }
 }

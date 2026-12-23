@@ -55,6 +55,13 @@ const server = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
 };
 const channel = (channelId, name, kind) => ({
   id: channelId,
@@ -97,6 +104,9 @@ const detail = {
   members: [member(ME, "Lena", "member"), member(JONAS, "Jonas", "owner")],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 // More history than fits the screen, so the list has an end to stay at.
 const history = Array.from({ length: 24 }, (_, i) => ({
@@ -142,6 +152,7 @@ function answer(path, method, body) {
     path === "/api/dms/requests" ||
     path === "/api/messages/unread" ||
     path === "/api/notification-settings" ||
+    path === "/api/category-notification-settings" ||
     path === "/api/users/me/blocks"
   )
     return [];

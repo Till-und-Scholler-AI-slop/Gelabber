@@ -19,6 +19,7 @@ pub mod report;
 pub mod saved;
 pub mod scheduled;
 mod shared;
+pub mod shortcut_sheet;
 pub mod switcher;
 
 use std::sync::Arc;
@@ -117,7 +118,9 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
             Some(super::state::Dialog::NewMessage(_)) => dms,
             // A group's dialog stays on its page (GEL-311).
             Some(super::state::Dialog::Group(group)) => *route == Route::Dm(group.group),
-            Some(super::state::Dialog::Add { .. }) | None => true,
+            Some(super::state::Dialog::Add { .. } | super::state::Dialog::RailFolder(_)) | None => {
+                true
+            }
         };
         if !keep {
             if let Some(super::state::Dialog::Invite(invite)) = &s.dialog {
@@ -175,11 +178,16 @@ pub fn open(ctx: &egui::Context, overlay: Overlay) {
     ctx.request_repaint();
 }
 
-/// The quick switcher, from a control that stands for Strg+K (the
-/// overview's "Springen zu …").
+/// The quick switcher, from a control that stands for Strg+K ("Springen
+/// zu …" in the sidebars' headers and the overview).
 pub fn open_switcher(ctx: &egui::Context) {
     crate::widgets::set_keyboard_focus(ctx, false);
     open(ctx, Overlay::Switcher(switcher::Switcher::default()));
+}
+
+/// The shortcut sheet, from the account menu's "Tastenkürzel" (GEL-206).
+pub fn open_shortcuts(ctx: &egui::Context) {
+    open(ctx, Overlay::Shortcuts);
 }
 
 /// The inbox on `view` (GEL-221): the rail's button, Strg+I and the
@@ -279,13 +287,35 @@ pub fn is_open(ctx: &egui::Context) -> bool {
     s.overlay.is_some() || s.question.is_some()
 }
 
+/// What a key press opens ([`keys`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opens {
+    Switcher,
+    Inbox,
+    Shortcuts,
+}
+
+/// `italic`: Strg/⌘+I is a message field's right now.
+fn opens(key: Key, modifiers: Modifiers, italic: bool) -> Option<Opens> {
+    if !modifiers.command || modifiers.alt {
+        return None;
+    }
+    match key {
+        Key::K if !modifiers.shift => Some(Opens::Switcher),
+        Key::I if !modifiers.shift && !italic => Some(Opens::Inbox),
+        // "/" needs Umschalt on German keyboards.
+        Key::Slash => Some(Opens::Shortcuts),
+        _ => None,
+    }
+}
+
 /// Strg/⌘+K, Strg/⌘+/ (`shellShortcut`) and Strg/⌘+I, which opens and
 /// closes the inbox (GEL-221): taken before the pages see them, so a
 /// focused composer does not swallow them. Strg/⌘+I over selected text in
 /// a message field is that field's (GEL-333).
 pub fn keys(ui: &Ui, other_dialog: bool) {
     let ctx = ui.ctx();
-    let (mut switch, mut help, mut inbox) = (false, false, false);
+    let mut pressed = Vec::new();
     let italic = chat::format_bar::takes_italic(ctx);
     ctx.input_mut(|i| {
         i.events.retain(|event| {
@@ -298,22 +328,14 @@ pub fn keys(ui: &Ui, other_dialog: bool) {
             else {
                 return true;
             };
-            if !modifiers.command || modifiers.alt {
-                return true;
-            }
-            match key {
-                Key::K if !modifiers.shift => switch = true,
-                Key::I if !modifiers.shift && !italic => inbox = true,
-                // "/" needs Umschalt on German keyboards.
-                Key::Slash => help = true,
-                _ => return true,
-            }
-            false
+            let opens = opens(*key, *modifiers, italic);
+            pressed.extend(opens);
+            opens.is_none()
         });
     });
-    if other_dialog || (!switch && !help && !inbox) {
+    let Some(what) = pressed.pop().filter(|_| !other_dialog) else {
         return;
-    }
+    };
     let state = shared(ctx);
     let mut s = state.lock();
     if s.question.is_some() {
@@ -322,15 +344,11 @@ pub fn keys(ui: &Ui, other_dialog: bool) {
     // A keyboard opening shows the focus ring, as :focus-visible does.
     crate::widgets::set_keyboard_focus(ctx, true);
     s.opened = ctx.cumulative_frame_nr();
-    s.overlay = if inbox {
-        match s.overlay {
-            Some(Overlay::Inbox(_)) => None,
-            _ => Some(Overlay::Inbox(inbox::Inbox::new(InboxView::Mentions))),
-        }
-    } else if switch {
-        Some(Overlay::Switcher(switcher::Switcher::default()))
-    } else {
-        Some(Overlay::Shortcuts)
+    s.overlay = match what {
+        Opens::Inbox if matches!(s.overlay, Some(Overlay::Inbox(_))) => None,
+        Opens::Inbox => Some(Overlay::Inbox(inbox::Inbox::new(InboxView::Mentions))),
+        Opens::Switcher => Some(Overlay::Switcher(switcher::Switcher::default())),
+        Opens::Shortcuts => Some(Overlay::Shortcuts),
     };
 }
 
@@ -395,7 +413,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         question.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
     let keep = match &mut overlay {
         Some(Overlay::Switcher(s)) => switcher::show(ui, app, s),
-        Some(Overlay::Shortcuts) => switcher::shortcut_sheet(ui),
+        Some(Overlay::Shortcuts) => shortcut_sheet::show(ui),
         Some(Overlay::Member(m)) => profile::member_dialog(ui, app, m),
         Some(Overlay::User(u)) => profile::user_dialog(ui, app, u),
         Some(Overlay::Notify(n)) => notify::show(ui, app, n),

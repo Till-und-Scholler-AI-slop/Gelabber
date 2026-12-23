@@ -33,6 +33,17 @@
       "user": "lena"
     },
     {
+      "name": "channel-topic",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena"
+    },
+    {
+      "name": "channel-topic-open",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena",
+      "actions": [{ "click": "/^Was gerade läuft/" }, { "wait": 300 }]
+    },
+    {
       "name": "message-hover-bar",
       "path": "/s/{home}/c/{spiele}",
       "user": "lena",
@@ -502,6 +513,19 @@
       ]
     },
     {
+      "name": "quick-switcher-prefix",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "key": "Control+k"
+        },
+        {
+          "type": "!"
+        }
+      ]
+    },
+    {
       "name": "quick-switcher-empty",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
@@ -518,6 +542,18 @@
       "name": "shortcuts",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
+      "actions": [
+        {
+          "key": "Control+/"
+        }
+      ],
+      "desktop": true
+    },
+    {
+      "name": "shortcuts-en",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "locale": "en",
       "actions": [
         {
           "key": "Control+/"
@@ -1507,6 +1543,23 @@
       ]
     },
     {
+      "name": "rail-folder",
+      "path": "/s/{home}",
+      "user": "lena",
+      "before": "folder lena home,evening teal Zuhause",
+      "actions": [
+        {
+          "click": "Zuhause"
+        }
+      ]
+    },
+    {
+      "name": "rail-folder-open",
+      "path": "/s/{home}",
+      "user": "lena",
+      "before": "folder lena home,evening teal Zuhause"
+    },
+    {
       "name": "theme-terminal",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
@@ -1854,6 +1907,9 @@
           "key": "Tab"
         },
         {
+          "key": "Tab"
+        },
+        {
           "key": "ArrowDown"
         },
         {
@@ -1866,6 +1922,9 @@
       "path": "/d/{dm}",
       "user": "lena",
       "actions": [
+        {
+          "key": "Tab"
+        },
         {
           "key": "Tab"
         },

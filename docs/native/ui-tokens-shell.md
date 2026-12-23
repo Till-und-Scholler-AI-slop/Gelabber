@@ -347,6 +347,29 @@ pinned to the bottom).
 - Loading state: 3 placeholder tiles (`ServerRail.tsx:171-182`, `index.css:516-519,
   556-567`): rows 60px, tile bg `--lr-surface`, opacity pulse 1 → 0.45, 1.4s
   ease-in-out infinite alternate.
+- Order (v0.31, GEL-189; `railOrder.ts`, native `shell/rail/order.rs`): the account's own,
+  the same on all its devices. A tile is dragged with the mouse: it stays in its row at
+  opacity 0.4, a copy follows the pointer, and a 60×3 line in `--lr-accent` marks the gap
+  it would go to, none in the gaps beside its own row. Esc puts it back; held at the edge,
+  the list scrolls. A finger never drags. On a focused tile Strg/⌘+Umschalt+↑/↓ moves it
+  one row and keeps the focus on it. The tile's menu has "Nach oben" and "Nach unten",
+  greyed out at the ends. After each move a live region says "Position 3 von 8". A failed
+  write puts the order back with the toast "Anordnung nicht gespeichert." DMs, inbox,
+  "Server hinzufügen" and "Entdecken" keep their places.
+- Folders (v0.31, GEL-192; `RailFolder.tsx`, `railLayout.ts`, native
+  `shell/rail/folders.rs`): two servers or more, one tile of the list. Let go on the middle
+  half of a tile, a server makes a folder with it or joins the folder; the tile gets a 3px
+  ring in `--lr-accent`, 2px off. The outer quarters are the gap beside it. The menus have
+  the same: "Zu Ordner hinzufügen…", "Aus Ordner entfernen", and on the folder
+  "Umbenennen", "Farbe" and "Ordner auflösen". A click opens or closes a folder in place,
+  kept per account on the device; a new one is open.
+  - Closed: 44×44, radius `--lr-radius-lg`, bg 30% of the folder's colour over
+    `--lr-surface`; up to four of its servers' pictures at 17×17, 2px apart. The count,
+    pills, own-call marker and edge bands stand for its servers'.
+  - Open: `FolderIcon` 22px, and behind the folder's rows a panel, inset 6px, 4px from the
+    rows' edges, radius `--lr-radius-lg` + 4px, 16% of the colour over `--lr-rail`.
+  - Colour: the role palette, stored by name; none is neutral.
+  - A v0.30 server offers none of this (remove in v0.32).
 
 ### 4.4 Server tile (`ServerRail.tsx:358-450`, `index.css:523-555`, `chat.css:2110-2112`)
 
@@ -493,7 +516,7 @@ Only while `GET /api/directory` answers `enabled: true` (a failed read hides it,
 | Example | 2 servers at 1280×800: add button y 193..237, tile y 249..293 |
 | Native | `screens/shell/rail.rs` `discover_tile`; the status lives in `screens/discover` (`enabled`) |
 
-The page's sidebar filters by language and, from v0.30 on (GEL-168), by topic: under "SPRACHE" and, 8px lower, "THEMA", each "Alle" and what has listings, one at a time; both and the search live in the address (`?q=&lang=&topic=`), and a topic the client does not know shows all. The column scrolls. A row's meta line reads "Deutsch · Musik · 48 Mitglieder". Against a v0.29 server the native app leaves the topics out (remove in v0.31).
+The page's sidebar filters by language and, from v0.30 on (GEL-168), by topic: under "SPRACHE" and, 8px lower, "THEMA", each "Alle" and what has listings, one at a time; both and the search live in the address (`?q=&lang=&topic=`), and a topic the client does not know shows all. The column scrolls. A row's meta line reads "Deutsch · Musik · 48 Mitglieder".
 
 While strangers can find a server there, each of its members reads one quiet line, "In Entdecken gelistet · Beitritt offen" or "… · Beitritt auf Anfrage" (`ServerDetail.directory_join_mode`), in `--lr-type-meta`, `--lr-muted`: on the overview 10px under the greeting (`.overview-listed`) and above the entries of the server menu with a rule under it (`.shell-row-menu-intro`). It cannot be dismissed and goes with the listing.
 
@@ -509,7 +532,6 @@ the directory is off, too; the directory's sidebar is beside it only while it is
 | Rows | as Entdecken's: tile 56, name, "Angefragt am 20. Dezember 2026" (meta); declined also "Nicht angenommen. Du kannst ab dem 29. Dezember 2026 wieder anfragen."; waiting: secondary md **"Zurückziehen"** |
 | Empty, failed | "Du hast keine Beitrittsanfragen." / LoadError "Deine Anfragen konnten nicht geladen werden." |
 | Request dialog | the message field's label is the server's question, over as many lines as it takes; without one "Nachricht (optional)", or "Nachricht" where the server requires a message. Under a question that needs no answer the hint is "Optional, bis zu 300 Zeichen." |
-| Native | only with a server from v0.30 on (`version::own_join_requests`, remove in v0.31) |
 
 ---------------------------------------------------------------------------------
 
@@ -531,10 +553,11 @@ header 52 → "Übersicht" link → channel list (flex 1, min-height 156) → us
 | Server name `h2` | `600 15px / 1.3` (line box 19.5), letter-spacing −0.01em (−0.15px), `--lr-text`, single line, ellipsis |
 | Muted mark | only when the server is muted: `BellOffIcon` 15px, `--lr-muted`, title "Stummgeschaltet" |
 | Chevron | `ChevronIcon` 16px, `--lr-muted`, pushed right (`margin-left:auto`); rotates 180° while the menu is open (120ms) |
+| Quick switcher button | v0.31 (GEL-196): as the invite button, left of it, `SearchIcon` 16px; title "Springen zu …" |
 | Invite button | `.shell-icon-button` 30×34, radius 7, `--lr-muted`; hover bg `--lr-hover` + `--lr-text`; icon `LinkIcon` 16px; title "Einladen" |
 | Banner | v0.30 (GEL-130), only when the server has one: the picture covers the header under black 60 %, name and icons are `#fff` in every theme (at least 4.5:1 on a white picture); hover bg black 35 % |
 
-Geometry at 1280×800 (header content is 51 tall above the 1px border): menu button x 72..249, y 6.5..44.5; invite button x 251..281, y 8.5..42.5.
+Geometry at 1280×800 (header content is 51 tall above the 1px border): menu button x 72..217, y 6.5..44.5; quick switcher button x 219..249 and invite button x 251..281, y 8.5..42.5.
 
 Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css:4-50`):
 
@@ -543,7 +566,7 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
 | Position | absolute, top = button bottom + 6px, left = button left; width max(button width, 208px) |
 | Box | flex column gap 2px, padding 8px, border 1px `--lr-border`, radius `--lr-radius-lg` 10px, bg `--lr-elevated`, shadow `--lr-shadow-1`, z 35 |
 | Item | min-height 36, padding 0 10px, gap 10px, radius 5px, `--lr-type-ui` (500 13px/1.35), `--lr-text`; icon 16px `--lr-muted`; hover bg `--lr-hover` |
-| Items (order) | `LinkIcon` "Einladen"; `BellIcon` (or `BellOffIcon` if muted) "Benachrichtigungseinstellungen…"; if `manage_channels`: `PlusIcon` "Kanal erstellen", `PlusIcon` "Kategorie erstellen"; `CheckIcon` "Rollen wählen" (v0.30, GEL-163: not for the owner, while the server has roles that members pick; ui-auth-settings-dialogs §8.5); `FileIcon` "Regeln" (v0.30, GEL-160: while the server has rules; ui-auth-settings-dialogs §8.6); then: `GearIcon` "Servereinstellungen" (with `manage_server`) or `UsersIcon` "Mitglieder"; under it, while requests wait for the viewer (v0.30, GEL-146): `UserPlusIcon` "Beitrittsanfragen (2)" |
+| Items (order) | `LinkIcon` "Einladen"; `BellIcon` (or `BellOffIcon` if muted) "Benachrichtigungseinstellungen…"; the check items "Stumme Kanäle ausblenden" and "Teilnehmer nur als Avatare" (GEL-182, §5.4), a `CheckIcon` in `--lr-accent-text` while on; if `manage_channels`: `PlusIcon` "Kanal erstellen", `PlusIcon` "Kategorie erstellen"; `CheckIcon` "Rollen wählen" (v0.30, GEL-163: not for the owner, while the server has roles that members pick; ui-auth-settings-dialogs §8.5); `FileIcon` "Regeln" (v0.30, GEL-160: while the server has rules; ui-auth-settings-dialogs §8.6); then: `GearIcon` "Servereinstellungen" (with `manage_server`) or `UsersIcon` "Mitglieder"; under it, while requests wait for the viewer (v0.30, GEL-146): `UserPlusIcon` "Beitrittsanfragen (2)" |
 | Open / close | opacity 0→1 + scale .96→1 from top-left, 180ms ease-enter; close 130ms ease-exit |
 | Geometry at 1280×800 | the `details` wrapper is 72..249 × 38 (y 6.5..44.5), so width = max(177, 208) = 208 → popup x 72..280, top y 50.5; height = 2·8 padding + 2 border + n·36 + (n−1)·2 (5 items → 196, so y 50.5..246.5) |
 
@@ -564,7 +587,8 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
 
 | Row kind | Slot | Visible box |
 |---|---|---|
-| section heading ("Sprachkanäle") | 34 | 34 |
+| section heading ("Angeheftet", "Sprachkanäle") | 34 | 34 |
+| end of the pinned channels, where no heading follows (GEL-182) | 13 | a hairline, inset 8 |
 | category | 34 | 34 |
 | channel (text or voice) | 36 | 34 (top-aligned, so 2px gap below each channel) |
 | voice participant | 28 | 28 |
@@ -577,6 +601,39 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
   category followed by its channels (or a "Leer" row). Each voice channel is directly
   followed by its participants sorted by name (`localeCompare` "de")
   (`ChannelSidebar.tsx:109-141`).
+- What each member arranges for themselves (v0.31, GEL-182; `servers/listOptions.ts`,
+  `servers/rows.ts` `personalRows`, native `shell/personal_list.rs`), per account and server
+  on the device: web `gelabber.channel-list-options`, native `channel-list-options.json`. The
+  server learns nothing of it.
+  - "Stumme Kanäle ausblenden" (server menu): leaves out the channels muted themselves or
+    through their category (not while they have a level of their own); a muted server does not
+    count. One stays while it has a mention, is open, holds the own call or has people in it.
+    A category stays without its channels, the heading "Sprachkanäle" goes with its last one.
+    With nothing left the list reads "Alle Kanäle sind stumm und ausgeblendet. Im Servermenü
+    blendest du sie wieder ein."
+  - "Kanal anheften" / "Lösen" (channel menu): pinned channels stand under "Angeheftet" at the
+    top instead of in their place, with their people and marks, whether or not their category
+    is folded. One the user does not see is left out and keeps its place among the pins.
+  - "Teilnehmer nur als Avatare" (server menu): ui-voice, "Busy channels".
+  - Alt+↑/↓ and the jumps to unread channels follow the list as it is drawn.
+- Moving (v0.31, GEL-174; `useChannelMoves.ts`, `channelDrop.ts`, `servers/channelMoves.ts`,
+  native `shell/channel_moves.rs`, `client/src/list_moves.rs`): who holds `manage_channels`
+  sets the order for everyone; on a v0.30 server nobody does (remove in v0.32). A channel or
+  category row is dragged with the mouse: it stays in its row at opacity 0.4, a copy follows
+  the pointer, and a 3px line in `--lr-accent` marks where it would go, none beside its own
+  place. A category goes with its channels, between two others. A folded category opens after
+  0.5s under a held channel and folds again if the channel goes elsewhere. Esc puts the row
+  back; held at the edge, the list scrolls. A finger never drags.
+  Strg/⌘+Umschalt+↑/↓ in a row and "Nach oben" / "Nach unten" in its menu (after "Kanal
+  duplizieren" / "Kategorie bearbeiten", greyed out at the ends) move it one step, a channel
+  also on into the next category or out of all of them. Channels without a category stay in
+  two groups, text and voice. After each move a live region says "Position 2 von 5 in
+  Textkanäle", "Position 1 von 2 ohne Kategorie" or, for a category, "Position 2 von 3"; for
+  a channel that goes into a limited category it adds "Wer den Kanal sieht, ändert sich
+  nicht." A failed move goes back with the toast "Nicht verschoben."
+  Pinned channels (GEL-182) move the same ways, for the user alone and only among themselves:
+  "Position 1 von 2 in Angeheftet". The others go past the pinned and hidden channels beside
+  them in one step.
 - Empty server: `<p>` "Noch keine Kanäle." (`ChannelSidebar.tsx:464-466`), style
   `.sidebar-empty`: padding 24px 22px, 14px, line-height 1.6, `--lr-muted`.
   A member without `manage_channels` reads "Für dich gibt es hier noch keine
@@ -591,10 +648,11 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
 
 | Property | Category | Section "Sprachkanäle" |
 |---|---|---|
-| Box | 34 tall, flex, items at bottom (flex-end), space-between, gap 5, padding 0 3px 5px 8px | 34 tall, flex-end, padding 0 3px 7px 8px |
-| Text | `--lr-type-caps` 600 11px/1.3, letter-spacing .06em, UPPERCASE, `--lr-muted`, ellipsis; margin-bottom 2px | same |
+| Box | 34 tall, flex, items at bottom (flex-end), space-between, gap 5, padding-right 3px | 34 tall, flex-end, padding 0 3px 7px 8px |
+| Text | `--lr-type-caps` 600 11px/1.3, letter-spacing .06em, UPPERCASE, `--lr-muted` (`--lr-text` under the pointer), ellipsis; from row left + 24, after the chevron | same, from row left + 8, no hover |
+| Fold (GEL-171) | the whole row is a button with `aria-expanded` (click, Enter, Space): `ChevronIcon` 12 at row left + 8, turned −90° while folded (150ms), gap 4, the name, gap 4, `BellOffIcon` 14 while the category is muted or at "Nichts". Folded it keeps the channels with a badge, the open one, the own call's and voice channels with people. Kept per account and server on the device: web `gelabber.collapsed-categories`, native `collapsed-categories.json` | none |
 | Text box bottom | row top + 27 (glyph line box 14.3 tall: 12.7..27) | row top + 27 |
-| Hover actions (only with `manage_channels`) | right side, opacity 0 → 1 on row hover/focus-within or while its menu is open (Tailwind `transition`: 150ms cubic-bezier(0.4,0,0.2,1)): two 26×26 `.shell-icon-button.sidebar-action-small` (radius 7, `--lr-muted`, hover bg `--lr-hover` + `--lr-text`, no gap): `PlusIcon` 14 "Kanal in „<Kategorie>“ erstellen", `MoreIcon` 14 "Aktionen für Kategorie „<Kategorie>“" (opens the row menu). They stay IN FLOW and focusable while faded (the row's only keyboard way in): the invisible 52px block always takes room, so the category name ellipsises at row width − 3 − 52 − 5 gap − 8; button y = row top + 3 .. + 29 | none |
+| Hover actions (`PlusIcon` only with `manage_channels`; `MoreIcon` for everyone, on a v0.30 server only with it) | right side, opacity 0 → 1 on row hover/focus-within or while its menu is open (Tailwind `transition`: 150ms cubic-bezier(0.4,0,0.2,1)): two 26×26 `.shell-icon-button.sidebar-action-small` (radius 7, `--lr-muted`, hover bg `--lr-hover` + `--lr-text`, no gap): `PlusIcon` 14 "Kanal in „<Kategorie>“ erstellen", `MoreIcon` 14 "Aktionen für Kategorie „<Kategorie>“" (opens the row menu). They stay IN FLOW: the invisible block (26px an action) always takes room, so the category name ellipsises before it; button y = row top + 7 .. + 33, level with the name | none |
 | Empty category row | "Leer": padding 0 8px, 12px, `--lr-muted` (`index.css:915-919`) | – |
 
 ### 5.6 Channel row (`ChannelSidebar.tsx:867-1010`, `index.css:818-936`, `chat.css:2105-2112`)
@@ -622,7 +680,7 @@ radius 7) › `a.channel-row-link` (flex 1, padding 0 10px, gap 10px, full heigh
 | LIVE chip (voice channel with someone live) | `margin-left:auto`; padding 1px 5px; radius `--lr-radius-small` 5px; bg `--lr-live`; text `--lr-on-live` `700 10px`, letter-spacing .4px, UPPERCASE "LIVE"; line box 15 → chip 17 tall; title = `liveSentence(...)` |
 | Hover actions | absolute (`@media (hover:hover)`), right 3px, vertically centred, padding-left 6, radius 7, `background: inherit` = row's current bg (covers the name/count end); y = row top + 4 .. + 30; shown on hover, focus-within or while the row's menu is open, otherwise `visibility: hidden` (out of the accessibility tree and Tab order; native: not drawn). On a voice channel the user may join (`join_voice`) and is not in already, first: `PhoneIcon` 14 "<name> beitreten" (joins, or moves the call there, and opens the page; focus goes to the row's link). With `manage_channels`: `PencilIcon` 14 "#<name> bearbeiten" (voice: "<name> bearbeiten"); for managers, for every text channel, for a voice channel whose chat the server has (GEL-211) and for one with the join: `MoreIcon` 14 "Aktionen für #<name>" (opens the row menu). Deleting is in the menu only. The row's roving Tab stop returns to the link when focus leaves the row |
 | Double click (voice channel with the join) | joins, or moves the call there; the first click has opened the page as every click does, the second one opens nothing again. A single click only opens the page. With a modifier key the clicks stay the browser's (web) |
-| Right-click | row menu (`RowMenu.tsx`, `rowMenuEntries.ts`; native `screens/shell/row_menu.rs`), also Umschalt+F10 / context-menu key anywhere in the row (link or its buttons), a long press, or the "…" button; a right press outside closes it. Items `.shell-menu-item` (min-height 36, padding 0 10, gap 10, radius 5, `--lr-type-ui`, icon 18 `--lr-muted`, hover `--lr-hover`), list gap 2. Text channel: `CheckCheckIcon` "Als gelesen markieren" (disabled, `--lr-subtle` without hover, while nothing is unread); `BellOffIcon` "Stummschalten" ▸ (submenu: "15 Minuten", "1 Stunde", "8 Stunden", "24 Stunden", "Bis ich es wieder einschalte") or, while muted, `BellOffIcon` "Stummschaltung aufheben" with the end as a muted second line (its description, not its name); `BellIcon` "Benachrichtigen bei" ▸ with the level in force as a muted second line ("Alle Nachrichten", "Wie der Server (<level>)", or a server's "Server-Standard: <level>"; its description), (radio entries with a `CheckIcon` in `--lr-accent-text` on the set one: "Wie der Server (<level>)", "Alle Nachrichten", "Nur @Erwähnungen", "Nichts"; a server's menu starts with "Server-Standard: <level>" instead, GEL-203); `GearIcon` "Benachrichtigungseinstellungen…" (the dialog). Managers then get a separator, `PencilIcon` "Kanal bearbeiten", separator, danger `TrashIcon` "Kanal löschen". Voice channel: first `PhoneIcon` "Beitreten" where the row has the join (as its button: joins and opens the page), a separator if more follows, then, where the server has voice chats (GEL-211; a v0.15 server has none), "Als gelesen markieren" and one `BellIcon` "Chat-Benachrichtigungen" ▸ holding the chat's levels, a separator, "Chat stummschalten" (until lifted) or "Chat-Stummschaltung aufheben", a separator and "Benachrichtigungseinstellungen…" (GEL-512; ui-voice), then the managers' entries. Category: `PlusIcon` "Kanal hier erstellen", `PencilIcon` "Kategorie bearbeiten", separator, `TrashIcon` "Kategorie löschen". A submenu opens beside the menu (right, else left; first entry level with its opener; gap 4) on hover, click, Enter or →; ← and Esc close it first. Menu label (a11y): `#name` / `name` / `Kategorie <name>`. Home tile: only "Alle Direktnachrichten als gelesen markieren" |
+| Right-click | row menu (`RowMenu.tsx`, `rowMenuEntries.ts`; native `screens/shell/row_menu.rs`), also Umschalt+F10 / context-menu key anywhere in the row (link or its buttons), a long press, or the "…" button; a right press outside closes it. Items `.shell-menu-item` (min-height 36, padding 0 10, gap 10, radius 5, `--lr-type-ui`, icon 18 `--lr-muted`, hover `--lr-hover`), list gap 2. Text channel: `CheckCheckIcon` "Als gelesen markieren" (disabled, `--lr-subtle` without hover, while nothing is unread); `BellOffIcon` "Stummschalten" ▸ (submenu: "15 Minuten", "1 Stunde", "8 Stunden", "24 Stunden", "Bis ich es wieder einschalte") or, while muted, `BellOffIcon` "Stummschaltung aufheben" with the end as a muted second line (its description, not its name); `BellIcon` "Benachrichtigen bei" ▸ with the level in force as a muted second line ("Alle Nachrichten", "Wie der Server (<level>)", or a server's "Server-Standard: <level>"; its description), (radio entries with a `CheckIcon` in `--lr-accent-text` on the set one: "Wie der Server (<level>)", "Alle Nachrichten", "Nur @Erwähnungen", "Nichts"; a server's menu starts with "Server-Standard: <level>" instead, GEL-203); `GearIcon` "Benachrichtigungseinstellungen…" (the dialog). Managers then get a separator, `PencilIcon` "Kanal bearbeiten", `CopyIcon` "Kanal duplizieren" (GEL-178, the create dialog with the channel's values, ui-auth-settings-dialogs §5.5), separator, danger `TrashIcon` "Kanal löschen". Before those, after "Link kopieren", everyone has `PinIcon` "Kanal anheften" or "Lösen" (GEL-182), and on a pinned channel "Nach oben" / "Nach unten", which managers then do not get a second time. Voice channel: first `PhoneIcon` "Beitreten" where the row has the join (as its button: joins and opens the page), a separator if more follows, then, where the server has voice chats (GEL-211; a v0.15 server has none), "Als gelesen markieren" and one `BellIcon` "Chat-Benachrichtigungen" ▸ holding the chat's levels, a separator, "Chat stummschalten" (until lifted) or "Chat-Stummschaltung aufheben", a separator and "Benachrichtigungseinstellungen…" (GEL-512; ui-voice), then the managers' entries. Category (GEL-171): the entries of a text channel (its mute hint "Stumm über <server>"; a channel in a muted category offers "Stummschaltung der Kategorie aufheben" and follows "Wie die Kategorie (<level>)"), then for managers, after a separator, `PlusIcon` "Kanal hier erstellen", `PencilIcon` "Kategorie bearbeiten", separator, `TrashIcon` "Kategorie löschen". A submenu opens beside the menu (right, else left; first entry level with its opener; gap 4) on hover, click, Enter or →; ← and Esc close it first. Menu label (a11y): `#name` / `name` / `Kategorie <name>`. Home tile: only "Alle Direktnachrichten als gelesen markieren" |
 | Popover box (`ui/ui.css:635-660`, `ui/popoverPosition.ts:9-10`) | `.ui-popover`: fixed, z 60, min-width 180, max-width min(360, 100vw−16), padding 8, border 1px `--lr-border`, radius `--lr-radius-lg` 10, bg `--lr-elevated`, shadow `--lr-shadow-1`. Default placement `bottom-start`: top = anchor bottom + 6 (GAP), left = anchor left; flips above (anchor top − 6 − height) when it does not fit; kept 8px (MARGIN) inside the viewport. Anchor = the row link (channel) or the category row. Opens opacity 0→1 + scale .96→1 from the anchor side (180ms ease-enter), closes 130ms ease-exit |
 
 ### 5.7 Voice occupants (`ChannelSidebar.tsx:716-777`, `index.css:2124-2171`)
@@ -669,8 +727,10 @@ Text in a 34px channel row: line box 21 at y+6.5; glyph box (16.94px) at y+8.53.
   message + button "Erneut versuchen" / "Wird geladen…" (36 tall, padding 0 12,
   border 1px `--lr-border`, radius 5, 600).
 - DMs (`components/DmSidebar.tsx`, `index.css:974-1022`): header "Direktnachrichten"
-  (600 15px/1.3) with padding 0 8px 0 16px and a 32×32 ghost icon button
-  (`PlusIcon` 18, title "Neue Nachricht", radius 5, `--lr-muted`, hover `--lr-hover`).
+  (600 15px/1.3) with padding 0 8px 0 16px (ellipsis where the column
+  is narrow) and, 2px apart, two 32×32 ghost icon buttons (radius 5, `--lr-muted`, hover
+  `--lr-hover`): `SearchIcon` 18, title "Springen zu …" (v0.31, GEL-196), opens the
+  quick switcher; `PlusIcon` 18, title "Neue Nachricht".
   List padding-top 8; DM row 44 tall in a 48 slot, padding 0 10, gap 10, radius 7,
   14px, `--lr-muted`; 32px avatar with presence dot; hover bg `--lr-hover` + text;
   active `--lr-selected` + text, BUT hover wins over active for DM rows (rule order
@@ -786,6 +846,10 @@ share, Live and leave live in the call bar (section 10). The panel holds: profil
 button (it opens the account popover), the saved messages and the settings gear. Since #570 there is no
 user-menu chevron: its entries are in the account popover.
 
+The gear and Strg+, (v0.31, GEL-210; `pages/lastSettingsArea.ts`, native `settings::entry`) lead to
+"Audio" during a call, else to the area this account opened last on this device, the first time to
+"Darstellung".
+
 | Element | Spec |
 |---|---|
 | `.user-dock` | `margin-top:auto` (bottom of the sidebar column) |
@@ -823,7 +887,9 @@ entries (`.shell-menu-item`, `role="menuitem"`: min-height 36, padding 0 10, rad
 bearbeiten", "Feedback geben" (only while `GET /api/feedback/status` says `enabled`;
 opens the feedback dialog, ui-auth-settings-dialogs §6.9; while a reply is unread
 it ends with the `.unread-dot` and its name with ", neue Antwort auf dein Feedback"),
-"Betrieb" (operators), "Instanz wechseln …" (desktop app only, title
+"Tastenkürzel" (opens the shortcut sheet, ui-auth-settings-dialogs §4.4; on the web not
+on touch-only devices), "Hilfe" (the instance's help pages in the browser; in the desktop
+app only where `/public-pages.json` names them), "Betrieb" (operators), "Instanz wechseln …" (desktop app only, title
 "Strg+Umschalt+S"), then another separator and "Abmelden" in `--lr-danger`.
 It asks "Von Gelabber abmelden?" (GEL-277): the message says what would be lost (a
 call, messages not sent yet, an open edit; on the web also a composer's text, which the
@@ -909,16 +975,16 @@ The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 | Rail marker and bands (a11y) | Im Sprachkanal, Du bist hier im Sprachkanal, Live im Sprachkanal, `<n> Erwähnung(en) weiter oben / unten`, Mehr als 99 Erwähnungen weiter oben / unten, Live weiter oben / unten |
 | Unread a11y | `<n> Benachrichtigungen`, Mehr als 99 Benachrichtigungen, Ungelesene Nachrichten |
 | Sidebar header | `Menü für <Server>`, Stummgeschaltet, (stummgeschaltet), Einladen |
-| Server menu | Einladen, Benachrichtigungseinstellungen…, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder, `Beitrittsanfragen (<n>)` |
-| Sidebar | Kanäle, Übersicht, Sprachkanäle, Leer, Noch keine Kanäle., Für dich gibt es hier noch keine Kanäle., Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet., Entwurf, Live, Jemand, Dein Profil, Profil und Lautstärke, Lokal stummgeschaltet, stumm, taub, `<name> · verbunden` |
-| Row actions | Kanal in „<Kategorie>“ erstellen, Aktionen für Kategorie „<Kategorie>“, #<name> bearbeiten, <name> beitreten, Aktionen für #<name>, Aktionen für <Person>; menu: Beitreten, Als gelesen markieren, Stummschalten, Stummschaltung aufheben, Benachrichtigen bei, Benachrichtigungseinstellungen…, Kanal bearbeiten, Kanal löschen, Kanal hier erstellen, Kategorie bearbeiten, Kategorie löschen, Alle Direktnachrichten als gelesen markieren |
+| Server menu | Einladen, Benachrichtigungseinstellungen…, Stumme Kanäle ausblenden, Teilnehmer nur als Avatare, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder, `Beitrittsanfragen (<n>)` |
+| Sidebar | Kanäle, Übersicht, Angeheftet, Sprachkanäle, Leer, Alle Kanäle sind stumm und ausgeblendet. Im Servermenü blendest du sie wieder ein., Noch keine Kanäle., Für dich gibt es hier noch keine Kanäle., Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet., Entwurf, Live, Jemand, Dein Profil, Profil und Lautstärke, Lokal stummgeschaltet, stumm, taub, `<name> · verbunden` |
+| Row actions | Kanal in „<Kategorie>“ erstellen, Aktionen für Kategorie „<Kategorie>“, #<name> bearbeiten, <name> beitreten, Aktionen für #<name>, Aktionen für <Person>; menu: Beitreten, Als gelesen markieren, Stummschalten, Stummschaltung aufheben, Benachrichtigen bei, Benachrichtigungseinstellungen…, Kanal anheften, Lösen, Kanal bearbeiten, Kanal duplizieren, Nach oben, Nach unten, Kanal löschen, Kanal hier erstellen, Kategorie bearbeiten, Kategorie löschen, Alle Direktnachrichten als gelesen markieren |
 | Delete confirms | `Kanal „<name>“ löschen?` / Alle Nachrichten darin werden gelöscht. / Kanal löschen; `Kategorie „<name>“ löschen?` / Die Kanäle darin bleiben erhalten. / Kategorie löschen |
 | Home sidebar | Gelabber; Keine Server. Erstelle einen über + in der Serverleiste oder öffne einen Einladungslink. |
 | Placeholder | Navigation wird geladen, Erneut versuchen, Wird geladen…, Die Kanäle konnten nicht geladen werden., Die Direktnachrichten konnten nicht geladen werden. |
-| DM sidebar | Direktnachrichten, Neue Nachricht, Noch keine Direktnachrichten., Unterhaltungen |
+| DM sidebar | Direktnachrichten, Springen zu …, Neue Nachricht, Noch keine Direktnachrichten., Unterhaltungen |
 | Header | Suchen, In dieser Unterhaltung suchen, Auf diesem Server suchen, In allen Direktnachrichten suchen, Wörter oder eine Phrase in Anführungszeichen, Strg F, Benachrichtigungen, Stummgeschaltet, `Benachrichtigungen für <x>`, `… (stumm)`, Mitgliederliste, Mitgliederliste einblenden, Mitgliederliste ausblenden, Live, Zuschauen, Zum Kanal |
 | Member panel | Mitglieder, Online, Abwesend, Offline, ` — ` (em dash between label and count), ` · Du`, `Profil von <Name>`, Live, `Live in <channel>`, einem Sprachkanal, Im Sprachkanal, `In <ch>`, `Stumm in <ch>`, `Taub in <ch>`, Stumm, Taub |
-| User panel | Online, Abwesend, Offline, `<presence> · <status>`, Einstellungen, Benutzermenü, Benutzerkonto, Profil bearbeiten, Feedback geben, Benutzermenü, neue Antwort auf dein Feedback, Instanz wechseln …, Abmelden, Dein Status, Statustext, Speichern, Speichert…, Gespeichert., Nicht gespeichert – erneut versuchen |
+| User panel | Online, Abwesend, Offline, `<presence> · <status>`, Einstellungen, Benutzermenü, Benutzerkonto, Profil bearbeiten, Feedback geben, Tastenkürzel, Hilfe, Benutzermenü, neue Antwort auf dein Feedback, Instanz wechseln …, Abmelden, Dein Status, Statustext, Speichern, Speichert…, Gespeichert., Nicht gespeichert – erneut versuchen |
 
 ---------------------------------------------------------------------------------
 

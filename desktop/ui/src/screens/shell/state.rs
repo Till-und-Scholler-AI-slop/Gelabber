@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chrono::{DateTime, Utc};
 use gelabber_client::{
     ApiError, AudioQuality, Channel, ChannelKind, Invite, Message, SharedFile, StarterLayout,
-    version,
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -32,11 +31,30 @@ pub struct Memory {
     /// server → the channel last open in it.
     pub channels: HashMap<Uuid, Uuid>,
     pub dm: Option<Uuid>,
+    /// The channels and DMs opened last, newest first (recentPlaces.ts,
+    /// GEL-196). One that is gone stays: who reads the list skips it.
+    pub recent: Vec<Uuid>,
     /// What "Erste Schritte" keeps, by server (GEL-115).
     pub first_steps: HashMap<Uuid, super::first_steps::Kept>,
     /// server → the `updated_at` of the welcome text collapsed there
     /// (GEL-156).
     pub collapsed_welcome: HashMap<Uuid, DateTime<Utc>>,
+    /// The settings area open last (web pages/lastSettingsArea.ts).
+    pub settings_area: Option<String>,
+}
+
+/// The most places [`Memory::recent`] keeps.
+const RECENT_KEPT: usize = 20;
+
+impl Memory {
+    /// `channel` is open now: a server's channel or a DM.
+    pub fn visit(&mut self, channel: Uuid) {
+        if self.recent.first() != Some(&channel) {
+            self.recent.retain(|id| *id != channel);
+            self.recent.insert(0, channel);
+            self.recent.truncate(RECENT_KEPT);
+        }
+    }
 }
 
 /// The step of the "Server hinzufügen" dialog.
@@ -152,7 +170,7 @@ pub struct PickedPicture {
 /// What a new server starts with (GEL-142).
 pub enum Structure {
     /// One of the layouts the server offers. While `layouts` is empty
-    /// (loading, failed, a v0.29 server) it gets the usual channels.
+    /// (loading, failed) it gets the usual channels.
     Starter {
         layouts: Vec<StarterLayout>,
         load: Option<Pending<Vec<StarterLayout>>>,
@@ -180,8 +198,7 @@ impl Default for Structure {
 }
 
 impl Structure {
-    /// Asks once for the layouts and takes them. A v0.29 server has none
-    /// (remove in v0.31).
+    /// Asks once for the layouts and takes them.
     pub fn load(&mut self, app: &crate::app::AppCtx) {
         let Self::Starter {
             layouts,
@@ -192,10 +209,9 @@ impl Structure {
         else {
             return;
         };
-        let http = app.client.http();
-        if !*asked && version::server_templates(http.server_version().as_deref()) {
+        if !*asked {
             *asked = true;
-            let http = http.clone();
+            let http = app.client.http().clone();
             *load = Some(Pending::spawn(app.client, async move {
                 http.starter_layouts().await.unwrap_or_default()
             }));
@@ -250,6 +266,7 @@ pub enum Dialog {
         access: Box<ChannelAccess>,
         /// An edited voice channel's settings (GEL-158).
         voice_edit: Option<Box<VoiceEdit>>,
+        topic: Box<TopicEdit>,
         /// A new channel's lists show the chosen category's until the
         /// user edits one of them (GEL-95).
         follow: bool,
@@ -277,6 +294,8 @@ pub enum Dialog {
     RoleChoice(super::role_choice::Edit),
     /// The rules (GEL-160).
     Rules(super::rules::Reading),
+    /// A new folder on the rail, or another name for one (GEL-192).
+    RailFolder(super::rail::folder_dialog::Edit),
     /// A group's name, members and leaving (GEL-311).
     Group(Box<super::groups::GroupDialog>),
     NewMessage(NewMessage),
@@ -359,6 +378,14 @@ pub struct VoiceEdit {
     pub error: bool,
 }
 
+/// The topic field of the channel dialog (GEL-186).
+#[derive(Default)]
+pub struct TopicEdit {
+    pub text: crate::screens::chat::message_text::MessageText,
+    /// The topic it opened with, "" for none.
+    pub saved: String,
+}
+
 /// A channel's newest messages for the overview's "Verpasst" card.
 pub struct Missed {
     /// The `latest_order` they were fetched for.
@@ -398,6 +425,10 @@ pub struct ShellState {
     pub lightbox: Option<crate::screens::chat::attachments::Lightbox>,
     /// A text file of the overview's cards opened large.
     pub text_view: Option<crate::screens::chat::text_file::TextView>,
+    /// The channel asked for last (GEL-178), until the server has it.
+    pub creating_channel: Option<super::new_channel::Creating>,
+    /// The new voice channel whose row is still to be shown.
+    pub new_in_list: Option<super::new_channel::NewInList>,
     /// The location the route effects ran for last.
     pub effects_for: Option<String>,
     /// A server just created: its overview opens the invite dialog.

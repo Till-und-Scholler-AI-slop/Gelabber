@@ -5,6 +5,8 @@ import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { unreadEdges, type EdgeHint } from "./unreadEdges.ts";
 import { openNotificationSettings } from "./notificationTarget.ts";
 import {
+  useCategoriesSupported,
+  useCategorySetting,
   useChannelMute,
   useOwnLevel,
   useServerMuted,
@@ -14,14 +16,13 @@ import {
 // are optimistic and not yet clickable.
 
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   useCallback,
   useEffect,
   useId,
   useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
   type MouseEvent,
   type RefObject,
@@ -63,7 +64,8 @@ import { rowBell } from "./notificationActions.ts";
 import { useRowBell } from "./RowBell.tsx";
 import { NotificationRowMenu, RowMenu } from "./RowMenu.tsx";
 import { useShownPerson } from "../people/shownPerson.ts";
-import type { MenuEntry } from "./rowMenuEntries.ts";
+import { moveEntries, type MenuEntry, type Moves } from "./rowMenuEntries.ts";
+import { useChannelMoves } from "./useChannelMoves.ts";
 import {
   HOVER_ACTIONS,
   RowActionButton as IconButton,
@@ -79,6 +81,17 @@ import {
   ROW_ITEM,
   useRovingRow,
 } from "./rowKeys.ts";
+import {
+  collapsedIn,
+  toggleCategory,
+  useCollapsedCategories,
+} from "../servers/collapsedCategories.ts";
+import {
+  changeListOptions,
+  useListOptions,
+  type ListOptions,
+} from "../servers/listOptions.ts";
+import { endShowInList, useNewInList } from "../servers/newChannel.ts";
 import { usePreview } from "../servers/preview.ts";
 import {
   isPendingId,
@@ -112,6 +125,7 @@ import {
   PencilIcon,
   PhoneIcon,
   PlusIcon,
+  SearchIcon,
   SpeakerIcon,
   UserPlusIcon,
   UsersIcon,
@@ -137,6 +151,8 @@ import {
   type ChannelDialogState,
 } from "./ServerDialogs.tsx";
 import { ServerProfileDialog } from "./ServerProfileDialog.tsx";
+import { NAVIGATION_DRAWER_MAX_WIDTH } from "./WorkspaceNavigation.tsx";
+import { openSwitcher } from "./switcherOpen.ts";
 import "./shell.css";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -146,9 +162,12 @@ import { openReport } from "../reports/reportTarget.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { voice as voiceCatalog } from "../i18n/catalogs/voice.ts";
 import { trailingMarks } from "./channelRowMarks.ts";
+import { useMediaQuery } from "./useMediaQuery.ts";
+import { useShownChannel } from "./useShownChannel.ts";
 import { VoiceCrowdRow } from "./VoiceCrowdRow.tsx";
 import {
   silenced,
+  usePersonalRows,
   useSidebarRows,
   type ParticipantRow,
   type SidebarRow,
@@ -159,12 +178,6 @@ import { memberPicture } from "../people/displayName.ts";
 // their content to match under the same media query.
 const TOUCH_ROWS = "(pointer: coarse)";
 
-function subscribeTouchRows(notify: () => void) {
-  const media = window.matchMedia(TOUCH_ROWS);
-  media.addEventListener("change", notify);
-  return () => media.removeEventListener("change", notify);
-}
-
 function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
   if (row?.kind === "section") return 34;
   if (row?.kind === "category") return touch ? 44 : 34;
@@ -172,18 +185,19 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
     return touch ? 40 : 28;
   if (row?.kind === "empty") return 28;
   if (row?.kind === "status") return 22;
+  if (row?.kind === "divider") return 13;
   return touch ? 46 : 36;
 }
 
 /**
  * The entries of the server menu: invite for those who may, notifications,
- * the user's own name in the server (GEL-91, not from a preview), the roles
- * members choose themselves (GEL-163) and the rules (GEL-160), where there
- * are any, creating channels and categories for those who may, the settings (or the
- * member list) with the open flags for their moderators, the join requests
- * that wait (GEL-146) and pausing joins for moderators (GEL-157), and for
- * everyone but the owner reporting the server
- * and, last and red, leaving.
+ * how the user wants the channel list (GEL-182), the user's own name in the
+ * server (GEL-91, not from a preview), the roles members choose themselves
+ * (GEL-163) and the rules (GEL-160), where there are any, creating channels
+ * and categories for those who may, the settings (or the member list) with
+ * the open flags for their moderators, the join requests that wait (GEL-146)
+ * and pausing joins for moderators (GEL-157), and for everyone but the owner
+ * reporting the server and, last and red, leaving.
  */
 export function ServerMenuItems({
   server,
@@ -237,6 +251,16 @@ export function ServerMenuItems({
         {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
         {t("rowMenu.notificationSettings")}
       </button>
+      <ListOption
+        serverId={server.id}
+        option="hideMuted"
+        label={t("serverMenu.hideMuted")}
+      />
+      <ListOption
+        serverId={server.id}
+        option="avatarsOnly"
+        label={t("serverMenu.avatarsOnly")}
+      />
       {preview ? null : (
         <button
           type="button"
@@ -342,6 +366,39 @@ export function ServerMenuItems({
   );
 }
 
+/** A check entry of the server menu: one of the user's own options for the
+ * server's channel list. */
+function ListOption({
+  serverId,
+  option,
+  label,
+}: {
+  serverId: string;
+  option: Exclude<keyof ListOptions, "pinned">;
+  label: string;
+}) {
+  const userId = useUserId();
+  const checked = useListOptions(userId, serverId)[option];
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      className="shell-menu-item"
+      onClick={() =>
+        changeListOptions(userId, serverId, () => ({ [option]: !checked }))
+      }
+    >
+      {checked ? (
+        <CheckIcon size={16} />
+      ) : (
+        <span className="shell-menu-icon-space" aria-hidden="true" />
+      )}
+      {label}
+    </button>
+  );
+}
+
 export function ChannelSidebar({
   server,
   activeChannelId,
@@ -358,7 +415,7 @@ export function ChannelSidebar({
     s.serverId === server.id ? s.channelId : null,
   );
   const live = useVoiceRoster((s) => s.live[server.id] ?? EMPTY_LIVE);
-  const rows = useSidebarRows(server);
+  const rows = useSidebarRows(server, activeChannelId);
   const [channelDialog, setChannelDialog] = useState<ChannelDialogState | null>(
     null,
   );
@@ -372,13 +429,15 @@ export function ChannelSidebar({
   const [statusOf, setStatusOf] = useState<string | null>(null);
   const serverMenu = useMenuDetails();
   const serverMuted = useServerMuted(server.id);
-  const drawer = useNavigationDrawer();
-  // On a phone these open from the drawer: it goes first, so the dialog is
-  // not stacked on top of it and gives focus back to the drawer's button.
-  const fromDrawer = (open: () => void) => {
-    if (drawer.open) void drawer.hide().then(open);
-    else open();
-  };
+  const { closeFirst: fromDrawer, show: openDrawer } = useNavigationDrawer();
+  // A new voice channel is shown in the list: on a phone in its drawer. Not
+  // on the next page.
+  const phone = useMediaQuery(`(max-width: ${NAVIGATION_DRAWER_MAX_WIDTH}px)`);
+  const showing = useNewInList((s) => s.wanted !== null);
+  useEffect(() => {
+    if (showing && phone) openDrawer();
+  }, [showing, phone, openDrawer]);
+  useEffect(() => endShowInList, [pathname]);
   const invite = () => fromDrawer(() => setInviting(true));
   const leave = useLeaveFromMenu();
   // A new channel goes where the user is: the category of the channel open.
@@ -460,6 +519,12 @@ export function ChannelSidebar({
             />
           </nav>
         </details>
+        <IconButton
+          label={t("switcher.open")}
+          onClick={() => fromDrawer(openSwitcher)}
+        >
+          <SearchIcon />
+        </IconButton>
         {can(server, "create_invites") ? (
           <IconButton label={t("serverMenu.invite")} onClick={invite}>
             <LinkIcon />
@@ -487,6 +552,9 @@ export function ChannelSidebar({
         onEditChannel={(channel) =>
           fromDrawer(() => setChannelDialog({ mode: "edit", channel }))
         }
+        onDuplicateChannel={(channel) =>
+          fromDrawer(() => setChannelDialog({ mode: "duplicate", channel }))
+        }
         onCreateChannel={(categoryId) =>
           fromDrawer(() => setChannelDialog({ mode: "create", categoryId }))
         }
@@ -504,6 +572,9 @@ export function ChannelSidebar({
               serverId: channel.server_id,
             }),
           )
+        }
+        onCategoryNotifications={(category) =>
+          fromDrawer(() => openNotificationSettings(categoryTarget(category)))
         }
       />
 
@@ -567,12 +638,18 @@ type RowMenu =
   | { kind: "channel"; channel: Channel }
   | { kind: "category"; category: Category };
 
+const categoryTarget = (category: Category) => ({
+  scope: "category" as const,
+  id: category.id,
+  name: category.name,
+  serverId: category.server_id,
+});
+
 /** Rows the arrow keys stop at: those with a link or a button. */
-function navigable(row: SidebarRow, manageChannels: boolean): boolean {
+function navigable(row: SidebarRow): boolean {
   if (row.kind === "participant" || row.kind === "crowd") return true;
   if (row.kind === "channel") return !isPendingId(row.channel.id);
-  if (row.kind === "category")
-    return manageChannels && !isPendingId(row.category.id);
+  if (row.kind === "category") return !isPendingId(row.category.id);
   return false;
 }
 
@@ -584,11 +661,13 @@ export function ChannelList({
   liveChannels,
   manageChannels,
   onEditChannel,
+  onDuplicateChannel,
   onCreateChannel,
   onEditCategory,
   onOpenProfile,
   onSetStatus,
   onChannelNotifications,
+  onCategoryNotifications,
 }: {
   server: ServerDetail;
   rows: SidebarRow[];
@@ -597,6 +676,7 @@ export function ChannelList({
   liveChannels: LiveMap;
   manageChannels: boolean;
   onEditChannel: (channel: Channel) => void;
+  onDuplicateChannel: (channel: Channel) => void;
   onCreateChannel: (categoryId: string | null) => void;
   onEditCategory: (category: Category) => void;
   onOpenProfile: (memberId: string) => void;
@@ -604,11 +684,16 @@ export function ChannelList({
   onSetStatus: (channel: Channel) => void;
   /** The notification dialog of a text channel, from its menu. */
   onChannelNotifications: (channel: Channel) => void;
+  /** The notification dialog of a category, from its menu (GEL-171). */
+  onCategoryNotifications: (category: Category) => void;
 }) {
   const t = useT(shell);
   const seats = useVoiceRoster((s) => s.byServer[server.id] ?? EMPTY_OCCUPANCY);
   const calls = useVoiceRoster((s) => s.calls[server.id]);
   const self = useUserId();
+  const collapsed = useCollapsedCategories((s) =>
+    collapsedIn(s, self, server.id),
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   // The visible span of the list, for the bars at its edges.
   const [view, setView] = useState({ top: 0, bottom: 0 });
@@ -631,11 +716,22 @@ export function ChannelList({
   );
   const badges = useBadges();
   const reducedMotion = useReducedMotion();
-  const touch = useSyncExternalStore(
-    subscribeTouchRows,
-    () => window.matchMedia(TOUCH_ROWS).matches,
-    () => false,
-  );
+  const touch = useMediaQuery(TOUCH_ROWS);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const { unseen } = usePersonalRows(server, activeChannelId);
+  const order = useChannelMoves({
+    server,
+    userId: self,
+    rows,
+    unseen,
+    measured: () =>
+      rows.flatMap((row, index) => {
+        const at = virtualizer.measurementsCache[index];
+        return at ? [{ row, start: at.start, end: at.end }] : [];
+      }),
+    scrollTo: (index) => virtualizer.scrollToIndex(index),
+  });
+  const { keptIndex } = order;
   // Not on the React Compiler; the warning is about memoising its return value.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
@@ -646,9 +742,22 @@ export function ChannelList({
     overscan: 10,
     // The first rows render before the list is measured.
     initialRect: { width: 0, height: 600 },
+    rangeExtractor: (range) => {
+      const shown = defaultRangeExtractor(range);
+      return keptIndex < 0 || shown.includes(keptIndex)
+        ? shown
+        : [...shown, keptIndex].sort((a, b) => a - b);
+    },
   });
   // Cached row positions still use the previous pitch.
   useEffect(() => virtualizer.measure(), [touch, virtualizer]);
+  const scrollToRow = (index: number) =>
+    virtualizer.scrollToIndex(index, {
+      align: "center",
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  useShownChannel(server, rows, scrollRef, scrollToRow);
+  const shown = useNewInList((s) => s.shown);
   const deleteChannel = useDeleteChannel(server.id);
   const deleteCategory = useDeleteCategory(server.id);
   const navigate = useNavigate();
@@ -665,14 +774,14 @@ export function ChannelList({
   const hasChannel = rows.some((row) => row.kind === "channel");
   // The key hint is read once, on the list's first row, not on every Tab
   // stop.
-  const hintKey = rows.find((row) => navigable(row, manageChannels))?.key;
+  const hintKey = rows.find((row) => navigable(row))?.key;
   // The list is one Tab stop; ↑ and ↓ move between its rows.
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const items = virtualizer.getVirtualItems();
   const stop = listStop(
     items.flatMap((item) => {
       const row = rows[item.index];
-      return row && navigable(row, manageChannels) ? [row.key] : [];
+      return row && navigable(row) ? [row.key] : [];
     }),
     focusedKey,
     activeChannelId,
@@ -697,6 +806,8 @@ export function ChannelList({
   if (rows.length === 0) {
     if (!seesChannels(server))
       return <p className="sidebar-empty">{t("channels.noneVisible")}</p>;
+    if (server.channels.length > 0)
+      return <p className="sidebar-empty">{t("channels.allHidden")}</p>;
     if (!manageChannels)
       return <p className="sidebar-empty">{t("channels.emptyMember")}</p>;
     return (
@@ -793,11 +904,7 @@ export function ChannelList({
     const index = rows.findIndex(
       (row) => row.kind === "channel" && row.channel.id === hint.id,
     );
-    if (index >= 0)
-      virtualizer.scrollToIndex(index, {
-        align: "center",
-        behavior: reducedMotion ? "auto" : "smooth",
-      });
+    if (index >= 0) scrollToRow(index);
   };
 
   return (
@@ -806,6 +913,7 @@ export function ChannelList({
         ref={observe}
         className="sidebar-list-scroll"
         onScroll={(event) => measureView(event.currentTarget)}
+        {...order.list(() => rowsRef.current)}
       >
         <p id={rowHintId} className="sr-only">
           {t(
@@ -815,6 +923,7 @@ export function ChannelList({
           )}
         </p>
         <div
+          ref={rowsRef}
           role="list"
           aria-label={t("channels.label")}
           style={{ height: virtualizer.getTotalSize() }}
@@ -825,6 +934,7 @@ export function ChannelList({
             const row = rows[item.index];
             if (!row) return null;
             const hintId = row.key === hintKey ? rowHintId : undefined;
+            const moving = order.row(row);
             return (
               <div
                 key={item.key}
@@ -832,19 +942,33 @@ export function ChannelList({
                 role="listitem"
                 aria-setsize={rows.length}
                 aria-posinset={item.index + 1}
-                className="sidebar-virtual-row"
+                className={`sidebar-virtual-row${moving?.dragged ? " is-dragged" : ""}`}
+                {...moving?.drag}
+                onKeyDown={moving?.onKey}
                 onFocus={() => {
                   lastFocused.current = { key: row.key, index: item.index };
                   setFocusedKey(row.key);
                 }}
+                onBlur={endShowInList}
                 style={{ top: item.start, height: item.size }}
-                {...(navigable(row, manageChannels) ? LIST_ROW : {})}
+                {...(navigable(row) ? LIST_ROW : {})}
               >
                 {row.kind === "section" ? (
                   <h3 className="sidebar-section-heading">{row.label}</h3>
+                ) : row.kind === "divider" ? (
+                  <hr className="sidebar-divider" />
                 ) : row.kind === "category" ? (
                   <CategoryRow
                     category={row.category}
+                    collapsed={collapsed.includes(row.category.id)}
+                    onToggle={() =>
+                      toggleCategory(
+                        self,
+                        server.id,
+                        row.category.id,
+                        server.categories,
+                      )
+                    }
                     manage={manageChannels}
                     coarse={touch}
                     stop={row.key === stop}
@@ -865,6 +989,7 @@ export function ChannelList({
                   <ChannelRow
                     channel={row.channel}
                     active={row.channel.id === activeChannelId}
+                    shown={row.channel.id === shown}
                     inVoice={row.channel.id === voiceChannelId}
                     live={Object.keys(
                       liveChannels[row.channel.id] ?? EMPTY_LIVE_PEOPLE,
@@ -928,6 +1053,13 @@ export function ChannelList({
               </div>
             );
           })}
+          {order.dropTop === null ? null : (
+            <div
+              className="sidebar-drop-line"
+              style={{ top: order.dropTop }}
+              aria-hidden="true"
+            />
+          )}
         </div>
         {touch && holdHint ? (
           // Screen readers have each row's actions button instead.
@@ -940,14 +1072,22 @@ export function ChannelList({
             key={menu.kind === "channel" ? menu.channel.id : menu.category.id}
             menu={menu}
             manage={manageChannels}
+            moves={order.moves(
+              menu.kind,
+              menu.kind === "channel" ? menu.channel.id : menu.category.id,
+            )}
+            pinned={menu.kind === "channel" && order.isPinned(menu.channel.id)}
+            onPin={(channel) => order.pin(channel.id)}
             anchor={menuAnchor}
             onClose={() => setMenu(null)}
             onAdd={(category) => onCreateChannel(category.id)}
             onEditCategory={onEditCategory}
             onDeleteCategory={(category) => void removeCategory(category)}
             onEditChannel={onEditChannel}
+            onDuplicateChannel={onDuplicateChannel}
             onDeleteChannel={(channel) => void removeChannel(channel)}
             onNotifications={onChannelNotifications}
+            onCategoryNotifications={onCategoryNotifications}
             status={
               menu.kind === "channel" && menu.channel.kind === "voice"
                 ? statusRights(server, menu.channel.id, seats, calls, self)
@@ -982,6 +1122,12 @@ export function ChannelList({
       ) : null}
       {edges.below ? (
         <EdgeBar edge="below" hint={edges.below} onClick={reveal} />
+      ) : null}
+      {/* Where the row moved last went (GEL-174). */}
+      {order.offered ? (
+        <div role="status" className="sr-only">
+          <span key={order.placed.moves}>{order.placed.text}</span>
+        </div>
       ) : null}
     </div>
   );
@@ -1022,20 +1168,27 @@ function EdgeBar({
  * A row's menu: from its "…" button, a right click, a long press or
  * Umschalt+F10. A voice channel's "Beitreten" and "Kanal öffnen" first, the
  * channel's notifications (a voice channel's are those of its chat), "Link
- * kopieren", then what managers may do; deleting comes last. The status of a
+ * kopieren", "Kanal anheften", or "Lösen" with the moves among the pinned
+ * channels (GEL-182), then what managers may do: editing, moving up and down
+ * (GEL-174) and last deleting. The status of a
  * voice channel's call (GEL-162) comes after opening it.
  */
 function SidebarRowMenu({
   menu,
   manage,
+  moves,
+  pinned,
+  onPin,
   anchor,
   onClose,
   onAdd,
   onEditCategory,
   onDeleteCategory,
   onEditChannel,
+  onDuplicateChannel,
   onDeleteChannel,
   onNotifications,
+  onCategoryNotifications,
   status,
   onSetStatus,
   onOpen,
@@ -1043,14 +1196,22 @@ function SidebarRowMenu({
 }: {
   menu: RowMenu;
   manage: boolean;
+  /** Among the pinned channels for one of them, else in the order for
+   * everyone; `null` where the user cannot move the row. */
+  moves: Moves | null;
+  /** The menu's channel is pinned. */
+  pinned: boolean;
+  onPin: (channel: Channel) => void;
   anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
   onAdd: (category: Category) => void;
   onEditCategory: (category: Category) => void;
   onDeleteCategory: (category: Category) => void;
   onEditChannel: (channel: Channel) => void;
+  onDuplicateChannel: (channel: Channel) => void;
   onDeleteChannel: (channel: Channel) => void;
   onNotifications: (channel: Channel) => void;
+  onCategoryNotifications: (category: Category) => void;
   /** What the user may do with the voice channel's status. */
   status: ReturnType<typeof statusRights> | null;
   onSetStatus: (channel: Channel) => void;
@@ -1061,15 +1222,11 @@ function SidebarRowMenu({
 }) {
   const t = useT(shell);
   const tv = useT(voiceCatalog);
+  const categoriesSupported = useCategoriesSupported((s) => s.supported);
   if (menu.kind === "category") {
     const { category } = menu;
-    return (
-      <RowMenu
-        open
-        onClose={onClose}
-        anchor={anchor}
-        label={t("rowMenu.categoryLabel", { name: category.name })}
-        entries={[
+    const managing: MenuEntry[] = manage
+      ? [
           {
             kind: "item",
             label: t("rowMenu.createChannelHere"),
@@ -1082,6 +1239,7 @@ function SidebarRowMenu({
             icon: "pencil",
             onSelect: () => onEditCategory(category),
           },
+          ...(moves ? moveEntries(moves) : []),
           { kind: "separator" },
           {
             kind: "item",
@@ -1090,7 +1248,28 @@ function SidebarRowMenu({
             danger: true,
             onSelect: () => onDeleteCategory(category),
           },
-        ]}
+        ]
+      : [];
+    const label = t("rowMenu.categoryLabel", { name: category.name });
+    // A v0.30 server knows no category settings (remove in v0.32).
+    if (!categoriesSupported)
+      return (
+        <RowMenu
+          open
+          onClose={onClose}
+          anchor={anchor}
+          label={label}
+          entries={managing}
+        />
+      );
+    return (
+      <NotificationRowMenu
+        target={categoryTarget(category)}
+        label={label}
+        anchor={anchor}
+        onClose={onClose}
+        extra={managing}
+        onSettings={() => onCategoryNotifications(category)}
       />
     );
   }
@@ -1103,6 +1282,13 @@ function SidebarRowMenu({
           icon: "pencil",
           onSelect: () => onEditChannel(channel),
         },
+        {
+          kind: "item",
+          label: t("rowMenu.duplicateChannel"),
+          icon: "copy",
+          onSelect: () => onDuplicateChannel(channel),
+        },
+        ...(moves && !pinned ? moveEntries(moves) : []),
         { kind: "separator" },
         {
           kind: "item",
@@ -1161,6 +1347,15 @@ function SidebarRowMenu({
         }),
       ),
   };
+  const pinning: MenuEntry[] = [
+    {
+      kind: "item",
+      label: t(pinned ? "rowMenu.unpinChannel" : "rowMenu.pinChannel"),
+      icon: "pin",
+      onSelect: () => onPin(channel),
+    },
+    ...(moves && pinned ? moveEntries(moves) : []),
+  ];
   return (
     <NotificationRowMenu
       target={{
@@ -1174,7 +1369,7 @@ function SidebarRowMenu({
       anchor={anchor}
       onClose={onClose}
       lead={[...joining, ...opening, ...statusEntries]}
-      extra={[sharing, ...managing]}
+      extra={[sharing, ...pinning, ...managing]}
       onSettings={() => onNotifications(channel)}
     />
   );
@@ -1387,8 +1582,11 @@ export function ParticipantRowView({
   );
 }
 
+/** A category: its name folds its channels away and back (GEL-171). */
 function CategoryRow({
   category,
+  collapsed,
+  onToggle,
   manage,
   coarse,
   stop,
@@ -1398,6 +1596,8 @@ function CategoryRow({
   onMenu,
 }: {
   category: Category;
+  collapsed: boolean;
+  onToggle: () => void;
   manage: boolean;
   coarse: boolean;
   stop: boolean;
@@ -1409,7 +1609,12 @@ function CategoryRow({
 }) {
   const t = useT(shell);
   const pending = isPendingId(category.id);
-  const actions = manage && !pending;
+  // On a v0.30 server only who manages channels has a menu here (remove in
+  // v0.32).
+  const supported = useCategoriesSupported((s) => s.supported);
+  const actions = !pending && (manage || supported);
+  const { mute, level } = useCategorySetting(category.id);
+  const bell = useRowBell(rowBell(mute, level));
   const roving = useRovingRow(actions, stop);
   const hold = useHoldMenu(actions ? onMenu : undefined);
   return (
@@ -1419,43 +1624,61 @@ function CategoryRow({
         pending ? "opacity-50" : "",
         menuOpen ? "is-menu-open" : "",
       ].join(" ")}
-      {...hold}
       {...roving.keys}
       {...(actions ? rowMenuKeys(onMenu, roving.keys.onKeyDown) : {})}
     >
-      <h3 className="sidebar-category-name">{category.name}</h3>
+      <h3 className="sidebar-category-heading">
+        <button
+          type="button"
+          className="sidebar-category-toggle"
+          aria-expanded={!collapsed}
+          aria-describedby={
+            [hintId, bell.describedBy].filter(Boolean).join(" ") || undefined
+          }
+          disabled={pending}
+          tabIndex={roving.tabIndex(0)}
+          {...hold}
+          {...bell.focus}
+          onClick={onToggle}
+          {...ROW_ITEM}
+        >
+          <ChevronIcon size={12} className="sidebar-category-chevron" />
+          <span className="sidebar-category-name">{category.name}</span>
+          {bell.icon}
+        </button>
+      </h3>
       {!actions ? null : coarse ? (
         <span className={TOUCH_ACTIONS}>
           <IconButton
             label={t("category.actionsLabel", { name: category.name })}
             onClick={(event) => onMenu(event.currentTarget)}
             small
-            describedBy={hintId}
-            tabIndex={roving.tabIndex(0)}
+            expanded={menuOpen}
+            tabIndex={roving.tabIndex(1)}
           >
             <MoreIcon size={18} />
           </IconButton>
         </span>
       ) : (
-        // The row's only way in from the keyboard: these stay focusable
-        // (only faded) while out of sight. Renaming and deleting are in the
-        // menu.
+        // These stay focusable (only faded) while out of sight. Renaming
+        // and deleting are in the menu.
         <span className={HOVER_ACTIONS}>
-          <IconButton
-            label={t("category.createChannelLabel", { name: category.name })}
-            onClick={onAdd}
-            small
-            describedBy={hintId}
-            tabIndex={roving.tabIndex(0)}
-          >
-            <PlusIcon size={14} />
-          </IconButton>
+          {manage ? (
+            <IconButton
+              label={t("category.createChannelLabel", { name: category.name })}
+              onClick={onAdd}
+              small
+              tabIndex={roving.tabIndex(1)}
+            >
+              <PlusIcon size={14} />
+            </IconButton>
+          ) : null}
           <IconButton
             label={t("category.actionsLabel", { name: category.name })}
             onClick={(event) => onMenu(event.currentTarget)}
             small
             expanded={menuOpen}
-            tabIndex={roving.tabIndex(1)}
+            tabIndex={roving.tabIndex(manage ? 2 : 1)}
           >
             <MoreIcon size={14} />
           </IconButton>
@@ -1468,6 +1691,7 @@ function CategoryRow({
 export function ChannelRow({
   channel,
   active,
+  shown = false,
   inVoice,
   live,
   occupancy,
@@ -1483,6 +1707,8 @@ export function ChannelRow({
 }: {
   channel: Channel;
   active: boolean;
+  /** Just created: it stands out while it has the focus (GEL-178). */
+  shown?: boolean;
   inVoice: boolean;
   /** Who is live in this voice channel. */
   live: readonly string[];
@@ -1591,6 +1817,7 @@ export function ChannelRow({
     mute && text ? "is-muted" : "",
     inVoice ? "is-in-voice" : "",
     menuOpen ? "is-menu-open" : "",
+    shown ? "is-shown" : "",
   ]
     .filter(Boolean)
     .join(" ");

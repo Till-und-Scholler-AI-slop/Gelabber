@@ -288,14 +288,13 @@ mod tests {
     use super::DELETE;
     use crate::app::testkit::{
         FakeApi, HOME, Reply, click_last, click_role, film_night, launcher, member_workspace,
-        v029_session, wait_for, wait_for_label, wait_for_text, wait_until_idle, workspace,
+        wait_for, wait_for_label, wait_for_text, wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::settings::controls;
 
     const CREATE: &str = "Vorlagenlink erstellen";
-    const LIMITED: &str =
-        "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:";
+    const LIMITED: &str = "Wer den Link hat, sieht auch Namen und Themen dieser eingeschränkten Kanäle und Kategorien:";
 
     /// Wohnzimmer with [`film_night`]'s structure, keeping its link as the
     /// server does.
@@ -356,20 +355,14 @@ mod tests {
         wait_for_label(&mut h, CREATE);
     }
 
-    /// A v0.29 server has no template links (remove in v0.31).
     #[test]
-    fn only_the_owner_has_the_section_and_not_on_v029() {
+    fn only_the_owner_has_the_section() {
         let _config = TempConfig::new("server-template-hidden");
-        let member = FakeApi::start(true, |method, path, _| member_workspace(method, path));
-        let old = FakeApi::start(true, |method, path, _| {
-            v029_session(method, path).or_else(|| workspace(method, path))
-        });
-        for api in [member, old] {
-            let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
-            wait_for_label(&mut h, "Gefahrenzone");
-            wait_until_idle(&mut h);
-            assert!(h.query_by_label("Vorlagen").is_none());
-            assert!(!api.saw(&format!("GET /servers/{HOME}/template")));
-        }
+        let api = FakeApi::start(true, |method, path, _| member_workspace(method, path));
+        let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut h, "Gefahrenzone");
+        wait_until_idle(&mut h);
+        assert!(h.query_by_label("Vorlagen").is_none());
+        assert!(!api.saw(&format!("GET /servers/{HOME}/template")));
     }
 }

@@ -22,6 +22,7 @@ mod avatars;
 mod blocks;
 mod bookmarks;
 mod channel_access;
+mod channel_positions;
 mod chat_workflows;
 mod client_version;
 mod device_sign_in;

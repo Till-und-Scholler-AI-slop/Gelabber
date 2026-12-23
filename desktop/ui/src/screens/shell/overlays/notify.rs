@@ -1,8 +1,9 @@
 //! `NotificationSettingsDialog` (components/NotificationSettingsDialog.tsx,
 //! notificationSettings.css): the row of mute chips or the running mute,
-//! the level of a server or channel, a server's switch for `@everyone`, its
-//! voice push and its channels with a setting of their own (GEL-207), and
-//! "Als gelesen markieren" beside "Fertig". Every choice is saved at once. The row menus (row_menu.rs)
+//! the level of a server, category (GEL-171) or channel, a server's switch
+//! for `@everyone`, its voice push and its categories and channels with a
+//! setting of their own (GEL-207), and "Als gelesen markieren" beside
+//! "Fertig". Every choice is saved at once. The row menus (row_menu.rs)
 //! offer the same choices and share what is here.
 
 use chrono::{DateTime, Datelike, Local, Utc};
@@ -16,7 +17,7 @@ use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::settings::controls::{place, radio_mark};
+use crate::screens::settings::controls::{self, place, radio_mark};
 use crate::screens::shell::common::paint_mid;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
@@ -27,9 +28,9 @@ use crate::widgets::{Button, ButtonSize, Modal, Switch, eased, focus_ring, keybo
 pub struct Target {
     pub scope: SettingScope,
     pub id: Uuid,
-    /// "#allgemein", a server's or a person's name.
+    /// "#allgemein", a server's, a category's or a person's name.
     pub name: String,
-    /// A server channel inherits from this server.
+    /// A server channel or a category inherits from this server.
     pub server: Option<Uuid>,
     pub dm: bool,
     /// Every conversation (the rail's home tile, whose menu only marks
@@ -69,6 +70,13 @@ impl Target {
             dm: false,
             all_dms: false,
             voice_chat: false,
+        }
+    }
+
+    pub fn category(id: Uuid, server: Uuid, name: String) -> Self {
+        Self {
+            scope: SettingScope::Category,
+            ..Self::channel(id, server, name)
         }
     }
 
@@ -339,18 +347,22 @@ impl Setting {
 }
 
 /// What a target without a level of its own follows (GEL-203), as the
-/// server works it out: a channel its server's own level, else the
-/// server's default; a server its default.
+/// server works it out: a channel its category's level (GEL-171); without
+/// one, and a category, the server's own level, else the server's default;
+/// a server its default.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Follows {
+    Category(NotificationLevel),
     Server(NotificationLevel),
     Default(NotificationLevel),
 }
 
 impl Follows {
-    /// The choice's label: "Wie der Server (…)", "Server-Standard: …".
+    /// The choice's label: "Wie die Kategorie (…)", "Wie der Server (…)",
+    /// "Server-Standard: …".
     pub fn label(self) -> String {
         match self {
+            Self::Category(level) => texts::level_inherit_category(level_name(level)),
             Self::Server(level) => texts::level_inherit(level_name(level)),
             Self::Default(level) => texts::level_server_default(level_name(level)),
         }
@@ -371,9 +383,63 @@ pub(crate) fn follows(s: &gelabber_client::State, target: &Target) -> Option<Fol
         Some(Follows::Default(default(target.id)))
     } else {
         let server = target.server?;
+        if let Some(level) = category_setting(s, target).and_then(|(_, own)| own.level) {
+            return Some(Follows::Category(level));
+        }
         let own = setting_of(s, SettingScope::Server, server).level;
         Some(Follows::Server(own.unwrap_or_else(|| default(server))))
     }
+}
+
+/// The category a channel `target` is in, with its setting.
+fn category_setting(s: &gelabber_client::State, target: &Target) -> Option<(Uuid, Setting)> {
+    if target.scope != SettingScope::Channel {
+        return None;
+    }
+    let id = s.category_of(target.server?, target.id)?;
+    Some((id, setting_of(s, SettingScope::Category, id)))
+}
+
+/// What a target is in and whose mute silences it too: its server
+/// (GEL-199), or a channel's category (GEL-171).
+#[derive(Clone, Debug)]
+pub(crate) struct MutedAbove {
+    pub scope: SettingScope,
+    pub id: Uuid,
+    pub name: String,
+    pub setting: Setting,
+}
+
+/// The server or category whose mute silences `target` at `now`. The server
+/// first: while it is muted, lifting the category's mute would change
+/// nothing you notice.
+pub(crate) fn muted_above(
+    s: &gelabber_client::State,
+    target: &Target,
+    now: DateTime<Utc>,
+) -> Option<MutedAbove> {
+    let server = target.server?;
+    let setting = setting_of(s, SettingScope::Server, server);
+    if setting.is_muted(now) {
+        return Some(MutedAbove {
+            scope: SettingScope::Server,
+            id: server,
+            name: s.server(server).map(|v| v.name.clone()).unwrap_or_default(),
+            setting,
+        });
+    }
+    let (id, setting) = category_setting(s, target)?;
+    let own = setting_of(s, target.scope, target.id);
+    (own.level.is_none() && setting.is_muted(now)).then(|| MutedAbove {
+        scope: SettingScope::Category,
+        id,
+        name: s
+            .raw_detail(server)
+            .and_then(|d| d.categories.iter().find(|c| c.id == id))
+            .map(|c| c.name().to_owned())
+            .unwrap_or_default(),
+        setting,
+    })
 }
 
 /// "Stumm bis 14:30 Uhr" or "Stumm, bis du es aufhebst".
@@ -402,22 +468,19 @@ pub(crate) fn row_bell(
 /// A toast's "Rückgängig" (GEL-195): saves `before` back, with no notice
 /// of its own.
 pub(crate) fn undo(client: &gelabber_client::Client, before: &NotificationSetting) {
-    let target = match before.scope {
-        SettingScope::Server => SettingTarget::Server(before.id),
-        SettingScope::Channel => SettingTarget::Channel(before.id),
-    };
     let body = Setting::from(before).restore(client.http().server_now());
-    client.set_notifications_from_menu(target, body, None);
+    client.set_notifications_from_menu(setting_target(before.scope, before.id), body, None);
 }
 
 /// What the target means to "Als gelesen markieren".
 pub(crate) fn read_target(target: &Target) -> ReadTarget {
     if target.all_dms {
-        ReadTarget::All(ReadScope::Dms)
-    } else if target.scope == SettingScope::Server {
-        ReadTarget::Server(target.id)
-    } else {
-        ReadTarget::Conversation(target.id)
+        return ReadTarget::All(ReadScope::Dms);
+    }
+    match target.scope {
+        SettingScope::Server => ReadTarget::Server(target.id),
+        SettingScope::Category => ReadTarget::Category(target.id),
+        SettingScope::Channel => ReadTarget::Conversation(target.id),
     }
 }
 
@@ -425,12 +488,16 @@ pub(crate) fn read_target(target: &Target) -> ReadTarget {
 pub(crate) fn has_unread(s: &gelabber_client::State, target: &Target) -> bool {
     s.read.values().any(|r| {
         r.unread_count > 0
-            && if target.all_dms {
-                r.server_id.is_none()
-            } else if target.scope == SettingScope::Server {
-                r.server_id == Some(target.id)
-            } else {
-                r.channel_id == target.id
+            && match target.scope {
+                _ if target.all_dms => r.server_id.is_none(),
+                SettingScope::Server => r.server_id == Some(target.id),
+                SettingScope::Category => {
+                    r.server_id == target.server
+                        && r.server_id
+                            .and_then(|server| s.category_of(server, r.channel_id))
+                            .is_some_and(|category| category == target.id)
+                }
+                SettingScope::Channel => r.channel_id == target.id,
             }
     })
 }
@@ -449,10 +516,11 @@ pub(crate) fn mark_everything_read(client: &gelabber_client::Client) {
     );
 }
 
-pub(crate) fn setting_target(target: &Target) -> SettingTarget {
-    match target.scope {
-        SettingScope::Server => SettingTarget::Server(target.id),
-        SettingScope::Channel => SettingTarget::Channel(target.id),
+pub(crate) fn setting_target(scope: SettingScope, id: Uuid) -> SettingTarget {
+    match scope {
+        SettingScope::Server => SettingTarget::Server(id),
+        SettingScope::Category => SettingTarget::Category(id),
+        SettingScope::Channel => SettingTarget::Channel(id),
     }
 }
 
@@ -477,44 +545,76 @@ impl From<&NotificationSetting> for Setting {
     }
 }
 
-/// A channel of a server with a setting of its own (GEL-207).
+/// A server, or a category (GEL-171) or channel of one, with a setting of
+/// its own (GEL-207).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct OwnChannel {
+pub(crate) struct OwnSetting {
+    pub scope: SettingScope,
     pub id: Uuid,
-    /// "#allgemein", a voice channel's name alone.
+    /// "#allgemein"; the name alone of anything but a text channel.
     pub name: String,
+    /// Its level's name, or what it follows.
+    pub level: String,
     pub setting: Setting,
 }
 
-/// The channels of `server` with a setting of their own, in the sidebar's
-/// order. One the member does not see or that is gone is not in the
-/// server's detail, and so not listed.
-pub(crate) fn own_channels(s: &gelabber_client::State, server: Uuid) -> Vec<OwnChannel> {
+/// The categories and channels of `server` with a setting of their own, in
+/// the sidebar's order. One the member does not see or that is gone is not
+/// in the server's detail, and so not listed.
+pub(crate) fn own_settings(s: &gelabber_client::State, server: Uuid) -> Vec<OwnSetting> {
+    use crate::screens::shell::channel_sidebar::{Listed, listed};
     let Some(detail) = s.raw_detail(server) else {
         return Vec::new();
     };
-    crate::screens::shell::channel_sidebar::channel_order(detail)
+    listed(detail)
         .into_iter()
-        .filter_map(|id| {
-            let row = s
-                .notification_settings
-                .iter()
-                .find(|r| r.scope == SettingScope::Channel && r.id == id)?;
-            let channel = detail.channels.iter().find(|c| c.id == id)?;
-            let name = match channel.kind {
-                ChannelKind::Voice => channel.name().to_owned(),
-                _ => format!("#{}", channel.name()),
+        .filter_map(|item| {
+            let target = match item {
+                Listed::Category(c) => Target::category(c.id, server, c.name().to_owned()),
+                Listed::Channel(c) if c.kind == ChannelKind::Voice => {
+                    Target::channel(c.id, server, c.name().to_owned())
+                }
+                Listed::Channel(c) => Target::channel(c.id, server, format!("#{}", c.name())),
+                Listed::Section | Listed::Empty => return None,
             };
-            Some(OwnChannel {
-                id,
-                name,
-                setting: Setting::from(row),
-            })
+            own_setting(s, target)
         })
         .collect()
 }
 
-/// A channel's reset from its server's dialog: it follows the server again.
+/// The servers with a setting of their own, in the rail's order (GEL-210).
+pub(crate) fn own_server_settings(s: &gelabber_client::State) -> Vec<OwnSetting> {
+    s.servers
+        .iter()
+        .filter_map(|server| {
+            let target = Target::server(server.id, &server.name);
+            own_setting(s, target)
+        })
+        .collect()
+}
+
+/// The setting `target` has of its own, if it has one.
+fn own_setting(s: &gelabber_client::State, target: Target) -> Option<OwnSetting> {
+    let setting = s
+        .notification_settings
+        .iter()
+        .find(|r| r.scope == target.scope && r.id == target.id)
+        .map(Setting::from)?;
+    let level = match setting.level {
+        Some(level) => level_name(level).to_owned(),
+        None => follows(s, &target).map(Follows::label).unwrap_or_default(),
+    };
+    Some(OwnSetting {
+        scope: target.scope,
+        id: target.id,
+        name: target.name,
+        level,
+        setting,
+    })
+}
+
+/// A reset from a server's dialog: the category or channel follows what is
+/// above it again.
 fn reset_body() -> NotificationSettingBody {
     NotificationSettingBody {
         level: None,
@@ -533,13 +633,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let now = app.client.http().server_now();
     let target = d.target.clone();
     let server_scope = target.scope == SettingScope::Server && !target.all_dms;
-    let (own, server, follows, op, failures, unread, marked, account_live, channels) =
+    let (own, above, follows, op, failures, unread, marked, account_live, inside) =
         app.client.with_state(|s| {
             (
                 setting_of(s, target.scope, target.id),
-                target
-                    .server
-                    .map(|id| setting_of(s, SettingScope::Server, id)),
+                muted_above(s, &target, now),
                 follows(s, &target),
                 s.op("notifications").cloned(),
                 s.failures("notifications"),
@@ -547,7 +645,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
                 s.op(MARK_OP).cloned(),
                 s.notification_privacy.is_none_or(|p| p.live_notices),
                 if server_scope {
-                    own_channels(s, target.id)
+                    own_settings(s, target.id)
                 } else {
                     Vec::new()
                 },
@@ -581,11 +679,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     }
     let saving = d.saving.is_some();
     let muted = own.is_muted(now);
-    let server_muted = server.is_some_and(|s| s.is_muted(now));
     let mut save: Option<NotificationSettingBody> = None;
-    let mut reset: Option<Uuid> = None;
+    let mut reset: Option<SettingTarget> = None;
     let mut done = false;
     let mut mark = false;
+    let mut to_settings = false;
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-notify-open"));
     let title = texts::dialog_title_for(&target.name);
     let output = Modal::new("notification-settings", &title).show(
@@ -617,13 +715,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
                     });
                 }
                 let mut hint = if target.dm {
-                    texts::dialog_mute_hint_dm().to_owned()
+                    texts::dialog_mute_hint_dm()
+                } else if target.scope == SettingScope::Category {
+                    texts::dialog_mute_hint_category()
                 } else {
-                    texts::dialog_mute_hint_channel().to_owned()
-                };
-                if server_muted {
+                    texts::dialog_mute_hint_channel()
+                }
+                .to_owned();
+                if let Some(above) = &above {
                     hint.push(' ');
-                    hint.push_str(texts::dialog_server_muted());
+                    hint.push_str(if above.scope == SettingScope::Category {
+                        texts::dialog_category_muted()
+                    } else {
+                        texts::dialog_server_muted()
+                    });
                 }
                 let w = ui.available_width();
                 let block = Block::wrapped(ui, &hint, text::META, c.muted, w);
@@ -682,8 +787,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
                     // GEL-235: what holds now, the account's and the
                     // level's included; a change is the server's own.
                     let default = match follows {
-                        Some(Follows::Default(level) | Follows::Server(level)) => level,
-                        None => NotificationLevel::All,
+                        Some(Follows::Default(level)) => level,
+                        _ => NotificationLevel::All,
                     };
                     let live = own.live_shown(account_live, default);
                     let (label, hint) = (texts::live_notices(), texts::live_notices_hint_server());
@@ -691,38 +796,31 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
                         save = Some(own.with_live(on, now));
                     }
                 });
-                // The channels with a setting of their own (GEL-207).
+                // The categories and channels with a setting of their own
+                // (GEL-207, GEL-171).
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     text::label(ui, texts::dialog_channels_legend(), HEAD, c.text);
-                    if channels.is_empty() {
+                    if inside.is_empty() {
                         let w = ui.available_width();
                         let none = texts::dialog_channels_none();
                         let block = Block::wrapped(ui, none, text::META, c.muted, w);
                         let shown = text::show(ui, &block);
                         crate::widgets::announce(&shown, egui::Role::Label, none);
                     }
-                    // A channel without a level follows this server's.
-                    let inherit = match follows {
-                        Some(Follows::Default(default)) => {
-                            Follows::Server(own.level.unwrap_or(default)).label()
-                        }
-                        _ => String::new(),
-                    };
-                    for channel in &channels {
-                        let level = channel
-                            .setting
-                            .level
-                            .map_or_else(|| inherit.clone(), |l| level_name(l).to_owned());
-                        let mute = channel
-                            .setting
-                            .is_muted(now)
-                            .then(|| muted_line(channel.setting.until));
-                        if own_channel_row(ui, channel, &level, mute.as_deref(), saving) {
-                            reset = Some(channel.id);
+                    for row in &inside {
+                        let name = texts::dialog_channel_reset_label(&row.name);
+                        let button = Button::new(texts::dialog_channel_reset())
+                            .name(&name)
+                            .disabled(saving);
+                        if own_setting_row(ui, row, now, button) {
+                            reset = Some(setting_target(row.scope, row.id));
                         }
                     }
                 });
+            }
+            if server_scope && controls::link_line(ui, "notify-all", texts::dialog_all_settings()) {
+                to_settings = true;
             }
             if let Some(error) = d.error {
                 let w = ui.available_width();
@@ -763,8 +861,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
         ctx.request_repaint();
     }
     let sent = save
-        .map(|body| (setting_target(&target), body))
-        .or_else(|| reset.map(|id| (SettingTarget::Channel(id), reset_body())));
+        .map(|body| (setting_target(target.scope, target.id), body))
+        .or_else(|| reset.map(|to| (to, reset_body())));
     if let Some((to, body)) = sent {
         app.client.set_notifications(to, body);
         d.saving = Some((time, false));
@@ -772,7 +870,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
         d.error = None;
         d.failures = failures;
     }
-    !(output.close_requested || done)
+    if to_settings {
+        crate::screens::settings::go(&ctx, app, "/settings/notifications");
+    }
+    !(output.close_requested || done || to_settings)
 }
 
 /// `Switch` with label and description (`.ui-choice-row--between`): at
@@ -827,26 +928,27 @@ fn labeled_switch(
     changed.then_some(value)
 }
 
-/// A channel with a setting of its own (GEL-207): its name, its level and
-/// a running mute in muted meta lines under it, and "Zurücksetzen" on the
-/// right, named after the channel. Whether that was pressed.
-fn own_channel_row(
+/// What has a setting of its own (GEL-207): its name, its level and a
+/// running mute in muted meta lines under it, and `button` on the right.
+/// Whether that was pressed.
+pub(crate) fn own_setting_row(
     ui: &mut Ui,
-    channel: &OwnChannel,
-    level: &str,
-    mute: Option<&str>,
-    disabled: bool,
+    row: &OwnSetting,
+    now: DateTime<Utc>,
+    button: Button<'_>,
 ) -> bool {
+    let button = button.size(ButtonSize::Sm);
+    let muted = row.setting.is_muted(now);
+    let mute = muted.then(|| muted_line(row.setting.until));
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let label = texts::dialog_channel_reset();
-    let button_w = Block::single(ui, label, text::UI, c.text).width() + 26.0;
+    let button_w = button.natural_width(ui);
     let text_w = (width - button_w - 12.0).max(0.0);
-    let lines: Vec<(&str, Block)> = [(channel.name.as_str(), text::UI, c.text)]
+    let lines: Vec<(&str, Block)> = [(row.name.as_str(), text::UI, c.text)]
         .into_iter()
         .chain(
-            [Some(level), mute]
+            [Some(row.level.as_str()), mute.as_deref()]
                 .into_iter()
                 .flatten()
                 .map(|t| (t, text::META, c.muted)),
@@ -863,7 +965,7 @@ fn own_channel_row(
             Vec2::new(block.width(), block.height()),
         );
         block.paint(ui.painter(), at.min);
-        let id = ui.scope_id().with(("notify-own-channel", channel.id, i));
+        let id = ui.scope_id().with(("notify-own-channel", row.id, i));
         crate::widgets::announce(
             &ui.interact(at, id, Sense::hover()),
             egui::Role::Label,
@@ -875,22 +977,10 @@ fn own_channel_row(
         pos2(rect.right() - button_w, rect.center().y - 16.0),
         Vec2::new(button_w, 32.0),
     );
-    let name = texts::dialog_channel_reset_label(&channel.name);
-    place(
-        ui,
-        UiBuilder::new()
-            .max_rect(at)
-            .id_salt(("notify-reset", channel.id)),
-        |ui| {
-            ui.add(
-                Button::new(label)
-                    .name(&name)
-                    .size(ButtonSize::Sm)
-                    .disabled(disabled),
-            )
-            .clicked()
-        },
-    )
+    let at = UiBuilder::new()
+        .max_rect(at)
+        .id_salt(("notify-own-button", row.id));
+    place(ui, at, |ui| ui.add(button).clicked())
 }
 
 /// Items of `natural` width in 32 tall lines (`flex: 1 0 auto` in a
@@ -1455,7 +1545,7 @@ mod tests {
         assert_eq!(rows("Nichts"), 1);
         assert!(
             harness
-                .query_by_label("Alle Kanäle folgen dem Server.")
+                .query_by_label("Alle Kategorien und Kanäle folgen dem Server.")
                 .is_none()
         );
     }
@@ -1484,7 +1574,10 @@ mod tests {
                 serde_json::json!({"level": null, "muted": false})
             )]
         );
-        wait_for_label(&mut harness, "Alle Kanäle folgen dem Server.");
+        wait_for_label(
+            &mut harness,
+            "Alle Kategorien und Kanäle folgen dem Server.",
+        );
     }
 
     /// A channel follows its server's default while the server has no

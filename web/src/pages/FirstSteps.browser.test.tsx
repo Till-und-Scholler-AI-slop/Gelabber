@@ -34,6 +34,13 @@ const NEW: ServerDetail = {
   default_notify_level: "all",
   afk_channel_id: null,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   afk_timeout_s: 900,
   id: "s1",
   name: "Werkstatt",
@@ -49,16 +56,19 @@ const NEW: ServerDetail = {
   joins_pause: null,
   categories: [],
   channels: [channel("allgemein", moment(3)), channel("Wohnzimmer", moment(5))],
-  members: [{ user_id: "u1" } as Member],
+  members: [{ user_id: "u1", name: "Ada" } as Member],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 const DONE: ServerDetail = {
   ...NEW,
   icon_url: "/api/server-icons/1",
   welcome: { text: "Hallo", updated_at: created_at },
   channels: [...NEW.channels, channel("spiele", moment(5000))],
-  members: [...NEW.members, { user_id: "u2" } as Member],
+  members: [...NEW.members, { user_id: "u2", name: "Bea" } as Member],
 };
 
 beforeEach(() => {

@@ -68,6 +68,9 @@ const detail = (serverId: string) => ({
   categories: [],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
   members: PEOPLE.map((name) => ({
     user_id: id(name),
     name,

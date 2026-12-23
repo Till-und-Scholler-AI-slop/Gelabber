@@ -96,6 +96,13 @@ const server = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
 };
 const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */
@@ -132,6 +139,9 @@ const detail = {
   members: [member(ME, "Lena", "member"), member(JONAS, "Jonas", "owner")],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 const WORDS =
   "Das ist ein ganz gewöhnlicher Satz in einer Unterhaltung, der eine Zeile füllt und dann weitergeht. ";
@@ -201,6 +211,7 @@ function answer(path, method, unread) {
     path === "/api/dms" ||
     path === "/api/dms/requests" ||
     path === "/api/notification-settings" ||
+    path === "/api/category-notification-settings" ||
     path === "/api/users/me/blocks"
   )
     return [];

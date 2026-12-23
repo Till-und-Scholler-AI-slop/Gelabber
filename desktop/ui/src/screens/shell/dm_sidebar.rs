@@ -1,5 +1,6 @@
 //! The DM sidebar for `/d` routes (components/DmSidebar.tsx,
-//! index.css `.dm-sidebar`): "Direktnachrichten" with "Neue Nachricht", then
+//! index.css `.dm-sidebar`): "Direktnachrichten" with "Springen zu …"
+//! (GEL-196) and "Neue Nachricht", then
 //! one 44px row per conversation in a 48px slot: the name and the time of
 //! the last message, under them the message or the peer's status (GEL-279).
 //! Pinned conversations lead the list with a pin by the name (GEL-282).
@@ -161,7 +162,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
     }
 
     let style = text::TITLE_SM.size(15.0);
-    let title = Block::single(ui, dm_texts::sidebar_title(), style, c.text);
+    // `gap: 2px` between the title and the two buttons.
+    let button = |right: f32| {
+        let corner = pos2(right - 32.0, rect.top() + 25.5 - 16.0);
+        Rect::from_min_size(corner, Vec2::splat(32.0))
+    };
+    let plus = button(rect.right() - 1.0 - 8.0);
+    let search = button(plus.left() - 2.0);
+    let title_max = search.left() - 2.0 - (rect.left() + 16.0);
+    let title = line(ui, dm_texts::sidebar_title(), style, c.text, title_max);
     paint_mid(&painter, &title, rect.left() + 16.0, rect.top() + 25.5);
     // A link to the overview (`/d`), with Freunde, while the rail's tile
     // opens the last conversation (GEL-265).
@@ -188,10 +197,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
     if overview.clicked() {
         app.nav.navigate("/d");
     }
-    let plus = Rect::from_min_size(
-        pos2(rect.right() - 1.0 - 8.0 - 32.0, rect.top() + 25.5 - 16.0),
-        Vec2::splat(32.0),
-    );
+    if ui
+        .put(
+            search,
+            IconButton::new(Icon::Search, shell::switcher_open())
+                .size(32.0)
+                .icon_size(18.0),
+        )
+        .clicked()
+    {
+        super::overlays::open_switcher(ui.ctx());
+    }
     if ui
         .put(
             plus,

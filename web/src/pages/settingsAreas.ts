@@ -95,8 +95,39 @@ export const SETTINGS_AREAS = [
 export type SettingsArea = (typeof SETTINGS_AREAS)[number]["id"];
 export type SettingsAreaInfo = (typeof SETTINGS_AREAS)[number];
 
-/** Where `/settings` and the gear lead. */
+/** Where `/settings` leads, and the gear the first time. */
 export const DEFAULT_SETTINGS_AREA: SettingsArea = "appearance";
+
+/** The area the gear and Strg+, open (GEL-210): Audio during a call, else
+ * the one visited last on this device, while the navigation lists it. */
+export function entrySettingsArea(
+  inCall: boolean,
+  last: string | undefined,
+  feedback: boolean,
+): SettingsArea {
+  if (inCall) return "audio";
+  return (
+    visibleSettingsAreas(feedback).find((area) => area.id === last)?.id ??
+    DEFAULT_SETTINGS_AREA
+  );
+}
+
+/**
+ * The sections of the long areas, one per heading: `/settings/audio#output`
+ * opens there with the focus on it (settingsSection.ts). The desktop app
+ * takes the same addresses, so the ids stay.
+ */
+export const SETTINGS_SECTIONS = {
+  appearance: ["language", "color-scheme", "view"],
+  audio: ["input", "output", "voice-processing", "diagnostics"],
+  video: ["camera", "live"],
+  notifications: ["messages", "reactions", "live", "servers", "lock-screen"],
+  privacy: ["requests", "trusted-domains"],
+  security: ["password", "passkeys", "two-factor", "devices", "delete-account"],
+} as const satisfies Partial<Record<SettingsArea, readonly string[]>>;
+
+export type SettingsSection =
+  (typeof SETTINGS_SECTIONS)[keyof typeof SETTINGS_SECTIONS][number];
 
 /**
  * Old area ids that still reach their page. The areas had German ids until
@@ -151,5 +182,8 @@ declare module "@tanstack/history" {
     /** Set by the phone list of settings areas, so its back button can
      * return to the list instead of stacking it again. */
     settingsList?: boolean;
+    /** When the quick switcher led to a section: the router does not move
+     * for the address already open, and the section opens again. */
+    sectionAsked?: number;
   }
 }

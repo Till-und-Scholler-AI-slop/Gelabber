@@ -177,6 +177,7 @@ const FIELDS: Record<string, Field> = {
   afk_channel: { label: "afk.channelLabel" },
   afk_timeout_s: { label: "afk.timeLabel", amount: secondsAsMinutes },
   system_channel: { label: "welcome.label" },
+  channel_topic: { label: "audit.field.topic", show: "changed" },
   welcome_text: { label: "welcomeText.label", show: "changed" },
   rules_text: { label: "rules.label", show: "changed" },
   rules_required: { label: "rules.requiredLabel" },
@@ -216,6 +217,7 @@ const ACTIONS: Record<string, Action> = {
     sentence: "audit.action.category.update",
     renamed: "audit.renamed.category",
   },
+  "category.move": { sentence: "audit.action.category.move" },
   "category.sync": { sentence: "audit.action.category.sync" },
   "category.delete": { sentence: "audit.action.category.delete" },
   "channel.create": { sentence: "audit.action.channel.create" },
@@ -223,6 +225,7 @@ const ACTIONS: Record<string, Action> = {
     sentence: "audit.action.channel.update",
     renamed: "audit.renamed.channel",
   },
+  "channel.move": { sentence: "audit.action.channel.move" },
   "channel.delete": { sentence: "audit.action.channel.delete" },
   "invite.create": {
     sentence: "audit.action.invite.create",

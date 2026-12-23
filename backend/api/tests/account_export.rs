@@ -1024,7 +1024,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         json!({ "name": "Moderation", "color": "blue", "permissions": ["manage_messages"] }),
     )
     .await;
-    create(
+    let games = create(
         "roles",
         json!({
             "name": "Spiele",
@@ -1044,6 +1044,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
             "limited": true,
             "role_ids": [role],
             "member_ids": [bob.user_id()],
+            "topic": format!("Nur **intern**, <@&{role}> fragt <@{}>", bob.user_id()),
         }),
     )
     .await;
@@ -1161,6 +1162,11 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     assert_eq!(leitung["limited"], true);
     assert_eq!(leitung["role_ids"], json!([role]));
     assert_eq!(leitung["single_members"], 1);
+    // Whom a topic mentions is about another member (GEL-186).
+    assert_eq!(
+        leitung["topic"],
+        format!("Nur **intern**, <@&{role}> fragt @…")
+    );
 
     let text = server.to_string();
     for private in ["bob@example.com", "Bobby", bob.user_id()] {
@@ -1176,9 +1182,67 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    // So are his roles, the one Ada gave him and the one he picked
+    // (GEL-729). The one Ada holds in his server is not his.
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server_id}/members/{}/roles", bob.user_id()),
+            Some(json!({ "role_ids": [role] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = bob
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server_id}/members/me/roles/{games}"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = bob
+        .send(
+            Method::POST,
+            &format!("/api/servers/{foreign}/roles"),
+            Some(json!({ "name": "Presse", "color": "blue" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = bob
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{foreign}/members/{ada_id}/roles"),
+            Some(json!({ "role_ids": [id_of(&res.body)] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // So are the order he gave his servers (GEL-189) and their folders
+    // (GEL-192).
+    let ids = |servers: &Value| -> Vec<Value> {
+        let servers = servers.as_array().unwrap();
+        servers.iter().map(|server| server["id"].clone()).collect()
+    };
+    let mut order = ids(&bob.send(Method::GET, "/api/servers", None).await.body);
+    order.reverse();
+    let folder = "00000000-0000-4000-8000-00000000f001";
+    let res = bob
+        .send(
+            Method::PUT,
+            "/api/users/me/rail",
+            Some(json!({ "items": [{ "folder": {
+                "id": folder, "name": "Spiele", "color": "teal", "servers": order,
+            }}] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     request_parts(&mut bob, json!({})).await;
     assert_eq!(built(&state, uuid(bob.user_id())).await, "ready");
     let account = json_entry(&download(&mut bob).await, "account.json");
+    assert_eq!(ids(&account["servers"]), order);
+    assert_eq!(
+        account["servers"][0]["rail_folder"],
+        json!({ "id": folder, "name": "Spiele", "color": "teal" })
+    );
     let joined = |id: &str| {
         let servers = account["servers"].as_array().unwrap();
         servers.iter().find(|server| server["id"] == id).unwrap()
@@ -1187,6 +1251,14 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     assert!(joined(&server_id)["rules_accepted_at"].is_string());
     let own = joined(&foreign);
     assert!(own["rules_accepted_version"].is_null(), "{own}");
+    assert_eq!(
+        joined(&server_id)["roles"],
+        json!([
+            { "id": role, "name": "Moderation", "self_assignable": false },
+            { "id": games, "name": "Spiele", "self_assignable": true },
+        ])
+    );
+    assert_eq!(own["roles"], json!([]));
 }
 
 /// The archive file itself refuses to grow past the limit, for messages

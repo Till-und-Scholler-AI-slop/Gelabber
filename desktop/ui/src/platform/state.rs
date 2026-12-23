@@ -1,6 +1,7 @@
 //! What the web keeps in localStorage per account and this app keeps in
 //! `native-state.json`: the last place, channel and DM (servers/lastPlace.ts,
-//! lastChannel.ts, dms/lastDm.ts), unsent texts for a week
+//! lastChannel.ts, dms/lastDm.ts), the places opened last
+//! (servers/recentPlaces.ts), unsent texts for a week
 //! (messages/drafts.ts), the messages not sent yet (GEL-306), the window's
 //! size and position, and the sidebars' widths and the folded channel list
 //! (components/sidebarLayout.ts), and the call a crash or an update restart
@@ -47,10 +48,14 @@ pub struct Account {
     pub channels: HashMap<Uuid, Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub first_steps: HashMap<Uuid, Kept>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub collapsed_welcome: HashMap<Uuid, DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_area: Option<String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub drafts: HashMap<Uuid, Draft>,
     /// The messages not sent yet, without their files' bytes; they come
@@ -247,8 +252,10 @@ impl From<&Memory> for Account {
             }),
             channels: m.channels.clone(),
             dm: m.dm,
+            recent: m.recent.clone(),
             first_steps: m.first_steps.clone(),
             collapsed_welcome: m.collapsed_welcome.clone(),
+            settings_area: m.settings_area.clone(),
             drafts: HashMap::new(),
             outbox: Vec::new(),
             call: None,
@@ -265,8 +272,10 @@ impl Account {
             }),
             channels: self.channels.clone(),
             dm: self.dm,
+            recent: self.recent.clone(),
             first_steps: self.first_steps.clone(),
             collapsed_welcome: self.collapsed_welcome.clone(),
+            settings_area: self.settings_area.clone(),
         }
     }
 
@@ -276,8 +285,10 @@ impl Account {
         self.place = places.place;
         self.channels = places.channels;
         self.dm = places.dm;
+        self.recent = places.recent;
         self.first_steps = places.first_steps;
         self.collapsed_welcome = places.collapsed_welcome;
+        self.settings_area = places.settings_area;
     }
 
     /// The drafts that are not older than a week at `now`.
@@ -322,6 +333,7 @@ mod tests {
             place: Some(Place::Server(s)),
             channels: HashMap::from([(s, c)]),
             dm: Some(d),
+            recent: vec![d, c],
             first_steps: HashMap::from([(
                 s,
                 Kept {
@@ -330,6 +342,7 @@ mod tests {
                 },
             )]),
             collapsed_welcome: HashMap::from([(s, DateTime::UNIX_EPOCH)]),
+            settings_area: Some("security".into()),
         };
         let account = Account::from(&memory);
         let json = serde_json::to_value(&account).unwrap();
@@ -340,8 +353,10 @@ mod tests {
         assert_eq!(again.place, Some(Place::Server(s)));
         assert_eq!(again.channels.get(&s), Some(&c));
         assert_eq!(again.dm, Some(d));
+        assert_eq!(again.recent, [d, c]);
         assert_eq!(again.first_steps, memory.first_steps);
         assert_eq!(again.collapsed_welcome, memory.collapsed_welcome);
+        assert_eq!(again.settings_area, memory.settings_area);
     }
 
     #[test]

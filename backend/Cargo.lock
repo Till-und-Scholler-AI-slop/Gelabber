@@ -1431,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "gelabber-api"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1472,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "gelabber-media"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -1492,7 +1492,7 @@ dependencies = [
 
 [[package]]
 name = "gelabber-shared"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "base64 0.23.1",
  "hmac",

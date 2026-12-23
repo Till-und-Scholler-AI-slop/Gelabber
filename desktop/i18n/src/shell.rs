@@ -107,6 +107,7 @@ crate::strings! {
     row_menu_mute = "Stummschalten" | "Mute";
     /// A channel muted through its server (GEL-199).
     row_menu_unmute_server = "Server-Stummschaltung aufheben" | "Unmute server";
+    row_menu_unmute_category = "Stummschaltung der Kategorie aufheben" | "Unmute category";
     /// The level submenu; its second line names the level that holds.
     row_menu_notify_about = "Benachrichtigen bei" | "Notify me about";
     row_menu_unmute_chat = "Chat-Stummschaltung aufheben" | "Unmute chat";
@@ -115,7 +116,11 @@ crate::strings! {
     row_menu_notification_settings = "Benachrichtigungseinstellungen…" | "Notification settings…";
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
     row_menu_edit_category = "Kategorie bearbeiten" | "Edit category";
+    /// The channel menu's (GEL-182); the server is not asked.
+    row_menu_pin_channel = "Kanal anheften" | "Pin channel";
+    row_menu_unpin_channel = "Lösen" | "Unpin";
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
+    row_menu_duplicate_channel = "Kanal duplizieren" | "Duplicate channel";
     row_menu_join = "Beitreten" | "Join";
     row_menu_open_channel = "Kanal öffnen" | "Open channel";
 
@@ -133,10 +138,15 @@ crate::strings! {
 
     switcher_dm_detail = "Direktnachricht" | "Direct message";
     switcher_server_detail = "Server" | "Server";
+    /// Every control that opens the quick switcher (GEL-196).
+    switcher_open = "Springen zu …" | "Jump to …";
     switcher_title = "Wechseln zu" | "Switch to";
-    switcher_label = "Server, Kanal oder Unterhaltung" | "Server, channel or conversation";
-    switcher_placeholder = "Server, Kanal oder Unterhaltung suchen"
-        | "Search servers, channels or conversations";
+    switcher_label = "Server, Kanal, Person oder Einstellung"
+        | "Server, channel, person or setting";
+    switcher_placeholder = "Server, Kanal, Person oder Einstellung suchen"
+        | "Search servers, channels, people or settings";
+    switcher_prefixes = "Beginne mit # für Textkanäle, ! für Sprachkanäle, * für Server oder @ für Personen."
+        | "Start with # for text channels, ! for voice channels, * for servers or @ for people.";
     switcher_open_invite = "Einladung öffnen" | "Open invite";
     switcher_open_template = "Vorlage öffnen" | "Open template";
     switcher_hint = "↑ ↓ auswählen · Enter öffnen · Esc schließen"
@@ -154,11 +164,23 @@ crate::strings! {
     keys_page_down = "Bild ↓" | "Page Down";
     keys_delete = "Entf" | "Delete";
     keys_backspace = "Rücktaste" | "Backspace";
+    keys_menu = "Menütaste" | "Menu key";
+    keys_space = "Leertaste" | "Space";
 
     shortcuts_title = "Tastenkürzel" | "Keyboard shortcuts";
     shortcuts_general = "Allgemein" | "General";
     shortcuts_inbox = "Posteingang öffnen" | "Open inbox";
     shortcuts_writing = "Beim Schreiben" | "While writing";
+    shortcuts_send = "Nachricht senden oder Bearbeitung speichern"
+        | "Send the message or save the edit";
+    shortcuts_new_line = "Neue Zeile" | "New line";
+    shortcuts_cancel_writing = "Antwort oder Bearbeitung abbrechen"
+        | "Cancel the reply or the edit";
+    shortcuts_edit_last = "Im leeren Eingabefeld: letzte eigene Nachricht bearbeiten"
+        | "In the empty message field: edit your last message";
+    shortcuts_emoji = "Emoji einfügen" | "Insert an emoji";
+    shortcuts_gif = "GIF suchen" | "Search for a GIF";
+    shortcuts_attach = "Datei anhängen" | "Attach a file";
     shortcuts_bold = "Markierten Text fett setzen" | "Make the selected text bold";
     shortcuts_italic = "Markierten Text kursiv setzen, ohne Markierung: Posteingang"
         | "Make the selected text italic, without a selection: inbox";
@@ -169,16 +191,25 @@ crate::strings! {
     shortcuts_search_wide = "Auf dem Server oder in allen Direktnachrichten suchen"
         | "Search the server or all direct messages";
     shortcuts_channel_list = "Kanalliste ein- oder ausblenden" | "Show or hide the channel list";
+    shortcuts_member_list = "Mitgliederliste oder Profil ein- oder ausblenden"
+        | "Show or hide the member list or the profile";
     shortcuts_channel = "Vorheriger oder nächster Kanal" | "Previous or next channel";
     shortcuts_unread_channel = "Vorheriger oder nächster ungelesener Kanal"
         | "Previous or next unread channel";
     shortcuts_mention_channel = "Vorheriger oder nächster Kanal mit Erwähnung"
         | "Previous or next channel with a mention";
     shortcuts_server = "Vorheriger oder nächster Server" | "Previous or next server";
+    shortcuts_move_server = "Angewählten Server nach oben oder unten schieben"
+        | "Move the focused server up or down";
+    shortcuts_move_channel = "Angewählten Kanal oder Kategorie nach oben oder unten schieben"
+        | "Move the focused channel or category up or down";
     shortcuts_escape = "Schließen, sonst Unterhaltung als gelesen markieren"
         | "Close, otherwise mark the conversation as read";
     shortcuts_server_read = "Ganzen Server als gelesen markieren" | "Mark the whole server as read";
+    shortcuts_settings = "Einstellungen öffnen" | "Open settings";
     shortcuts_help = "Diese Übersicht" | "This overview";
+    /// The desktop app's own: Alt+←/→.
+    shortcuts_history = "Zurück oder vorwärts" | "Back or forward";
     /// The desktop app's own (GEL-259): the text size of Darstellung.
     shortcuts_text_larger = "Text größer" | "Larger text";
     shortcuts_text_smaller = "Text kleiner" | "Smaller text";
@@ -187,13 +218,14 @@ crate::strings! {
     shortcuts_message = "Vorherige oder nächste Nachricht" | "Previous or next message";
     shortcuts_message_page = "Einen Bildschirm nach oben oder unten" | "One screen up or down";
     shortcuts_message_reply = "Antworten" | "Reply";
+    shortcuts_message_reply_quiet = "Antworten ohne Benachrichtigung"
+        | "Reply without a notification";
     shortcuts_message_edit = "Eigene Nachricht bearbeiten" | "Edit your own message";
     shortcuts_message_react = "Reaktion auswählen" | "Pick a reaction";
     shortcuts_message_copy = "Text kopieren" | "Copy the text";
     shortcuts_message_delete = "Nachricht löschen" | "Delete the message";
     shortcuts_message_delete_now = "Nachricht ohne Nachfrage löschen"
         | "Delete the message without asking";
-    shortcuts_message_menu = "Menü der Nachricht öffnen" | "Open the message's menu";
     shortcuts_message_controls = "Zu Links, Reaktionen und Aktionen der Nachricht"
         | "To the message's links, reactions and actions";
     shortcuts_message_back = "Zurück zur Nachricht" | "Back to the message";
@@ -202,6 +234,18 @@ crate::strings! {
         | "From the message to the message field";
     shortcuts_first_unread = "Zur ersten ungelesenen Nachricht" | "Jump to the first unread message";
     shortcuts_latest = "Zur neuesten Nachricht" | "Jump to the newest message";
+    shortcuts_lists = "In Menüs und Listen" | "In menus and lists";
+    shortcuts_entry_menu = "Menü des Eintrags oder der Nachricht öffnen"
+        | "Open the menu of the entry or message";
+    shortcuts_entry = "Vorheriger oder nächster Eintrag" | "Previous or next entry";
+    shortcuts_entry_ends = "Im Menü: erster oder letzter Eintrag" | "In a menu: first or last entry";
+    shortcuts_entry_side = "Im Menü: Untermenü schließen oder öffnen, in Listen: zwischen Eintrag und Aktionen wechseln"
+        | "In a menu: close or open the submenu, in lists: move between an entry and its actions";
+    shortcuts_viewer = "In der Bildansicht" | "In the image viewer";
+    shortcuts_picture = "Vorheriges oder nächstes Bild" | "Previous or next picture";
+    shortcuts_picture_zoom = "Vergrößern oder verkleinern" | "Zoom in or out";
+    shortcuts_picture_whole = "Ganzes Bild zeigen" | "Show the whole picture";
+    shortcuts_picture_close = "Bildansicht schließen" | "Close the image viewer";
     shortcuts_voice = "Im Sprachkanal" | "In a voice channel";
     shortcuts_mute = "Stummschaltung ein oder aus" | "Mute on or off";
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
@@ -211,9 +255,9 @@ crate::strings! {
     shortcuts_leave = "Anruf verlassen" | "Leave the call";
     shortcuts_voice_input = "Zwischen Sprachaktivierung und Push-to-Talk wechseln"
         | "Switch between voice activity and push to talk";
+    shortcuts_call_channel = "Zum Sprachkanal deines Anrufs" | "Go to your call’s voice channel";
     shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
     shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";
-    shortcuts_fullscreen_mute_keys = "M / Leertaste" | "M / Space";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
         | "In full screen: mute on or off";
     /// The desktop app's own shortcut, as "Instanz wechseln …".
@@ -227,10 +271,16 @@ crate::strings! {
     server_menu_invite = "Leute einladen" | "Invite people";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
     server_menu_create_category = "Kategorie erstellen" | "Create category";
+    /// What each member arranges for themselves (GEL-182).
+    server_menu_hide_muted = "Stumme Kanäle ausblenden" | "Hide muted channels";
+    server_menu_avatars_only = "Teilnehmer nur als Avatare"
+        | "Show people as avatars only";
     /// The dialog for the name the user goes by in this server (GEL-91).
     server_menu_profile = "Serverprofil bearbeiten" | "Edit server profile";
     server_menu_settings = "Servereinstellungen" | "Server settings";
     server_menu_members = "Mitglieder" | "Members";
+    server_menu_move_up = "Nach oben" | "Move up";
+    server_menu_move_down = "Nach unten" | "Move down";
     server_menu_leave = "Server verlassen" | "Leave server";
     server_menu_report = "Server melden" | "Report server";
     /// For `manage_server` or `moderate_members` (GEL-157).
@@ -240,6 +290,11 @@ crate::strings! {
     channels_empty_member = "Für dich gibt es hier noch keine Kanäle." | "There are no channels for you here yet.";
     channels_no_view = "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet."
         | "None of your roles lets you view channels. Ask someone who manages the server.";
+    /// The heading over the channels the user pinned (GEL-182).
+    channels_pinned = "Angeheftet" | "Pinned";
+    /// Every channel is muted, and the user hides those.
+    channels_all_hidden = "Alle Kanäle sind stumm und ausgeblendet. Im Servermenü blendest du sie wieder ein."
+        | "All channels are muted and hidden. Show them again in the server menu.";
     channels_empty_category = "Leer" | "Empty";
     /// The bar at an edge of the channel list: unread channels lie beyond
     /// it, with a mention or without (GEL-213).
@@ -291,6 +346,20 @@ crate::strings! {
         | "More than 99 mentions further up";
     rail_mentions_below_over99 = "Mehr als 99 Erwähnungen weiter unten"
         | "More than 99 mentions further down";
+    channels_access_stays = "Wer den Kanal sieht, ändert sich nicht."
+        | "Who sees the channel does not change.";
+    rail_not_saved = "Anordnung nicht gespeichert." | "Arrangement not saved.";
+    rail_folder_add_to = "Zu Ordner hinzufügen…" | "Add to folder…";
+    rail_folder_new = "Neuer Ordner" | "New folder";
+    rail_folder_remove = "Aus Ordner entfernen" | "Remove from folder";
+    rail_folder_rename = "Umbenennen" | "Rename";
+    rail_folder_color = "Farbe" | "Colour";
+    rail_folder_ungroup = "Ordner auflösen" | "Ungroup";
+    rail_folder_rename_title = "Ordner umbenennen" | "Rename folder";
+    rail_folder_name = "Name (optional)" | "Name (optional)";
+    rail_folder_name_hint = "Ohne Namen heißt der Ordner nach seinen Servern."
+        | "Without a name, the folder is called after its servers.";
+    rail_folder_create = "Ordner erstellen" | "Create folder";
     rail_live_above = "Live weiter oben" | "Live further up";
     rail_live_below = "Live weiter unten" | "Live further down";
 
@@ -341,6 +410,8 @@ crate::strings! {
     /// The user menu's item to the feedback dialog, while the instance
     /// takes feedback (#542).
     user_panel_feedback = "Feedback geben" | "Give feedback";
+    /// The help pages in the browser (GEL-206).
+    user_panel_help = "Hilfe" | "Help";
     /// The item's accessible suffix while a reply is unread.
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
     /// Ends the preview of a server as a role (GEL-110).
@@ -433,12 +504,12 @@ pub fn presence_mode_until(mode: &str, when: &str) -> String {
     }
 }
 
-/// "Stumm über Wohnzimmer": why a channel is silent while its server is
-/// muted (web `rowMenu.mutedThrough`, GEL-199).
-pub fn row_menu_muted_through(server: &str) -> String {
+/// "Stumm über Wohnzimmer": why a channel is silent while its server or
+/// category is muted (web `rowMenu.mutedThrough`, GEL-199).
+pub fn row_menu_muted_through(name: &str) -> String {
     match get() {
-        Locale::De => format!("Stumm über {server}"),
-        Locale::En => format!("Muted through {server}"),
+        Locale::De => format!("Stumm über {name}"),
+        Locale::En => format!("Muted through {name}"),
     }
 }
 
@@ -863,6 +934,68 @@ pub fn rail_join_requests(count: u64) -> String {
             format!("{count} open join request"),
             format!("{count} open join requests"),
         ),
+    }
+}
+
+/// Where a moved server went on the rail (GEL-189).
+pub fn rail_position(position: usize, count: usize) -> String {
+    match get() {
+        Locale::De => format!("Position {position} von {count}"),
+        Locale::En => format!("Position {position} of {count}"),
+    }
+}
+
+/// Where a moved channel went (GEL-174), under the heading `category`.
+pub fn channels_position_in(position: usize, count: usize, category: &str) -> String {
+    match get() {
+        Locale::De => format!("Position {position} von {count} in {category}"),
+        Locale::En => format!("Position {position} of {count} in {category}"),
+    }
+}
+
+/// [`channels_position_in`] for a text channel without a category.
+pub fn channels_position_loose(position: usize, count: usize) -> String {
+    match get() {
+        Locale::De => format!("Position {position} von {count} ohne Kategorie"),
+        Locale::En => format!("Position {position} of {count} without a category"),
+    }
+}
+
+/// Where something moved to in a folder (GEL-192).
+pub fn rail_folder_position(folder: &str, position: usize, count: usize) -> String {
+    match get() {
+        Locale::De => format!("Ordner {folder}: Position {position} von {count}"),
+        Locale::En => format!("Folder {folder}: position {position} of {count}"),
+    }
+}
+
+/// `folderLabel` without a name: "Spiele, Familie und 2 weitere".
+pub fn rail_folder_unnamed(names: &str, count: usize) -> String {
+    match get() {
+        Locale::De => format!("{names} und {count} weitere"),
+        Locale::En => format!("{names} and {count} more"),
+    }
+}
+
+pub fn rail_folder_about(count: usize) -> String {
+    match get() {
+        Locale::De => format!("Ordner mit {count} Servern"),
+        Locale::En => format!("Folder with {count} servers"),
+    }
+}
+
+pub fn rail_folder_inside(folder: &str) -> String {
+    match get() {
+        Locale::De => format!("Im Ordner {folder}"),
+        Locale::En => format!("In the folder {folder}"),
+    }
+}
+
+/// The servers to choose for a new folder beside the one it is made from.
+pub fn rail_folder_with(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Zusammen mit {name}"),
+        Locale::En => format!("Together with {name}"),
     }
 }
 

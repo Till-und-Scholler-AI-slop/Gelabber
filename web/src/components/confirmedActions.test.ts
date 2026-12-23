@@ -12,16 +12,16 @@ function actions(
     muted: false,
     unread: true,
     own: { level: "mentions", muted: false, muted_until: null },
-    inherited: "all",
+    inherited: { level: "all", from: "server" },
     isLevel: () => false,
     markRead: vi.fn(() => Promise.resolve(() => Promise.resolve())),
     mute: vi.fn(() => Promise.resolve()),
     unmute: vi.fn(() => Promise.resolve()),
     setLevel: vi.fn(() => Promise.resolve()),
     restore: vi.fn(() => Promise.resolve()),
-    mutedServer: null,
-    unmuteServer: vi.fn(() => Promise.resolve()),
-    restoreServer: vi.fn(() => Promise.resolve()),
+    mutedAbove: null,
+    unmuteAbove: vi.fn(() => Promise.resolve()),
+    restoreAbove: vi.fn(() => Promise.resolve()),
     openSettings: vi.fn(),
     ...over,
   };
@@ -91,11 +91,17 @@ describe("a menu's notification change (GEL-195)", () => {
       muted: true,
       muted_until: "2026-11-03T14:30:00Z",
     };
+    const above = {
+      scope: "server" as const,
+      id: "s1",
+      name: "Wohnzimmer",
+      own: server,
+    };
     const given = actions({
-      mutedServer: { name: "Wohnzimmer", own: server },
+      mutedAbove: above,
     });
-    await confirmedActions(channel, given).unmuteServer();
-    expect(given.unmuteServer).toHaveBeenCalledOnce();
+    await confirmedActions(channel, given).unmuteAbove();
+    expect(given.unmuteAbove).toHaveBeenCalledOnce();
     expect(shown()).toEqual([
       {
         message: "Stummschaltung für Wohnzimmer aufgehoben",
@@ -103,7 +109,7 @@ describe("a menu's notification change (GEL-195)", () => {
       },
     ]);
     useToasts.getState().toasts[0]!.action!.onClick();
-    expect(given.restoreServer).toHaveBeenCalledWith(server);
+    expect(given.restoreAbove).toHaveBeenCalledWith(above);
     expect(given.restore).not.toHaveBeenCalled();
   });
 

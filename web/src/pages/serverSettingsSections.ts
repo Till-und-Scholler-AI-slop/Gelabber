@@ -23,12 +23,11 @@ export type SectionId =
 
 /**
  * The sections the caller sees, in page order. `manage_server` edits the
- * server, its rules (Regeln, GEL-160; not on a v0.29 server, remove in
- * v0.31) and its spam limits (Sicherheit, GEL-154); `moderate_members`
- * kicks, bans and so sees the ban list; either reads the audit log
- * (Protokoll, GEL-140); everyone sees the server's own emoji (GEL-349) and
- * the members, and can leave. The template link (Vorlagen, GEL-142) is the
- * owner's alone.
+ * server, its rules (Regeln, GEL-160) and its spam limits (Sicherheit,
+ * GEL-154); `moderate_members` kicks, bans and so sees the ban list; either
+ * reads the audit log (Protokoll, GEL-140); everyone sees the server's own
+ * emoji (GEL-349) and the members, and can leave. The template link
+ * (Vorlagen, GEL-142) is the owner's alone.
  * The owner (the listing) and `moderate_members` (the join requests) see
  * Verzeichnis, after Vorlagen, once the instance answered whether it runs a
  * directory: switched off, the section says so (GEL-219) and keeps the
@@ -37,14 +36,13 @@ export type SectionId =
  * the flagged messages after it (GEL-136).
  */
 export function serverSettingsSections(
-  server: Pick<ServerDetail, "role" | "permissions" | "rules">,
+  server: Pick<ServerDetail, "role" | "permissions">,
   directory: boolean | undefined,
 ): SectionId[] {
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   return [
-    ...(manage ? (["allgemein"] as const) : []),
-    ...(manage && server.rules !== undefined ? (["regeln"] as const) : []),
+    ...(manage ? (["allgemein", "regeln"] as const) : []),
     "emojis",
     ...(manage ? (["rollen", "einladungen", "sicherheit"] as const) : []),
     ...(server.role === "owner" ? (["vorlagen"] as const) : []),

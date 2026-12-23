@@ -42,21 +42,47 @@ fn setting_muted(s: &NotificationSetting, now: DateTime<Utc>) -> bool {
     s.muted && s.muted_until.is_none_or(|until| until > now)
 }
 
-/// `conversationSetting`: the conversation's own level, else its server's,
-/// else the server's default (GEL-203; "all" for a DM), muted while either
-/// mute holds. `server` is the channel's server and its default.
+/// Where a server channel is, as far as its notifications follow it.
+#[derive(Clone, Copy, Debug)]
+pub struct InServer {
+    pub id: Uuid,
+    pub default: NotificationLevel,
+    pub category: Option<Uuid>,
+}
+
+impl InServer {
+    /// A server not (yet) in the list counts as "all".
+    pub fn of(state: &State, server: Uuid, channel: Uuid) -> Self {
+        Self {
+            id: server,
+            default: state
+                .server(server)
+                .map_or(NotificationLevel::All, |s| s.default_notify_level),
+            category: state.category_of(server, channel),
+        }
+    }
+}
+
+/// `conversationSetting`: the conversation's own level, else its category's
+/// (GEL-171), else its server's, else the server's default (GEL-203; "all"
+/// for a DM); muted while its own mute, its server's or, without a level of
+/// its own, its category's holds.
 pub fn conversation_setting(
     settings: &[NotificationSetting],
     channel: Uuid,
-    server: Option<(Uuid, NotificationLevel)>,
+    server: Option<InServer>,
     now: DateTime<Utc>,
 ) -> Setting {
     let find =
         |scope: SettingScope, id: Uuid| settings.iter().find(|s| s.scope == scope && s.id == id);
     let own = find(SettingScope::Channel, channel);
-    let srv = server.and_then(|(s, _)| find(SettingScope::Server, s));
-    let default = server.map_or(NotificationLevel::All, |(_, level)| level);
-    let holding: Vec<&NotificationSetting> = [own, srv]
+    let own_level = own.and_then(|s| s.level);
+    let category = server
+        .and_then(|s| s.category)
+        .and_then(|id| find(SettingScope::Category, id));
+    let srv = server.and_then(|s| find(SettingScope::Server, s.id));
+    let default = server.map_or(NotificationLevel::All, |s| s.default);
+    let holding: Vec<&NotificationSetting> = [own, category.filter(|_| own_level.is_none()), srv]
         .into_iter()
         .flatten()
         .filter(|s| setting_muted(s, now))
@@ -67,8 +93,8 @@ pub fn conversation_setting(
         holding.iter().filter_map(|s| s.muted_until).max()
     };
     Setting {
-        level: own
-            .and_then(|s| s.level)
+        level: own_level
+            .or_else(|| category.and_then(|s| s.level))
             .or_else(|| srv.and_then(|s| s.level))
             .unwrap_or(default),
         muted: !holding.is_empty(),
@@ -641,10 +667,10 @@ impl LiveRate {
 /// `channel` of `server`. The server's own choice `live` wins: on
 /// announces it even at "Only @mentions" or "Nothing", off silences it
 /// whatever the level. Without one, the account's switch `live_notices`
-/// and the level "all" of that voice channel decide, else of its server,
-/// else the server's default (a Live mentions nobody), as before the
-/// choice existed. A mute of the voice channel or the server holds either
-/// way (`liveNoticeSetting`, GEL-512).
+/// and the level "all" of that voice channel decide, else of its category
+/// or server, else the server's default (a Live mentions nobody), as before
+/// the choice existed. A mute of the voice channel, its category or the
+/// server holds either way (`liveNoticeSetting`, GEL-512).
 pub fn live_wanted(
     state: &gelabber_client::State,
     server: Uuid,
@@ -655,7 +681,11 @@ pub fn live_wanted(
     let setting = conversation_setting(
         &state.notification_settings,
         channel,
-        Some((server, default)),
+        Some(InServer {
+            id: server,
+            default,
+            category: state.category_of(server, channel),
+        }),
         now,
     );
     if setting.is_muted(now) {
@@ -757,7 +787,11 @@ pub fn join_notice_wanted(state: &State, server: Uuid, now: DateTime<Utc>) -> bo
     let setting = conversation_setting(
         &state.notification_settings,
         server,
-        Some((server, entry.default_notify_level)),
+        Some(InServer {
+            id: server,
+            default: entry.default_notify_level,
+            category: None,
+        }),
         now,
     );
     !setting.is_muted(now) && setting.level != NotificationLevel::None
@@ -843,6 +877,8 @@ mod tests {
                 "id": id(SRV), "name": "Runde", "owner_id": id(99), "icon_url": null,
                 "created_at": "2026-10-01T00:00:00Z", "role": role,
                 "default_notify_level": "all", "afk_timeout_s": 900,
+                "description": "", "join_approval": false, "join_message_required": false,
+                "role_choice": false, "needs_rules": false,
                 "permissions": permissions, "blocked": false, "member_permissions": permissions,
                 "roles": [], "categories": [],
                 "channels": [channel(LOUNGE, "Lounge", "voice"), channel(CHAT, "allgemein", "text")],
@@ -1271,6 +1307,42 @@ mod tests {
         assert!(wants_notification(Some(ended), false, false, now));
     }
 
+    fn in_server(id: Uuid, default: NotificationLevel) -> InServer {
+        InServer {
+            id,
+            default,
+            category: None,
+        }
+    }
+
+    /// GEL-171, as the web's notifyLevel.test.ts: a category's level lies
+    /// between the channel's and the server's; its mute spares a channel
+    /// with a level of its own.
+    #[test]
+    fn a_channel_takes_its_categorys_level_and_mute() {
+        use NotificationLevel::{All, Mentions, None as Nothing};
+        let now = Utc::now();
+        let [s, k, plain, loud, muted] = std::array::from_fn(|_| Uuid::new_v4());
+        let list = vec![
+            setting(SettingScope::Server, s, Some(Nothing), false, None),
+            setting(SettingScope::Category, k, Some(Mentions), true, None),
+            setting(SettingScope::Channel, loud, Some(All), false, None),
+            setting(SettingScope::Channel, muted, None, true, None),
+        ];
+        let at = |channel, category| {
+            let place = InServer {
+                category,
+                ..in_server(s, All)
+            };
+            let got = conversation_setting(&list, channel, Some(place), now);
+            (got.level, got.muted)
+        };
+        assert_eq!(at(plain, Some(k)), (Mentions, true));
+        assert_eq!(at(loud, Some(k)), (All, false));
+        assert_eq!(at(muted, Some(k)), (Mentions, true));
+        assert_eq!(at(plain, None), (Nothing, false));
+    }
+
     #[test]
     fn a_channel_inherits_its_servers_level_and_either_mute_holds() {
         let now = Utc::now();
@@ -1287,7 +1359,7 @@ mod tests {
             ),
             setting(SettingScope::Channel, c, None, true, Some(latest)),
         ];
-        let got = conversation_setting(&list, c, Some((s, NotificationLevel::All)), now);
+        let got = conversation_setting(&list, c, Some(in_server(s, NotificationLevel::All)), now);
         assert_eq!(got.level, NotificationLevel::Mentions);
         assert!(got.muted);
         assert_eq!(got.muted_until, Some(latest));
@@ -1306,11 +1378,13 @@ mod tests {
                 Some(later),
             ),
         ];
-        let got = conversation_setting(&forever, c, Some((s, NotificationLevel::All)), now);
+        let got =
+            conversation_setting(&forever, c, Some(in_server(s, NotificationLevel::All)), now);
         assert!(got.muted && got.muted_until.is_none());
         assert_eq!(got.level, NotificationLevel::All);
         // Without a level of either, the server's default (GEL-203).
-        let got = conversation_setting(&[], c, Some((s, NotificationLevel::Mentions)), now);
+        let got =
+            conversation_setting(&[], c, Some(in_server(s, NotificationLevel::Mentions)), now);
         assert_eq!(got.level, NotificationLevel::Mentions);
     }
 
@@ -1323,7 +1397,7 @@ mod tests {
         let mut server = setting(SettingScope::Server, s, None, false, None);
         server.suppress_everyone = true;
         let list = vec![server];
-        let got = conversation_setting(&list, c, Some((s, NotificationLevel::All)), now);
+        let got = conversation_setting(&list, c, Some(in_server(s, NotificationLevel::All)), now);
         assert!(got.suppress_everyone);
         assert!(!conversation_setting(&list, c, None, now).suppress_everyone);
     }

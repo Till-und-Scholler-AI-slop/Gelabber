@@ -12,6 +12,7 @@ import {
   deleteRoleOptions,
   duplicateRoleOptions,
   isPendingId,
+  moveInListOptions,
   refetchOnAccessChange,
   reorderRolesOptions,
   serverKeys,
@@ -55,6 +56,8 @@ const role = (
   position,
   hoist: false,
   mentionable: false,
+  self_assignable: false,
+  description: null,
   created_at,
 });
 const member = (user_id: string, role_ids: string[] = []): Member => ({
@@ -88,6 +91,13 @@ const listItem: Server = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",
@@ -107,6 +117,9 @@ const detail: ServerDetail = {
   members: [member("lena"), member("jonas", ["r-mod"]), member("mira")],
   roles: [moderation, regulars],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 
 const json = (body: unknown, status = 200) =>
@@ -715,5 +728,67 @@ describe("a role deleted in the meantime (GEL-135)", () => {
       .mutate({ id: "spiele", patch: { role_ids: ["r-reg"] } })
       .catch(() => null);
     expect(detailStale()).toBeFalsy();
+  });
+});
+
+describe("a channel's category, from its dialog (GEL-174)", () => {
+  const talk = (id: string, category_id: string | null): Channel => ({
+    ...spiele,
+    id,
+    category_id,
+  });
+  const order = () =>
+    cachedDetail().channels.map((ch) => `${ch.category_id}/${ch.id}`);
+  const recategorise = () =>
+    new MutationObserver(client, updateChannelOptions(client, "s1"))
+      .mutate({ id: "a", patch: { category_id: "cat" } })
+      .catch(() => null);
+
+  beforeEach(() =>
+    client.setQueryData(keys().detail, {
+      ...detail,
+      rail_folder: null,
+      channels: [talk("a", null), talk("b", null), talk("c", "cat")],
+    }),
+  );
+
+  it("puts the channel last there, as the server does", async () => {
+    respond = () => json(talk("a", "cat"));
+    await recategorise();
+    expect(order()).toEqual(["null/b", "cat/c", "cat/a"]);
+  });
+
+  it("puts it back where it stood after a refusal", async () => {
+    respond = failure;
+    await recategorise();
+    expect(order()).toEqual(["null/a", "null/b", "cat/c"]);
+  });
+});
+
+describe("an access change during a move in the channel list", () => {
+  // The read could answer with the order from between two moves.
+  it("waits until the last move is saved", async () => {
+    const reply = held();
+    respond = () => reply.promise;
+    const move = { kind: "channel", id: "spiele" } as const;
+    const done = new MutationObserver(
+      client,
+      moveInListOptions(client, me.id, "s1"),
+    ).mutate({
+      move: { ...move, to: { category: null, after: null } },
+      before: detail,
+    });
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toEqual({
+      method: "PUT",
+      path: "/api/channels/spiele/position",
+      body: { category_id: null, after: null },
+    });
+    const stale = () => client.getQueryState(keys().detail)?.isInvalidated;
+    refetchOnAccessChange(client, me.id, takeStamp()!.generation, "s1");
+    expect(stale()).toBe(false);
+    reply.resolve(json(null));
+    await done;
+    expect(stale()).toBe(true);
   });
 });

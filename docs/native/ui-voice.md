@@ -733,7 +733,7 @@ Accessible name (the web's hidden texts in order; native accesskit label): `{nam
 
 Channel status (v0.25, GEL-162): between the channel's row and its people, 22px high, text inset 36, `META` muted, one line with an ellipsis, the whole text as its tooltip. Plain text, no keyboard stop. The channel row's menu has "Kanalstatus festlegen" for who sits in the channel (on any device) and, while there is a status, "Kanalstatus entfernen" for them and for who manages channels or moderates members. The dialog "Kanalstatus": one field of at most 100 characters, "Abbrechen" and "Speichern"; saved blank it clears the status.
 
-Busy channels (v0.25, GEL-165): with more than 8 people, and "Teilnehmernamen immer anzeigen" off, one row of the same size and inset stands for the participant rows.
+Busy channels (v0.25, GEL-165): with more than 8 people, and "Teilnehmernamen immer anzeigen" off, one row of the same size and inset stands for the participant rows. With "Teilnehmer nur als Avatare" in the server's menu (v0.31, GEL-182) it does so for any number of people, whatever that setting says; the row then also names them, in the tooltip of each avatar and of `+n`, and in its accessible name after the count (`2 Personen: Ada, Bob`).
 
 | Part | Spec |
 |---|---|

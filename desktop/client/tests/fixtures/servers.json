@@ -25,7 +25,12 @@
       "join_voice",
       "go_live"
     ],
-    "blocked": false
+    "blocked": false,
+    "description": "",
+    "role_choice": false,
+    "join_approval": false,
+    "join_message_required": false,
+    "needs_rules": false
   },
   {
     "id": "00000000-0000-4000-8000-000000000042",
@@ -48,6 +53,11 @@
       "join_voice",
       "go_live"
     ],
-    "blocked": false
+    "blocked": false,
+    "description": "",
+    "role_choice": false,
+    "join_approval": false,
+    "join_message_required": false,
+    "needs_rules": false
   }
 ]

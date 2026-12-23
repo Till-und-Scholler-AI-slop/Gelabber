@@ -55,7 +55,7 @@ pub fn open(ctx: &Context, server: Uuid) {
 /// "Regeln" on the overview, `gap` under `y`, on a server that has some.
 /// Returns the bottom.
 pub fn link(ui: &mut Ui, detail: &ServerDetail, (left, y): (f32, f32), gap: f32) -> f32 {
-    if !matches!(detail.rules, Some(Some(_))) {
+    if detail.rules.is_none() {
         return y;
     }
     let button = || {
@@ -118,7 +118,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, reading: &mut Reading) -> bool {
     }) else {
         return false;
     };
-    let Some(Some(rules)) = &detail.rules else {
+    let Some(rules) = &detail.rules else {
         return false;
     };
     let asked = detail.server.needs_rules;

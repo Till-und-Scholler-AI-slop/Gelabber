@@ -72,6 +72,10 @@ import { validateConversationSearch } from "./messages/appLinks.ts";
 import { requestMessageJump } from "./messages/messageJump.ts";
 import { queryClient } from "./queryClient.ts";
 import { placeFromPath, useLastPlace } from "./servers/lastPlace.ts";
+import {
+  conversationFromPath,
+  useRecentPlaces,
+} from "./servers/recentPlaces.ts";
 import { translate } from "./i18n/catalog.ts";
 import { shell } from "./i18n/catalogs/shell.ts";
 import { operator } from "./i18n/catalogs/operator.ts";
@@ -657,13 +661,17 @@ export const router = createRouter({
   defaultErrorComponent: RouteErrorPage,
 });
 
-// "/" reopens the server or DM the user was in last, and settings close to
-// the page they were opened from.
+// "/" reopens the server or DM the user was in last, settings close to the
+// page they were opened from, and the quick switcher leads back to the
+// conversations opened last.
 router.subscribe("onResolved", ({ toLocation }) => {
   recordSettingsOrigin(toLocation.pathname, toLocation.href);
   const userId = currentUserId();
   const place = placeFromPath(toLocation.pathname);
   if (userId && place) useLastPlace.getState().remember(userId, place);
+  const conversation = conversationFromPath(toLocation.pathname);
+  if (userId && conversation)
+    useRecentPlaces.getState().visit(userId, conversation);
 });
 
 // A session check that succeeds after failing runs the guards again, so a

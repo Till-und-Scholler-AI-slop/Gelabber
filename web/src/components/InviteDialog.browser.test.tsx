@@ -102,6 +102,8 @@ const link = (code: string, made: number, uses: number): Invite => ({
   uses,
   creator_name: "Lena",
   creator_avatar_url: null,
+  role_ids: [],
+  admits_directly: false,
 });
 
 const friend = (id: string, name: string, more: Partial<Friend> = {}) => ({

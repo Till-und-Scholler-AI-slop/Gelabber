@@ -32,6 +32,7 @@ import { useT, type TFunction } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { formatNumber } from "../i18n/format.ts";
+import { useSettingsSection } from "../pages/settingsSection.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { Input } from "../components/ui/Input.tsx";
@@ -86,13 +87,9 @@ const playbackScale = (t: T) =>
     t("percent", { percent: MAX_PLAYBACK_VOLUME * 100 }),
   ] as const;
 
-type SettingsSection = "all" | "audio" | "video";
+type FormPart = "all" | "audio" | "video";
 
-export function MediaSettingsForm({
-  section = "all",
-}: {
-  section?: SettingsSection;
-}) {
+export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
   const t = useT(voiceSettings);
   const tc = useT(common);
   const percent = (value: number) => t("percent", { percent: value });
@@ -134,7 +131,7 @@ export function MediaSettingsForm({
       )}
 
       {showAudio && (
-        <SettingsGroup title={t("input.title")}>
+        <SettingsGroup section="input" title={t("input.title")}>
           <SettingRow label={t("input.microphone")} htmlFor="audio-input">
             <DeviceSelect
               id="audio-input"
@@ -219,7 +216,7 @@ export function MediaSettingsForm({
         </SettingsGroup>
       )}
       {showAudio && (
-        <SettingsGroup title={t("output.title")}>
+        <SettingsGroup section="output" title={t("output.title")}>
           {chooseSpeaker ? (
             <SettingRow label={t("output.speaker")} htmlFor="audio-output">
               <DeviceSelect
@@ -374,6 +371,7 @@ export function MediaSettingsForm({
 
       {showVideo && (
         <SettingsGroup
+          section="camera"
           title={t("camera.title")}
           badge={profileSummary(t, settings.cameraProfile)}
         >
@@ -468,6 +466,7 @@ export function MediaSettingsForm({
       )}
       {showVideo && (
         <SettingsGroup
+          section="live"
           title={t("live.title")}
           badge={profileSummary(t, settings.screenProfile)}
         >
@@ -692,22 +691,42 @@ function AdvancedAudio({
   title: string;
   children: ReactNode;
 }) {
-  const t = useT(voiceSettings);
   if (expanded)
     return (
       <SettingsGroup title={title}>
         <div>{children}</div>
       </SettingsGroup>
     );
+  return <AudioDisclosure title={title}>{children}</AudioDisclosure>;
+}
+
+/** Folded until opened, or until its section's address opens it. */
+function AudioDisclosure({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  const t = useT(voiceSettings);
+  // The summary takes the focus by itself, also with Tab.
+  const heading = {
+    ...useSettingsSection<HTMLElement>("voice-processing", unfoldDetails),
+    tabIndex: undefined,
+  };
   return (
     <details className="media-disclosure">
-      <summary>
+      <summary {...heading}>
         {title}
         <small>{t("advanced.subtitle")}</small>
       </summary>
       <div className="media-disclosure-body">{children}</div>
     </details>
   );
+}
+
+function unfoldDetails(summary: HTMLElement): void {
+  summary.closest("details")!.open = true;
 }
 
 /** "Automatisch" or "1080p · 60 FPS", for a group's heading. */

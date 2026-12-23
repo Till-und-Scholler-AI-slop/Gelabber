@@ -1,11 +1,18 @@
-// Strg/⌘+K: jump to any server, channel or direct message by typing part
-// of its name. With nothing typed it lists what is unread first.
+// Strg/⌘+K: jump to any server, channel, person or setting by typing part
+// of its name. With nothing typed it lists what is unread first, then the
+// places opened last.
 
 import { useNavigate } from "@tanstack/react-router";
 import { useId, useMemo, useState, type CSSProperties } from "react";
 
 import { useUserId } from "../auth/scope.ts";
+import { useBlockedIds } from "../blocks/queries.ts";
+import { dmCandidates } from "../dms/people.ts";
 import { useDms } from "../dms/queries.ts";
+import { useMessagePerson } from "../dms/useMessagePerson.ts";
+import { useFeedbackStatus } from "../feedback/queries.ts";
+import { useFriends } from "../friends/queries.ts";
+import type { Friend } from "../friends/types.ts";
 import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { useBadges } from "../messages/useBadge.ts";
 import {
@@ -14,6 +21,7 @@ import {
   useLastChannel,
 } from "../servers/lastChannel.ts";
 import { openForeignInvite } from "../servers/inviteCode.ts";
+import { NO_RECENT_PLACES, useRecentPlaces } from "../servers/recentPlaces.ts";
 import { useServerDetails, useServers } from "../servers/queries.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { useMediaSettings } from "../voice/settings.ts";
@@ -23,6 +31,7 @@ import type { PresenceStatus } from "../ws/protocol.ts";
 import {
   CheckCheckIcon,
   ExternalIcon,
+  GearIcon,
   HashIcon,
   LinkIcon,
   SpeakerIcon,
@@ -32,13 +41,16 @@ import { Picker, type PickerOption } from "./Picker.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import {
   entryPresence,
+  personEntries,
+  settingEntries,
   switchEntries,
   switcherResults,
   type SwitchEntry,
   type SwitchTarget,
 } from "./quickSwitch.ts";
 import { useNicknames } from "../people/nicknames.ts";
-import { isMac, shortcutGroups } from "./shellShortcuts.ts";
+import { isMac } from "./shellShortcuts.ts";
+import { shortcutGroups } from "./shortcutSheet.ts";
 import { tileInitials, tileTint } from "./initials.ts";
 import { ServerIconFace } from "./ServerIcon.tsx";
 import { useMarkEverythingRead } from "./confirmedActions.ts";
@@ -54,7 +66,7 @@ export function QuickSwitcher({
 }: {
   open: boolean;
   onClose: () => void;
-  /** The conversation open now, left out of the list. */
+  /** The conversation or server overview open now, left out of the list. */
   current: string | undefined;
 }) {
   const t = useT(shell);
@@ -64,6 +76,8 @@ export function QuickSwitcher({
     </Modal>
   );
 }
+
+const NO_FRIENDS: readonly Friend[] = [];
 
 function SwitcherBody({
   onClose,
@@ -82,8 +96,24 @@ function SwitcherBody({
   const badges = useBadges();
   const everything = useMarkEverythingRead();
   const byUser = useLastChannel((s) => s.byUser);
+  const recent = useRecentPlaces((s) => s.byUser[userId] ?? NO_RECENT_PLACES);
   const nicknames = useNicknames();
-  const entries = useMemo(
+  const { data: friendList } = useFriends();
+  const blocked = useBlockedIds();
+  const feedback = useFeedbackStatus().data?.enabled === true;
+  const writeTo = useMessagePerson(onClose);
+  const friends = friendList?.friends ?? NO_FRIENDS;
+  const people = useMemo(
+    () =>
+      dmCandidates(
+        details,
+        dms ?? [],
+        userId,
+        friends.map((friend) => friend.user),
+      ),
+    [details, dms, userId, friends],
+  );
+  const places = useMemo(
     () =>
       switchEntries({
         servers: servers ?? [],
@@ -94,6 +124,7 @@ function SwitcherBody({
         unread: everything.unread,
         viewer: userId,
         nicknames,
+        people,
       }),
     [
       servers,
@@ -104,21 +135,48 @@ function SwitcherBody({
       everything.unread,
       userId,
       nicknames,
+      people,
     ],
   );
-  const options = switcherResults(entries, query, window.location.origin).map(
-    (entry): PickerOption<SwitchTarget> => ({
-      id: entry.id,
-      value: entry.target,
-      label: entry.kind === "text" ? `#${entry.label}` : entry.label,
-      detail: entry.detail,
-      icon: <EntryIcon entry={entry} />,
-      trailing: <EntryBadge entry={entry} />,
-    }),
+  const persons = useMemo(
+    () => personEntries({ people, friends, blocked, nicknames }),
+    [people, friends, blocked, nicknames],
   );
+  const options = switcherResults(
+    [...places, ...persons, ...settingEntries(feedback)],
+    query,
+    recent,
+    window.location.origin,
+  ).map((entry): PickerOption<SwitchTarget> => ({
+    id: entry.id,
+    value: entry.target,
+    label: entry.kind === "text" ? `#${entry.label}` : entry.label,
+    detail: entry.detail,
+    icon: <EntryIcon entry={entry} />,
+    trailing: <EntryBadge entry={entry} current={current} />,
+  }));
 
   const go = (target: SwitchTarget) => {
+    // Stays open until the conversation is there, or the reason why not.
+    if (target.kind === "person") {
+      writeTo.message(target.userId);
+      return;
+    }
     onClose();
+    if (target.kind === "setting") {
+      const { area, section } = target;
+      void navigate({
+        to: "/settings/$area",
+        params: { area },
+        hash: section,
+        state: section ? { sectionAsked: Date.now() } : undefined,
+        // The place open now is no second step of the history.
+        replace:
+          location.pathname === `/settings/${area}` &&
+          location.hash === (section ? `#${section}` : ""),
+      });
+      return;
+    }
     if (target.kind === "markEverythingRead") {
       void everything
         .markRead()
@@ -169,9 +227,11 @@ function SwitcherBody({
       <Picker
         label={t("switcher.label")}
         placeholder={t("switcher.placeholder")}
+        hint={t("switcher.prefixes")}
         query={query}
         onQuery={setQuery}
         options={options}
+        busy={writeTo.pending}
         onPick={(option) => go(option.value)}
         empty={t("switcher.empty", { query: query.trim() })}
       />
@@ -200,7 +260,8 @@ export function SwitchIcon({
   if (entry.kind === "action") return <CheckCheckIcon size={18} />;
   if (entry.kind === "invite") return <LinkIcon size={18} />;
   if (entry.kind === "external") return <ExternalIcon size={18} />;
-  if (entry.kind === "dm")
+  if (entry.kind === "setting") return <GearIcon size={18} />;
+  if (entry.kind === "dm" || entry.kind === "person")
     return (
       <PresenceAvatar
         id={entry.peerId ?? null}
@@ -232,12 +293,23 @@ export function SwitchIcon({
 }
 
 /** What is unread in an entry; a voice channel's is that of its chat
- * (GEL-211), as its row in the channel list shows it. */
-export function EntryBadge({ entry }: { entry: SwitchEntry }) {
+ * (GEL-211), as its row in the channel list shows it, and a server's leaves
+ * out the open conversation. */
+export function EntryBadge({
+  entry,
+  current,
+}: {
+  entry: SwitchEntry;
+  current?: string;
+}) {
   const target = entry.target;
   if (target.kind === "server")
     return (
-      <UnreadBadge serverId={target.serverId} className="shell-picker-badge" />
+      <UnreadBadge
+        serverId={target.serverId}
+        except={current === undefined ? undefined : new Set([current])}
+        className="shell-picker-badge"
+      />
     );
   if (!("channelId" in target)) return null;
   return (
@@ -262,13 +334,13 @@ export function ShortcutSheet({
   return (
     <Modal open={open} onClose={onClose} title={t("shortcuts.title")}>
       {shortcutGroups(mac, callSheetKeys(shortcuts, pushToTalkOn, mac)).map(
-        (group, index) => (
+        (group) => (
           <section
-            key={group.title}
+            key={group.id}
             className="shortcut-group"
-            aria-labelledby={`${ids}-${index}`}
+            aria-labelledby={`${ids}-${group.id}`}
           >
-            <h3 id={`${ids}-${index}`} className="shortcut-group-title">
+            <h3 id={`${ids}-${group.id}`} className="shortcut-group-title">
               {group.title}
             </h3>
             <dl className="shortcut-list">

@@ -5,14 +5,15 @@
 //! template link ([`super::template`]).
 //!
 //! It names no server, member, message or id: roles and categories go by
-//! their place in the list. Single members a channel is opened to are left
+//! their place in the list, and what a topic names by its id goes by its
+//! name ([`topic_without_ids`]). Single members a channel is opened to are left
 //! out, so a channel for them alone stays limited, to nobody.
 //!
 //! A snapshot can be older than the server that reads it. [`Layout::parse`]
 //! is the only way from stored JSON to a layout: it drops flags it does not
 //! know and holds everything else to today's rules.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -21,6 +22,7 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, FieldErrors};
 use crate::i18n::{Locale, Starter};
+use crate::messages::tokens::{self, Token};
 
 use super::channel::{self, AudioQuality, ChannelKind};
 use super::permissions::{Permission, Permissions};
@@ -79,6 +81,10 @@ pub struct Channel {
     pub category: Option<usize>,
     pub user_limit: Option<i16>,
     pub audio_quality: AudioQuality,
+    /// Missing from a snapshot of before v0.31 (GEL-186), as from one of a
+    /// channel without a topic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
     #[serde(flatten)]
     pub access: Access,
 }
@@ -97,6 +103,21 @@ impl Access {
     fn lists(&self) -> impl Iterator<Item = &Vec<usize>> {
         [&self.seen_by, &self.talk_by].into_iter().flatten()
     }
+}
+
+/// `topic` for a server without this one's channels, roles, members and
+/// emoji: each goes by its name in `names`, one of the server's emoji as
+/// `:name:`, and a member, whom a layout does not name, as "@…". Names can be
+/// longer than the ids they replace, so the end may be cut.
+fn topic_without_ids(topic: &str, names: &HashMap<Uuid, String>) -> String {
+    let named = tokens::replace(topic, |token| match token {
+        Token::Channel(id) => Some(names.get(&id).map_or("#…", String::as_str).to_owned()),
+        Token::Role(id) => Some(names.get(&id).map_or("@…", String::as_str).to_owned()),
+        Token::User(_) => Some("@…".to_owned()),
+        Token::Emoji { name, .. } => Some(format!(":{name}:")),
+        Token::Time(_) => None,
+    });
+    named.chars().take(validate::TOPIC_MAX).collect()
 }
 
 /// A flag set by name without the names this server does not know: a
@@ -126,6 +147,15 @@ impl Layout {
         let roles = roles::list(&mut *db, server.id).await?;
         let categories = channel::list_categories(&mut *db, server.id).await?;
         let channels = channel::list_channels(&mut *db, server.id).await?;
+        let names = channels
+            .iter()
+            .map(|channel| (channel.id, format!("#{}", channel.name)))
+            .chain(
+                roles
+                    .iter()
+                    .map(|role| (role.id, format!("@{}", role.name))),
+            )
+            .collect();
         let list = |limited: bool, ids: &[Uuid]| {
             limited.then(|| {
                 (0..roles.len())
@@ -146,6 +176,7 @@ impl Layout {
                         seen_by: list(channel.limited, &channel.role_ids),
                         talk_by: list(channel.send_limited, &channel.send_role_ids),
                     },
+                    topic: channel.topic.map(|topic| topic_without_ids(&topic, &names)),
                     name: channel.name,
                     starter_key: channel.starter_key,
                     kind: channel.kind,
@@ -241,6 +272,7 @@ impl Layout {
                 let quality = Some(channel.audio_quality.name());
                 validate::audio_quality(quality, channel.kind, &mut errors);
             }
+            channel.topic = validate::topic(channel.topic.as_deref(), &mut errors).flatten();
         }
         let sound = errors.is_empty()
             && self.version == VERSION
@@ -335,15 +367,17 @@ impl Layout {
         }
 
         // Categories and channels take the time of their server, `now()` in
-        // its transaction, a microsecond apart: they are read in that order,
-        // and the clients tell by it that nobody added them (GEL-115).
+        // its transaction, a microsecond apart: the clients tell by it that
+        // nobody added them (GEL-115), and a v0.30 server orders by it
+        // (remove the microseconds in v0.32).
         let mut categories = RoleRows::default();
         let mut category_ids = Vec::with_capacity(self.categories.len());
         for (place, category) in (0_i32..).zip(&self.categories) {
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO categories \
-                     (server_id, name, starter_key, limited, send_limited, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, now() + $6 * interval '1 microsecond') \
+                     (server_id, name, starter_key, limited, send_limited, position, \
+                      created_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, now() + $6 * interval '1 microsecond') \
                  RETURNING id",
             )
             .bind(server_id)
@@ -364,9 +398,9 @@ impl Layout {
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO channels \
                      (server_id, category_id, name, starter_key, kind, user_limit, \
-                      audio_quality, limited, send_limited, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, \
-                         now() + $10 * interval '1 microsecond') \
+                      audio_quality, topic, limited, send_limited, position, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, \
+                         now() + $11 * interval '1 microsecond') \
                  RETURNING id",
             )
             .bind(server_id)
@@ -376,6 +410,7 @@ impl Layout {
             .bind(channel.kind.name())
             .bind(channel.user_limit)
             .bind(channel.audio_quality.name())
+            .bind(&channel.topic)
             .bind(channel.access.seen_by.is_some())
             .bind(channel.access.talk_by.is_some())
             .bind(place)
@@ -473,7 +508,8 @@ mod tests {
                   "user_limit": null, "audio_quality": "standard",
                   "seen_by": null, "talk_by": [0] },
                 { "name": "Runde", "kind": "voice", "category": null, "user_limit": 5,
-                  "audio_quality": "music", "seen_by": [0, 1], "talk_by": null }
+                  "audio_quality": "music", "topic": "Freitags\n**ab acht**",
+                  "seen_by": [0, 1], "talk_by": null }
             ]
         })
     }
@@ -499,6 +535,31 @@ mod tests {
             layout.roles[0].permissions,
             Permission::ManageMessages.into()
         );
+    }
+
+    #[test]
+    fn a_topic_names_no_id_and_stays_within_its_limit() {
+        let id = Uuid::from_u128;
+        let names = HashMap::from([
+            (id(1), "#plan".to_owned()),
+            (id(2), "@Leitung".to_owned()),
+            (id(3), format!("#{}", "x".repeat(100))),
+        ]);
+        let topic = format!(
+            "<#{}> <@&{}> <@{}> <:hobel:{}> <#{}> <t:0>",
+            id(1),
+            id(2),
+            id(8),
+            id(9),
+            id(7)
+        );
+        assert_eq!(
+            topic_without_ids(&topic, &names),
+            "#plan @Leitung @… :hobel: #… <t:0>"
+        );
+        let long = format!("<#{}>", id(3)).repeat(20);
+        let cut = topic_without_ids(&long, &names);
+        assert_eq!(cut.chars().count(), validate::TOPIC_MAX);
     }
 
     #[test]
@@ -536,6 +597,7 @@ mod tests {
             ("/channels/0/audio_quality", json!("music")),
             ("/channels/0/talk_by", json!([0, 0])),
             ("/channels/1/user_limit", json!(100)),
+            ("/channels/1/topic", json!("x".repeat(1025))),
             ("/channels/1/audio_quality", json!("lossless")),
         ] {
             let mut snapshot = stored();

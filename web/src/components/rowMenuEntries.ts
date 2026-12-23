@@ -8,13 +8,17 @@ import {
   inheritLabel,
   levelHint,
   mutedLine,
+  type Inherited,
+  type MutedAbove,
   type Snapshot,
 } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { translate } from "../i18n/catalog.ts";
+import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { can } from "../servers/permissions.ts";
-import type { Server } from "../servers/types.ts";
+import { ROLE_COLORS, paletteColor } from "../servers/roles.ts";
+import type { PaletteColor, RoleColor, Server } from "../servers/types.ts";
 
 export type MenuIcon =
   | "check-check"
@@ -22,6 +26,7 @@ export type MenuIcon =
   | "bell-off"
   | "gear"
   | "pencil"
+  | "copy"
   | "phone"
   | "plus"
   | "trash"
@@ -30,7 +35,10 @@ export type MenuIcon =
   | "eye"
   | "users"
   | "arrow-right"
+  | "arrow-up"
+  | "arrow-down"
   | "pin"
+  | "folder"
   | "close";
 
 export type LeafEntry =
@@ -51,7 +59,14 @@ export type LeafEntry =
       action?: string;
       onSelect: () => void;
     }
-  | { kind: "radio"; label: string; checked: boolean; onSelect: () => void }
+  | {
+      kind: "radio";
+      label: string;
+      checked: boolean;
+      /** The colour it stands for, as a dot before the label. */
+      swatch?: RoleColor;
+      onSelect: () => void;
+    }
   | { kind: "separator" };
 
 /** An entry of a menu; a submenu holds entries without submenus. */
@@ -72,7 +87,7 @@ export type NotificationMenuActions = {
   /** Whether anything is unread to mark read. */
   unread: boolean;
   own: Snapshot;
-  inherited: NotifyLevel;
+  inherited: Inherited;
   isLevel: (level: NotifyLevel | null) => boolean;
   /** Resolves to its "Rückgängig". */
   markRead: () => Promise<UndoRead>;
@@ -81,18 +96,18 @@ export type NotificationMenuActions = {
   setLevel: (level: NotifyLevel | null) => Promise<unknown>;
   /** Saves a setting as it was before a change. */
   restore: (snapshot: Snapshot) => Promise<unknown>;
-  /** A channel's server while its mute silences the channel (GEL-199):
-   * its name and its setting. */
-  mutedServer: { name: string; own: Snapshot } | null;
-  unmuteServer: () => Promise<unknown>;
-  restoreServer: (snapshot: Snapshot) => Promise<unknown>;
+  /** The server, or a channel's category, whose mute silences the target
+   * too. */
+  mutedAbove: MutedAbove | null;
+  unmuteAbove: () => Promise<unknown>;
+  restoreAbove: (above: MutedAbove) => Promise<unknown>;
   openSettings: () => void;
 };
 
 /**
- * The notification entries of a server, channel or conversation: mark it
- * read, mute it (or end the mute, or that of the channel's server), its
- * level, and the dialog with all of it. All direct messages together can
+ * The notification entries of a server, category, channel or conversation:
+ * mark it read, mute it (or end the mute, or that of the server or category
+ * it is in), its level, and the dialog with all of it. All direct messages together can
  * only be marked read; marking read waits for something unread. `failed`
  * reports a save that did not go through, naming what did not happen.
  */
@@ -134,16 +149,21 @@ export function notificationEntries(
           icon: "bell-off",
           onSelect: () => saving(actions.unmute()),
         }
-      : actions.mutedServer
-        ? // Muting the channel too would change nothing you notice.
+      : actions.mutedAbove
+        ? // Muting this too would change nothing you notice.
           {
             kind: "item",
-            label: translate(shell, "rowMenu.unmuteServer"),
+            label: translate(
+              shell,
+              actions.mutedAbove.scope === "server"
+                ? "rowMenu.unmuteServer"
+                : "rowMenu.unmuteCategory",
+            ),
             hint: translate(shell, "rowMenu.mutedThrough", {
-              server: actions.mutedServer.name,
+              name: actions.mutedAbove.name,
             }),
             icon: "bell-off",
-            onSelect: () => saving(actions.unmuteServer()),
+            onSelect: () => saving(actions.unmuteAbove()),
           }
         : {
             kind: "submenu",
@@ -247,13 +267,134 @@ function voiceChatNotifications(
   };
 }
 
-/** What a server's own entries do. */
-export type ServerMenuActions = { invite: () => void; leave: () => void };
+/** The moves of an entry up and down its list (GEL-189, GEL-174), `null` at
+ * that end. */
+export type Moves = Record<"up" | "down", (() => void) | null>;
+
+/** What a server does with the rail's folders (GEL-192). */
+export type FolderChoices = {
+  /** The folders it is not in. */
+  others: { id: string; label: string }[];
+  add: (folder: string) => void;
+  /** Asks what the new folder holds. */
+  create: () => void;
+  /** Out of its folder, `null` in none. */
+  remove: (() => void) | null;
+};
+
+/** What a server's own entries do on the rail; `null` where the server
+ * keeps no arrangement. */
+export type ServerRailActions = {
+  moves: Moves;
+  /** `null` with no other server to share a folder with. */
+  folders: FolderChoices | null;
+};
+
+export type ServerMenuActions = {
+  invite: () => void;
+  leave: () => void;
+  rail: ServerRailActions | null;
+};
+
+export function moveEntries({ up, down }: Moves): LeafEntry[] {
+  return [
+    {
+      kind: "item",
+      label: translate(shell, "serverMenu.moveUp"),
+      icon: "arrow-up",
+      disabled: up === null,
+      onSelect: () => up?.(),
+    },
+    {
+      kind: "item",
+      label: translate(shell, "serverMenu.moveDown"),
+      icon: "arrow-down",
+      disabled: down === null,
+      onSelect: () => down?.(),
+    },
+  ];
+}
+
+function folderChoices(choices: FolderChoices): MenuEntry[] {
+  const { others, add, create, remove } = choices;
+  const entries: MenuEntry[] = [
+    {
+      kind: "submenu",
+      label: translate(shell, "railFolder.addTo"),
+      icon: "folder",
+      entries: [
+        ...others.map(({ id, label }) => ({
+          kind: "item" as const,
+          label,
+          onSelect: () => add(id),
+        })),
+        ...(others.length > 0 ? [{ kind: "separator" as const }] : []),
+        {
+          kind: "item",
+          label: translate(shell, "railFolder.new"),
+          icon: "plus",
+          onSelect: create,
+        },
+      ],
+    },
+  ];
+  if (remove)
+    entries.push({
+      kind: "item",
+      label: translate(shell, "railFolder.remove"),
+      icon: "close",
+      onSelect: remove,
+    });
+  return entries;
+}
+
+export type FolderMenuActions = {
+  moves: Moves;
+  color: string | null;
+  setColor: (color: PaletteColor | null) => void;
+  rename: () => void;
+  ungroup: () => void;
+};
+
+/** The menu of a folder on the rail. */
+export function folderEntries(actions: FolderMenuActions): MenuEntry[] {
+  const chosen = paletteColor(actions.color) ?? "none";
+  return [
+    ...moveEntries(actions.moves),
+    { kind: "separator" },
+    {
+      kind: "item",
+      label: translate(shell, "railFolder.rename"),
+      icon: "pencil",
+      onSelect: actions.rename,
+    },
+    {
+      kind: "submenu",
+      label: translate(shell, "railFolder.color"),
+      icon: "folder",
+      entries: ROLE_COLORS.map((color) => ({
+        kind: "radio",
+        label: translate(serverSettings, `roles.colorName.${color}`),
+        swatch: color,
+        checked: color === chosen,
+        onSelect: () => actions.setColor(paletteColor(color)),
+      })),
+    },
+    { kind: "separator" },
+    {
+      kind: "item",
+      label: translate(shell, "railFolder.ungroup"),
+      icon: "close",
+      onSelect: actions.ungroup,
+    },
+  ];
+}
 
 /**
  * A server's own entries, after its notification entries: invite for those
- * who may, and for everyone but the owner, leave, last and red. The owner
- * cannot leave; they delete or hand over the server in its settings.
+ * who may, up and down the rail and into its folders, and for everyone but
+ * the owner, leave, last and red. The owner cannot leave; they delete or hand over the server
+ * in its settings.
  */
 export function serverEntries(
   server: Pick<Server, "role" | "permissions">,
@@ -267,6 +408,13 @@ export function serverEntries(
       icon: "link",
       onSelect: actions.invite,
     });
+  if (actions.rail) {
+    const { moves, folders } = actions.rail;
+    entries.push(
+      ...moveEntries(moves),
+      ...(folders ? folderChoices(folders) : []),
+    );
+  }
   if (server.role !== "owner") {
     if (entries.length > 0) entries.push({ kind: "separator" });
     entries.push({

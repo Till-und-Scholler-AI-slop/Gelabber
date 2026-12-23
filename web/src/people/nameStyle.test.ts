@@ -20,6 +20,8 @@ function role(
     position,
     hoist: false,
     mentionable: false,
+    self_assignable: false,
+    description: null,
     created_at: "2026-12-01T00:00:00Z",
     ...extra,
   };

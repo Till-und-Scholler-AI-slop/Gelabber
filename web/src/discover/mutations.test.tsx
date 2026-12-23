@@ -158,6 +158,7 @@ describe("answering a request", () => {
     avatar_url: null,
     message: "",
     created_at: "2026-11-01T10:00:00Z",
+    invite: null,
   });
   const queueKey = directoryKeys.requests(
     stamp.userId,

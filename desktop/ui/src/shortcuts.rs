@@ -449,6 +449,12 @@ pub enum Fixed {
     Search,
     SearchWide,
     ChannelList,
+    MemberList,
+    Settings,
+    CallChannel,
+    Emoji,
+    Gif,
+    Attach,
     SwitchServer,
     Bold,
     Underline,
@@ -470,6 +476,12 @@ impl Fixed {
             Self::Search => keys::shortcuts_search(),
             Self::SearchWide => keys::shortcuts_search_wide(),
             Self::ChannelList => keys::shortcuts_channel_list(),
+            Self::MemberList => keys::shortcuts_member_list(),
+            Self::Settings => keys::shortcuts_settings(),
+            Self::CallChannel => keys::shortcuts_call_channel(),
+            Self::Emoji => keys::shortcuts_emoji(),
+            Self::Gif => keys::shortcuts_gif(),
+            Self::Attach => keys::shortcuts_attach(),
             Self::SwitchServer => keys::shortcuts_switch_server(),
             Self::Bold => keys::shortcuts_bold(),
             Self::Underline => keys::shortcuts_underline(),
@@ -505,8 +517,16 @@ fn fixed(shortcut: &Shortcut) -> Option<Fixed> {
     if alt_arrows && matches!(code, "ArrowUp" | "ArrowDown") {
         return Some(Fixed::Channel);
     }
-    if mods == command.with_alt() && c == Some('S') {
-        return Some(Fixed::ChannelList);
+    if mods == command.with_alt() {
+        return match c? {
+            'S' => Some(Fixed::ChannelList),
+            'Y' => Some(Fixed::MemberList),
+            'V' => Some(Fixed::CallChannel),
+            'O' => Some(Fixed::Emoji),
+            'G' => Some(Fixed::Gif),
+            'A' => Some(Fixed::Attach),
+            _ => None,
+        };
     }
     if mods
         == (Mods {
@@ -537,6 +557,7 @@ fn fixed(shortcut: &Shortcut) -> Option<Fixed> {
         'F' => Fixed::Search,
         'B' => Fixed::Bold,
         'U' => Fixed::Underline,
+        ',' => Fixed::Settings,
         _ => return None,
     })
 }
@@ -878,6 +899,14 @@ mod tests {
         assert_eq!(fixed("Alt+ArrowLeft", ""), Some(Fixed::BackForward));
         let shifted = Binding::with(cmd().with_shift(), "KeyS").to_string();
         assert_eq!(fixed(&shifted, "S"), Some(Fixed::SwitchServer));
+        // GEL-210. QWERTZ's Y sits at KeyZ.
+        let with_alt = |code: &str| Binding::with(cmd().with_alt(), code).to_string();
+        assert_eq!(fixed(&with_alt("KeyZ"), "Y"), Some(Fixed::MemberList));
+        assert_eq!(fixed(&with_alt("KeyV"), "V"), Some(Fixed::CallChannel));
+        assert_eq!(fixed(&with_alt("KeyO"), "O"), Some(Fixed::Emoji));
+        assert_eq!(fixed(&with_alt("KeyG"), "G"), Some(Fixed::Gif));
+        assert_eq!(fixed(&with_alt("KeyA"), "A"), Some(Fixed::Attach));
+        assert_eq!(fixed(&cmd_text("Comma"), ","), Some(Fixed::Settings));
         // Not those with other modifiers.
         let other = Binding::with(cmd().with_alt(), "KeyC").to_string();
         assert_eq!(refused(CallAction::Camera, &other, "C"), None);

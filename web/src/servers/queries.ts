@@ -36,6 +36,8 @@ import type { ProfileChange } from "../profile/changes.ts";
 import { profileKeys } from "../profile/queries.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import * as remote from "./api.ts";
+import { withChannelLast, withMove, type ListMove } from "./channelMoves.ts";
+import { isPendingId, pendingId } from "./pendingId.ts";
 import { endPreview, usePreviewLens } from "./preview.ts";
 import { effectivePermissions } from "./roles.ts";
 import { storedName } from "./rules.ts";
@@ -107,16 +109,9 @@ export const serverKeys = {
 /** Detail data stays fresh for a minute; switching servers is a cache hit. */
 const STALE_MS = 60_000;
 
-const TMP_PREFIX = "tmp:";
+export { isPendingId };
 
-/** A row that exists only in this tab until the API confirms it. */
-export function isPendingId(id: string): boolean {
-  return id.startsWith(TMP_PREFIX);
-}
-
-function tmpId(): string {
-  return `${TMP_PREFIX}${randomUuid()}`;
-}
+const tmpId = () => pendingId(randomUuid());
 
 function now(): string {
   return new Date().toISOString();
@@ -423,7 +418,11 @@ function toListItem(detail: ServerDetail): Server {
     afk_timeout_s,
     system_channel_id,
     role_choice,
+    join_approval,
+    join_request_prompt,
+    join_message_required,
     needs_rules,
+    rail_folder,
   } = detail;
   return {
     id,
@@ -445,7 +444,11 @@ function toListItem(detail: ServerDetail): Server {
     afk_timeout_s,
     system_channel_id,
     role_choice,
+    join_approval,
+    join_request_prompt,
+    join_message_required,
     needs_rules,
+    rail_folder,
   };
 }
 
@@ -798,18 +801,28 @@ export function useChangeTemplate(serverId: string) {
   });
 }
 
-/** What a member without their own setting for a server gets (GEL-203),
- * as the cached list says; the list is read again when it changes. */
-export function readDefaultLevel(
+/** What a channel's notifications follow in its server
+ * (notificationSettings.ts `InServer`), as far as cached: the level a member
+ * without their own setting gets (GEL-203), from the list, which is read
+ * again when it changes, and the channel's category, from the detail. */
+export function readPlace(
   client: QueryClient,
   stamp: { userId: string; generation: number },
   serverId: string,
-): ServerNotifyLevel {
-  return (
-    client
-      .getQueryData<Server[]>(serverKeys.list(stamp.userId, stamp.generation))
-      ?.find((server) => server.id === serverId)?.default_notify_level ?? "all"
-  );
+  channelId: string,
+): { id: string; defaultLevel: ServerNotifyLevel; categoryId: string | null } {
+  const { userId, generation } = stamp;
+  const server = client
+    .getQueryData<Server[]>(serverKeys.list(userId, generation))
+    ?.find((row) => row.id === serverId);
+  const channel = client
+    .getQueryData<ServerDetail>(serverKeys.detail(userId, generation, serverId))
+    ?.channels.find((row) => row.id === channelId);
+  return {
+    id: serverId,
+    defaultLevel: server?.default_notify_level ?? "all",
+    categoryId: channel?.category_id ?? null,
+  };
 }
 
 /** The cached detail, if any — the freshest state including optimistic writes. */
@@ -1373,10 +1386,33 @@ export function useDeleteCategory(serverId: string) {
 // ---------------------------------------------------------------------------
 // Channels
 
+/** Creates the channel, then saves the voice settings that creating one does
+ * not take. If only those fail, the channel is there without them. */
+async function createWithSettings(
+  serverId: string,
+  input: CreateChannelInput,
+): Promise<Channel> {
+  const stamp = takeStamp();
+  const created = await remote.createChannel(serverId, input);
+  const { user_limit = null, audio_quality = "standard" } = input;
+  if (user_limit === null && audio_quality === "standard") return created;
+  if (!stampHolds(stamp)) return created;
+  try {
+    return await remote.updateChannel(created.id, {
+      user_limit,
+      audio_quality,
+    });
+  } catch (error) {
+    if (stampHolds(stamp))
+      notifyError(error, translate(servers, "error.channelNotSaved"));
+    return created;
+  }
+}
+
 export function createChannelOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
     mutationFn: (input: CreateChannelInput) =>
-      remote.createChannel(serverId, input),
+      createWithSettings(serverId, input),
     onMutate: (input) => {
       const stamp = takeStamp();
       if (!stamp) return;
@@ -1390,8 +1426,9 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
         created_at: now(),
         limited: false,
         role_ids: [],
-        user_limit: null,
-        audio_quality: "standard",
+        user_limit: input.user_limit ?? null,
+        audio_quality: input.audio_quality ?? "standard",
+        topic: input.topic || null,
         member_ids: [],
         send_limited: false,
         send_role_ids: [],
@@ -1447,6 +1484,7 @@ function patchChannel(ch: Channel, patch: UpdateChannelInput): Channel {
   if (patch.user_limit !== undefined) next.user_limit = patch.user_limit;
   if (patch.audio_quality !== undefined)
     next.audio_quality = patch.audio_quality;
+  if (patch.topic !== undefined) next.topic = patch.topic || null;
   return { ...next, ...patchAccess(ch, ch, patch) };
 }
 
@@ -1504,6 +1542,8 @@ function unpatchChannel(
     ch.audio_quality === ours.audio_quality
   )
     next.audio_quality = was.audio_quality;
+  if (patch.topic !== undefined && ch.topic === ours.topic)
+    next.topic = was.topic;
   if (
     (patch.limited !== undefined ||
       patch.role_ids !== undefined ||
@@ -1540,25 +1580,44 @@ export function updateChannelOptions(client: QueryClient, serverId: string) {
         stamp.userId,
         stamp.generation,
         serverId,
-        (detail) => ({
-          ...detail,
-          channels: detail.channels.map((ch) =>
-            ch.id === id ? patchChannel(ch, patch) : ch,
-          ),
-        }),
+        (detail) => {
+          const was = detail.channels.find((ch) => ch.id === id);
+          const next = {
+            ...detail,
+            channels: detail.channels.map((ch) =>
+              ch.id === id ? patchChannel(ch, patch) : ch,
+            ),
+          };
+          return patch.category_id === undefined ||
+            patch.category_id === was?.category_id
+            ? next
+            : withChannelLast(next, id);
+        },
       );
       return { ...stamp, snap };
     },
     onError: (error, { id, patch }, ctx) => {
       if (!stampHolds(ctx)) return;
-      const was = ctx.snap.detail?.channels.find((ch) => ch.id === id);
-      if (was)
-        patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
-          ...detail,
-          channels: detail.channels.map((ch) =>
-            ch.id === id ? unpatchChannel(ch, was, patch) : ch,
-          ),
-        }));
+      const before = ctx.snap.detail?.channels;
+      const was = before?.find((ch) => ch.id === id);
+      if (before && was)
+        patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => {
+          const ours = detail.channels.find((ch) => ch.id === id);
+          if (!ours) return detail;
+          const old = unpatchChannel(ours, was, patch);
+          return {
+            ...detail,
+            channels:
+              ours.category_id === old.category_id
+                ? detail.channels.map((ch) => (ch.id === id ? old : ch))
+                : putBack(
+                    detail.channels.filter((ch) => ch.id !== id),
+                    before,
+                    old,
+                    byId,
+                  ),
+          };
+        });
       if (staleRoles(error))
         refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.channelNotSaved"));
@@ -1578,6 +1637,79 @@ export function updateChannelOptions(client: QueryClient, serverId: string) {
 export function useUpdateChannel(serverId: string) {
   const client = useQueryClient();
   return useMutation(updateChannelOptions(client, serverId));
+}
+
+const moveKey = (userId: string, serverId: string) => [
+  "servers",
+  "moves",
+  userId,
+  serverId,
+];
+
+/**
+ * Writes a move that `useMoveInList` shows already. Moves in a row are
+ * written one after another, and the server is read again after the last.
+ */
+export function moveInListOptions(
+  client: QueryClient,
+  userId: string,
+  serverId: string,
+) {
+  const mutationKey = moveKey(userId, serverId);
+  const detailOf = (stamp: { userId: string; generation: number }) =>
+    serverKeys.detail(stamp.userId, stamp.generation, serverId);
+  return mutationOptions({
+    mutationKey,
+    scope: { id: mutationKey.join("/") },
+    mutationFn: ({ move }: { move: ListMove; before: ServerDetail }) =>
+      move.kind === "channel"
+        ? remote.moveChannel(move.id, move.to)
+        : remote.moveCategory(move.id, move.after),
+    onMutate: async () => {
+      const stamp = takeStamp();
+      if (!stamp) return undefined;
+      const queryKey = detailOf(stamp);
+      // A read under way holds the order from before.
+      await client.cancelQueries({ queryKey, exact: true });
+      return { ...stamp, shown: client.getQueryData<ServerDetail>(queryKey) };
+    },
+    onError: (error, { before }, ctx) => {
+      if (!stampHolds(ctx)) return;
+      const queryKey = detailOf(ctx);
+      // Only while nothing newer is shown; the read that follows settles
+      // the rest.
+      if (ctx.shown && client.getQueryData(queryKey) === ctx.shown)
+        client.setQueryData(queryKey, before);
+      notifyError(error, translate(servers, "error.notMoved"));
+    },
+    onSettled: (_data, _error, _vars, ctx) => {
+      if (!stampHolds(ctx)) return;
+      deferredAccess.add(`${ctx.userId}/${serverId}`);
+      if (takeDeferredAccess(client, ctx.userId, serverId))
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
+    },
+  });
+}
+
+/** Moves channels and categories (GEL-174), shown at once. `next` picks the
+ * move from the newest order: a held key is faster than the page. */
+export function useMoveInList(serverId: string) {
+  const client = useQueryClient();
+  const userId = useUserId();
+  const lens = usePreviewLens();
+  const { mutate } = useMutation(moveInListOptions(client, userId, serverId));
+  return (
+    next: (server: ServerDetail) => ListMove | null,
+  ): { move: ListMove; server: ServerDetail } | null => {
+    const queryKey = serverKeys.detail(userId, scopeGeneration(), serverId);
+    const before = client.getQueryData<ServerDetail>(queryKey);
+    const move = before && next(lens(before));
+    if (!move) return null;
+    const after = withMove(before, move);
+    client.setQueryData(queryKey, after);
+    mutate({ move, before });
+    return { move, server: lens(after) };
+  };
 }
 
 const withoutChannel =
@@ -2344,7 +2476,7 @@ function staleRoles(error: unknown): boolean {
   );
 }
 
-/** The caller's role and server writes of a server still in flight. */
+/** The caller's role, server and order writes of a server still in flight. */
 function writesInFlight(
   client: QueryClient,
   userId: string,
@@ -2352,7 +2484,10 @@ function writesInFlight(
 ): number {
   return (
     client.isMutating({ mutationKey: ["servers", "roles", userId, serverId] }) +
-    client.isMutating({ mutationKey: ["servers", "update", userId, serverId] })
+    client.isMutating({
+      mutationKey: ["servers", "update", userId, serverId],
+    }) +
+    client.isMutating({ mutationKey: moveKey(userId, serverId) })
   );
 }
 
@@ -2445,6 +2580,8 @@ export function createRoleOptions(client: QueryClient, serverId: string) {
                 Math.max(-1, ...detail.roles.map((role) => role.position)) + 1,
               hoist: input.hoist ?? false,
               mentionable: input.mentionable ?? false,
+              self_assignable: false,
+              description: null,
               created_at: now(),
             },
           ],

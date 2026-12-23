@@ -75,7 +75,11 @@ function LanguageSettings() {
   const locale = useCurrentLocale();
   const status = useInlineStatus();
   return (
-    <SettingsGroup title={t("section.title")} scope="account">
+    <SettingsGroup
+      section="language"
+      title={t("section.title")}
+      scope="account"
+    >
       <div className="settings-language-options">
         {LOCALES.map((option) => {
           const label = t(`option.${option}`);
@@ -136,7 +140,11 @@ export function AppearanceSettings() {
     <>
       <LanguageSettings />
 
-      <SettingsGroup title={t("appearance.colorScheme")} scope="account">
+      <SettingsGroup
+        section="color-scheme"
+        title={t("appearance.colorScheme")}
+        scope="account"
+      >
         <div className="settings-mode-options">
           {MODES.map((mode) => (
             <label key={mode} className="settings-mode-option">
@@ -193,7 +201,7 @@ export function AppearanceSettings() {
         <InlineStatus status={status.status} />
       </SettingsGroup>
 
-      <SettingsGroup title={t("appearance.view")} scope="device">
+      <SettingsGroup section="view" title={t("appearance.view")} scope="device">
         <div className="settings-row settings-row--stacked">
           <label htmlFor="text-size" className="ui-choice-text">
             {t("appearance.textSize")}

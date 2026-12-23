@@ -48,11 +48,14 @@ const TABS = ["media", "files", "links", "pins"] as const;
 export type DetailsTab = (typeof TABS)[number];
 
 export function DetailsPanel({
+  about,
   tab,
   onTab,
   onClose,
   ...pins
 }: PinListProps & {
+  /** What the conversation is about, over the lists. */
+  about?: ReactNode;
   tab: DetailsTab;
   onTab: (tab: DetailsTab) => void;
   onClose: () => void;
@@ -112,6 +115,7 @@ export function DetailsPanel({
           <span>{t("pane.backToChat")}</span>
         </button>
       </div>
+      {about}
       <div
         role="tabpanel"
         id={`${id}-panel`}

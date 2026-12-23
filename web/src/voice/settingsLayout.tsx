@@ -6,26 +6,48 @@ import { useId, type CSSProperties, type ReactNode } from "react";
 
 import { Select as UiSelect } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
+import type { SettingsSection } from "../pages/settingsAreas.ts";
+import { useSettingsSection } from "../pages/settingsSection.ts";
 
 export function SettingsGroup({
+  section,
   title,
   badge,
   children,
 }: {
+  /** The heading is this section's, which an address can open. */
+  section?: SettingsSection;
   title: string;
   /** The group's current choice, at a glance. */
   badge?: ReactNode;
   children: ReactNode;
 }) {
-  const id = useId();
+  const own = useId();
+  const id = section ?? own;
   return (
     <section className="media-group" aria-labelledby={id}>
       <header className="media-group-head">
-        <h3 id={id}>{title}</h3>
+        {section ? (
+          <SectionTitle section={section}>{title}</SectionTitle>
+        ) : (
+          <h3 id={id}>{title}</h3>
+        )}
         {badge ? <span>{badge}</span> : null}
       </header>
       {children}
     </section>
+  );
+}
+
+function SectionTitle({
+  section,
+  children,
+}: {
+  section: SettingsSection;
+  children: ReactNode;
+}) {
+  return (
+    <h3 {...useSettingsSection<HTMLHeadingElement>(section)}>{children}</h3>
   );
 }
 

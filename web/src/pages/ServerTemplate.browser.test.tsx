@@ -64,7 +64,7 @@ const button = (name: string) =>
 const dialog = page.getByRole("dialog");
 const link = page.getByRole("textbox", { name: "Vorlagenlink" });
 const warned = dialog.getByRole("list", {
-  name: "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:",
+  name: "Wer den Link hat, sieht auch Namen und Themen dieser eingeschränkten Kanäle und Kategorien:",
 });
 
 it("names every limited channel before it makes the link", async () => {

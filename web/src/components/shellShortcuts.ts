@@ -1,10 +1,10 @@
 // The workspace's keyboard shortcuts: which key does what, and where each
-// one moves to. Apart from the DOM so it can be tested in node.
+// one moves to. Apart from the DOM so it can be tested in node. What the
+// shortcut sheet says of them: shortcutSheet.ts.
 
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import type { Format } from "../messages/formatting.ts";
-import type { CallAction } from "../voice/shortcuts.ts";
 
 /** Strg/⌘ and these format the selected text of a message field
  * (useFormatting.tsx, GEL-333). */
@@ -18,8 +18,21 @@ export type ShellShortcut =
   | { kind: "switcher" }
   | { kind: "inbox" }
   | { kind: "help" }
-  | { kind: "channels" }
+  | { kind: "settings" }
+  | { [K in LetterAction]: { kind: K } }[LetterAction]
   | { kind: "channel" | "unread" | "mention" | "server"; step: 1 | -1 };
+
+/** What Strg+Alt and a letter do, ⌘+⌥ on a Mac. */
+const LETTERS = {
+  s: "channels",
+  o: "emoji",
+  g: "gif",
+  a: "attach",
+  y: "members",
+  v: "call",
+} as const;
+
+type LetterAction = (typeof LETTERS)[keyof typeof LETTERS];
 
 type Keys = {
   key: string;
@@ -33,8 +46,10 @@ type Keys = {
 
 /**
  * Strg/⌘+K: quick switcher. Strg/⌘+I: the inbox (GEL-221). Strg/⌘+/: this
- * list. Strg+Alt+S (⌘+⌥+S):
- * fold the channel list. Alt+↑/↓: previous or next channel, with
+ * list. Strg+Alt (⌘+⌥) and S: fold the channel list, O: emoji picker,
+ * G: GIF search, A: attach a file, Y: member list, V: the call's voice
+ * channel (GEL-210). Strg+, (also on a Mac, where ⌘+, opens the browser's
+ * own settings): settings. Alt+↑/↓: previous or next channel, with
  * Umschalt the previous or next unread one, with Strg/⌘ the previous or
  * next server, with Strg/⌘ and Umschalt the previous or next channel with
  * a mention (GEL-213).
@@ -43,12 +58,22 @@ type Keys = {
  * (search, MessagePane), Strg/⌘+B, +I and +U on selected text in a message
  * field (useFormatting.tsx, GEL-333), Strg/⌘+Umschalt+M, +D and +L (the
  * defaults of mute, deafen and the own Live, voice/shortcuts.ts),
- * Strg+Umschalt+S (the desktop app's instance switch). Strg+Alt+S is in
- * none of the shortcut lists of Chrome, Edge and Firefox (GEL-89; GNOME's
- * screen reader key is Super+Alt+S). Alt Gr is Strg+Alt on Windows, so
- * the key is matched by the letter it writes: an Alt Gr+S that writes ś
- * (Polish) is not the shortcut. On a Mac ⌥ turns S into ß, so ⌘
- * shortcuts match the key's place instead.
+ * Strg/⌘+Umschalt+↑/↓ on a server's tile (railOrder.ts, GEL-189),
+ * Strg+Umschalt+S (the desktop app's instance switch).
+ *
+ * Which letters are free with Strg+Alt and ⌘+⌥, checked on 2026-12-22
+ * against the published lists of Chrome, Edge and Safari, the key tables in
+ * Chrome's and Firefox's source, and the defaults of Windows, macOS, GNOME
+ * and KDE. Taken by Chrome or Edge: B, C, F, I, J, L, M, N, P,
+ * R, U. By Firefox: K, R, U, X, Z. By the systems: D, H, L, R, T, W. Alt Gr
+ * writes a character with E, Q and M on a German keyboard. That leaves A,
+ * G, O, V and Y; macOS uses V and Y only in the Finder. S was chosen in
+ * GEL-89.
+ *
+ * Alt Gr is Strg+Alt on Windows, so the key is matched by the letter it
+ * writes: an Alt Gr+S that writes ś (Polish) is not the shortcut. On a Mac
+ * ⌥ turns S into ß, so ⌘ shortcuts match the key's place instead
+ * ([`macLetter`]).
  */
 export function shellShortcut(event: Keys): ShellShortcut | null {
   const mod = event.ctrlKey || event.metaKey;
@@ -69,19 +94,40 @@ export function shellShortcut(event: Keys): ShellShortcut | null {
   // "/" needs Umschalt on German keyboards; it is the same key either way.
   if (mod && !event.altKey && event.key === "/") return { kind: "help" };
   if (
-    mod &&
-    event.altKey &&
+    event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
     !event.shiftKey &&
-    (event.key.toLowerCase() === "s" ||
-      (event.metaKey && event.code === "KeyS"))
+    event.key === ","
   )
-    return { kind: "channels" };
+    return { kind: "settings" };
+  if (mod && event.altKey && !event.shiftKey) {
+    const letter = event.key.toLowerCase();
+    const kind =
+      letterAction(letter) ??
+      (event.metaKey ? letterAction(macLetter(letter, event.code)) : undefined);
+    if (kind) return { kind };
+  }
   if (!event.altKey) return null;
   const step =
     event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : null;
   if (step === null) return null;
   if (mod) return { kind: event.shiftKey ? "mention" : "server", step };
   return { kind: event.shiftKey ? "unread" : "channel", step };
+}
+
+function letterAction(letter: string): LetterAction | undefined {
+  return Object.hasOwn(LETTERS, letter)
+    ? LETTERS[letter as keyof typeof LETTERS]
+    : undefined;
+}
+
+/** The letter of a Mac's key pressed with ⌥. A German keyboard has Y and Z
+ * the other way round, which only what they write tells: ¥ and Ω, on both. */
+function macLetter(written: string, code: string | undefined): string {
+  if (written === "¥") return "y";
+  if (written === "ω" || written === "z") return "z";
+  return code?.startsWith("Key") ? code.slice(3).toLowerCase() : "";
 }
 
 /** Strg/⌘+F searches the open conversation, Strg/⌘+Umschalt+F the whole
@@ -181,153 +227,4 @@ export function keyNames(mac: boolean) {
     shift: translate(shell, "keys.shift"),
     meta: translate(shell, "keys.super"),
   };
-}
-
-export type Shortcut = { keys: string[]; label: string };
-export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
-
-/** The sheet's line for each call action, in the actions' order. */
-const CALL_SHEET: Record<CallAction, keyof typeof shell.de> = {
-  pushToTalk: "shortcuts.pushToTalk",
-  mute: "shortcuts.mute",
-  deafen: "shortcuts.deafen",
-  camera: "shortcuts.camera",
-  live: "shortcuts.live",
-  leave: "shortcuts.leave",
-  voiceInput: "shortcuts.voiceInput",
-};
-
-/** What the shortcut sheet shows, in its order: the workspace's keys, the
- * call's (voice/callShortcuts.ts, kinoKey, VoiceTile), the message fields'
- * (useFormatting.tsx), then the message list's (messageListKeys.ts,
- * messageKeys.ts). `call` has the keys of the call actions that have
- * some (voice/shortcuts.ts callSheetKeys). */
-export function shortcutGroups(
-  mac: boolean,
-  call: Partial<Record<CallAction, string[]>> = {},
-): ShortcutGroup[] {
-  const { mod, alt, shift } = keyNames(mac);
-  const deleteKeys = `${translate(shell, "keys.delete")} / ${translate(shell, "keys.backspace")}`;
-  return [
-    {
-      title: translate(shell, "shortcuts.general"),
-      shortcuts: [
-        { keys: [mod, "K"], label: translate(shell, "shortcuts.switcher") },
-        { keys: [mod, "I"], label: translate(shell, "shortcuts.inbox") },
-        { keys: [mod, "F"], label: translate(shell, "shortcuts.search") },
-        {
-          keys: [mod, shift, "F"],
-          label: translate(shell, "shortcuts.searchWide"),
-        },
-        {
-          keys: [mod, alt, "S"],
-          label: translate(shell, "shortcuts.channelList"),
-        },
-        { keys: [alt, "↑ / ↓"], label: translate(shell, "shortcuts.channel") },
-        {
-          keys: [alt, shift, "↑ / ↓"],
-          label: translate(shell, "shortcuts.unreadChannel"),
-        },
-        {
-          keys: [mod, alt, shift, "↑ / ↓"],
-          label: translate(shell, "shortcuts.mentionChannel"),
-        },
-        {
-          keys: [mod, alt, "↑ / ↓"],
-          label: translate(shell, "shortcuts.server"),
-        },
-        // Whatever is open takes Esc first (MessagePane).
-        { keys: ["Esc"], label: translate(shell, "shortcuts.escape") },
-        {
-          keys: [shift, "Esc"],
-          label: translate(shell, "shortcuts.serverRead"),
-        },
-        { keys: [mod, "/"], label: translate(shell, "shortcuts.help") },
-      ],
-    },
-    {
-      title: translate(shell, "shortcuts.voice"),
-      shortcuts: [
-        ...(Object.keys(CALL_SHEET) as CallAction[]).flatMap((action) => {
-          const keys = call[action];
-          return keys
-            ? [{ keys, label: translate(shell, CALL_SHEET[action]) }]
-            : [];
-        }),
-        { keys: ["K"], label: translate(shell, "shortcuts.cinema") },
-        { keys: ["C"], label: translate(shell, "shortcuts.voiceChat") },
-        {
-          keys: [translate(shell, "shortcuts.fullscreenMuteKeys")],
-          label: translate(shell, "shortcuts.fullscreenMute"),
-        },
-      ],
-    },
-    {
-      title: translate(shell, "shortcuts.writing"),
-      shortcuts: [
-        { keys: [mod, "B"], label: translate(shell, "shortcuts.bold") },
-        { keys: [mod, "I"], label: translate(shell, "shortcuts.italic") },
-        { keys: [mod, "U"], label: translate(shell, "shortcuts.underline") },
-      ],
-    },
-    {
-      title: translate(shell, "shortcuts.messages"),
-      shortcuts: [
-        { keys: ["↑ / ↓"], label: translate(shell, "shortcuts.message") },
-        {
-          keys: [
-            `${translate(shell, "keys.pageUp")} / ${translate(shell, "keys.pageDown")}`,
-          ],
-          label: translate(shell, "shortcuts.messagePage"),
-        },
-        {
-          keys: [
-            `${translate(shell, "keys.home")} / ${translate(shell, "keys.end")}`,
-          ],
-          label: translate(shell, "shortcuts.messageEnds"),
-        },
-        { keys: ["R"], label: translate(shell, "shortcuts.messageReply") },
-        { keys: ["E"], label: translate(shell, "shortcuts.messageEdit") },
-        { keys: ["+"], label: translate(shell, "shortcuts.messageReact") },
-        { keys: ["C"], label: translate(shell, "shortcuts.messageCopy") },
-        {
-          keys: [deleteKeys],
-          label: translate(shell, "shortcuts.messageDelete"),
-        },
-        {
-          keys: [shift, deleteKeys],
-          label: translate(shell, "shortcuts.messageDeleteNow"),
-        },
-        {
-          keys: [shift, "F10"],
-          label: translate(shell, "shortcuts.messageMenu"),
-        },
-        {
-          keys: [alt, translate(shell, "keys.enter")],
-          label: translate(shell, "shortcuts.markUnread"),
-        },
-        {
-          keys: [`Tab / → / ${translate(shell, "keys.enter")}`],
-          label: translate(shell, "shortcuts.messageControls"),
-        },
-        {
-          keys: ["← / Esc"],
-          label: translate(shell, "shortcuts.messageBack"),
-        },
-        { keys: ["Esc"], label: translate(shell, "shortcuts.messagesLeave") },
-        {
-          keys: [shift, translate(shell, "keys.pageUp")],
-          label: translate(shell, "shortcuts.firstUnread"),
-        },
-        {
-          keys: [shift, translate(shell, "keys.pageDown")],
-          label: translate(shell, "shortcuts.latest"),
-        },
-        {
-          keys: [mod, translate(shell, "keys.end")],
-          label: translate(shell, "shortcuts.latest"),
-        },
-      ],
-    },
-  ];
 }

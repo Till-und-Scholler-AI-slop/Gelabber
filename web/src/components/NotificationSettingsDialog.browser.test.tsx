@@ -1,6 +1,7 @@
 // GEL-207: what a server's notification dialog saves when the member
 // ignores @everyone and @here, and when a channel goes back to the server's
 // setting.
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -8,6 +9,11 @@ import { render } from "vitest-browser-react";
 import type { NotificationSetting } from "../messages/notificationSettings.ts";
 import type { ServerDetail } from "../servers/types.ts";
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children?: ReactNode }) => (
+    <a href="#settings">{children}</a>
+  ),
+}));
 const cache = vi.hoisted(() => ({
   settings: [] as NotificationSetting[],
   change: vi.fn(async () => ({})),
@@ -39,6 +45,9 @@ vi.mock("../servers/queries.ts", () => ({
       members: [],
       roles: [],
       emoji: [],
+      welcome: null,
+      directory_join_mode: null,
+      rules: null,
     } as unknown as ServerDetail,
   }),
 }));

@@ -4,8 +4,8 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import type {
@@ -21,9 +21,12 @@ const fixture = vi.hoisted(() => ({
   applyCategoryAccess: vi.fn(),
   createChannel: vi.fn(),
   updateChannel: vi.fn(),
+  navigate: vi.fn(),
 }));
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => fixture.navigate,
+}));
 vi.mock("../servers/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../servers/api.ts")>()),
   createCategory: fixture.createCategory,
@@ -33,6 +36,9 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
   updateChannel: fixture.updateChannel,
 }));
 
+import { useSession } from "../auth/store.ts";
+import { useNewInList } from "../servers/newChannel.ts";
+import { useToasts } from "./toasts.ts";
 import { CategoryDialog, ChannelDialog } from "./ServerDialogs.tsx";
 
 afterEach(() => {
@@ -51,6 +57,8 @@ const role = (id: string, name: string, position: number): ServerRole => ({
   position,
   hoist: false,
   mentionable: false,
+  self_assignable: false,
+  description: null,
   created_at,
 });
 // Planung: seen by Moderation, everyone who sees it talks.
@@ -88,6 +96,13 @@ const server = (channels: Channel[]): ServerDetail => ({
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -104,6 +119,9 @@ const server = (channels: Channel[]): ServerDetail => ({
   members: [],
   roles: [role("r-mod", "Moderation", 0), role("r-reg", "Stammgäste", 1)],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 });
 // "termine" matches Planung; "lager" is open, "laut" lets only Stammgäste
 // talk; "anderswo" differs but lies in another category.
@@ -329,6 +347,162 @@ describe("a new channel in a category", () => {
   });
 });
 
+describe("duplicating a channel (GEL-178)", () => {
+  const secret: Channel = {
+    ...channel("leitung", "cat", ["r-mod"], ["r-reg"]),
+    member_ids: ["u7"],
+    topic: "Nur für **uns**",
+  };
+  const members = [{ user_id: "u7", name: "Ben", role_ids: [] } as never];
+  const duplicate = (source: Channel, others: Channel[] = []) => {
+    fixture.createChannel.mockImplementation((_server, input) =>
+      Promise.resolve({ ...channel("neu", input.category_id, null), ...input }),
+    );
+    return open(
+      <ChannelDialog
+        server={{ ...server([source, ...others]), members }}
+        state={{ mode: "duplicate", channel: source }}
+        onClose={() => {}}
+      />,
+    );
+  };
+  const name = (screen: Screen) => screen.getByLabelText("Name");
+  const IN_USE = "Es gibt schon einen Kanal mit diesem Namen";
+
+  it("shows what is copied and creates it limited from the start", async () => {
+    const { screen } = await duplicate(secret);
+    await expect.element(name(screen)).toHaveValue("leitung-2");
+    await expect.element(screen.getByLabelText("Kategorie")).toHaveValue("cat");
+    await expect
+      .element(screen.getByRole("button", { name: "Zugriff", exact: true }))
+      .toHaveTextContent("Moderation, Ben");
+    await expect
+      .element(screen.getByRole("button", { name: "Schreiben", exact: true }))
+      .toHaveTextContent("Stammgäste");
+    // Another category does not take the copied access away.
+    await userEvent.selectOptions(screen.getByLabelText("Kategorie"), "");
+    // The dialog is taller than the window here.
+    await userEvent.type(name(screen), "{Enter}");
+    await vi.waitFor(() =>
+      expect(fixture.createChannel).toHaveBeenCalledExactlyOnceWith("s1", {
+        name: "leitung-2",
+        kind: "text",
+        category_id: null,
+        limited: true,
+        role_ids: ["r-mod"],
+        member_ids: ["u7"],
+        send_limited: true,
+        send_role_ids: ["r-reg"],
+        topic: "Nur für **uns**",
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith({
+        to: "/s/$serverId/c/$channelId",
+        params: { serverId: "s1", channelId: "neu" },
+      }),
+    );
+    expect(fixture.updateChannel).not.toHaveBeenCalled();
+  });
+
+  it("counts on where the name is taken, by either kind and in any case", async () => {
+    const { screen } = await duplicate(channel("plan", null, null), [
+      channel("plan-2", null, null),
+      { ...channel("PLAN-3", null, null), kind: "voice" },
+    ]);
+    await expect.element(name(screen)).toHaveValue("plan-4");
+  });
+
+  it("makes a text channel of a voice channel, without its limit", async () => {
+    const { screen } = await duplicate({
+      ...channel("Lounge", null, null),
+      kind: "voice",
+      user_limit: 5,
+    });
+    await expect
+      .element(screen.getByLabelText("Benutzerlimit"))
+      .toHaveValue("5");
+    await userEvent.click(screen.getByRole("radio", { name: /^Text/ }));
+    await expect
+      .element(screen.getByLabelText("Benutzerlimit"))
+      .not.toBeInTheDocument();
+    await save(screen, "Erstellen");
+    await vi.waitFor(() => expect(fixture.navigate).toHaveBeenCalled());
+    expect(fixture.updateChannel).not.toHaveBeenCalled();
+  });
+
+  it("keeps the channel and says so when only its voice settings fail", async () => {
+    useToasts.setState({ toasts: [] });
+    useSession.setState({
+      status: "authenticated",
+      user: { id: "lena" } as never,
+    });
+    onTestFinished(() =>
+      useSession.setState({ status: "unknown", user: null }),
+    );
+    fixture.updateChannel.mockRejectedValue(new Error("offline"));
+    const { screen } = await duplicate({
+      ...channel("Lounge", null, null),
+      kind: "voice",
+      user_limit: 5,
+    });
+    await save(screen, "Erstellen");
+    await vi.waitFor(() => expect(useNewInList.getState().wanted).toBe("neu"));
+    expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("neu", {
+      user_limit: 5,
+      audio_quality: "standard",
+    });
+    expect(useToasts.getState().toasts).toHaveLength(1);
+  });
+
+  it("stays where the user went before the server answered", async () => {
+    const { screen } = await duplicate(channel("plan", null, null));
+    let respond: (created: Channel) => void = () => {};
+    fixture.createChannel.mockReturnValue(
+      new Promise((resolve) => (respond = resolve)),
+    );
+    await save(screen, "Erstellen");
+    await vi.waitFor(() => expect(fixture.createChannel).toHaveBeenCalled());
+    const before = window.location.href;
+    window.history.pushState(null, "", "/elsewhere");
+    try {
+      respond(channel("neu", null, null));
+      await new Promise((done) => setTimeout(done, 0));
+      expect(fixture.navigate).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", before);
+    }
+  });
+
+  it("hints at a name in use, and saves it", async () => {
+    const { screen } = await duplicate(channel("plan", null, null), [
+      { ...channel("Lounge", null, null), kind: "voice" },
+    ]);
+    await expect.element(name(screen)).not.toHaveAccessibleDescription();
+    await userEvent.fill(name(screen), "LOUNGE");
+    await expect
+      .element(name(screen))
+      .toHaveAccessibleDescription(`Wird gespeichert als #lounge · ${IN_USE}`);
+    await expect.element(name(screen)).not.toBeInvalid();
+    await save(screen, "Erstellen");
+    await vi.waitFor(() => expect(fixture.createChannel).toHaveBeenCalled());
+  });
+
+  it("does not count a channel's own name while it is edited", async () => {
+    const plan = channel("plan", null, null);
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([plan, channel("notizen", null, null)])}
+        state={{ mode: "edit", channel: plan }}
+        onClose={() => {}}
+      />,
+    );
+    await expect.element(name(screen)).not.toHaveAccessibleDescription();
+    await userEvent.fill(name(screen), "notizen");
+    await expect.element(name(screen)).toHaveAccessibleDescription(IN_USE);
+  });
+});
+
 describe("editing a voice channel (GEL-158)", () => {
   const lounge = (over: Partial<Channel> = {}): Channel => ({
     ...channel("lounge", null, null),
@@ -436,5 +610,113 @@ describe("editing a channel", () => {
         category_id: "cat",
       }),
     );
+  });
+});
+
+describe("the topic (GEL-186)", () => {
+  const known = (id: string, topic: string | null): Channel => ({
+    ...channel(id, null, null),
+    topic,
+  });
+  const PLAN = "0190f7a2-0000-7000-8000-00000000000a";
+  const plan: Channel = { ...known(PLAN, null), name: "plan" };
+  const field = (screen: Screen) =>
+    screen.getByRole("combobox", { name: "Thema" });
+  const edit = async (topic: string | null) => {
+    const onClose = vi.fn();
+    const chat = known("chat", topic);
+    fixture.updateChannel.mockResolvedValue(chat);
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([chat, plan])}
+        state={{ mode: "edit", channel: chat }}
+        onClose={onClose}
+      />,
+    );
+    return { screen, onClose };
+  };
+
+  it("shows channels by name and sends a changed topic with their ids", async () => {
+    const { screen } = await edit(`Siehe <#${PLAN}>`);
+    await expect.element(field(screen)).toHaveValue("Siehe #plan");
+    await userEvent.fill(field(screen), "**Alles** aus #plan\nund mehr ");
+    await save(screen);
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("chat", {
+        name: "chat",
+        category_id: null,
+        topic: `**Alles** aus <#${PLAN}>\nund mehr`,
+      }),
+    );
+  });
+
+  it("clears the topic with an empty field", async () => {
+    const { screen } = await edit("Alt");
+    await userEvent.clear(field(screen));
+    await save(screen);
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("chat", {
+        name: "chat",
+        category_id: null,
+        topic: "",
+      }),
+    );
+  });
+
+  it("stays out of a change of something else", async () => {
+    const { screen } = await edit("Alt");
+    await userEvent.fill(screen.getByLabelText("Name"), "neu");
+    await save(screen);
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("chat", {
+        name: "neu",
+        category_id: null,
+      }),
+    );
+  });
+
+  it("takes at most 1024 characters", async () => {
+    await page.viewport(1000, 1200);
+    const { screen, onClose } = await edit(null);
+    await userEvent.fill(field(screen), "x".repeat(1025));
+    await expect
+      .element(screen.getByText("1025 / 1024 Zeichen"))
+      .toHaveClass("ui-field-error");
+    await save(screen);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(fixture.updateChannel).not.toHaveBeenCalled();
+  });
+
+  it("goes with a new channel", async () => {
+    fixture.createChannel.mockResolvedValue(known("neu", "Worum es geht"));
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([])}
+        state={{ mode: "create", categoryId: null }}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.fill(screen.getByLabelText("Name"), "neu");
+    await userEvent.fill(field(screen), "Worum es geht");
+    await save(screen, "Erstellen");
+    await vi.waitFor(() =>
+      expect(fixture.createChannel).toHaveBeenCalledExactlyOnceWith(
+        "s1",
+        expect.objectContaining({ name: "neu", topic: "Worum es geht" }),
+      ),
+    );
+  });
+
+  // remove in v0.32
+  it("is not offered on a v0.30 server, which knows none", async () => {
+    const { screen } = await open(
+      <ChannelDialog
+        server={server(channels)}
+        state={{ mode: "create", categoryId: null }}
+        onClose={() => {}}
+      />,
+    );
+    await expect.element(screen.getByLabelText("Name")).toBeVisible();
+    expect(field(screen).query()).toBeNull();
   });
 });

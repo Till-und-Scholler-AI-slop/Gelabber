@@ -11,7 +11,8 @@ use gelabber_client::{ApiError, AuthProvider, RecoveryCodes, SignInMethods, Totp
 use gelabber_i18n::{app::submit_cooldown, settings as texts};
 use qrcodegen::{QrCode, QrCodeEcc};
 
-use super::controls::{self, RowButton, Status, action_row_buttons};
+use super::controls::{self, RowButton, Status, section_row};
+use super::section::Section;
 use super::sign_in::{
     Request, confirm_flow, dialog_actions, dialog_error, reauth_note, signed_in_afresh,
 };
@@ -179,10 +180,10 @@ pub(super) fn row(
         ),
     };
     let status = row.status.current(ui);
-    let clicked = action_row_buttons(
+    let clicked = section_row(
         ui,
+        Section::TwoFactor,
         texts::security_two_factor(),
-        &[],
         &hint,
         status.as_ref().map(|(m, t)| (m.as_str(), *t)),
         &buttons,

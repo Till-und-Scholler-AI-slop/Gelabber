@@ -41,11 +41,11 @@ export type Server = {
    * Optional: lists cached before the field existed lack it. */
   icon_url?: string | null;
   /** Uploaded banner (`/api/server-banners/…`), 3:1, behind the name above
-   * the channels (GEL-130). Optional like `icon_url`. */
-  banner_url?: string | null;
+   * the channels (GEL-130). */
+  banner_url: string | null;
   /** One line about the server, empty without one; the directory shows the
-   * same. Optional likewise. */
-  description?: string;
+   * same. */
+  description: string;
   created_at: string;
   role: Role;
   /** The caller's effective flags (everything for the owner). */
@@ -83,21 +83,31 @@ export type Server = {
   /** The text channel where a line says who joined (GEL-138), also for who
    * cannot see it; null for none. */
   system_channel_id: string | null;
-  /** The caller joined and has not closed "Rollen wählen" yet (GEL-163).
-   * Absent from a v0.29 server: nothing to choose (remove in v0.31). */
-  role_choice?: boolean;
+  /** The caller joined and has not closed "Rollen wählen" yet (GEL-163). */
+  role_choice: boolean;
   /** New members need approval (GEL-153), except through a link that admits
-   * directly. Absent from a v0.29 server, which has no such setting
-   * (remove in v0.31). */
-  join_approval?: boolean;
+   * directly. */
+  join_approval: boolean;
   /** What a request to join is asked (GEL-150), `null` for nothing, and
-   * whether it needs a message. Absent likewise (remove in v0.31). */
-  join_request_prompt?: string | null;
-  join_message_required?: boolean;
+   * whether it needs a message. */
+  join_request_prompt: string | null;
+  join_message_required: boolean;
   /** The caller has to accept `ServerDetail.rules` before they write, react
-   * or join voice (GEL-160). Absent from a v0.29 server: nothing to accept
-   * (remove in v0.31). */
-  needs_rules?: boolean;
+   * or join voice (GEL-160). */
+  needs_rules: boolean;
+  /** The folder the account keeps the server in on its rail (GEL-192),
+   * `null` in none; the list comes in the rail's order. Absent from a v0.30
+   * server, which takes no arrangement from here (remove in v0.32). */
+  rail_folder?: RailFolder | null;
+};
+
+/** A folder of servers on the account's rail. */
+export type RailFolder = {
+  id: string;
+  /** `null`: called after its servers. */
+  name: string | null;
+  /** A `PaletteColor`, or one a newer server knows. */
+  color: string | null;
 };
 
 /** The levels a server's default can take (GEL-203). */
@@ -158,6 +168,9 @@ export type Channel = {
   user_limit: number | null;
   /** "standard" in a text channel. */
   audio_quality: ChannelAudioQuality;
+  /** What the channel is for (GEL-186), in a message's wire form; `null` for
+   * none. Absent from a v0.30 server, which knows none (remove in v0.32). */
+  topic?: string | null;
 };
 
 export type Member = Pick<
@@ -244,12 +257,11 @@ export type ServerRole = {
    * else only who may use `@everyone`. */
   mentionable: boolean;
   /** "Mitglieder können diese Rolle selbst wählen" (GEL-163): only a role
-   * without permissions, and it gives its holders no rank. Absent from a
-   * v0.29 server: no (remove in v0.31). */
-  self_assignable?: boolean;
-  /** What members read next to the role when they choose (GEL-163). Absent
-   * from a v0.29 server: none (remove in v0.31). */
-  description?: string | null;
+   * without permissions, and it gives its holders no rank. */
+  self_assignable: boolean;
+  /** What members read next to the role when they choose (GEL-163);
+   * null for nothing. */
+  description: string | null;
   created_at: string;
 };
 
@@ -273,16 +285,13 @@ export type ServerDetail = Server & {
   roles: ServerRole[];
   /** By name. */
   emoji: ServerEmoji[];
-  /** The text at the top of the overview (GEL-156); null for none. Absent
-   * from a v0.29 server: none (remove in v0.31). */
-  welcome?: Welcome | null;
+  /** The text at the top of the overview (GEL-156); null for none. */
+  welcome: Welcome | null;
   /** How strangers join while they find the server in the directory
-   * (GEL-168), `null` while they do not. Absent from a v0.29 server: `null`
-   * (remove in v0.31). */
-  directory_join_mode?: JoinMode | null;
-  /** The rules (GEL-160); null for none. Absent from a v0.29 server, which
-   * knows no rules: nothing offers them (remove in v0.31). */
-  rules?: Rules | null;
+   * (GEL-168), `null` while they do not. */
+  directory_join_mode: JoinMode | null;
+  /** The rules (GEL-160); null for none. */
+  rules: Rules | null;
 };
 
 export type Rules = {
@@ -313,13 +322,11 @@ export type Invite = {
   /** Who made the link; read from the account, so it stays after they left. */
   creator_name: string;
   creator_avatar_url: string | null;
-  /** The custom roles on the link (GEL-127), by position. Absent from a
-   * v0.29 server: none (remove in v0.31). */
-  role_ids?: string[];
+  /** The custom roles on the link (GEL-127), by position. */
+  role_ids: string[];
   /** Its creator may let people in (GEL-153): the link does so even while
-   * the server asks for approval. Absent from a v0.29 server (remove in
-   * v0.31). */
-  admits_directly?: boolean;
+   * the server asks for approval. */
+  admits_directly: boolean;
 };
 
 export type InvitePreview = {
@@ -336,8 +343,8 @@ export type InvitePreview = {
   /** The caller is already in this server. */
   member: boolean;
   /** The link leads to a request to join (GEL-153); `null` where it lets
-   * the caller in. Absent from a v0.29 server (remove in v0.31). */
-  approval?: InviteApproval | null;
+   * the caller in. */
+  approval: InviteApproval | null;
 };
 
 /** What a request to join has to say, and the caller's own request while it
@@ -358,9 +365,8 @@ export type PublicInvitePreview = {
     member_count: number;
   };
   expires_at: string | null;
-  /** The link leads to a request to join (GEL-153). Absent from a v0.29
-   * server (remove in v0.31). */
-  needs_approval?: boolean;
+  /** The link leads to a request to join (GEL-153). */
+  needs_approval: boolean;
 };
 
 export type CreateChannelInput = {
@@ -376,6 +382,12 @@ export type CreateChannelInput = {
    * absent: everyone who sees it. */
   send_limited?: boolean;
   send_role_ids?: string[];
+  /** Voice channels only, saved right after creating it, which takes
+   * neither. */
+  user_limit?: number | null;
+  audio_quality?: ChannelAudioQuality;
+  /** Empty for none. */
+  topic?: string;
 };
 
 export type CreateCategoryInput = {
@@ -419,6 +431,8 @@ export type UpdateChannelInput = {
   /** Voice channels only (GEL-158); `null` lifts the limit. */
   user_limit?: number | null;
   audio_quality?: ChannelAudioQuality;
+  /** Empty for none. */
+  topic?: string;
 };
 
 export type UpdateServerInput = {

@@ -152,6 +152,7 @@ fn field_label(field: &str) -> Option<&'static str> {
         "description" => auth::field_label_description(),
         "welcome_text" => gelabber_i18n::server_settings::welcome_text_label(),
         "rules_text" => servers::rules_label(),
+        "topic" => servers::channel_topic_label(),
         "language" => auth::field_label_language(),
         "note" => auth::field_label_note(),
         "expires_in_days" => auth::field_label_expires_in_days(),

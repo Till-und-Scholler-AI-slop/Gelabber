@@ -36,8 +36,18 @@ use crate::store::{Notice, OpState, Session, State};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingTarget {
     Server(Uuid),
+    Category(Uuid),
     /// A text channel or a DM.
     Channel(Uuid),
+}
+
+/// A named operation that [`Client::begin`] made pending, for
+/// [`Client::op`] to settle.
+#[must_use = "the operation stays pending until `Client::op` settles it"]
+pub(crate) struct PendingOp {
+    pub(crate) key: String,
+    /// The account it was asked for.
+    pub(crate) epoch: u64,
 }
 
 impl Client {
@@ -67,10 +77,7 @@ impl Client {
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
         A: FnOnce(&mut State, T) -> Option<Notice> + Send + 'static,
     {
-        let epoch = self.write(|s| {
-            s.ops.insert(op.clone(), OpState::Pending);
-            s.epoch
-        });
+        let PendingOp { key: op, epoch } = self.begin(op);
         let this = self.clone();
         self.spawn(async move {
             match work.await {
@@ -92,17 +99,36 @@ impl Client {
         });
     }
 
-    /// `None` also when the account changed meanwhile: the answer is dropped.
-    pub(crate) async fn op<T>(
-        &self,
-        key: &str,
-        work: impl Future<Output = Result<T, ApiError>>,
-    ) -> Option<T> {
-        self.op_in(self.epoch(), key, work).await
+    /// Makes the named operation pending. A command does so before it
+    /// spawns its task: a frame drawn before the task runs would read the
+    /// end of the last try as the answer to this one (GEL-452, GEL-650,
+    /// GEL-730). Writes on the calling thread: not while holding `state()`.
+    pub(crate) fn begin(&self, key: impl Into<String>) -> PendingOp {
+        let key = key.into();
+        let epoch = self.write(|s| {
+            s.ops.insert(key.clone(), OpState::Pending);
+            s.epoch
+        });
+        PendingOp { key, epoch }
     }
 
-    /// [`Self::op`] for the account of `epoch`: once it signed out, `work`
-    /// does not start and nothing is recorded.
+    /// Runs `work` as the operation `op`. `None` also when the account
+    /// changed meanwhile: `work` does not start, or its answer is dropped.
+    pub(crate) async fn op<T>(
+        &self,
+        op: &PendingOp,
+        work: impl Future<Output = Result<T, ApiError>>,
+    ) -> Option<T> {
+        if self.epoch() != op.epoch {
+            return None;
+        }
+        self.settle(op.epoch, &op.key, work).await
+    }
+
+    /// An operation that a running task starts itself, for the account of
+    /// `epoch`: once it signed out, `work` does not start and nothing is
+    /// recorded. For one that somebody waits for since a command returned,
+    /// [`Self::begin`] and [`Self::op`].
     pub(crate) async fn op_in<T>(
         &self,
         epoch: u64,
@@ -110,6 +136,15 @@ impl Client {
         work: impl Future<Output = Result<T, ApiError>>,
     ) -> Option<T> {
         self.write_in(epoch, |s| s.ops.insert(key.to_owned(), OpState::Pending))?;
+        self.settle(epoch, key, work).await
+    }
+
+    async fn settle<T>(
+        &self,
+        epoch: u64,
+        key: &str,
+        work: impl Future<Output = Result<T, ApiError>>,
+    ) -> Option<T> {
         match work.await {
             Ok(value) => self
                 .write_in(epoch, |s| s.ops.insert(key.to_owned(), OpState::Done))
@@ -149,13 +184,11 @@ impl Client {
         });
     }
 
-    /// Forgets a finished operation (a form that was closed).
+    /// Forgets a finished operation (a form that was closed), at once: a
+    /// new try may follow. Not while holding `state()`.
     pub fn clear_op(&self, op: impl Into<String>) {
-        let this = self.clone();
         let op = op.into();
-        self.spawn(async move {
-            this.write(|s| s.ops.remove(&op));
-        });
+        self.write(|s| s.ops.remove(&op));
     }
 
     fn sync_topics(&self) {
@@ -211,10 +244,14 @@ mod tests_forwards;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
+mod tests_list_moves;
+#[cfg(test)]
 mod tests_live_previews;
 #[cfg(test)]
 mod tests_pins;
 #[cfg(test)]
 mod tests_polls;
+#[cfg(test)]
+mod tests_rail;
 #[cfg(test)]
 mod tests_shared;

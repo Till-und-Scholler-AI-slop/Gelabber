@@ -43,8 +43,8 @@ fn joined() -> Value {
     detail
 }
 
-/// A server of `version` that keeps `detail` as the API does.
-fn api(version: &'static str, user: Value, detail: Value) -> (FakeApi, Detail) {
+/// A server that keeps `detail` as the API does.
+fn api(user: Value, detail: Value) -> (FakeApi, Detail) {
     let kept: Detail = Arc::new(Mutex::new(detail));
     let state = kept.clone();
     let api = FakeApi::start(true, move |method, path, body| {
@@ -70,7 +70,7 @@ fn api(version: &'static str, user: Value, detail: Value) -> (FakeApi, Detail) {
         match (method, path) {
             ("GET", "/auth/session") => Some(Reply::json(json!({
                 "user": user, "csrf_token": "csrf", "operator": false,
-                "server_version": version,
+                "server_version": env!("CARGO_PKG_VERSION"),
             }))),
             ("GET", "/servers") => Some(Reply::json(json!([*detail]))),
             ("GET", at) if at == format!("/servers/{HOME}") => {
@@ -112,7 +112,7 @@ fn menu(h: &mut Harness) {
 #[test]
 fn a_new_member_picks_roles_once() {
     let _config = TempConfig::new("role-choice-join");
-    let (api, _) = api("0.30.0", lena(), joined());
+    let (api, _) = api(lena(), joined());
     let mut h = open(&api);
     wait_for_label(&mut h, TITLE);
     wait_for_label(&mut h, SKIP);
@@ -142,7 +142,7 @@ fn a_new_member_picks_roles_once() {
 #[test]
 fn the_step_can_be_skipped() {
     let _config = TempConfig::new("role-choice-skip");
-    let (api, detail) = api("0.30.0", lena(), joined());
+    let (api, detail) = api(lena(), joined());
     let mut h = open(&api);
     click(&mut h, SKIP);
     wait_until_idle(&mut h);
@@ -158,7 +158,7 @@ fn the_step_waits_for_the_username() {
     let _config = TempConfig::new("role-choice-username");
     let mut user = lena();
     user["username_chosen"] = json!(false);
-    let (api, _) = api("0.30.0", user, joined());
+    let (api, _) = api(user, joined());
     let mut h = open(&api);
     wait_for_label(&mut h, "Wähle deinen Benutzernamen");
     wait_until_idle(&mut h);
@@ -171,7 +171,7 @@ fn the_server_menu_opens_the_choice() {
     let mut member = joined();
     member["role_choice"] = json!(false);
     member["members"][0]["role_ids"] = json!([STAMMGAESTE]);
-    let (api, detail) = api("0.30.0", lena(), member);
+    let (api, detail) = api(lena(), member);
     let mut h = open(&api);
     wait_for_label(&mut h, "spiele");
     assert!(h.query_by_label(TITLE).is_none(), "no step");
@@ -195,7 +195,7 @@ fn a_timeout_holds_the_choice() {
     let _config = TempConfig::new("role-choice-timeout");
     let mut member = joined();
     member["timeout_until"] = json!(chrono::Utc::now() + chrono::TimeDelta::hours(1));
-    let (api, _) = api("0.30.0", lena(), member);
+    let (api, _) = api(lena(), member);
     let mut h = open(&api);
     wait_for_label(&mut h, TITLE);
     assert_eq!(switch(&h, "Stammgäste"), (false, true));
@@ -207,7 +207,7 @@ fn the_menu_has_no_choice_without_such_roles_or_for_the_owner() {
     let mut plain = joined();
     plain["roles"][1]["self_assignable"] = json!(false);
     for detail in [plain, pickable(workspace)] {
-        let (api, _) = api("0.30.0", lena(), detail);
+        let (api, _) = api(lena(), detail);
         let mut h = open(&api);
         wait_until_idle(&mut h);
         assert!(h.query_by_label(TITLE).is_none(), "no step");
@@ -215,21 +215,6 @@ fn the_menu_has_no_choice_without_such_roles_or_for_the_owner() {
         wait_for_label(&mut h, "Serverprofil bearbeiten");
         assert!(h.query_by_label(TITLE).is_none());
     }
-}
-
-/// It would not know the requests (remove in v0.31).
-#[test]
-fn a_v029_server_has_no_choice_and_no_option() {
-    let _config = TempConfig::new("role-choice-v029");
-    let (member, _) = api("0.29.0", lena(), joined());
-    let mut h = open(&member);
-    menu(&mut h);
-    assert!(h.query_by_label(TITLE).is_none());
-
-    let (owner, _) = api("0.29.0", lena(), workspace_detail());
-    let h = editor(&owner, "Stammgäste");
-    assert!(h.query_all_by_label(OPTION).next().is_none());
-    assert!(h.query_by_label("Beschreibung").is_none());
 }
 
 fn workspace_detail() -> Value {
@@ -241,6 +226,10 @@ fn editor(api: &FakeApi, role: &str) -> Harness {
     let mut h = launcher(api, &format!("/s/{HOME}/settings"));
     h.set_size(egui::vec2(1280.0, 2400.0));
     wait_for_label(&mut h, "Neue Rolle");
+    // The notice about a server two minor versions behind lies over the tabs.
+    if h.query_by_label("Später").is_some() {
+        click(&mut h, "Später");
+    }
     click_role(&mut h, Role::Link, "Rollen");
     click_role(&mut h, Role::Button, role);
     wait_until_idle(&mut h);
@@ -250,7 +239,7 @@ fn editor(api: &FakeApi, role: &str) -> Harness {
 #[test]
 fn the_editor_lets_members_pick_a_role_without_permissions() {
     let _config = TempConfig::new("role-choice-editor");
-    let (api, detail) = api("0.30.0", lena(), workspace_detail());
+    let (api, detail) = api(lena(), workspace_detail());
     let mut h = editor(&api, "Moderation");
     assert_eq!(switch(&h, OPTION), (false, true), "it has permissions");
     wait_for_label(&mut h, ONLY_WITHOUT);
@@ -291,7 +280,7 @@ fn said(h: &egui_kittest::Harness<'_, crate::Launcher>, role: &str) -> Option<St
 #[test]
 fn a_channels_access_says_that_every_member_can_pick_the_role() {
     let _config = TempConfig::new("role-choice-access");
-    let (api, _) = api("0.30.0", lena(), pickable(workspace));
+    let (api, _) = api(lena(), pickable(workspace));
     let mut h = open(&api);
     super::dialogs::open_channel(&h.ctx.clone(), HOME.parse().unwrap(), None, None);
     click_role(&mut h, Role::Button, "Zugriff");

@@ -18,6 +18,8 @@
 //                                                  the server's own emoji; reset.mjs undoes it)
 //   node scripts/parity/say.mjs profile <user> <JSON>   (PATCH /me, e.g. a frame and an accent
 //                                                  colour; reset.mjs undoes the card's look)
+//   node scripts/parity/say.mjs folder <user> <server-key,…> <colour> <name>   (a folder on the
+//                                                  user's rail; reset.mjs undoes it)
 // <channel-key> is "dm" or a channel name of fixture.json; "{lena}" (any
 // user key) in the text becomes that user's mention token, and ":party:" (any
 // of Wohnzimmer's own emoji) its emoji token.
@@ -151,6 +153,7 @@ const COMMANDS = [
   "unmute",
   "invite-code",
   "emoji",
+  "folder",
 ];
 if (!user || !COMMANDS.includes(command) || !target)
   throw new Error(`usage: say.mjs ${COMMANDS.join("|")} <user> …`);
@@ -298,6 +301,17 @@ if (command === "post") {
   await call("PUT", "/me/themes", doc);
 } else if (command === "profile") {
   await call("PATCH", "/me", JSON.parse([target, ...words].join(" ")));
+} else if (command === "folder") {
+  const servers = target.split(",").map((key) => {
+    const server = fixture.servers[key]?.id;
+    if (!server) throw new Error(`unknown server ${key}`);
+    return server;
+  });
+  const [color, ...name] = words;
+  const id = "00000000-0000-4000-8000-000000000192";
+  await call("PUT", "/users/me/rail", {
+    items: [{ folder: { id, name: name.join(" "), color, servers } }],
+  });
 } else if (command === "unmute") {
   // Back to inheriting: no level of its own, not muted.
   const server = fixture.servers[target]?.id;

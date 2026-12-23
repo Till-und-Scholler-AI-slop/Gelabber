@@ -17,6 +17,8 @@ import {
 } from "../api/wire.ts";
 import { withStarterName, withStarterNames } from "./starterNames.ts";
 import type { RequestState } from "../discover/types.ts";
+import type { ChannelPlace } from "./channelMoves.ts";
+import type { RailLayout } from "./railLayout.ts";
 import type {
   AccountAgeDays,
   ServerProfile,
@@ -196,6 +198,18 @@ function accessFields(
   );
 }
 
+/** Puts the channel into the category, or none, after another one there or
+ * first (GEL-174). */
+export const moveChannel = (id: string, to: ChannelPlace) =>
+  api<null>(`/channels/${id}/position`, {
+    method: "PUT",
+    body: { category_id: to.category, after: to.after },
+  });
+
+/** Puts the category after another one, or first (GEL-174). */
+export const moveCategory = (id: string, after: string | null) =>
+  api<null>(`/categories/${id}/position`, { method: "PUT", body: { after } });
+
 export const createChannel = (serverId: string, input: CreateChannelInput) =>
   api<unknown>(`/servers/${serverId}/channels`, {
     method: "POST",
@@ -203,6 +217,7 @@ export const createChannel = (serverId: string, input: CreateChannelInput) =>
       name: input.name,
       kind: input.kind,
       category_id: input.category_id ?? "",
+      ...(input.topic ? { topic: input.topic } : {}),
       ...accessFields(input),
     },
   }).then(wholeChannel);
@@ -224,6 +239,7 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
       ...(patch.audio_quality !== undefined
         ? { audio_quality: patch.audio_quality }
         : {}),
+      ...(patch.topic !== undefined ? { topic: patch.topic } : {}),
       ...accessFields(patch),
     },
   }).then(wholeChannel);
@@ -234,8 +250,9 @@ export const deleteChannel = (id: string) =>
 export const listInvites = (serverId: string, signal?: AbortSignal) =>
   api<Invite[]>(`/servers/${serverId}/invites`, { signal });
 
-/** The caller's own links that still work, newest first; any member. Those
- * with roles (GEL-127) are among them only as this client asks for them. */
+/** The caller's own links that still work, newest first; any member. A v0.30
+ * server leaves those with roles (GEL-127) out without the parameter (remove
+ * in v0.32). */
 export const listOwnInvites = (serverId: string, signal?: AbortSignal) =>
   api<Invite[]>(`/servers/${serverId}/invites/mine?roles=true`, { signal });
 
@@ -590,6 +607,10 @@ export const updateRole = (id: string, patch: UpdateRoleInput) =>
 
 export const deleteRole = (id: string) =>
   api<null>(`/roles/${id}`, { method: "DELETE" });
+
+/** The account's servers and folders on its rail, top to bottom (GEL-192). */
+export const putRail = (items: RailLayout) =>
+  api<null>("/users/me/rail", { method: "PUT", body: { items } });
 
 /** Every custom role id once, highest first; the answer is the roles in
  * their new order (GEL-317). */

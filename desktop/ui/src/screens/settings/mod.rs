@@ -24,6 +24,8 @@ pub mod prefs;
 pub mod privacy;
 pub mod profile;
 mod recent_avatars;
+pub(crate) mod search;
+mod section;
 pub mod security;
 mod server_tag;
 pub mod shortcuts;
@@ -38,22 +40,26 @@ use std::sync::Arc;
 
 use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{OpState, User};
-use gelabber_i18n::{Text, settings as texts};
+use gelabber_i18n::{Text, settings as texts, settings_search as keywords};
 use parking_lot::Mutex;
 
 use crate::app::AppCtx;
+use crate::route::Route;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{eased, focus_ring_inset, keyboard_focus};
 use controls::Scope;
 
+pub use section::Section;
 pub use themes::apply_theme;
 
-/// `SETTINGS_AREAS`: id, group, label, description, scope tag.
+/// `SETTINGS_AREAS`: id, group, label, keywords, description, scope tag.
 pub struct Area {
     pub id: &'static str,
     pub group: &'static str,
     pub label: Text,
+    /// What else finds it in the quick switcher.
+    keywords: Text,
     pub description: Text,
     pub scope: Option<Scope>,
 }
@@ -63,6 +69,7 @@ pub const AREAS: [Area; 15] = [
         id: "profile",
         group: "account",
         label: texts::area_profile_label,
+        keywords: keywords::profile,
         description: texts::area_profile_description,
         scope: Some(Scope::Account),
     },
@@ -70,6 +77,7 @@ pub const AREAS: [Area; 15] = [
         id: "security",
         group: "account",
         label: texts::area_security_label,
+        keywords: keywords::security,
         description: texts::area_security_description,
         scope: Some(Scope::Account),
     },
@@ -78,6 +86,7 @@ pub const AREAS: [Area; 15] = [
         id: "feedback",
         group: "account",
         label: texts::area_feedback_label,
+        keywords: keywords::feedback,
         description: texts::area_feedback_description,
         scope: Some(Scope::Account),
     },
@@ -85,6 +94,7 @@ pub const AREAS: [Area; 15] = [
         id: "blocked",
         group: "account",
         label: texts::area_blocked_label,
+        keywords: keywords::blocked,
         description: texts::area_blocked_description,
         scope: Some(Scope::Account),
     },
@@ -92,6 +102,7 @@ pub const AREAS: [Area; 15] = [
         id: "appearance",
         group: "app",
         label: texts::area_appearance_label,
+        keywords: keywords::appearance,
         description: texts::area_appearance_description,
         scope: None,
     },
@@ -99,6 +110,7 @@ pub const AREAS: [Area; 15] = [
         id: "chat",
         group: "app",
         label: texts::area_chat_label,
+        keywords: keywords::chat,
         description: texts::area_chat_description,
         scope: None,
     },
@@ -106,6 +118,7 @@ pub const AREAS: [Area; 15] = [
         id: "themes",
         group: "app",
         label: texts::area_themes_label,
+        keywords: keywords::themes,
         description: texts::area_themes_description,
         scope: Some(Scope::Account),
     },
@@ -113,6 +126,7 @@ pub const AREAS: [Area; 15] = [
         id: "audio",
         group: "app",
         label: texts::area_audio_label,
+        keywords: keywords::audio,
         description: texts::area_audio_description,
         scope: Some(Scope::Device),
     },
@@ -120,6 +134,7 @@ pub const AREAS: [Area; 15] = [
         id: "video",
         group: "app",
         label: texts::area_video_label,
+        keywords: keywords::video,
         description: texts::area_video_description,
         scope: Some(Scope::Device),
     },
@@ -128,6 +143,7 @@ pub const AREAS: [Area; 15] = [
         id: "shortcuts",
         group: "app",
         label: texts::area_shortcuts_label,
+        keywords: keywords::shortcuts,
         description: texts::area_shortcuts_description,
         scope: Some(Scope::Device),
     },
@@ -135,6 +151,7 @@ pub const AREAS: [Area; 15] = [
         id: "notifications",
         group: "app",
         label: texts::area_notifications_label,
+        keywords: keywords::notifications,
         description: texts::area_notifications_description,
         scope: None,
     },
@@ -142,6 +159,7 @@ pub const AREAS: [Area; 15] = [
         id: "privacy",
         group: "app",
         label: texts::area_privacy_label,
+        keywords: keywords::privacy,
         description: texts::area_privacy_description,
         // Requests in the account (GEL-320), trusted domains on the device.
         scope: None,
@@ -150,6 +168,7 @@ pub const AREAS: [Area; 15] = [
         id: "advanced",
         group: "app",
         label: texts::area_advanced_label,
+        keywords: keywords::advanced,
         description: texts::area_advanced_description,
         scope: Some(Scope::Account),
     },
@@ -157,6 +176,7 @@ pub const AREAS: [Area; 15] = [
         id: "app",
         group: "app",
         label: texts::area_app_label,
+        keywords: keywords::app,
         // The web's "Gelabber als App installieren." is for the browser.
         description: texts::area_app_description_desktop,
         scope: None,
@@ -165,6 +185,7 @@ pub const AREAS: [Area; 15] = [
         id: "about",
         group: "app",
         label: texts::area_about_label,
+        keywords: keywords::about,
         description: texts::area_about_description,
         scope: None,
     },
@@ -172,8 +193,37 @@ pub const AREAS: [Area; 15] = [
 
 const GROUPS: [(&str, Text); 2] = [("account", texts::group_account), ("app", texts::group_app)];
 
-/// Where `/settings` and the gear lead.
+/// Where `/settings` leads, and the gear the first time.
 pub const DEFAULT_AREA: &str = "appearance";
+
+/// Whether the navigation lists `area` (`visibleSettingsAreas`): "App" while
+/// it holds the desktop app's updates and window, "Feedback" while the
+/// instance takes it.
+fn listed(ctx: &egui::Context, app: &AppCtx, area: &str) -> bool {
+    match area {
+        "app" => desktop_app::has_content(ctx),
+        "feedback" => crate::screens::feedback::enabled(ctx, app) == Some(true),
+        _ => true,
+    }
+}
+
+/// Where the gear and Strg+, lead (`entrySettingsArea`): Audio during a
+/// call, else the area this account opened last on this device.
+pub(crate) fn entry(ctx: &egui::Context, app: &AppCtx) -> String {
+    let user = me(app).map(|user| user.id);
+    let last = crate::screens::shell::last_settings_area(ctx, user);
+    let in_call = app.call.with_state(crate::screens::voice::session::joined);
+    let area = if in_call.is_some() {
+        "audio"
+    } else {
+        AREAS
+            .iter()
+            .map(|area| area.id)
+            .find(|id| last.as_deref() == Some(*id) && listed(ctx, app, id))
+            .unwrap_or(DEFAULT_AREA)
+    };
+    format!("/settings/{area}")
+}
 
 /// Where a way to the call's settings leads (#570, voice/mediaSettingsLink.ts):
 /// Settings → Audio or Video, the diagnostics a section at the end of
@@ -187,10 +237,6 @@ pub enum MediaTarget {
 
 fn media_link_id() -> Id {
     Id::unique("gelabber-media-link")
-}
-
-fn diagnostics_wanted_id() -> Id {
-    Id::unique("gelabber-diagnostics-wanted")
 }
 
 /// Asks for Settings on `target`; the shell follows it this frame
@@ -215,29 +261,13 @@ pub fn follow_media_link(ctx: &egui::Context, app: &mut AppCtx) {
     else {
         return;
     };
-    app.nav.navigate(match target {
-        MediaTarget::Video => "/settings/video",
-        MediaTarget::Audio => "/settings/audio",
-        MediaTarget::Diagnostics => DIAGNOSTICS_HREF,
+    app.nav.navigate(&match target {
+        MediaTarget::Video => "/settings/video".to_owned(),
+        MediaTarget::Audio => "/settings/audio".to_owned(),
+        MediaTarget::Diagnostics => Section::Diagnostics.href(),
     });
     // Asked again while already there: scroll there again.
-    ctx.data_mut(|d| d.remove_temp::<u64>(diagnostics_wanted_id()));
-}
-
-/// The diagnostics section's link, as on the web (`#diagnostics`).
-pub const DIAGNOSTICS_HREF: &str = "/settings/audio#diagnostics";
-
-/// Whether the diagnostics were just asked for (the `#diagnostics`
-/// fragment, as the web's hash): for a few frames after arriving, while
-/// the page lays itself out, they scroll to the top and hold the focus.
-fn diagnostics_wanted(ctx: &egui::Context, fragment: &str) -> bool {
-    if fragment != media::DIAGNOSTICS_SECTION {
-        ctx.data_mut(|d| d.remove_temp::<u64>(diagnostics_wanted_id()));
-        return false;
-    }
-    let now = ctx.cumulative_frame_nr();
-    let at = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(diagnostics_wanted_id(), || now));
-    now <= at + 4
+    section::again(ctx);
 }
 
 /// Old area ids that still reach their page (`settingsAreaAlias`). The
@@ -413,22 +443,16 @@ pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             c.muted,
         );
         y += 34.0;
-        // "App" holds the desktop app's updates and window: listed whenever
-        // it has them (`visibleSettingsAreas` hid it in the Tauri app).
-        let app_area = current == "app" || desktop_app::has_content(ui.ctx());
-        // "Feedback" while the instance takes it (`visibleSettingsAreas`).
-        let feedback_area = crate::screens::feedback::enabled(ui.ctx(), app) == Some(true);
-        let unread = feedback_area && crate::screens::feedback::unread(ui.ctx(), app) > 0;
-        let shown = |a: &&Area| {
-            a.group == *group
-                && (a.id != "app" || app_area)
-                && (a.id != "feedback" || feedback_area)
-        };
-        for a in AREAS.iter().filter(shown) {
+        let shown: Vec<&Area> = AREAS
+            .iter()
+            .filter(|a| a.group == *group)
+            .filter(|a| listed(ui.ctx(), app, a.id) || (a.id == "app" && current == "app"))
+            .collect();
+        for a in shown {
             let rect = Rect::from_min_size(pos2(x, y), vec2(width, 34.0));
             let id = Id::unique(("gelabber-settings-nav", a.id));
             let response = ui.interact(rect, id, Sense::click());
-            let dot = a.id == "feedback" && unread;
+            let dot = a.id == "feedback" && crate::screens::feedback::unread(ui.ctx(), app) > 0;
             response.widget_info(|| {
                 let label = if dot {
                     format!("{}, {}", (a.label)(), texts::area_feedback_unread())
@@ -506,8 +530,14 @@ pub(crate) fn go(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
 }
 
 /// [`go`] for an area drawn under the page's lock, which it already holds.
+/// The rail, a key or Back leave the page without asking, and its state
+/// stays; elsewhere nothing would show the question.
 fn leave(ctx: &egui::Context, app: &mut AppCtx, s: &mut PageState, href: &str) {
-    if s.area == "profile" && s.card.dirty {
+    let here = app.nav.route();
+    let shown = matches!(here, Route::Settings(area) if area_of(area.as_deref()).id == s.area);
+    if !shown || Route::parse(href) == *here {
+        app.nav.navigate(href);
+    } else if s.area == "profile" && s.card.dirty {
         s.leave_to = Some(href.to_owned());
         controls::ask(
             ctx,
@@ -580,6 +610,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             ..PageState::default()
         };
         *s = fresh;
+        crate::screens::shell::remember_settings_area(&ctx, user.id, info.id);
     }
     for key in ["card-leave", "theme-leave"] {
         if let Some(yes) = controls::answer(&ctx, key)
@@ -625,6 +656,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             _ => (info.description)(),
         };
         controls::area_heading(&mut child, (info.label)(), info.scope, description);
+        section::follow(&child, info.id, &app.nav.location().fragment);
         match info.id {
             "profile" => {
                 card::area(&mut child, app, &user, &mut st.card, viewport);
@@ -641,8 +673,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             "themes" => themes::area(&mut child, app, &mut st.themes, viewport),
             "audio" => {
                 media::audio(&mut child, app, &mut st.media);
-                let wanted = diagnostics_wanted(&ctx, &app.nav.location().fragment);
-                media::diagnostics(&mut child, app, wanted);
+                media::diagnostics(&mut child, app);
             }
             "video" => media::video(&mut child, app, &mut st.media),
             "shortcuts" => shortcuts::area(&mut child, &mut st.shortcuts),

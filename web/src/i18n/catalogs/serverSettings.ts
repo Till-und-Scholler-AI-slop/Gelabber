@@ -301,9 +301,9 @@ export const serverSettings = defineCatalog(
     "template.sync": "Abgleichen",
     "template.syncTitle": "Vorlagenlink abgleichen",
     "template.contents":
-      "Im Link stehen Kategorien, Kanäle und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier.",
+      "Im Link stehen Kategorien, Kanäle mit ihren Themen und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier.",
     "template.limited":
-      "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:",
+      "Wer den Link hat, sieht auch Namen und Themen dieser eingeschränkten Kanäle und Kategorien:",
     "template.saving": "Speichern…",
     "template.created": "Vorlagenlink erstellt.",
     "template.synced": "Vorlagenlink abgeglichen.",
@@ -484,12 +484,15 @@ export const serverSettings = defineCatalog(
       "{actor} hat die Kategorie {target} angelegt",
     "audit.action.category.update":
       "{actor} hat die Kategorie {target} geändert",
+    "audit.action.category.move":
+      "{actor} hat die Kategorie {target} verschoben",
     "audit.action.category.sync":
       "{actor} hat den Zugriff der Kategorie {target} auf ihre Kanäle übertragen",
     "audit.action.category.delete":
       "{actor} hat die Kategorie {target} gelöscht",
     "audit.action.channel.create": "{actor} hat den Kanal #{target} angelegt",
     "audit.action.channel.update": "{actor} hat den Kanal #{target} geändert",
+    "audit.action.channel.move": "{actor} hat den Kanal #{target} verschoben",
     "audit.action.channel.delete": "{actor} hat den Kanal #{target} gelöscht",
     "audit.action.invite.create": "{actor} hat die Einladung {target} erstellt",
     "audit.action.invite.revoke":
@@ -997,9 +1000,9 @@ export const serverSettings = defineCatalog(
     "template.sync": "Sync",
     "template.syncTitle": "Sync template link",
     "template.contents":
-      "The link holds categories, channels and roles with their permissions. Messages, members, invites, emoji and pictures stay here.",
+      "The link holds categories, channels with their topics and roles with their permissions. Messages, members, invites, emoji and pictures stay here.",
     "template.limited":
-      "Whoever has the link also sees the names of these limited channels and categories:",
+      "Whoever has the link also sees the names and topics of these limited channels and categories:",
     "template.saving": "Saving…",
     "template.created": "Template link created.",
     "template.synced": "Template link synced.",
@@ -1163,9 +1166,11 @@ export const serverSettings = defineCatalog(
     "audit.action.category.update": "{actor} changed the category {target}",
     "audit.action.category.sync":
       "{actor} copied the access of the category {target} to its channels",
+    "audit.action.category.move": "{actor} moved the category {target}",
     "audit.action.category.delete": "{actor} deleted the category {target}",
     "audit.action.channel.create": "{actor} created the channel #{target}",
     "audit.action.channel.update": "{actor} changed the channel #{target}",
+    "audit.action.channel.move": "{actor} moved the channel #{target}",
     "audit.action.channel.delete": "{actor} deleted the channel #{target}",
     "audit.action.invite.create": "{actor} created the invite {target}",
     "audit.action.invite.revoke": "{actor} revoked the invite {target}",

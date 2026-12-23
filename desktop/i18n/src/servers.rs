@@ -23,8 +23,6 @@ crate::strings! {
     join_title = "Server beitreten" | "Join a server";
     join_hint = "Mit einem Einladungslink oder Code. Vorlagenlinks gehen auch."
         | "With an invite link or code. Template links work too.";
-    /// [`join_hint`] on a server without template links. Remove in v0.31.
-    join_hint_invites = "Mit einem Einladungslink oder Code." | "With an invite link or code.";
     join_input_label = "Einladungslink oder Code" | "Invite link or code";
     join_input_placeholder = "Link oder Code einfügen" | "Paste a link or code";
     add_own_requests = "Deine Beitrittsanfragen" | "Your requests to join";
@@ -78,6 +76,11 @@ crate::strings! {
     channel_kind_text_hint = "Nachrichten, Dateien" | "Messages, files";
     channel_kind_voice = "Sprache" | "Voice";
     channel_kind_voice_hint = "Reden, Kamera, Live" | "Talk, camera, Live";
+    channel_name_in_use = "Es gibt schon einen Kanal mit diesem Namen" | "A channel with this name already exists";
+    channel_topic_label = "Thema" | "Topic";
+    channel_topic_hint = "Steht oben im Chat des Kanals. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten, benachrichtigt wird niemand."
+        | "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.";
+    channel_topic_open = "Ganzes Thema anzeigen" | "Show the whole topic";
     channel_category_label = "Kategorie" | "Category";
     channel_no_category = "Ohne Kategorie" | "No category";
     channel_user_limit_label = "Benutzerlimit" | "User limit";
@@ -176,8 +179,6 @@ crate::strings! {
     overview_alone = "Noch keine weiteren Mitglieder." | "No other members yet.";
     /// The "@" on a "Verpasst" card.
     overview_mentioned = "Du wurdest erwähnt" | "You were mentioned";
-    /// The header's search field look-alike, which opens the quick switcher.
-    overview_search = "Springen zu …" | "Jump to …";
     overview_missed = "Verpasst" | "Missed";
     overview_shared = "Geteilt" | "Shared";
     /// A "Verpasst" card: mark the channel read.
@@ -214,6 +215,7 @@ crate::strings! {
     error_category_not_deleted = "Kategorie nicht gelöscht." | "Category not deleted.";
     error_channel_not_created = "Kanal nicht erstellt." | "Channel not created.";
     error_channel_not_saved = "Kanal nicht gespeichert." | "Channel not saved.";
+    error_not_moved = "Nicht verschoben." | "Not moved.";
     error_channel_not_deleted = "Kanal nicht gelöscht." | "Channel not deleted.";
     error_invite_not_revoked = "Einladung nicht widerrufen." | "Invite not revoked.";
     error_member_not_kicked = "Mitglied nicht entfernt." | "Member not removed.";

@@ -102,6 +102,9 @@ crate::strings! {
         | "Muted: no count, no notification and no sound.";
     dialog_mute_hint_channel = "Stumm: kein Punkt, keine Benachrichtigung und kein Ton. @Erwähnungen zählen weiter."
         | "Muted: no dot, no notification and no sound. @mentions still count.";
+    dialog_mute_hint_category = "Stumm: kein Punkt, keine Benachrichtigung und kein Ton. @Erwähnungen zählen weiter. Kanäle mit eigener Stufe bleiben laut."
+        | "Muted: no dot, no notification and no sound. @mentions still count. Channels with their own level stay unmuted.";
+    dialog_category_muted = "Die ganze Kategorie ist gerade stumm." | "The whole category is muted right now.";
     dialog_server_muted = "Der ganze Server ist gerade stumm." | "The whole server is muted right now.";
     dialog_level_legend = "Benachrichtigen bei" | "Notify me about";
     dialog_voice_legend = "Sprachkanäle" | "Voice channels";
@@ -115,9 +118,17 @@ crate::strings! {
     suppress_everyone_hint = "Solche Nachrichten benachrichtigen dich nicht und zählen nicht als Erwähnung. Mit @Name oder über eine deiner Rollen erreicht man dich weiter."
         | "Those messages neither notify you nor count as a mention. @Name or one of your roles still reaches you.";
     /// The server's channels with a setting of their own (GEL-207).
-    dialog_channels_legend = "Kanäle mit eigener Einstellung" | "Channels with their own setting";
-    dialog_channels_none = "Alle Kanäle folgen dem Server." | "Every channel follows the server.";
+    dialog_channels_legend = "Kategorien und Kanäle mit eigener Einstellung" | "Categories and channels with their own setting";
+    dialog_channels_none = "Alle Kategorien und Kanäle folgen dem Server." | "Every category and channel follows the server.";
     dialog_channel_reset = "Zurücksetzen" | "Reset";
+    dialog_all_settings = "Alle Benachrichtigungseinstellungen" | "All notification settings";
+
+    /// Settings › Notifications: the servers with a setting of their own
+    /// (GEL-210).
+    servers_title = "Server" | "Servers";
+    servers_none = "Noch kein Server hat eine eigene Einstellung. Du legst sie im Menü eines Servers fest."
+        | "No server has its own setting yet. Set one in a server’s menu.";
+    servers_change = "Ändern" | "Change";
 
     bell_title = "Benachrichtigungen" | "Notifications";
     bell_title_muted = "Stummgeschaltet" | "Muted";
@@ -202,6 +213,14 @@ pub fn dialog_channel_reset_label(name: &str) -> String {
     }
 }
 
+/// A listed server's "Ändern", by name.
+pub fn servers_change_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Benachrichtigungen von {name} ändern"),
+        Locale::En => format!("Change notifications of {name}"),
+    }
+}
+
 /// The bell's accessible name.
 pub fn bell_label(name: &str) -> String {
     match get() {
@@ -223,6 +242,15 @@ pub fn level_inherit(level: &str) -> String {
     match get() {
         Locale::De => format!("Wie der Server ({level})"),
         Locale::En => format!("Same as the server ({level})"),
+    }
+}
+
+/// A channel's level that follows its category's (GEL-171): "Wie die
+/// Kategorie ({level})".
+pub fn level_inherit_category(level: &str) -> String {
+    match get() {
+        Locale::De => format!("Wie die Kategorie ({level})"),
+        Locale::En => format!("Same as the category ({level})"),
     }
 }
 

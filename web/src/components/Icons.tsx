@@ -289,10 +289,27 @@ export function BackIcon(props: IconProps) {
   );
 }
 
+export function ArrowUpIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 19V5M6 11l6-6 6 6" />
+    </svg>
+  );
+}
+
 export function ArrowDownIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
       <path d="M12 5v14M6 13l6 6 6-6" />
+    </svg>
+  );
+}
+
+/** A folder of servers on the rail. */
+export function FolderIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2.5 3H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
     </svg>
   );
 }

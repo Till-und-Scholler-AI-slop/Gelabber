@@ -205,11 +205,11 @@ impl Client {
         user: Uuid,
         work: impl Future<Output = Result<(), ApiError>> + Send + 'static,
     ) {
+        let op = self.begin(format!("nickname:{user}"));
         let this = self.clone();
         self.spawn(async move {
-            let key = format!("nickname:{user}");
-            if this.op(&key, work).await.is_none()
-                && let Some(OpState::Failed(error)) = this.with_state(|s| s.op(&key).cloned())
+            if this.op(&op, work).await.is_none()
+                && let Some(OpState::Failed(error)) = this.with_state(|s| s.op(&op.key).cloned())
             {
                 this.notify(Notice::Failed {
                     failed: gelabber_i18n::friends::nickname_failed(),

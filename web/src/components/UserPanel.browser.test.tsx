@@ -10,12 +10,21 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
     children,
     className,
     role,
+    params,
+    "aria-label": label,
   }: {
     children?: ReactNode;
     className?: string;
     role?: string;
+    params?: { area?: string };
+    "aria-label"?: string;
   }) => (
-    <a href="#" className={className} role={role}>
+    <a
+      href={`#${params?.area ?? ""}`}
+      className={className}
+      role={role}
+      aria-label={label}
+    >
       {children}
     </a>
   ),
@@ -51,11 +60,21 @@ vi.mock("../presence/mode.ts", async (importOriginal) => ({
 
 import { useSession } from "../auth/store.ts";
 import type { ProfilePatch, User } from "../auth/types.ts";
+import {
+  rememberSettingsArea,
+  useLastSettingsArea,
+} from "../pages/lastSettingsArea.ts";
+import { useVoice } from "../voice/voiceStore.ts";
 import { resetPresenceMode, usePresenceMode } from "../presence/mode.ts";
 import { closeAccountMenu } from "./accountMenu.ts";
 import { useConfirm } from "./confirm.ts";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { resetEditDrafts, setEditDraft } from "./editDrafts.ts";
+import { ShortcutSheet } from "./QuickSwitcher.tsx";
+import {
+  closeShortcutSheet,
+  useShortcutSheetOpen,
+} from "./shortcutSheetOpen.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
 import { UserPanel } from "./UserPanel.tsx";
 
@@ -103,6 +122,8 @@ beforeEach(() => {
       locale: "de",
     },
   });
+  // It is kept in the storage, which test files share.
+  useLastSettingsArea.setState({ byUser: {} });
 });
 afterEach(() => {
   useConfirm.setState({ pending: null });
@@ -113,6 +134,20 @@ afterEach(() => {
   account.logout.mockClear();
   account.patches = [];
   localStorage.clear();
+});
+
+// GEL-210.
+describe("the gear", () => {
+  it("leads to Audio in a call, else to the last area, first to Appearance", async () => {
+    await render(<Sidebar loaded />);
+    const gear = page.getByRole("link", { name: "Einstellungen" });
+    await expect.element(gear).toHaveAttribute("href", "#appearance");
+    rememberSettingsArea("lena", "security");
+    await expect.element(gear).toHaveAttribute("href", "#security");
+    useVoice.setState({ status: "joined" });
+    await expect.element(gear).toHaveAttribute("href", "#audio");
+    useVoice.setState({ status: "idle" });
+  });
 });
 
 // GEL-528: after a reload the placeholder's panel shows first; the
@@ -146,6 +181,50 @@ describe("the account menu", () => {
     await screen.rerender(<Sidebar loaded={true} />);
     await expect.element(profile()).toHaveAttribute("aria-expanded", "false");
     await expect.element(signOut()).not.toBeInTheDocument();
+  });
+});
+
+// GEL-206: the sheet Strg/⌘+/ opens, without knowing the key.
+describe("the keyboard shortcuts", () => {
+  const entry = () => page.getByRole("menuitem", { name: "Tastenkürzel" });
+  const sheet = () => page.getByRole("dialog", { name: "Tastenkürzel" });
+  function Sheet() {
+    const open = useShortcutSheetOpen((state) => state.open);
+    return <ShortcutSheet open={open} onClose={closeShortcutSheet} />;
+  }
+  afterEach(() => {
+    closeShortcutSheet();
+    vi.restoreAllMocks();
+  });
+
+  it("open from the menu, and Esc leads back to the avatar", async () => {
+    await render(
+      <>
+        <Sidebar loaded />
+        <Sheet />
+      </>,
+    );
+    await profile().click();
+    await entry().click();
+    await expect.element(sheet()).toBeVisible();
+    await expect.element(entry()).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(sheet()).not.toBeInTheDocument();
+    await expect.element(profile()).toHaveFocus();
+  });
+
+  it("are not offered where there is only touch, unlike the help", async () => {
+    const real = window.matchMedia.bind(window);
+    vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+      // "all" matches everywhere.
+      real(query === "(hover: none) and (pointer: coarse)" ? "all" : query),
+    );
+    await render(<Sidebar loaded />);
+    await profile().click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Hilfe" }))
+      .toBeVisible();
+    await expect.element(entry()).not.toBeInTheDocument();
   });
 });
 

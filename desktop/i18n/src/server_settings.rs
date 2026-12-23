@@ -22,10 +22,6 @@ crate::strings! {
 
     general_hint = "Bild und Banner gelten sofort, Namen, Beschreibung und Willkommenstext übernimmst du mit Speichern."
         | "The picture and banner apply at once; the name, description and welcome text apply when you save.";
-    /// Of a v0.29 server, which has no banner, description or welcome text of its own
-    /// (remove in v0.31).
-    general_hint_v029 = "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern."
-        | "A new picture applies at once; the name applies when you save.";
     general_name_label = "Servername" | "Server name";
     general_description_hint = "Wer einen Einladungslink hat, sieht die Beschreibung auch ohne Konto."
         | "Anyone with an invite link sees the description, even without an account.";
@@ -477,10 +473,10 @@ crate::strings! {
     template_copy = "Link kopieren" | "Copy link";
     template_sync = "Abgleichen" | "Sync";
     template_sync_title = "Vorlagenlink abgleichen" | "Sync template link";
-    template_contents = "Im Link stehen Kategorien, Kanäle und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier."
-        | "The link holds categories, channels and roles with their permissions. Messages, members, invites, emoji and pictures stay here.";
-    template_limited = "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:"
-        | "Whoever has the link also sees the names of these limited channels and categories:";
+    template_contents = "Im Link stehen Kategorien, Kanäle mit ihren Themen und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier."
+        | "The link holds categories, channels with their topics and roles with their permissions. Messages, members, invites, emoji and pictures stay here.";
+    template_limited = "Wer den Link hat, sieht auch Namen und Themen dieser eingeschränkten Kanäle und Kategorien:"
+        | "Whoever has the link also sees the names and topics of these limited channels and categories:";
     template_saving = "Speichern…" | "Saving…";
     template_created = "Vorlagenlink erstellt." | "Template link created.";
     template_synced = "Vorlagenlink abgeglichen." | "Template link synced.";
@@ -608,12 +604,15 @@ crate::strings! {
         | "{actor} renamed the category “{old}” to “{new}”";
     audit_category_sync = "{actor} hat den Zugriff der Kategorie „{target}“ auf ihre Kanäle übertragen"
         | "{actor} applied the access of the category “{target}” to its channels";
+    audit_category_move = "{actor} hat die Kategorie „{target}“ verschoben"
+        | "{actor} moved the category “{target}”";
     audit_category_delete = "{actor} hat die Kategorie „{target}“ gelöscht"
         | "{actor} deleted the category “{target}”";
     audit_channel_create = "{actor} hat #{target} erstellt" | "{actor} created #{target}";
     audit_channel_update = "{actor} hat #{target} geändert" | "{actor} changed #{target}";
     audit_channel_rename = "{actor} hat #{old} in #{new} umbenannt"
         | "{actor} renamed #{old} to #{new}";
+    audit_channel_move = "{actor} hat #{target} verschoben" | "{actor} moved #{target}";
     audit_channel_delete = "{actor} hat #{target} gelöscht" | "{actor} deleted #{target}";
     audit_invite_create = "{actor} hat die Einladung {target} erstellt"
         | "{actor} created the invite {target}";

@@ -388,3 +388,38 @@ async fn do_not_disturb_and_a_muted_server_make_a_ring_quiet(pool: PgPool) {
         assert_eq!(ring["n"]["q"], true, "{ring}");
     }
 }
+
+/// GEL-171: a muted category makes a ring into its voice channels quiet,
+/// unless the channel has a level of its own.
+#[sqlx::test]
+async fn a_muted_category_makes_a_ring_quiet(pool: PgPool) {
+    let Team {
+        mut ada,
+        mut bob,
+        mut cara,
+        sid,
+        ..
+    } = team(&pool).await;
+    let category = json!({"name": "Runden"});
+    let categories = format!("/api/servers/{sid}/categories");
+    let category = id(&ok(&mut ada, Method::POST, categories, category).await["id"]);
+    let room = json!({"name": "Runde", "kind": "voice", "category_id": category});
+    let room = voice_channel(&mut ada, sid, room).await;
+    let muted = format!("/api/categories/{category}/notification-settings");
+    for client in [&mut bob, &mut cara] {
+        ok(client, Method::PUT, muted.clone(), json!({"muted": true})).await;
+    }
+    let own = format!("/api/channels/{room}/notification-settings");
+    ok(&mut cara, Method::PUT, own, json!({"level": "all"})).await;
+
+    let (addr, _state) = common::serve_ws(pool).await;
+    let mut ada_ws = connect(addr, &ada).await;
+    sit(&mut ada_ws, &ada, sid, room).await;
+    let mut bob_ws = connect(addr, &bob).await;
+    let mut cara_ws = connect(addr, &cara).await;
+    for (client, ws, quiet) in [(&bob, &mut bob_ws, true), (&cara, &mut cara_ws, false)] {
+        rings(&mut ada, room, client.user_id()).await;
+        let ring = heard(ws).await;
+        assert_eq!(ring["n"]["q"] == true, quiet, "{ring}");
+    }
+}

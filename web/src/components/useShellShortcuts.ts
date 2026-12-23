@@ -14,11 +14,14 @@ import {
   useLastChannel,
 } from "../servers/lastChannel.ts";
 import { isPendingId, useServer, useServers } from "../servers/queries.ts";
-import { channelOrder } from "../servers/rows.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
-import { forwardTypingToComposer } from "./composerFocus.ts";
+import { useSettingsEntry } from "../pages/lastSettingsArea.ts";
+import { useVoice } from "../voice/voiceStore.ts";
+import { forwardTypingToComposer, openComposerTool } from "./composerFocus.ts";
 import { CHANNEL_LIST_TOGGLE_ID } from "./SidebarEdge.tsx";
+import { toggleSidePanel } from "./sidePanel.ts";
 import { matchesMediaQuery } from "./useMediaQuery.ts";
+import { usePersonalRows } from "./voiceRows.ts";
 import {
   NAVIGATION_BREAKPOINT,
   sidebarLayout,
@@ -104,15 +107,41 @@ export function useShellShortcuts({
   const userId = useUserId();
   const { data: servers } = useServers();
   const { data: server } = useServer(serverId);
+  // As the list shows them; a folded category's are among them.
+  const { rows: listed } = usePersonalRows(server, channelId);
   const { data: dms } = useDms();
   const badges = useBadges();
   const byUser = useLastChannel((s) => s.byUser);
+  const settingsEntry = useSettingsEntry();
 
   const run = (shortcut: ShellShortcut) => {
     if (shortcut.kind === "switcher") return onSwitcher();
     if (shortcut.kind === "inbox") return onInbox();
     if (shortcut.kind === "help") return onHelp();
     if (shortcut.kind === "channels") return foldChannelList();
+    if (shortcut.kind === "members") return toggleSidePanel();
+    if (
+      shortcut.kind === "emoji" ||
+      shortcut.kind === "gif" ||
+      shortcut.kind === "attach"
+    )
+      return openComposerTool(shortcut.kind);
+    if (shortcut.kind === "settings")
+      return void navigate({
+        to: "/settings/$area",
+        params: { area: settingsEntry },
+      });
+    if (shortcut.kind === "call") {
+      const { status, serverId: server, channelId } = useVoice.getState();
+      if (status !== "joined" || !channelId) return;
+      return void (server
+        ? navigate({
+            to: "/s/$serverId/c/$channelId",
+            params: { serverId: server, channelId },
+          })
+        : // A call in a direct message or a group (GEL-322).
+          navigate({ to: "/d/$channelId", params: { channelId } }));
+    }
     if (shortcut.kind === "server") {
       const list = servers ?? [];
       const at = stepIndex(
@@ -137,8 +166,8 @@ export function useShellShortcuts({
     }
     // Channels of the server open, or the direct messages.
     const ids = server
-      ? channelOrder(server)
-          .map((channel) => channel.id)
+      ? listed
+          .flatMap((row) => (row.kind === "channel" ? [row.channel.id] : []))
           .filter((id) => !isPendingId(id))
       : onDms
         ? (dms ?? []).map((dm) => dm.id)

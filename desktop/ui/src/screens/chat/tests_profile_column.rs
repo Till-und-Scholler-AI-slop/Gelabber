@@ -187,6 +187,19 @@ fn the_profile_column_opens_beside_the_messages_and_is_kept() {
     assert_eq!(stored(&harness).get("dm_profile"), None);
 }
 
+/// GEL-210: the member list's key toggles the profile in a DM.
+#[test]
+fn the_member_lists_key_toggles_the_profile_column() {
+    use crate::screens::shell::overlays::shortcut_sheet::{Row, press};
+    let _config = TempConfig::new("dm-profile-column-key");
+    let api = api(Arc::default(), false);
+    let mut harness = open(&api, WITH_MIA);
+    press(&mut harness, Row::MemberList, 0);
+    wait_for(&mut harness, "the column", |h| column(h).is_some());
+    press(&mut harness, Row::MemberList, 0);
+    wait_for(&mut harness, "no column", |h| column(h).is_none());
+}
+
 /// With the column open the avatar takes the focus into it instead of
 /// opening the dialog: the next Tab reaches the column's first control.
 #[test]

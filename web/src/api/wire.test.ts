@@ -95,6 +95,13 @@ describe("what the server hands over", () => {
       afk_channel_id: null,
       afk_timeout_s: 900,
       system_channel_id: null,
+      banner_url: null,
+      description: "",
+      role_choice: false,
+      join_approval: false,
+      join_request_prompt: null,
+      join_message_required: false,
+      needs_rules: false,
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -112,6 +119,9 @@ describe("what the server hands over", () => {
       members: [],
       roles: [],
       emoji: [],
+      welcome: null,
+      directory_join_mode: null,
+      rules: null,
     };
     expect(whole(detail, isServerDetail, "server detail")).toBe(detail);
     for (const [welcome, ok] of [
@@ -283,6 +293,13 @@ describe("everything a server sends, filled in", () => {
       afk_channel_id: null,
       afk_timeout_s: 900,
       system_channel_id: null,
+      banner_url: null,
+      description: "",
+      role_choice: false,
+      join_approval: false,
+      join_request_prompt: null,
+      join_message_required: false,
+      needs_rules: false,
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -342,16 +359,30 @@ describe("everything a server sends, filled in", () => {
           position: 0,
           hoist: true,
           mentionable: true,
+          self_assignable: false,
+          description: null,
           created_at: "2026-01-01T00:00:00Z",
         },
       ],
       emoji: [],
+      welcome: null,
+      directory_join_mode: null,
+      rules: null,
     };
     expect(isServerDetail(full)).toBe(true);
     const banner = { banner_url: "/api/server-banners/s1/b", description: "" };
     expect(isServerDetail({ ...full, ...banner })).toBe(true);
     expect(isServerDetail({ ...full, description: null })).toBe(false);
-    // The directory (GEL-168): none from a v0.29 server.
+    // The folder on the account's rail (GEL-192): none from a v0.30 server.
+    for (const [folder, ok] of [
+      [null, true],
+      [{ id: "f1", name: null, color: null }, true],
+      [{ id: "f1", name: "Spiele", color: "teal" }, true],
+      [{ id: "f1", name: "Spiele" }, false],
+      ["f1", false],
+    ])
+      expect(isServerDetail({ ...full, rail_folder: folder })).toBe(ok);
+    // The directory (GEL-168).
     for (const mode of [null, "open", "request"])
       expect(isServerDetail({ ...full, directory_join_mode: mode })).toBe(true);
     expect(isServerDetail({ ...full, directory_join_mode: "closed" })).toBe(

@@ -6,12 +6,9 @@ import {
   paneJump,
   searchKey,
   shellShortcut,
-  shortcutGroups,
   stepIndex,
   typesText,
 } from "./shellShortcuts.ts";
-import { callSheetKeys, callShortcut, keyPress } from "../voice/shortcuts.ts";
-import { setLocale } from "../i18n/locale.ts";
 
 const keys = (
   key: string,
@@ -98,8 +95,61 @@ describe("shell shortcuts", () => {
     ).toBeNull();
   });
 
+  it("opens tools, the member list and the call with Strg+Alt or ⌘+⌥", () => {
+    // What ⌥ makes of the letter on a German and an English Mac.
+    for (const [letter, written, kind] of [
+      ["o", "ø", "emoji"],
+      ["g", "©", "gif"],
+      ["a", "å", "attach"],
+      ["v", "√", "call"],
+      ["y", "¥", "members"],
+    ] as const) {
+      const held = { ctrlKey: true, altKey: true };
+      expect(shellShortcut(keys(letter, held))).toEqual({ kind });
+      expect(shellShortcut(keys(letter.toUpperCase(), held))).toEqual({ kind });
+      const code = `Key${letter.toUpperCase()}`;
+      expect(
+        shellShortcut({
+          ...keys(written, { metaKey: true, altKey: true }),
+          code,
+        }),
+        written,
+      ).toEqual({ kind });
+      expect(shellShortcut(keys(letter, { ctrlKey: true }))).toBeNull();
+      expect(shellShortcut(keys(letter, { altKey: true }))).toBeNull();
+      expect(
+        shellShortcut(keys(letter, { ...held, shiftKey: true })),
+      ).toBeNull();
+    }
+    // Alt Gr+O writes ó on a Polish keyboard.
+    expect(
+      shellShortcut({
+        ...keys("ó", { ctrlKey: true, altKey: true }),
+        code: "KeyO",
+      }),
+    ).toBeNull();
+  });
+
+  it("takes Y by its letter on a German Mac, where Z is in its place", () => {
+    const pressed = (key: string, code: string) =>
+      shellShortcut({ ...keys(key, { metaKey: true, altKey: true }), code });
+    expect(pressed("¥", "KeyZ")).toEqual({ kind: "members" });
+    expect(pressed("Ω", "KeyY")).toBeNull();
+  });
+
+  it("opens the settings with Strg+, but leaves ⌘+, to the browser", () => {
+    expect(shellShortcut(keys(",", { ctrlKey: true }))).toEqual({
+      kind: "settings",
+    });
+    expect(shellShortcut(keys(",", { metaKey: true }))).toBeNull();
+    expect(shellShortcut(keys(","))).toBeNull();
+    expect(
+      shellShortcut(keys(",", { ctrlKey: true, altKey: true })),
+    ).toBeNull();
+  });
+
   // GEL-221.
-  it("opens the inbox with Strg+I or ⌘+I, as the sheet lists it", () => {
+  it("opens the inbox with Strg+I or ⌘+I", () => {
     expect(shellShortcut(keys("i", { ctrlKey: true }))).toEqual({
       kind: "inbox",
     });
@@ -113,21 +163,6 @@ describe("shell shortcuts", () => {
     expect(shellShortcut(keys("i", { ctrlKey: true, altKey: true }))).toBe(
       null,
     );
-    const row = shortcutGroups(true)[0]?.shortcuts.find(
-      (entry) => entry.label === "Posteingang öffnen",
-    );
-    expect(row?.keys).toEqual(["⌘", "I"]);
-  });
-
-  it("lists the keys that format selected text", () => {
-    const writing = shortcutGroups(true).find(
-      (group) => group.title === "Beim Schreiben",
-    );
-    expect(writing?.shortcuts.map((entry) => entry.keys.join(""))).toEqual([
-      "⌘B",
-      "⌘I",
-      "⌘U",
-    ]);
   });
 
   it("opens the search for the conversation, or with Umschalt for all of it", () => {
@@ -154,23 +189,6 @@ describe("shell shortcuts", () => {
     expect(searchKey(f, { modal: false, inSearch: "wide" })).toBe(
       "conversation",
     );
-  });
-
-  it("lists the channel list's key in the sheet", () => {
-    const general = shortcutGroups(false)[0]?.shortcuts ?? [];
-    const row = general.find(
-      (entry) => entry.label === "Kanalliste ein- oder ausblenden",
-    );
-    expect(row?.keys).toEqual(["Strg", "Alt", "S"]);
-    const [mod, alt, letter] = row?.keys ?? [];
-    expect(
-      shellShortcut(
-        keys(letter!.toLowerCase(), {
-          ctrlKey: mod === "Strg",
-          altKey: alt === "Alt",
-        }),
-      ),
-    ).toEqual({ kind: "channels" });
   });
 
   it("steps through channels, unread channels and servers with Alt", () => {
@@ -269,174 +287,5 @@ describe("shell shortcuts", () => {
     expect(nextUnread(unread, 0, -1)).toBe(3);
     expect(nextUnread([true, false], 0, 1)).toBeNull();
     expect(nextUnread([false, true], -1, 1)).toBe(1);
-  });
-
-  const all = (mac: boolean, pushToTalkOn = false) =>
-    shortcutGroups(
-      mac,
-      callSheetKeys(
-        pushToTalkOn ? { pushToTalk: { key: "Space", label: "" } } : {},
-        pushToTalkOn,
-        mac,
-      ),
-    ).flatMap((group) => group.shortcuts);
-
-  it("names the keys as the keyboard prints them", () => {
-    expect(all(false)[0]?.keys).toEqual(["Strg", "K"]);
-    expect(all(true)[0]?.keys).toEqual(["⌘", "K"]);
-  });
-
-  it("lists the call's keys in a group of their own", () => {
-    const voice = (mac: boolean, ...call: Parameters<typeof callSheetKeys>) =>
-      shortcutGroups(mac, callSheetKeys(...call)).find(
-        (group) => group.title === "Im Sprachkanal",
-      );
-    expect(
-      voice(false, {}, false, false)?.shortcuts.map((entry) =>
-        entry.keys.join("+"),
-      ),
-    ).toEqual([
-      "Strg+Umschalt+M",
-      "Strg+Umschalt+D",
-      "Strg+Umschalt+L",
-      "K",
-      "C",
-      "M / Leertaste",
-    ]);
-    // The sheet's keys are the ones the call answers to.
-    for (const [code, action] of [
-      ["KeyM", "mute"],
-      ["KeyD", "deafen"],
-      ["KeyL", "live"],
-    ] as const)
-      expect(
-        callShortcut(
-          keyPress({ code, ctrlKey: true, shiftKey: true }),
-          {},
-          false,
-          false,
-        ),
-      ).toBe(action);
-    expect(voice(true, {}, false, true)?.shortcuts[0]?.keys).toEqual([
-      "⌘",
-      "⇧",
-      "M",
-    ]);
-    // Assigned keys show, cleared ones not, in the actions' order.
-    expect(
-      voice(
-        false,
-        {
-          mute: null,
-          camera: { key: "Alt+KeyC", label: "" },
-          leave: { key: "F9", label: "" },
-        },
-        false,
-        false,
-      )?.shortcuts.map((entry) => `${entry.keys.join("+")} ${entry.label}`),
-    ).toEqual([
-      "Strg+Umschalt+D Taubschaltung ein oder aus",
-      "Alt+C Kamera ein oder aus",
-      "Strg+Umschalt+L Live gehen oder Live beenden",
-      "F9 Anruf verlassen",
-      "K Kino ein oder aus",
-      "C Chat öffnen oder schließen",
-      "M / Leertaste Im Vollbild: Stummschaltung ein oder aus",
-    ]);
-    // Push-to-talk's key only while it has one and is on.
-    expect(
-      all(false, true).find(
-        (entry) => entry.label === "Zum Sprechen gedrückt halten",
-      )?.keys,
-    ).toEqual(["Leertaste"]);
-    expect(
-      all(false).some(
-        (entry) => entry.label === "Zum Sprechen gedrückt halten",
-      ),
-    ).toBe(false);
-  });
-
-  it("lists the keys for mentions, the first unread and the newest message", () => {
-    const general = shortcutGroups(false)[0]?.shortcuts ?? [];
-    const labels = general.map((entry) => entry.label);
-    expect(labels.indexOf("Vorheriger oder nächster Kanal mit Erwähnung")).toBe(
-      labels.indexOf("Vorheriger oder nächster ungelesener Kanal") + 1,
-    );
-    const keysOf = (mac: boolean, label: string) =>
-      all(mac)
-        .filter((entry) => entry.label === label)
-        .map((entry) => entry.keys);
-    expect(
-      keysOf(false, "Vorheriger oder nächster Kanal mit Erwähnung"),
-    ).toEqual([["Strg", "Alt", "Umschalt", "↑ / ↓"]]);
-    expect(
-      keysOf(true, "Vorheriger oder nächster Kanal mit Erwähnung"),
-    ).toEqual([["⌘", "⌥", "⇧", "↑ / ↓"]]);
-    const messages = shortcutGroups(false).at(-1)?.shortcuts ?? [];
-    expect(messages.slice(-3)).toEqual([
-      {
-        keys: ["Umschalt", "Bild ↑"],
-        label: "Zur ersten ungelesenen Nachricht",
-      },
-      { keys: ["Umschalt", "Bild ↓"], label: "Zur neuesten Nachricht" },
-      { keys: ["Strg", "Ende"], label: "Zur neuesten Nachricht" },
-    ]);
-  });
-
-  it("lists what single keys do to the focused message (GEL-104)", () => {
-    const messages = shortcutGroups(false).at(-1)?.shortcuts ?? [];
-    const keysOf = (label: string) =>
-      messages.find((entry) => entry.label === label)?.keys;
-    expect(keysOf("Antworten")).toEqual(["R"]);
-    expect(keysOf("Eigene Nachricht bearbeiten")).toEqual(["E"]);
-    expect(keysOf("Reaktion auswählen")).toEqual(["+"]);
-    expect(keysOf("Text kopieren")).toEqual(["C"]);
-    expect(keysOf("Nachricht löschen")).toEqual(["Entf / Rücktaste"]);
-    expect(keysOf("Nachricht ohne Nachfrage löschen")).toEqual([
-      "Umschalt",
-      "Entf / Rücktaste",
-    ]);
-    expect(keysOf("Menü der Nachricht öffnen")).toEqual(["Umschalt", "F10"]);
-    expect(keysOf("Von der Nachricht zum Eingabefeld")).toEqual(["Esc"]);
-  });
-
-  it("says what Esc does when nothing is open", () => {
-    expect(all(false).find((entry) => entry.keys.join() === "Esc")?.label).toBe(
-      "Schließen, sonst Unterhaltung als gelesen markieren",
-    );
-  });
-
-  it("lists Strg+F for the conversation search, not Strg+K (#377)", () => {
-    const search = all(false).find(
-      (entry) =>
-        entry.label ===
-        "In der Unterhaltung suchen, zweimal: Suche des Browsers",
-    );
-    expect(search?.keys).toEqual(["Strg", "F"]);
-    expect(shellShortcut(keys("f", { ctrlKey: true }))).toBeNull();
-  });
-
-  it("names keys and shortcuts in English", () => {
-    setLocale("en", { persist: false });
-    try {
-      const [general, voice] = shortcutGroups(false);
-      expect(general?.title).toBe("General");
-      expect(voice?.title).toBe("In a voice channel");
-      const search = general?.shortcuts.find((row) => row.keys.includes("F"));
-      expect(search).toEqual({
-        keys: ["Ctrl", "F"],
-        label: "Search the conversation, twice: the browser's search",
-      });
-      expect(shortcutGroups(false).at(-1)?.shortcuts.slice(-3)).toEqual([
-        {
-          keys: ["Shift", "Page Up"],
-          label: "Jump to the first unread message",
-        },
-        { keys: ["Shift", "Page Down"], label: "Jump to the newest message" },
-        { keys: ["Ctrl", "End"], label: "Jump to the newest message" },
-      ]);
-    } finally {
-      setLocale("de", { persist: false });
-    }
   });
 });

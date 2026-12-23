@@ -35,14 +35,14 @@ impl Client {
     /// Blocks `user`, whom the toast calls `name` ("{name} blockiert.").
     /// Op key `block:{user}`; the lists are read again either way.
     pub fn block_user(&self, user: Uuid, name: &str) {
+        let op = self.begin(format!("block:{user}"));
         let this = self.clone();
         let done = gelabber_i18n::blocks::blocked(name);
         self.spawn(async move {
             let http = this.http().clone();
-            let key = format!("block:{user}");
-            match this.op(&key, http.block_user(user)).await {
+            match this.op(&op, http.block_user(user)).await {
                 Some(()) => this.notify(Notice::Info(done)),
-                None => this.failed(&key, gelabber_i18n::blocks::block_failed()),
+                None => this.failed(&op.key, gelabber_i18n::blocks::block_failed()),
             }
             this.blocks_changed();
         });
@@ -50,12 +50,12 @@ impl Client {
 
     /// Unblocks `user`. Op key `unblock:{user}`.
     pub fn unblock_user(&self, user: Uuid) {
+        let op = self.begin(format!("unblock:{user}"));
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
-            let key = format!("unblock:{user}");
-            if this.op(&key, http.unblock_user(user)).await.is_none() {
-                this.failed(&key, gelabber_i18n::blocks::unblock_failed());
+            if this.op(&op, http.unblock_user(user)).await.is_none() {
+                this.failed(&op.key, gelabber_i18n::blocks::unblock_failed());
             }
             this.blocks_changed();
         });

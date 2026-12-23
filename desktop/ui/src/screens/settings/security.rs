@@ -21,7 +21,10 @@ use gelabber_i18n::{
 };
 use uuid::Uuid;
 
-use super::controls::{self, RowButton, Status, action_row, action_row_badged, action_row_buttons};
+use super::controls::{
+    self, RowButton, Status, action_row, action_row_badged, action_row_buttons, section_row,
+};
+use super::section::{self, Section};
 use super::sign_in::{
     self, SignInState, confirm_flow, dialog_error, reauth_note, signed_in_afresh,
 };
@@ -100,9 +103,16 @@ fn announced_hint(ui: &mut Ui, s: &str, color: egui::Color32) {
     crate::widgets::announce(&response, egui::Role::Label, s);
 }
 
+enum Heading {
+    /// With an address of its own.
+    Section(Section),
+    /// Its id.
+    Plain(&'static str),
+}
+
 /// `.settings-action-section`: 24px above, the title, 4px, a hint with
 /// 8px under it if there is one, the list's top hairline.
-fn section_heading(ui: &mut Ui, title: &str, hint: Option<&str>, id: &str) {
+fn section_heading(ui: &mut Ui, title: &str, hint: Option<&str>, heading: Heading) {
     let theme = Theme::of(ui.ctx());
     ui.add_space(24.0);
     let top = ui.cursor().min;
@@ -111,8 +121,13 @@ fn section_heading(ui: &mut Ui, title: &str, hint: Option<&str>, id: &str) {
         vec2(ui.available_width(), text::TITLE_SM.line_px()),
         Sense::hover(),
     );
-    let heading = ui.interact(rect, ui.scope_id().with(id), Sense::hover());
-    crate::widgets::announce(&heading, egui::Role::Heading, title);
+    match heading {
+        Heading::Section(section) => section::heading(ui, section, rect, title),
+        Heading::Plain(id) => {
+            let heading = ui.interact(rect, ui.scope_id().with(id), Sense::hover());
+            crate::widgets::announce(&heading, egui::Role::Heading, title);
+        }
+    }
     ui.add_space(4.0);
     if let Some(hint) = hint {
         announced_hint(ui, hint, theme.c.muted);
@@ -263,7 +278,7 @@ fn devices(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
         ui,
         texts::devices_title(),
         Some(texts::devices_unknown_hint()),
-        "devices-heading",
+        Heading::Section(Section::Devices),
     );
     let (list, op) = app
         .client
@@ -602,7 +617,7 @@ fn upload_quota(ui: &mut Ui, app: &mut AppCtx) {
         ui,
         settings_texts::upload_quota_title(),
         None,
-        "upload-quota-heading",
+        Heading::Plain("upload-quota-heading"),
     );
     let Some(quota) = quota else {
         let failed = matches!(op, Some(OpState::Failed(_)));
@@ -641,7 +656,8 @@ fn upload_quota(ui: &mut Ui, app: &mut AppCtx) {
 /// `AccountDataSection`: the data export, deactivating (GEL-287) and
 /// deleting the account.
 fn account_data(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
-    section_heading(ui, texts::data_title(), None, "account-data-heading");
+    let heading = Heading::Plain("account-data-heading");
+    section_heading(ui, texts::data_title(), None, heading);
     export_row(ui, app, &mut s.export);
     close_rows(ui, app, s);
 }
@@ -1068,7 +1084,7 @@ impl Grace {
 /// is handed on or gone.
 enum ServerStep {
     /// "Server übergeben", as in the server's settings.
-    Transfer(Uuid, transfer::Dialog),
+    Transfer(Uuid, Box<transfer::Dialog>),
     /// "Server löschen" once its name is typed.
     Delete {
         server: OwnedServer,
@@ -1104,15 +1120,16 @@ struct CloseDialog {
 fn close_rows(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
     for closed in [AccountClosed::Deactivated, AccountClosed::Deleted] {
         let texts = Closing::of(closed);
+        let button = RowButton::new(texts.title).variant(ButtonVariant::DangerOutline);
         let clicked = ui
-            .push_id(closed.op_key(), |ui| {
-                action_row(
-                    ui,
-                    texts.title,
-                    texts.hint,
-                    None,
-                    Some(RowButton::new(texts.title).variant(ButtonVariant::DangerOutline)),
-                )
+            .push_id(closed.op_key(), |ui| match closed {
+                AccountClosed::Deactivated => {
+                    action_row(ui, texts.title, texts.hint, None, Some(button))
+                }
+                AccountClosed::Deleted => {
+                    let section = Section::DeleteAccount;
+                    section_row(ui, section, texts.title, texts.hint, None, &[button]).is_some()
+                }
             })
             .inner;
         if clicked {
@@ -1256,7 +1273,10 @@ fn owned_dialog(
                     .inner;
                 match clicked {
                     Some(0) => {
-                        step = Some(ServerStep::Transfer(server.id, transfer::Dialog::search()));
+                        step = Some(ServerStep::Transfer(
+                            server.id,
+                            Box::new(transfer::Dialog::search()),
+                        ));
                     }
                     Some(_) => {
                         step = Some(ServerStep::Delete {
@@ -2184,7 +2204,7 @@ mod drawn {
         wait_for(&mut h, "the sign-in page", |h| {
             h.query_by_label("Anmelden").is_some() && h.query_by_label("Dieses Gerät").is_none()
         });
-        assert!(api.saw("POST /auth/logout"));
+        wait_for(&mut h, "the sign-out", |_| api.saw("POST /auth/logout"));
         assert!(!api.saw("DELETE /auth/sessions/00000000-0000-4000-8000-0000000000d1"));
     }
 

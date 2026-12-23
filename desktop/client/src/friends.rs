@@ -122,12 +122,11 @@ impl Client {
     /// the toast names the person, or says they are friends now when they
     /// had asked already.
     pub fn send_friend_request(&self, target: FriendTarget) {
+        let op = self.begin("friend_send");
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
-            let answer: Option<FriendAnswer> = this
-                .op("friend_send", http.send_friend_request(target))
-                .await;
+            let answer: Option<FriendAnswer> = this.op(&op, http.send_friend_request(target)).await;
             if let Some(answer) = answer {
                 this.notify(Notice::Info(if answer.status == "friends" {
                     gelabber_i18n::friends::add_friends(&answer.peer.name)
@@ -142,15 +141,15 @@ impl Client {
     /// Accepts, declines, withdraws or ends a friendship with `user`; the
     /// list is read again either way, as the web does.
     pub fn friend_action(&self, action: FriendAction, user: Uuid) {
+        let op = self.begin(action.op(user));
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
-            let key = action.op(user);
             match action {
-                FriendAction::Accept => this.op(&key, http.accept_friend(user)).await,
-                FriendAction::Decline => this.op(&key, http.decline_friend(user)).await,
-                FriendAction::Withdraw => this.op(&key, http.withdraw_friend(user)).await,
-                FriendAction::Remove => this.op(&key, http.remove_friend(user)).await,
+                FriendAction::Accept => this.op(&op, http.accept_friend(user)).await,
+                FriendAction::Decline => this.op(&op, http.decline_friend(user)).await,
+                FriendAction::Withdraw => this.op(&op, http.withdraw_friend(user)).await,
+                FriendAction::Remove => this.op(&op, http.remove_friend(user)).await,
             };
             this.load_friends();
         });

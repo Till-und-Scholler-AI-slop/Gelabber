@@ -93,6 +93,8 @@ function role(
     position,
     hoist: false,
     mentionable: false,
+    self_assignable: false,
+    description: null,
     created_at,
   };
 }
@@ -146,6 +148,13 @@ const server: ServerDetail = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",
@@ -168,6 +177,9 @@ const server: ServerDetail = {
   // Out of position order on purpose: helpers sort by position.
   roles: [regulars, moderation],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
   members: [
     member("lena", [], "owner"),
     member("jonas", ["r-reg", "r-mod"]),
@@ -1024,7 +1036,7 @@ describe("rank (GEL-317)", () => {
   it("saves a changed description of at most 100 characters (GEL-163)", () => {
     const games = { description: "Für Spieleabende" };
     expect(roleDescriptionEdit(games, " Für Spieleabende ")).toBeNull();
-    expect(roleDescriptionEdit({}, "")).toBeNull();
+    expect(roleDescriptionEdit({ description: null }, "")).toBeNull();
     expect(roleDescriptionEdit(games, " ")).toEqual({ description: "" });
     expect(roleDescriptionEdit(games, "ä".repeat(100))).toEqual({
       description: "ä".repeat(100),

@@ -2300,6 +2300,37 @@ async fn notification_settings_go_to_the_own_sockets_only(pool: PgPool) {
     assert_eq!(leak, None, "settings of another account");
 }
 
+/// GEL-189, GEL-192: the account's other devices hear that its rail has a
+/// new layout; the members of those servers do not.
+#[sqlx::test]
+async fn a_rail_layout_goes_to_the_own_sockets_only(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let first = create_server(&mut owner, "First").await["id"].clone();
+    let second = create_server(&mut owner, "Second").await["id"].clone();
+    join_member(&mut owner, &mut member, first.as_str().unwrap()).await;
+    let (addr, _) = common::serve_ws(pool).await;
+    let mut phone = connect(addr, &session_cookie(&owner), None).await;
+    let mut tablet = connect(addr, &session_cookie(&owner), None).await;
+    let mut other = connect(addr, &session_cookie(&member), None).await;
+    for ws in [&mut phone, &mut tablet, &mut other] {
+        send(ws, json!({"op":"h"})).await;
+        until(ws, |f| f["op"] == "h").await;
+    }
+    let res = owner
+        .send(
+            Method::PUT,
+            "/api/users/me/rail",
+            Some(json!({ "items": [{ "server": second }, { "server": first }] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    for ws in [&mut phone, &mut tablet] {
+        assert_eq!(until(ws, |f| f["op"] == "so").await, json!({"op":"so"}));
+    }
+    let leak = ws::within(&mut other, Duration::from_millis(200), |f| f["op"] == "so").await;
+    assert_eq!(leak, None, "the layout of another account");
+}
+
 #[sqlx::test]
 async fn a_read_position_reaches_the_readers_other_sockets_only(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;

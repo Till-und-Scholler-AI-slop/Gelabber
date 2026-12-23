@@ -874,6 +874,24 @@ summary {
   align-items: center;
   justify-content: center;
 }
+/* The line where a dragged server goes (GEL-189), in the gap between two
+   tiles; wider than the tile, whose dragged copy lies over it. */
+.server-rail-drop {
+  position: absolute;
+  inset-inline: 2px;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 2px;
+  background: var(--lr-accent);
+  pointer-events: none;
+}
+/* Within an open folder's panel. */
+.server-rail-drop.is-in-folder {
+  inset-inline: 10px;
+}
+.server-tile.is-dragged {
+  opacity: 0.4;
+}
 .server-rail-placeholder {
   position: static;
   height: 60px;
@@ -946,6 +964,68 @@ summary {
   height: 100%;
   object-fit: cover;
   border-radius: inherit;
+}
+/* Let go here, the dragged server and this one make a folder, or it goes
+   into this folder (GEL-192). */
+.server-tile.is-target {
+  outline: 3px solid var(--lr-accent);
+  outline-offset: 2px;
+}
+/* A folder of servers: closed, up to four of their pictures on its colour;
+   open, a panel in it behind their tiles. Square-ish at rest, unlike a
+   server. */
+.server-folder-tile {
+  border-radius: var(--lr-radius-lg);
+  background: color-mix(
+    in srgb,
+    var(
+        --rail-folder,
+        color-mix(in srgb, var(--lr-muted) 50%, var(--lr-surface))
+      )
+      30%,
+    var(--lr-surface)
+  );
+}
+.server-folder-tile.is-open {
+  background: none;
+  color: color-mix(
+    in srgb,
+    var(--rail-folder, var(--lr-muted)) 70%,
+    var(--lr-text)
+  );
+}
+.server-folder-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 17px);
+  grid-auto-rows: 17px;
+  gap: 2px;
+  width: 36px;
+  height: 36px;
+}
+.server-folder-face {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: calc(var(--lr-radius-lg) * 0.85);
+  background: var(--server-tile);
+  font: 600 9px / 1 var(--lr-font);
+}
+.server-folder-panel {
+  position: absolute;
+  inset-inline: 6px;
+  margin-block: 4px;
+  border-radius: calc(var(--lr-radius-lg) + 4px);
+  background: color-mix(
+    in srgb,
+    var(--rail-folder, var(--lr-muted)) 16%,
+    var(--lr-rail)
+  );
+}
+.rail-folder-servers {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
 }
 .server-tile-placeholder {
   background: var(--lr-surface);
@@ -1336,13 +1416,60 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   position: absolute;
   inset-inline: 0;
 }
+.sidebar-virtual-row.is-dragged {
+  opacity: 0.4;
+}
+/* The line where a dragged channel or category goes (GEL-174), over the edge
+   between two rows. */
+.sidebar-drop-line {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 2px;
+  height: 3px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: var(--lr-accent);
+  pointer-events: none;
+}
 .sidebar-category-row {
   height: 34px;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 5px;
-  padding: 0 3px 5px 8px;
+  padding-right: 3px;
+}
+.sidebar-category-row > .sidebar-row-actions {
+  margin-bottom: 1px;
+}
+.sidebar-category-heading {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+}
+/* The whole row folds the category, not only the name. */
+.sidebar-category-toggle {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 0 0 7px 8px;
+  border-radius: var(--lr-radius-sm);
+  color: var(--lr-muted);
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar-category-toggle:hover {
+  color: var(--lr-text);
+}
+.sidebar-category-chevron {
+  flex-shrink: 0;
+  margin-bottom: 1px;
+  transition: rotate var(--lr-dur-fast) var(--lr-ease);
+}
+.sidebar-category-toggle[aria-expanded="false"] > .sidebar-category-chevron {
+  rotate: -90deg;
 }
 /* Categories and the automatic voice group read alike: 11px caps on the
    same inset. */
@@ -1354,17 +1481,25 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   white-space: nowrap;
   font: var(--lr-type-caps);
   letter-spacing: 0.06em;
-  color: var(--lr-muted);
   text-transform: uppercase;
 }
-.sidebar-category-name {
-  margin-bottom: 2px;
-}
 .sidebar-section-heading {
+  color: var(--lr-muted);
   display: flex;
   align-items: flex-end;
   height: 34px;
   padding: 0 3px 7px 8px;
+}
+/* Between the pinned channels and those without a category (GEL-182). */
+.sidebar-divider {
+  margin: 0;
+  padding: 4px 8px 8px;
+  border: 0;
+}
+.sidebar-divider::before {
+  content: "";
+  display: block;
+  border-top: 1px solid var(--lr-border);
 }
 .channel-row {
   position: relative;
@@ -1384,6 +1519,12 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
 .channel-row.is-active {
   background: var(--lr-selected);
   color: var(--lr-text);
+}
+/* Just created: the focus ring also after a click on "Create". */
+.channel-row.is-shown .channel-row-link {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--lr-bg);
 }
 .channel-row-link {
   display: flex;
@@ -1547,17 +1688,24 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 2px;
   height: var(--lr-header-height);
   padding: 0 8px 0 16px;
   border-bottom: 1px solid var(--lr-border);
 }
 .dm-sidebar-heading h2 {
+  flex: 1;
+  min-width: 0;
   font: var(--lr-type-title-sm);
   font-size: 15px;
 }
 .dm-sidebar-heading-link {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: inherit;
   text-decoration: none;
   border-radius: var(--lr-radius-sm);
@@ -2857,7 +3005,13 @@ html[data-reduced-motion="true"] *::after {
   }
   .sidebar-category-row {
     align-items: center;
+  }
+  .sidebar-category-toggle {
+    align-items: center;
     padding-bottom: 0;
+  }
+  .sidebar-category-chevron {
+    margin-bottom: 0;
   }
   .sidebar-participant {
     height: 40px;

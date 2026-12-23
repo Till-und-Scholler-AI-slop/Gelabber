@@ -36,10 +36,11 @@ mod list_keys;
 pub mod markdown;
 mod mass_mention;
 pub(crate) mod mentions;
-mod message_keys;
+pub(crate) mod message_keys;
+pub mod message_text;
 mod notice;
 pub(crate) mod own_emoji;
-mod pane;
+pub(crate) mod pane;
 pub(crate) mod pictures;
 mod pins;
 mod place;
@@ -62,6 +63,7 @@ pub mod text_file;
 mod thumbs;
 pub mod time;
 pub(crate) mod time_dialog;
+mod topic;
 mod video_player;
 
 mod actions;
@@ -532,6 +534,8 @@ struct Conversation {
     mentionable: Vec<Member>,
     /// Limited to roles: the header's lock.
     limited: bool,
+    /// What a server's channel is for (GEL-186).
+    topic: Option<String>,
     /// A DM that is still a message request (#563): its bar or note.
     request: Option<gelabber_client::DirectMessage>,
     /// Why a DM takes nothing new: its bar instead of the composer.
@@ -863,14 +867,47 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         chat.requests.push(ChatRequest::Profile { user: peer.id });
     }
 
+    let revealed = chat
+        .panes
+        .get(&channel)
+        .and_then(|pane| pane.revealed.get(&channel).cloned())
+        .unwrap_or_default();
+    let named_roles: Vec<Uuid> = roles.keys().copied().collect();
+    let topic = conv.topic.as_deref().map(|text| topic::Topic {
+        channel,
+        text,
+        mentions: content::Mentions {
+            names: &names,
+            roles: &roles,
+            channels: &channels,
+            me: Some(me),
+            everyone: false,
+            mentions: &[],
+            // Every role it names is drawn as one, though nobody was
+            // notified.
+            mention_roles: &named_roles,
+            replied: None,
+            own: Some(own),
+            spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
+        },
+        revealed: &revealed,
+        copied: chat
+            .panes
+            .get(&channel)
+            .and_then(|pane| pane.copied)
+            .filter(|(of, ..)| *of == channel)
+            .map(|(_, n, copied, _)| (n, copied)),
+    });
+
     // Who is live on the server: a pill in the header, on a narrow window
     // a strip under it (ChannelPage.tsx `LiveHint`).
     let mut top = page.top() + header::HEIGHT;
+    let mut topic_right = head.search_left - 10.0;
     // The stage's header has the pill of a voice channel.
     if let Some(server) = conv.server.filter(|_| conv.voice_chat.is_none()) {
         let narrow = crate::screens::voice::hint::narrow(ui.ctx());
         if !narrow {
-            crate::screens::voice::hint::pill_right(
+            let pill = crate::screens::voice::hint::pill_right(
                 ui,
                 app,
                 server,
@@ -878,6 +915,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 head.mid,
                 head.title_right + 10.0,
             );
+            topic_right = pill.map_or(topic_right, |left| left - 10.0);
         } else {
             let h = crate::screens::voice::hint::strip_height(app, server);
             let strip = Rect::from_min_size(pos2(page.left(), top), vec2(page.width(), h));
@@ -888,6 +926,15 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
             top += h;
         }
+    }
+    // A narrow window has the topic in the details alone.
+    let mut topic_action = None;
+    if let Some(topic) = &topic
+        && !crate::screens::voice::hint::narrow(ui.ctx())
+    {
+        let open = &mut chat.panes.entry(channel).or_default().topic_open;
+        let room = (head.title_right + 10.0, topic_right);
+        topic_action = topic::line(ui, topic, room, head.mid, open);
     }
     // "Lesestatus nicht gespeichert." with its retry (MessagePane.tsx).
     let read_failed = client.with_state(|s| s.messages(channel).is_some_and(|h| h.read_failed));
@@ -1069,7 +1116,14 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let action = match &mut pane.panel {
             Some(Panel::Pins(state)) => pins::show(&mut child, list_rect, state, &input),
             Some(Panel::Details(state)) => {
-                match details::show(&mut child, list_rect, state, &input, app.call) {
+                match details::show(
+                    &mut child,
+                    list_rect,
+                    state,
+                    &input,
+                    app.call,
+                    topic.as_ref(),
+                ) {
                     Some(DetailsAction::Pins(action)) => Some(action),
                     Some(DetailsAction::Row(row)) => {
                         list_actions.push(ListAction::Row(row));
@@ -1367,7 +1421,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         }
     }
     let now_t = ui.input(|i| i.time);
-    for action in list_actions {
+    let topic_action = topic_action.map(|a| ListAction::Row(RowAction::Content(channel, a)));
+    for action in list_actions.into_iter().chain(topic_action) {
         match action {
             ListAction::LoadOlder => client.load_older(channel),
             ListAction::MarkRead => {
@@ -1784,6 +1839,8 @@ mod tests_schedule;
 mod tests_search;
 #[cfg(test)]
 mod tests_text_files;
+#[cfg(test)]
+mod tests_topic;
 #[cfg(test)]
 mod tests_uploads;
 #[cfg(test)]

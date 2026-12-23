@@ -35,10 +35,7 @@ pub fn router() -> axum::Router<AppState> {
     use axum::routing::{delete, get};
     axum::Router::new()
         .route("/api/users/me/join-requests", get(list))
-        .route(
-            "/api/users/me/join-requests/{server_id}",
-            delete(withdraw_own),
-        )
+        .route("/api/users/me/join-requests/{server_id}", delete(withdraw))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -256,36 +253,28 @@ async fn list(
     Ok(Json(rows))
 }
 
-/// `DELETE /api/users/me/join-requests/{server_id}`.
-async fn withdraw_own(
+/// `DELETE /api/users/me/join-requests/{server_id}`: withdraws the caller's
+/// pending request, which starts no cooldown; `404` without one, a declined
+/// one included.
+async fn withdraw(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
-) -> Result<StatusCode, ApiError> {
-    withdraw(&state, server_id, user.id).await
-}
-
-/// Withdraws `user_id`'s pending request, which starts no cooldown; `404`
-/// without one, a declined one included.
-pub(super) async fn withdraw(
-    state: &AppState,
-    server_id: Uuid,
-    user_id: Uuid,
 ) -> Result<StatusCode, ApiError> {
     let deleted = sqlx::query(
         "DELETE FROM server_join_requests \
          WHERE server_id = $1 AND user_id = $2 AND status = 'pending'",
     )
     .bind(server_id)
-    .bind(user_id)
+    .bind(user.id)
     .execute(&state.db)
     .await?
     .rows_affected();
     if deleted == 0 {
         return Err(ApiError::NotFound);
     }
-    info!(%server_id, %user_id, "join request withdrawn");
-    requests::publish_queue(state, server_id).await;
+    info!(%server_id, user_id = %user.id, "join request withdrawn");
+    requests::publish_queue(&state, server_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -409,7 +409,7 @@ fn the_call_settings_links_lead_to_the_page() {
         h.get_by_label("Diagnose");
         assert_ne!(
             h.ctx.memory(|m| m.focused()),
-            Some(super::media::diagnostics_heading_id())
+            Some(super::section::heading_id(super::Section::Diagnostics))
         );
         // The settings' own button: the native test only meters.
         assert_eq!(h.query_all_by_label("Mikrofon testen").count(), 1);
@@ -424,7 +424,7 @@ fn the_call_settings_links_lead_to_the_page() {
         h.get_by_label("Für die Fehlersuche");
         assert_eq!(
             h.ctx.memory(|m| m.focused()),
-            Some(super::media::diagnostics_heading_id())
+            Some(super::section::heading_id(super::Section::Diagnostics))
         );
     });
 }
@@ -517,14 +517,109 @@ fn the_audio_settings_say_when_the_chosen_filter_does_not_run() {
 fn the_diagnostics_fragment_opens_on_the_section() {
     with_config("media-fragment", || {
         let (mut h, _world, _client, _call) =
-            harness(super::DIAGNOSTICS_HREF, settings_page("audio"));
+            harness("/settings/audio#diagnostics", settings_page("audio"));
         h.run_steps(8);
         h.get_by_label("Für die Fehlersuche");
         assert_eq!(
             h.ctx.memory(|m| m.focused()),
-            Some(super::media::diagnostics_heading_id())
+            Some(super::section::heading_id(super::Section::Diagnostics))
         );
     });
+}
+
+/// GEL-210: each section's address opens its area there, the focus on the
+/// heading.
+#[test]
+fn a_sections_address_opens_on_its_heading() {
+    for (href, title) in [
+        ("/settings/audio#input", "Eingabe"),
+        ("/settings/audio#output", "Ausgabe"),
+        ("/settings/audio#diagnostics", "Diagnose"),
+        ("/settings/security#devices", "Angemeldete Geräte"),
+        ("/settings/security#delete-account", "Konto löschen"),
+        ("/settings/appearance#language", "Sprache"),
+        ("/settings/appearance#color-scheme", "Farbschema"),
+        ("/settings/appearance#view", "Ansicht"),
+        ("/settings/video#camera", "Kamera"),
+        ("/settings/video#live", "Live"),
+        ("/settings/notifications#messages", "Nachrichten"),
+        (
+            "/settings/notifications#reactions",
+            "Reaktionen auf meine Nachrichten",
+        ),
+        ("/settings/notifications#live", "Live"),
+        ("/settings/notifications#servers", "Server"),
+        ("/settings/notifications#lock-screen", "Sperrbildschirm"),
+        (
+            "/settings/privacy#trusted-domains",
+            "Vertrauenswürdige Domains",
+        ),
+    ] {
+        with_config("section-address", || {
+            let (mut h, _world, _client, _call) = harness(href, settings_page("audio"));
+            h.run_steps(8);
+            let heading = h.get_by_role_and_label(egui::accesskit::Role::Heading, title);
+            assert!(heading.accesskit_node().is_focused(), "{href}");
+            let rect = heading.rect();
+            assert!(
+                rect.top() >= 52.0 && rect.bottom() <= 800.0,
+                "{href}: {rect:?}"
+            );
+        });
+    }
+}
+
+/// GEL-210: the folded voice processing opens with its address, and the
+/// reader can fold it again.
+#[test]
+fn the_voice_processing_address_unfolds_it() {
+    with_config("section-unfolds", || {
+        let (mut h, _world, _client, _call) =
+            harness("/settings/audio#voice-processing", settings_page("audio"));
+        h.run_steps(8);
+        let title = gelabber_i18n::settings::media_advanced_title();
+        let expanded = |h: &H| {
+            let node = h.get_by_role_and_label(egui::accesskit::Role::Button, title);
+            let node = node.accesskit_node();
+            (node.is_focused(), node.data().is_expanded())
+        };
+        assert_eq!(expanded(&h), (true, Some(true)));
+        h.get_by_role_and_label(egui::accesskit::Role::Button, title)
+            .click();
+        h.run_steps(4);
+        assert_eq!(expanded(&h).1, Some(false));
+    });
+}
+
+/// GEL-210: the sign-in rows come from the server. Their address waits for
+/// them, unless the reader has gone on by then.
+#[test]
+fn a_sign_in_rows_address_waits_for_it() {
+    use egui::accesskit::Role;
+    let mut methods = serde_json::to_value(sign_in_methods(true, false)).expect("json");
+    methods["two_factor"]["available"] = true.into();
+    methods["passkeys"]["available"] = true.into();
+    let methods: gelabber_client::SignInMethods = serde_json::from_value(methods).expect("methods");
+    for (href, title, acts) in [
+        ("/settings/security#password", "Passwort", false),
+        ("/settings/security#passkeys", "Passkeys", false),
+        ("/settings/security#two-factor", "Authenticator-App", false),
+        ("/settings/security#two-factor", "Authenticator-App", true),
+    ] {
+        with_config("section-late", || {
+            let (mut h, _world, _client, _call) = harness(href, settings_page("security"));
+            h.run_steps(8);
+            if acts {
+                h.key_press(egui::Key::ArrowDown);
+                h.run_steps(1);
+            }
+            super::page_state(&h.ctx).lock().security.sign_in =
+                super::sign_in::SignInState::with_methods(methods.clone());
+            h.run_steps(4);
+            let heading = h.get_by_role_and_label(Role::Heading, title);
+            assert_eq!(heading.accesskit_node().is_focused(), !acts, "{href}");
+        });
+    }
 }
 
 /// The diagnostics section in English.

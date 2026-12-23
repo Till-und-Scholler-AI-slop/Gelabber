@@ -31,7 +31,7 @@
 //! its roles, when that request is accepted ([`redeem`]).
 
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
@@ -149,12 +149,6 @@ pub struct CreateInviteBody {
     pub role_ids: Option<Vec<String>>,
 }
 
-#[derive(Debug, Deserialize)]
-struct OwnInvitesParams {
-    /// `true`: the client knows links with roles.
-    roles: Option<String>,
-}
-
 #[derive(Debug, Serialize)]
 pub struct InvitePreview {
     pub code: String,
@@ -223,20 +217,15 @@ async fn list_invites(
 
 /// The caller's own links that still work, newest first. Any member: the
 /// invite dialog offers one of them again instead of making a new link.
-/// Links with roles come only with `?roles=true`: a v0.29 client would offer
-/// one as an ordinary link (remove in v0.31).
 async fn list_own_invites(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
-    Query(params): Query<OwnInvitesParams>,
 ) -> Result<Json<Vec<InviteView>>, ApiError> {
     membership::load(&state.db, server_id, user.id).await?;
-    let mut invites = usable_invites(&state.db, server_id, Some(user.id)).await?;
-    if params.roles.as_deref() != Some("true") {
-        invites.retain(|invite| invite.role_ids.is_empty());
-    }
-    Ok(Json(invites))
+    Ok(Json(
+        usable_invites(&state.db, server_id, Some(user.id)).await?,
+    ))
 }
 
 /// The server's links that can still be redeemed, newest first; only those
@@ -657,7 +646,7 @@ async fn open_invite(db: &PgPool, code: &str) -> Result<(Invite, InviteServer), 
 /// Adds the caller to the server. Idempotent: an existing member gets the
 /// server back without consuming a use. Nobody joins a blocked server, and a
 /// link that leads to a request ([`admits`]) answers `409
-/// join_request_required`, which a v0.29 client can read.
+/// join_request_required`.
 async fn join(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,

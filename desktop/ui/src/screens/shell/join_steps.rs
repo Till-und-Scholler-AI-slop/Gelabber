@@ -24,7 +24,7 @@ pub enum JoinStep {
 /// accepted, and for a server that has roles to choose.
 pub fn join_step(server: &ServerDetail) -> Option<JoinStep> {
     if server.server.needs_rules {
-        let rules = server.rules.as_ref()?.as_ref()?;
+        let rules = server.rules.as_ref()?;
         return Some(JoinStep::Rules(rules.version));
     }
     (server.server.role_choice && !self_assignable(server).is_empty()).then_some(JoinStep::Roles)

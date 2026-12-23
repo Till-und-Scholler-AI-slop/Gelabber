@@ -375,6 +375,8 @@ fn a_blocked_server_is_marked_with_one_notice() {
                 "id": server, "name": "Wohnzimmer", "owner_id": Uuid::from_u128(9),
                 "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
                 "default_notify_level": "all", "afk_timeout_s": 900,
+                "description": "", "join_approval": false, "join_message_required": false,
+                "role_choice": false, "needs_rules": false,
                 "permissions": [], "blocked": false, "member_permissions": [],
             }))
             .unwrap(),
@@ -422,6 +424,8 @@ fn a_removal_notice_names_the_server() {
             "id": Uuid::from_u128(id), "name": name, "owner_id": Uuid::from_u128(9),
             "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
             "default_notify_level": "all", "afk_timeout_s": 900,
+            "description": "", "join_approval": false, "join_message_required": false,
+            "role_choice": false, "needs_rules": false,
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -582,6 +586,8 @@ fn listed(id: Uuid, name: &str) -> serde_json::Value {
         "id": id, "name": name, "owner_id": Uuid::from_u128(9),
         "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "permissions": [], "blocked": false, "member_permissions": [],
     })
 }
@@ -967,10 +973,38 @@ fn a_member_permissions_refusal_is_said_unless_a_newer_write_was_taken() {
     )));
 }
 
+/// Holds all of the client's workers until it drops, so no task runs
+/// meanwhile; a failing test lets them go as well.
+struct HeldWorkers(Arc<std::sync::Barrier>);
+
+impl HeldWorkers {
+    fn hold(client: &Client) -> Self {
+        let workers = client.runtime().metrics().num_workers();
+        let (started, held) = std::sync::mpsc::channel();
+        let release = Arc::new(std::sync::Barrier::new(workers + 1));
+        for _ in 0..workers {
+            let (started, release) = (started.clone(), release.clone());
+            client.runtime().spawn(async move {
+                started.send(()).unwrap();
+                release.wait();
+            });
+        }
+        for _ in 0..workers {
+            held.recv().unwrap();
+        }
+        Self(release)
+    }
+}
+
+impl Drop for HeldWorkers {
+    fn drop(&mut self) {
+        self.0.wait();
+    }
+}
+
 /// A role write reuses its op key (`delete_role:<id>`): it is pending
 /// before its task runs, so a failure left from an earlier write is
-/// never read as its answer (GEL-452). All of the client's workers are
-/// held meanwhile, so the task cannot run before the check.
+/// never read as its answer (GEL-452).
 #[test]
 fn a_role_write_is_pending_before_its_task_runs() {
     let client = Client::new("http://127.0.0.1:9").unwrap();
@@ -980,32 +1014,79 @@ fn a_role_write_is_pending_before_its_task_runs() {
         &key,
         ApiError::network(crate::NetworkFault::Interrupted, "earlier"),
     );
-    // Lets the workers go however the test ends, so a failure fails
-    // instead of waiting for them.
-    struct Release(Arc<std::sync::Barrier>);
-    impl Drop for Release {
-        fn drop(&mut self) {
-            self.0.wait();
-        }
-    }
-    let workers = client.runtime().metrics().num_workers();
-    let (started, held) = std::sync::mpsc::channel();
-    let release = Arc::new(std::sync::Barrier::new(workers + 1));
-    for _ in 0..workers {
-        let (started, release) = (started.clone(), release.clone());
-        client.runtime().spawn(async move {
-            started.send(()).unwrap();
-            release.wait();
-        });
-    }
-    for _ in 0..workers {
-        held.recv().unwrap();
-    }
-    let release = Release(release);
+    let _held = HeldWorkers::hold(&client);
     client.delete_role(server, role);
     let state = client.with_state(|s| s.op(&key).cloned());
-    drop(release);
     assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
+}
+
+/// A friend request is pending before its task runs: the form takes a
+/// request that is not pending for answered, and would never show the
+/// refusal that comes later (GEL-650).
+#[test]
+fn a_friend_request_is_pending_before_its_task_runs() {
+    let client = Client::new("http://127.0.0.1:9").unwrap();
+    let _held = HeldWorkers::hold(&client);
+    client.send_friend_request(crate::api::FriendTarget::Username("jonas".into()));
+    let state = client.with_state(|s| s.op("friend_send").cloned());
+    assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
+}
+
+/// Commands whose op a form or a page waits for are pending when they
+/// return: the failure of an earlier try is never read as the answer to
+/// the new one (GEL-730).
+#[test]
+fn a_new_try_is_pending_before_its_task_runs() {
+    use crate::friends::FriendAction;
+    let (id, server) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    type Try<'a> = (String, &'a dyn Fn(&Client));
+    let tries: [Try; 14] = [
+        ("create_server".into(), &|c| {
+            c.create_server("Werkstatt", None, None);
+        }),
+        ("dm".into(), &|c| c.start_dm(id)),
+        ("join".into(), &|c| c.join_invite("abc")),
+        ("login".into(), &|c| c.login("ada@example.org", "x")),
+        ("register".into(), &|c| {
+            c.register("ada@example.org", "x", "Ada", "ada");
+        }),
+        ("password".into(), &|c| c.change_password("x", "y", None)),
+        (crate::SET_SERVER_TAG.into(), &|c| c.set_server_tag(None)),
+        (format!("server:{server}"), &|c| c.refresh_server(server)),
+        (format!("dm_load:{id}"), &|c| c.load_dm(id)),
+        (format!("kick:{id}"), &|c| c.kick(server, id, String::new())),
+        (format!("delete:{id}"), &|c| c.delete_message(id)),
+        (format!("nickname:{id}"), &|c| c.remove_nickname(id)),
+        (FriendAction::Accept.op(id), &|c| {
+            c.friend_action(FriendAction::Accept, id);
+        }),
+        (format!("block:{id}"), &|c| c.block_user(id, "Ada")),
+    ];
+    let mut late = Vec::new();
+    for (key, again) in tries {
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        client.fail_op(
+            &key,
+            ApiError::network(crate::NetworkFault::Interrupted, "earlier"),
+        );
+        let _held = HeldWorkers::hold(&client);
+        again(&client);
+        if !client.with_state(|s| matches!(s.op(&key), Some(OpState::Pending))) {
+            late.push(key);
+        }
+    }
+    assert!(late.is_empty(), "not pending on return: {late:?}");
+}
+
+/// A form forgets the last answer and sends again: the forgetting never
+/// comes after the new try and takes its state away (GEL-730).
+#[test]
+fn a_cleared_op_is_gone_at_once() {
+    let client = Client::new("http://127.0.0.1:9").unwrap();
+    client.finish_op("create_server");
+    let _held = HeldWorkers::hold(&client);
+    client.clear_op("create_server");
+    assert!(client.with_state(|s| s.op("create_server").is_none()));
 }
 
 /// A new role order is in the detail by the time its op is done, in the
@@ -1037,6 +1118,8 @@ fn a_role_order_is_in_the_detail_when_its_op_is_done() {
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [], "members": [],
         "roles": ([2u128, 3].map(|n| serde_json::json!({
@@ -1093,6 +1176,8 @@ fn a_duplicate_is_in_the_detail_below_its_source() {
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [], "members": [],
         "roles": ([2u128, 3].map(|n| serde_json::json!({
@@ -1151,6 +1236,8 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [],
         "members": [member(11, &[]), member(12, &[3]), member(13, &[2, 3])],
@@ -2088,6 +2175,8 @@ fn a_moderator_taking_the_seat_sends_no_leave_and_says_so() {
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "members": [], "roles": [],
         "channels": [voice(sofa, "Sofa"), voice(kino, "Kino")], "emoji": [],
@@ -2159,6 +2248,8 @@ fn an_idle_move_goes_away_and_says_why() {
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
         "default_notify_level": "all", "afk_channel_id": pause, "afk_timeout_s": 300,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "permissions": [], "member_permissions": [], "blocked": false,
     }))
     .unwrap();
@@ -2458,13 +2549,19 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
             "POST /api/servers/",
             "role_ids",
             Box::new(move |c: &Client| {
-                c.create_channel(
-                    server,
-                    "neu",
-                    ChannelKind::Text,
-                    None,
-                    limited(vec![gone], Vec::new()),
-                )
+                let client = c.clone();
+                let new = NewChannel {
+                    name: "neu".to_owned(),
+                    kind: ChannelKind::Text,
+                    category: None,
+                    lists: limited(vec![gone], Vec::new()),
+                    topic: None,
+                    user_limit: None,
+                    audio_quality: AudioQuality::Standard,
+                };
+                c.spawn(async move {
+                    client.create_channel(server, new).await;
+                })
             }),
         ),
         (
@@ -2962,6 +3059,8 @@ fn a_created_server_is_listed_before_its_operation_is_done() {
         let detail = serde_json::json!({
             "id": NEW, "name": "Werkstatt", "owner_id": Uuid::from_u128(1), "icon_url": null,
             "created_at": "2026-12-22T00:00:00Z", "role": "owner", "default_notify_level": "all",
+            "description": "", "join_approval": false, "join_message_required": false,
+            "role_choice": false, "needs_rules": false,
             "afk_timeout_s": 900, "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [], "channels": [], "members": [], "emoji": [],
         });

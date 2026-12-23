@@ -198,11 +198,6 @@ enum Undo {
     Toggle(Uuid, Toggle, bool),
 }
 
-/// The server has roles that members pick (GEL-163; remove in v0.31).
-fn self_assignable_roles(app: &AppCtx) -> bool {
-    gelabber_client::version::self_assignable_roles(app.client.http().server_version().as_deref())
-}
-
 /// How a role's holders' names look (GEL-82): its colour, the gradient's
 /// second colour and its icon.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -500,7 +495,7 @@ fn default_choice(roles: &[ServerRole]) -> Choice {
 }
 
 /// A colour's name, the swatch's label.
-fn color_name(color: RoleColor) -> &'static str {
+pub(crate) fn color_name(color: RoleColor) -> &'static str {
     match color {
         RoleColor::Amber => texts::roles_color_name_amber(),
         RoleColor::Blue => texts::roles_color_name_blue(),

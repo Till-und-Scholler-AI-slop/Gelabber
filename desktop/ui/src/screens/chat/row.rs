@@ -1132,6 +1132,40 @@ impl EditUi {
         self.list.suggestions(ctx, draft, self.last_caret, source)
     }
 
+    /// The suggestions `list` of the field `edit_id`, at `rect`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_list(
+        &mut self,
+        ui: &mut Ui,
+        images: &Images,
+        edit_id: egui::Id,
+        rect: Rect,
+        list: &Suggestions,
+        draft: &mut String,
+        me: Uuid,
+    ) {
+        let had_focus = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
+        let took = self.list.show(
+            ui,
+            images,
+            rect,
+            edit_id,
+            list,
+            had_focus,
+            draft,
+            &mut self.picked,
+            me,
+        );
+        match took {
+            Some(Took::Dismissed) => ui.memory_mut(|m| m.request_focus(edit_id)),
+            Some(Took::Picked(caret) | Took::Run(caret)) => self.caret = Some(caret),
+            Some(Took::AsksTime(typed)) => {
+                self.time = Some(super::time_dialog::TimeDialog::new(typed));
+            }
+            None => {}
+        }
+    }
+
     /// Puts `token`, the time asked for, in the place of what was typed.
     pub fn insert_time(&mut self, draft: &mut String, token: &str) {
         if let Some(dialog) = self.time.take() {
@@ -1755,30 +1789,11 @@ pub fn edit_field(
     let mut asked = None;
     // The list's keys before the editor's own.
     if !list.is_empty() {
-        let had_focus = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
         let list_rect = Rect::from_min_size(
             pos2(rect.left(), rect.top() - list_space(list.len())),
             vec2(rect.width(), suggest::list_height(list.len())),
         );
-        let took = state.list.show(
-            ui,
-            images,
-            list_rect,
-            edit_id,
-            list,
-            had_focus,
-            draft,
-            &mut state.picked,
-            me,
-        );
-        match took {
-            Some(Took::Dismissed) => ui.memory_mut(|m| m.request_focus(edit_id)),
-            Some(Took::Picked(caret) | Took::Run(caret)) => state.caret = Some(caret),
-            Some(Took::AsksTime(typed)) => {
-                state.time = Some(super::time_dialog::TimeDialog::new(typed));
-            }
-            None => {}
-        }
+        state.show_list(ui, images, edit_id, list_rect, list, draft, me);
     }
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // `.ui-field` (#561), the danger frame while the edit is not valid.

@@ -508,6 +508,12 @@ const SHELL_USE: Record<ShellShortcut["kind"], keyof typeof shell.de> = {
   unread: "shortcuts.unreadChannel",
   mention: "shortcuts.mentionChannel",
   server: "shortcuts.server",
+  settings: "shortcuts.settings",
+  emoji: "shortcuts.emoji",
+  gif: "shortcuts.gif",
+  attach: "shortcuts.attach",
+  members: "shortcuts.memberList",
+  call: "shortcuts.callChannel",
 };
 
 const FORMAT_USE = {
@@ -633,7 +639,10 @@ export function recordShortcut(
     (typedSomething || press.key === "Dead");
   if (
     press.altGraph ||
-    (press.ctrlKey && press.altKey && typedSomething) ||
+    (press.ctrlKey &&
+      press.altKey &&
+      typedSomething &&
+      !shellShortcut(press)) ||
     optionTypes
   )
     return { refused: { kind: "altGraph" } };

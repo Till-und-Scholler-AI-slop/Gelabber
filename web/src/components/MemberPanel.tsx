@@ -50,7 +50,9 @@ import {
 } from "./rowKeys.ts";
 import { SidebarEdge } from "./SidebarEdge.tsx";
 import { useFittedWidths } from "./sidebarWidths.ts";
-import { memberListShown } from "./sidebarLayout.ts";
+import { MEMBERS_BREAKPOINT, memberListShown } from "./sidebarLayout.ts";
+import { useSidePanel } from "./sidePanel.ts";
+import { matchesMediaQuery } from "./useMediaQuery.ts";
 import { VoiceStateIcons } from "./VoiceStateIcons.tsx";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
 import { nameStyle } from "../people/nameStyle.ts";
@@ -108,6 +110,11 @@ export function MemberPanel({
     })),
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
+  useSidePanel(() =>
+    matchesMediaQuery(`(max-width: ${MEMBERS_BREAKPOINT}px)`)
+      ? setDrawerOpen(true)
+      : toggleMemberPanel(),
+  );
   const fitted = useFittedWidths();
   useEffect(() => (hidden ? undefined : memberListShown()), [hidden]);
   const [profile, setProfile] = useState<{
@@ -161,7 +168,7 @@ export function MemberPanel({
         title={t("panel.title")}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        breakpoint={1130}
+        breakpoint={MEMBERS_BREAKPOINT}
         className={`member-panel-drawer${hidden ? " is-collapsed" : ""}`}
       >
         <aside className="member-panel" aria-label={t("panel.title")}>

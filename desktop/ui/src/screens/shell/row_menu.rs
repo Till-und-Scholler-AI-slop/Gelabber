@@ -5,9 +5,13 @@
 //! aufheben"), "Benachrichtigen bei" (the levels as radio entries, the one
 //! that holds named under it) and "Benachrichtigungseinstellungen…"; once
 //! saved, a change there says so in a toast with "Rückgängig". The DM
-//! button's adds "Alles als gelesen markieren" (GEL-225). A channel
-//! adds edit and delete for those who manage channels, a category its own
-//! entries, a server "Leute einladen" and "Server verlassen". A voice
+//! button's adds "Alles als gelesen markieren" (GEL-225). A channel and a
+//! category (GEL-171) add their entries for those who manage channels, a
+//! channel "Kanal anheften" or "Lösen" for everyone (GEL-182), a
+//! server "Leute einladen", "Nach oben" and "Nach unten" on the rail
+//! (GEL-189), "Zu Ordner hinzufügen…" and "Aus Ordner entfernen" (GEL-192)
+//! and "Server verlassen". A folder on the rail has one with its moves, its
+//! name and colour and "Ordner auflösen". A voice
 //! channel's menu starts with "Beitreten" for who may join it, and "Kanal
 //! öffnen" for everyone; then "Kanalstatus festlegen" and "Kanalstatus
 //! entfernen" for who may (GEL-162).
@@ -18,22 +22,27 @@
 //! the submenu first, then the menu, and focus goes back to the row.
 
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
+use gelabber_client::rank::Direction;
 use gelabber_client::{
-    Category, Channel, ChannelKind, Notice, NotificationLevel, NotificationSetting, SettingScope,
-    Undo,
+    Category, Channel, ChannelKind, ListRow, Notice, NotificationLevel, NotificationSetting,
+    RailItem, RoleColor, SettingScope, Undo,
 };
 use gelabber_i18n::{dms, notifications, shell, voice};
 use uuid::Uuid;
 
 use super::call_status;
 use super::common::{self, paint_mid};
+use super::overlays::notify::{MutedAbove, muted_above};
+use super::overlays::shortcut_sheet::{self, Row};
 use super::overlays::{self, Target, notify};
 use super::person_menu::{self, Person, Surface};
-use super::state;
+use super::personal_list::{Personal, PinMove};
+use super::{rail, state};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::server_settings::roles::{self, color_name};
 use crate::text::{self, Block};
-use crate::theme::Theme;
+use crate::theme::{Theme, role_color};
 use crate::widgets::{Popover, hairline_h, popover};
 
 /// Whose menu it is (state::RowMenu holds it with the anchor).
@@ -42,6 +51,8 @@ pub enum Owner {
     Channel(Uuid, Channel),
     Category(Uuid, Category),
     Server(Uuid, String),
+    /// A folder of servers on the rail (GEL-192).
+    RailFolder(Uuid, String),
     Dm(Uuid, String),
     /// An unread DM's avatar on the rail: a DM's menu, but not its row's
     /// (that row does not light up with it).
@@ -68,7 +79,10 @@ impl Owner {
         match self {
             Owner::Channel(_, ch) => ch.id,
             Owner::Category(_, cat) => cat.id,
-            Owner::Server(id, _) | Owner::Dm(id, _) | Owner::RailDm(id, _) => *id,
+            Owner::Server(id, _)
+            | Owner::RailFolder(id, _)
+            | Owner::Dm(id, _)
+            | Owner::RailDm(id, _) => *id,
             Owner::AllDms => Uuid::nil(),
             Owner::Live { user, .. } => *user,
             Owner::Listing(id, ..) => *id,
@@ -87,11 +101,15 @@ impl Owner {
             Owner::Channel(server, ch) => {
                 Some(Target::channel(ch.id, *server, ch.name().to_owned()).voice_chat())
             }
-            Owner::Category(..) => None,
+            Owner::Category(server, cat) => {
+                Some(Target::category(cat.id, *server, cat.name().to_owned()))
+            }
             Owner::Server(id, name) => Some(Target::server(*id, name)),
             Owner::Dm(id, name) | Owner::RailDm(id, name) => Some(Target::dm(*id, name.clone())),
             Owner::AllDms => Some(Target::all_dms()),
-            Owner::Live { .. } | Owner::Listing(..) | Owner::Person(_) => None,
+            Owner::RailFolder(..) | Owner::Live { .. } | Owner::Listing(..) | Owner::Person(_) => {
+                None
+            }
         }
     }
 
@@ -101,7 +119,10 @@ impl Owner {
             Owner::Channel(_, ch) if ch.kind == ChannelKind::Text => format!("#{}", ch.name()),
             Owner::Channel(_, ch) => ch.name().to_owned(),
             Owner::Category(_, cat) => shell::row_menu_category_label(cat.name()),
-            Owner::Server(_, name) | Owner::Dm(_, name) | Owner::RailDm(_, name) => name.clone(),
+            Owner::Server(_, name)
+            | Owner::RailFolder(_, name)
+            | Owner::Dm(_, name)
+            | Owner::RailDm(_, name) => name.clone(),
             Owner::Live { name, .. } => name.clone(),
             Owner::AllDms => shell::rail_dms().into(),
             Owner::Listing(_, name, _) => gelabber_i18n::discovery::actions_more(name),
@@ -164,7 +185,7 @@ pub fn is_open_for_rail_dm(ctx: &egui::Context, id: Uuid) -> bool {
 pub fn menu_key(ui: &Ui, response: &egui::Response) -> bool {
     response.has_focus()
         && ui.input_mut(|i| {
-            i.consume_key(Modifiers::SHIFT, Key::F10) || i.consume_key(Modifiers::NONE, Key::Menu)
+            shortcut_sheet::take(i, Row::EntryMenu) || shortcut_sheet::take(i, Row::EntryMenuKey)
         })
 }
 
@@ -176,9 +197,9 @@ enum Act {
     MarkEverythingRead,
     Mute(Option<i64>),
     Unmute,
-    /// A channel's muted server (GEL-199).
-    UnmuteServer,
-    /// `None`: as the server.
+    /// The muted server (GEL-199) or category (GEL-171) it is in.
+    UnmuteAbove,
+    /// `None`: as what it follows.
     Level(Option<NotificationLevel>),
     Settings,
     /// A voice channel's "Beitreten" and "Kanal öffnen".
@@ -189,14 +210,28 @@ enum Act {
     ClearStatus,
     /// A channel's address (GEL-310).
     CopyLink,
+    /// "Kanal anheften" or "Lösen" (GEL-182).
+    PinChannel,
     EditChannel,
+    DuplicateChannel,
     DeleteChannel,
     AddChannel,
     RenameCategory,
     DeleteCategory,
-    /// A server: "Leute einladen" and "Server verlassen".
+    /// "Nach oben" or "Nach unten", on the rail (GEL-189) and in the channel
+    /// list (GEL-174).
+    Move(Direction),
+    /// A server: "Leute einladen", into a folder on the rail or out of it
+    /// (GEL-192) and "Server verlassen".
     Invite,
+    AddToFolder(Uuid),
+    NewFolder,
+    LeaveFolder,
     Leave,
+    /// A folder on the rail.
+    RenameFolder,
+    FolderColor(RoleColor),
+    Ungroup,
     /// Someone live: "Zuschauen" and their profile.
     Watch,
     Profile,
@@ -228,6 +263,8 @@ enum Leaf {
     Radio {
         label: String,
         checked: bool,
+        /// A dot in this colour before the label.
+        swatch: Option<RoleColor>,
         act: Act,
     },
     Separator,
@@ -267,13 +304,129 @@ fn danger(label: &str, act: Act) -> Entry {
     })
 }
 
-/// `serverEntries`: invite for those who may, and for everyone but the
-/// owner a separator and leave.
-fn server_entries(owner: bool, can_invite: bool) -> Vec<Entry> {
+/// Which ways an entry can go in its list (`Moves`).
+#[derive(Clone, Copy, Debug)]
+struct Moves {
+    up: bool,
+    down: bool,
+}
+
+/// The folders a server can go into and whether it is in one
+/// (`FolderChoices`).
+#[derive(Clone, Debug)]
+struct FolderChoices {
+    /// The other folders, by what they are called.
+    others: Vec<(Uuid, String)>,
+    inside: bool,
+}
+
+/// `moveEntries`.
+fn move_entries(Moves { up, down }: Moves) -> [Entry; 2] {
+    let step = |label: &str, icon, direction, possible: bool| {
+        Entry::Leaf(Leaf::Item {
+            label: label.to_owned(),
+            icon: Some(icon),
+            hint: None,
+            danger: false,
+            disabled: !possible,
+            act: Act::Move(direction),
+        })
+    };
+    [
+        step(
+            shell::server_menu_move_up(),
+            Icon::ArrowUp,
+            Direction::Up,
+            up,
+        ),
+        step(
+            shell::server_menu_move_down(),
+            Icon::ArrowDown,
+            Direction::Down,
+            down,
+        ),
+    ]
+}
+
+/// `folderChoices`.
+fn folder_choices(choices: FolderChoices) -> Vec<Entry> {
+    let leaf = |label: String, icon, act| Leaf::Item {
+        label,
+        icon,
+        hint: None,
+        danger: false,
+        disabled: false,
+        act,
+    };
+    let mut sub: Vec<Leaf> = choices
+        .others
+        .into_iter()
+        .map(|(id, label)| leaf(label, None, Act::AddToFolder(id)))
+        .collect();
+    if !sub.is_empty() {
+        sub.push(Leaf::Separator);
+    }
+    sub.push(leaf(
+        shell::rail_folder_new().to_owned(),
+        Some(Icon::Plus),
+        Act::NewFolder,
+    ));
+    let mut entries = vec![Entry::Sub {
+        label: shell::rail_folder_add_to(),
+        icon: Icon::Folder,
+        hint: None,
+        entries: sub,
+    }];
+    if choices.inside {
+        entries.push(item(
+            shell::rail_folder_remove(),
+            Icon::Close,
+            Act::LeaveFolder,
+        ));
+    }
+    entries
+}
+
+/// `folderEntries`: the menu of a folder on the rail in `color`.
+fn folder_entries(moves: Moves, color: Option<RoleColor>) -> Vec<Entry> {
+    let chosen = color.unwrap_or(RoleColor::NoColor);
+    let colors = RoleColor::ALL.map(|color| Leaf::Radio {
+        label: color_name(color).to_owned(),
+        checked: color == chosen,
+        swatch: Some(color),
+        act: Act::FolderColor(color),
+    });
+    let mut entries = Vec::from(move_entries(moves));
+    entries.extend([
+        Entry::Leaf(Leaf::Separator),
+        item(shell::rail_folder_rename(), Icon::Pencil, Act::RenameFolder),
+        Entry::Sub {
+            label: shell::rail_folder_color(),
+            icon: Icon::Folder,
+            hint: None,
+            entries: colors.into(),
+        },
+        Entry::Leaf(Leaf::Separator),
+        item(shell::rail_folder_ungroup(), Icon::Close, Act::Ungroup),
+    ]);
+    entries
+}
+
+/// `serverEntries`: invite for those who may, up and down the rail and into
+/// its folders where it can be arranged, and for everyone but the owner a
+/// separator and leave.
+fn server_entries(
+    owner: bool,
+    can_invite: bool,
+    moves: Option<Moves>,
+    folders: Option<FolderChoices>,
+) -> Vec<Entry> {
     let mut entries = Vec::new();
     if can_invite {
         entries.push(item(shell::server_menu_invite(), Icon::Link, Act::Invite));
     }
+    entries.extend(moves.into_iter().flat_map(move_entries));
+    entries.extend(folders.into_iter().flat_map(folder_choices));
     if !owner {
         if !entries.is_empty() {
             entries.push(Entry::Leaf(Leaf::Separator));
@@ -290,40 +443,65 @@ fn server_entries(owner: bool, can_invite: bool) -> Vec<Entry> {
     entries
 }
 
-/// A channel's server while its mute silences the channel (GEL-199).
-#[derive(Clone, Debug)]
-struct MutedServer {
-    id: Uuid,
-    name: String,
-    setting: notify::Setting,
+/// Which ways the server or folder `id` can go, where the rail can be
+/// arranged.
+fn rail_moves(client: &gelabber_client::Client, id: Uuid) -> Option<Moves> {
+    client.with_state(|s| {
+        let beside = s.rail_layout().siblings(id);
+        s.arranges_rail().then(|| Moves {
+            up: beside.first() != Some(&id),
+            down: beside.last() != Some(&id),
+        })
+    })
 }
 
-/// `target`'s server, for a channel, while its mute holds at `now`.
-fn muted_server(
-    s: &gelabber_client::State,
-    target: &Target,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Option<MutedServer> {
-    let id = target.server?;
-    let setting = notify::setting_of(s, SettingScope::Server, id);
-    setting.is_muted(now).then(|| MutedServer {
-        id,
-        name: s
-            .server(id)
-            .map(|server| server.name.clone())
-            .unwrap_or_default(),
-        setting,
+/// Which ways a row of the channel list can go (GEL-174), where the server
+/// keeps an order.
+fn list_moves(
+    client: &gelabber_client::Client,
+    server: Uuid,
+    row: ListRow,
+    unseen: &[Uuid],
+) -> Option<Moves> {
+    client.with_state(|s| {
+        let detail = s.detail(server).filter(|d| d.keeps_order())?;
+        Some(Moves {
+            up: detail.stepped(row, Direction::Up, unseen).is_some(),
+            down: detail.stepped(row, Direction::Down, unseen).is_some(),
+        })
+    })
+}
+
+/// The rail's folders for the server, where there is another server to
+/// share one with.
+fn rail_folders(client: &gelabber_client::Client, server: Uuid) -> Option<FolderChoices> {
+    let (layout, offered) =
+        client.with_state(|s| (s.rail_layout(), s.arranges_rail() && s.servers.len() > 1));
+    if !offered {
+        return None;
+    }
+    let own = layout.folder_of(server).map(|(folder, _)| folder.id);
+    let others = layout
+        .0
+        .iter()
+        .filter(|item| matches!(item, RailItem::Folder(..)) && Some(item.id()) != own)
+        .filter_map(|item| Some((item.id(), rail::order::folder_label(client, item.id())?)))
+        .collect();
+    Some(FolderChoices {
+        others,
+        inside: own.is_some(),
     })
 }
 
 /// `notificationEntries`: what the menu offers for `target` with `own` and
-/// what it `follows` without a level of its own; a channel whose server is
-/// muted offers to unmute that; marking read waits for something `unread`.
+/// what it `follows` without a level of its own; while the server or
+/// category `above` it is muted it offers to unmute that; marking read
+/// waits for something `unread`.
 fn notification_entries(
     target: &Target,
     own: notify::Setting,
     follows: Option<notify::Follows>,
-    muted_server: Option<&MutedServer>,
+    above: Option<&MutedAbove>,
     unread: bool,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Entry> {
@@ -392,15 +570,20 @@ fn notification_entries(
             disabled: false,
             act: Act::Unmute,
         })
-    } else if let Some(server) = muted_server {
-        // Muting the channel too would change nothing you notice.
+    } else if let Some(above) = above {
+        // Muting this too would change nothing you notice.
         Entry::Leaf(Leaf::Item {
-            label: shell::row_menu_unmute_server().into(),
+            label: if above.scope == SettingScope::Category {
+                shell::row_menu_unmute_category()
+            } else {
+                shell::row_menu_unmute_server()
+            }
+            .into(),
             icon: Some(Icon::BellOff),
-            hint: Some(shell::row_menu_muted_through(&server.name)),
+            hint: Some(shell::row_menu_muted_through(&above.name)),
             danger: false,
             disabled: false,
-            act: Act::UnmuteServer,
+            act: Act::UnmuteAbove,
         })
     } else {
         Entry::Sub {
@@ -445,6 +628,7 @@ fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
         levels.push(Leaf::Radio {
             label: follows.label(),
             checked: own.level.is_none(),
+            swatch: None,
             act: Act::Level(None),
         });
     }
@@ -456,6 +640,7 @@ fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
             } else {
                 own.level.unwrap_or_default() == level
             },
+            swatch: None,
             act: Act::Level(Some(level)),
         });
     }
@@ -463,8 +648,8 @@ fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
 }
 
 /// The level `level` comes to (`levelHint`): its name, or for a target
-/// that `follows` something what that is: "Wie der Server (…)", a server's
-/// "Server-Standard: …" (GEL-203).
+/// that `follows` something what that is: "Wie die Kategorie (…)", "Wie der
+/// Server (…)", a server's "Server-Standard: …" (GEL-203).
 fn level_hint(level: Option<NotificationLevel>, follows: Option<notify::Follows>) -> String {
     match (level, follows) {
         (None, Some(follows)) => follows.label(),
@@ -481,15 +666,15 @@ fn confirmation(
     target: &Target,
     own: notify::Setting,
     follows: Option<notify::Follows>,
-    muted_server: Option<&MutedServer>,
+    above: Option<&MutedAbove>,
 ) -> Option<Notice> {
     let name = &target.name;
-    if act == Act::UnmuteServer {
-        // Rückgängig mutes the server again as it was.
-        let server = muted_server?;
+    if act == Act::UnmuteAbove {
+        // Rückgängig mutes the server or category again as it was.
+        let above = above?;
         return Some(Notice::Undoable {
-            text: notifications::done_unmuted(&server.name),
-            undo: Undo::Notifications(before(SettingScope::Server, server.id, server.setting)),
+            text: notifications::done_unmuted(&above.name),
+            undo: Undo::Notifications(before(above.scope, above.id, above.setting)),
         });
     }
     let text = match act {
@@ -567,17 +752,21 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         }),
         _ => false,
     };
-    let mut out = match owner.target() {
+    // A v0.30 server knows no category settings (remove in v0.32).
+    let target = owner.target().filter(|target| {
+        target.scope != SettingScope::Category || app.client.with_state(|s| s.category_settings)
+    });
+    let mut out = match target {
         Some(target) => {
-            let (own, follows, server, unread) = app.client.with_state(|s| {
+            let (own, follows, above, unread) = app.client.with_state(|s| {
                 (
                     notify::setting_of(s, target.scope, target.id),
                     notify::follows(s, &target),
-                    muted_server(s, &target, now),
+                    muted_above(s, &target, now),
                     notify::has_unread(s, &target),
                 )
             });
-            notification_entries(&target, own, follows, server.as_ref(), unread, now)
+            notification_entries(&target, own, follows, above.as_ref(), unread, now)
         }
         None => Vec::new(),
     };
@@ -592,29 +781,64 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             act: Act::MarkEverythingRead,
         }));
     }
-    if let Owner::Channel(..) = owner {
+    // The list as the user has it, for a channel's entries.
+    let personal = match owner {
+        Owner::Channel(server, _) => {
+            let detail = app.client.with_state(|s| s.detail(*server).cloned());
+            detail.map(|detail| Personal::of(ctx, app, &detail))
+        }
+        _ => None,
+    };
+    if let Owner::Channel(_, ch) = owner {
         out.push(Entry::Leaf(Leaf::Separator));
         out.push(item(
             gelabber_i18n::chat::place_link_copy(),
             Icon::Link,
             Act::CopyLink,
         ));
+        if let Some(Personal { pinned, .. }) = &personal {
+            let way = |direction| PinMove::step(pinned, ch.id, direction).is_some();
+            if pinned.contains(&ch.id) {
+                let label = shell::row_menu_unpin_channel();
+                out.push(item(label, Icon::Pin, Act::PinChannel));
+                out.extend(move_entries(Moves {
+                    up: way(Direction::Up),
+                    down: way(Direction::Down),
+                }));
+            } else {
+                let label = shell::row_menu_pin_channel();
+                out.push(item(label, Icon::Pin, Act::PinChannel));
+            }
+        }
     }
     match owner {
-        Owner::Channel(..) if manage => {
+        Owner::Channel(server, ch) if manage => {
             out.push(Entry::Leaf(Leaf::Separator));
             out.push(item(
                 shell::row_menu_edit_channel(),
                 Icon::Pencil,
                 Act::EditChannel,
             ));
+            out.push(item(
+                shell::row_menu_duplicate_channel(),
+                Icon::Copy,
+                Act::DuplicateChannel,
+            ));
+            // A pinned channel moves among the pinned ones.
+            let shared = personal.filter(|p| !p.pinned.contains(&ch.id));
+            let moves = shared
+                .and_then(|p| list_moves(app.client, *server, ListRow::Channel(ch.id), &p.unseen));
+            out.extend(moves.into_iter().flat_map(move_entries));
             out.push(Entry::Leaf(Leaf::Separator));
             out.push(danger(
                 shell::channels_delete_channel_confirm(),
                 Act::DeleteChannel,
             ));
         }
-        Owner::Category(..) => {
+        Owner::Category(server, cat) if manage => {
+            if !out.is_empty() {
+                out.push(Entry::Leaf(Leaf::Separator));
+            }
             out.push(item(
                 shell::row_menu_create_channel_here(),
                 Icon::Plus,
@@ -625,6 +849,8 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 Icon::Pencil,
                 Act::RenameCategory,
             ));
+            let moves = list_moves(app.client, *server, ListRow::Category(cat.id), &[]);
+            out.extend(moves.into_iter().flat_map(move_entries));
             out.push(Entry::Leaf(Leaf::Separator));
             out.push(danger(
                 shell::channels_delete_category_confirm(),
@@ -641,8 +867,21 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 })
             });
             if !previewing {
+                let moves = rail_moves(app.client, *id);
+                let folders = rail_folders(app.client, *id);
                 out.push(Entry::Leaf(Leaf::Separator));
-                out.extend(server_entries(owner, can_invite));
+                out.extend(server_entries(owner, can_invite, moves, folders));
+            }
+        }
+        // No entries close the menu of a folder that is gone.
+        Owner::RailFolder(id, _) => {
+            let color = app
+                .client
+                .with_state(|s| Some(s.rail_layout().folder(*id)?.0.role_color()));
+            if let Some(color) = color
+                && let Some(moves) = rail_moves(app.client, *id)
+            {
+                out.extend(folder_entries(moves, color));
             }
         }
         // No entries close the menu: it does not outlast the Live.
@@ -877,10 +1116,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     if let Some(wait) = timed_mute_wait(app, &open.owner) {
         ctx.request_repaint_after(wait);
     }
+    let longest_sub = entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Sub { entries, .. } => entries.len(),
+            Entry::Leaf(_) => 0,
+        })
+        .max()
+        .unwrap_or_default();
     let focus_in_menu = |ctx: &egui::Context| {
         let focused = ctx.memory(|m| m.focused());
         focused.is_some_and(|f| {
-            (0..2).any(|level| (0..entries.len().max(8)).any(|i| item_id(level, i) == f))
+            (0..2).any(|level| (0..entries.len().max(longest_sub)).any(|i| item_id(level, i) == f))
         })
     };
 
@@ -910,7 +1157,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     if let Some((index, true)) = open.sub
         && ctx
             .memory(|m| m.focused())
-            .is_some_and(|f| (0..8).any(|i| f == item_id(1, i)))
+            .is_some_and(|f| (0..longest_sub).any(|i| f == item_id(1, i)))
     {
         open.sub = Some((index, false));
         state::with(&ctx, |s| {
@@ -1006,6 +1253,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                                 danger: false,
                                 disabled: false,
                                 checked: None,
+                                swatch: None,
                                 expanded: Some(expanded),
                             },
                             width,
@@ -1043,10 +1291,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         let sub_shown = Popover::new(("row-submenu", open.owner.key(), index), anchor)
             .beside(menu)
             .takes_focus(false)
+            .scrolls()
             .show(&ctx, |ui| {
-                sub_rect = Some(ui.max_rect().expand(9.0));
                 let named = ui.interact(
-                    ui.max_rect(),
+                    open.sub_rect.unwrap_or(anchor),
                     Id::unique("row-submenu-name"),
                     Sense::hover(),
                 );
@@ -1060,12 +1308,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                     if focus && Some(i) == first {
                         ui.memory_mut(|m| m.request_focus(id));
                     }
-                    if let Some(response) = leaf_row(ui, id, leaf, width)
-                        && response.clicked()
-                    {
+                    let Some(response) = leaf_row(ui, id, leaf, width) else {
+                        continue;
+                    };
+                    if response.gained_focus() {
+                        response.scroll_to_me(None);
+                    }
+                    if response.clicked() {
                         picked = leaf_act(leaf);
                     }
                 }
+                sub_rect = Some(ui.min_rect().intersect(ui.clip_rect()).expand(9.0));
                 picked
             });
         if focus {
@@ -1101,6 +1354,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }),
         Some(Pick::Act(act)) => {
             let refocus = focus_in_menu(&ctx);
+            // The row is drawn after the menu, with the focus again: the
+            // key that picked the entry would click it too.
+            ctx.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Enter);
+                i.consume_key(Modifiers::NONE, Key::Space);
+            });
             close(&ctx, &open, refocus);
             run(&ctx, app, &open.owner, act);
         }
@@ -1129,15 +1388,15 @@ fn leaf_act(leaf: &Leaf) -> Option<Act> {
 fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
     let now = app.client.http().server_now();
     if let Some(target) = owner.target() {
-        let (own, follows, server) = app.client.with_state(|s| {
+        let (own, follows, above) = app.client.with_state(|s| {
             (
                 notify::setting_of(s, target.scope, target.id),
                 notify::follows(s, &target),
-                muted_server(s, &target, now),
+                muted_above(s, &target, now),
             )
         });
-        let done = confirmation(act, &target, own, follows, server.as_ref());
-        let to = notify::setting_target(&target);
+        let done = confirmation(act, &target, own, follows, above.as_ref());
+        let to = notify::setting_target(target.scope, target.id);
         let client = app.client;
         match act {
             Act::MarkRead => {
@@ -1149,10 +1408,10 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
                 return client.set_notifications_from_menu(to, own.mute(minutes), done);
             }
             Act::Unmute => return client.set_notifications_from_menu(to, own.unmute(), done),
-            Act::UnmuteServer => {
-                if let Some(server) = server {
-                    let to = gelabber_client::SettingTarget::Server(server.id);
-                    client.set_notifications_from_menu(to, server.setting.unmute(), done);
+            Act::UnmuteAbove => {
+                if let Some(above) = above {
+                    let to = notify::setting_target(above.scope, above.id);
+                    client.set_notifications_from_menu(to, above.setting.unmute(), done);
                 }
                 return;
             }
@@ -1187,8 +1446,14 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
             let link = app.client.http().url(&path);
             crate::screens::chat::clipboard::copy_place_link(ctx, &link, app.toasts);
         }
+        (Owner::Channel(server, ch), Act::PinChannel) => {
+            super::channel_moves::toggle_pin(ctx, app, *server, ch.id)
+        }
         (Owner::Channel(server, ch), Act::EditChannel) => {
             super::dialogs::open_channel(ctx, *server, Some(ch), ch.category_id)
+        }
+        (Owner::Channel(server, ch), Act::DuplicateChannel) => {
+            super::dialogs::open_duplicate(ctx, app, *server, ch)
         }
         (Owner::Channel(server, ch), Act::DeleteChannel) => {
             super::dialogs::confirm_delete_channel(ctx, *server, ch)
@@ -1202,8 +1467,41 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         (Owner::Category(server, cat), Act::DeleteCategory) => {
             super::dialogs::confirm_delete_category(ctx, *server, cat)
         }
+        (Owner::Channel(server, ch), Act::Move(direction)) => {
+            let row = ListRow::Channel(ch.id);
+            super::channel_moves::step(ctx, app, *server, row, direction)
+        }
+        (Owner::Category(server, cat), Act::Move(direction)) => {
+            let row = ListRow::Category(cat.id);
+            super::channel_moves::step(ctx, app, *server, row, direction)
+        }
         (Owner::Server(server, name), Act::Invite) => {
             super::dialogs::open_invite(ctx, *server, name)
+        }
+        (Owner::Server(id, _) | Owner::RailFolder(id, _), Act::Move(direction)) => {
+            rail::order::step(ctx, app.client, *id, direction)
+        }
+        (Owner::Server(server, _), Act::AddToFolder(folder)) => {
+            rail::order::add_to(ctx, app.client, *server, folder)
+        }
+        (Owner::Server(server, _), Act::NewFolder) => rail::folder_dialog::open_new(ctx, *server),
+        (Owner::Server(server, _), Act::LeaveFolder) => {
+            rail::order::take_out(ctx, app.client, *server)
+        }
+        (Owner::RailFolder(folder, _), Act::RenameFolder) => {
+            let name = app
+                .client
+                .with_state(|s| s.rail_layout().folder(*folder)?.0.name.clone());
+            rail::folder_dialog::open_rename(ctx, *folder, name)
+        }
+        (Owner::RailFolder(folder, _), Act::FolderColor(color)) => {
+            rail::order::relabel(app.client, *folder, |look| {
+                let color = Some(color).filter(|color| *color != RoleColor::NoColor);
+                look.color = color.map(|color| color.name().to_owned());
+            })
+        }
+        (Owner::RailFolder(folder, _), Act::Ungroup) => {
+            rail::order::ungroup(ctx, app.client, *folder)
         }
         (Owner::Server(server, name), Act::Leave) => {
             overlays::ask(ctx, overlays::Question::leave(*server, name))
@@ -1263,6 +1561,8 @@ pub(crate) struct RowLook<'a> {
     pub disabled: bool,
     /// A radio entry: whether it is the one set.
     pub checked: Option<bool>,
+    /// A radio entry's colour, as a dot before its label.
+    pub swatch: Option<RoleColor>,
     /// A submenu's entry: whether it is open.
     pub expanded: Option<bool>,
 }
@@ -1299,11 +1599,17 @@ fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Respon
                 danger: *danger,
                 disabled: *disabled,
                 checked: None,
+                swatch: None,
                 expanded: None,
             },
             width,
         )),
-        Leaf::Radio { label, checked, .. } => Some(row(
+        Leaf::Radio {
+            label,
+            checked,
+            swatch,
+            ..
+        } => Some(row(
             ui,
             id,
             RowLook {
@@ -1314,6 +1620,7 @@ fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Respon
                 danger: false,
                 disabled: false,
                 checked: Some(*checked),
+                swatch: *swatch,
                 expanded: None,
             },
             width,
@@ -1390,7 +1697,12 @@ pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::R
         );
     }
     // Without an icon (a submenu's lengths) the label starts at the padding.
-    let x = rect.left() + label_inset(icon.is_some() || look.checked.is_some());
+    let mut x = rect.left() + label_inset(icon.is_some() || look.checked.is_some());
+    if let Some(swatch) = look.swatch {
+        let center = pos2(x + SWATCH / 2.0, rect.center().y);
+        roles::dot(painter, center, role_color(swatch), &theme);
+        x += SWATCH + 10.0;
+    }
     match hint {
         Some(h) => {
             let top = rect.top() + 6.0;
@@ -1436,6 +1748,9 @@ fn menu_width(ui: &Ui, entries: &[Entry]) -> f32 {
     (widest + 10.0).ceil().max(180.0 - 18.0)
 }
 
+/// `.role-dot`.
+const SWATCH: f32 = 10.0;
+
 /// Where an entry's label starts: after the 18px icon column, or at the
 /// padding when the entry has none.
 fn label_inset(icon: bool) -> f32 {
@@ -1463,7 +1778,10 @@ fn leaf_text_width(ui: &Ui, leaf: &Leaf) -> f32 {
                 .map_or(label, |h| label.max(w(h, text::META)));
             label_inset(icon.is_some()) + text
         }
-        Leaf::Radio { label, .. } => label_inset(true) + w(label, text::UI),
+        Leaf::Radio { label, swatch, .. } => {
+            let swatch = swatch.map_or(0.0, |_| SWATCH + 10.0);
+            label_inset(true) + swatch + w(label, text::UI)
+        }
         Leaf::Separator => 0.0,
     }
 }
@@ -1681,7 +1999,7 @@ mod tests {
     /// separator and a red "Server verlassen" for all but the owner.
     #[test]
     fn a_server_offers_invite_and_leave() {
-        let member = server_entries(false, true);
+        let member = server_entries(false, true, None, None);
         assert_eq!(
             outline(&member),
             ["Leute einladen", "—", "Server verlassen"]
@@ -1704,9 +2022,88 @@ mod tests {
                 ..
             }))
         ));
-        assert_eq!(outline(&server_entries(true, true)), ["Leute einladen"]);
+        assert_eq!(
+            outline(&server_entries(true, true, None, None)),
+            ["Leute einladen"]
+        );
         // GEL-327: without create_invites only leaving is left.
-        assert_eq!(outline(&server_entries(false, false)), ["Server verlassen"]);
+        assert_eq!(
+            outline(&server_entries(false, false, None, None)),
+            ["Server verlassen"]
+        );
+    }
+
+    /// GEL-189: up and down the rail, greyed out at its ends.
+    #[test]
+    fn a_server_moves_along_the_rail() {
+        let top = Moves {
+            up: false,
+            down: true,
+        };
+        let entries = server_entries(false, true, Some(top), None);
+        assert_eq!(
+            outline(&entries),
+            [
+                "Leute einladen",
+                "Nach oben",
+                "Nach unten",
+                "—",
+                "Server verlassen"
+            ]
+        );
+        let greyed =
+            |entry: &Entry| matches!(entry, Entry::Leaf(Leaf::Item { disabled: true, .. }));
+        assert_eq!(
+            entries.iter().map(greyed).collect::<Vec<_>>(),
+            [false, true, false, false, false]
+        );
+    }
+
+    /// GEL-192, as the web's rowMenuEntries.test.ts: into the rail's folders
+    /// and out of them, and a folder's own menu.
+    #[test]
+    fn a_server_goes_into_folders_and_out() {
+        let entries = |others: &[&str], inside| {
+            let others = others.iter().map(|name| (Uuid::nil(), (*name).to_owned()));
+            let choices = FolderChoices {
+                others: others.collect(),
+                inside,
+            };
+            outline(&server_entries(true, false, None, Some(choices)))
+        };
+        assert_eq!(
+            entries(&[], false),
+            ["Zu Ordner hinzufügen… ▸ Neuer Ordner"]
+        );
+        assert_eq!(
+            entries(&["Spiele"], true),
+            [
+                "Zu Ordner hinzufügen… ▸ Spiele | — | Neuer Ordner",
+                "Aus Ordner entfernen"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_offers_its_moves_name_colour_and_ungrouping() {
+        let moves = Moves {
+            up: true,
+            down: true,
+        };
+        let menu = outline(&folder_entries(moves, Some(RoleColor::Teal)));
+        let [up, down, _, rename, color, _, ungroup] = menu.as_slice() else {
+            panic!("{menu:?}");
+        };
+        assert_eq!(
+            [up, down, rename, ungroup],
+            ["Nach oben", "Nach unten", "Umbenennen", "Ordner auflösen"]
+        );
+        assert!(color.starts_with("Farbe ▸ ( ) "), "{color}");
+        assert_eq!(color.matches("(•)").count(), 1, "{color}");
+        assert!(
+            outline(&folder_entries(moves, None))[4].ends_with("(•) Keine Farbe"),
+            "the last one without a colour"
+        );
     }
 
     #[test]
@@ -1952,7 +2349,8 @@ mod tests {
         let server = Uuid::from_u128(1);
         let spiele = Target::channel(Uuid::from_u128(2), server, "#spiele".into());
         let follows = Some(notify::Follows::Server(NotificationLevel::Mentions));
-        let muted = MutedServer {
+        let muted = MutedAbove {
+            scope: SettingScope::Server,
             id: server,
             name: "Wohnzimmer".into(),
             setting: notify::Setting {
@@ -1979,13 +2377,13 @@ mod tests {
         };
         assert_eq!(hint.as_deref(), Some("Stumm über Wohnzimmer"));
         assert_eq!(*icon, Some(Icon::BellOff));
-        assert_eq!(*act, Act::UnmuteServer);
+        assert_eq!(*act, Act::UnmuteAbove);
 
         let Some(Notice::Undoable {
             text,
             undo: Undo::Notifications(before),
         }) = confirmation(
-            Act::UnmuteServer,
+            Act::UnmuteAbove,
             &spiele,
             notify::Setting::default(),
             follows,
@@ -2016,6 +2414,90 @@ mod tests {
         );
     }
 
+    /// GEL-171, as the web's notificationActions.test.ts: a muted category
+    /// silences its channels but those with a level of their own, and they
+    /// follow its level; a muted server comes first.
+    #[test]
+    fn a_channel_in_a_muted_category_offers_to_unmute_it() {
+        use crate::app::testkit::{HOME, workspace};
+        let now = chrono::Utc::now();
+        let id = |n: &str| -> Uuid {
+            format!("00000000-0000-4000-8000-0000000000{n}")
+                .parse()
+                .expect("an id")
+        };
+        let (server, plaudern, spiele, musik) = (id("a0"), id("b3"), id("c3"), id("c4"));
+        let detail = workspace("GET", &format!("/servers/{HOME}")).expect("a detail");
+        let mut state = gelabber_client::State::default();
+        state.server_details.insert(
+            server,
+            serde_json::from_value(detail.body).expect("a server"),
+        );
+        let row = |scope, id, level, muted| NotificationSetting {
+            scope,
+            id,
+            level,
+            muted,
+            muted_until: None,
+            voice: false,
+            live: None,
+            suppress_everyone: false,
+        };
+        state.notification_settings = vec![
+            row(
+                SettingScope::Category,
+                plaudern,
+                Some(NotificationLevel::Mentions),
+                true,
+            ),
+            row(
+                SettingScope::Channel,
+                musik,
+                Some(NotificationLevel::All),
+                false,
+            ),
+        ];
+        let spiele = Target::channel(spiele, server, "#spiele".into());
+        let musik = Target::channel(musik, server, "#musik".into());
+        let category = Target::category(plaudern, server, "Plaudern".into());
+        let follows = notify::follows(&state, &spiele);
+        assert_eq!(
+            follows,
+            Some(notify::Follows::Category(NotificationLevel::Mentions))
+        );
+        assert_eq!(
+            notify::follows(&state, &category),
+            Some(notify::Follows::Server(NotificationLevel::All))
+        );
+        let above = muted_above(&state, &spiele, now);
+        let entries = notification_entries(
+            &spiele,
+            notify::Setting::default(),
+            follows,
+            above.as_ref(),
+            true,
+            now,
+        );
+        assert_eq!(
+            outline(&entries)[1],
+            "Stummschaltung der Kategorie aufheben"
+        );
+        let Entry::Leaf(Leaf::Item { hint, .. }) = &entries[1] else {
+            panic!("an entry expected");
+        };
+        assert_eq!(hint.as_deref(), Some("Stumm über Plaudern"));
+        assert!(outline(&entries)[2].contains("(•) Wie die Kategorie (Nur @Erwähnungen)"));
+        assert!(muted_above(&state, &musik, now).is_none());
+
+        state
+            .notification_settings
+            .push(row(SettingScope::Server, server, None, true));
+        for target in [&spiele, &category] {
+            let above = muted_above(&state, target, now).expect("the server");
+            assert_eq!(above.scope, SettingScope::Server);
+        }
+    }
+
     /// A server's mute counts only while it holds.
     #[test]
     fn an_ended_server_mute_silences_nothing() {
@@ -2033,10 +2515,10 @@ mod tests {
             suppress_everyone: false,
         });
         let spiele = Target::channel(Uuid::from_u128(2), server, "#spiele".into());
-        assert!(muted_server(&state, &spiele, now).is_none());
+        assert!(muted_above(&state, &spiele, now).is_none());
         state.notification_settings[0].muted_until = Some(now + chrono::Duration::minutes(1));
         assert_eq!(
-            muted_server(&state, &spiele, now).map(|m| m.id),
+            muted_above(&state, &spiele, now).map(|m| m.id),
             Some(server)
         );
     }
@@ -2080,31 +2562,31 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
-        for _ in 0..9 {
+        for _ in 0..10 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }
         assert_eq!(focused_label(&harness).as_deref(), Some("allgemein"));
         let mut seen = Vec::new();
         let mut press = |harness: &mut egui_kittest::Harness<'_, crate::setup::Launcher>,
-                         modifiers: Modifiers,
-                         key: Key| {
-            harness.key_press_modifiers(modifiers, key);
+                         row: Row,
+                         n: usize| {
+            shortcut_sheet::press(harness, row, n);
             harness.run_steps(3);
             seen.push(focused_label(harness).unwrap_or_default());
         };
-        press(&mut harness, Modifiers::SHIFT, Key::F10);
-        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
-        press(&mut harness, Modifiers::NONE, Key::ArrowRight);
-        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
-        press(&mut harness, Modifiers::NONE, Key::ArrowLeft);
-        press(&mut harness, Modifiers::NONE, Key::End);
-        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
-        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
-        press(&mut harness, Modifiers::NONE, Key::ArrowRight);
-        press(&mut harness, Modifiers::NONE, Key::Escape);
+        press(&mut harness, Row::EntryMenu, 0);
+        press(&mut harness, Row::Entry, 1);
+        press(&mut harness, Row::EntrySide, 1);
+        press(&mut harness, Row::Entry, 1);
+        press(&mut harness, Row::EntrySide, 0);
+        press(&mut harness, Row::EntryEnds, 1);
+        press(&mut harness, Row::Entry, 1);
+        press(&mut harness, Row::Entry, 1);
+        press(&mut harness, Row::EntrySide, 1);
+        press(&mut harness, Row::Escape, 0);
         assert!(harness.query_by_label("15 Minuten").is_none());
-        press(&mut harness, Modifiers::NONE, Key::Escape);
+        press(&mut harness, Row::Escape, 0);
         assert_eq!(
             seen,
             [
@@ -2122,6 +2604,8 @@ mod tests {
             ]
         );
         assert!(harness.query_by_label("Kanal löschen").is_none());
+        shortcut_sheet::press(&mut harness, Row::EntryMenuKey, 0);
+        wait_for_label(&mut harness, "Kanal löschen");
     }
 
     /// An open menu that nothing happens in lets the app rest.
@@ -2135,7 +2619,7 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
-        for _ in 0..9 {
+        for _ in 0..10 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }

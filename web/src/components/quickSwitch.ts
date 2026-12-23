@@ -1,14 +1,18 @@
 // What the quick switcher (Strg+K) offers and in which order, apart from
 // the DOM so it can be tested in node.
 
+import type { DmCandidate } from "../dms/people.ts";
 import type { Conversation } from "../dms/types.ts";
+import type { Friend } from "../friends/types.ts";
 import type { Badge } from "../messages/notifyLevel.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { parseInvite, type ForeignInvite } from "../servers/inviteCode.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { translate } from "../i18n/catalog.ts";
+import { friends as friendTexts } from "../i18n/catalogs/friends.ts";
 import { servers as serverTexts } from "../i18n/catalogs/servers.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { settingsFound, type SettingsPlace } from "../pages/settingsSearch.ts";
 import { presenceOf, type PresenceMap } from "../ws/live.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { personName } from "./personName.ts";
@@ -18,6 +22,9 @@ export type SwitchTarget =
   | { kind: "server"; serverId: string }
   | { kind: "channel"; serverId: string; channelId: string }
   | { kind: "dm"; channelId: string }
+  /** Someone without a listed direct message: it opens or starts (GEL-200). */
+  | { kind: "person"; userId: string }
+  | ({ kind: "setting" } & SettingsPlace)
   /** "Alles als gelesen markieren" (GEL-225). */
   | { kind: "markEverythingRead" }
   /** The invite page of this instance, which shows the server first. */
@@ -28,29 +35,46 @@ export type SwitchTarget =
 
 export type SwitchEntry = {
   id: string;
-  kind: "server" | "text" | "voice" | "dm" | "action" | "invite" | "external";
+  kind:
+    | "server"
+    | "text"
+    | "voice"
+    | "dm"
+    | "person"
+    | "setting"
+    | "action"
+    | "invite"
+    | "external";
   label: string;
-  /** Where it is: the server of a channel. */
+  /** Where it is: the server of a channel, one a person shares, the area of
+   *  a setting. */
   detail: string | null;
   target: SwitchTarget;
   badge: Badge;
-  /** A direct message's picture, a group's first other member's, or a
-   *  server's icon. */
+  /** A direct message's or a person's picture, a group's first other
+   *  member's, or a server's icon. */
   avatar?: string | null;
-  /** A direct message's other person, for their presence. */
+  /** A direct message's other person or the person, for their presence. */
   peerId?: string;
-  /** Found by this name too: the peer's account name where `label` is the
-   * viewer's nickname for them (GEL-313). */
-  alias?: string;
+  /** The status the friend list gives a person of no shared server. */
+  status?: PresenceStatus;
+  /** Someone's other names, which find them too: the account's where
+   * `label` is the viewer's nickname (GEL-313), the username, their
+   * nicknames in servers (GEL-91). */
+  aliases?: readonly string[];
+  /** Words that find a setting, separated by commas. */
+  keywords?: string;
 };
+
+/** Listed at a time. */
+const SHOWN = 50;
 
 const NO_BADGE: Badge = { count: 0, dot: false };
 
 /**
  * Every server, the channels of the servers whose details are loaded and
- * every direct message. The conversation open right now is left out. With
- * something unread, "Alles als gelesen markieren" leads the entries read
- * already.
+ * every direct message. The conversation or server overview open right now is
+ * left out, a conversation also from its server's badge.
  */
 export function switchEntries({
   servers,
@@ -61,12 +85,14 @@ export function switchEntries({
   unread,
   viewer,
   nicknames = new Map(),
+  people = [],
 }: {
   servers: readonly Server[];
   details: readonly ServerDetail[];
   dms: readonly Conversation[];
   /** By channel id. */
   badges: ReadonlyMap<string, Badge>;
+  /** The channel, direct message or server whose page is open. */
   current: string | undefined;
   /** Something to mark read. */
   unread: boolean;
@@ -75,8 +101,11 @@ export function switchEntries({
   /** The viewer's nicknames, by user id: a conversation is named by its
    * peer's. */
   nicknames?: ReadonlyMap<string, string>;
+  /** Whose other names find their direct message. */
+  people?: readonly DmCandidate[];
 }): SwitchEntry[] {
   const entries: SwitchEntry[] = [];
+  const otherNames = new Map(people.map((one) => [one.id, one.otherNames]));
   if (unread)
     entries.push({
       id: "action:markEverythingRead",
@@ -100,7 +129,10 @@ export function switchEntries({
       dm.kind === "dm"
         ? {
             ...shared,
-            alias: personName(dm.peer),
+            aliases: [
+              personName(dm.peer),
+              ...(otherNames.get(dm.peer.id) ?? []),
+            ],
             avatar: dm.peer.avatar_url,
             peerId: dm.peer.id,
           }
@@ -115,10 +147,11 @@ export function switchEntries({
     let count = 0;
     let dot = false;
     for (const channel of detail ? channelOrder(detail) : []) {
+      if (channel.id === current) continue;
       const badge = badges.get(channel.id) ?? NO_BADGE;
       count += badge.count;
       dot ||= badge.dot;
-      if (channel.id === current || channel.id.startsWith("tmp:")) continue;
+      if (channel.id.startsWith("tmp:")) continue;
       entries.push({
         id: `channel:${channel.id}`,
         kind: channel.kind,
@@ -128,6 +161,7 @@ export function switchEntries({
         badge,
       });
     }
+    if (server.id === current) continue;
     entries.push({
       id: `server:${server.id}`,
       kind: "server",
@@ -142,13 +176,72 @@ export function switchEntries({
 }
 
 /**
+ * The people without a listed direct message (GEL-200), as the switcher
+ * lists them: friends first, then by name. Whom the viewer blocks is left
+ * out; the server does not say who blocks the viewer (#619).
+ */
+export function personEntries({
+  people,
+  friends,
+  blocked,
+  nicknames,
+}: {
+  people: readonly DmCandidate[];
+  friends: readonly Friend[];
+  blocked: ReadonlySet<string>;
+  nicknames: ReadonlyMap<string, string>;
+}): SwitchEntry[] {
+  const statuses = new Map(
+    friends.map(({ user, status }) => [user.id, status]),
+  );
+  return people
+    .filter((person) => person.dmId === null && !blocked.has(person.id))
+    .map((person) => ({
+      id: `person:${person.id}`,
+      kind: "person",
+      label: nicknames.get(person.id) ?? person.name,
+      detail: person.friend
+        ? translate(friendTexts, "newMessage.friend")
+        : (person.servers[0] ?? null),
+      target: { kind: "person", userId: person.id },
+      badge: NO_BADGE,
+      avatar: person.avatar_url,
+      peerId: person.id,
+      aliases: [person.name, ...person.otherNames],
+      // Where a server is shared its live presence counts, not the list's.
+      status: person.servers.length === 0 ? statuses.get(person.id) : undefined,
+    }));
+}
+
+/** The settings of the areas listed for this person (GEL-200). */
+export function settingEntries(feedback: boolean): SwitchEntry[] {
+  return settingsFound(feedback).map(
+    ({ id, label, detail, keywords, place }) => ({
+      id: `setting:${id}`,
+      kind: "setting",
+      label,
+      detail,
+      target: { kind: "setting", ...place },
+      badge: NO_BADGE,
+      keywords,
+    }),
+  );
+}
+
+/**
  * The status a person's entry shows: the one their direct message lists
- * (GEL-164). `null` for everything that is not a person.
+ * (GEL-164), without one what any shared server says. `null` for everything
+ * that is not a person.
  */
 export function entryPresence(
   byServer: Record<string, PresenceMap>,
   entry: SwitchEntry,
 ): PresenceStatus | null {
+  if (entry.target.kind === "person") {
+    const { userId } = entry.target;
+    const shared = Object.values(byServer).find((map) => map[userId]);
+    return shared?.[userId] ?? entry.status ?? "x";
+  }
   if (entry.target.kind !== "dm" || entry.peerId === undefined) return null;
   return presenceOf(byServer, entry.target.channelId, entry.peerId);
 }
@@ -190,6 +283,19 @@ function escape(text: string): string {
 
 const unreadRank = (badge: Badge) => (badge.count > 0 ? 2 : badge.dot ? 1 : 0);
 
+/** How well an entry matches: by its name, a person also by their other
+ * names. A setting takes no letters with gaps, which some word nearly always
+ * has; the start of one of its keywords counts as the start of a word. */
+function entryScore(entry: SwitchEntry, query: string): number | null {
+  const names = [entry.label, ...(entry.aliases ?? [])];
+  const scores = names.flatMap((name) => matchScore(query, name) ?? []);
+  if (entry.kind !== "setting")
+    return scores.length > 0 ? Math.max(...scores) : null;
+  const byKeyword = matchScore(query, entry.keywords ?? "") ?? 0;
+  const best = Math.max(scores[0] ?? 0, byKeyword >= 3 ? 3 : 0);
+  return best >= 2 ? best : null;
+}
+
 /**
  * The entries that match, best first; unread ones lead among equals, so
  * the empty query lists what is new. At most `limit`.
@@ -197,16 +303,12 @@ const unreadRank = (badge: Badge) => (badge.count > 0 ? 2 : badge.dot ? 1 : 0);
 export function rankEntries<Entry extends SwitchEntry>(
   entries: readonly Entry[],
   query: string,
-  limit = 50,
+  limit = SHOWN,
 ): Entry[] {
   return entries
     .flatMap((entry, index) => {
-      const scores = [entry.label, entry.alias ?? ""].flatMap((label) => {
-        const score = label ? matchScore(query, label) : null;
-        return score === null ? [] : [score];
-      });
-      if (scores.length === 0) return [];
-      return [{ entry, score: Math.max(...scores), index }];
+      const score = entryScore(entry, query);
+      return score === null ? [] : [{ entry, score, index }];
     })
     .sort(
       (a, b) =>
@@ -219,17 +321,92 @@ export function rankEntries<Entry extends SwitchEntry>(
     .map(({ entry }) => entry);
 }
 
+/** What a query's first character narrows the switcher to. */
+const PREFIXES: ReadonlyMap<string, readonly SwitchEntry["kind"][]> = new Map([
+  ["#", ["text"]],
+  ["!", ["voice"]],
+  ["*", ["server"]],
+  ["@", ["dm", "person"]],
+]);
+
+/** People without a direct message a word lists; "@" lists more. */
+const PEOPLE_SHOWN = 10;
+
+/** `ranked` with at most `PEOPLE_SHOWN` people. */
+function fewPeople(ranked: readonly SwitchEntry[]): SwitchEntry[] {
+  let people = 0;
+  return ranked.filter(
+    ({ kind }) => kind !== "person" || ++people <= PEOPLE_SHOWN,
+  );
+}
+
+/** What the empty query lists: people and settings come with a word. */
+const isPlace = ({ kind }: SwitchEntry) =>
+  kind !== "person" && kind !== "setting";
+
+/** Recent places the empty query lists. */
+const RECENT_SHOWN = 8;
+
+/**
+ * The entries while nothing is typed: what is unread, then "Alles als gelesen
+ * markieren", the places opened last and the rest as it comes. Without an
+ * unread mark (what is unread is open or muted) the recent places lead, or
+ * the first of the rest, and the action follows them: Enter never marks
+ * everything read while there is a place to open (GEL-734).
+ */
+function unsearched(
+  entries: readonly SwitchEntry[],
+  recent: readonly string[],
+  limit = SHOWN,
+): SwitchEntry[] {
+  const action = entries.filter((entry) => entry.kind === "action");
+  const places = entries.filter((entry) => entry.kind !== "action");
+  const unread = rankEntries(
+    places.filter((entry) => unreadRank(entry.badge) > 0),
+    "",
+    limit - action.length,
+  );
+  const visited = recent
+    .flatMap(
+      (id) =>
+        places.find(
+          ({ target, badge }) =>
+            "channelId" in target &&
+            target.channelId === id &&
+            unreadRank(badge) === 0,
+        ) ?? [],
+    )
+    .slice(0, RECENT_SHOWN);
+  const lead =
+    [unread, visited].find((some) => some.length > 0) ?? places.slice(0, 1);
+  return [...new Set([...lead, ...action, ...visited, ...places])].slice(
+    0,
+    limit,
+  );
+}
+
 /**
  * What the switcher lists for `query`: the entries that match and, for an
  * invite, the way to it. A link leads. A bare code comes last, as an
- * ordinary word of 12 letters can look like one. `origin` is this app's own.
+ * ordinary word of 12 letters can look like one. `recent` are the channels
+ * opened last, newest first; `origin` is this app's own.
  */
 export function switcherResults(
   entries: readonly SwitchEntry[],
   query: string,
+  recent: readonly string[],
   origin: string,
 ): SwitchEntry[] {
-  const ranked = rankEntries(entries, query);
+  const kinds = PREFIXES.get(query.charAt(0));
+  const text = kinds ? query.slice(1) : query;
+  const listed = kinds
+    ? entries.filter(({ kind }) => kinds.includes(kind))
+    : entries;
+  const ranked = !text.trim()
+    ? unsearched(kinds ? listed : listed.filter(isPlace), recent)
+    : kinds
+      ? rankEntries(listed, text)
+      : fewPeople(rankEntries(listed, text, Infinity)).slice(0, SHOWN);
   const parsed = parseInvite(query, origin);
   if ("code" in parsed) {
     const open: SwitchEntry = {

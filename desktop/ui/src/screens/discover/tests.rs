@@ -34,7 +34,7 @@ fn listing(
     json!({
         "server_id": id, "name": name, "icon_url": null,
         "description": format!("Über {name}."), "language": language,
-        "member_count": 3, "join_mode": mode, "member": member, "request": request,
+        "topic": "other", "message_required": false, "member_count": 3, "join_mode": mode, "member": member, "request": request,
         "retry_at": if request == json!("declined") { json!("2026-11-18T10:00:00Z") } else { Value::Null },
     })
 }
@@ -83,9 +83,12 @@ fn answer(enabled: bool, sent: &Sent, method: &str, path: &str, body: &str) -> O
                 {"code": "de", "name": "Deutsch", "listings": 5},
                 {"code": "en", "name": "English", "listings": 1},
                 {"code": "es", "name": "Español", "listings": 0}
-            ]
+            ],
+            "topics": []
         }))),
-        ("GET", "/directory") => Some(Reply::json(json!({"enabled": false, "languages": []}))),
+        ("GET", "/directory") => Some(Reply::json(
+            json!({"enabled": false, "languages": [], "topics": []}),
+        )),
         ("GET", "/directory/listings") if enabled => Some(Reply::json(
             json!({"listings": rows(), "next_offset": null}),
         )),
@@ -171,7 +174,8 @@ fn the_rows_offer_what_the_caller_can_do() {
     );
     // "Deutsch · 3 Mitglieder" under the rows; the sidebar lists only the
     // languages with listings.
-    harness.get_by_role_and_label(Role::Button, "Alle");
+    let all = harness.query_all_by_role_and_label(Role::Button, "Alle");
+    assert_eq!(all.count(), 2, "of the languages and of the topics");
     harness.get_by_role_and_label(Role::Button, "English");
     assert!(harness.query_by_label("Español").is_none());
     // The rail's tile is there and marks the page.
@@ -418,16 +422,4 @@ fn a_topic_filters_next_to_the_language() {
         Route::Discover(DiscoverSearch::new(None, Some("de"), Some("music")))
     );
     assert!(api.asked("GET /api/directory/listings?language=de&topic=music"));
-}
-
-/// A v0.29 server has no topics: there is no filter for them (remove in
-/// v0.31).
-#[test]
-fn a_server_without_topics_gets_no_topic_filter() {
-    let _config = TempConfig::new("discover-no-topics");
-    let api = api(true, Arc::default());
-    let mut harness = launcher(&api, "/discover");
-    wait_for_label(&mut harness, "English");
-    harness.get_by_role_and_label(Role::Heading, "Sprache");
-    assert!(harness.query_by_label("Thema").is_none());
 }

@@ -8,7 +8,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use crate::app::testkit::{
     FakeApi, Reply, launcher, wait_for, wait_for_label, wait_for_path, wait_for_text,
 };
-use crate::app::testkit::{click, click_role, click_role_now};
+use crate::app::testkit::{click, click_role, click_role_now, wait_until_idle};
 use crate::platform::paths::testing::TempConfig;
 
 /// A 429 with `Retry-After: 30` for `path`.
@@ -876,8 +876,10 @@ fn the_passkey_button_shows_when_the_server_takes_passkeys() {
     });
     let mut harness = launcher(&older, "/login");
     wait_for_label(&mut harness, "E-Mail-Adresse");
-    harness.run_steps(10);
-    assert!(older.saw("GET /auth/providers"));
+    wait_for(&mut harness, "the question for the providers", |_| {
+        older.saw("GET /auth/providers")
+    });
+    wait_until_idle(&mut harness);
     assert!(harness.query_by_label("Mit Passkey anmelden").is_none());
 
     let api = FakeApi::start(false, |method, at, _| passkeys(method, at));
@@ -892,7 +894,7 @@ fn the_passkey_button_shows_when_the_server_takes_passkeys() {
     );
     let mut harness = launcher(&api, "/register");
     wait_for_label(&mut harness, "E-Mail-Adresse");
-    harness.run_steps(10);
+    wait_until_idle(&mut harness);
     assert!(harness.query_by_label("Mit Passkey anmelden").is_none());
     let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
     let mut harness = launcher(&api, "/login");
@@ -997,6 +999,7 @@ fn the_passkey_card_waits_for_the_browser_and_can_give_up() {
     wait_for_label(&mut harness, "Mit Passkey anmelden");
     click(&mut harness, "Mit Passkey anmelden");
     wait_for_label(&mut harness, "Melde dich im Browser mit deinem Passkey an.");
+    wait_for(&mut harness, "the browser", |_| !opened.lock().is_empty());
     assert_eq!(opened.lock().len(), 1);
     assert!(
         harness
@@ -2248,17 +2251,6 @@ fn a_paused_server_says_so_without_a_session() {
     wait_for_label(&mut harness, "Erneut versuchen");
     assert!(painted(&harness, "Beitritt gerade pausiert"));
     assert!(!painted(&harness, "Spieleabend"));
-}
-
-/// A v0.29 server has no public preview: registration comes first.
-/// remove in v0.31
-#[test]
-fn an_older_server_leads_a_signed_out_invite_to_registration() {
-    let _config = TempConfig::new("auth-invite-signed-out-v029");
-    let (_api, mut harness) = signed_out_invite(|| Reply::error(404, "not_found"));
-    wait_for_path(&mut harness, "/register");
-    let back = Some("/invite/k7xm2pqrstuv".to_owned());
-    assert_eq!(way_back(&mut harness).1, back);
 }
 
 /// Before sign-in: "Deutsch · English" under the card (GEL-246).

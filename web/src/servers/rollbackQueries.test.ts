@@ -87,6 +87,13 @@ const server = (id: string, name = id): Server => ({
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id,
   name,
   owner_id: "lena",
@@ -107,6 +114,9 @@ const detail: ServerDetail = {
   members: [member("lena"), member("jonas"), member("mira"), member("tom")],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 
 const json = (body: unknown, status = 200) =>
@@ -621,6 +631,8 @@ const role = (id: string): ServerRole => ({
   position: 0,
   hoist: false,
   mentionable: false,
+  self_assignable: false,
+  description: null,
   created_at,
 });
 

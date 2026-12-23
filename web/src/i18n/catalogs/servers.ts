@@ -75,6 +75,12 @@ export const servers = defineCatalog(
     "channel.kindVoice": "Sprache",
     "channel.kindVoiceHint": "Reden, Kamera, Live",
     "channel.savedAs": "Wird gespeichert als #{name}",
+    "channel.nameInUse": "Es gibt schon einen Kanal mit diesem Namen",
+    // GEL-186: what a channel is for.
+    "channel.topicLabel": "Thema",
+    "channel.topicHint":
+      "Steht oben im Chat des Kanals. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten, benachrichtigt wird niemand.",
+    "channel.topicOpen": "Ganzes Thema anzeigen",
     "channel.categoryLabel": "Kategorie",
     "channel.noCategory": "Ohne Kategorie",
     // GEL-158: what a voice channel allows.
@@ -177,7 +183,6 @@ export const servers = defineCatalog(
     "expiry.expired": "abgelaufen",
 
     "overview.label": "Übersicht",
-    "overview.search": "Springen zu …",
     "overview.greetingMorning": "Guten Morgen, {name}",
     "overview.greetingDay": "Guten Tag, {name}",
     "overview.greetingEvening": "Guten Abend, {name}",
@@ -247,6 +252,7 @@ export const servers = defineCatalog(
     "error.categoryNotDeleted": "Kategorie nicht gelöscht.",
     "error.channelNotCreated": "Kanal nicht erstellt.",
     "error.channelNotSaved": "Kanal nicht gespeichert.",
+    "error.notMoved": "Nicht verschoben.",
     "error.channelNotDeleted": "Kanal nicht gelöscht.",
     "error.inviteNotRevoked": "Einladung nicht widerrufen.",
     "error.memberNotKicked": "Mitglied nicht entfernt.",
@@ -392,6 +398,11 @@ export const servers = defineCatalog(
     "channel.kindVoice": "Voice",
     "channel.kindVoiceHint": "Talk, camera, Live",
     "channel.savedAs": "Will be saved as #{name}",
+    "channel.nameInUse": "A channel with this name already exists",
+    "channel.topicLabel": "Topic",
+    "channel.topicHint":
+      "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.",
+    "channel.topicOpen": "Show the whole topic",
     "channel.categoryLabel": "Category",
     "channel.noCategory": "No category",
     "channel.userLimitLabel": "User limit",
@@ -479,7 +490,6 @@ export const servers = defineCatalog(
     "expiry.expired": "expired",
 
     "overview.label": "Overview",
-    "overview.search": "Jump to …",
     "overview.greetingMorning": "Good morning, {name}",
     "overview.greetingDay": "Good afternoon, {name}",
     "overview.greetingEvening": "Good evening, {name}",
@@ -545,6 +555,7 @@ export const servers = defineCatalog(
     "error.categoryNotDeleted": "Category not deleted.",
     "error.channelNotCreated": "Channel not created.",
     "error.channelNotSaved": "Channel not saved.",
+    "error.notMoved": "Not moved.",
     "error.channelNotDeleted": "Channel not deleted.",
     "error.inviteNotRevoked": "Invite not revoked.",
     "error.memberNotKicked": "Member not removed.",

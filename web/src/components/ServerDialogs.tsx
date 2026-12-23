@@ -4,7 +4,14 @@
 // moment the form is valid.
 
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 import { fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
@@ -18,6 +25,8 @@ import {
   parseInvite,
   type InviteInputError,
 } from "../servers/inviteCode.ts";
+import { memberPicture } from "../people/displayName.ts";
+import { copyName, nameInUse, showInList } from "../servers/newChannel.ts";
 import { useNewServer } from "../servers/newServer.ts";
 import {
   isPendingId,
@@ -44,6 +53,7 @@ import {
   sendAccessOf,
   type AccessSelection,
 } from "../servers/roles.ts";
+import { knowsTopics, TOPIC_MAX } from "../servers/topic.ts";
 import type {
   Category,
   Channel,
@@ -52,6 +62,8 @@ import type {
   ServerDetail,
 } from "../servers/types.ts";
 import { ownOrigin } from "../messages/appLinks.ts";
+import { channelOptions } from "../messages/channelLinks.ts";
+import { mentionRoles } from "../messages/mentions.ts";
 import { OWN_REQUESTS_PATH } from "../messages/notify.ts";
 import { serverSettingsSections } from "../pages/serverSettingsSections.ts";
 import {
@@ -69,14 +81,22 @@ import {
   PlusIcon,
   SpeakerIcon,
 } from "./Icons.tsx";
+import { MentionContext } from "./mentionContext.ts";
+import {
+  MessageTextField,
+  useMessageText,
+  useWhenTextReady,
+} from "./MessageTextField.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { requestClose } from "./modalClose.ts";
+import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { SubmitButton } from "./SubmitButton.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
 import { FormField } from "./ui/FormField.tsx";
 import { RadioCard } from "./ui/RadioCard.tsx";
 import { Select } from "./ui/Select.tsx";
+import "./channelTopic.css";
 import "./invite.css";
 
 // ---------------------------------------------------------------------------
@@ -507,6 +527,8 @@ type Lists = { access: AccessSelection; send: AccessSelection };
 
 export type ChannelDialogState =
   | { mode: "create"; categoryId: string | null; kind?: ChannelKind }
+  /** The create dialog with what `channel` has (GEL-178). */
+  | { mode: "duplicate"; channel: Channel }
   | { mode: "edit"; channel: Channel };
 
 export function ChannelDialog({
@@ -525,14 +547,53 @@ export function ChannelDialog({
   return (
     <Modal open={state !== null} onClose={onClose} title={title} dirty={dirty}>
       {state ? (
-        <ChannelForm
-          server={server}
-          state={state}
-          onClose={onClose}
-          onDirty={setDirty}
-        />
+        <NamesInTopic server={server}>
+          <ChannelForm
+            server={server}
+            state={state}
+            onClose={onClose}
+            onDirty={setDirty}
+          />
+        </NamesInTopic>
       ) : null}
     </Modal>
+  );
+}
+
+/** Whom and what the topic can name: all of the server, as nobody is
+ * notified. */
+function NamesInTopic({
+  server,
+  children,
+}: {
+  server: ServerDetail;
+  children: ReactNode;
+}) {
+  const mentions = useMemo(() => {
+    const members = server.members.map((m) => ({
+      id: m.user_id,
+      name: m.name,
+      username: m.username,
+      avatar_url: memberPicture(m),
+    }));
+    return {
+      members,
+      mentionable: members,
+      roles: mentionRoles(server).map((role) => ({
+        ...role,
+        mentionable: true,
+      })),
+      channels: channelOptions(server),
+      me: undefined,
+      keywords: false,
+    };
+  }, [server]);
+  return (
+    <MentionContext.Provider value={mentions}>
+      <ServerEmojiContext.Provider value={server.emoji}>
+        {children}
+      </ServerEmojiContext.Provider>
+    </MentionContext.Provider>
   );
 }
 
@@ -551,13 +612,18 @@ function ChannelForm({
   const tc = useT(common);
   const navigate = useNavigate();
   const editing = state.mode === "edit" ? state.channel : null;
-  const [initialName] = useState(editing?.name ?? "");
+  const copied = state.mode === "duplicate" ? state.channel : null;
+  // The channel the dialog opens with; none for a new one from scratch.
+  const source = editing ?? copied;
+  const [initialName] = useState(() =>
+    copied ? copyName(copied, server.channels) : (editing?.name ?? ""),
+  );
   const [name, setName] = useState(initialName);
   const [kind, setKind] = useState<ChannelKind>(
-    state.mode === "edit" ? state.channel.kind : (state.kind ?? "text"),
+    state.mode === "create" ? (state.kind ?? "text") : state.channel.kind,
   );
   const [categoryId, setCategoryId] = useState<string>(
-    (state.mode === "edit" ? state.channel.category_id : state.categoryId) ??
+    (state.mode === "create" ? state.categoryId : state.channel.category_id) ??
       "",
   );
   const { errors, clearField, setFields } = useFormErrors();
@@ -573,9 +639,10 @@ function ChannelForm({
 
   // Who sees it ("Alle Mitglieder", `null`, unless limited) and who writes
   // or speaks (GEL-92). A new channel starts with its category's lists
-  // (GEL-95) until either field is edited; an edit starts with the channel's.
+  // (GEL-95) until either field is edited; an edit or a copy starts with the
+  // channel's.
   const [initial] = useState<Lists | null>(
-    editing ? { access: accessOf(editing), send: sendAccessOf(editing) } : null,
+    source ? { access: accessOf(source), send: sendAccessOf(source) } : null,
   );
   const [own, setOwn] = useState(initial);
   const fromCategory: Lists = {
@@ -586,21 +653,27 @@ function ChannelForm({
   const baseline = initial ?? fromCategory;
   const setAccess = (next: AccessSelection) => setOwn({ access: next, send });
   const setSend = (next: AccessSelection) => setOwn({ access, send: next });
-  // What a voice channel allows (GEL-158).
-  const [voice] = useState(() =>
-    editing?.kind === "voice"
+  // What a voice channel allows (GEL-158); a copy that is made a text
+  // channel has none of it.
+  const [sourceVoice] = useState(() =>
+    source?.kind === "voice"
       ? {
-          limit: editing.user_limit ? String(editing.user_limit) : "",
-          quality: editing.audio_quality,
+          limit: source.user_limit ? String(source.user_limit) : "",
+          quality: source.audio_quality,
         }
       : null,
   );
+  const voice = kind === "voice" ? sourceVoice : null;
   const [limit, setLimit] = useState(voice?.limit ?? "");
   const [quality, setQuality] = useState<ChannelAudioQuality>(
     voice?.quality ?? "standard",
   );
+  const [savedTopic] = useState(source?.topic ?? "");
+  const topicChanged = () => clearField("topic");
+  const topic = useMessageText(savedTopic, TOPIC_MAX, topicChanged);
   const dirty =
     name !== initialName ||
+    topic.dirty ||
     !sameAccess(access, baseline.access) ||
     !sameAccess(send, baseline.send) ||
     (voice !== null && (limit !== voice.limit || quality !== voice.quality));
@@ -622,14 +695,36 @@ function ChannelForm({
     : undefined;
 
   const preview = kind === "text" ? slugifyChannelName(name) : name.trim();
+  const nameHint = [
+    kind === "text" && preview && preview !== name.trim()
+      ? t("channel.savedAs", { name: preview })
+      : null,
+    nameInUse(name, kind, server.channels, editing?.id)
+      ? t("channel.nameInUse")
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
-  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  /** A new text channel opens, a new voice channel is shown in the channel
+   * list; neither once the user has gone elsewhere. */
+  const showCreated = (channel: Channel, from: string) => {
+    if (window.location.pathname !== from) return;
+    if (channel.kind === "voice") showInList(channel.id);
+    else
+      void navigate({
+        to: "/s/$serverId/c/$channelId",
+        params: { serverId: server.id, channelId: channel.id },
+      });
+  };
+
+  const submit = useWhenTextReady(topic, () => {
     const code = validateChannelName(name, kind);
-    const userLimit = parseUserLimit(limit);
-    if (code || userLimit === undefined) {
+    const userLimit = voice ? parseUserLimit(limit) : null;
+    if (code || topic.code || userLimit === undefined) {
       setFields({
         ...(code && { name: fieldMessage("name", code) }),
+        ...(topic.code && { topic: fieldMessage("topic", topic.code) }),
         ...(userLimit === undefined && {
           user_limit: t("channel.userLimitInvalid"),
         }),
@@ -647,151 +742,181 @@ function ChannelForm({
       roles: server.roles,
       members: server.members,
       voice: voice && {
-        ...(limit !== voice.limit && { user_limit: userLimit }),
-        ...(quality !== voice.quality && { audio_quality: quality }),
+        ...((copied || limit !== voice.limit) && { user_limit: userLimit }),
+        ...((copied || quality !== voice.quality) && {
+          audio_quality: quality,
+        }),
       },
+      ...(topic.dirty
+        ? { topic: topic.wire }
+        : copied && savedTopic && { topic: savedTopic }),
     });
     if (request.mode === "edit") {
       update.mutate({ id: request.id, patch: request.patch });
     } else {
-      create.mutate(request.input);
+      const from = window.location.pathname;
+      // The form is gone by the time the server answers. A failure shows
+      // its own toast.
+      create.mutateAsync(request.input).then(
+        (channel) => showCreated(channel, from),
+        () => undefined,
+      );
     }
     onClose();
+  });
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    submit();
   };
 
   return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
-      {!editing ? (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="ui-label mb-2">{t("channel.kindLegend")}</legend>
-          <div className="grid grid-cols-2 gap-2">
-            {(
-              [
-                ["text", t("channel.kindText"), t("channel.kindTextHint")],
-                ["voice", t("channel.kindVoice"), t("channel.kindVoiceHint")],
-              ] as const
-            ).map(([value, label, hint]) => (
-              <RadioCard
-                key={value}
-                name="kind"
-                value={value}
-                checked={kind === value}
-                onChange={() => setKind(value)}
-                label={
-                  <span className="flex items-center gap-1.5">
-                    {value === "text" ? (
-                      <HashIcon size={14} />
-                    ) : (
-                      <SpeakerIcon size={14} />
-                    )}
-                    {label}
-                  </span>
-                }
-                description={hint}
-              />
-            ))}
-          </div>
-        </fieldset>
-      ) : null}
-      <Field
-        id="channel-name"
-        label={t("form.nameLabel")}
-        type="text"
-        autoFocus
-        maxLength={100}
-        value={name}
-        onChange={(event) => {
-          setName(event.target.value);
-          clearField("name");
-        }}
-        error={errors.fields.name}
-        hint={
-          kind === "text" && preview && preview !== name.trim()
-            ? t("channel.savedAs", { name: preview })
-            : undefined
-        }
-      />
-      <FormField id="channel-category" label={t("channel.categoryLabel")}>
-        <Select
-          id="channel-category"
-          value={parentId}
-          onChange={(event) => setCategoryId(event.target.value)}
-        >
-          <option value="">{t("channel.noCategory")}</option>
-          {categories.map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name}
-            </option>
-          ))}
-        </Select>
-      </FormField>
-      {voice ? (
-        <>
-          <Field
-            id="channel-user-limit"
-            label={t("channel.userLimitLabel")}
-            hint={t("channel.userLimitHint")}
-            type="text"
-            inputMode="numeric"
-            placeholder={t("channel.userLimitNone")}
-            value={limit}
-            onChange={(event) => {
-              setLimit(event.target.value);
-              clearField("user_limit");
-            }}
-            error={errors.fields.user_limit}
-          />
-          <FormField
-            id="channel-quality"
-            label={t("channel.qualityLabel")}
-            hint={t(`channel.qualityHint.${quality}`)}
-          >
-            <Select
-              id="channel-quality"
-              aria-describedby="channel-quality-hint"
-              value={quality}
-              onChange={(event) =>
-                setQuality(event.target.value as ChannelAudioQuality)
-              }
-            >
-              {(["standard", "high", "music"] as const).map((value) => (
-                <option key={value} value={value}>
-                  {t(`channel.quality.${value}`)}
-                </option>
+    <>
+      <form onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
+        {!editing ? (
+          <fieldset className="flex flex-col gap-2">
+            <legend className="ui-label mb-2">{t("channel.kindLegend")}</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ["text", t("channel.kindText"), t("channel.kindTextHint")],
+                  ["voice", t("channel.kindVoice"), t("channel.kindVoiceHint")],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <RadioCard
+                  key={value}
+                  name="kind"
+                  value={value}
+                  checked={kind === value}
+                  onChange={() => setKind(value)}
+                  label={
+                    <span className="flex items-center gap-1.5">
+                      {value === "text" ? (
+                        <HashIcon size={14} />
+                      ) : (
+                        <SpeakerIcon size={14} />
+                      )}
+                      {label}
+                    </span>
+                  }
+                  description={hint}
+                />
               ))}
-            </Select>
-          </FormField>
-        </>
-      ) : null}
-      <ChannelAccessField
-        server={server}
-        list="see"
-        value={access}
-        onChange={setAccess}
-        onManageRoles={manageRoles}
-      />
-      {access !== null ? (
-        <ChannelAccessMembers
+            </div>
+          </fieldset>
+        ) : null}
+        <Field
+          id="channel-name"
+          label={t("form.nameLabel")}
+          type="text"
+          autoFocus
+          maxLength={100}
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            clearField("name");
+          }}
+          error={errors.fields.name}
+          hint={nameHint || undefined}
+        />
+        {knowsTopics(server.channels) ? (
+          <div className="channel-topic-field">
+            <MessageTextField
+              text={topic}
+              label={t("channel.topicLabel")}
+              hint={t("channel.topicHint")}
+              error={
+                topic.code
+                  ? fieldMessage("topic", topic.code)
+                  : errors.fields.topic
+              }
+              rows={2}
+              onChange={topicChanged}
+            />
+          </div>
+        ) : null}
+        <FormField id="channel-category" label={t("channel.categoryLabel")}>
+          <Select
+            id="channel-category"
+            value={parentId}
+            onChange={(event) => setCategoryId(event.target.value)}
+          >
+            <option value="">{t("channel.noCategory")}</option>
+            {categories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        {voice ? (
+          <>
+            <Field
+              id="channel-user-limit"
+              label={t("channel.userLimitLabel")}
+              hint={t("channel.userLimitHint")}
+              type="text"
+              inputMode="numeric"
+              placeholder={t("channel.userLimitNone")}
+              value={limit}
+              onChange={(event) => {
+                setLimit(event.target.value);
+                clearField("user_limit");
+              }}
+              error={errors.fields.user_limit}
+            />
+            <FormField
+              id="channel-quality"
+              label={t("channel.qualityLabel")}
+              hint={t(`channel.qualityHint.${quality}`)}
+            >
+              <Select
+                id="channel-quality"
+                aria-describedby="channel-quality-hint"
+                value={quality}
+                onChange={(event) =>
+                  setQuality(event.target.value as ChannelAudioQuality)
+                }
+              >
+                {(["standard", "high", "music"] as const).map((value) => (
+                  <option key={value} value={value}>
+                    {t(`channel.quality.${value}`)}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          </>
+        ) : null}
+        <ChannelAccessField
           server={server}
+          list="see"
           value={access}
           onChange={setAccess}
+          onManageRoles={manageRoles}
         />
-      ) : null}
-      <ChannelSeenBy server={server} value={access} />
-      <ChannelAccessField
-        server={server}
-        list={kind === "voice" ? "speak" : "write"}
-        value={send}
-        onChange={setSend}
-        onManageRoles={manageRoles}
-      />
-      <FormError message={errors.form} reference={errors.reference} />
-      <div className="flex justify-end gap-2">
-        <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
-        <SubmitButton pending={false} pendingLabel="">
-          {editing ? tc("save") : t("form.create")}
-        </SubmitButton>
-      </div>
-    </form>
+        {access !== null ? (
+          <ChannelAccessMembers
+            server={server}
+            value={access}
+            onChange={setAccess}
+          />
+        ) : null}
+        <ChannelSeenBy server={server} value={access} />
+        <ChannelAccessField
+          server={server}
+          list={kind === "voice" ? "speak" : "write"}
+          value={send}
+          onChange={setSend}
+          onManageRoles={manageRoles}
+        />
+        <FormError message={errors.form} reference={errors.reference} />
+        <div className="flex justify-end gap-2">
+          <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
+          <SubmitButton pending={false} pendingLabel="">
+            {editing ? tc("save") : t("form.create")}
+          </SubmitButton>
+        </div>
+      </form>
+      {topic.suggestions.dialog}
+    </>
   );
 }

@@ -13,6 +13,8 @@ import { useReadState, useReadingChannel } from "./readState.ts";
 export type BadgeScope = {
   channelId?: string;
   serverId?: string;
+  /** The servers of a folder on the rail (GEL-192), added up. */
+  serverIds?: ReadonlySet<string>;
   dms?: boolean;
   /** Conversations left out of the sum: the DM button skips those the rail
    * shows as avatars (GEL-65). */
@@ -26,6 +28,7 @@ export type BadgeScope = {
 export function useBadge({
   channelId,
   serverId,
+  serverIds,
   dms = false,
   except,
 }: BadgeScope): Badge {
@@ -41,7 +44,9 @@ export function useBadge({
           ? row.channel_id === channelId
           : dms
             ? row.server_id === null
-            : row.server_id === serverId,
+            : serverIds
+              ? row.server_id !== null && serverIds.has(row.server_id)
+              : row.server_id === serverId,
       )
       .map((row) => badgeOf(row, reading, now)),
   );

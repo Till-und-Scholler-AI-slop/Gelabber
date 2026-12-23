@@ -40,14 +40,19 @@ import { PresenceModeMenu } from "./PresenceModeMenu.tsx";
 import { StatusEditor, type StatusErrors } from "./StatusEditor.tsx";
 import { Button } from "./ui/Button.tsx";
 import { InlineStatus } from "./ui/InlineStatus.tsx";
+import { openShortcutSheet } from "./shortcutSheetOpen.ts";
 import { Popover } from "./ui/Popover.tsx";
+import { useMediaQuery } from "./useMediaQuery.ts";
 import { useInlineStatus } from "./ui/useInlineStatus.ts";
 import { statusLine, statusPatch } from "../profile/status.ts";
 import { ownPresence, panelSubtitle, presenceLine } from "./userPresence.ts";
 import { useT } from "../i18n/catalog.ts";
+import { useCurrentLocale } from "../i18n/locale.ts";
+import { helpUrl } from "../public/urls.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { DEFAULT_OPERATOR_PAGE } from "../operator/areas.ts";
+import { useSettingsEntry } from "../pages/lastSettingsArea.ts";
 import { useOperatorOverview } from "../operator/queries.ts";
 import { openFeedbackDialog } from "../feedback/dialogStore.ts";
 import { useInstallation } from "../pwa/install.ts";
@@ -87,6 +92,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
   // Messages saved for later (GEL-120), with a dot while a reminder is due.
   const marks = useMarks().data;
   const due = dueCount(marks);
+  const entry = useSettingsEntry();
   if (!user) return null;
 
   return (
@@ -178,11 +184,9 @@ export function UserPanel({ contextId }: { contextId?: string }) {
             ) : null}
           </button>
         ) : null}
-        {/* Always Settings, in a call too: the call's own settings are in
-            the voice room and in Settings → Audio (#570). */}
         <Link
           to="/settings/$area"
-          params={{ area: "appearance" }}
+          params={{ area: entry }}
           className="shell-icon-button"
           aria-label={t("userPanel.settings")}
           title={t("userPanel.settings")}
@@ -230,6 +234,8 @@ export function AccountMenu({
   const standalone = useInstallation((state) => state.standalone);
   const desktop = useInstallation((state) => state.desktop);
   const several = useSeveralAccounts();
+  const locale = useCurrentLocale();
+  const touchOnly = useMediaQuery("(hover: none) and (pointer: coarse)");
   const navigate = useNavigate();
   return (
     <div
@@ -277,6 +283,26 @@ export function AccountMenu({
           ) : null}
         </button>
       ) : null}
+      {touchOnly ? null : (
+        <button
+          type="button"
+          role="menuitem"
+          className="shell-menu-item"
+          onClick={() => onDialog(openShortcutSheet)}
+        >
+          {t("shortcuts.title")}
+        </button>
+      )}
+      <a
+        href={helpUrl(locale)}
+        target="_blank"
+        rel="noopener"
+        role="menuitem"
+        className="shell-menu-item"
+        onClick={onDone}
+      >
+        {t("userPanel.help")}
+      </a>
       {desktop ? (
         <Link
           to="/settings/$area"

@@ -99,7 +99,10 @@ export const notifications = defineCatalog(
       "Stumm: kein Zähler, keine Benachrichtigung und kein Ton.",
     "dialog.muteHint.channel":
       "Stumm: kein Punkt, keine Benachrichtigung und kein Ton. @Erwähnungen zählen weiter.",
+    "dialog.muteHint.category":
+      "Stumm: kein Punkt, keine Benachrichtigung und kein Ton. @Erwähnungen zählen weiter. Kanäle mit eigener Stufe bleiben laut.",
     "dialog.serverMuted": "Der ganze Server ist gerade stumm.",
+    "dialog.categoryMuted": "Die ganze Kategorie ist gerade stumm.",
     "dialog.levelLegend": "Benachrichtigen bei",
     "dialog.voiceLegend": "Sprachkanäle",
     "voice.call": "Push, wenn ein Anruf beginnt",
@@ -115,8 +118,14 @@ export const notifications = defineCatalog(
     "mentions.suppressEveryone": "@everyone und @here ignorieren",
     "mentions.suppressEveryone.hint":
       "Solche Nachrichten benachrichtigen dich nicht und zählen nicht als Erwähnung. Mit @Name oder über eine deiner Rollen erreicht man dich weiter.",
-    "dialog.channelsLegend": "Kanäle mit eigener Einstellung",
-    "channels.none": "Alle Kanäle folgen dem Server.",
+    "dialog.channelsLegend": "Kategorien und Kanäle mit eigener Einstellung",
+    "dialog.allSettings": "Alle Benachrichtigungseinstellungen",
+    "servers.title": "Server",
+    "servers.none":
+      "Noch kein Server hat eine eigene Einstellung. Du legst sie im Menü eines Servers fest.",
+    "servers.change": "Ändern",
+    "servers.changeLabel": "Benachrichtigungen von {name} ändern",
+    "channels.none": "Alle Kategorien und Kanäle folgen dem Server.",
     "channels.reset": "Zurücksetzen",
     "channels.resetLabel": "{name} zurücksetzen",
 
@@ -148,6 +157,7 @@ export const notifications = defineCatalog(
     "level.none": "Nichts",
     "level.none.hint": "Keine Benachrichtigungen, kein Zähler",
     "level.inherit": "Wie der Server ({level})",
+    "level.inheritCategory": "Wie die Kategorie ({level})",
     "level.serverDefault": "Server-Standard: {level}",
 
     "muted.until": "Stumm bis {until}",
@@ -251,7 +261,10 @@ export const notifications = defineCatalog(
     "dialog.muteHint.dm": "Muted: no count, no notification and no sound.",
     "dialog.muteHint.channel":
       "Muted: no dot, no notification and no sound. @mentions still count.",
+    "dialog.muteHint.category":
+      "Muted: no dot, no notification and no sound. @mentions still count. Channels with their own level stay unmuted.",
     "dialog.serverMuted": "The whole server is muted right now.",
+    "dialog.categoryMuted": "The whole category is muted right now.",
     "dialog.levelLegend": "Notify me about",
     "dialog.voiceLegend": "Voice channels",
     "voice.call": "Push when a call begins",
@@ -267,8 +280,14 @@ export const notifications = defineCatalog(
     "mentions.suppressEveryone": "Ignore @everyone and @here",
     "mentions.suppressEveryone.hint":
       "Those messages neither notify you nor count as a mention. @Name or one of your roles still reaches you.",
-    "dialog.channelsLegend": "Channels with their own setting",
-    "channels.none": "Every channel follows the server.",
+    "dialog.channelsLegend": "Categories and channels with their own setting",
+    "dialog.allSettings": "All notification settings",
+    "servers.title": "Servers",
+    "servers.none":
+      "No server has its own setting yet. Set one in a server's menu.",
+    "servers.change": "Change",
+    "servers.changeLabel": "Change notifications of {name}",
+    "channels.none": "Every category and channel follows the server.",
     "channels.reset": "Reset",
     "channels.resetLabel": "Reset {name}",
 
@@ -300,6 +319,7 @@ export const notifications = defineCatalog(
     "level.none": "Nothing",
     "level.none.hint": "No notifications, no count",
     "level.inherit": "Same as the server ({level})",
+    "level.inheritCategory": "Same as the category ({level})",
     "level.serverDefault": "Server default: {level}",
 
     "muted.until": "Muted until {until}",

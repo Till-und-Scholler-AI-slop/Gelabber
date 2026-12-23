@@ -5,14 +5,31 @@
 
 import { typesText } from "./shellShortcuts.ts";
 
-let field: HTMLTextAreaElement | null = null;
+/** What a shortcut opens in the composer: its emoji picker, its GIF search
+ * or the file dialog (GEL-210). */
+export type ComposerTool = "emoji" | "gif" | "attach";
 
-/** Registers the composer's field while it is shown; returns the undo. */
-export function registerComposer(next: HTMLTextAreaElement): () => void {
+let field: HTMLTextAreaElement | null = null;
+let openTool: ((tool: ComposerTool) => void) | null = null;
+
+/** Registers the composer's field and what opens its tools while it is
+ * shown; returns the undo. */
+export function registerComposer(
+  next: HTMLTextAreaElement,
+  open: (tool: ComposerTool) => void,
+): () => void {
   field = next;
+  openTool = open;
   return () => {
-    if (field === next) field = null;
+    if (field !== next) return;
+    field = null;
+    openTool = null;
   };
+}
+
+/** Opens a tool of the open conversation's composer; without one, nothing. */
+export function openComposerTool(tool: ComposerTool): void {
+  openTool?.(tool);
 }
 
 /** Moves the keyboard into the composer; false where none is shown. */

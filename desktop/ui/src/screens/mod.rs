@@ -106,7 +106,6 @@ fn page(ui: &mut Ui, app: &mut AppCtx, state: &mut ScreenState) -> bool {
             Route::Discover(_) if discover::guard(ui.ctx(), app) == Some(false) => {
                 auth::not_found::show(ui, app)
             }
-            Route::OwnRequests if !discover::own::offered(app) => auth::not_found::show(ui, app),
             _ => {
                 shell::show(ui, app);
                 return false;

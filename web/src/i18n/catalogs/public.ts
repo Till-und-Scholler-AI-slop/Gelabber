@@ -1,8 +1,9 @@
 import { defineCatalog } from "../catalog.ts";
 
 // The public pages an instance can publish (src/public): the landing page,
-// the legal pages and the feedback form. They are static HTML built at build time in both
-// languages, so every text here ends up in a file, never in the app.
+// the legal pages, the feedback form and the help pages. They are static HTML
+// built at build time in both languages, so every text here ends up in a
+// file, never in the app.
 // `public` is reserved in strict code, so the binding has another name and
 // the export carries the file's.
 const publicPages = defineCatalog(
@@ -64,6 +65,72 @@ const publicPages = defineCatalog(
     "feedback.error.title": "Das hat nicht geklappt.",
     "feedback.error.body":
       "Dein Feedback wurde nicht verschickt. Vielleicht kamen von deinem Anschluss gerade zu viele Nachrichten, oder eine Angabe fehlte. <link>Versuch es später noch einmal</link>.",
+
+    // The help pages (GEL-206). What stands in „…“ is a label of the app;
+    // render.test.tsx looks each one up in the app's catalogs.
+    "meta.helpDescription":
+      "Kurze Anleitungen zu Mikrofon, Live und Einladungen in Gelabber.",
+    "help.index": "Hilfe",
+    "help.microphone": "Mikrofon",
+    "help.live": "Live gehen",
+    "help.invites": "Leute einladen",
+    "help.keys.title": "Tastenkürzel",
+    "help.keys.body":
+      "Klicke unten in der Seitenleiste auf deinen Namen und wähle „Tastenkürzel“. Dort stehen alle festen Tasten von Gelabber. Auf Handys und Tablets fehlt dieser Eintrag.",
+
+    "help.microphone.choose.title": "Mikrofon auswählen",
+    "help.microphone.choose.body":
+      "Öffne „Einstellungen“ und dort „Audio“. Bei „Mikrofon“ wählst du das Gerät aus. Zeigt der Browser keine Gerätenamen, klicke auf „Gerätenamen anzeigen“ und erlaube den Zugriff.",
+    "help.microphone.test.title": "Mikrofon testen",
+    "help.microphone.test.body":
+      "Klicke darunter auf „Mikrofon testen“ und dann auf „Test starten“. Sprich: Der Pegel muss sich bewegen. Der Test läuft nur auf deinem Gerät, niemand hört mit.",
+    "help.microphone.silent.title": "Die anderen hören dich nicht",
+    "help.microphone.silent.muted":
+      "Schau im Sprachkanal nach, ob du stummgeschaltet bist.",
+    "help.microphone.silent.ptt":
+      "Bei „Push-to-Talk“ sendet dein Mikrofon nur, solange du die Taste hältst. Ohne Taste bleibt es stumm. Die Taste legst du in den Einstellungen unter „Tastenkürzel“ fest.",
+    "help.microphone.silent.browser":
+      "Erlaube Gelabber in den Website-Einstellungen des Browsers den Zugriff auf dein Mikrofon.",
+    "help.microphone.silent.device":
+      "Prüfe den Stummschalter am Headset und ob ein anderes Programm das Mikrofon benutzt.",
+    "help.microphone.noise.title": "Hintergrundgeräusche",
+    "help.microphone.noise.body":
+      "Bei „Rauschfilter“ wählst du, wie viel gefiltert wird. „Stark“ entfernt auch mehr Tippen und Klicken, braucht aber mehr Rechenleistung. Für Musik wähle „Aus (Original / Musik)“.",
+
+    "help.live.start.title": "Bildschirm zeigen",
+    "help.live.start.join": "Tritt einem Sprachkanal bei.",
+    "help.live.start.open": "Klicke auf „Live“ und dann auf „Live gehen“.",
+    "help.live.start.source":
+      "Wähle einen Bildschirm oder ein Fenster, in manchen Browsern auch einen Tab.",
+    "help.live.start.who":
+      "Alle im Sprachkanal können zusehen. Lässt sich „Live gehen“ nicht anklicken, darfst du auf diesem Server nicht live gehen.",
+    "help.live.sound.title": "Ton",
+    "help.live.sound.body":
+      "Schalte im selben Menü „Ton mitsenden“ ein, bevor du startest. Im Browser wählst du den Ton zusätzlich im Freigabedialog aus. Je nach Browser und Quelle geht nur das Bild.",
+    "help.live.picture.title": "Bild",
+    "help.live.picture.body":
+      "Unter „Qualität“ stellst du Auflösung und Bildrate ein. Zeigst du Text, schalte „Text scharf halten“ ein: Bei schwacher Verbindung sinkt dann zuerst die Bildrate, nicht die Auflösung.",
+    "help.live.end.title": "Live beenden",
+    "help.live.end.body":
+      "Klicke auf „Live beenden“. Du bleibst im Sprachkanal.",
+    "help.live.phone.title": "Am Handy",
+    "help.live.phone.body":
+      "Im Browser am Handy kannst du zuschauen, aber nicht selbst live gehen.",
+
+    "help.invites.send.title": "Link verschicken",
+    "help.invites.send.body":
+      "Öffne das Menü des Servers und wähle „Leute einladen“. „Link kopieren“ kopiert den Einladungslink. Unter „An Freunde senden“ schickst du ihn als Direktnachricht.",
+    "help.invites.send.missing":
+      "Fehlt der Eintrag, darfst du auf diesem Server niemanden einladen.",
+    "help.invites.options.title": "Link begrenzen",
+    "help.invites.options.body":
+      "Unter „Link-Optionen ändern“ legst du fest, wann der Link abläuft und wie oft er nutzbar ist.",
+    "help.invites.revoke.title": "Link widerrufen",
+    "help.invites.revoke.body":
+      "Wer den Server verwaltet, findet alle Links in den „Servereinstellungen“ unter „Einladungen“ und kann sie dort widerrufen. Wer schon Mitglied ist, bleibt es.",
+    "help.invites.join.title": "Einem Server beitreten",
+    "help.invites.join.body":
+      "Öffne den Link, den du bekommen hast. Oder klicke links bei den Servern auf „Server hinzufügen“ und füge den Link oder den Code ein. Auf manchen Servern muss erst jemand deine Anfrage annehmen.",
   },
   {
     "meta.landingTitle": "Gelabber: voice chat with 4K streams for everyone",
@@ -120,6 +187,69 @@ const publicPages = defineCatalog(
     "feedback.error.title": "That didn't work.",
     "feedback.error.body":
       "Your feedback was not sent. Perhaps too many messages came from your connection just now, or something was missing. <link>Please try again later</link>.",
+
+    "meta.helpDescription":
+      "Short guides to the microphone, Live and invites in Gelabber.",
+    "help.index": "Help",
+    "help.microphone": "Microphone",
+    "help.live": "Go Live",
+    "help.invites": "Invite people",
+    "help.keys.title": "Keyboard shortcuts",
+    "help.keys.body":
+      "Click your name at the bottom of the sidebar and choose “Keyboard shortcuts”. It lists every fixed key of Gelabber. Phones and tablets do not have this entry.",
+
+    "help.microphone.choose.title": "Choose a microphone",
+    "help.microphone.choose.body":
+      "Open “Settings” and there “Audio”. Pick the device next to “Microphone”. If the browser shows no device names, click “Show device names” and allow access.",
+    "help.microphone.test.title": "Test the microphone",
+    "help.microphone.test.body":
+      "Click “Test microphone” below it and then “Start test”. Speak: the level has to move. The test runs only on your device, nobody hears it.",
+    "help.microphone.silent.title": "The others can’t hear you",
+    "help.microphone.silent.muted":
+      "Check in the voice channel whether you are muted.",
+    "help.microphone.silent.ptt":
+      "With “Push to talk” your microphone sends only while you hold the key. Without a key it stays muted. You set the key in the settings under “Shortcuts”.",
+    "help.microphone.silent.browser":
+      "Allow Gelabber to use your microphone in the browser’s site settings.",
+    "help.microphone.silent.device":
+      "Check the mute switch on your headset, and whether another program is using the microphone.",
+    "help.microphone.noise.title": "Background noise",
+    "help.microphone.noise.body":
+      "“Noise filter” sets how much is filtered. “Strong” removes more typing and clicking too, but needs more computing power. For music, choose “Off (original / music)”.",
+
+    "help.live.start.title": "Show your screen",
+    "help.live.start.join": "Join a voice channel.",
+    "help.live.start.open": "Click “Live” and then “Go Live”.",
+    "help.live.start.source":
+      "Pick a screen or a window, in some browsers also a tab.",
+    "help.live.start.who":
+      "Everyone in the voice channel can watch. If you can’t click “Go Live”, you may not go live on this server.",
+    "help.live.sound.title": "Sound",
+    "help.live.sound.body":
+      "Turn on “Share sound” in the same menu before you start. In the browser you also pick the sound in its sharing dialog. Some browsers and sources share only the picture.",
+    "help.live.picture.title": "Picture",
+    "help.live.picture.body":
+      "Set the resolution and frame rate under “Quality”. If you show text, turn on “Keep text sharp”: on a weak connection the frame rate then drops first, not the resolution.",
+    "help.live.end.title": "End your Live",
+    "help.live.end.body": "Click “End Live”. You stay in the voice channel.",
+    "help.live.phone.title": "On a phone",
+    "help.live.phone.body":
+      "In a phone’s browser you can watch, but not go live yourself.",
+
+    "help.invites.send.title": "Send a link",
+    "help.invites.send.body":
+      "Open the server’s menu and choose “Invite people”. “Copy link” copies the invite link. Under “Send to friends” you send it as a direct message.",
+    "help.invites.send.missing":
+      "If the entry is missing, you may not invite anyone to this server.",
+    "help.invites.options.title": "Limit a link",
+    "help.invites.options.body":
+      "Under “Change link options” you set when the link expires and how often it can be used.",
+    "help.invites.revoke.title": "Revoke a link",
+    "help.invites.revoke.body":
+      "Whoever manages the server finds all links in the “Server settings” under “Invites” and can revoke them there. People who already joined stay members.",
+    "help.invites.join.title": "Join a server",
+    "help.invites.join.body":
+      "Open the link you got. Or click “Add server” next to the servers on the left and paste the link or the code. On some servers someone has to accept your request first.",
   },
 );
 

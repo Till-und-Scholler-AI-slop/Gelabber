@@ -25,6 +25,8 @@ pub mod member_profile;
 pub mod membership;
 pub mod moderation;
 pub mod permissions;
+pub mod position;
+pub mod rail;
 pub mod ring;
 pub mod roles;
 pub mod rules;
@@ -86,6 +88,8 @@ pub fn router() -> Router<AppState> {
         .merge(live_preview::router())
         .merge(member_profile::router())
         .merge(moderation::router())
+        .merge(position::router())
+        .merge(rail::router())
         .merge(ring::router())
         .merge(roles::router())
         .merge(rules::router())
@@ -203,6 +207,11 @@ pub struct ServerView {
     /// The server's active pause of joins (GEL-157), for callers holding
     /// `manage_server` or `moderate_members`; `None` for everyone else.
     pub joins_pause: Option<safety::JoinsPause>,
+    /// The folder the caller put the server in on their rail (GEL-192,
+    /// [`rail`]). The list is in the caller's order (GEL-189), a folder's
+    /// servers one after another. A server of v0.30 lacks the field and
+    /// takes no layout (remove in v0.32).
+    pub rail_folder: Option<rail::RailFolder>,
 }
 
 impl From<Membership> for ServerView {
@@ -236,6 +245,7 @@ impl From<Membership> for ServerView {
             role_choice: m.role_choice,
             needs_rules: m.needs_rules,
             joins_pause,
+            rail_folder: m.rail_folder.map(|sqlx::types::Json(folder)| folder),
         }
     }
 }
@@ -364,8 +374,8 @@ async fn list_servers(
         membership::membership_columns!(),
         ", s.blocked_reason, s.blocked_until \
          FROM server_members m JOIN servers s ON s.id = m.server_id \
-         WHERE m.user_id = $1 \
-         ORDER BY m.joined_at, s.id"
+         WHERE m.user_id = $1 ORDER BY ",
+        rail::rail_order!()
     ))
     .bind(user.id)
     .fetch_all(&state.db)

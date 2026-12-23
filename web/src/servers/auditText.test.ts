@@ -38,6 +38,26 @@ describe("an audit entry's text", () => {
     expect(auditText(renamed).sentence).toBe("Ada renamed #allgemein to #chat");
   });
 
+  it("says a move, and which category a channel left and joined (GEL-174)", () => {
+    const moved = entry({
+      action: "channel.move",
+      target: { id: "c1", name: "chat" },
+      changes: { category: { old: null, new: "Planung" } },
+    });
+    expect(auditText(moved)).toEqual({
+      sentence: "Ada hat den Kanal #chat verschoben",
+      changes: ["Kategorie: keine → Planung"],
+    });
+    const category = entry({
+      action: "category.move",
+      target: { id: "k1", name: "Planung" },
+    });
+    expect(auditText(category)).toEqual({
+      sentence: "Ada hat die Kategorie Planung verschoben",
+      changes: [],
+    });
+  });
+
   it("says that the welcome text changed, not to what (GEL-156)", () => {
     const changed = entry({
       action: "server.update",

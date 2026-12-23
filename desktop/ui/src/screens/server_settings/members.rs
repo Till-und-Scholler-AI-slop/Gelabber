@@ -481,7 +481,6 @@ fn row(
         if crate::timeout::active(ui.ctx(), m.timeout_until, now).is_some() {
             picks.push(Pick::Lift);
         }
-        // Only a v0.29 server sends nicknames (GEL-91).
         if m.nickname.is_some() {
             picks.push(Pick::ResetNickname);
         }

@@ -428,6 +428,10 @@ impl FakeApi {
         );
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                // Closed with a reset: no side stays in TIME_WAIT and holds a
+                // port (GEL-731). The client closes first, so it has read
+                // its answers by then.
+                let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
                 let (log, targets, flag, route, count, ws) = (
                     log.clone(),
                     targets.clone(),
@@ -653,15 +657,6 @@ pub fn english_account(method: &str, path: &str) -> Option<Reply> {
     account(&user, method, path)
 }
 
-/// Lena's session on a v0.29 server, for the parts it lacks.
-pub fn v029_session(method: &str, path: &str) -> Option<Reply> {
-    ((method, path) == ("GET", "/auth/session")).then(|| {
-        Reply::json(json!({
-            "user": lena(), "csrf_token": "csrf", "operator": false, "server_version": "0.29.0",
-        }))
-    })
-}
-
 /// A layout (GEL-142) with a voice channel only Moderation sees.
 pub fn film_night() -> Value {
     json!({
@@ -711,6 +706,8 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
         "created_at": "2026-01-01T00:00:00Z", "role": "owner",
         "permissions": ["manage_server", "create_invites", "manage_channels", "join_voice"],
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "blocked": false, "member_permissions": ["view_channels", "create_invites"]
     });
     let category = |n: u8, name: &str| {
@@ -1243,6 +1240,16 @@ pub fn click_last(harness: &mut Harness<'_, Launcher>, role: egui::accesskit::Ro
     });
 }
 
+/// Clicks the one "Speichern" of a server's settings that has something to
+/// save: each form there has its own.
+pub fn click_save(harness: &mut Harness<'_, Launcher>) {
+    click_node(harness, "the save", |h| {
+        h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Speichern")
+            .find(|n| !n.accesskit_node().is_disabled())
+            .map(id_of)
+    });
+}
+
 /// The user panel's avatar button, which opens the account popover: the
 /// lowest button named after `name` (an unread feedback reply adds to its
 /// name).
@@ -1299,6 +1306,26 @@ fn a_204_leaves_the_connection_clean_for_the_next_answer() {
     let answers: Vec<&str> = text.split("\r\n\r\n").collect();
     assert!(answers[1].starts_with("HTTP/1.1 204"), "{text:?}");
     assert!(text.contains("content-length: 0\r\n"), "{text:?}");
+}
+
+/// Kept in TIME_WAIT, the ports of two test runs side by side use up a Mac's
+/// 16,384 (GEL-731).
+#[test]
+fn a_closed_connection_leaves_its_port_free() {
+    use std::net::Shutdown;
+    let api = FakeApi::start(true, |_, _, _| None);
+    let mut stream = TcpStream::connect(api.origin.trim_start_matches("http://")).expect("connect");
+    let port = stream.local_addr().expect("addr");
+    stream.shutdown(Shutdown::Write).expect("close");
+    // Waits for the stand-in to close too; a reset fails this read.
+    let _ = stream.read(&mut [0]);
+    drop(stream);
+    // Not `TcpListener::bind`: it takes a port in TIME_WAIT as well.
+    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None);
+    socket
+        .expect("socket")
+        .bind(&port.into())
+        .expect("the port is free");
 }
 
 /// Frames pushed to a socket that ended before it sent them are no longer

@@ -38,6 +38,7 @@ use super::access;
 use super::audit::{self, Action, Changes, Entry};
 use super::membership::{self, Membership};
 use super::permissions::Permission;
+use super::position::channel_order;
 use super::roles;
 use super::validate;
 
@@ -194,7 +195,7 @@ macro_rules! channel_columns {
          ARRAY(SELECT am.user_id FROM channel_access_members am WHERE am.channel_id = c.id \
                ORDER BY am.user_id) AS member_ids, c.send_limited, \
          ARRAY(SELECT cr.role_id FROM channel_send_roles cr WHERE cr.channel_id = c.id \
-               ORDER BY cr.role_id) AS send_role_ids, c.user_limit, c.audio_quality"
+               ORDER BY cr.role_id) AS send_role_ids, c.user_limit, c.audio_quality, c.topic"
     };
 }
 pub(crate) use channel_columns;
@@ -236,6 +237,9 @@ pub struct Channel {
     /// `standard` for every other kind.
     #[sqlx(try_from = "String")]
     pub audio_quality: AudioQuality,
+    /// What the channel is for (GEL-186), written like a message: it
+    /// mentions nobody and gets no link previews. Never empty.
+    pub topic: Option<String>,
 }
 
 impl Channel {
@@ -612,7 +616,7 @@ pub async fn list_categories(
     Ok(sqlx::query_as::<_, Category>(concat!(
         "SELECT ",
         category_columns!(),
-        " FROM categories ca WHERE ca.server_id = $1 ORDER BY ca.created_at, ca.id"
+        " FROM categories ca WHERE ca.server_id = $1 ORDER BY ca.position, ca.created_at, ca.id"
     ))
     .bind(server_id)
     .fetch_all(db)
@@ -640,24 +644,24 @@ pub async fn list_channels(
     Ok(sqlx::query_as::<_, Channel>(concat!(
         "SELECT ",
         channel_columns!(),
-        " FROM channels c WHERE c.server_id = $1 ORDER BY c.created_at, c.id"
+        " FROM channels c WHERE c.server_id = $1 ORDER BY ",
+        channel_order!()
     ))
     .bind(server_id)
     .fetch_all(db)
     .await?)
 }
 
+/// Last in the list.
 pub async fn insert_category<'e>(
     db: impl PgExecutor<'e>,
     server_id: Uuid,
     name: &str,
 ) -> Result<Category, ApiError> {
-    // `clock_timestamp()`, not `now()`: a transaction that waited for the
-    // server's row gets its place in `ORDER BY created_at` after the one it
-    // waited for.
     Ok(sqlx::query_as::<_, Category>(concat!(
-        "INSERT INTO categories AS ca (server_id, name, created_at) \
-         VALUES ($1, $2, clock_timestamp()) \
+        "INSERT INTO categories AS ca (server_id, name, position) \
+         VALUES ($1, $2, (SELECT COALESCE(max(position) + 1, 0) FROM categories \
+                           WHERE server_id = $1)) \
          RETURNING ",
         category_columns!()
     ))
@@ -667,17 +671,22 @@ pub async fn insert_category<'e>(
     .await?)
 }
 
+/// Last in its category, or among those of its kind without one.
 pub async fn insert_channel<'e>(
     db: impl PgExecutor<'e>,
     server_id: Uuid,
     category_id: Option<Uuid>,
     name: &str,
     kind: ChannelKind,
+    topic: Option<&str>,
 ) -> Result<Channel, ApiError> {
     Ok(sqlx::query_as::<_, Channel>(concat!(
-        // See `insert_category` for `clock_timestamp()`.
-        "INSERT INTO channels AS c (server_id, category_id, name, kind, created_at) \
-         VALUES ($1, $2, $3, $4, clock_timestamp()) \
+        // `clock_timestamp()`, not `now()`: two created at once can get the
+        // same position, and then the later one goes last.
+        "INSERT INTO channels AS c \
+             (server_id, category_id, name, kind, topic, created_at, position) \
+         VALUES ($1, $2, $3, $4, $5, clock_timestamp(), \
+                 (SELECT COALESCE(max(position) + 1, 0) FROM channels WHERE server_id = $1)) \
          RETURNING ",
         channel_columns!()
     ))
@@ -685,6 +694,7 @@ pub async fn insert_channel<'e>(
     .bind(category_id)
     .bind(name)
     .bind(kind.name())
+    .bind(topic)
     .fetch_one(db)
     .await?)
 }
@@ -755,18 +765,20 @@ pub struct CreateChannelBody {
     pub lists: ListsBody,
     /// Single members of the sight list (GEL-99).
     pub member_ids: Option<Vec<String>>,
+    /// Blank for none, as without the field (GEL-186).
+    pub topic: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateChannelBody {
     /// A name other than the stored one is a rename and clears
-    /// `starter_key`. A v0.29 client sends the stored name with every
-    /// change, so that one alone is none.
+    /// `starter_key`; the stored one alone is none.
     pub name: Option<String>,
     /// `""` clears it: the user, who saw the starter's name in their
     /// language, chose the stored one.
     pub starter_key: Option<String>,
-    /// `""` moves the channel out of its category.
+    /// `""` moves the channel out of its category. It goes last in another
+    /// one.
     pub category_id: Option<String>,
     /// A list with none of its fields given is unchanged.
     #[serde(flatten)]
@@ -777,6 +789,8 @@ pub struct UpdateChannelBody {
     pub user_limit: Option<i64>,
     /// Voice channels only: an [`AudioQuality`] name.
     pub audio_quality: Option<String>,
+    /// `""` clears it (GEL-186).
+    pub topic: Option<String>,
 }
 
 async fn create_category(
@@ -1014,6 +1028,8 @@ async fn create_channel(
     let kind = validate::kind(body.kind.as_deref(), &mut errors);
     let name = kind.and_then(|kind| validate::channel_name(&body.name, kind, &mut errors));
     let category_id = validate::category_id(body.category_id.as_deref(), &mut errors).flatten();
+    let topic = validate::topic(body.topic.as_deref(), &mut errors).flatten();
+    let topic = topic.as_deref();
     let touched = Touched::parse(body.lists, body.member_ids, &mut errors);
     validate::finish(errors)?;
     let (kind, name) = (kind.expect("validated"), name.expect("validated"));
@@ -1022,7 +1038,7 @@ async fn create_channel(
 
     if !any && category_id.is_none() {
         let mut tx = state.db.begin().await?;
-        let channel = insert_channel(&mut *tx, server_id, category_id, &name, kind).await?;
+        let channel = insert_channel(&mut *tx, server_id, category_id, &name, kind, topic).await?;
         audit::record(
             &mut tx,
             server_id,
@@ -1051,7 +1067,7 @@ async fn create_channel(
     };
     lists.check(&mut tx, server_id).await?;
     let before = access::snapshot(&mut tx, server_id).await?;
-    let created = insert_channel(&mut *tx, server_id, category_id, &name, kind).await?;
+    let created = insert_channel(&mut *tx, server_id, category_id, &name, kind, topic).await?;
     lists
         .write(&mut tx, &CHANNEL, server_id, created.id)
         .await?;
@@ -1089,6 +1105,7 @@ async fn update_channel(
     let user_limit = validate::user_limit(body.user_limit, current.kind, &mut errors);
     let audio_quality =
         validate::audio_quality(body.audio_quality.as_deref(), current.kind, &mut errors);
+    let topic = validate::topic(body.topic.as_deref(), &mut errors);
     let touched = Touched::parse(body.lists, body.member_ids, &mut errors);
     validate::finish(errors)?;
     let any = touched.any();
@@ -1097,6 +1114,7 @@ async fn update_channel(
         && category.is_none()
         && user_limit.is_none()
         && audio_quality.is_none()
+        && topic.is_none()
         && !any
     {
         return Ok(Json(current));
@@ -1107,12 +1125,10 @@ async fn update_channel(
     }
 
     // A change of a role list runs the access-change flow inside the
-    // exclusive server lock; the other fields alone need no lock.
-    let mut tx = if any {
-        membership::lock_server(&state.db, server_id, true).await?
-    } else {
-        state.db.begin().await?
-    };
+    // exclusive server lock. The other fields alone share it: a move
+    // (`super::position`) holds it while it writes many channels, and this
+    // change must not hold one of them while it waits for the server.
+    let mut tx = membership::lock_server(&state.db, server_id, any).await?;
     // The channel as this change finds it, for the audit entry. The lock is
     // the one the update below takes, held from here so a concurrent rename
     // cannot slip in between.
@@ -1146,8 +1162,12 @@ async fn update_channel(
          SET name = COALESCE($2, c.name), \
              starter_key = CASE WHEN $8 OR $2 <> c.name THEN NULL ELSE c.starter_key END, \
              category_id = CASE WHEN $3 THEN $4 ELSE c.category_id END, \
+             position = CASE WHEN $3 AND $4 IS DISTINCT FROM c.category_id \
+                 THEN (SELECT max(position) + 1 FROM channels WHERE server_id = c.server_id) \
+                 ELSE c.position END, \
              user_limit = CASE WHEN $5 THEN $6 ELSE c.user_limit END, \
              audio_quality = COALESCE($7, c.audio_quality), \
+             topic = CASE WHEN $9 THEN $10 ELSE c.topic END, \
              updated_at = now() \
          WHERE c.id = $1 \
          RETURNING ",
@@ -1161,6 +1181,8 @@ async fn update_channel(
     .bind(user_limit.flatten())
     .bind(audio_quality.map(AudioQuality::name))
     .bind(own_name)
+    .bind(topic.is_some())
+    .bind(topic.flatten())
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -1173,7 +1195,8 @@ async fn update_channel(
         .field("limited", old.limited, updated.limited)
         .field("send_limited", old.send_limited, updated.send_limited)
         .field("user_limit", old.user_limit, updated.user_limit)
-        .field("audio_quality", old.audio_quality, updated.audio_quality);
+        .field("audio_quality", old.audio_quality, updated.audio_quality)
+        .unnamed("channel_topic", old.topic != updated.topic);
     if old.category_id != updated.category_id {
         changes = changes.field(
             "category",
@@ -1354,6 +1377,33 @@ async fn category_for_conn(
         .ok_or(ApiError::NotFound)?;
     let member = membership::load(db, category.server_id, user_id).await?;
     Ok((member, category))
+}
+
+/// As [`category_for`], and a 404 too for a category the caller does not see
+/// (`super::visible_to`): one that holds none of the channels they see but
+/// others, or is empty and closed to them.
+pub(crate) async fn visible_category(
+    db: &PgPool,
+    category_id: Uuid,
+    user_id: Uuid,
+) -> Result<(Membership, Category), ApiError> {
+    let (member, category) = category_for(db, category_id, user_id).await?;
+    let seen: Vec<bool> =
+        sqlx::query_scalar("SELECT channel_visible_to(id, $2) FROM channels WHERE category_id=$1")
+            .bind(category_id)
+            .bind(user_id)
+            .fetch_all(db)
+            .await?;
+    let visible = if seen.is_empty() {
+        member.sees_category(&category)
+    } else {
+        seen.contains(&true)
+    };
+    if visible {
+        Ok((member, category))
+    } else {
+        Err(ApiError::NotFound)
+    }
 }
 
 /// Resolves a channel to the caller's membership. A channel in a server the

@@ -13,6 +13,7 @@ import {
 } from "./notifyLevel.ts";
 import {
   conversationSetting,
+  type InServer,
   type NotificationSetting,
 } from "./notificationSettings.ts";
 
@@ -170,7 +171,7 @@ describe("servers where a mention waits", () => {
 
 describe("a conversation without an unread row", () => {
   const setting = (
-    scope: "server" | "channel",
+    scope: NotificationSetting["scope"],
     id: string,
     change: Partial<NotificationSetting>,
   ): NotificationSetting => ({
@@ -184,7 +185,11 @@ describe("a conversation without an unread row", () => {
     suppress_everyone: false,
     ...change,
   });
-  const s1 = { id: "s1", defaultLevel: "all" as const };
+  const s1 = {
+    id: "s1",
+    defaultLevel: "all" as const,
+    categoryId: null as string | null,
+  };
 
   it("follows its server's own setting", () => {
     const settings = [setting("server", "s1", { muted: true })];
@@ -193,7 +198,12 @@ describe("a conversation without an unread row", () => {
       false,
     );
     expect(
-      conversationSetting(settings, "c1", { id: "s2", defaultLevel: "all" }, 0),
+      conversationSetting(
+        settings,
+        "c1",
+        { id: "s2", defaultLevel: "all", categoryId: null },
+        0,
+      ),
     ).toEqual({
       level: "all",
       muted: false,
@@ -212,7 +222,11 @@ describe("a conversation without an unread row", () => {
   });
 
   it("falls back to the server's default, not to all (GEL-203)", () => {
-    const quiet = { id: "s1", defaultLevel: "mentions" as const };
+    const quiet = {
+      id: "s1",
+      defaultLevel: "mentions" as const,
+      categoryId: null,
+    };
     const plain = { dm: false, mentioned: false };
     expect(conversationSetting([], "c1", quiet, 0)?.level).toBe("mentions");
     expect(
@@ -246,6 +260,26 @@ describe("a conversation without an unread row", () => {
     expect(conversationSetting(settings, "dm", null, 0)?.level).toBe(
       "mentions",
     );
+  });
+
+  it("takes its category's level and mute between its own and the server's (GEL-171)", () => {
+    const inCategory = { ...s1, categoryId: "k1" };
+    const settings = [
+      setting("server", "s1", { level: "none" }),
+      setting("category", "k1", { level: "mentions", muted: true }),
+      setting("channel", "c2", { level: "all" }),
+      setting("channel", "c3", { muted: true }),
+    ];
+    const at = (id: string, place: InServer = inCategory) =>
+      conversationSetting(settings, id, place, 0);
+    expect(at("c1")).toMatchObject({ level: "mentions", muted: true });
+    // A level of its own lifts the channel out of the category's mute.
+    expect(at("c2")).toMatchObject({ level: "all", muted: false });
+    expect(at("c3")).toMatchObject({ level: "mentions", muted: true });
+    expect(at("c1", { ...s1, categoryId: null })).toMatchObject({
+      level: "none",
+      muted: false,
+    });
   });
 
   it("is muted until the later of two running mutes", () => {

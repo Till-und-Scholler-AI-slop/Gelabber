@@ -677,6 +677,13 @@ describe("the list", () => {
       afk_channel_id: null,
       afk_timeout_s: 900,
       system_channel_id: null,
+      banner_url: null,
+      description: "",
+      role_choice: false,
+      join_approval: false,
+      join_request_prompt: null,
+      join_message_required: false,
+      needs_rules: false,
       categories: [],
       channels: [],
       members: [],
@@ -690,6 +697,9 @@ describe("the list", () => {
           created_at: "2026-11-27T08:00:00.000Z",
         },
       ],
+      welcome: null,
+      directory_join_mode: null,
+      rules: null,
     };
     await openList(scheduled({ id: "a", content: `Los <:party:${id}>` }));
     await expect

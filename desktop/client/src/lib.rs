@@ -11,6 +11,7 @@ pub mod device_sign_in;
 mod friends;
 pub mod gateway;
 pub mod http;
+mod list_moves;
 pub mod media_cache;
 pub mod models;
 pub mod name_style;
@@ -21,6 +22,7 @@ mod outbox;
 pub mod presence;
 pub mod preview;
 mod privacy;
+mod rail;
 pub mod rank;
 mod server_tag;
 pub mod store;
@@ -42,6 +44,7 @@ pub use device_sign_in::{
 pub use friends::FriendAction;
 pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
 pub use http::{ApiError, Download, DownloadError, Http, LimitScope, Progress, error_message};
+pub use list_moves::{ChannelPlace, ListDrop, ListMove, ListRow, ListSlot, MOVE_IN_LIST, SlotKind};
 pub use media_cache::{FetchError, MediaCache};
 pub use models::*;
 pub use name_style::{NamePaint, NameStyle, RoleIcon};
@@ -49,6 +52,7 @@ pub use network::NetworkFault;
 pub use nicknames::{NICKNAME_MAX, Nickname, SERVER_NICKNAME_MAX, Shown, nickname_input};
 pub use preview::{Preview, preview_detail};
 pub use privacy::{FriendRequestsFrom, Privacy, PrivacyPatch, SET_PRIVACY};
+pub use rail::{ARRANGE_RAIL, FOLDER_NAME_MAX, RailItem, RailLayout, RailPlace};
 pub use server_tag::{SET_SERVER_TAG, ServerTagChoice, ServerTagChoices};
 pub use store::{
     AccountClosed, ChannelMessages, LivePicture, Notice, Occupancy, OpState, OutgoingFile,

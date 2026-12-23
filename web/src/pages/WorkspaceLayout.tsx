@@ -9,7 +9,6 @@ import {
 import {
   useEffect,
   useId,
-  useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -72,6 +71,11 @@ import {
   openSwitcher,
   useSwitcherOpen,
 } from "../components/switcherOpen.ts";
+import {
+  closeShortcutSheet,
+  openShortcutSheet,
+  useShortcutSheetOpen,
+} from "../components/shortcutSheetOpen.ts";
 
 // After the first screen has settled, so it does not land among the start's
 // own notices; not on the page it would lead to.
@@ -201,15 +205,20 @@ function WorkspaceFrame({
   const drawer = useNavigationDrawer();
   const navigationId = useId();
   const { channelId } = useParams({ strict: false });
+  const onOverview = useRouterState({
+    select: (s) => s.location.pathname === `/s/${serverId}`,
+  });
   const switching = useSwitcherOpen((s) => s.open);
-  const [showingKeys, setShowingKeys] = useState(false);
+  const showingKeys = useShortcutSheetOpen((s) => s.open);
+  // Gone with the page it was opened on, not back on the next one.
+  useEffect(() => closeShortcutSheet, []);
   useShellShortcuts({
     serverId,
     channelId,
     dms: dmActive,
     onSwitcher: openSwitcher,
     onInbox: toggleInbox,
-    onHelp: () => setShowingKeys(true),
+    onHelp: openShortcutSheet,
   });
   const phone = useMediaQuery(`(max-width: ${NAVIGATION_DRAWER_MAX_WIDTH}px)`);
   useSidebarWidthVariables();
@@ -308,10 +317,10 @@ function WorkspaceFrame({
       <QuickSwitcher
         open={switching}
         onClose={closeSwitcher}
-        current={channelId}
+        current={channelId ?? (onOverview ? serverId : undefined)}
       />
       <InboxPanel />
-      <ShortcutSheet open={showingKeys} onClose={() => setShowingKeys(false)} />
+      <ShortcutSheet open={showingKeys} onClose={closeShortcutSheet} />
     </div>
   );
 }

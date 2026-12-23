@@ -84,9 +84,10 @@ impl Client {
     /// Op key `login`; on success the workspace loads.
     pub fn login(&self, email: &str, password: &str) {
         let (this, email, password) = (self.clone(), email.to_owned(), password.to_owned());
+        let op = self.begin("login");
         self.spawn(async move {
             let http = this.http().clone();
-            if let Some(session) = this.op("login", http.sign_in(&email, &password)).await {
+            if let Some(session) = this.op(&op, http.sign_in(&email, &password)).await {
                 this.adopt_session(session.user).await;
             }
         });
@@ -102,13 +103,11 @@ impl Client {
             name.to_owned(),
             username.to_owned(),
         );
+        let op = self.begin("register");
         self.spawn(async move {
             let http = this.http().clone();
             if let Some(answer) = this
-                .op(
-                    "register",
-                    http.register(&email, &password, &name, &username),
-                )
+                .op(&op, http.register(&email, &password, &name, &username))
                 .await
             {
                 if answer.user.is_some() {
@@ -132,8 +131,9 @@ impl Client {
                 s.session = Session::Anonymous;
             });
             let http = this.http().clone();
-            this.op("logout", async move { http.sign_out().await })
-                .await;
+            // Only now: the reset forgets the operations.
+            let op = this.begin("logout");
+            this.op(&op, async move { http.sign_out().await }).await;
         });
     }
 
@@ -215,11 +215,12 @@ impl Client {
     pub fn change_password(&self, current: &str, password: &str, code: Option<&str>) {
         let (this, current, password) = (self.clone(), current.to_owned(), password.to_owned());
         let code = code.map(str::to_owned);
+        let op = self.begin("password");
         self.spawn(async move {
             let http = this.http().clone();
             if let Some(session) = this
                 .op(
-                    "password",
+                    &op,
                     http.change_password(&current, &password, code.as_deref()),
                 )
                 .await
@@ -273,11 +274,12 @@ impl Client {
         let http = self.http().clone();
         let epoch = self.epoch();
         self.write(|s| s.ops.insert("bootstrap".into(), OpState::Pending));
-        let (servers, dms, unread, settings, privacy, themes, mode) = tokio::join!(
+        let (servers, dms, unread, settings, categories, privacy, themes, mode) = tokio::join!(
             self.read_servers(),
             self.read_dms(),
             http.unread(),
             http.notification_settings(),
+            http.category_notification_settings(),
             http.notification_privacy(),
             http.themes(),
             http.presence_mode(),
@@ -298,9 +300,7 @@ impl Client {
                 }
                 Err(e) => failure = failure.take().or(Some(e)),
             }
-            if let Ok(list) = settings {
-                s.notification_settings = list;
-            }
+            s.take_notification_settings(settings, categories);
             // Unknown after a failure: notifications hide the content.
             if let Ok(privacy) = privacy {
                 s.notification_privacy = Some(privacy);

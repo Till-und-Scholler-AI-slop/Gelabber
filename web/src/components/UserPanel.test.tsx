@@ -328,6 +328,8 @@ describe("switching accounts (GEL-281)", () => {
     );
     expect(menuLabels(markup)).toEqual([
       "Profil bearbeiten",
+      "Tastenkürzel",
+      "Hilfe",
       "Abmelden",
       "Von allen Konten abmelden",
     ]);
@@ -390,7 +392,12 @@ describe("account menu", () => {
     fixture.session = { user: lena, operator: false };
     const markup = menuMarkup();
     expect(markup).toMatch(/^<div role="menu" aria-label="Benutzermenü"/);
-    expect(menuLabels(markup)).toEqual(["Profil bearbeiten", "Abmelden"]);
+    expect(menuLabels(markup)).toEqual([
+      "Profil bearbeiten",
+      "Tastenkürzel",
+      "Hilfe",
+      "Abmelden",
+    ]);
     expect(markup).toMatch(/is-danger"[^>]*>Abmelden</);
     // A line under the status card, one before the accounts and one before
     // signing out.
@@ -400,11 +407,31 @@ describe("account menu", () => {
     expect(markup).toContain('href="/settings/profile"');
   });
 
+  // GEL-206.
+  it("opens the help pages in a new tab, in the interface language", () => {
+    fixture.session = { user: lena, operator: false };
+    expect(menuMarkup()).toContain(
+      '<a href="/de/hilfe" target="_blank" rel="noopener" role="menuitem" class="shell-menu-item">Hilfe</a>',
+    );
+    setLocale("en", { persist: false });
+    const english = menuMarkup();
+    expect(menuLabels(english)).toEqual([
+      "Edit profile",
+      "Keyboard shortcuts",
+      "Help",
+      "Sign out",
+    ]);
+    expect(english).toContain('href="/en/help"');
+    setLocale("de", { persist: false });
+  });
+
   it("offers Betrieb to an operator, before Abmelden", () => {
     fixture.session = { user: lena, operator: true };
     const markup = menuMarkup();
     expect(menuLabels(markup)).toEqual([
       "Profil bearbeiten",
+      "Tastenkürzel",
+      "Hilfe",
       "Betrieb",
       "Abmelden",
     ]);
@@ -415,6 +442,8 @@ describe("account menu", () => {
     fixture.session = { user: lena, operator: true };
     expect(menuLabels(menuMarkup(false, false, 3))).toEqual([
       "Profil bearbeiten",
+      "Tastenkürzel",
+      "Hilfe",
       "Betrieb (3 offen)",
       "Abmelden",
     ]);
@@ -434,6 +463,8 @@ describe("account menu", () => {
     expect(menuLabels(menuMarkup(true))).toEqual([
       "Profil bearbeiten",
       "Feedback geben",
+      "Tastenkürzel",
+      "Hilfe",
       "Betrieb",
       "Abmelden",
     ]);
@@ -449,6 +480,8 @@ describe("account menu", () => {
       "Profil bearbeiten",
       "Geplante Nachrichten",
       "Feedback geben",
+      "Tastenkürzel",
+      "Hilfe",
       "Abmelden",
     ]);
   });
@@ -460,6 +493,8 @@ describe("account menu", () => {
     expect(menuLabels(markup)).toEqual([
       "Profil bearbeiten",
       "Feedback geben",
+      "Tastenkürzel",
+      "Hilfe",
       "Desktop-App",
       "Betrieb",
       "Abmelden",
@@ -614,10 +649,17 @@ describe("reloading the installed app", () => {
 
   it("offers Neu laden only in the installed app, before Abmelden", () => {
     fixture.session = { user: lena, operator: false };
-    expect(menuLabels(menuMarkup())).toEqual(["Profil bearbeiten", "Abmelden"]);
+    expect(menuLabels(menuMarkup())).toEqual([
+      "Profil bearbeiten",
+      "Tastenkürzel",
+      "Hilfe",
+      "Abmelden",
+    ]);
     fixture.install = { standalone: true, desktop: null };
     expect(menuLabels(menuMarkup())).toEqual([
       "Profil bearbeiten",
+      "Tastenkürzel",
+      "Hilfe",
       "Neu laden",
       "Abmelden",
     ]);

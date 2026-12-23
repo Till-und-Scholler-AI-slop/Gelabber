@@ -984,6 +984,11 @@ pub enum ServerFrame {
     /// account's own sockets.
     #[serde(rename = "pv")]
     Privacy,
+    /// The account arranged its servers anew on some device, their order
+    /// (GEL-189) or folders (GEL-192): fetch `/api/servers` again. Only to
+    /// its own sockets.
+    #[serde(rename = "so")]
+    Rail,
     /// The account's scheduled messages changed (GEL-96): one was added,
     /// edited, deleted, sent or failed. Fetch `/api/me/scheduled` again.
     #[serde(rename = "sc")]
@@ -1764,6 +1769,8 @@ pub enum UserFrame {
     Nicknames,
     #[serde(rename = "pv")]
     Privacy,
+    #[serde(rename = "so")]
+    Rail,
     #[serde(rename = "sc")]
     Scheduled,
     #[serde(rename = "bm")]
@@ -1849,6 +1856,7 @@ impl UserFrame {
             UserFrame::Blocks => ServerFrame::Blocks,
             UserFrame::Nicknames => ServerFrame::Nicknames,
             UserFrame::Privacy => ServerFrame::Privacy,
+            UserFrame::Rail => ServerFrame::Rail,
             UserFrame::Scheduled => ServerFrame::Scheduled,
             UserFrame::Bookmarks { n } => ServerFrame::Bookmarks { n },
             UserFrame::OperatorCounts => ServerFrame::OperatorCounts,

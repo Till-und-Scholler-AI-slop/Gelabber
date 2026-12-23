@@ -1,12 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { dmCandidates } from "../dms/people.ts";
 import type { DirectMessage } from "../dms/types.ts";
+import type { Friend } from "../friends/types.ts";
+import { setLocale } from "../i18n/locale.ts";
 import type { Badge } from "../messages/notifyLevel.ts";
-import type { Channel, ServerDetail } from "../servers/types.ts";
+import type { Channel, Member, ServerDetail } from "../servers/types.ts";
 import {
   entryPresence,
   matchScore,
+  personEntries,
   rankEntries,
+  settingEntries,
   switchEntries,
   switcherResults,
   type SwitchEntry,
@@ -30,6 +35,13 @@ const server: ServerDetail = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -46,6 +58,9 @@ const server: ServerDetail = {
   members: [],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 const dm: DirectMessage = {
   id: "d1",
@@ -134,7 +149,25 @@ describe("quick switcher entries", () => {
     expect(entries.map((item) => item.id)).toEqual(["server:s1"]);
   });
 
-  // GEL-225: after what is unread, before what is read; found by its words.
+  it("leaves out the server whose overview is open", () => {
+    const entries = switchEntries({
+      servers: [server],
+      details: [server],
+      dms: [dm],
+      badges: new Map([["allgemein", { count: 2, dot: true }]]),
+      current: "s1",
+      unread: true,
+      viewer: "me",
+    });
+    expect(entries.map((item) => item.id)).toEqual([
+      "action:markEverythingRead",
+      "dm:d1",
+      "channel:allgemein",
+      "channel:wohnzimmer",
+    ]);
+  });
+
+  // GEL-225: after what is unread (GEL-734); found by its words.
   it("offers marking everything read while something is unread", () => {
     const of = (unread: boolean) =>
       switchEntries({
@@ -146,18 +179,74 @@ describe("quick switcher entries", () => {
         unread,
         viewer: "me",
       });
-    expect(rankEntries(of(true), "").map((item) => item.label)).toEqual([
+    const listed = (query: string) =>
+      switcherResults(of(true), query, [], "https://gelabber.example");
+    expect(listed("").map((item) => item.label)).toEqual([
       "wohnzimmer",
       "Spieleabend",
       "Alles als gelesen markieren",
       "Mia",
       "allgemein",
     ]);
-    expect(rankEntries(of(true), "gelesen")[0]).toMatchObject({
+    expect(listed("gelesen")[0]).toMatchObject({
       kind: "action",
       target: { kind: "markEverythingRead" },
     });
+    for (const prefix of ["#", "!", "*", "@"])
+      expect(listed(prefix).map((item) => item.kind)).not.toContain("action");
     expect(of(false).map((item) => item.kind)).not.toContain("action");
+  });
+});
+
+// GEL-734: Strg+K and Enter go somewhere, they do not mark everything read.
+describe("the first entry of the quick switcher", () => {
+  const list = (
+    unread: readonly string[],
+    current?: string,
+    recent: readonly string[] = [],
+  ) =>
+    switcherResults(
+      switchEntries({
+        servers: [server],
+        details: [server],
+        dms: [dm],
+        badges: new Map(unread.map((id) => [id, { count: 0, dot: true }])),
+        current,
+        unread: true,
+        viewer: "me",
+      }),
+      "",
+      recent,
+      "https://gelabber.example",
+    ).map((item) => item.label);
+
+  it("is the unread place", () => {
+    expect(list(["wohnzimmer"], undefined, ["d1"])).toEqual([
+      "wohnzimmer",
+      "Spieleabend",
+      "Alles als gelesen markieren",
+      "Mia",
+      "allgemein",
+    ]);
+  });
+
+  it("is the last place when only the open one is unread", () => {
+    expect(list(["allgemein"], "allgemein", ["allgemein", "d1"])).toEqual([
+      "Mia",
+      "Alles als gelesen markieren",
+      "wohnzimmer",
+      "Spieleabend",
+    ]);
+  });
+
+  it("is a place when only muted ones are unread and none was visited", () => {
+    expect(list([])).toEqual([
+      "Mia",
+      "Alles als gelesen markieren",
+      "allgemein",
+      "wohnzimmer",
+      "Spieleabend",
+    ]);
   });
 });
 
@@ -204,6 +293,118 @@ describe("quick switcher matching", () => {
   });
 });
 
+// GEL-196.
+describe("recent places in the quick switcher", () => {
+  const list = (
+    entries: readonly SwitchEntry[],
+    recent: readonly string[],
+    query = "",
+  ) =>
+    switcherResults(entries, query, recent, "https://gelabber.example").map(
+      (item) => item.label,
+    );
+  const action: SwitchEntry = {
+    ...entry("Alles als gelesen markieren"),
+    kind: "action",
+    target: { kind: "markEverythingRead" },
+  };
+
+  it("lead when nothing is unread, the last one first, then the rest", () => {
+    const entries = ["a", "b", "c", "d"].map((label) => entry(label));
+    expect(list(entries, ["d", "gone", "b"])).toEqual(["d", "b", "a", "c"]);
+  });
+
+  it("follow what is unread, which is listed once", () => {
+    const entries = [
+      action,
+      entry("a"),
+      entry("b", { count: 0, dot: true }),
+      entry("c"),
+      entry("d", { count: 1, dot: true }),
+    ];
+    expect(list(entries, ["b", "c"])).toEqual([
+      "d",
+      "b",
+      "Alles als gelesen markieren",
+      "c",
+      "a",
+    ]);
+  });
+
+  it("lead when only muted places have something unread", () => {
+    expect(list([action, entry("a"), entry("b")], ["b"])).toEqual([
+      "b",
+      "Alles als gelesen markieren",
+      "a",
+    ]);
+  });
+
+  it("leave the action in the list however much is unread", () => {
+    const unread = Array.from({ length: 60 }, (_, n) =>
+      entry(`c${n}`, { count: 0, dot: true }),
+    );
+    const listed = list([action, ...unread], []);
+    expect(listed).toHaveLength(50);
+    expect(listed.at(-1)).toBe("Alles als gelesen markieren");
+  });
+
+  it("are at most eight", () => {
+    const labels = Array.from({ length: 10 }, (_, n) => `c${n}`);
+    const newestFirst = [...labels].reverse();
+    expect(
+      list(
+        labels.map((label) => entry(label)),
+        newestFirst,
+      ),
+    ).toEqual([...newestFirst.slice(0, 8), "c0", "c1"]);
+  });
+
+  it("do not change what a typed word finds first", () => {
+    expect(list([entry("spiele"), entry("sport")], ["sport"], "sp")).toEqual([
+      "spiele",
+      "sport",
+    ]);
+  });
+});
+
+describe("a prefix in the quick switcher", () => {
+  const entries: SwitchEntry[] = [
+    { ...entry("Musikfreunde"), kind: "dm" },
+    entry("musik"),
+    entry("ankündigungen", { count: 0, dot: true }),
+    entry("spiele"),
+    { ...entry("Musikzimmer"), kind: "voice" },
+    { ...entry("Musikverein"), kind: "server" },
+  ];
+  const list = (query: string, recent: readonly string[] = []) =>
+    switcherResults(entries, query, recent, "https://gelabber.example").map(
+      (item) => item.label,
+    );
+
+  it("narrows the results to its kind", () => {
+    expect(list("#mus")).toEqual(["musik"]);
+    expect(list("!mus")).toEqual(["Musikzimmer"]);
+    expect(list("*mus")).toEqual(["Musikverein"]);
+    expect(list("@mus")).toEqual(["Musikfreunde"]);
+    expect(list("mus")).toHaveLength(4);
+    expect(list("*spiele")).toEqual([]);
+  });
+
+  it("alone lists its kind, unread and recent first", () => {
+    expect(list("#", ["Musikzimmer", "spiele"])).toEqual([
+      "ankündigungen",
+      "spiele",
+      "musik",
+    ]);
+    expect(list("! ")).toEqual(["Musikzimmer"]);
+  });
+
+  it("counts only as the first character", () => {
+    expect(list("mus#")).toEqual([]);
+    expect(list(" !mus")).toEqual([]);
+  });
+});
+
 describe("an invite in the quick switcher", () => {
   const origin = "https://gelabber.example";
   const code = "wartungsraum";
@@ -211,6 +412,7 @@ describe("an invite in the quick switcher", () => {
     switcherResults(
       labels.map((label) => entry(label)),
       query,
+      [],
       origin,
     );
 
@@ -259,5 +461,226 @@ describe("an invite in the quick switcher", () => {
       "allgemein",
     ]);
     expect(results("", "allgemein")).toHaveLength(1);
+  });
+});
+
+// GEL-200.
+describe("people in the quick switcher", () => {
+  const member = (id: string, name: string, more: Partial<Member> = {}) =>
+    ({
+      user_id: id,
+      name,
+      username: name.toLowerCase(),
+      nickname: null,
+      avatar_url: null,
+      ...more,
+    }) as Member;
+  const friend = (id: string, name: string, status?: Friend["status"]) =>
+    ({
+      user: { id, name, username: name.toLowerCase(), avatar_url: null },
+      since: created_at,
+      status,
+    }) as Friend;
+  const on = (id: string, name: string, members: Member[]): ServerDetail => ({
+    ...server,
+    id,
+    name,
+    channels: [],
+    members,
+  });
+
+  const list = (
+    query: string,
+    {
+      details = [],
+      dms = [],
+      friends = [],
+      blocked = [],
+      nicknames = [],
+      current,
+    }: {
+      details?: ServerDetail[];
+      dms?: DirectMessage[];
+      friends?: Friend[];
+      blocked?: string[];
+      nicknames?: [string, string][];
+      current?: string;
+    },
+  ) => {
+    const named = new Map(nicknames);
+    const people = dmCandidates(
+      details,
+      dms,
+      "me",
+      friends.map(({ user }) => user),
+    );
+    return switcherResults(
+      [
+        ...switchEntries({
+          servers: details,
+          details,
+          dms,
+          badges: new Map(),
+          current,
+          unread: false,
+          viewer: "me",
+          nicknames: named,
+          people,
+        }),
+        ...personEntries({
+          people,
+          friends,
+          blocked: new Set(blocked),
+          nicknames: named,
+        }),
+      ],
+      query,
+      [],
+      "https://gelabber.example",
+    );
+  };
+  const labels = (...args: Parameters<typeof list>) =>
+    list(...args).map(({ label, detail }) => [label, detail]);
+
+  it("are the members of shared servers and friends, each once", () => {
+    const details = [
+      on("s1", "Spieleabend", [
+        member("me", "Mika"),
+        member("u-mia", "Mia"),
+        member("u-milan", "Milan"),
+      ]),
+      on("s2", "Kochclub", [member("u-mia", "Mia"), member("u-mo", "Mio")]),
+    ];
+    const friends = [friend("u-mo", "Mio"), friend("u-mina", "Mina")];
+    expect(labels("mi", { details, friends })).toEqual([
+      ["Mina", "Freund"],
+      ["Mio", "Freund"],
+      ["Mia", "Spieleabend"],
+      ["Milan", "Spieleabend"],
+    ]);
+  });
+
+  it("leave out whom the viewer blocks", () => {
+    const details = [on("s1", "Spieleabend", [member("u-mia", "Mia")])];
+    expect(labels("mia", { details })).toHaveLength(1);
+    expect(labels("mia", { details, blocked: ["u-mia"] })).toEqual([]);
+  });
+
+  it("are listed by their direct message once there is one", () => {
+    const details = [
+      on("s1", "Spieleabend", [
+        member("u2", "Mia", { username: "waldfee", nickname: "Chefin" }),
+      ]),
+    ];
+    for (const query of ["mia", "waldfee", "chefin"])
+      expect(list(query, { details, dms: [dm] })).toMatchObject([
+        { kind: "dm", label: "Mia", target: { kind: "dm", channelId: "d1" } },
+      ]);
+    // Not even while it is the page open now.
+    expect(list("mia", { details, dms: [dm], current: "d1" })).toEqual([]);
+  });
+
+  it("show the viewer's nickname and are found by every name", () => {
+    const details = [
+      on("s1", "Spieleabend", [
+        member("u-mia", "Mia", { username: "waldfee", nickname: "Chefin" }),
+      ]),
+    ];
+    const nicknames: [string, string][] = [["u-mia", "Schwester"]];
+    for (const query of ["schwester", "mia", "waldfee", "chefin", "@wald"])
+      expect(labels(query, { details, nicknames })).toEqual([
+        ["Schwester", "Spieleabend"],
+      ]);
+  });
+
+  it("are at most ten without a prefix, come with @, and not unasked", () => {
+    const details = [
+      on(
+        "s1",
+        "Spieleabend",
+        Array.from({ length: 60 }, (_, n) => member(`u-${n}`, `Gast ${n}`)),
+      ),
+    ];
+    expect(list("gast", { details })).toHaveLength(10);
+    expect(list("@gast", { details })).toHaveLength(50);
+    expect(list("@", { details })).toHaveLength(50);
+    expect(list("", { details }).map(({ kind }) => kind)).toEqual(["server"]);
+  });
+
+  it("show their presence on a shared server, a friend's without one", () => {
+    const details = [on("s1", "Spieleabend", [member("u-mia", "Mia")])];
+    const friends = [friend("u-mia", "Mia", "o"), friend("u-ida", "Ida", "d")];
+    const [mia] = list("mia", { details, friends });
+    const [ida] = list("ida", { details, friends });
+    expect(entryPresence({ s0: {}, s1: { "u-mia": "i" } }, mia!)).toBe("i");
+    // The server says offline; the friend list may be a minute old.
+    expect(entryPresence({ s1: {} }, mia!)).toBe("x");
+    expect(entryPresence({ s1: {} }, ida!)).toBe("d");
+  });
+});
+
+describe("settings in the quick switcher", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+  const find = (query: string, feedback = false) =>
+    switcherResults(
+      settingEntries(feedback),
+      query,
+      [],
+      "https://gelabber.example",
+    ).map(({ label, detail, target }) => [label, detail, target]);
+  const microphone = { kind: "setting", area: "audio", section: "input" };
+
+  it("are found by the words of both languages, named in the shown one", () => {
+    for (const query of ["Mikrofon", "microphone", "Rauschunterdrückung"])
+      expect(find(query)).toContainEqual([
+        "Mikrofon",
+        "Einstellungen › Audio",
+        microphone,
+      ]);
+    expect(find("audio")[0]).toEqual([
+      "Audio",
+      "Einstellungen",
+      { kind: "setting", area: "audio" },
+    ]);
+    setLocale("en", { persist: false });
+    for (const query of ["Mikrofon", "microphone"])
+      expect(find(query)).toContainEqual([
+        "Microphone",
+        "Settings › Audio",
+        microphone,
+      ]);
+  });
+
+  it.each([
+    ["push-to-talk", "Push-to-Talk"],
+    ["push to talk", "Push-to-Talk"],
+    ["theme", "Themes"],
+    ["dunkel", "Farbschema"],
+    ["dark mode", "Farbschema"],
+    ["sprache", "Sprache"],
+    ["language", "Sprache"],
+    ["benachrichtigungen", "Benachrichtigungen"],
+    ["notifications", "Benachrichtigungen"],
+    ["2fa", "Authenticator-App"],
+  ])("lists for %s: %s", (query, label) => {
+    expect(find(query).map(([name]) => name)).toContain(label);
+  });
+
+  it("match by the start of a word, not by letters with gaps", () => {
+    expect(find("tom")).toEqual([]);
+    expect(find("nterdr")).toEqual([]);
+  });
+
+  it("have Feedback only while the instance takes it", () => {
+    expect(find("feedback")).toEqual([]);
+    expect(find("feedback", true).map(([label]) => label)).toEqual([
+      "Feedback",
+    ]);
+  });
+
+  it("come with a word only, and never with a prefix", () => {
+    expect(find("")).toEqual([]);
+    expect(find("#audio")).toEqual([]);
+    expect(find("@audio")).toEqual([]);
   });
 });

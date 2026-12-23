@@ -68,6 +68,16 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   them with the name, the picture or the profile, for the name also someone
   the person blocks. They stay until the person changes them or the account
   is deleted. The data export contains them.
+- **Servers and folders in the rail:** the server stores the order a person
+  gives their servers, and the folders they group them into with their names
+  and colours, until they change them or their account is deleted. Only the
+  person sees them. The data export contains them.
+- **Notification settings:** a person can choose for each server, category,
+  channel and conversation what notifies them, and mute it, also for a
+  time. The server stores these choices until the person sets them back, the
+  place they are for is deleted or their account is deleted. For a server and
+  its categories and channels they also stay after the person leaves the
+  server. Only the person sees them. The data export contains them.
 - **Profiles in a server:** a person can choose a name, a picture, a banner,
   an "About me" text and pronouns of their own for each server they are a
   member of. They are visible in that server, in place of the account's.
@@ -127,8 +137,9 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   has which role, so a choice can say something about the person. The server
   stores it until the person hands the role back, someone who manages the
   server takes it, the role is deleted or the membership ends. The audit log
-  does not record the choice, and the data export does not contain a person's
-  roles.
+  does not record the choice. The data export contains a person's roles on
+  each server, also those someone gave them, and says which of them members
+  can pick.
 - **What an invite link shows:** everyone who has a working invite link sees
   the server's name, picture, banner, description and number of members,
   also without an account. It names no members and not who made the link.

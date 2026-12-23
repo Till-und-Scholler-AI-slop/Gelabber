@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use tracing::info;
 
+use super::require_enabled;
 use super::validate::{self, JoinMode};
-use super::{require_enabled, topics};
 use crate::auth::session::CurrentUser;
 use crate::auth::validate::finish;
 use crate::error::{ApiError, FieldErrors};
@@ -42,7 +42,7 @@ pub struct ListingSettings {
     pub description: String,
     /// `null` until the owner first saved the form.
     pub language: Option<String>,
-    /// One of [`topics::TOPICS`] (GEL-168), `null` until one was picked.
+    /// One of [`super::topics::TOPICS`] (GEL-168), `null` until one was picked.
     pub topic: Option<String>,
     /// The listing's own choice, which counts only while the server asks for
     /// no approval (`servers.join_approval`, GEL-153).
@@ -138,11 +138,9 @@ async fn read(
 /// `topic` while `listed`. Options, so that a missing one is a
 /// field error instead of a `400`. Without `tag` and `tag_emoji`, the
 /// tag stays as it is; with either, both are replaced
-/// ([`validate::tag`]). Without `request_prompt` or `message_required`, as
-/// from a v0.29 client, that one stays, too; an empty `request_prompt` takes
-/// the question away. A v0.29 client sends no `topic` either: the stored one
-/// stays, and a server listed without one gets [`topics::OTHER`] (remove in
-/// v0.31).
+/// ([`validate::tag`]). Without `request_prompt` or `message_required`, which
+/// clients send only while their form shows them, that one stays, too; an
+/// empty `request_prompt` takes the question away.
 #[derive(Debug, Deserialize)]
 pub struct SaveBody {
     #[serde(default)]
@@ -188,10 +186,11 @@ async fn save(
     let listed = body.listed.unwrap_or(false);
     let description = validate::description(body.description.as_deref(), listed, &mut errors);
     let language = validate::language(body.language.as_deref(), &mut errors);
-    let topic = body
-        .topic
-        .as_deref()
-        .map(|raw| validate::topic(raw, listed, &mut errors));
+    let topic = validate::topic(
+        body.topic.as_deref().unwrap_or_default(),
+        listed,
+        &mut errors,
+    );
     let join_mode = validate::join_mode(body.join_mode.as_deref(), &mut errors);
     let tag_sent = body.tag.is_some() || body.tag_emoji.is_some();
     let tag = validate::tag(
@@ -214,14 +213,6 @@ async fn save(
 
     // The form as this save finds it, the defaults before the first save.
     let old = load(&state, &mut tx, &member).await?;
-    let topic = match topic {
-        Some(sent) => sent.flatten(),
-        // A v0.29 client (remove in v0.31).
-        None => old
-            .topic
-            .as_deref()
-            .or_else(|| listed.then_some(topics::OTHER)),
-    };
     if description != old.description {
         sqlx::query("UPDATE servers SET description = $2, updated_at = now() WHERE id = $1")
             .bind(server_id)
@@ -264,7 +255,7 @@ async fn save(
     .bind(tag_sent)
     .bind(tag)
     .bind(tag_emoji.flatten())
-    .bind(topic)
+    .bind(topic.flatten())
     .execute(&mut *tx)
     .await?;
     let settings = load(&state, &mut tx, &member).await?;

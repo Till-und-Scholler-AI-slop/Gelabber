@@ -3,6 +3,7 @@
 
 import { translate, translateIn } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
+import { shell } from "../i18n/catalogs/shell.ts";
 import type { Category, Channel, ServerDetail } from "./types.ts";
 
 export type Row =
@@ -47,6 +48,11 @@ export function buildRows(server: ServerDetail): Row[] {
 }
 
 export type SectionRow = { kind: "section"; key: string; label: string };
+
+/** The line that ends the pinned channels where no heading follows. */
+export type DividerRow = { kind: "divider"; key: string };
+
+export type ListedRow = Row | SectionRow | DividerRow;
 
 /** The uncategorised voice rooms' heading, in the interface's language. */
 export function voiceHeading(): string {
@@ -124,7 +130,103 @@ export function sidebarRows(server: ServerDetail): (Row | SectionRow)[] {
   ];
 }
 
-/** The channels in the order the sidebar lists them. */
+const PINNED_HEADING = "pinned-heading";
+
+/**
+ * The sidebar's rows as one member has them (GEL-182): the `pinned` channels
+ * stand under a heading of their own at the top instead of in their place,
+ * and the `hidden` ones are left out. A category stays without its channels,
+ * the voice heading goes with its last one.
+ */
+export function personalRows(
+  server: ServerDetail,
+  pinned: readonly string[],
+  hidden: ReadonlySet<string>,
+): ListedRow[] {
+  const rows = sidebarRows(server);
+  const top = pinned.flatMap((id) =>
+    hidden.has(id)
+      ? []
+      : rows.filter((row) => row.kind === "channel" && row.channel.id === id),
+  );
+  const rest = rows
+    .filter(
+      (row) =>
+        row.kind !== "channel" ||
+        !(hidden.has(row.channel.id) || top.includes(row)),
+    )
+    .filter(
+      (row, index, left) =>
+        row.kind !== "section" || left[index + 1]?.kind === "channel",
+    );
+  if (top.length === 0) return rest;
+  return [
+    {
+      kind: "section",
+      key: PINNED_HEADING,
+      label: translate(shell, "channels.pinned"),
+    },
+    ...top,
+    ...(rest[0]?.kind === "channel"
+      ? [{ kind: "divider" as const, key: "pinned-end" }]
+      : []),
+    ...rest,
+  ];
+}
+
+/** How many of the `rows` at the top belong to the pinned channels. */
+export function pinnedEnd(
+  rows: readonly { kind: string; key: string }[],
+): number {
+  if (rows[0]?.key !== PINNED_HEADING) return 0;
+  const end = rows.findIndex(
+    ({ kind }, index) =>
+      index > 0 &&
+      (kind === "divider" || kind === "section" || kind === "category"),
+  );
+  if (end < 0) return rows.length;
+  return rows[end]!.kind === "divider" ? end + 1 : end;
+}
+
+/**
+ * The rows with the `collapsed` categories folded (GEL-171): of theirs only
+ * the channels in `stay` are left, below the category's own row.
+ */
+export function foldRows(
+  rows: ListedRow[],
+  collapsed: readonly string[],
+  stay: ReadonlySet<string>,
+): ListedRow[] {
+  if (collapsed.length === 0) return rows;
+  // By place, not `category_id`: a category named like the voice heading
+  // holds the uncategorised rooms too.
+  let folded = false;
+  return rows.filter((row) => {
+    if (row.kind === "category") {
+      folded = collapsed.includes(row.category.id);
+      return true;
+    }
+    if (row.kind === "channel") return !folded || stay.has(row.channel.id);
+    return !folded;
+  });
+}
+
+/** The category the sidebar lists the channel under, which is not always its
+ * own: see {@link sidebarRows}. */
+export function categoryHolding(
+  server: ServerDetail,
+  channelId: string,
+): string | undefined {
+  let category: string | undefined;
+  for (const row of sidebarRows(server)) {
+    if (row.kind === "category") category = row.category.id;
+    else if (row.kind === "channel" && row.channel.id === channelId)
+      return category;
+  }
+  return undefined;
+}
+
+/** Every channel in the order the sidebar lists them, folded or not. */
 export function channelOrder(server: ServerDetail): Channel[] {
   return sidebarRows(server).flatMap((row) =>
     row.kind === "channel" ? [row.channel] : [],

@@ -63,6 +63,13 @@ const server = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
 };
 const channel = (cid, name, kind) => ({
   id: cid,
@@ -101,6 +108,9 @@ const detail = {
   members: [member(ME, "Lena", "owner"), member(JONAS, "Jonas", "member")],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 function answer(path) {
   if (path === "/api/auth/session")
@@ -130,6 +140,7 @@ function answer(path) {
     path === "/api/dms/requests" ||
     path === "/api/messages/unread" ||
     path === "/api/notification-settings" ||
+    path === "/api/category-notification-settings" ||
     path === "/api/users/me/blocks"
   )
     return [];

@@ -371,6 +371,23 @@ describe("recording a shortcut", () => {
     expect(
       refusal("mute", press("KeyF", "F", { ...mod, shiftKey: true })),
     ).toMatch(/^Diese Tasten nutzt Gelabber schon: /);
+    // GEL-210.
+    const both = { ctrlKey: true, altKey: true };
+    for (const [recorded, use] of [
+      [press("Comma", ",", mod), "Einstellungen öffnen"],
+      [press("KeyO", "o", both), "Emoji einfügen"],
+      [press("KeyG", "g", both), "GIF suchen"],
+      [press("KeyA", "a", both), "Datei anhängen"],
+      [press("KeyV", "v", both), "Zum Sprachkanal deines Anrufs"],
+      // The key a German keyboard has Y on.
+      [
+        press("KeyZ", "y", both),
+        "Mitgliederliste oder Profil ein- oder ausblenden",
+      ],
+    ] as const)
+      expect(refusal("mute", recorded)).toBe(
+        `Diese Tasten nutzt Gelabber schon: ${use}.`,
+      );
     // Strg+C on a Mac copies nothing.
     expect(refusal("mute", press("KeyC", "c", mod), MAC)).toBeNull();
   });
