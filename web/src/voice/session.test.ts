@@ -504,6 +504,8 @@ function install(opts?: {
   let ticketGrant: { a: boolean; v: boolean } | undefined;
   let lastUserMedia: MediaStreamConstraints | undefined;
   let lastDisplayMedia: MediaStreamConstraints | undefined;
+  let gatewaySilent = false;
+  let gatewayReconnects = 0;
 
   configureVoice({
     userId: () => opts?.userId ?? "u-self",
@@ -534,6 +536,10 @@ function install(opts?: {
         return () => {
           onAccount = undefined;
         };
+      },
+      silent: () => gatewaySilent,
+      reconnect: () => {
+        gatewayReconnects += 1;
       },
     },
     createMediaConnection: (options) => {
@@ -709,6 +715,17 @@ function install(opts?: {
     emitAccount: (frame: AccountFrame) => onAccount?.(frame),
     emitMedia: (frame: MediaServerFrame) => (onMedia ?? lingering)?.(frame),
     closeMedia: () => mediaSockets.at(-1)?.close(),
+    /** Nothing came from the gateway for as long as a dead socket needs. */
+    silenceGateway: () => {
+      gatewaySilent = true;
+    },
+    /** A new gateway socket opened and the server's voice roster came. */
+    reopenGateway: (snap: { u: string; c: string }[], server = "srv") => {
+      onReady?.();
+      gatewaySilent = false;
+      onSig?.({ op: "sig", t: "r", s: server, snap } as SigEvent);
+    },
+    gatewayReconnects: () => gatewayReconnects,
     getUserMediaCalls: () => getUserMediaCalls,
     getDisplayMediaCalls: () => getDisplayMediaCalls,
     ticketCalls: () => ticketCalls,
@@ -6403,6 +6420,239 @@ describe("GEL-304: a call moved to another device of the account", () => {
     expect(joins(f.sent)).toStrictEqual([
       { op: "sig", t: "j", s: "srv", c: "voice" },
     ]);
+  });
+});
+
+describe("GEL-350: the page comes back after the system paused it", () => {
+  const BACK = "Der Anruf war unterbrochen. Du bist wieder dabei.";
+  const MOVED = "Der Anruf läuft jetzt auf einem anderen Gerät.";
+  const ME = { u: "u-self", c: "voice" };
+  const BOB = { u: "u-bob", c: "voice" };
+
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    useToasts.setState({ toasts: [] });
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const messages = () =>
+    useToasts.getState().toasts.map((toast) => toast.message);
+
+  /** A call that runs, in a page that can be hidden and shown. */
+  async function running(opts?: Parameters<typeof install>[0]) {
+    page();
+    let onVisibility = () => {};
+    const shownPage = {
+      visibilityState: "visible",
+      addEventListener: (type: string, listener: () => void) => {
+        if (type === "visibilitychange") onVisibility = listener;
+      },
+      removeEventListener: () => undefined,
+      querySelectorAll: () => [],
+    };
+    vi.stubGlobal("document", shownPage);
+    const f = install(opts);
+    joinVoice(LOUNGE);
+    f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    expect(useVoice.getState().connection).toBe("connected");
+    const turn = (visibilityState: string) => {
+      shownPage.visibilityState = visibilityState;
+      onVisibility();
+    };
+    return {
+      ...f,
+      hide: () => turn("hidden"),
+      show: () => turn("visible"),
+    };
+  }
+
+  it("joins again once the media connection is found gone, still muted, and says so", async () => {
+    const f = await running();
+    toggleMute();
+    f.hide();
+    f.silenceGateway();
+    f.closeMedia();
+    f.show();
+    // Where the account sits is not known yet.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.gatewayReconnects()).toBe(1);
+    expect(f.peers).toHaveLength(1);
+    const sent = f.sent.length;
+
+    f.reopenGateway([BOB]);
+
+    expect(joins(f.sent.slice(sent))).toHaveLength(1);
+    expect(messages()).toEqual([]);
+    await until(() => expect(f.peers[1]?.audio).toBeTruthy());
+    expect(useVoice.getState()).toMatchObject({
+      connection: "connected",
+      status: "joined",
+      channelId: "voice",
+      muted: true,
+    });
+    expect(messages()).toEqual([BACK]);
+  });
+
+  it("notices a media connection that is found gone only after the page came back", async () => {
+    const f = await running();
+    f.hide();
+    f.show();
+    f.closeMedia();
+    await until(() => expect(f.peers[1]?.audio).toBeTruthy());
+    expect(messages()).toEqual([BACK]);
+  });
+
+  it("takes neither silent people nor a page that kept its connections for a pause", async () => {
+    const f = await running();
+    f.emitSig({ op: "sig", t: "r", s: "srv", snap: [ME, BOB] } as SigEvent);
+    f.hide();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const sent = f.sent.length;
+    f.show();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(joins(f.sent.slice(sent))).toEqual([]);
+    expect(f.peers).toHaveLength(1);
+    expect(f.gatewayReconnects()).toBe(0);
+    expect(messages()).toEqual([]);
+  });
+
+  it("joins a call that was given up in the background again, once", async () => {
+    let refused = true;
+    const f = await running({ refuseMedia: (index) => index > 0 && refused });
+    f.hide();
+    f.closeMedia();
+    await until(
+      () => expect(useVoice.getState().lostCall).not.toBeNull(),
+      10 * 60_000,
+    );
+    useToasts.setState({ toasts: [] });
+    const before = joins(f.sent).length;
+
+    f.show();
+
+    expect(useVoice.getState().status).toBe("joined");
+    expect(joins(f.sent)).toHaveLength(before + 1);
+    // It fails again: the user decides from here.
+    await until(
+      () => expect(useVoice.getState().lostCall).not.toBeNull(),
+      10 * 60_000,
+    );
+    refused = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(useVoice.getState().status).toBe("idle");
+    expect(joins(f.sent)).toHaveLength(before + 1);
+    expect(messages()).not.toContain(BACK);
+  });
+
+  it("does not join again when the account sits in a call on another device", async () => {
+    for (const server of ["srv", "other"]) {
+      const f = await running();
+      f.hide();
+      f.silenceGateway();
+      f.closeMedia();
+      f.show();
+      const sent = f.sent.length;
+
+      f.reopenGateway([{ u: "u-self", c: "elsewhere" }], server);
+
+      expect(useVoice.getState().status, server).toBe("idle");
+      expect(messages(), server).toEqual([MOVED]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(joins(f.sent.slice(sent)), server).toEqual([]);
+      expect(f.peers, server).toHaveLength(1);
+      resetVoiceForTests();
+      resetVoiceRoster();
+      useToasts.setState({ toasts: [] });
+    }
+  });
+
+  it("stays in the call when the account sat in another one as well before the pause", async () => {
+    const f = await running();
+    const elsewhere = [{ u: "u-self", c: "stage" }, BOB];
+    f.hide();
+    applyVoiceSig({
+      op: "sig",
+      t: "r",
+      s: "other",
+      snap: elsewhere,
+    } as SigEvent);
+    f.silenceGateway();
+    f.closeMedia();
+    f.show();
+    f.reopenGateway(elsewhere, "other");
+    f.emitSig({ op: "sig", t: "r", s: "srv", snap: [BOB] } as SigEvent);
+    await until(() => expect(messages()).toEqual([BACK]));
+    expect(useVoice.getState()).toMatchObject({
+      status: "joined",
+      channelId: "voice",
+    });
+  });
+
+  it("does not take the seat back from another tab", async () => {
+    const f = await running();
+    f.hide();
+    useVoice.setState({
+      ...IDLE_VOICE,
+      connection: "failed",
+      lostCall: { ...LOUNGE, cause: "seatConflict" },
+    });
+    const sent = f.sent.length;
+    f.show();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(joins(f.sent.slice(sent))).toEqual([]);
+    expect(useVoice.getState().status).toBe("idle");
+  });
+
+  it("tells its own old seat in the channel from another device's by whether it goes", async () => {
+    for (const goes of [true, false]) {
+      const f = await running();
+      f.hide();
+      f.silenceGateway();
+      f.closeMedia();
+      f.show();
+      f.reopenGateway([ME, BOB]);
+      const sent = f.sent.length;
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(joins(f.sent.slice(sent))).toEqual([]);
+      if (goes) f.emitSig({ op: "sig", t: "l", s: "srv", ...ME });
+      await until(() => expect(messages()).toHaveLength(1), 10_000);
+      expect(messages()).toEqual([goes ? BACK : MOVED]);
+      expect(joins(f.sent.slice(sent))).toHaveLength(goes ? 1 : 0);
+      expect(useVoice.getState().status).toBe(goes ? "joined" : "idle");
+      resetVoiceForTests();
+      resetVoiceRoster();
+      useToasts.setState({ toasts: [] });
+    }
+  });
+
+  it("goes on when the server does not say where the account sits", async () => {
+    const f = await running();
+    f.hide();
+    f.silenceGateway();
+    f.closeMedia();
+    f.show();
+    f.emitReady();
+    await until(() => expect(f.peers[1]?.audio).toBeTruthy(), 20_000);
+    expect(useVoice.getState().status).toBe("joined");
+  });
+
+  it("stays out of a call the user left before the answer came", async () => {
+    const f = await running();
+    f.hide();
+    f.silenceGateway();
+    f.closeMedia();
+    f.show();
+    leaveVoice();
+    const sent = f.sent.length;
+    f.reopenGateway([{ u: "u-self", c: "elsewhere" }]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(useVoice.getState().status).toBe("idle");
+    expect(joins(f.sent.slice(sent))).toEqual([]);
+    expect(messages()).toEqual([]);
   });
 });
 

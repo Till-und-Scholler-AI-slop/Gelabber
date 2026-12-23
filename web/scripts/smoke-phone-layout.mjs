@@ -702,7 +702,7 @@ const phoneBar = (page) =>
   page.evaluate(() => {
     const buttons = [
       ...document.querySelectorAll(
-        ".voice-session-dock :is(.voice-controls button, .voice-control-leave)",
+        ".voice-session-dock :is(.voice-controls button, .voice-call-view-open, .voice-control-leave)",
       ),
     ].filter((button) => button.getClientRects().length > 0);
     const name = (button) => button.getAttribute("aria-label");
@@ -725,6 +725,7 @@ const phoneBar = (page) =>
   });
 
 const GO_LIVE = "Live gehen, nur am Computer";
+const CALL_VIEW = "Anrufansicht öffnen";
 
 /** "Live gehen" on a phone (GEL-352): there wherever it fits, and never at
  * the cost of the controls that do something. */
@@ -750,18 +751,20 @@ async function goLiveOnPhone() {
     "Kamera",
     "Verlassen",
   ];
-  for (const [width, height, state, fits] of [
+  for (const [width, height, state, fits, callView = true] of [
     [320, 568, inACall, true],
     // One button more, and the narrowest phone has no room left.
     [320, 568, watching, false],
     [360, 640, watching, true],
     [390, 664, watching, true],
     // On its side the controls share a row with the call's status and people.
-    [568, 320, watching, false],
+    [568, 320, watching, false, false],
     [740, 360, watching, true],
     // The channel list takes its place beside the bar from 801px on.
-    [844, 390, watching, false],
-    [1180, 820, watching, true],
+    [844, 390, watching, false, false],
+    [932, 430, watching, false],
+    // A tablet has no call view.
+    [1180, 820, watching, true, false],
   ]) {
     const where = `${width}x${height}${state === watching ? ", watching a Live" : ""}`;
     await page.setViewportSize({ width, height });
@@ -785,6 +788,7 @@ async function goLiveOnPhone() {
         ...always,
         ...(state === watching ? ["Live-Ton"] : []),
         ...(fits ? [GO_LIVE] : []),
+        ...(callView ? [CALL_VIEW] : []),
       ].sort(),
       `${where}: the call bar's controls`,
     );
@@ -796,6 +800,92 @@ async function goLiveOnPhone() {
     .getByRole("dialog", { name: "Live gehen" })
     .getByText("Live gehen geht nur am Computer")
     .waitFor();
+  await done(device);
+}
+
+/** The call view (GEL-350) on every size of phone: its title, who speaks and
+ * its controls are on screen however many people are in the call, the
+ * controls as large as a finger. */
+async function callView() {
+  const device = await phone(UPRIGHT);
+  const { page } = device;
+  await page.addScriptTag({ type: "module", url: callState });
+  await page.waitForFunction(() => window.smokeCall);
+  const seat = { channelId: VOICE, muted: false, deafened: false };
+  const crowd = Array.from({ length: 20 }, (_, i) => id(300 + i));
+  await page.evaluate((roster) => window.smokeRoster(roster), {
+    [SERVER]: Object.fromEntries(
+      [ME, JONAS, ...crowd].map((userId) => [userId, seat]),
+    ),
+  });
+  const open = page.getByRole("button", { name: CALL_VIEW });
+  const sheet = page.getByRole("dialog", { name: "Sofa" });
+  for (const [width, height] of [
+    [320, 568],
+    [390, 664],
+    [740, 360],
+    [932, 430],
+  ]) {
+    const where = `${width}x${height}`;
+    await page.setViewportSize({ width, height });
+    await page.evaluate((next) => window.smokeCall(next), {
+      ...IN_A_CALL,
+      connection: "connected",
+    });
+    await open.waitFor();
+    assert.equal(await sheet.count(), 0, `${where}: opened by itself`);
+    await open.tap();
+    await sheet.waitFor();
+    await sheet.evaluate((element) =>
+      Promise.all(element.getAnimations().map(({ finished }) => finished)),
+    );
+    await frames(page);
+    const seen = await sheet.evaluate((element) => {
+      const whole = (target) => {
+        const box = target.getBoundingClientRect();
+        const y = (box.top + box.bottom) / 2;
+        return (
+          box.top >= 0 &&
+          box.bottom <= innerHeight &&
+          [box.left + 8, box.right - 8].every((x) =>
+            target.contains(document.elementFromPoint(x, y)),
+          )
+        );
+      };
+      const buttons = [
+        ...element.querySelectorAll(".voice-call-view-controls button"),
+      ];
+      return {
+        names: buttons.map((button) => button.getAttribute("aria-label")),
+        hidden: [
+          ...buttons,
+          element.querySelector(".voice-call-view-speaking"),
+        ].filter((target) => !whole(target)).length,
+        small: buttons.filter((button) => {
+          const box = button.getBoundingClientRect();
+          return box.width < 44 || box.height < 44;
+        }).length,
+        // Nobody of the list shows below the controls.
+        below: !element
+          .querySelector(".voice-call-view-controls")
+          .contains(document.elementFromPoint(40, innerHeight - 4)),
+        sideways: element.scrollWidth > element.clientWidth,
+      };
+    });
+    assert.deepEqual(
+      seen,
+      {
+        names: ["Stummschalten", "Taubschalten", "Verlassen"],
+        hidden: 0,
+        small: 0,
+        below: false,
+        sideways: false,
+      },
+      `${where}: the call view`,
+    );
+    await sheet.getByRole("button", { name: "Verlassen" }).tap();
+    await sheet.waitFor({ state: "detached" });
+  }
   await done(device);
 }
 
@@ -969,6 +1059,11 @@ try {
   await goLiveOnPhone();
   console.log(
     "PASS: a phone's call bar says that going live needs a computer, and keeps every other control on screen from 320px on",
+  );
+  step = "call view";
+  await callView();
+  console.log(
+    "PASS: the call view opens on a press only and keeps who speaks, mute, headset and hang-up on screen, from 320px on and on its side",
   );
   step = "desk";
   await deskStrip();

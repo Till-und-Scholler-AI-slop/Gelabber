@@ -126,6 +126,8 @@ export const voice = defineCatalog(
     "call.lost": "Verbindung verloren",
     "call.leave": "Verlassen",
     "call.resumed": "Wieder im Anruf in {channel}",
+    "call.interrupted": "Der Anruf war unterbrochen. Du bist wieder dabei.",
+    "call.inGelabber": "Anruf in Gelabber",
     "call.elsewhere":
       "Du bist auf einem anderen Gerät im Sprachkanal {channel}.",
     "call.moveHere": "Hierher holen",
@@ -174,6 +176,9 @@ export const voice = defineCatalog(
     "people.title": "Im Anruf",
     "people.you": "{name} (du)",
     "people.speaking": "spricht",
+    "callView.open": "Anrufansicht öffnen",
+    "callView.speaking": "Gerade spricht: {names}",
+    "callView.quiet": "Gerade spricht niemand.",
     "people.someone": "Jemand",
     "notice.soundUnavailable":
       "Der Browser hat keinen Live-Ton freigegeben. Das Video läuft weiter.",
@@ -572,6 +577,8 @@ export const voice = defineCatalog(
     "call.lost": "Connection lost",
     "call.leave": "Leave",
     "call.resumed": "Back in the call in {channel}",
+    "call.interrupted": "The call was interrupted. You are back in it.",
+    "call.inGelabber": "Call in Gelabber",
     "call.elsewhere":
       "You are in the voice channel {channel} on another device.",
     "call.moveHere": "Move here",
@@ -617,6 +624,9 @@ export const voice = defineCatalog(
     "people.title": "In the call",
     "people.you": "{name} (you)",
     "people.speaking": "speaking",
+    "callView.open": "Open call view",
+    "callView.speaking": "Speaking now: {names}",
+    "callView.quiet": "Nobody is speaking right now.",
     "people.someone": "Someone",
     "notice.soundUnavailable":
       "Your browser didn’t share any Live audio. The video keeps going.",

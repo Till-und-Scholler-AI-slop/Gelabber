@@ -22,6 +22,7 @@ export const voiceSettings = defineCatalog(
     "output.speaker": "Lautsprecher",
     "output.speakerUnsupported":
       "Dieser Browser kann den Lautsprecher nicht wählen. Der Ton folgt der Ausgabe deines Geräts.",
+    "output.speakerPhone": "Wo der Ton herauskommt, entscheidet dein Handy.",
     "output.calls": "Anrufe",
     "output.callsHint":
       "Über 100 % wird der Ton digital verstärkt. Nutze dafür Kopfhörer: Über Lautsprecher können die anderen sonst ihr eigenes Echo hören.",
@@ -360,6 +361,7 @@ export const voiceSettings = defineCatalog(
     "output.speaker": "Speaker",
     "output.speakerUnsupported":
       "This browser can’t choose the speaker. Sound follows your device’s output.",
+    "output.speakerPhone": "Your phone decides where the sound comes out.",
     "output.calls": "Calls",
     "output.callsHint":
       "Above 100%, sound is boosted digitally. Use headphones for that: through speakers, the others may hear their own echo.",

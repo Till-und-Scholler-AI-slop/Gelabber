@@ -66,6 +66,8 @@ beforeEach(() => {
       onErr: () => () => {},
       onReady: () => () => {},
       onAccount: () => () => {},
+      silent: () => false,
+      reconnect: () => {},
     },
     getDisplayMedia: async () => capture(),
     firstPicture: async () => {},
