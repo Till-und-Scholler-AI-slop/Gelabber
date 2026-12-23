@@ -1,0 +1,69 @@
+/// The imprint from the operator's settings, and the texts the operator put into the folder `legal`.
+namespace srv.pages
+
+/// The largest text that is read.
+const TEXT_MOST: u64 = 1_048_576
+
+/// Reads the operator's own texts, pieces of HTML such as `privacy.de.html`. Once a minute, so that a
+/// changed file shows up by itself.
+pub fn load(mut w: srv.live.World) needs { std.sys.Fs } {
+    let texts: Map<str, str> = Map.new()
+    for which in [Legal.Imprint, .Privacy, .Terms] {
+        for l in LANGUAGES {
+            let name = file_name(which, l)
+            let text: Option<str> = try { std.sys.Fs.read_regular_bounded("${w.settings.legal}/$name", TEXT_MOST)?.to_str()? }
+            if text is .Some(t) && !t.trim().is_empty() { texts.insert(name, t.clone()) }
+        }
+    }
+    w.legal = texts
+}
+
+fn file_name(which: Legal, l: model.Language) -> str {
+    "${match which { .Imprint => "imprint", .Privacy => "privacy", .Terms => "terms" }}.${code(l)}.html"
+}
+
+/// The text in this language, or in the other one when there is no such text; with its language.
+fn legal_text(w: srv.live.World, which: Legal, l: model.Language) -> Option<(str, model.Language)> {
+    for one in [l, other(l)] { if w.legal.lookup(file_name(which, one)) is .Some(t) { return .Some((t, one)) } }
+    .None
+}
+
+/// The law wants a name, an address and a way to write.
+fn names_operator(w: srv.live.World) -> bool {
+    [model.Setting.OperatorName, .OperatorStreet, .OperatorCity, .OperatorEmail].to_vec().all({ s => !w.line(s).is_empty() })
+}
+
+fn legal(w: srv.live.World, which: Legal, l: model.Language) -> srv.live.Page {
+    let name = legal_name(which)
+    let inside = "<h1>${plain(name.to(l))}</h1>\n"
+    if which is .Imprint && names_operator(w) { inside.push(imprint(w, l)) }
+    if legal_text(w, which, l) is .Some((text, its_language)) {
+        if its_language != l { inside.push("<p class=\"notice\">${plain(lang.public.LEGAL_ONLY_OTHER_LANGUAGE.to(l))}</p>\n") }
+        // The operator's own file on the operator's own server. What it may load is up to `POLICY`.
+        inside.push("<div lang=\"${code(its_language)}\">\n$text\n</div>\n")
+    }
+    let place = Place.Legal(which)
+    let body = two_columns(place, l, beside(lang.public.LEGAL_NAV_LABEL, legal_entries(w), place, l), inside)
+    Frame { place, title: page_title(name, l), about: lang.public.META_LEGAL_DESCRIPTION.to(l).replace("{page}", name.to(l)), body }.page(w, l)
+}
+
+fn imprint(w: srv.live.World, l: model.Language) -> str {
+    let (name, street, city, email) = (w.line(.OperatorName), w.line(.OperatorStreet), w.line(.OperatorCity), w.line(.OperatorEmail))
+    let responsible = w.line(.Responsible)
+    if responsible.is_empty() { responsible = "$name, $street, $city" }
+    let report = w.line(.ReportEmail)
+    if report.is_empty() { report = email.clone() }
+    let out = "<p class=\"lead\">${plain(lang.public.LEGAL_IMPRINT_LEAD.to(l))}</p>\n"
+    out.push(part(lang.public.LEGAL_OPERATOR.to(l), "${plain(name)}<br>${plain(street)}<br>${plain(city)}"))
+    let reach = "${plain(lang.public.LEGAL_EMAIL.to(l))}: <a href=\"mailto:${plain(email)}\">${plain(email)}</a>"
+    let phone = w.line(.OperatorPhone)
+    if !phone.is_empty() { reach.push("<br>${plain(lang.public.LEGAL_PHONE.to(l))}: ${plain(phone)}") }
+    out.push(part(lang.public.LEGAL_CONTACT.to(l), reach))
+    out.push(part(lang.public.LEGAL_RESPONSIBLE.to(l), plain(responsible)))
+    let how = lang.public.LEGAL_REPORT_TEXT.to(l).replace("{action}", lang.public.LEGAL_REPORT_ACTION.to(l)).replace("{email}", report)
+    out.push(part(lang.public.LEGAL_REPORT.to(l), linked(how, "mailto:$report")))
+    out
+}
+
+/// `inside` is HTML already.
+fn part(title: str, inside: str) -> str { "<section>\n<h2>${plain(title)}</h2>\n<p>$inside</p>\n</section>\n" }

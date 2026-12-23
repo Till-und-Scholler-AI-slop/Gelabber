@@ -25,21 +25,6 @@ pub fn Moment.at(ms: i64, zone_min: i64) -> Moment {
     }
 }
 
-/// The other way round, for a day and a time that somebody chose on a clock `zone_min` ahead. Nothing if
-/// there is no such day.
-pub fn moment_ms(year: i64, month: i64, day: i64, hour: i64, minute: i64, zone_min: i64) -> Option<i64> {
-    if month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || year < 1970 || year > 9999 { return .None }
-    let y = if month <= 2 { year - 1 } else { year }
-    let era = floor_div(y, 400)
-    let yoe = y - era * 400
-    let mp = if month > 2 { month - 3 } else { month + 9 }
-    let doy = (153 * mp + 2) / 5 + day - 1
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-    let ms = days * DAY_MS + (hour * 60 + minute - zone_min) * 60_000
-    if Moment.at(ms, zone_min).day != day { return .None }
-    .Some(ms)
-}
-
 fn floor_div(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { 0 - (b - 1 - a) / b } }
 
 const MONTHS_DE: [str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
@@ -63,22 +48,25 @@ pub fn Moment.day_name(m: Moment, l: model.Language, today: Moment) -> str {
     }
 }
 
-/// `24. Dezember 2026`
+/// The day with its year, for a sentence that is read on another day.
 pub fn Moment.date(m: Moment, l: model.Language) -> str {
     let mo = (m.month - 1).to_u64()
     match l { .German => "${m.day}. ${MONTHS_DE[mo]} ${m.year}", .English => "${m.day} ${MONTHS_EN[mo]} ${m.year}" }
 }
 
-/// Day and time in full, for a tooltip and for screen readers.
-pub fn Moment.full(m: Moment, l: model.Language) -> str {
+/// The day, with its year only when it is not this one.
+pub fn Moment.short_date(m: Moment, l: model.Language, today: Moment) -> str {
+    if m.year != today.year { return m.date(l) }
     let mo = (m.month - 1).to_u64()
-    match l {
-        .German => "${m.day}. ${MONTHS_DE[mo]} ${m.year}, ${m.clock()} Uhr"
-        .English => "${m.day} ${MONTHS_EN[mo]} ${m.year}, ${m.clock()}"
-    }
+    match l { .German => "${m.day}. ${MONTHS_DE[mo]}", .English => "${m.day} ${MONTHS_EN[mo]}" }
 }
 
-/// `1,234` or `1.234`, and sizes of files.
+/// Day and time in full, for a tooltip and for screen readers.
+pub fn Moment.full(m: Moment, l: model.Language) -> str {
+    match l { .German => "${m.date(l)}, ${m.clock()} Uhr", .English => "${m.date(l)}, ${m.clock()}" }
+}
+
+/// The size of a file.
 pub fn size(l: model.Language, bytes: i64) -> str {
     let units: [str; 4] = ["B", "KB", "MB", "GB"]
     let n = bytes * 10
@@ -113,4 +101,59 @@ pub fn lasted(l: model.Language, ms: i64) -> str {
     let min = ms / 60_000
     if min < 1 { return match l { .German => "unter einer Minute", .English => "under a minute" } }
     if min < 60 { "$min min" } else if min % 60 == 0 { "${min / 60} h" } else { "${min / 60} h ${min % 60} min" }
+}
+
+/// A day like `31.12.2026` or `2026-12-31` and a time like `18:30`, on the person's clock. None: one of
+/// them does not exist.
+pub fn Moment.read(day: str, clock: str, zone_min: i64) -> Option<i64> {
+    let .Some(d) = read_day(day) else { return .None }
+    let .Some(t) = read_clock(clock) else { return .None }
+    .Some(d * DAY_MS + (t - zone_min) * 60_000)
+}
+
+/// The day as days since 1970.
+pub fn read_day(day: str) -> Option<i64> {
+    let s = day.trim()
+    let dots = s.contains(".")
+    let p = s.split(if dots { "." } else { "-" })
+    if p.len() != 3 { return .None }
+    let nums: Vec<i64> = []
+    for x in p { nums.push(digits(x, 4)?) }
+    let (y, m, d) = if dots { (nums[2], nums[1], nums[0]) } else { (nums[0], nums[1], nums[2]) }
+    if y < 1970 || m < 1 || m > 12 || d < 1 { return .None }
+    // The inverse of `Moment.at`, by the same author.
+    let year = if m <= 2 { y - 1 } else { y }
+    let era = year / 400
+    let yoe = year - era * 400
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+    let back = Moment.at(days * DAY_MS, 0)
+    if back.day == d && back.month == m { .Some(days) } else { .None }
+}
+
+/// The time as minutes since midnight.
+pub fn read_clock(clock: str) -> Option<i64> {
+    let p = clock.trim().split(":")
+    if p.len() != 2 { return .None }
+    let h = digits(p[0], 2)?
+    let m = digits(p[1], 2)?
+    if h < 24 && m < 60 { .Some(h * 60 + m) } else { .None }
+}
+
+fn digits(s: str, most: u64) -> Option<i64> {
+    if s.is_empty() || s.len() > most { return .None }
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return .None } }
+    let got: Option<i64> = try std.num.parse_i64(s)
+    got
+}
+
+/// `1.234` or `1,234`.
+pub fn number(l: model.Language, n: i64) -> str {
+    let s = "$n"
+    let out = ""
+    for i in 0..s.len() {
+        if i > 0 && (s.len() - i) % 3 == 0 && s.byte(i - 1) != '-' { out.push(match l { .German => ".", .English => "," }) }
+        out.push(s[i..i + 1])
+    }
+    out
 }

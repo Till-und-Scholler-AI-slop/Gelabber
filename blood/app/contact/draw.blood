@@ -1,0 +1,181 @@
+namespace app.contact
+
+/// Above every page, until its end or until the person closes it. A newer one appears again.
+pub fn draw_notice(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(n) = c.contact.notice.clone() else { return }
+    if !(c.session is .In) || n.over(c.now_ms) || c.kept(CLOSED) == .Some("${n.id.n}") { return }
+    let title = lang.contact.notice_title(c.language, n.kind, n.starts_ms, n.ends_ms, lang.Moment.at(c.now_ms, c.zone_min), c.zone_min)
+    b.enter(view.Node { kind: .Row, look: if n.kind is .Outage { "notice-danger" } else { "notice" }, key: 73 })
+    kit.icon(mut b, if n.kind is .Outage { "warning" } else { "clock" }, 16)
+    b.enter(view.Node { kind: .Status, look: "contact-notice" })
+    b.words(.Para, "contact-title", title)
+    b.words(.Para, "contact-text", if c.language is .German { n.german } else { n.english })
+    b.leave()
+    kit.button(mut b, kit.Button { label: c.t(lang.contact.CLOSE_NOTICE), tone: .Bare, icon: "close", words: false, small: true }, Msg.CloseNotice(n.id))
+    b.leave()
+}
+
+/// Why something is not here, with the way to try again.
+fn failed(c: app.base.Core, why: model.Refusal, mut b: view.Build<Msg>) {
+    kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.refusal(c.language, why), inside: true, alert: true }) { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true }, Msg.Again)
+    }
+}
+
+pub fn draw_official(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Col, look: "contact-page" })
+    match s.official {
+        .None => if s.official_wrong is .Some(why) { failed(c, why, mut b) } else { kit.skeleton(mut b, 3, true) }
+        .Some(all) => {
+            if all.is_empty() { b.el(.Col, "state") { mut b => kit.message(mut b, "shield", c.t(lang.contact.OFFICIAL_NONE), c.t(lang.contact.OFFICIAL_NONE_TEXT)) } }
+            b.enter(view.Node { kind: .Col, look: "contact-list" })
+            for o in all {
+                let when = lang.Moment.at(o.made_ms, c.zone_min).full(c.language)
+                b.enter(view.Node { kind: .Article, look: "contact-said", label: "${c.t(lang.contact.OPERATORS)}, $when", key: o.id.n.to_u64() })
+                b.words(.Para, "contact-when", when)
+                app.text.draw(mut b, c, o.text, app.text.Reading { key: o.id.n.to_u64() })
+                b.leave()
+            }
+            b.leave()
+        }
+    }
+    b.leave()
+    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    b.el(.Row, "contact-foot") { mut b =>
+        b.words(.Para, "grow", c.t(lang.contact.NO_REPLY))
+        reach(c, mut b)
+    }
+}
+
+/// The way to the operators: what they named, or else the imprint.
+pub fn reach<Any: std.Storable>(c: app.base.Core, mut b: view.Build<Any>) {
+    let to = c.contact.reach.clone()
+    let href = if to.is_empty() { if c.language is .German { "/de/impressum" } else { "/en/imprint" } } else if to.contains("://") { to.clone() } else { "mailto:$to" }
+    b.enter(view.Node { kind: .Link, look: "quiet-sm", href })
+    b.run(c.t(lang.contact.REACH))
+    b.leave()
+}
+
+pub fn kind_name(k: model.Feedback.Kind) -> lang.Text { match k { .Idea => lang.contact.IDEA, .Problem => lang.contact.PROBLEM, .Praise => lang.contact.PRAISE } }
+
+pub fn draw_feedback(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.contact.GIVE), text: c.t(lang.contact.GIVE_TEXT) }) { mut b => draw_new(s.new, c, mut b) }
+    kit.group(mut b, kit.Group { title: c.t(lang.contact.MINE) }) { mut b =>
+        if s.mine_wrong is .Some(why) { failed(c, why, mut b) }
+        let .Some(page) = s.mine else {
+            if s.mine_wrong.is_none() { kit.skeleton(mut b, 2, false) }
+            return
+        }
+        if page.entries.is_empty() { b.words(.Para, "field-hint", c.t(lang.contact.MINE_NONE)) }
+        b.enter(view.Node { kind: .List, look: "contact-list" })
+        for e in page.entries { draw_entry(s, c, e, mut b) }
+        b.leave()
+        if page.all > page.entries.len().to_i64() { kit.button(mut b, kit.Button { label: c.t(lang.contact.MORE) }, Msg.More) }
+    }
+}
+
+fn draw_new(n: New, c: app.base.Core, mut b: view.Build<Msg>) {
+    let submit = b.on(.Submit, Msg.Send)
+    let files = b.on(.Files, Msg.Files { json: "" })
+    b.enter(view.Node { kind: .Form, look: "contact-form", label: c.t(lang.contact.GIVE), on: [submit, files] })
+    let kinds: Vec<model.Feedback.Kind> = [.Idea, .Problem, .Praise]
+    let of: Vec<kit.Choice> = []
+    let at: u64 = 0
+    for i in 0..kinds.len() {
+        of.push(kit.Choice { label: c.t(kind_name(kinds[i])) })
+        if kinds[i] == n.kind { at = i }
+    }
+    kit.radios(mut b, kit.Radios { label: c.t(lang.contact.KIND), of: move of, at: .Some(at) }) { i => Msg.Kind(if i == 0 { .Idea } else if i == 1 { .Problem } else { .Praise }) }
+    let ask = match n.kind { .Idea => lang.contact.ASK_IDEA, .Problem => lang.contact.ASK_PROBLEM, .Praise => lang.contact.ASK_PRAISE }
+    let error: Option<str> = match n.wrong { .Some(.Bad { field: .Text, why: .Empty }) => .Some(c.t(lang.contact.EMPTY)), .Some(no) => .Some(lang.refusal(c.language, no)), .None => .None }
+    kit.field(mut b, kit.Field { label: c.t(lang.contact.TEXT), value: n.text.clone(), fill: c.t(ask), error, limit: model.FEEDBACK_MOST, lines: true, key: 2 }, Msg.Text { text: "" })
+    draw_picture(n, c, mut b)
+    b.enter(view.Node { kind: .Col, look: "field", key: 4 })
+    b.words(.Para, "field-label", c.t(lang.contact.ALONG))
+    draw_about(about(c), c, mut b)
+    b.words(.Para, "field-hint", c.t(lang.contact.NOTHING_ELSE))
+    b.leave()
+    b.el(.Row, "contact-end") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.contact.SEND), tone: .Main, flags: view.SENDS | (if n.busy { view.BUSY } else { 0 }) }, Msg.Send)
+    }
+    b.leave()
+}
+
+fn draw_picture(n: New, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Col, look: "field", key: 3 })
+    if n.picture is .Some(p) {
+        b.el(.Row, "contact-picture") { mut b =>
+            if p.made is .Some(f) { b.leaf(view.Node { kind: .Image, look: "contact-thumb", href: "/api/files/${f.id.n}", label: c.t(lang.contact.ATTACHED), w: 48, h: 48 }) } else { kit.icon(mut b, "clock", 20) }
+            b.words(.Para, "grow", p.from.name)
+            kit.button(mut b, kit.Button { label: c.t(lang.contact.PICTURE_OFF), tone: .Bare, icon: "close", words: false, small: true }, Msg.PictureOff)
+        }
+    } else {
+        let pick = b.on(.Files, Msg.Files { json: "" })
+        b.enter(view.Node { kind: .FilePick, look: "quiet", label: c.t(lang.contact.PICTURE), on: [pick] })
+        kit.icon(mut b, "attach", 16)
+        b.run(c.t(lang.contact.PICTURE))
+        b.leave()
+    }
+    if n.picture_wrong is .Some(why) { b.words(.Alert, "field-error", c.t(why)) } else { b.words(.Para, "field-hint", c.t(lang.contact.PICTURE_HINT)) }
+    b.leave()
+}
+
+/// The list of what goes along, for the person before and for the operator afterwards.
+pub fn draw_about<Any: std.Storable>(a: model.Feedback.About, c: app.base.Core, mut b: view.Build<Any>) {
+    let app = if a.program == "web" { c.t(lang.contact.WEB_APP) } else if a.program == "desktop" { c.t(lang.contact.DESKTOP_APP) } else { a.program.clone() }
+    let system = match a.system { "mac" => "macOS", "windows" => "Windows", "linux" => "Linux", "android" => "Android", _ => a.system.clone() }
+    b.el(.List, "contact-about") { mut b =>
+        for (what, value) in [(lang.contact.APP, app.clone()), (lang.contact.SYSTEM, system.clone()), (lang.contact.VERSION, a.version.clone()), (lang.contact.LANGUAGE, if a.language is .German { "Deutsch" } else { "English" }), (lang.contact.PAGE, a.page.clone())] {
+            if value.is_empty() { continue }
+            b.el(.Item, "contact-fact") { mut b =>
+                b.words(.Para, "contact-what", c.t(what))
+                b.words(.Para, "grow", value)
+            }
+        }
+    }
+}
+
+fn draw_entry(s: State, c: app.base.Core, e: model.Feedback, mut b: view.Build<Msg>) {
+    let open = s.open == .Some(e.id)
+    b.enter(view.Node { kind: .Item, look: "contact-entry", key: e.id.n.to_u64() })
+    b.el(.Row, "contact-head") { mut b =>
+        b.words(.Para, "contact-title", c.t(kind_name(e.kind)))
+        kit.chip(mut b, c.t(if e.done { lang.contact.DONE } else { lang.contact.OPEN }))
+        if e.fresh { kit.chip(mut b, c.t(lang.contact.NEW)) }
+        b.words(.Para, "contact-when", lang.Moment.at(e.made_ms, c.zone_min).full(c.language))
+    }
+    b.words(.Para, "contact-text", e.text)
+    if e.picture is .Some(f) && open { b.leaf(view.Node { kind: .Image, look: "contact-shot", href: "/api/files/${f.id.n}", label: c.t(lang.contact.ATTACHED), w: f.width.to_u32(), h: f.height.to_u32() }) }
+    kit.button(mut b, kit.Button { label: c.t(if open { lang.contact.HIDE } else { lang.contact.SHOW }), small: true, flags: if open { view.EXPANDED } else { 0 } }, Msg.Open(e.id))
+    if open {
+        draw_lines(e.answers, c, c.t(lang.contact.YOU), mut b)
+        if e.done { b.words(.Para, "field-hint", c.t(lang.contact.DONE_NOTE)) }
+        if e.answers.len().to_i64() >= model.FEEDBACK_ANSWERS_MOST { b.words(.Para, "field-hint", c.t(lang.contact.FULL)) } else {
+            let submit = b.on(.Submit, Msg.SendReply)
+            b.enter(view.Node { kind: .Form, look: "contact-form", label: c.t(lang.contact.REPLY), on: [submit] })
+            let error: Option<str> = match s.reply_wrong { .Some(no) => .Some(lang.refusal(c.language, no)), .None => .None }
+            kit.field(mut b, kit.Field { label: c.t(lang.contact.YOUR_REPLY), value: s.reply.clone(), error, limit: model.FEEDBACK_MOST, lines: true }, Msg.Reply { text: "" })
+            b.el(.Row, "contact-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.contact.REPLY), tone: .Main, flags: view.SENDS | (if s.replying { view.BUSY } else { 0 }) }, Msg.SendReply) }
+            b.leave()
+        }
+    }
+    b.leave()
+}
+
+/// A thread, oldest first. `author` is the name of the one who wrote the entry.
+pub fn draw_lines<Any: std.Storable>(all: Vec<model.Feedback.Line>, c: app.base.Core, author: str, mut b: view.Build<Any>) {
+    if all.is_empty() { return }
+    b.enter(view.Node { kind: .List, look: "contact-thread" })
+    for i in 0..all.len() {
+        let x: view model.Feedback.Line = all[i]
+        b.enter(view.Node { kind: .Item, look: if x.operator { "contact-line" } else { "contact-line-own" }, key: i + 1 })
+        b.el(.Row, "contact-head") { mut b =>
+            b.words(.Para, "contact-title", if x.operator { if x.by.is_empty() { c.t(lang.contact.OPERATORS) } else { x.by.clone() } } else { author.clone() })
+            b.words(.Para, "contact-when", lang.Moment.at(x.made_ms, c.zone_min).full(c.language))
+        }
+        b.words(.Para, "contact-text", x.text)
+        if x.mail is .Some(m) { b.words(.Para, if m is .Failed { "field-error" } else { "field-hint" }, c.t(match m { .Pending => lang.operator.MAIL_PENDING, .Sent => lang.operator.MAIL_SENT, .Failed => lang.operator.MAIL_FAILED })) }
+        b.leave()
+    }
+    b.leave()
+}

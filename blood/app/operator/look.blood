@@ -1,0 +1,23 @@
+namespace app.operator
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "op-warnings", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "op-row", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center, text: .Body, ink: .Muted } }
+    kit.Look { name: "op-form", is: kit.Style { w: .Fill, gap: 16 } }
+    kit.Look { name: "op-end", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center, justify: .End, text: .Body, ink: .Muted } }
+    kit.Look { name: "op-times", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 16 } }
+    kit.Look { name: "op-time", is: kit.Style { w: .Px(240) } }
+    kit.Look { name: "op-facts", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "op-fact", is: kit.Style { row: true, w: .Fill, gap: 16, text: .Body, ink: .Text } }
+    kit.Look { name: "op-number", is: kit.Style { text: .Label, ink: .Text, strong: true } }
+    kit.Look { name: "op-fixed", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Baseline, text: .Body, ink: .Text } }
+    kit.Look { name: "op-name", is: kit.Style { w: .Px(240), text: .Small, ink: .Muted } }
+    kit.Look { name: "op-value", is: kit.Style { text: .Body, ink: .Text } }
+    kit.Look { name: "op-list", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "op-item", is: kit.Style { w: .Fill } }
+    kit.Look { name: "op-entry", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 4, radius: .Md, line: .Line, hover: kit.Paint { bg: .Hover }, pressed: kit.DOWN } }
+    kit.Look { name: "op-who", is: kit.Style { text: .Body, ink: .Text } }
+    kit.Look { name: "op-short", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
+    kit.Look { name: "op-text", is: kit.Style { w: .Fill, text: .Read, ink: .Text } }
+    kit.Look { name: "op-none", is: kit.Style { w: .Fill, pad: kit.sides(16, 32), align: .Center } }
+] }

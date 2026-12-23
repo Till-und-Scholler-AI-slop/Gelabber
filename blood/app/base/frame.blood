@@ -65,7 +65,10 @@ pub fn Core.up(mut c: Core) {
         return
     }
     match c.place.clone() {
-        .Settings { of, section } => if section.is_empty() || !(c.shape is .Phone) { c.leave_settings() } else { c.back_to(.Settings { of, section: "" }) }
+        .Settings { of, section } => {
+            let (name, entry) = part_of(section)
+            if section.is_empty() || !(c.shape is .Phone) { c.leave_settings() } else { c.back_to(.Settings { of, section: if entry > 0 { name } else { "" } }) }
+        }
         .Room { server, .. } | .Overview(server) | .Board(server) => c.back_to(.Server(server))
         .Talk(_) | .Friends | .Requests | .Official => c.back_to(.Home)
         _ => c.back_to(.Start)

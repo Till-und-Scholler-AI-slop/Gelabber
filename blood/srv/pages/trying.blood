@@ -1,0 +1,194 @@
+/// The small things to try on the first page. Each works in the page itself, without a microphone.
+namespace srv.pages
+
+struct Voice { name: str, tile: str }
+
+const VOICES: [Voice; 3] = [Voice { name: "Ada", tile: "1" }, Voice { name: "Noor", tile: "3" }, Voice { name: "Mika", tile: "5" }]
+
+fn trying(l: model.Language) -> str {
+    "<section class=\"wide\" id=\"try\">\n${quality(l)}<div class=\"tries\">\n${themes(l)}${push_to_talk(l)}${noise(l)}${volume(l)}${access(l)}</div>\n</section>\n"
+}
+
+/// Two canvases on top of each other. The script draws both, and the slider cuts the upper one.
+fn quality(l: model.Language) -> str {
+    "<h2>${t(lang.landing.QUALITY_TITLE, l)}</h2>\n<p class=\"lead\">${t(lang.landing.QUALITY_BODY, l)}</p>\n<div class=\"quality needs-script\"><canvas aria-hidden=\"true\"></canvas><canvas aria-hidden=\"true\"></canvas><b>720p</b><b>4K</b><input type=\"range\" min=\"0\" max=\"100\" value=\"50\" aria-label=\"${t(lang.landing.QUALITY_SLIDER, l)}\"></div>\n<p class=\"hint needs-script\">${t(lang.landing.QUALITY_CLOSER, l)} ${t(lang.landing.QUALITY_NOTE, l)}</p>\n"
+}
+
+/// A try with its name on top.
+fn try_out(kind: str, title: lang.Text, inside: str, l: model.Language) -> str { "<div class=\"try $kind\"><h3>${t(title, l)}</h3>$inside</div>\n" }
+
+fn themes(l: model.Language) -> str {
+    let out = "<div class=\"swatches needs-script\" role=\"group\" aria-label=\"${t(lang.landing.THEMES_LABEL, l)}\">"
+    for (key, name) in [("dark", lang.landing.THEMES_DARK), ("light", lang.landing.THEMES_LIGHT)] { out.push("<button type=\"button\" class=\"button quiet\" data-theme=\"$key\">${t(name, l)}</button>") }
+    try_out("themes", lang.landing.THEMES_TITLE, "$out</div><p class=\"bubble\"><b>Ada</b> ${t(lang.landing.DEMO_CHAT_GENERAL1, l)}</p><p class=\"bubble own\"><b>Noor</b> ${t(lang.landing.DEMO_ANSWER3, l)}</p>", l)
+}
+
+fn push_to_talk(l: model.Language) -> str {
+    try_out("ptt", lang.landing.PTT_TITLE, "<button type=\"button\" class=\"key\"><kbd>V</kbd></button><p class=\"off\">${t(lang.landing.PTT_HOLD, l)}</p><p class=\"on\" role=\"status\">${t(lang.landing.PTT_OPEN, l)}</p>", l)
+}
+
+fn noise(l: model.Language) -> str {
+    try_out("noise", lang.landing.NOISE_TITLE, "<label class=\"switch\"><input type=\"checkbox\" role=\"switch\" checked> ${t(lang.landing.NOISE_TOGGLE, l)}</label>${wave()}", l)
+}
+
+const VOICE: [i64; 10] = [8, 21, 34, 27, 38, 16, 30, 36, 22, 12]
+const HISS: [i64; 10] = [6, 9, 5, 14, 7, 11, 5, 18, 8, 6]
+
+/// A voice between keys being hit. The switch hides what is not voice.
+fn wave() -> str {
+    let out = "<svg viewBox=\"0 0 300 80\" aria-hidden=\"true\">"
+    for i in 0u64..60 {
+        let speaks = i % 20 > 5 && i % 20 < 17
+        let shape = VOICE[i % 10]
+        let hiss = HISS[i * 7 % 10]
+        let x = i * 5 + 1
+        out.push("<rect class=\"hiss\" x=\"$x\" y=\"${40 - hiss}\" width=\"3\" height=\"${hiss * 2}\" rx=\"1.500\"/>")
+        if speaks { out.push("<rect x=\"$x\" y=\"${40 - shape}\" width=\"3\" height=\"${shape * 2}\" rx=\"1.500\"/>") }
+    }
+    "$out</svg>"
+}
+
+fn volume(l: model.Language) -> str {
+    let out = ""
+    for v in VOICES { out.push("<label><span class=\"face\" data-tile=\"${v.tile}\">${v.name[..1]}</span>${v.name}<input type=\"range\" min=\"0\" max=\"200\" value=\"100\" aria-label=\"${plain(lang.landing.VOLUME_OF.to(l).replace("{name}", v.name))}\"><output>100 %</output></label>") }
+    try_out("volume", lang.landing.VOLUME_TITLE, out, l)
+}
+
+/// Who sees a channel: `1` everybody, `2` the team, `3` the owner.
+fn access(l: model.Language) -> str {
+    let out = "<fieldset><legend>${t(lang.landing.ACCESS_AS, l)}</legend>"
+    for (rank, name) in [("1", lang.landing.ACCESS_GUEST), ("2", lang.landing.ACCESS_TEAM), ("3", lang.landing.ACCESS_OWNER)] {
+        out.push("<label><input type=\"radio\" name=\"rank\" value=\"$rank\"${if rank == "1" { " checked" } else { "" }}> ${t(name, l)}</label>")
+    }
+    out.push("</fieldset><ul>")
+    for (rank, name) in [("1", lang.landing.ACCESS_RULES), ("1", lang.landing.ACCESS_CHAT), ("2", lang.landing.ACCESS_PLANNING), ("2", lang.landing.ACCESS_RECORDINGS), ("3", lang.landing.ACCESS_NOTES)] {
+        out.push("<li data-rank=\"$rank\"># ${t(name, l)}</li>")
+    }
+    try_out("access", lang.landing.ACCESS_TITLE, "$out</ul>", l)
+}
+
+const LANDING_RULES: str = r#"
+.skip{position:absolute;left:-9999px}
+.skip:focus{left:16px;top:16px;z-index:2;padding:8px 12px;background:var(--lr-raised)}
+html:not(.script) .needs-script{display:none}
+.unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.scheme{display:inline-flex;padding:8px;border:0;border-radius:6px;background:none;color:inherit;cursor:pointer}
+.scheme:hover{background:var(--lr-hover)}
+main>section.wide{padding-block:56px}
+main h2{font-size:clamp(26px,4vw,36px);font-weight:700;line-height:1.15;letter-spacing:-.03em}
+.opening h1{max-width:16ch;font-size:clamp(38px,7vw,68px);font-weight:720;line-height:1.02;letter-spacing:-.045em}
+.opening .lead{max-width:56ch;font-size:18px}
+.choices{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}
+.demo{margin-top:48px}
+.demo iframe{display:block;width:100%;height:min(720px,80vh);border:1px solid var(--lr-outline);border-radius:10px;background:var(--lr-panel)}
+.demo figcaption{margin-top:12px;color:var(--lr-muted);font-size:14px}
+.quality{position:relative;overflow:hidden;height:clamp(220px,34vw,380px);margin-top:24px;border:1px solid var(--lr-outline);border-radius:10px}
+.quality canvas{position:absolute;inset:0;width:100%;height:100%}
+.quality b{position:absolute;top:12px;left:12px;padding:2px 8px;border-radius:4px;background:#000b;color:#fff;font-size:13px}
+.quality b+b{left:auto;right:12px}
+.quality input{position:absolute;inset:0;width:100%;height:100%;margin:0;appearance:none;background:none;cursor:ew-resize}
+.quality input::-webkit-slider-thumb{appearance:none;width:4px;height:380px;background:#fff;box-shadow:0 0 0 1px #0008}
+.quality input::-moz-range-thumb{width:4px;height:380px;border:0;border-radius:0;background:#fff;box-shadow:0 0 0 1px #0008}
+.tries{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin-top:48px}
+.try{display:flex;flex-direction:column;gap:16px;padding:24px;border:1px solid var(--lr-line);border-radius:10px;background:var(--lr-panel)}
+.try h3{font-size:18px;font-weight:600;line-height:1.3;letter-spacing:-.01em}
+.swatches{display:flex;gap:8px}
+.bubble b{display:block;font-size:14px}
+.key{align-self:flex-start;padding:0;border:0;background:none;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.key kbd{display:block;width:72px;padding:18px 0;border:1px solid var(--lr-outline);border-bottom-width:5px;border-radius:10px;background:var(--lr-raised);font:600 24px/1 Inter,sans-serif}
+.ptt .on{display:none}
+.ptt.down kbd{border-bottom-width:1px;margin-top:4px;background:var(--lr-accent);color:var(--lr-on-accent)}
+.ptt.down .on{display:block;color:var(--lr-success-text)}
+.ptt.down .off{display:none}
+.switch{display:flex;align-items:center;gap:8px}
+.try input{accent-color:var(--lr-accent)}
+.noise rect{fill:var(--lr-accent)}
+.noise .hiss{fill:var(--lr-muted);transition:opacity .2s}
+.noise:has(:checked) .hiss{opacity:0}
+.volume label{display:grid;grid-template-columns:32px 48px minmax(0,1fr) 52px;align-items:center;gap:10px}
+.volume input{width:100%}
+.volume output{color:var(--lr-muted);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+.face{display:grid;place-items:center;height:32px;border-radius:50%;font-size:14px;font-weight:600}
+.face[data-tile="1"]{background:var(--lr-tile-1)}.face[data-tile="3"]{background:var(--lr-tile-3)}.face[data-tile="5"]{background:var(--lr-tile-5)}
+.access fieldset{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0;border:0}
+.access legend{margin-bottom:4px;color:var(--lr-muted);font-size:14px}
+.access ul{padding:0;list-style:none}
+.access li{padding:4px 0}
+.access:has([value="1"]:checked) li:not([data-rank="1"]),.access:has([value="2"]:checked) [data-rank="3"]{display:none}
+.compare{width:100%;margin-top:24px;border-collapse:collapse}
+.compare th,.compare td{padding:14px 16px 14px 0;border-bottom:1px solid var(--lr-line);text-align:left;font-weight:400;vertical-align:top}
+.compare thead th,.compare td:nth-child(2){font-weight:600}
+.compare td:nth-child(3){color:var(--lr-muted)}
+sup a{margin-left:3px;color:var(--lr-muted);text-decoration:none}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:24px 32px;margin-top:24px}
+.facts dt{font-weight:600}
+.facts dd{color:var(--lr-muted)}
+.terminal{position:relative;margin-top:24px;border:1px solid var(--lr-outline);border-radius:10px;background:var(--lr-rail)}
+.terminal pre{overflow-x:auto;padding:24px;font:14px/1.9 ui-monospace,Menlo,Consolas,monospace}
+.terminal span::before{content:"$ ";color:var(--lr-muted)}
+.copy{position:absolute;top:12px;right:12px;min-height:32px;padding:0 12px;font-size:13px;background:var(--lr-rail)}
+.notes{color:var(--lr-muted);font-size:13px}
+.notes ol{margin-bottom:12px;padding-left:20px}
+.foot{padding-block:32px;border-top:1px solid var(--lr-line);color:var(--lr-muted);font-size:14px}
+.foot .wide,.foot nav{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px}
+@media(max-width:799px){.far{display:none}.bar{min-height:60px}.bar nav{gap:4px 14px}main>section.wide{padding-block:36px}.copy{position:static;margin:12px 12px 0}.terminal pre{padding:12px}.demo iframe{height:80vh}.compare th,.compare td{padding-right:8px;font-size:14px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+"#
+
+/// Runs before the first paint, so that a chosen look does not flash.
+const SCRIPT: str = r#"
+const root = document.documentElement
+root.classList.add('script')
+const stored = () => { try { return localStorage.getItem('pages-theme') } catch { return null } }
+const wear = theme => { root.dataset.theme = theme; try { localStorage.setItem('pages-theme', theme) } catch {} }
+if (stored()) root.dataset.theme = stored()
+const is_dark = () => root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
+
+function picture(c, scale, w, h) {
+  c.width = Math.max(1, Math.round(w * scale)); c.height = Math.max(1, Math.round(h * scale))
+  const g = c.getContext('2d')
+  g.scale(c.width / w, c.height / h)
+  const sky = g.createLinearGradient(0, 0, 0, h)
+  sky.addColorStop(0, '#1c2740'); sky.addColorStop(1, '#d9784f')
+  g.fillStyle = sky; g.fillRect(0, 0, w, h)
+  g.fillStyle = '#ffd9a0'; g.beginPath(); g.arc(w * .72, h * .56, h * .13, 0, 7); g.fill()
+  ;[['#54466b', .62, 90], ['#33304f', .74, 60], ['#181a2b', .86, 36]].forEach(([colour, y, wide], layer) => {
+    g.fillStyle = colour; g.beginPath(); g.moveTo(0, h)
+    for (let x = 0; x <= w + wide; x += wide / 2) g.lineTo(x, h * y - ((x / wide * 2) % 2 ? 0 : 1) * (wide * .5) - Math.sin(x * .013 + layer) * 14)
+    g.lineTo(w, h); g.fill()
+  })
+  g.strokeStyle = '#181a2b'; g.lineWidth = 1
+  for (let i = 0; i < 9; i++) { g.beginPath(); g.moveTo(0, h * .2 + i * 5); g.quadraticCurveTo(w / 2, h * .34 + i * 5, w, h * .16 + i * 5); g.stroke() }
+  g.fillStyle = '#fff'; g.font = '600 15px Inter, sans-serif'
+  for (let x = 24; x < w; x += 190) g.fillText('Ada 1:42.318', x, h - 46)
+  g.font = '11px Inter, sans-serif'
+  for (let x = 24; x < w; x += 190) g.fillText('Noor 1:42.905   Mika 1:43.077', x, h - 26)
+}
+
+addEventListener('DOMContentLoaded', () => {
+  const all = (q, f) => document.querySelectorAll(q).forEach(f)
+  all('.scheme', b => b.onclick = () => wear(is_dark() ? 'light' : 'dark'))
+  all('[data-theme]:not(html)', b => b.onclick = () => wear(b.dataset.theme))
+  all('.copy', b => b.onclick = async () => {
+    const text = [...b.parentElement.querySelectorAll('span')].map(s => s.textContent).join('\n'), before = b.textContent
+    try { await navigator.clipboard.writeText(text) } catch { getSelection().selectAllChildren(b.nextElementSibling); return }
+    b.textContent = b.dataset.done
+    setTimeout(() => { b.textContent = before }, 2000)
+  })
+  all('.volume input', i => i.oninput = () => { i.nextElementSibling.textContent = i.value + ' %' })
+  all('.ptt', p => {
+    const hold = on => () => p.classList.toggle('down', on), b = p.querySelector('button')
+    b.onpointerdown = hold(true); b.oncontextmenu = e => e.preventDefault()
+    for (const end of ['pointerup', 'pointercancel', 'blur']) addEventListener(end, hold(false))
+    const is_key = e => e.code === 'KeyV' && !e.ctrlKey && !e.metaKey && !/^(TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target === b && (e.code === 'Space' || e.code === 'Enter')
+    addEventListener('keydown', e => { if (is_key(e)) p.classList.add('down') })
+    addEventListener('keyup', hold(false))
+  })
+  all('.quality', q => {
+    const [low, high] = q.querySelectorAll('canvas'), slider = q.querySelector('input')
+    const cut = () => { high.style.clipPath = `inset(0 0 0 ${slider.value}%)` }
+    slider.oninput = cut
+    new ResizeObserver(() => { const w = q.clientWidth, h = q.clientHeight; picture(low, 1 / 3, w, h); picture(high, devicePixelRatio, w, h); cut() }).observe(q)
+  })
+})
+"#
