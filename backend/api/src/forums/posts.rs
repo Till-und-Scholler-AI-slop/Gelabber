@@ -880,21 +880,27 @@ async fn mention_strangers(
     if named.is_empty() && !follows.woken {
         return Ok(());
     }
-    let strangers: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM unnest($2::uuid[]) AS n(id) WHERE NOT EXISTS ( \
-             SELECT 1 FROM post_follows f \
-             WHERE f.post_id = $1 AND f.user_id = n.id AND f.following) \
-         UNION \
-         SELECT f.user_id FROM post_follows f \
-         WHERE $3 AND f.post_id = $1 AND f.following AND f.user_id <> $4 \
-           AND channel_visible_to($1, f.user_id) \
-           AND NOT EXISTS (SELECT 1 FROM user_blocks b \
-                            WHERE b.blocker_id = f.user_id AND b.blocked_id = $4)",
+    let strangers: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT id, id = ANY($5) AND names_personally($6, $7, $8, id) FROM ( \
+             SELECT id FROM unnest($2::uuid[]) AS n(id) WHERE NOT EXISTS ( \
+                 SELECT 1 FROM post_follows f \
+                 WHERE f.post_id = $1 AND f.user_id = n.id AND f.following) \
+             UNION \
+             SELECT f.user_id FROM post_follows f \
+             WHERE $3 AND f.post_id = $1 AND f.following AND f.user_id <> $4 \
+               AND channel_visible_to($1, f.user_id) \
+               AND NOT EXISTS (SELECT 1 FROM user_blocks b \
+                                WHERE b.blocker_id = f.user_id AND b.blocked_id = $4) \
+         ) AS strangers(id)",
     )
     .bind(post.id)
     .bind(&named)
     .bind(follows.woken)
     .bind(message.author.id)
+    .bind(&message.mentions)
+    .bind(&message.content)
+    .bind(&message.mention_roles)
+    .bind(message.reply.as_ref().map(|reply| reply.id))
     .fetch_all(&state.db)
     .await?;
     if strangers.is_empty() {
@@ -906,13 +912,15 @@ async fn mention_strangers(
         nonce: None,
         ..message.clone()
     };
-    let frame = UserFrame::MentionedInPost(Box::new(PostMention {
-        s: post.server,
-        c: post.forum,
-        t: post.title.to_owned(),
-        d: serde_json::to_value(shown).map_err(|err| ApiError::Internal(err.to_string()))?,
-    }));
-    for user in strangers {
+    let shown = serde_json::to_value(shown).map_err(|err| ApiError::Internal(err.to_string()))?;
+    for (user, personal) in strangers {
+        let frame = UserFrame::MentionedInPost(Box::new(PostMention {
+            s: post.server,
+            c: post.forum,
+            t: post.title.to_owned(),
+            d: shown.clone(),
+            p: personal,
+        }));
         publish_user(state, user, &frame).await;
     }
     Ok(())

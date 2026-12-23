@@ -38,6 +38,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::messages::{self, Author, Message, MessagingChannel};
 use crate::path::Id;
+use crate::servers::channel;
 use crate::servers::member_profile::{self, ServerProfile};
 use crate::servers::membership;
 use crate::state::AppState;
@@ -272,11 +273,15 @@ struct SnapshotServer {
     name: String,
 }
 
-/// A channel in a message snapshot; a DM has no name.
+/// A channel in a message snapshot; a DM has no name. A post (GEL-272) has
+/// its title there, empty without one (GEL-276).
 #[derive(Debug, Serialize)]
 struct SnapshotChannel {
     id: Uuid,
     name: Option<String>,
+    /// The name of the post's forum. Reports from before v0.33 lack it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forum_name: Option<String>,
 }
 
 /// A reported or flagged message as the reporter read it.
@@ -295,8 +300,14 @@ struct MessageSnapshot {
 }
 
 impl MessageSnapshot {
-    /// `content` is the message's text with mentions as names.
-    fn new(access: &MessagingChannel, message: Message, content: String) -> Self {
+    /// `content` is the message's text with mentions as names, `forum_name`
+    /// that of the post it is in.
+    fn new(
+        access: &MessagingChannel,
+        message: Message,
+        content: String,
+        forum_name: Option<String>,
+    ) -> Self {
         let (server, channel_name) = match access {
             MessagingChannel::Server { member, channel } => (
                 Some(SnapshotServer {
@@ -322,6 +333,7 @@ impl MessageSnapshot {
             channel: SnapshotChannel {
                 id: message.channel_id,
                 name: channel_name,
+                forum_name,
             },
         }
     }
@@ -418,8 +430,14 @@ pub(crate) async fn message_snapshot(
             .await?
             .stored(),
     };
+    let forum_name = match access.post() {
+        Some(post) => channel::get(&state.db, post.forum)
+            .await?
+            .map(|forum| forum.name),
+        None => None,
+    };
     Ok(
-        serde_json::to_value(MessageSnapshot::new(access, message, content))
+        serde_json::to_value(MessageSnapshot::new(access, message, content, forum_name))
             .expect("a snapshot is plain JSON"),
     )
 }
