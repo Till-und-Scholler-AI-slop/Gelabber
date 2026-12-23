@@ -2,6 +2,10 @@ namespace lang.messages
 
 pub const MESSAGES: lang.Text = lang.Text { de: "Nachrichten", en: "Messages" }
 pub const SEND: lang.Text = lang.Text { de: "Senden", en: "Send" }
+pub const SENDS_LATER: lang.Text = lang.Text { de: "Wird gesendet, sobald die Dateien hochgeladen sind", en: "Sends once the files are uploaded" }
+pub const GONE: lang.Text = lang.Text { de: "Diese Nachricht gibt es nicht mehr", en: "This message is gone" }
+pub const TO_MESSAGE: lang.Text = lang.Text { de: "Zur Nachricht", en: "Go to message" }
+pub const DROP_CARDS: lang.Text = lang.Text { de: "Linkvorschau entfernen", en: "Remove link preview" }
 pub const ATTACH: lang.Text = lang.Text { de: "Datei anhängen", en: "Attach a file" }
 pub const REMOVE_FILE: lang.Text = lang.Text { de: "Datei entfernen", en: "Remove file" }
 pub const MORE: lang.Text = lang.Text { de: "Aktionen zur Nachricht", en: "Message actions" }

@@ -197,6 +197,13 @@ pub fn Core.open_room(mut c: Core, id: model.Id<model.Room>) {
     if r.server is .Some(server) { c.go(.Room { server, room: id }) } else { c.go(.Talk(id)) }
 }
 
+/// Opens a message in its room, also an old one that is not here yet.
+pub fn Core.seek(mut c: Core, room: model.Id<model.Room>, message: model.Id<model.Message>) {
+    if c.side.is_some() && !(c.shape is .Wide) { c.close_side() }
+    if c.room != .Some(room) || c.place.is_settings() { c.open_room(room) }
+    if c.room == .Some(room) { c.news.push(.Seek { room, message }) }
+}
+
 fn Core.kept_side(c: Core, p: Place) -> Option<Side> {
     let kind = p.kind()
     if kind.is_empty() { return .None }

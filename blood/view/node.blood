@@ -123,7 +123,8 @@ pub enum More {
     /// a control without words. `keys` is its shortcut. A disabled control with a tip stays reachable, so
     /// that the tip can say why it is off.
     Tip { text: str = "", keys: str = "" }
-    Range { least: i32, most: i32, value: i32, step: i32 = 1 }
+    /// An arrow key moves a slider by `leap`, or by one step if that is 0.
+    Range { least: i32, most: i32, value: i32, step: i32 = 1, leap: i32 = 0 }
     /// Can be dragged. The part before the colon says what it is: `room:12`.
     Drag { name: str }
     /// Hears `Drop` of these, parted by spaces: `room category`. With `into` also onto its middle.
@@ -132,6 +133,10 @@ pub enum More {
     Mark { name: str }
     /// What a field is for: `search`, `number`, `code`, `date`, `time`.
     Typing { kind: str }
+    /// How loud the sound is that a slider moves through, one hex digit for each bar. They stand in place of the track.
+    Wave { bars: str }
+    /// A `Video` that a person plays, with the host's controls. `rate` is in percent.
+    Film { rate: i32 }
 }
 
 pub const DISABLED: u32 = 1
@@ -195,9 +200,21 @@ pub struct Node {
 
 pub fn Node.gone() -> Node { Node { kind: .Keep } }
 pub fn Node.has(n: Node, flag: u32) -> bool { n.flags & flag != 0 }
+/// The bars of a sound that stand in place of a slider's track.
+pub fn Node.wave(n: Node) -> str {
+    for m in n.more { if m is .Wave { bars } { return bars.clone() } }
+    ""
+}
+
+/// How far an arrow key moves a slider.
+pub fn Node.leap(n: Node) -> i32 {
+    for m in n.more { if m is .Range { step, leap, .. } { return if leap == 0 { step } else { leap } } }
+    1
+}
+
 /// What a slider, a progress bar or a grip measures.
 pub fn Node.range(n: Node) -> Option<(i32, i32, i32, i32)> {
-    for m in n.more { if m is .Range { least, most, value, step } { return .Some((least, most, value, step)) } }
+    for m in n.more { if m is .Range { least, most, value, step, .. } { return .Some((least, most, value, step)) } }
     .None
 }
 pub fn Node.tip(n: Node) -> Option<(str, str)> {

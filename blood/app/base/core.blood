@@ -31,11 +31,15 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    Player(PlayTold)
+    Recorder(RecordTold)
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
+    /// Somebody wants to see this message among its neighbours. Its room is open already.
+    Seek { room: model.Id<model.Room>, message: model.Id<model.Message> }
     /// `Core.place` or `Core.side` is another one.
     Went
     /// The person pressed the button of a notice. `tag` is the one given to `Core.offer`.
@@ -55,6 +59,9 @@ pub enum Want {
     Sight { mark: str }
     Row { list: u64, row: u64 }
 }
+
+/// The setting of this device under which moving pictures wait for a press.
+pub const STILL: str = "files.still"
 
 pub struct Core {
     link: Link = Link {}
@@ -83,6 +90,8 @@ pub struct Core {
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
+    /// The installation has a search for moving pictures.
+    gifs: bool = false
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
@@ -220,6 +229,8 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
+        .Player { told } => c.news.push(.Player(move told))
+        .Recorder { told } => c.news.push(.Recorder(move told))
         .Went { path } => {
             let to = Address.of(path)
             // Back from an open pane closes it for good, also where it would stand by itself.
@@ -287,6 +298,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.rev += 1
     c.me = s.accounts.me
     c.public = s.public.clone()
+    c.gifs = s.gifs.on
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
@@ -356,7 +368,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             }
         }
         // The picker keeps them.
-        .Contact(_) | .Operator(_) | .Gif(.Kept(_)) => {}
+        .Contact(_) | .Operator(_) | .Gif(.Kept(_)) | .Drawing(_) => {}
     }
 }
 

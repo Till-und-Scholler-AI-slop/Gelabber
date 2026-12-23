@@ -1,0 +1,27 @@
+/// The search for moving pictures.
+namespace lang.gifs
+
+/// The service asks for these two exactly so, in English.
+pub const SEARCH: lang.Text = lang.Text { de: "Search KLIPY", en: "Search KLIPY" }
+pub const CREDIT: lang.Text = lang.Text { de: "Powered by KLIPY", en: "Powered by KLIPY" }
+pub const OPEN: lang.Text = lang.Text { de: "GIF senden", en: "Send a GIF" }
+pub const TOPICS: [lang.Text; 8] = [
+    lang.Text { de: "Hallo", en: "Hello" }, lang.Text { de: "Lachen", en: "LOL" }, lang.Text { de: "Liebe", en: "Love" }, lang.Text { de: "Ja", en: "Yes" }
+    lang.Text { de: "Nein", en: "No" }, lang.Text { de: "Danke", en: "Thanks" }, lang.Text { de: "Party", en: "Party" }, lang.Text { de: "Traurig", en: "Sad" }
+]
+pub const TOPIC: lang.Text = lang.Text { de: "Themen", en: "Topics" }
+pub const TRENDING: lang.Text = lang.Text { de: "Beliebt", en: "Trending" }
+pub const KEPT: lang.Text = lang.Text { de: "Favoriten", en: "Favourites" }
+pub const FEWER: lang.Text = lang.Text { de: "Weniger Favoriten", en: "Fewer favourites" }
+pub const MORE: lang.Text = lang.Text { de: "Mehr laden", en: "Load more" }
+pub const NONE: lang.Text = lang.Text { de: "Kein GIF gefunden", en: "No GIF found" }
+pub const NONE_TEXT: lang.Text = lang.Text { de: "Versuch es mit einem anderen Wort.", en: "Try another word." }
+pub const FULL: lang.Text = lang.Text { de: "Du hast 100 Favoriten. Entferne erst einen.", en: "You have 100 favourites. Remove one first." }
+
+pub fn all(l: model.Language, n: u64) -> str { match l { .German => "Alle $n Favoriten", .English => "All $n favourites" } }
+pub fn star(l: model.Language, title: str, kept: bool) -> str {
+    match l {
+        .German => if kept { "$title aus den Favoriten nehmen" } else { "$title zu den Favoriten" }
+        .English => if kept { "Remove $title from favourites" } else { "Add $title to favourites" }
+    }
+}

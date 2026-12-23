@@ -13,6 +13,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.links.tables())
     all.push(srv.gifs.tables())
     all.push(srv.servers.invite_tables())
+    all.push(srv.whiteboard.tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
     all
@@ -33,11 +34,12 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Operator(c) => srv.operator.handle(mut w, who, move c)?
         .File(c) => srv.files.handle(mut w, who, move c)?
         .Gif(c) => srv.gifs.handle(mut w, who, move c)?
+        .Drawing(c) => srv.whiteboard.handle(mut w, who, move c)?
     }
 }
 
-/// Reading is not limited by the number of changes.
-priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .File(.Shared { .. } | .Links { .. } | .Allowance) | .Gif(.Trending { .. } | .Search { .. } | .Kept) | .Contact(.Official) | .Operator(_) }
+/// Reading is not limited by the number of changes. The whiteboard counts its own.
+priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .File(.Shared { .. } | .Links { .. } | .Allowance) | .Gif(.Trending { .. } | .Search { .. } | .Kept) | .Drawing(_) | .Contact(.Official) | .Operator(_) }
 
 /// What a client needs for its first screen.
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -72,6 +74,7 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.files.tick(mut w)?
     srv.links.tick(mut w)?
     srv.gifs.tick(mut w)?
+    srv.whiteboard.tick()?
     srv.servers.tick()?
     srv.contact.tick(mut w)?
 }

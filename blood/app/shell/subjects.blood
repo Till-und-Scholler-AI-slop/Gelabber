@@ -131,7 +131,8 @@ fn draft(s: State) -> app.base.Draft {
 /// The shortcuts that work now. Of two with the same key the first one counts.
 pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     let out: Vec<app.base.Short<Msg>> = []
-    for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()) }) }
+    for x in app.files.shortcuts(s.messages.files, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Messages(.Files(x.msg.clone())), over: x.over }) }
+    for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()), over: x.over }) }
     out
 }
 
@@ -150,6 +151,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.accounts.looks() { out.push(l.clone()) }
     for l in app.servers.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
+    for l in app.files.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
     out
 }

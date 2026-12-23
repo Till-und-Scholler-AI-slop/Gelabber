@@ -20,6 +20,8 @@ pub enum Input {
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
     Progress { tag: str, sent: i64 }
+    Player { told: PlayTold }
+    Recorder { told: RecordTold }
     /// The window came to the front, or something else did.
     Front { front: bool }
     /// Only the desktop program says this.
@@ -78,6 +80,12 @@ pub enum Fx {
     Forget { file: str }
     Save { key: str, value: str }
     Copy { text: str }
+    /// Puts the picture at `path` into the clipboard. Only a browser is asked; `tag` comes back with 200 or 0.
+    CopyPicture { tag: str, path: str }
+    /// Hands the file at `path` to the menu with which a phone shares things.
+    Share { path: str, name: str, mime: str }
+    Player { order: PlayOrder }
+    Recorder { order: RecordOrder }
     Title { text: str }
     /// `dark` absent: as the system wants.
     Look { dark: Option<bool>, language: str }

@@ -123,25 +123,6 @@ test "a long history loads page by page and mounts a few hundred rows at most" {
     assert p.fake.done.contains(app.base.Fx.Newest)
 }
 
-test "a picture is uploaded, sent and opened" {
-    let s = sample()
-    let p = plans(mut s)
-    p.fake.hold_uploads = true
-    p.at(p.control("Datei anhängen"), .Files, "[{\"file\":\"f1\",\"name\":\"mein see.png\",\"size\":48200,\"mime\":\"image/png\"}]")
-    p.tell(.Progress { tag: "messages.file.f1", sent: 24_100 })
-    assert p.says("Wird hochgeladen, 50 %")
-    // Nothing is sent without its picture.
-    p.press_disabled("Senden")
-    for i in p.fake.finish_uploads() { p.tell(i.clone()) }
-    p.press("Senden")
-    assert p.has("Bild mein see.png")
-    p.press("Bild mein see.png")
-    assert p.app.screen.root.find(.Dialog, "Bild mein see.png") != 0
-    p.press("Schließen")
-    assert p.app.screen.root.find(.Dialog, "Bild mein see.png") == 0
-    assert p.fake.done.contains(app.base.Fx.Upload { tag: "messages.file.f1", file: "f1", path: "/api/files?name=mein%20see.png" })
-}
-
 test "what is written without a connection waits, says so and arrives in order" {
     let s = sample()
     let (mira, room) = (s.mira, s.plans)

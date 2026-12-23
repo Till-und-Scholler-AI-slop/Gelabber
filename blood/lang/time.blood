@@ -48,6 +48,18 @@ pub fn Moment.day_name(m: Moment, l: model.Language, today: Moment) -> str {
     }
 }
 
+/// `2026-12-23` in words, and nothing for what is no day.
+pub fn day_words(l: model.Language, day: str) -> Option<str> {
+    let parts = day.split("-")
+    if parts.len() != 3 { return .None }
+    let y = std.num.parse_i64(parts[0]) catch { _ => return .None }
+    let m = std.num.parse_i64(parts[1]) catch { _ => return .None }
+    let d = std.num.parse_i64(parts[2]) catch { _ => return .None }
+    if m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    let mo = (m - 1).to_u64()
+    .Some(match l { .German => "$d. ${MONTHS_DE[mo]} $y", .English => "$d ${MONTHS_EN[mo]} $y" })
+}
+
 /// Day and time in full, for a tooltip and for screen readers.
 pub fn Moment.full(m: Moment, l: model.Language) -> str {
     let mo = (m.month - 1).to_u64()

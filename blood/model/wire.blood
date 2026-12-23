@@ -46,6 +46,7 @@ pub enum Command {
     Operator(Operator.Command)
     File(File.Command)
     Gif(Gif.Command)
+    Drawing(Drawing.Command)
 }
 
 @derive(Eq, Show, std.Json)
@@ -58,6 +59,7 @@ pub enum Reply {
     Operator(Operator.Reply)
     File(File.Reply)
     Gif(Gif.Reply)
+    Drawing(Drawing.Reply)
 }
 
 @derive(Eq, Show, std.Json)
@@ -69,6 +71,7 @@ pub enum Event {
     Operator(Operator.Event)
     File(File.Event)
     Gif(Gif.Event)
+    Drawing(Drawing.Event)
 }
 
 /// What a client needs before it can draw its first screen.
@@ -98,6 +101,8 @@ pub enum Refusal {
     TooOften { wait_ms: u64 }
     File(File.Problem)
     Gif(Gif.Problem)
+    /// The whiteboard holds no more.
+    BoardFull
     Bad { field: Field, why: Why }
     /// The server failed. Trying again may help.
     Broken
@@ -123,6 +128,8 @@ pub enum Field {
     End
     Setting(Setting)
     Search
+    Note
+    Drawing
 }
 
 @derive(Copy, Eq, Show, std.Json)

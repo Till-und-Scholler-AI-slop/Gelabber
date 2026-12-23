@@ -3,16 +3,8 @@ namespace app.messages
 @derive(Copy, Eq, Show)
 pub enum Side { Newest, Older, Newer }
 
-/// A file on its way to the server.
-pub struct Attached {
-    from: app.base.Picked
-    sent: i64 = 0
-    made: Option<model.File> = .None
-    failed: Option<str> = .None
-}
-
-/// What stands in the composer of one room.
-pub struct Draft { text: str = "", files: Vec<Attached> = [], wrong: Option<model.Refusal> = .None }
+/// What stands in the composer of one room; its files are with `app.files`. `waits`: it goes as soon as its files are with the server.
+pub struct Draft { text: str = "", wrong: Option<model.Refusal> = .None, waits: bool = false }
 
 /// A message that the server has not confirmed.
 pub struct Outgoing { key: str, room: model.Id<model.Room>, text: str, files: Vec<model.File>, made_ms: i64, failed: Option<model.Refusal> = .None }
@@ -25,7 +17,9 @@ pub struct State {
     editing: Option<Editing> = .None
     menu: Option<model.Id<model.Message>> = .None
     deleting: Option<model.Id<model.Message>> = .None
-    picture: Option<model.File> = .None
+    files: app.files.State = app.files.State {}
+    /// The message that comes into sight once its page is here.
+    sought: Option<(model.Id<model.Room>, model.Id<model.Message>)> = .None
     /// Pages we asked for and do not have yet.
     loading: Vec<(model.Id<model.Room>, Side)> = []
     /// Why the open room has no messages to show.
@@ -36,8 +30,7 @@ pub struct State {
 pub enum Msg {
     Write { text: str }
     Send
-    Files { json: str }
-    RemoveFile { file: str }
+    Files(app.files.Msg)
     Older
     Newer
     ToNewest
@@ -46,6 +39,7 @@ pub enum Msg {
     Menu(model.Id<model.Message>)
     CloseMenu
     CopyText(model.Id<model.Message>)
+    DropCards(model.Id<model.Message>)
     Edit(model.Id<model.Message>)
     EditText { text: str }
     Save
@@ -53,8 +47,6 @@ pub enum Msg {
     AskDelete(model.Id<model.Message>)
     Delete
     KeepIt
-    Picture(model.Id<model.Message>, u64)
-    ClosePicture
     Retry
 }
 
@@ -63,13 +55,11 @@ impl view.Typed for Msg {
         match m {
             .Write { .. } => .Write { text: text.clone() }
             .EditText { .. } => .EditText { text: text.clone() }
-            .Files { .. } => .Files { json: text.clone() }
+            .Files(x) => .Files(view.Typed.with_text(x.clone(), text))
             _ => m
         }
     }
 }
-
-const UPLOAD: str = "messages.file."
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
@@ -77,16 +67,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             let d = take_draft(mut s, c)
             d.text = move text
             d.wrong = .None
+            d.waits = false
             keep_draft(mut s, c, move d)
         }
-        .Send => send(mut s, mut c)
-        .Files { json } => attach(mut s, json, mut c)
-        .RemoveFile { file } => {
-            let d = take_draft(mut s, c)
-            d.files.retain { f => f.from.file != file }
-            keep_draft(mut s, c, move d)
-            c.fx.push(.Forget { file: move file })
-        }
+        .Send => { if c.room is .Some(room) { send(mut s, room, mut c) } }
+        .Files(x) => app.files.update(mut s.files, move x, mut c)
         .Older => more(mut s, .Older, mut c)
         .Newer => more(mut s, .Newer, mut c)
         .ToNewest => {
@@ -106,6 +91,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Discard { key } => s.outgoing.retain { o => o.key != key }
         .Menu(id) => s.menu = if s.menu == .Some(id) { .None } else { .Some(id) }
         .CloseMenu => s.menu = .None
+        .DropCards(id) => {
+            s.menu = .None
+            c.ask(.Message(.DropCards { id }))
+        }
         .CopyText(id) => {
             s.menu = .None
             if message(c, id) is .Some(m) {
@@ -134,8 +123,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.deleting = .None
         }
         .KeepIt => s.deleting = .None
-        .Picture(id, n) => { if message(c, id) is .Some(m) && n < m.files.len() { s.picture = .Some(m.files[n].clone()) } }
-        .ClosePicture => s.picture = .None
         .Retry => {
             s.failed = .None
             if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
@@ -149,7 +136,7 @@ fn take_draft(mut s: State, c: app.base.Core) -> Draft {
 }
 
 fn keep_draft(mut s: State, c: app.base.Core, move d: Draft) {
-    if c.room is .Some(r) && (!d.text.is_empty() || !d.files.is_empty()) { s.drafts.insert(r, move d) }
+    if c.room is .Some(r) && (!d.text.is_empty() || d.waits || d.wrong is .Some(_)) { s.drafts.insert(r, move d) }
 }
 
 /// A message of the open room.
@@ -159,36 +146,42 @@ fn message(c: app.base.Core, id: model.Id<model.Message>) -> Option<model.Messag
     match h.find(id) { .Some(at) => .Some(h.rows[at].message.clone()), .None => .None }
 }
 
-/// Whether the button sends: there is something, and no file is still on its way.
-pub fn ready(d: Draft) -> bool {
-    for f in d.files { if f.made.is_none() { return false } }
-    !d.text.trim().is_empty() || !d.files.is_empty()
+/// Whether there is something to send. It waits for files on their way, and not for ones that failed.
+pub fn ready(s: State, room: model.Id<model.Room>) -> bool {
+    let files = app.files.pile(s.files, room)
+    let text = if s.drafts.get_view(room) is .Some(d) { d.text.clone() } else { "" }
+    !app.files.broken(files) && (!text.trim().is_empty() || !files.is_empty())
 }
 
-fn send(mut s: State, mut c: app.base.Core) {
-    let .Some(room) = c.room else { return }
-    let d = take_draft(mut s, c)
-    if !ready(d) {
-        keep_draft(mut s, c, move d)
-        return
-    }
-    let clean = try model.Message.clean(d.text, d.files.len())
+fn send(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    if !ready(s, room) { return }
+    let d = s.drafts.remove(room) ?? Draft {}
+    let waiting = app.files.pile(s.files, room)
+    let clean = try model.Message.clean(d.text, waiting.len())
     match clean {
-        .Err(r) => {
-            d.wrong = .Some(r.clone())
-            keep_draft(mut s, c, move d)
-        }
+        .Err(r) => s.drafts.insert(room, Draft { wrong: .Some(r.clone()), waits: false, ..d })
         .Ok(text) => {
-            let files: Vec<model.File> = []
-            for f in d.files {
-                if f.made is .Some(x) { files.push(x.clone()) }
-                c.fx.push(.Forget { file: f.from.file.clone() })
+            if app.files.busy(waiting) {
+                s.drafts.insert(room, Draft { wrong: .None, waits: true, ..d })
+                return
             }
-            let o = Outgoing { key: c.key(), room, text: text.clone(), files: move files, made_ms: c.now_ms }
+            let o = Outgoing { key: c.key(), room, text: text.clone(), files: app.files.take(mut s.files, room, mut c), made_ms: c.now_ms }
             c.ask(.Message(command_of(o)))
             s.outgoing.push(move o)
-            update(mut s, .ToNewest, mut c)
+            if c.room == .Some(room) { update(mut s, .ToNewest, mut c) }
         }
+    }
+}
+
+/// Sends the messages whose last file has arrived.
+fn send_waiting(mut s: State, mut c: app.base.Core) {
+    let now: Vec<model.Id<model.Room>> = []
+    s.drafts.for_each { room, d => if d.waits { now.push(room) } }
+    for room in now {
+        let files = app.files.pile(s.files, room)
+        if app.files.broken(files) || files.is_empty() && !ready(s, room) {
+            if s.drafts.remove(room) is .Some(d) { s.drafts.insert(room, Draft { waits: false, ..d }) }
+        } else if !app.files.busy(files) { send(mut s, room, mut c) }
     }
 }
 
@@ -196,39 +189,6 @@ fn command_of(o: Outgoing) -> model.Message.Command {
     let ids: Vec<model.Id<model.File>> = []
     for f in o.files { ids.push(f.id) }
     .Send { key: o.key.clone(), room: o.room, text: o.text.clone(), files: move ids }
-}
-
-fn attach(mut s: State, json: str, mut c: app.base.Core) {
-    let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
-    let d = take_draft(mut s, c)
-    for p in picked {
-        if d.files.len() >= model.MESSAGE_FILES_MOST {
-            d.wrong = .Some(.Bad { field: .Files, why: .Long })
-            c.fx.push(.Forget { file: p.file.clone() })
-            continue
-        }
-        c.fx.push(.Upload { tag: "$UPLOAD${p.file}", file: p.file.clone(), path: "/api/files?name=${query(p.name)}" })
-        d.files.push(Attached { from: p.clone() })
-    }
-    keep_draft(mut s, c, move d)
-    c.fx.push(.Write)
-}
-
-/// `s` as a value in an address.
-fn query(s: str) -> str {
-    let digits = "0123456789ABCDEF"
-    let out = ""
-    for i in 0..s.len() {
-        let x = s.byte(i)
-        if (x >= 'a' && x <= 'z') || (x >= 'A' && x <= 'Z') || (x >= '0' && x <= '9') || x == '-' || x == '_' || x == '.' { out.push(s[i..i + 1]) } else {
-            let hi = (x >> 4).to_u64()
-            let lo = (x & 15).to_u64()
-            out.push("%")
-            out.push(digits[hi..hi + 1])
-            out.push(digits[lo..lo + 1])
-        }
-    }
-    out
 }
 
 fn save(mut s: State, mut c: app.base.Core) {
@@ -268,9 +228,14 @@ fn read(mut s: State, room: model.Id<model.Room>, side: Side, mut c: app.base.Co
     c.ask(.Message(.Read { room, part }))
 }
 
+fn feed_key(room: model.Id<model.Room>) -> u64 { view.mix(room.n.to_u64(), 3) | 1 }
+fn message_key(id: model.Id<model.Message>) -> u64 { view.mix(id.n.to_u64(), 5) | 1 }
+
 fn side_of(p: model.Message.Part) -> Side { match p { .Newest | .Around(_) => .Newest, .Before(_) => .Older, .After(_) => .Newer } }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    app.files.hear(mut s.files, news, mut c)
+    if app.files.take_alone(mut s.files) is .Some(room) { send(mut s, room, mut c) }
     match news {
         .Opened(room) => {
             s.menu = .None
@@ -288,7 +253,25 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.loading.clear()
             if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
         }
-        .Yes { command: .Message(cmd), reply } => answered(mut s, cmd, reply, mut c)
+        .Seek { room, message } => {
+            if c.histories.get_view(room) is .Some(h) && h.fresh && h.find(message) is .Some(_) { c.reveal(feed_key(room), message_key(message)) } else {
+                s.sought = .Some((room, message))
+                c.ask(.Message(.Read { room, part: .Around(message) }))
+            }
+        }
+        .Yes { command: .Message(cmd), reply } => {
+            answered(mut s, cmd, reply, mut c)
+            if cmd is .Read { room, part: .Around(id) } && s.sought == .Some((room, id)) {
+                s.sought = .None
+                if c.histories.get_view(room) is .Some(h) && h.find(id) is .Some(_) { c.reveal(feed_key(room), message_key(id)) } else { c.say(c.t(lang.messages.GONE)) }
+            }
+        }
+        .No { command: .Message(.Read { room, part: .Around(id) }), .. } => {
+            if s.sought == .Some((room, id)) {
+                s.sought = .None
+                c.say(c.t(lang.messages.GONE))
+            }
+        }
         .No { command: .Message(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
         .Event(.Message(.New { key, .. })) => { if !key.is_empty() { s.outgoing.retain { o => o.key != key } } }
         .Event(.Message(.Deleted { id, .. })) => {
@@ -296,13 +279,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if s.deleting == .Some(id) { s.deleting = .None }
             if s.editing is .Some(e) && e.id == id { s.editing = .None }
         }
-        .Http { tag, status, body } => { if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, c) } }
-        .Progress { tag, sent } => {
-            if tag.starts_with(UPLOAD) {
-                let file = tag[UPLOAD.len()..tag.len()].clone()
-                s.drafts.for_each_mut { _, mut d => for f in mut d.files { if f.from.file == file { f.sent = sent } } }
-            }
-        }
+        .Http { .. } => send_waiting(mut s, mut c)
         .SignedOut => s = State {}
         _ => {}
     }
@@ -352,20 +329,5 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
         .Delete { .. } => { if !(r is .Missing) { c.say(lang.refusal(c.language, r)) } }
         .Typing { .. } => {}
         _ => c.say(lang.refusal(c.language, r))
-    }
-}
-
-fn uploaded(mut s: State, file: str, status: i64, body: str, c: app.base.Core) {
-    let made: Option<model.File> = if status / 100 == 2 { (try std.json.decode<model.File>(body)).ok() } else { .None }
-    let why: Option<str> = if made.is_some() { .None } else if status == 0 { .Some(c.t(lang.messages.UPLOAD_FAILED)) } else {
-        .Some(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.messages.UPLOAD_FAILED) })
-    }
-    s.drafts.for_each_mut { _, mut d =>
-        for f in mut d.files {
-            if f.from.file == file {
-                f.made = made.clone()
-                f.failed = why.clone()
-            }
-        }
     }
 }

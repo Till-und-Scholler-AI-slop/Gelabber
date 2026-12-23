@@ -1,0 +1,205 @@
+/// The files and link cards of a message.
+namespace app.files
+
+const PICTURE_W: i64 = 480
+const PICTURE_H: i64 = 360
+const FILM_W: i64 = 420
+const FILM_H: i64 = 240
+const TILES: u64 = 4
+/// Larger moving pictures play only in the large view.
+const PLAYS_MOST: i64 = 5_242_880
+
+/// A tile of several pictures; two and the gap are as wide as one picture, and on a phone as a row.
+fn tile(c: app.base.Core) -> (u32, u32) { if c.shape is .Phone { (144, 108) } else { (236, 176) } }
+
+/// How large a picture is drawn: its own shape within this frame, and never larger than it is.
+pub fn fit(f: model.File, most_w: i64, most_h: i64) -> (u32, u32) {
+    let w = std.num.max(f.width, 1)
+    let h = std.num.max(f.height, 1)
+    if w > most_w {
+        h = std.num.max(1, h * most_w / w)
+        w = most_w
+    }
+    if h > most_h {
+        w = std.num.max(1, w * most_h / h)
+        h = most_h
+    }
+    (w.to_u32(), h.to_u32())
+}
+
+/// The smallest version that is still sharp at `side` on a fine screen.
+fn sharp(f: model.File, side: u32) -> str {
+    for i in 0..f.small.to_u64() { if model.SMALL_SIDES[i] >= side.to_u64() * 3 / 2 { return address(f, i) } }
+    address(f, 9)
+}
+
+/// What a picture says to somebody who cannot see it.
+pub fn picture_words(c: app.base.Core, f: model.File) -> str {
+    let what = if f.gif.is_empty() { c.t(lang.files.PICTURE) } else { "GIF" }
+    if f.spoiler { "$what, Spoiler" } else if !f.alt.is_empty() { "$what: ${f.alt}" } else if f.name.is_empty() { "$what, ${c.t(lang.files.NO_WORDS)}" } else { "$what ${f.name}" }
+}
+
+/// Everything of a message below its text.
+pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
+    let pictures: Vec<u64> = []
+    for i in 0..m.files.len() { if is_picture(m.files[i]) { pictures.push(i) } }
+    if pictures.len() == 1 {
+        let f = m.files[pictures[0]].clone()
+        let (w, h) = fit(f, PICTURE_W, PICTURE_H)
+        picture(s, c, m, pictures[0], w, h, 0, mut b)
+    } else if pictures.len() > 1 {
+        b.el(.Row, "files-grid") { mut b =>
+            let shown = std.num.min(pictures.len(), TILES)
+            let (w, h) = tile(c)
+            for i in 0..shown { picture(s, c, m, pictures[i], w, h, if i + 1 == shown { pictures.len() - shown } else { 0 }, mut b) }
+        }
+    }
+    for f in m.files { if !is_picture(f) { file(s, c, f, mut b) } }
+    for i in 0..m.cards.len() { card(s, c, m, i, mut b) }
+}
+
+/// One picture of a message. `more` is how many further ones the last tile stands for.
+fn picture(s: State, c: app.base.Core, m: model.Message, n: u64, w: u32, h: u32, more: u64, mut b: view.Build<Msg>) {
+    let f = m.files[n].clone()
+    if f.spoiler && !is_open(s, key_of(f)) {
+        cover(c, key_of(f), w, h, mut b)
+        return
+    }
+    let plays = moves_now(s, c, f)
+    let on = b.on(.Press, Msg.Look { message: m.id, at: n })
+    b.enter(view.Node { kind: .Col, look: "files-seat", w, h, key: key_of(f) })
+    b.enter(view.Node { kind: .Button, look: "files-picture", w, h, label: picture_words(c, f), on: [on] })
+    // The smaller versions of a moving picture stand still.
+    b.leaf(view.Node { kind: .Image, look: "files-image", href: if f.moves && plays { address(f, 9) } else { sharp(f, std.num.max(w, h)) }, w, h, flags: view.QUIET })
+    if more > 0 { b.words(.Para, "files-more", "+$more") }
+    b.leave()
+    if f.moves && f.size <= PLAYS_MOST {
+        b.el(.Row, "files-corner") { mut b =>
+            b.el(.Row, "files-ground") { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(if plays { lang.files.STAND_STILL } else { lang.files.PLAY }), icon: if plays { "pause" } else { "play" }, words: false, small: true }, Msg.Play(key_of(f)))
+            }
+        }
+    }
+    if !f.gif.is_empty() { b.part({ move x => Msg.Gifs(move x) }) { mut b => app.gifs.draw_star(s.gifs, c, f.gif, if f.name.is_empty() { "GIF" } else { f.name.clone() }, mut b) } }
+    if !f.alt.is_empty() {
+        b.el(.Row, "files-words") { mut b =>
+            b.el(.Row, "files-ground") { mut b =>
+                kit.popover_button(mut b, kit.Button { label: "ALT", small: true }, view.mix(key_of(f), 21) | 1) { mut b =>
+                    b.words(.Heading, "dialog-title", c.t(lang.files.WORDS))
+                    b.words(.Para, "files-alt", f.alt)
+                }
+            }
+        }
+    }
+    b.leave()
+}
+
+/// Whether a moving picture moves in the message.
+pub fn moves_now(s: State, c: app.base.Core, f: model.File) -> bool {
+    if !f.moves || f.size > PLAYS_MOST { return false }
+    let usual = c.kept(app.base.STILL) != .Some("yes")
+    usual != s.turned.contains(key_of(f))
+}
+
+fn cover(c: app.base.Core, key: u64, w: u32, h: u32, mut b: view.Build<Msg>) {
+    let on = b.on(.Press, Msg.Uncover(key))
+    b.enter(view.Node { kind: .Button, look: "files-cover", key, w, h, label: c.t(lang.files.SHOW_SPOILER), on: [on] })
+    kit.icon(mut b, "eye-off", 20)
+    b.run("Spoiler")
+    b.leave()
+}
+
+fn file(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+    let size = lang.size(c.language, f.size)
+    if f.spoiler && !is_open(s, key_of(f)) {
+        cover(c, key_of(f), 320, 64, mut b)
+        return
+    }
+    if app.media.plays(s.media, c, f) {
+        b.part({ move x => Msg.Media(move x) }) { mut b => app.media.draw_sound(s.media, c, f, mut b) }
+        return
+    }
+    if app.media.shows(s.media, c, f) {
+        let (w, h) = fit(f, FILM_W, FILM_H)
+        b.part({ move x => Msg.Media(move x) }) { mut b => app.media.draw_film(s.media, c, f, w, h, mut b) }
+        return
+    }
+    b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: address(f, 9) })
+    kit.icon(mut b, icon_of(f), 24)
+    b.el(.Col, "grow") { mut b =>
+        b.words(.Para, "files-name", f.name)
+        b.words(.Para, "files-size", size)
+    }
+    kit.icon(mut b, "download", 20)
+    b.leave()
+}
+
+fn icon_of(f: model.File) -> str { if f.mime.starts_with("audio/") { "voice-room" } else if f.mime.starts_with("video/") { "play" } else if f.mime.starts_with("image/") { "picture" } else { "file" } }
+
+fn card_key(m: model.Message, n: u64) -> u64 { view.mix(m.id.n.to_u64(), 100 + n) | 1 }
+
+/// What a link leads to. A press opens the page; its pictures open large.
+fn card(s: State, c: app.base.Core, m: model.Message, n: u64, mut b: view.Build<Msg>) {
+    let x = m.cards[n].clone()
+    let key = card_key(m, n)
+    if x.hidden && !is_open(s, key) {
+        cover(c, key, 320, 64, mut b)
+        return
+    }
+    if x.kind is .Picture && !x.pictures.is_empty() {
+        let (w, h) = fit(x.pictures[0], PICTURE_W, PICTURE_H)
+        card_picture(c, x, 0, w, h, mut b)
+        return
+    }
+    let site = if x.site.is_empty() { host_of(x.url) } else { x.site.clone() }
+    b.enter(view.Node { kind: .Section, look: "files-page", key, label: "${c.t(lang.files.LINK_CARD)}: ${if x.title.is_empty() { site.clone() } else { x.title.clone() }}" })
+    b.el(.Row, "files-page-row") { mut b =>
+        b.el(.Col, "files-page-text") { mut b =>
+            b.words(.Para, "files-size", if x.author.is_empty() { site.clone() } else { "$site · ${x.author}" })
+            let title = if x.title.is_empty() { x.url.clone() } else { x.title.clone() }
+            b.enter(view.Node { kind: .Link, look: "files-page-title", href: x.url.clone() })
+            b.run(title)
+            b.leave()
+            if !x.text.is_empty() { b.words(.Para, "files-page-words", x.text) }
+            if lang.day_words(c.language, x.day) is .Some(day) { b.words(.Para, "files-size", day) }
+        }
+        if x.pictures.len() == 1 && x.pictures[0].width < 2 * x.pictures[0].height && !is_film(x) { card_picture(c, x, 0, 96, 96, mut b) }
+    }
+    if is_film(x) || x.pictures.len() == 1 && x.pictures[0].width >= 2 * x.pictures[0].height {
+        if !x.pictures.is_empty() {
+            let (w, h) = fit(x.pictures[0], 432, 243)
+            card_picture(c, x, 0, w, h, mut b)
+        }
+    } else if x.pictures.len() > 1 {
+        b.el(.Row, "files-grid") { mut b => for i in 0..x.pictures.len() { card_picture(c, x, i, 104, 104, mut b) } }
+    }
+    if is_film(x) {
+        b.enter(view.Node { kind: .Link, look: "files-page-play", href: x.url.clone() })
+        kit.icon(mut b, "play", 16)
+        b.run(lang.files.play_at(c.language, site))
+        b.leave()
+    }
+    b.leave()
+}
+
+fn is_film(x: model.Card) -> bool { !x.video.is_empty() || x.kind is .Film | .Sound }
+
+fn card_picture(c: app.base.Core, x: model.Card, n: u64, w: u32, h: u32, mut b: view.Build<Msg>) {
+    let f = x.pictures[n].clone()
+    let on = b.on(.Press, Msg.LookAt { all: x.pictures.map({ f => Shown { file: f.clone() } }), at: n })
+    b.enter(view.Node { kind: .Button, look: "files-picture", w, h, label: "${c.t(lang.files.PICTURE)}: ${if x.title.is_empty() { host_of(x.url) } else { x.title.clone() }}", on: [on] })
+    b.leaf(view.Node { kind: .Image, look: "files-image", href: sharp(f, std.num.max(w, h)), w, h, flags: view.QUIET })
+    b.leave()
+}
+
+/// `example.org` of `https://www.example.org/a`.
+pub fn host_of(url: str) -> str {
+    let rest = url.replace("https://", "").replace("http://", "")
+    let host = rest.split("/")[0].split("?")[0].clone()
+    if host.starts_with("www.") { host[4..host.len()].clone() } else { host }
+}
+
+/// Whether the text of a message is only the address of the picture that its card shows.
+pub fn only_picture(m: model.Message) -> bool {
+    m.cards.len() == 1 && m.cards[0].kind is .Picture && !m.cards[0].hidden && !m.cards[0].pictures.is_empty() && (m.text.trim() == m.cards[0].url || "${m.text.trim()}/" == m.cards[0].url)
+}

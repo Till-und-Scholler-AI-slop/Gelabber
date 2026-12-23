@@ -324,6 +324,17 @@ fn Desk.slider(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
     let x = part * (r.w - KNOB)
     let g = v.open_stack("c", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } })
     let mid = r.h / 2.0
+    let bars = n.wave()
+    if !bars.is_empty() {
+        let step = r.w / bars.len().to_f32()
+        for i in 0..bars.len() {
+            let digit = bars.byte(i).to_u32()
+            let high = 2.0 + (if digit >= 'a' { digit - 'a' + 10 } else { digit - '0' }).to_f32() * 2.0 * r.h / 32.0
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(i.to_f32() * step, mid - high / 2.0, step * 2.0 / 3.0, high), fill: d.ink(if i.to_f32() < part * bars.len().to_f32() { .AccentText } else { .Outline }) })
+        }
+        v.end(g)
+        return
+    }
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid - 2.0, r.w, 4.0), fill: d.ink(.Field), radius: 2.0 })
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid - 2.0, x + KNOB / 2.0, 4.0), fill: d.ink(if off { .Disabled } else { .AccentText }), radius: 2.0 })
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, mid - KNOB / 2.0, KNOB, KNOB), fill: d.ink(if off { .Disabled } else { .Text }), radius: KNOB / 2.0 })

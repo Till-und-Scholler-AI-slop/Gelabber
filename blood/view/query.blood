@@ -85,7 +85,7 @@ pub fn Node.count(n: Node, kind: Kind) -> u64 {
     c
 }
 
-/// Every node that a keyboard or a screen reader cannot use because it has no name.
+/// Every node that a keyboard or a screen reader cannot use because it has no name. Decoration needs none.
 pub fn Node.unnamed(n: Node) -> Vec<str> {
     let out: Vec<str> = []
     gather_unnamed(n, mut out)
@@ -94,7 +94,7 @@ pub fn Node.unnamed(n: Node) -> Vec<str> {
 
 priv fn gather_unnamed(n: Node, mut out: Vec<str>) {
     let needs = n.kind is .Switch | .Check | .Radio | .Tab | .Group | .Tabs | .Slider | .Progress | .Grip | .Button | .Link | .Field | .Area | .Image | .Video | .Dialog | .Menu | .Popover | .FilePick | .Feed | .Nav | .Form | .Emoji
-    if needs && n.name().trim().is_empty() { out.push("${n.kind} ${n.look}") }
+    if needs && !n.has(QUIET) && n.name().trim().is_empty() { out.push("${n.kind} ${n.look}") }
     for kid in n.kids { gather_unnamed(kid, mut out) }
 }
 

@@ -1,0 +1,5 @@
+/// The whiteboard of a server.
+namespace lang.whiteboard
+
+pub const TITLE: lang.Text = lang.Text { de: "Whiteboard", en: "Whiteboard" }
+pub const FULL: lang.Text = lang.Text { de: "Das Whiteboard ist voll. Lösche etwas, um weiterzuzeichnen.", en: "The whiteboard is full. Delete something to go on drawing." }

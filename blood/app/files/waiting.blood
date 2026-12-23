@@ -1,0 +1,72 @@
+/// The files that wait in the composer, and the dialog about one file.
+namespace app.files
+
+/// Adds one node, or none while nothing waits.
+pub fn draw_waiting(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(room) = c.room else { return }
+    let all = pile(s, room)
+    if !all.is_empty() {
+        b.enter(view.Node { kind: .List, look: "files-waiting", label: c.t(lang.files.WAITING) })
+        for a in all { waiting(c, a, mut b) }
+        b.leave()
+    }
+    if s.wrong is .Some(r) { b.words(.Alert, "files-wrong", lang.refusal(c.language, r)) }
+}
+
+fn waiting(c: app.base.Core, a: Attached, mut b: view.Build<Msg>) {
+    let file = a.from.file.clone()
+    b.enter(view.Node { kind: .Item, look: "files-tile", key: view.key_of(file) })
+    if a.made is .Some(f) && is_picture(f) {
+        let on = b.on(.Press, Msg.LookAt { all: [Shown { file: f.clone() }], at: 0 })
+        b.enter(view.Node { kind: .Button, look: "files-thumb", w: 72, h: 72, label: "${c.t(lang.files.PICTURE)} ${a.name}", on: [on] })
+        b.leaf(view.Node { kind: .Image, look: "files-image", href: address(f, 0), w: 72, h: 72, flags: view.QUIET })
+        b.leave()
+    } else {
+        b.enter(view.Node { kind: .Col, look: "files-thumb-none", w: 72, h: 72, flags: view.QUIET })
+        kit.icon(mut b, if a.from.mime.starts_with("image/") { "picture" } else { "file" }, 24)
+        b.leave()
+    }
+    b.el(.Col, "files-tile-words") { mut b =>
+        b.words(.Para, "files-name", a.name)
+        if a.failed is .Some(why) { b.words(.Alert, "field-error", why) } else if a.made is .None {
+            let percent = if a.from.size > 0 { std.num.min(a.sent * 100 / a.from.size, 99) } else { 0 }
+            kit.progress(mut b, lang.files.uploading(c.language, a.name), percent.to_i32(), "$percent %")
+            b.words(.Para, "files-size", lang.files.part(c.language, percent, a.from.size))
+        } else {
+            let marks = lang.size(c.language, a.from.size)
+            if a.spoiler { marks.push(" · Spoiler") }
+            if !a.alt.is_empty() { marks.push(" · ALT") }
+            b.words(.Para, "files-size", marks)
+        }
+        b.el(.Row, "files-tile-row") { mut b =>
+            if a.failed.is_some() { kit.button(mut b, kit.Button { label: "${c.t(lang.TRY_AGAIN)}: ${a.name}", tone: .Bare, icon: "retry", words: false, small: true }, Msg.Again { file: file.clone() }) }
+            else { kit.button(mut b, kit.Button { label: lang.files.edit(c.language, a.name), tone: .Bare, icon: "edit", words: false, small: true }, Msg.Edit { file: file.clone() }) }
+            kit.button(mut b, kit.Button { label: if a.made is .None && a.failed is .None { lang.files.cancel(c.language, a.name) } else { lang.files.remove(c.language, a.name) }, tone: .Bare, icon: "close", words: false, small: true }, Msg.Remove { file: file.clone() })
+        }
+    }
+    b.leave()
+}
+
+/// Name, words and cover of one file.
+fn draw_edit(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    let waits = e.of is .Waiting { .. }
+    let shows = match e.of { .Waiting { .. } => is_picture_name(e.was), .Sent(f) => is_picture(f) }
+    kit.dialog(mut b, phone, c.t(if waits { lang.files.EDIT } else { lang.files.WORDS }), Msg.StopEdit) { mut b =>
+        let submit = b.on(.Submit, Msg.Save)
+        b.enter(view.Node { kind: .Form, look: "form", on: [submit] })
+        let wrong: Option<str> = if e.wrong is .Some(r) { .Some(lang.refusal(c.language, r)) } else { .None }
+        let of_alt = e.wrong is .Some(.Bad { field: .Alt, .. })
+        if waits { kit.field(mut b, kit.Field { label: c.t(lang.files.NAME), value: e.name.clone(), limit: model.FILE_NAME_MOST, flags: view.AUTOFOCUS, error: if of_alt { .None } else { wrong.clone() } }, Msg.Name { text: "" }) }
+        if shows { kit.field(mut b, kit.Field { label: c.t(lang.files.WORDS), value: e.alt.clone(), hint: c.t(lang.files.WORDS_HINT), error: if of_alt { wrong.clone() } else { .None }, limit: model.ALT_MOST, lines: true }, Msg.Alt { text: "" }) }
+        kit.switch(mut b, kit.Switch { label: c.t(lang.files.SPOILER), hint: c.t(lang.files.SPOILER_HINT), on: e.spoiler }, Msg.Cover)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.StopEdit, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: view.SENDS }, Msg.Save)
+        b.leave()
+    }
+}
+
+/// Before the server has looked into the file only its name says what it is.
+fn is_picture_name(name: str) -> bool {
+    let end = std.text.lower(model.File.ending(name))
+    end == ".png" || end == ".jpg" || end == ".jpeg" || end == ".gif" || end == ".webp" || end == ".avif" || end == ".heic"
+}

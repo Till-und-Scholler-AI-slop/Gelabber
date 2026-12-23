@@ -125,9 +125,9 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                 s.str(text)
                 s.str(keys)
             }
-            .Range { least, most, value, step } => {
+            .Range { least, most, value, step, leap } => {
                 s.out.push_byte(1)
-                for x in [least, most, value, step] { s.out.push_u32_le(x.cast_unsigned()) }
+                for x in [least, most, value, step, leap] { s.out.push_u32_le(x.cast_unsigned()) }
             }
             .Drag { name } => {
                 s.out.push_byte(2)
@@ -143,6 +143,14 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
             .Typing { kind } => {
                 s.out.push_byte(5)
                 s.str(kind)
+            }
+            .Wave { bars } => {
+                s.out.push_byte(6)
+                s.str(bars)
+            }
+            .Film { rate } => {
+                s.out.push_byte(7)
+                s.out.push_u32_le(rate.cast_unsigned())
             }
         }
     }

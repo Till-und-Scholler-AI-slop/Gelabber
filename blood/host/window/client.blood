@@ -61,6 +61,8 @@ pub struct Client {
     /// The newest version there is.
     offer: Option<host.system.Offer> = .None
     pub pictures: Map<str, image.Image> = Map.new()
+    /// Answers to orders that the client hears next.
+    told: Vec<app.base.Input> = []
 }
 
 /// Large pictures in memory; a picture that is needed in another size later is loaded again.
@@ -138,6 +140,7 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
         let fx = c.app.effects()
         if fx.is_empty() { break }
         for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f) } }
+        for i in std.mem.replace(mut c.told, []) { c.app.input(now, i.clone()) }
     }
     if c.desk.want != 0 && c.desk.goal(c.app.screen.root, c.desk.want) is .Some(id) { cmds.focus(id) }
     c.desk.want = 0
@@ -187,11 +190,14 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
             c.tasks.push(.Keep)
         }
         .Title { text } => c.title = move text
+        // The window has no player and no recorder yet. The client then offers the file to keep.
+        .Player { order } => { if order is .Play { path, .. } { c.told.push(.Player { told: .Failed { path: path.clone() } }) } }
+        .Recorder { order } => { if order is .Start { .. } { c.told.push(.Recorder { told: .No { why: .Broken } }) } }
         // A newer program is on the server's page.
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
         .Desk(o) => c.tasks.push(.Order(move o))
         // The window follows the system in this; `Desk` does the others.
-        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Announce { .. } | .Go { .. } | .Leave => {}
+        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Announce { .. } | .Go { .. } | .Leave | .CopyPicture { .. } | .Share { .. } => {}
     }
 }
 

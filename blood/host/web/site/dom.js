@@ -2,6 +2,7 @@
 // effects into requests, and what a person does into events. It knows the vocabulary of
 // `view/node.blood` and nothing about the app. What fingers and pointers do beyond a click is in `hands.js`.
 import { hands } from './hands.js'
+import { sounds } from './sound.js'
 
 // By `Kind.code`.
 const TAGS = [
@@ -32,7 +33,7 @@ export const off = el => el.disabled || el.getAttribute('aria-disabled') === 'tr
 const text = new TextDecoder(), bytes = new TextEncoder()
 
 /** Starts the client in `root`. `carry` replaces effects by name, for tests and pictures. */
-export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
+export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}) {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(wasm), {})
   const x = instance.exports
   x.__wasm_call_ctors?.()
@@ -83,7 +84,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       case 9: el.tabIndex = -1; break
       case LINK: el.target = '_blank'; el.rel = 'noopener noreferrer'; break
       case IMAGE: el.decoding = 'async'; break
-      case VIDEO: el.autoplay = el.muted = el.playsInline = true; break
+      case VIDEO: el.playsInline = true; el.autoplay = el.muted = true; break
       case FORM: el.noValidate = true; break
       case AREA: el.rows = 1; break
       case PICK: {
@@ -145,11 +146,13 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     el._tip = el._drag = el._takes = el._range = el._typing = undefined
     for (let n = u8(); n; n--) switch (u8()) {
       case 0: el._tip = [str(), str()]; break
-      case 1: ranged(el, [i32(), i32(), i32(), i32()]); break
+      case 1: ranged(el, [i32(), i32(), i32(), i32(), i32()]); break
       case 2: el._drag = str(); break
       case 3: el._takes = [str().split(' '), !!u8()]; break
       case 4: break
       case 5: el._typing = str(); break
+      case 6: wave(el, str()); break
+      case 7: sound.film(el, i32()); break
     }
     if (tip || el._tip) {
       attr(el, 'aria-description', el._tip?.[0], el._tip?.[0].replaceAll('\n', '. '))
@@ -159,8 +162,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (had !== el._typing) type(el)
     attr(el, 'data-drag', el._drag)
   }
-  function ranged(el, [least, most, value, step]) {
-    el._range = { least, most, value, step }
+  function ranged(el, [least, most, value, step, leap]) {
+    el._range = { least, most, value, step, leap }
     if (el._kind === SLIDER) {
       el.min = least; el.max = most; el.step = Math.abs(step)
       // The finger is ahead of the app while it moves.
@@ -169,6 +172,15 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     }
     el.setAttribute('aria-valuemin', least); el.setAttribute('aria-valuemax', most); el.setAttribute('aria-valuenow', value)
     if (el._bar) el._bar.style.width = `${most > least ? 100 * Math.min(1, Math.max(0, (value - least) / (most - least))) : 0}%`
+  }
+  // The bars are a mask over the track, so that its two colours show how far the sound is.
+  function wave(el, bars) {
+    if (el._bars === bars) return
+    el._bars = bars
+    const high = [...bars].map((c, i) => { const h = 2 + parseInt(c, 16) * 2; return `M${i * 3 + 1} ${16 - h / 2}v${h}` })
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${bars.length * 3} 32' preserveAspectRatio='none'><path stroke='black' stroke-width='2' d='${high.join('')}'/></svg>`
+    el.dataset.wave = ''
+    el.style.setProperty('--wave', `url("data:image/svg+xml,${encodeURIComponent(svg)}")`)
   }
   const fill = el => el.style.setProperty('--at', `${100 * (el.value - el.min) / (el.max - el.min || 1)}%`)
 
@@ -238,7 +250,9 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function size(el, w, h) {
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    else { el.style.width = `${w}px`; el.style.height = `${h}px` }
+    // Only what is as large as a picture can lack room, and then keeps its shape.
+    else if (w < 96) { el.style.width = `${w}px`; el.style.height = `${h}px` }
+    else { el.style.width = `${w}px`; el.style.aspectRatio = `${w} / ${h}` }
   }
 
   function forget(el) {
@@ -404,7 +418,12 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--lr-bg'))
   }
   const hang = () => { if (socket) { socket.onopen = socket.onclose = socket.onmessage = null; socket.close(); socket = null } }
+  let named = 0
+  const keep = f => { const file = `f${++named}`; files.set(file, f); return { file, name: f.name, size: f.size, mime: f.type } }
+  const sound = sounds({ root, tell, keep, machine })
   const effects = {
+    Player: sound.Player,
+    Recorder: sound.Recorder,
     Open() {
       hang()
       const mine = socket = new WebSocket(new URL('/api/socket', location.href.replace(/^http/, 'ws')))
@@ -447,6 +466,27 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         const t = Object.assign(document.createElement('textarea'), { value: text })
         document.body.append(t); t.select(); document.execCommand('copy'); t.remove()
       }
+    },
+    async CopyPicture({ tag, path }) {
+      let status = 0
+      try {
+        // Other programs only take PNG from the clipboard. Safari wants the promise inside the press.
+        const png = async () => {
+          const picture = await createImageBitmap(await (await fetch(path)).blob())
+          const c = Object.assign(document.createElement('canvas'), { width: picture.width, height: picture.height })
+          c.getContext('2d').drawImage(picture, 0, 0)
+          return await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(), 'image/png'))
+        }
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': png() })])
+        status = 200
+      } catch {}
+      tell({ Http: { tag, status, body: '' } })
+    },
+    async Share({ path, name, mime }) {
+      try {
+        const file = new File([await (await fetch(path)).blob()], name, { type: mime })
+        await navigator.share(navigator.canShare?.({ files: [file] }) ? { files: [file] } : { url: new URL(path, location.href).href })
+      } catch {}
     },
     Title({ text }) { document.title = text },
     Look({ dark, language }) { chosen = dark ?? null; document.documentElement.lang = language; paint() },
@@ -495,14 +535,9 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   root.addEventListener('submit', e => { e.preventDefault(); if (!e.submitter || !off(e.submitter)) use(e.target, SUBMIT) })
   root.addEventListener('input', e => { const el = e.target; if (el.type === 'file') return; if (el._kind === SLIDER) fill(el); grow(el); use(el, INPUT, el.value) })
 
-  let named = 0
   function give(target, list) {
     if (!list?.length || !wants(target, FILES)) return false
-    use(target, FILES, JSON.stringify([...list].map(f => {
-      const file = `f${++named}`
-      files.set(file, f)
-      return { file, name: f.name, size: f.size, mime: f.type }
-    })))
+    use(target, FILES, JSON.stringify([...list].map(keep)))
     return true
   }
   // Whatever is dropped or pasted anywhere on the page belongs to the form that takes files.
@@ -558,9 +593,10 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   const system = mac ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : /Android/.test(navigator.userAgent) ? 'android' : 'linux'
   const step = (list, from, by) => list[Math.max(0, Math.min(list.length - 1, from + by))]?.focus()
   const writes = el => el.matches?.('textarea,input:not([type=range],[type=file],[type=checkbox])')
-  /** The app's own shortcuts come first. It answers whether it used the key. */
-  function shortcut(e) {
-    if (!(e.ctrlKey || e.metaKey || e.altKey || e.key.length > 1) || /^(Control|Shift|Alt|Meta|Tab|Enter|Arrow.*)$/.test(e.key) && !(e.ctrlKey || e.metaKey || e.altKey)) return false
+  /** The app's own shortcuts come first. It answers whether it used the key. In a dialog without a field
+   * every key may be one: the large view of a picture has some. */
+  function shortcut(e, any) {
+    if (!any && (!(e.ctrlKey || e.metaKey || e.altKey || e.key.length > 1) || /^(Control|Shift|Alt|Meta|Tab|Enter|Arrow.*)$/.test(e.key) && !(e.ctrlKey || e.metaKey || e.altKey))) return false
     // With Alt a Mac types other letters, so the key itself counts there.
     const key = e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.code[3].toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key
     let used = false
@@ -586,7 +622,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); el.form?.requestSubmit(); return }
       if (e.key === 'Escape' && use(el, CANCEL)) { e.preventDefault(); return }
     }
-    if (!layer && shortcut(e)) { e.preventDefault(); return }
+    if (shortcut(e, layer && !writes(el))) { e.preventDefault(); return }
     if (writes(el) || e.ctrlKey || e.metaKey || e.altKey) return
     if (inList(e, el)) e.preventDefault()
   })

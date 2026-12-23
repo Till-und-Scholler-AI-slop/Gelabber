@@ -2,8 +2,6 @@ namespace app.messages
 
 /// Messages of one person within this time stand together under one name.
 const JOIN_MS: i64 = 7 * 60_000
-const PICTURE_W: i64 = 480
-const PICTURE_H: i64 = 360
 
 /// The conversation of the open room and the composer under it.
 pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
@@ -36,7 +34,7 @@ fn feed(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b
     let n = h.rows.len()
     let older = b.on(.Older, Msg.Older)
     let newer = b.on(.Newer, Msg.Newer)
-    let node = view.Node { kind: .Feed, look: "feed", key: view.mix(room.id.n.to_u64(), 3) | 1, flags: view.STICKY, label: c.t(lang.messages.MESSAGES), on: [older, newer] }
+    let node = view.Node { kind: .Feed, look: "feed", key: feed_key(room.id), flags: view.STICKY, label: c.t(lang.messages.MESSAGES), on: [older, newer] }
     b.feed(move node, n + 1 + waiting.len(), { i => row_key(h, waiting, i) }, { i => row_stamp(s, c, h, waiting, i) }) { i, mut b =>
         if i == 0 { top(c, room, h, mut b) } else if i <= n { row(s, c, h, i - 1, mut b) } else { outgoing(c, waiting[i - n - 1], joined(c, h, waiting, i - 1), mut b) }
     }
@@ -46,7 +44,7 @@ fn feed(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b
 /// last the ones that wait.
 fn row_key(h: app.base.History, waiting: Vec<Outgoing>, i: u64) -> u64 {
     let n = h.rows.len()
-    if i == 0 { 1 } else if i <= n { view.mix(h.rows[i - 1].message.id.n.to_u64(), 5) | 1 } else { view.key_of(waiting[i - n - 1].key) }
+    if i == 0 { 1 } else if i <= n { message_key(h.rows[i - 1].message.id) } else { view.key_of(waiting[i - n - 1].key) }
 }
 
 fn row_stamp(s: State, c: app.base.Core, h: app.base.History, waiting: Vec<Outgoing>, i: u64) -> u64 {
@@ -68,7 +66,7 @@ fn top(c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Buil
 /// Everything that `row` reads.
 fn stamp(s: State, c: app.base.Core, h: app.base.History, i: u64) -> u64 {
     let id = h.rows[i].message.id
-    let x = view.mix(view.mix(c.rev, h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
+    let x = view.mix(view.mix(view.mix(c.rev, s.files.rev), h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
     if s.menu == .Some(id) { x = view.mix(x, 3) }
     if s.editing is .Some(e) && e.id == id {
         x = view.mix(view.mix(x, view.key_of(e.text)), if e.busy { 4 } else { 5 })
@@ -109,10 +107,10 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
     b.el(.Col, "message-body") { mut b =>
         if !joins { who(c, m.author, m.made_ms, mut b) }
         if s.editing is .Some(e) && e.id == m.id { editor(c, e, mut b) } else {
-            if !m.text.is_empty() { markdown(mut b, m.text) }
+            if !m.text.is_empty() && !app.files.only_picture(m) { markdown(mut b, m.text) }
             if m.edited_ms.is_some() { b.words(.Para, "message-mark", c.t(lang.messages.EDITED)) }
         }
-        for n in 0..m.files.len() { file(c, m, n, mut b) }
+        b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw(s.files, c, m, mut b) }
     }
     b.el(.Row, "message-tools") { mut b =>
         if mine { kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), tone: .Bare, icon: "edit", words: false, small: true }, Msg.Edit(m.id)) }
@@ -149,46 +147,6 @@ fn who(c: app.base.Core, author: model.Id<model.User>, ms: i64, mut b: view.Buil
         b.words(.Heading, "message-name", c.person(author))
         time(c, ms, "message-time", mut b)
     }
-}
-
-/// How large a picture is drawn: its own shape, at most 480 by 360.
-fn fit(f: model.File) -> (u32, u32) {
-    let w = f.width
-    let h = f.height
-    if w > PICTURE_W {
-        h = std.num.max(1, h * PICTURE_W / w)
-        w = PICTURE_W
-    }
-    if h > PICTURE_H {
-        w = std.num.max(1, w * PICTURE_H / h)
-        h = PICTURE_H
-    }
-    (w.to_u32(), h.to_u32())
-}
-
-fn address(f: model.File) -> str { "/api/files/${f.id.n}" }
-
-/// A picture the browser can draw itself. Everything else, also SVG, is a file to download.
-fn drawable(f: model.File) -> bool { f.width > 0 && f.height > 0 && f.mime.starts_with("image/") && f.mime != "image/svg+xml" }
-
-fn file(c: app.base.Core, m: model.Message, n: u64, mut b: view.Build<Msg>) {
-    let f = m.files[n].clone()
-    if drawable(f) {
-        let (w, h) = fit(f)
-        let on = b.on(.Press, Msg.Picture(m.id, n))
-        b.enter(view.Node { kind: .Button, look: "picture", label: lang.messages.picture(c.language, f.name), on: [on] })
-        b.leaf(view.Node { kind: .Image, look: "picture-image", href: address(f), label: lang.messages.picture(c.language, f.name), w, h })
-        b.leave()
-        return
-    }
-    b.enter(view.Node { kind: .Link, look: "file", label: "${f.name}, ${lang.size(c.language, f.size)}", href: address(f) })
-    kit.icon(mut b, "file", 24)
-    b.el(.Col, "grow") { mut b =>
-        b.words(.Para, "file-name", f.name)
-        b.words(.Para, "file-size", lang.size(c.language, f.size))
-    }
-    kit.icon(mut b, "download", 20)
-    b.leave()
 }
 
 fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) {
@@ -231,38 +189,28 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
     let d = s.drafts.lookup(room.id) ?? Draft {}
     let label = lang.messages.write_to(c.language, room.name)
     let submit = b.on(.Submit, Msg.Send)
-    let files = b.on(.Files, Msg.Files { json: "" })
+    let files = b.on(.Files, Msg.Files(.Picked { json: "" }))
     b.enter(view.Node { kind: .Form, look: "composer", key: view.mix(room.id.n.to_u64(), 9) | 1, label: label.clone(), on: [submit, files] })
-    if !d.files.is_empty() {
-        b.el(.List, "composer-files") { mut b => for f in d.files { attached(c, f, mut b) } }
-        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
-    }
+    b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_waiting(s.files, c, mut b) }
     b.el(.Row, "composer-row") { mut b =>
-        let pick = b.on(.Files, Msg.Files { json: "" })
+        if s.files.media.records(c) {
+            b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_recorder(s.files.media, c, mut b) }
+            return
+        }
+        let pick = b.on(.Files, Msg.Files(.Picked { json: "" }))
         b.enter(view.Node { kind: .FilePick, look: "icon-button", label: c.t(lang.messages.ATTACH), on: [pick] })
         kit.icon(mut b, "attach", 20)
         b.leave()
+        b.part({ move x => Msg.Files(.Gifs(move x)) }) { mut b => app.gifs.draw_button(s.files.gifs, c, mut b) }
         let input = b.on(.Input, Msg.Write { text: "" })
         b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.clone(), label: label.clone(), hint: label.clone(), on: [input] })
-        kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND), tone: if ready(d) { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if ready(d) { 0 } else { view.DISABLED }) }, Msg.Send)
+        let go = ready(s, room.id)
+        // A voice message stands alone, so its button gives way to the one that sends.
+        if d.text.trim().is_empty() && app.files.pile(s.files, room.id).is_empty() && !d.waits { b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_button(s.files.media, c, mut b) } }
+        kit.button(mut b, kit.Button { label: c.t(if d.waits { lang.messages.SENDS_LATER } else { lang.messages.SEND }), tone: if go { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if d.waits { view.BUSY } else if go { 0 } else { view.DISABLED }) }, Msg.Send)
     }
+    b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_hint(s.files.media, c, mut b) }
     if d.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
-    b.leave()
-}
-
-fn attached(c: app.base.Core, f: Attached, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Item, look: "attached", key: view.key_of(f.from.file) })
-    let picture = if f.made is .Some(m) && drawable(m) { address(m) } else { "" }
-    if picture.is_empty() { kit.icon(mut b, "file", 24) } else {
-        b.leaf(view.Node { kind: .Image, look: "attached-picture", href: move picture, label: lang.messages.picture(c.language, f.from.name), w: 48, h: 48 })
-    }
-    b.el(.Col, "grow") { mut b =>
-        b.words(.Para, "file-name", f.from.name)
-        if f.failed is .Some(why) { b.words(.Alert, "field-error", why) }
-        else if f.made.is_some() { b.words(.Para, "file-size", lang.size(c.language, f.from.size)) }
-        else { b.words(.Status, "file-size", lang.messages.uploading(c.language, if f.from.size > 0 { f.sent * 100 / f.from.size } else { 0 })) }
-    }
-    kit.button(mut b, kit.Button { label: c.t(lang.messages.REMOVE_FILE), tone: .Bare, icon: "close", words: false, small: true }, Msg.RemoveFile { file: f.from.file.clone() })
     b.leave()
 }
 
@@ -272,6 +220,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.menu(mut b, c.t(lang.messages.MORE), Msg.CloseMenu) { mut b =>
             if mine { kit.menu_item(mut b, "edit", c.t(lang.messages.EDIT), false, Msg.Edit(id)) }
             if !m.text.is_empty() { kit.menu_item(mut b, "copy", c.t(lang.messages.COPY_TEXT), false, Msg.CopyText(id)) }
+            if mine && !m.cards.is_empty() { kit.menu_item(mut b, "eye-off", c.t(lang.messages.DROP_CARDS), false, Msg.DropCards(id)) }
             if mine { kit.menu_item(mut b, "delete", c.t(lang.DELETE), true, Msg.AskDelete(id)) }
         }
     }
@@ -283,21 +232,5 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.KeepIt, kit.Button { label: c.t(lang.DELETE), tone: .Danger }, Msg.Delete)
         }
     }
-    if s.picture is .Some(f) {
-        let on = b.on(.Dismiss, Msg.ClosePicture)
-        let name = lang.messages.picture(c.language, f.name)
-        b.enter(view.Node { kind: .Dialog, look: "viewer", key: 6, label: name.clone(), on: [on] })
-        b.el(.Row, "viewer-head") { mut b =>
-            b.words(.Para, "viewer-name", f.name)
-            b.enter(view.Node { kind: .Link, look: "viewer-button", href: address(f), label: c.t(lang.messages.DOWNLOAD) })
-            kit.icon(mut b, "download", 20)
-            b.leave()
-            let close = b.on(.Press, Msg.ClosePicture)
-            b.enter(view.Node { kind: .Button, look: "viewer-button", label: c.t(lang.CLOSE), on: [close] })
-            kit.icon(mut b, "close", 20)
-            b.leave()
-        }
-        b.leaf(view.Node { kind: .Image, look: "viewer-image", href: address(f), label: move name, w: f.width.to_u32(), h: f.height.to_u32() })
-        b.leave()
-    }
+    b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_layers(s.files, c, mut b) }
 }

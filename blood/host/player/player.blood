@@ -1,0 +1,355 @@
+/// Plays one sound at a time and records one voice message. Without a thread and a clock of its own:
+/// `take` carries out an order, and `tick` moves the samples.
+namespace host.player
+
+/// Decoded before the place somebody jumps to, so that Opus sounds right there (RFC 7845).
+const BEFORE: u64 = 3840
+/// Frames that go to the machine at once.
+const CHUNK: u64 = 960
+/// How often the client hears where the sound is.
+const TELL_MS: i64 = 250
+const LEVEL_FRAMES: u64 = 4_800
+
+pub bundle Machine = { media.host.Devices, opus.Native }
+
+pub enum Order {
+    Player(app.base.PlayOrder)
+    /// Plays this file. It comes instead of `Play`, once the file is here.
+    Loaded { path: str, at_ms: i64, speaker: str, bytes: Vec<u8> }
+    Recorder(app.base.RecordOrder)
+}
+
+pub enum Told {
+    Player(app.base.PlayTold)
+    Runs
+    Loud { level: i64 }
+    /// The voice message as a file.
+    Done { bytes: Vec<u8>, ms: i64 }
+    No { why: app.base.NoRecording }
+}
+
+linear struct Deck {
+    path: str
+    sound: Sound
+    /// One for Opus, none for plain samples.
+    decoders: Vec<opus.Decoder>
+    /// The next frame to hand out, at 48 kHz.
+    at: u64 = 0
+    /// The next packet, and frames that are decoded and not handed out: both channels in turn.
+    next: u64 = 0
+    ready: Vec<f32> = []
+    drop: u64 = 0
+    /// The machine that plays it, the frame it started at, and how many it got.
+    out: Option<u32> = .None
+    began: u64 = 0
+    given: u64 = 0
+    speaker: str
+    told_ms: i64 = 0
+}
+
+linear struct Tape { encoder: opus.Encoder, input: u32, waits: Vec<f32> = [], ogg: Ogg, frames: u64 = 0, loud: Vec<f32> = [] }
+
+/// `decks` and `tapes` hold one or none.
+pub linear struct Player { decks: Vec<Deck>, tapes: Vec<Tape>, news: Vec<Told> }
+
+pub fn Player.new() -> Player { Player { decks: Vec.new_linear<Deck>(), tapes: Vec.new_linear<Tape>(), news: [] } }
+
+pub fn Player.told(mut p: Player) -> Vec<Told> { std.mem.replace(mut p.news, []) }
+
+/// Whether `tick` has something to do.
+pub fn Player.busy(p: Player) -> bool { p.tapes.len() > 0 || p.decks.len() > 0 && p.decks[0].out.is_some() }
+
+pub fn Player.close(move p: Player) needs { Machine } {
+    p.drop_deck()
+    p.drop_tape()
+    let Player { decks, tapes, .. } = move p
+    decks.drain_with { move d => d.end() }
+    tapes.drain_with { move t => t.end() }
+}
+
+pub fn Player.take(mut p: Player, move o: Order, now_ms: i64) needs { Machine } {
+    match move o {
+        .Player(.Play { path, at_ms, speaker }) => {
+            if p.decks.len() == 0 || p.decks[0].path != path {
+                p.news.push(.Player(.Failed { path: path.clone() }))
+                return
+            }
+            if !p.decks[0].start(at_ms, speaker) { p.fails() }
+        }
+        .Loaded { path, at_ms, speaker, bytes } => {
+            p.drop_deck()
+            let made = try load(path, move bytes)
+            match move made {
+                .Ok(d) => {
+                    let ok = d.start(at_ms, speaker)
+                    d.told_ms = now_ms
+                    p.news.push(.Player(.At { path: path.clone(), ms: at_ms, of_ms: d.sound.ms() }))
+                    p.decks.push_linear(move d)
+                    if !ok { p.fails() }
+                }
+                .Err(_) => p.news.push(.Player(.Failed { path: path.clone() }))
+            }
+        }
+        .Player(.Pause) => { if p.decks.len() > 0 { p.decks[0].halt() } }
+        .Player(.Go { at_ms }) => {
+            if p.decks.len() == 0 { return }
+            let runs = p.decks[0].out.is_some()
+            let speaker = p.decks[0].speaker.clone()
+            p.decks[0].halt()
+            p.decks[0].seek(frame(at_ms))
+            if runs && !p.decks[0].start(at_ms, speaker) { p.fails() }
+        }
+        .Player(.End) => p.drop_deck()
+        .Recorder(.Start { microphone }) => {
+            p.drop_tape()
+            let got = try Tape.begin(microphone)
+            match move got {
+                .Ok(t) => {
+                    p.tapes.push_linear(move t)
+                    p.news.push(.Runs)
+                }
+                .Err(why) => p.news.push(.No { why })
+            }
+        }
+        .Recorder(.Stop) => p.finish()
+        .Recorder(.Drop) => p.drop_tape()
+    }
+}
+
+fn Player.drop_deck(mut p: Player) needs { Machine } { if move (try p.decks.pop_linear()) is .Ok(d) { d.end() } }
+fn Player.drop_tape(mut p: Player) needs { Machine } { if move (try p.tapes.pop_linear()) is .Ok(t) { t.end() } }
+
+/// The machine does not play it.
+fn Player.fails(mut p: Player) needs { Machine } {
+    if move (try p.decks.pop_linear()) is .Ok(d) {
+        p.news.push(.Player(.Failed { path: d.path.clone() }))
+        d.end()
+    }
+}
+
+/// Call it at least every 50 ms while `busy`.
+pub fn Player.tick(mut p: Player, now_ms: i64) needs { Machine } {
+    if p.decks.len() > 0 && p.decks[0].out.is_some() {
+        let got = try p.decks[0].feed()
+        match move got {
+            .Ok(true) => {
+                p.news.push(.Player(.Ended { path: p.decks[0].path.clone() }))
+                // The file stays for another time.
+                p.decks[0].halt()
+                p.decks[0].seek(0)
+            }
+            .Ok(false) => if now_ms - p.decks[0].told_ms >= TELL_MS {
+                p.decks[0].told_ms = now_ms
+                p.news.push(.Player(.At { path: p.decks[0].path.clone(), ms: p.decks[0].place_ms(), of_ms: p.decks[0].sound.ms() }))
+            }
+            .Err(_) => p.fails()
+        }
+    }
+    if p.tapes.len() > 0 {
+        let got = try p.tapes[0].listen()
+        match move got {
+            .Ok(levels) => for l in levels { p.news.push(.Loud { level: l }) }
+            // What was said before the microphone went away is kept.
+            .Err(_) => p.finish()
+        }
+    }
+}
+
+fn Player.finish(mut p: Player) needs { Machine } {
+    let got = try p.tapes.pop_linear()
+    let .Ok(t) = move got else { return }
+    let ms = (t.frames * 1000 / RATE).to_i64()
+    let got = try t.last()
+    match move got {
+        .Ok(_) => p.news.push(.Done { bytes: t.ogg.out.view_of().to_vec(), ms })
+        .Err(_) => p.news.push(.No { why: .Broken })
+    }
+    t.end()
+}
+
+fn frame(ms: i64) -> u64 { std.num.max(ms, 0).to_u64() * RATE / 1000 }
+
+fn load(path: str, move bytes: Vec<u8>) -> Deck needs { Machine } fails { Bad } {
+    let sound = Sound.read(move bytes)?
+    let decoders = Vec.new_linear<opus.Decoder>()
+    errdefer decoders.drain_with { move x => x.close() }
+    if !sound.packets.is_empty() { decoders.push_linear(opus.Decoder.open(sound.channels.to_u32()) catch { _ => fail Bad.Damaged }) }
+    Deck { path: path.clone(), sound: move sound, decoders: move decoders, speaker: "" }
+}
+
+fn Deck.end(move d: Deck) needs { Machine } {
+    d.halt()
+    let Deck { decoders, .. } = move d
+    decoders.drain_with { move x => x.close() }
+}
+
+/// Opens the device that the settings remember, or else the one the system prefers.
+fn open(mode: media.host.SoundMode, kind: media.host.DeviceKind, key: str) -> u32 needs { media.host.Devices } fails { media.host.Trouble } {
+    let id: u32 = 0
+    if !key.is_empty() { for x in media.host.Devices.list()? { if x.kind == kind && x.key == key { id = x.id } } }
+    let (microphone, speaker) = if kind is .Microphone { (id, 0u32) } else { (0u32, id) }
+    media.host.Devices.sound_open(media.host.SoundConfig { mode, microphone, speaker })?
+}
+
+/// False if the machine has no sound for us.
+fn Deck.start(mut d: Deck, at_ms: i64, speaker: str) -> bool needs { Machine } {
+    d.halt()
+    d.speaker = speaker.clone()
+    if d.at != frame(at_ms) { d.seek(frame(at_ms)) }
+    let opened = try open(.Output, .Speaker, speaker)
+    let .Ok(id) = opened else { return false }
+    d.out = .Some(id)
+    d.began = d.at
+    d.given = 0
+    true
+}
+
+/// Stops where the ear is, and not where the machine has samples to.
+fn Deck.halt(mut d: Deck) needs { Machine } {
+    let .Some(id) = d.out else { return }
+    let to = frame(d.place_ms())
+    media.host.Devices.sound_close(id)
+    d.out = .None
+    d.seek(to)
+}
+
+fn Deck.place_ms(d: Deck) -> i64 needs { Machine } {
+    let .Some(id) = d.out else { return (d.at * 1000 / RATE).to_i64() }
+    let stats = try media.host.Devices.sound_stats(id)
+    let played: u64 = match stats { .Ok(s) => std.num.min(s.played, d.given), .Err(_) => 0 }
+    ((d.began + played) * 1000 / RATE).to_i64()
+}
+
+fn Deck.seek(mut d: Deck, to: u64) {
+    d.at = std.num.min(to, d.end_frame())
+    d.ready = []
+    if d.sound.packets.is_empty() { return }
+    let goal = d.at + d.sound.skip
+    let from = if goal > BEFORE { goal - BEFORE } else { 0 }
+    d.next = 0
+    for i in 0..d.sound.packets.len() { if d.sound.packets[i].frame <= from { d.next = i } }
+    d.drop = goal - d.sound.packets[d.next].frame
+}
+
+/// Its length at 48 kHz.
+fn Deck.end_frame(d: Deck) -> u64 { d.sound.frames * RATE / d.sound.rate }
+
+/// Gives the machine what fits. True once it has played everything.
+fn Deck.feed(mut d: Deck) -> bool needs { Machine } fails { media.host.Trouble } {
+    let .Some(id) = d.out else { return false }
+    loop {
+        while d.ready.len() < 2 * CHUNK && d.more() {}
+        if d.ready.is_empty() { break }
+        let n = media.host.Devices.sound_write(id, d.ready)?
+        d.ready = d.ready.slice(n, d.ready.len())
+        d.given += n / 2
+        d.at += n / 2
+        if n < 2 * CHUNK { break }
+    }
+    d.ready.is_empty() && media.host.Devices.sound_stats(id)?.played >= d.given
+}
+
+/// Decodes a little more. False at the end.
+fn Deck.more(mut d: Deck) -> bool needs { opus.Native } {
+    let end = d.end_frame()
+    let at = d.at + d.ready.len() / 2
+    if at >= end { return false }
+    if d.sound.packets.is_empty() {
+        for i in 0..std.num.min(CHUNK, end - at) {
+            for c in 0u64..2 { d.ready.push(d.sound.between(at + i, std.num.min(c, d.sound.channels - 1))) }
+        }
+        return true
+    }
+    if d.next >= d.sound.packets.len() { return false }
+    let s = d.sound.packets[d.next]
+    d.next += 1
+    let pcm = Vec.filled(5760 * d.sound.channels, 0.0f32)
+    let packet = d.sound.bytes.view_of()[s.from..s.from + s.len]
+    // A damaged packet is as long as its first bytes say, and silent.
+    let n = d.decoders[0].decode(packet, mut pcm) catch { _ => frames_of(packet) }
+    for i in 0..n {
+        if d.drop > 0 {
+            d.drop -= 1
+            continue
+        }
+        if d.at + d.ready.len() / 2 >= end { break }
+        d.ready.push(pcm[i * d.sound.channels])
+        d.ready.push(pcm[i * d.sound.channels + d.sound.channels - 1])
+    }
+    true
+}
+
+/// The sample at a frame of 48 kHz: a curve through the four around it.
+fn Sound.between(s: Sound, frame: u64, channel: u64) -> f32 {
+    if s.rate == RATE { return s.sample(frame.to_i64(), channel) }
+    let scaled = frame * s.rate
+    let i = (scaled / RATE).to_i64()
+    let t = (scaled % RATE).to_f32() / RATE.to_f32()
+    let (a, b, c, d) = (s.sample(i - 1, channel), s.sample(i, channel), s.sample(i + 1, channel), s.sample(i + 2, channel))
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+fn Tape.begin(microphone: str) -> Tape needs { Machine } fails { app.base.NoRecording } {
+    let opened = try open(.Voice, .Microphone, microphone)
+    let input = match opened {
+        .Ok(id) => id
+        .Err(.Denied) => fail .Blocked
+        .Err(.NoDevice) => fail .NoMicrophone
+        .Err(_) => fail .Broken
+    }
+    let made = try opus.Encoder.open(opus.Config { bitrate: 48_000, fec: false, loss_percent: 0, dtx: false })
+    match move made {
+        .Ok(encoder) => Tape { encoder: move encoder, input, ogg: Ogg.begin() }
+        .Err(_) => {
+            media.host.Devices.sound_close(input)
+            fail .Broken
+        }
+    }
+}
+
+fn Tape.end(move t: Tape) needs { Machine } {
+    let Tape { encoder, input, .. } = move t
+    media.host.Devices.sound_close(input)
+    encoder.close()
+}
+
+/// Takes what the microphone heard, and answers how loud each tenth of a second was.
+fn Tape.listen(mut t: Tape) -> Vec<i64> needs { Machine } fails { media.host.Trouble } {
+    let got = Vec.filled(CHUNK, 0.0f32)
+    let out: Vec<i64> = []
+    loop {
+        let n = media.host.Devices.sound_read(t.input, mut got)?
+        for i in 0..n {
+            t.waits.push(got[i])
+            t.loud.push(got[i])
+        }
+        t.frames += n
+        while t.waits.len() >= opus.FRAME { t.write(false)? }
+        if t.loud.len() >= LEVEL_FRAMES {
+            out.push(level(t.loud))
+            t.loud = []
+        }
+        if n < CHUNK { break }
+    }
+    out
+}
+
+fn Tape.write(mut t: Tape, last: bool) needs { Machine } fails { media.host.Trouble } {
+    let real = std.num.min(t.waits.len(), opus.FRAME)
+    let block = t.waits.slice(0, real)
+    while block.len() < opus.FRAME { block.push(0.0) }
+    t.waits = t.waits.slice(real, t.waits.len())
+    let packet = Vec.filled(opus.MAX_PACKET, 0u8)
+    let n = t.encoder.encode(block, mut packet) catch { opus.Error { code } => fail media.host.Trouble.System { code } }
+    t.ogg.packet(packet.view_of()[0..n], last, real)
+}
+
+fn Tape.last(mut t: Tape) needs { Machine } fails { media.host.Trouble } { t.write(true)? }
+
+/// From -50 dB, a quiet room, to -10: 0 to 100. The browser's recorder counts the same way.
+pub fn level(pcm: [f32]) -> i64 {
+    let sum: f64 = 0.0
+    for x in pcm { sum += x.to_f64() * x.to_f64() }
+    let db = 20.0 * std.f64.log10(std.f64.sqrt(sum / std.num.max(pcm.len(), 1).to_f64()) + 0.000000001)
+    (std.num.clamp<f64>((db + 50.0) / 40.0, 0.0, 1.0) * 100.0).to_i64()
+}

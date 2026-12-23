@@ -8,5 +8,8 @@ Package {
         Dep { name: "kit", caps: [.Clock] }
         Dep { name: "md", source: .Blood }
         Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.files", caps: [.Clock] }
+        Dep { name: "app.media", caps: [.Clock] }
+        Dep { name: "app.gifs", caps: [.Clock] }
     ]
 }

@@ -2,7 +2,8 @@
 /// window ask, and the page that lists them reads the same table.
 namespace app.base
 
-pub struct Short<M> { key: Key, what: str, msg: M }
+/// `over` works while a dialog or a menu is open, and all others do not.
+pub struct Short<M> { key: Key, what: str, msg: M, over: bool = false }
 
 /// With ⌘ on a Mac and Ctrl elsewhere.
 pub fn Core.combo(c: Core, key: str, shift: bool) -> Key { Key { key: key.clone(), meta: c.mac(), ctrl: !c.mac(), shift } }
