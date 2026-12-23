@@ -281,6 +281,12 @@ w.tell(.Room(room), .Message(.New { ... }))                                    /
 - **Mail:** `w.mail(.Person(id), letter)?` with a `lang.Letter`; it goes out in the person's language once the command is kept, and again
   after a failure. A test sets `Settings.mail` to `.Folder` and reads the files, or reads the table `mails`.
 - **The internet:** a job `.Ask(jobs.Fetch { … })` asks another server. In tests nobody answers (`jobs.Alone`).
+- **Accounts:** ask for the password again with `srv.accounts.prove` (it is private; put the command into `srv/accounts/security.blood`).
+  `srv.accounts.bar` and `unbar` shut an account out, `invite`, `invitations` and `revoke` are the personal invitations. A person has a
+  `state`: `Resting` when the account is deactivated or about to be deleted, `Gone` once it is deleted; the row stays, because messages refer to it.
+- **What belongs to the operator:** `w.settings.accounts` (`srv/live/rules.blood`), read from the environment in `host/gelabber/accounts.blood`.
+  Google signs people in with `GELABBER_GOOGLE_CLIENT` and `GELABBER_GOOGLE_SECRET`; the address to register there is
+  `PUBLIC/api/auth/oidc/google/callback`. The file `secret` in the data folder is the key of the second factors. No backup holds it; keep a copy elsewhere.
 - **Migrations:** append a step to `tables().steps`. Never change one that is on the branch.
 - **SQL:** `UPDATE` and `DELETE` by primary key only; `store.ids` finds the rows first. Otherwise they read the whole table.
 - **Tests:** `srv.live.Stage` has a server with an owner, a member and a stranger. `ask` and `s.heard(who)` in

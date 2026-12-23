@@ -1,0 +1,135 @@
+/// Checks what a passkey made: a new key, and a signature that shows somebody has it (WebAuthn level 3).
+///
+/// The browser hands over two texts of bytes. `client` is JSON that the browser wrote about the page that
+/// asked. `data` is what the passkey wrote about itself. The signature covers both.
+namespace srv.passkeys
+
+/// Something is not as it has to be. Which thing it was helps only somebody who tries to get in.
+@derive(Copy, Eq, Show)
+pub struct Refused {}
+
+/// What the answer has to fit. `host` is the name the passkey belongs to, such as `chat.example.org`.
+@derive(Eq, Show)
+pub struct Asked { origin: str, host: str, challenge: str }
+
+/// A key as it is kept. `count` grows with each use, on passkeys that count.
+@derive(Eq, Show)
+pub struct Key { id: Vec<u8>, public: Vec<u8>, count: u32 }
+
+/// `seen`: the passkey checked who touched it, by a finger, a face or a PIN.
+@derive(Copy, Eq, Show)
+pub struct Used { count: u32, seen: bool }
+
+@derive(std.Json)
+priv struct Client { r#type: str, challenge: str, origin: str }
+
+/// A new passkey. Who made the device is not asked, so the note about that is not looked at.
+pub fn made(a: Asked, client: [u8], note: [u8]) -> Key fails { Refused } {
+    check_client(a, client, "webauthn.create")?
+    let data = data_in(note)?
+    let _ = check_data(a, data)?
+    // Bit 6: the key itself follows.
+    if data[32] & 64 == 0 || data.len() < 55 { fail Refused {} }
+    let size = (data[53].to_u64() << 8) | data[54].to_u64()
+    if size == 0 || size > 1023 || data.len() < 55 + size { fail Refused {} }
+    let public = data[55 + size..].to_vec()
+    let _ = read(public)?
+    Key { id: data[55..55 + size].to_vec(), public, count: count_of(data) }
+}
+
+/// A use of `key`.
+pub fn used(a: Asked, key: Key, client: [u8], data: [u8], signature: [u8]) -> Used fails { Refused } {
+    check_client(a, client, "webauthn.get")?
+    let seen = check_data(a, data)?
+    let signed = std.bytes.Bytes.new()
+    signed.push_bytes(data)
+    signed.push_bytes(std.crypto.sha256(client))
+    verify(read(key.public)?, signed, signature)?
+    let count = count_of(data)
+    // A count that did not grow means that somebody copied the key.
+    if (count != 0 || key.count != 0) && count <= key.count { fail Refused {} }
+    Used { count, seen }
+}
+
+priv fn check_client(a: Asked, client: [u8], what: str) fails { Refused } {
+    let text = std.text.from_utf8_slice(client) catch { std.Malformed { .. } => fail Refused {} }
+    let c = std.json.decode<Client>(text) catch { std.json.Bad { .. } => fail Refused {} }
+    if c.r#type != what || c.origin != a.origin || !std.crypto.ct_eq(c.challenge, a.challenge) { fail Refused {} }
+}
+
+/// The parts that a new key and a use have in common. Says whether the passkey checked its person.
+priv fn check_data(a: Asked, data: [u8]) -> bool fails { Refused } {
+    if data.len() < 37 || data[..32] != std.crypto.sha256(a.host) { fail Refused {} }
+    // Bit 0: somebody touched it.
+    if data[32] & 1 == 0 { fail Refused {} }
+    data[32] & 4 != 0
+}
+
+priv fn count_of(data: [u8]) -> u32 { (data[33].to_u32() << 24) | (data[34].to_u32() << 16) | (data[35].to_u32() << 8) | data[36].to_u32() }
+
+/// `authData` out of the note about a new key.
+priv fn data_in(note: [u8]) -> Vec<u8> fails { Refused } {
+    try {
+        let d = cbor.Decoder.standard(note)?
+        let n = d.map(note)? ?? 0
+        for _ in 0..n {
+            let name = d.text(note)?
+            if name == "authData" { return d.bytes(note)? }
+            d.skip(note)?
+        }
+    } catch { _ => fail Refused {} }
+    fail Refused {}
+}
+
+/// The three kinds of keys that browsers offer.
+priv enum Public {
+    P256 { point: Vec<u8> }
+    Ed25519 { key: [u8; 32] }
+    Rsa { n: Vec<u8>, e: Vec<u8> }
+}
+
+/// A key as passkeys write it (COSE, RFC 9053).
+priv fn read(public: [u8]) -> Public fails { Refused } {
+    let kind: i64 = 0
+    let algorithm: i64 = 0
+    let curve: i64 = 0
+    let first: Vec<u8> = []
+    let x: Vec<u8> = []
+    let y: Vec<u8> = []
+    try {
+        let d = cbor.Decoder.standard(public)?
+        let n = d.map(public)? ?? 0
+        for _ in 0..n {
+            match d.i64(public)? {
+                1 => kind = d.i64(public)?
+                3 => algorithm = d.i64(public)?
+                -1 => { if d.peek_kind(public)? is .Bytes { first = d.bytes(public)? } else { curve = d.i64(public)? } }
+                -2 => x = d.bytes(public)?
+                -3 => y = d.bytes(public)?
+                _ => d.skip(public)?
+            }
+        }
+    } catch { _ => fail Refused {} }
+    if kind == 2 && algorithm == -7 && curve == 1 && x.len() == 32 && y.len() == 32 {
+        let point: Vec<u8> = [4u8]
+        point.append_cloned(x)
+        point.append_cloned(y)
+        return .P256 { point }
+    }
+    if kind == 1 && algorithm == -8 && curve == 6 && x.len() == 32 {
+        let key: [u8; 32] = [0; 32]
+        for i in 0..32 { key[i] = x[i] }
+        return .Ed25519 { key }
+    }
+    if kind == 3 && algorithm == -257 && first.len() >= 256 { return .Rsa { n: first, e: x } }
+    fail Refused {}
+}
+
+priv fn verify(p: Public, signed: [u8], signature: [u8]) fails { Refused } {
+    let digest = std.crypto.sha256(signed)
+    match p {
+        .P256 { point } => tls.ecdsa_verify(.P256, point, digest, signature) catch { _ => fail Refused {} }
+        .Rsa { n, e } => tls.rsa_pkcs1_verify(n, e, .Sha256, digest, signature) catch { _ => fail Refused {} }
+        .Ed25519 { key } => { if !(std.crypto.ed25519_verify_bytes(key, signed, signature) is .Valid) { fail Refused {} } }
+    }
+}

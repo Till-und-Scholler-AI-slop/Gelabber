@@ -149,7 +149,7 @@ test "a refused command gives and takes no seat, and who signs out leaves the ca
         let mine = sit(mut s, till, voice)?
         assert (try seat(mut s, till, text, .Some(mine.id), true)).is_err()
         assert s.world.sittings().len() == 1 && s.world.take_call_orders().is_empty()
-        s.world.act<()>(.None) { mut w => w.end_sign_in(till.sign_in) }?
+        s.world.act<()>(.None) { mut w => w.end_sign_in(till.sign_in, .SignedOut) }?
         assert s.world.sittings().is_empty() && s.world.take_call_orders() == [.Remove { seat: mine.id, why: .Removed }]
     }
 }
