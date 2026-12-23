@@ -1,0 +1,56 @@
+namespace notice
+
+priv const HOUR: i64 = 3_600_000
+priv fn server() -> model.Id<model.Server> { model.Id<model.Server> { n: 1 } }
+priv fn room_id(n: i64) -> model.Id<model.Room> { model.Id<model.Room> { n } }
+priv fn channel() -> model.Room { model.Room { id: room_id(3), kind: .Text, name: "a", server: .Some(server()), parent: .Some(room_id(2)) } }
+priv fn direct() -> model.Room { model.Room { id: room_id(9), kind: .Direct, name: "" } }
+priv fn unread(count: i64, calls: i64) -> model.Unread { model.Unread { room: room_id(3), upto: model.Id<model.Message> { n: 1 }, count, calls } }
+
+test "a channel follows its category, that its server, that the server's usual level; a direct conversation always tells" {
+    let s = Settings {}
+    let room = channel()
+    assert s.rule(room, 0).level == .All
+    s.put_usual(model.Notify.Usual { server: server(), level: .Mentions })
+    assert s.rule(room, 0).level == .Mentions && s.rule(direct(), 0).level == .All
+    s.put(model.Notify.Choice { place: .Server(server()), level: .Some(.Nothing) })
+    assert s.rule(room, 0).level == .Nothing
+    s.put(model.Notify.Choice { place: .Room(room_id(2)), level: .Some(.All) })
+    assert s.rule(room, 0).level == .All
+    s.put(model.Notify.Choice { place: .Room(room_id(3)), level: .Some(.Mentions) })
+    assert s.rule(room, 0).level == .Mentions
+    // One that says nothing makes the channel follow again.
+    s.put(model.Notify.Choice { place: .Room(room_id(3)) })
+    assert s.rule(room, 0).level == .All && s.choices.len() == 2
+}
+
+test "a mute takes the dot and the notice, mentions still count, and it ends by itself" {
+    let s = Settings {}
+    s.put(model.Notify.Choice { place: .Room(room_id(2)), muted_ms: .Some(HOUR) })
+    let r = s.rule(channel(), 0)
+    assert r.badge(unread(5, 2)) == Badge { count: 2 } && r.badge(unread(5, 0)).is_empty() && !r.announces(true)
+    let after = s.rule(channel(), HOUR)
+    assert after.badge(unread(5, 2)) == Badge { count: 2, dot: true, outside: true } && after.announces(false)
+}
+
+test "in a direct conversation every message counts, on a server only mentions; nothing shows nothing" {
+    let s = Settings {}
+    assert s.rule(direct(), 0).badge(unread(5, 0)) == Badge { count: 5, dot: true, outside: true }
+    assert s.rule(channel(), 0).badge(unread(5, 0)) == Badge { count: 0, dot: true, outside: true }
+    s.put(model.Notify.Choice { place: .Room(room_id(3)), level: .Some(.Mentions) })
+    let r = s.rule(channel(), 0)
+    // Unread in the list, but not on the title of the window.
+    assert r.badge(unread(5, 0)) == Badge { count: 0, dot: true } && r.announces(true) && !r.announces(false)
+    s.put(model.Notify.Choice { place: .Room(room_id(3)), level: .Some(.Nothing) })
+    assert s.rule(channel(), 0).badge(unread(5, 5)).is_empty() && !s.rule(channel(), 0).announces(true)
+    s.put(model.Notify.Choice { place: .Room(room_id(9)), muted_ms: .Some(model.FOREVER_MS) })
+    assert s.rule(direct(), HOUR).badge(unread(5, 1)) == Badge { count: 1 }
+}
+
+test "somebody who ignores @everyone is still called by name and by role" {
+    let me = model.Id<model.User> { n: 7 }
+    let role = model.Id<model.Role> { n: 8 }
+    assert calls_them(model.Message.Calls { everyone: true }, me, [], false) && !calls_them(model.Message.Calls { everyone: true, here: [me] }, me, [], true)
+    assert calls_them(model.Message.Calls { people: [me] }, me, [], true) && calls_them(model.Message.Calls { roles: [role] }, me, [role], true)
+    assert !calls_them(model.Message.Calls { roles: [role] }, me, [], false)
+}

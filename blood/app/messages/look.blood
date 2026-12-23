@@ -13,6 +13,8 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "day", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 16, r: 16, b: 4, l: 16 }, gap: 12, align: .Center } }
     kit.Look { name: "day-line", is: kit.Style { w: .Fill, h: .Px(1), bg: .Line } }
     kit.Look { name: "day-name", is: kit.Style { text: .Small, ink: .Muted, strong: true } }
+    kit.Look { name: "new-line", is: kit.Style { w: .Fill, h: .Px(1), bg: .AccentText } }
+    kit.Look { name: "new-name", is: kit.Style { text: .Small, ink: .AccentText, strong: true } }
     kit.Look { name: "message", is: MESSAGE }
     kit.Look { name: "message-next", is: kit.Style { pad: kit.sides(16, 1), ..MESSAGE } }
     kit.Look { name: "message-side", is: kit.Style { w: .Px(40), align: .Center } }

@@ -20,6 +20,8 @@ pub enum Input {
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
     Progress { tag: str, sent: i64 }
+    /// Whether the open conversation is scrolled to its newest message. Told when it changes.
+    Newest { newest: bool }
     /// The window came to the front, or something else did.
     Front { front: bool }
     /// Only the desktop program says this.

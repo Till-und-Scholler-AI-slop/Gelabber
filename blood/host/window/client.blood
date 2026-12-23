@@ -143,6 +143,8 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
 pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
     while true {
         c.desk.after(mut c.app, now)
+        let newest = !c.desk.away(c.app.screen.root)
+        if newest != c.app.s.core.newest { c.app.input(now, .Newest { newest }) }
         let fx = c.app.effects()
         if fx.is_empty() { break }
         for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f) } }

@@ -50,6 +50,7 @@ pub enum Msg {
     EditText { text: str }
     Save
     StopEdit
+    KeepUnread(model.Id<model.Message>)
     AskDelete(model.Id<model.Message>)
     Delete
     KeepIt
@@ -126,6 +127,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .StopEdit => {
             s.editing = .None
             c.fx.push(.Write)
+        }
+        .KeepUnread(id) => {
+            s.menu = .None
+            c.keep_unread(id)
         }
         .AskDelete(id) => {
             s.menu = .None
