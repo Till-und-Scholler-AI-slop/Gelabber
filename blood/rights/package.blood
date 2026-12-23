@@ -1,0 +1,11 @@
+/// Who may do what. Pure: the server decides with it, and a client asks the same functions which
+/// buttons to show.
+///
+/// One value decides about a room, an `Access`, and one function answers, `Access.check`. A room
+/// of a server gets it from `Member.access`, a direct conversation or a group from `Talk.access`.
+/// `Member.sees` alone is enough for "who gets this event".
+Package {
+    name: "rights"
+    deps: [Dep { name: "model", caps: [.Clock] }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

@@ -1,0 +1,134 @@
+/// What members do with the server itself, and who gets into it.
+namespace rights
+
+@derive(Copy, Eq, Show)
+pub enum ServerAction {
+    /// Name, pictures, texts, rules, the room for people who are away, emoji, bots, webhooks, safety,
+    /// statistics, who joined when.
+    Manage
+    ReadSafety
+    ReadAuditLog
+    /// Also going on with joins.
+    PauseJoins
+    ManageRooms
+    MakeEvent
+    ChangeEvent { yours: bool }
+    /// A link into the server, and the list of one's own.
+    Invite
+    RevokeInvite { yours: bool }
+    /// Requests to join, bans, and how each member came in.
+    ManageJoins
+    /// More mentions in one message than the server allows.
+    MentionMany
+    /// Nickname, picture and "about me" in this server.
+    ChangeOwnProfile
+    AcceptRules
+
+    Delete
+    Transfer
+    /// Templates, the public directory, approval of new members, asking for the rules again.
+    ManageAsOwner
+    Leave
+}
+
+pub fn Member.check(m: Member, action: ServerAction, now_ms: i64) fails { model.Refusal } {
+    if action is .Delete {
+        if !m.owner { fail .Denied(.OwnerOnly) }
+        return
+    }
+    if action is .Leave {
+        if m.owner { fail .Denied(.TheOwner) }
+        return
+    }
+    if m.server_closed { fail .Denied(.ServerClosed) }
+    match action {
+        .Manage => m.need(.ManageServer, now_ms)?
+        .ReadSafety | .ReadAuditLog | .PauseJoins | .MentionMany => m.need_one(.ManageServer, .ModerateMembers)?
+        .ManageRooms | .MakeEvent => m.need(.ManageChannels, now_ms)?
+        .ChangeEvent { yours } => if !yours { m.need(.ManageChannels, now_ms)? }
+        .Invite => m.need(.CreateInvites, now_ms)?
+        .RevokeInvite { yours } => if !yours { m.need(.ManageServer, now_ms)? }
+        .ManageJoins => m.need(.ModerateMembers, now_ms)?
+        .ChangeOwnProfile => {
+            if m.hold.timeout_until_ms > now_ms { fail .Denied(.TimedOut { until_ms: m.hold.timeout_until_ms }) }
+        }
+        .AcceptRules => ()
+        .Transfer | .ManageAsOwner => if !m.owner { fail .Denied(.OwnerOnly) }
+        .Delete | .Leave => ()
+    }
+}
+
+/// What a moderator does to somebody else.
+@derive(Copy, Eq, Show)
+pub enum PersonAction {
+    Remove
+    Ban
+    /// Also a new end for it, or an early one.
+    TimeOut
+    ResetName
+    Disconnect
+    /// Into another voice channel, see `check_move`.
+    Move
+    /// Also taking it back.
+    Mute
+    Deafen
+}
+
+/// Needs the right to moderate and a higher rank. A bot is deleted, not removed or banned.
+pub fn Member.check_person(m: Member, other: Member, action: PersonAction, now_ms: i64) fails { model.Refusal } {
+    if m.server_closed { fail .Denied(.ServerClosed) }
+    m.need(.ModerateMembers, now_ms)?
+    if m.user == other.user { fail .Denied(.Oneself) }
+    if other.owner { fail .Denied(.TheOwner) }
+    if other.bot && (action == .Remove || action == .Ban) { fail .Denied(.Bot) }
+    if !m.outranks(other.rank) { fail .Denied(.Rank) }
+}
+
+/// Banning somebody who is not a member. There is nobody to do anything else to.
+pub fn Member.check_outsider(m: Member, action: PersonAction, now_ms: i64) fails { model.Refusal } {
+    if m.server_closed { fail .Denied(.ServerClosed) }
+    m.need(.ModerateMembers, now_ms)?
+    if action != .Ban { fail .Missing }
+}
+
+/// The new channel has to be one the moderator sees and the other one may join. It may be full.
+pub fn Member.check_move(m: Member, other: Member, to: Room, now_ms: i64) fails { model.Refusal } {
+    m.check_person(other, .Move, now_ms)?
+    if !m.sees(to) { fail .Missing }
+    other.access(to).check(.Join { inside: 0, moved: true, back: false }, now_ms)?
+}
+
+/// Whether removing inactive members takes this one. Whoever has a role stays, unless `with_roles`.
+pub fn Member.may_prune(m: Member, other: Member, with_roles: bool, now_ms: i64) -> bool {
+    if other.bot || (other.roles != RoleSet.none() && !with_roles) { return false }
+    (try m.check_person(other, .Remove, now_ms)).is_ok()
+}
+
+/// Whether to offer somebody when a member calls people into a channel. That the other one blocked
+/// the caller is not told: the ring is dropped in silence.
+pub fn may_be_rung(other: Member, room: Room, bond: Bond, peer: Peer, now_ms: i64) -> bool {
+    if other.bot || peer != .Here || bond.oneself || bond.block == .Mine { return false }
+    other.access(room).may(.Ring, now_ms)
+}
+
+/// What decides about somebody who wants in.
+@derive(Copy, Eq, Show)
+pub struct Gate {
+    banned: bool = false
+    joins_paused: bool = false
+    /// Their name has a word that the server blocks.
+    name_blocked: bool = false
+    asks_approval: bool = false
+    /// The link is from somebody who may let people in.
+    link_admits: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Entry { Joins, AsksToJoin }
+
+pub fn Gate.check(g: Gate) -> Entry fails { model.Refusal } {
+    if g.banned { fail .Denied(.Banned) }
+    if g.joins_paused { fail .Denied(.JoinsPaused) }
+    if g.name_blocked { fail .Denied(.NameBlocked) }
+    if g.asks_approval && !g.link_admits { .AsksToJoin } else { .Joins }
+}

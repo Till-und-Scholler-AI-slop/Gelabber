@@ -1,0 +1,204 @@
+/// The words of `pkg rights`: permissions, roles and why something is not allowed. A client shows
+/// them, so they are here and not in the package that decides.
+namespace model
+
+pub const ROLES_MOST: u64 = 50
+pub const LIST_PEOPLE_MOST: u64 = 200
+
+/// One thing a role can allow.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Flag {
+    /// Everything, and the sight of every channel.
+    Administrator
+    ViewChannels
+    ManageServer
+    ManageChannels
+    ModerateMembers
+    ManageMessages
+    PinMessages
+    CreateInvites
+    MentionEveryone
+    SendMessages
+    SendFiles
+    AddReactions
+    EmbedLinks
+    ReadHistory
+    JoinVoice
+    Speak
+    Camera
+    /// Talk without pressing a key.
+    OpenMic
+    GoLive
+}
+
+/// In the order in which settings show them.
+pub const FLAGS: [Flag; 19] = [
+    .Administrator, .ViewChannels, .ManageServer, .ManageChannels, .ModerateMembers, .ManageMessages, .PinMessages
+    .CreateInvites, .MentionEveryone, .SendMessages, .SendFiles, .AddReactions, .EmbedLinks, .ReadHistory
+    .JoinVoice, .Speak, .Camera, .OpenMic, .GoLive
+]
+
+/// Its number in a stored `Flags`. Numbers stay as they are for ever.
+pub fn Flag.bit(f: Flag) -> u32 {
+    let at: u32 = match f {
+        .Administrator => 0
+        .ViewChannels => 1
+        .ManageServer => 2
+        .ManageChannels => 3
+        .ModerateMembers => 4
+        .ManageMessages => 5
+        .PinMessages => 6
+        .CreateInvites => 7
+        .MentionEveryone => 8
+        .SendMessages => 9
+        .SendFiles => 10
+        .AddReactions => 11
+        .EmbedLinks => 12
+        .ReadHistory => 13
+        .JoinVoice => 14
+        .Speak => 15
+        .Camera => 16
+        .OpenMic => 17
+        .GoLive => 18
+    }
+    1u32 << at
+}
+
+/// A set of permissions, in JSON and in the database one number.
+@derive(Copy, Eq, Hash, Show, std.Json)
+@std.Json(transparent)
+pub struct Flags { bits: u32 }
+
+impl sql.ToVal for Flags {
+    fn to_val(v: Flags) -> sql.Val fails { sql.Error } { sql.Val.Int(v.bits.to_i64()) }
+}
+
+impl sql.FromVal for Flags {
+    /// A number with unknown bits comes from a newer server; the bits mean nothing here.
+    fn from_val(v: sql.Val) -> Flags fails { sql.Error } {
+        let n: i64 = sql.FromVal.from_val(v)?
+        Flags { bits: (n & Flags.all().bits.to_i64()).to_u32() }
+    }
+}
+
+pub fn Flags.none() -> Flags { Flags { bits: 0 } }
+
+pub fn Flags.all() -> Flags { Flags { bits: (1u32 << 19) - 1 } }
+
+pub fn Flags.of(list: [Flag]) -> Flags {
+    let bits: u32 = 0
+    for f in list { bits |= f.bit() }
+    Flags { bits }
+}
+
+/// What everyone may do in a new server.
+pub fn Flags.usual() -> Flags {
+    Flags.of([
+        .ViewChannels, .CreateInvites, .SendMessages, .SendFiles, .AddReactions, .EmbedLinks, .ReadHistory
+        .JoinVoice, .Speak, .Camera, .OpenMic, .GoLive
+    ])
+}
+
+pub fn Flags.has(s: Flags, f: Flag) -> bool { (s.bits & f.bit()) != 0 }
+
+pub fn Flags.is_empty(s: Flags) -> bool { s.bits == 0 }
+
+pub fn Flags.union(s: Flags, other: Flags) -> Flags { Flags { bits: s.bits | other.bits } }
+
+pub fn Flags.both(s: Flags, other: Flags) -> Flags { Flags { bits: s.bits & other.bits } }
+
+pub fn Flags.minus(s: Flags, other: Flags) -> Flags { Flags { bits: s.bits & ~other.bits } }
+
+/// Every flag that is in one of the two sets only.
+pub fn Flags.changed(s: Flags, other: Flags) -> Flags { Flags { bits: s.bits ^ other.bits } }
+
+/// The first of the set in the order of `FLAGS`.
+pub fn Flags.first(s: Flags) -> Option<Flag> {
+    for f in FLAGS { if s.has(f) { return .Some(f) } }
+    .None
+}
+
+/// A group of members of one server, with what they may do on top of everyone's rights.
+@derive(Eq, Show, std.Json)
+pub struct Role {
+    id: Id<Role>
+    server: Id<Server>
+    name: str
+    flags: Flags
+    /// Members take and drop it themselves. It allows nothing and gives no rank.
+    self_assignable: bool = false
+    /// Everyone may mention it.
+    mentionable: bool = false
+}
+
+/// Why someone may not do what they can see. For what they cannot see it is `Refusal.Missing`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Denial {
+    /// None of their roles allows it.
+    Lacks(Flag)
+    /// The operator of the installation closed the server.
+    ServerClosed
+    TimedOut { until_ms: i64 }
+    /// The rules of the server are not accepted yet.
+    Rules
+    /// The member or the account is too new.
+    Waiting { until_ms: i64 }
+    /// The channel lets only some people write, or speak.
+    NotListed
+    /// Nobody writes into a closed post.
+    PostClosed
+    /// Such a room does not take this.
+    WrongRoom
+    /// Nobody speaks in the channel for people who are away.
+    AwayRoom
+    /// A moderator muted them.
+    Muted
+    RoomFull
+    /// Only who wrote or made it may.
+    NotYours
+    /// It is one's own, and this is for other people's.
+    Yours
+    /// A poll, a forwarded message or a line of the app does not change.
+    Fixed
+
+    OwnerOnly
+    /// Nobody does this to the owner of the server.
+    TheOwner
+    /// Nobody does this to themselves.
+    Oneself
+    /// The other one, or the role, does not stand below them.
+    Rank
+    /// They would give or take a right they do not hold.
+    NotHeld(Flag)
+    /// Nobody takes the management of the server from themselves.
+    OwnManagement
+    /// Administrator belongs on roles that the owner gives by hand.
+    AdministratorOnlyByOwner
+    /// A role that people pick themselves allows nothing.
+    PickedRoleAllowsNothing
+    /// Only a role that is made for it can be picked.
+    NotForPicking
+    /// This is not done to bots, or not by them.
+    Bot
+    TooMany
+
+    Banned
+    JoinsPaused
+    NameBlocked
+
+    /// They blocked the other person.
+    Blocked
+    /// The other person does not take it, without saying why.
+    NotTaken
+    PersonGone
+    PersonAway
+    /// A message request is not answered yet.
+    Unanswered
+    /// Until the other one accepts, only a few plain messages.
+    RequestPlain
+    RequestFull
+    /// The only shared servers have paused messages between strangers.
+    DirectPaused
+    AlreadyFriends
+    AskedLately { until_ms: i64 }
+}

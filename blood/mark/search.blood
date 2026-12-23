@@ -1,0 +1,226 @@
+/// Searching text by its words, in any of their German or English forms.
+///
+/// An index holds `index_words` of each message. `Search.wants` narrows down which messages to
+/// read, and `Search.finds` decides about each one read.
+namespace mark
+
+/// What a message is searched by: its text without marks, what its spoilers hide, and the addresses
+/// behind its links. Whoever shows a hit shows `plain_text`, which keeps spoilers hidden.
+pub fn search_text(src: str) -> str {
+    let d = parse(src)
+    let out = ""
+    for i in 0..d.nodes.len() {
+        let node = d.nodes[i]
+        if node.kind.is_block() && !out.is_empty() { out.push("\n") }
+        match node.kind {
+            .Text => out.push(src[node.at.from..node.at.to])
+            .Link { to, .. } => if to != node.inner { out.push(" ${src[to.from..to.to]} ") }
+            .Emoji { name, .. } => out.push(" ${src[name.from..name.to]} ")
+            .Everyone => out.push("everyone")
+            .Here => out.push("here")
+            .Person(_) | .Role(_) | .Room(_) | .Time { .. } => out.push(" ")
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A word in the three spellings under which it is found.
+@derive(Eq, Show)
+struct Word {
+    at: Span
+    /// In small letters.
+    plain: str
+    german: str
+    english: str
+}
+
+priv fn Word.read(s: str, at: Span) -> Word {
+    let plain = std.text.lower(s[at.from..at.to])
+    let german = german_stem(plain)
+    let english = english_stem(plain)
+    Word { at, plain, german, english }
+}
+
+/// The runs of letters and digits.
+priv fn words_of_text(s: str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = std.text.decode_char(s, i)
+        // An accent that stands for itself belongs to the letter before it.
+        let inside = std.text.is_alphanumeric(c.c) || (i > from && c.c >= 0x300 && c.c <= 0x36F)
+        if !inside {
+            if i > from { out.push(Word.read(s, Span { from, to: i })) }
+            from = i + c.len
+        }
+        i += c.len
+    }
+    if i > from { out.push(Word.read(s, Span { from, to: i })) }
+    out
+}
+
+/// The entries of a text in the index, each once: its words as written and their stems.
+pub fn index_words(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for w in words_of_text(text) {
+        let Word { plain, german, english, .. } = w.clone()
+        if german != plain { all.push(german) }
+        if english != plain { all.push(english) }
+        all.push(plain)
+    }
+    all.sort()
+    let out: Vec<str> = []
+    for word in all { if out.is_empty() || out[out.len() - 1] != word { out.push(word.clone()) } }
+    out
+}
+
+@derive(Copy, Eq, Show)
+enum How {
+    /// In quotes: only as written.
+    Exact
+    Forms
+    /// The last word, perhaps still being typed: also what it begins.
+    Beginning
+}
+
+/// Words that follow each other.
+@derive(Eq, Show)
+struct Term { words: Vec<Word>, how: How, without: bool }
+
+/// What somebody looks for: all terms of one of the alternatives.
+@derive(Eq, Show)
+pub struct Search { priv any: Vec<Vec<Term>> }
+
+/// Reads what a person types: words, `"an exact phrase"`, `or` and `-without`.
+pub fn Search.read(typed: str) -> Search {
+    let any: Vec<Vec<Term>> = []
+    let all: Vec<Term> = []
+    let i = after_space(typed, 0)
+    while i < typed.len() {
+        let without = typed.byte(i) == '-' && i + 1 < typed.len() && after_space(typed, i + 1) == i + 1
+        if without { i += 1 }
+        let close = if typed.byte(i) == '"' { typed.find_from("\"", i + 1) catch { NotFound { .. } => 0 } } else { 0 }
+        // A quote that nobody closed yet is none.
+        while close == 0 && i < typed.len() && typed.byte(i) == '"' { i += 1 }
+        let from = if close > 0 { i + 1 } else { i }
+        let to = if close > 0 { close } else { word_end(typed, i) }
+        i = after_space(typed, if close > 0 { close + 1 } else { to })
+        let text = typed[from..to]
+        if close == 0 && !without && std.text.ascii_lower_str(text.clone()) == "or" {
+            any.push(std.mem.replace(mut all, []))
+            continue
+        }
+        let words = words_of_text(text)
+        if words.is_empty() { continue }
+        let how: How = if close > 0 { .Exact } else if to == typed.len() && !without { .Beginning } else { .Forms }
+        all.push(Term { words, how, without })
+    }
+    any.push(all)
+    let used: Vec<Vec<Term>> = []
+    for terms in any { if !terms.is_empty() { used.push(terms.clone()) } }
+    Search { any: used }
+}
+
+priv fn after_space(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        let c = std.text.decode_char(s, i)
+        if !std.text.is_whitespace(c.c) { return i }
+        i += c.len
+    }
+    i
+}
+
+priv fn word_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        let c = std.text.decode_char(s, i)
+        if c.c == '"' || std.text.is_whitespace(c.c) { return i }
+        i += c.len
+    }
+    i
+}
+
+/// Nothing to look for, so nothing is found.
+pub fn Search.is_empty(q: Search) -> bool { q.any.is_empty() }
+
+/// One entry that has to be in the index for a message.
+@derive(Eq, Show)
+pub struct Want {
+    /// Any of these.
+    entries: Vec<str>
+    /// Or any entry that begins with this, if it is not empty.
+    begins: str
+}
+
+/// For each alternative the entries that a message must all have, or it cannot be a hit. None for
+/// one that only says what a hit is without, for which every message has to be read.
+pub fn Search.wants(q: Search) -> Vec<Vec<Want>> {
+    let out: Vec<Vec<Want>> = []
+    for terms in q.any {
+        let wants: Vec<Want> = []
+        for term in terms {
+            if term.without { continue }
+            for i in 0..term.words.len() {
+                let w = term.words[i].clone()
+                let entries: Vec<str> = [w.plain.clone()]
+                if term.how != .Exact {
+                    if !entries.contains(w.german) { entries.push(w.german) }
+                    if !entries.contains(w.english) { entries.push(w.english) }
+                }
+                let begins = if term.how == .Beginning && i + 1 == term.words.len() { w.plain } else { "" }
+                wants.push(Want { entries, begins })
+            }
+        }
+        out.push(wants)
+    }
+    out
+}
+
+/// Whether the term stands at the word `at`.
+priv fn Term.stands(t: Term, words: Vec<Word>, at: u64) -> bool {
+    if at + t.words.len() > words.len() { return false }
+    for i in 0..t.words.len() {
+        let want = t.words[i]
+        let word = words[at + i]
+        let begins = t.how == .Beginning && i + 1 == t.words.len() && word.plain.starts_with(want.plain)
+        let forms = t.how != .Exact && (word.german == want.german || word.english == want.english)
+        if word.plain != want.plain && !begins && !forms { return false }
+    }
+    true
+}
+
+/// Whether the text is a hit.
+pub fn Search.finds(q: Search, text: str) -> bool {
+    let words = words_of_text(text)
+    for terms in q.any {
+        let all = true
+        for term in terms {
+            let found = false
+            for at in 0..words.len() { if !found && term.stands(words, at) { found = true } }
+            if found == term.without { all = false }
+        }
+        if all { return true }
+    }
+    false
+}
+
+/// The words that the search found in a text, for marking them.
+pub fn Search.marks(q: Search, text: str) -> Vec<Span> {
+    let words = words_of_text(text)
+    let hit: Vec<bool> = []
+    for _ in 0..words.len() { hit.push(false) }
+    for terms in q.any {
+        for term in terms {
+            if term.without { continue }
+            for at in 0..words.len() {
+                if term.stands(words, at) { for i in 0..term.words.len() { hit[at + i] = true } }
+            }
+        }
+    }
+    let out: Vec<Span> = []
+    for i in 0..words.len() { if hit[i] { out.push(words[i].at) } }
+    out
+}

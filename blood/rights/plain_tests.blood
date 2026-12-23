@@ -1,0 +1,256 @@
+/// The same rules once more, written to be read and not to be fast: names in lists, no numbers, no
+/// places. Both versions answer about random servers and have to agree.
+namespace rights
+
+/// A random server with one actor and one other member. Everything is named by plain numbers.
+@derive(Eq, Show)
+pub struct Case {
+    owner: i64
+    base: Vec<model.Flag>
+    /// `(id, flags, to pick)`, the highest first.
+    roles: Vec<PlainRole>
+    actor: MemberFacts
+    other: MemberFacts
+    has_rules: bool
+    wait_ms: i64
+    kind: model.RoomKind
+    seen_open: bool
+    used_open: bool
+    seen_roles: Vec<i64>
+    used_roles: Vec<i64>
+    seen_people: Vec<i64>
+    used_people: Vec<i64>
+    away: bool
+    question: u64
+    yes: bool
+    closed: bool
+}
+
+@derive(Eq, Show)
+pub struct PlainRole { id: i64, flags: Vec<model.Flag>, picked: bool }
+
+/// Few people and roles, so that they meet often.
+priv fn draw_numbers(mut t: std.Tape, first: i64, count: u64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for i in 0..count { if t.pick(3) == 0 { out.push(first + i.to_i64()) } }
+    out
+}
+
+priv fn draw_flags(mut t: std.Tape, one_in: u64) -> Vec<model.Flag> {
+    let out: Vec<model.Flag> = []
+    for f in model.FLAGS { if t.pick(one_in) == 0 { out.push(f) } }
+    out
+}
+
+priv fn draw_facts(mut t: std.Tape, roles: Vec<PlainRole>) -> MemberFacts {
+    let held: Vec<model.Id<model.Role>> = []
+    for r in roles { if t.pick(3) == 0 { held.push(a_role(r.id)) } }
+    MemberFacts {
+        user: a_user(1 + t.pick(4).to_i64()), bot: t.pick(8) == 0, roles: held, joined_ms: NOW - t.pick(30).to_i64()
+        accepted_rules: t.pick(3) != 0, timeout_until_ms: if t.pick(6) == 0 { NOW + t.pick(3).to_i64() } else { 0 }
+        muted: t.pick(6) == 0
+    }
+}
+
+priv fn draw_case(mut t: std.Tape) -> Case {
+    let roles: Vec<PlainRole> = []
+    for i in 0..t.pick(6) {
+        let picked = t.pick(4) == 0
+        let flags: Vec<model.Flag> = if picked { [] } else { draw_flags(mut t, 5) }
+        // Administrator would otherwise answer yes to nearly everything.
+        roles.push(PlainRole { id: 20 - i.to_i64(), flags, picked })
+    }
+    let kinds: Vec<model.RoomKind> = [.Text, .Voice, .Forum, .Post, .Category]
+    Case {
+        owner: 1 + t.pick(4).to_i64(), base: draw_flags(mut t, 2), actor: draw_facts(mut t, roles), other: draw_facts(mut t, roles)
+        roles, has_rules: t.pick(5) == 0, wait_ms: if t.pick(4) == 0 { 10 } else { 0 }, kind: kinds[t.pick(5)]
+        seen_open: t.pick(2) == 0, used_open: t.pick(2) == 0, seen_roles: draw_numbers(mut t, 15, 6)
+        used_roles: draw_numbers(mut t, 15, 6), seen_people: draw_numbers(mut t, 1, 4), used_people: draw_numbers(mut t, 1, 4)
+        away: t.pick(6) == 0, question: t.pick(QUESTIONS), yes: t.pick(2) == 0, closed: t.pick(20) == 0
+    }
+}
+
+// ---- the plain version
+
+priv fn Case.holds(c: Case, who: MemberFacts, flag: model.Flag) -> bool {
+    if who.user.n == c.owner { return true }
+    let found = c.base.contains(flag) || c.base.contains(.Administrator)
+    for r in c.roles {
+        if who.roles.contains(a_role(r.id)) && (r.flags.contains(flag) || r.flags.contains(.Administrator)) { found = true }
+    }
+    found
+}
+
+/// The place of the highest role that counts, one for the first, and zero for the owner.
+priv fn Case.height(c: Case, who: MemberFacts) -> i64 {
+    if who.user.n == c.owner { return 0 }
+    let place: i64 = 1
+    for r in c.roles {
+        if who.roles.contains(a_role(r.id)) && !r.picked { return place }
+        place += 1
+    }
+    1000
+}
+
+priv fn Case.on_list(c: Case, who: MemberFacts, open: bool, roles: Vec<i64>, people: Vec<i64>) -> bool {
+    if open || c.holds(who, .Administrator) || people.contains(who.user.n) { return true }
+    // Only roles that the server has count.
+    for r in c.roles { if roles.contains(r.id) && who.roles.contains(a_role(r.id)) { return true } }
+    false
+}
+
+priv fn Case.finds(c: Case, who: MemberFacts) -> bool {
+    !c.closed && c.holds(who, .ViewChannels) && c.on_list(who, c.seen_open, c.seen_roles, c.seen_people)
+}
+
+priv fn Case.kept_back(c: Case, who: MemberFacts) -> str {
+    if who.user.n == c.owner { return "" }
+    if who.timeout_until_ms > NOW { return "TimedOut { until_ms: ${who.timeout_until_ms} }" }
+    if c.has_rules && !who.accepted_rules && !who.bot { return "Rules" }
+    if c.wait_ms > 0 && c.height(who) == 1000 && !who.bot && who.joined_ms + c.wait_ms > NOW {
+        return "Waiting { until_ms: ${who.joined_ms + c.wait_ms} }"
+    }
+    ""
+}
+
+/// `now` for rights that a timeout takes away.
+priv fn Case.wants(c: Case, flag: model.Flag, now: bool) -> str {
+    if !c.holds(c.actor, flag) { return "Lacks(${std.text.show(flag).replace("Flag.", "")})" }
+    if now { c.kept_back(c.actor) } else { "" }
+}
+
+priv fn Case.may_write(c: Case) -> str {
+    let no = c.wants(.SendMessages, true)
+    if !no.is_empty() { return no }
+    if c.kind != .Voice && !c.on_list(c.actor, c.used_open, c.used_roles, c.used_people) { "NotListed" } else { "" }
+}
+
+priv const QUESTIONS: u64 = 12
+
+/// Empty for yes.
+priv fn Case.plain(c: Case) -> str {
+    let mod = c.holds(c.actor, .ManageMessages)
+    if c.question == 11 {
+        if c.closed { return "ServerClosed" }
+        let no = c.wants(.ModerateMembers, false)
+        if !no.is_empty() { return no }
+        if c.actor.user == c.other.user { return "Oneself" }
+        if c.other.user.n == c.owner { return "TheOwner" }
+        if c.other.bot && c.yes { return "Bot" }
+        return if c.height(c.actor) < c.height(c.other) { "" } else { "Rank" }
+    }
+    if !c.finds(c.actor) { return "missing" }
+    match c.question {
+        0 => ""
+        1 => {
+            if c.kind == .Forum || c.kind == .Category { return "WrongRoom" }
+            c.may_write()
+        }
+        2 => {
+            if c.kind != .Forum { return "WrongRoom" }
+            c.may_write()
+        }
+        3 => if c.yes { c.may_write() } else { "NotYours" }
+        4 => if c.yes || mod { "" } else { "Lacks(ManageMessages)" }
+        5 => c.wants(.AddReactions, true)
+        6 => if c.holds(c.actor, .PinMessages) || mod { "" } else { "Lacks(PinMessages)" }
+        7 => if c.yes { "" } else { c.wants(.MentionEveryone, false) }
+        8 => {
+            if c.kind != .Voice { return "WrongRoom" }
+            c.wants(.JoinVoice, true)
+        }
+        9 => c.wants(.ManageChannels, false)
+        _ => {
+            if c.kind != .Voice { return "WrongRoom" }
+            let no = c.wants(.JoinVoice, true)
+            if !no.is_empty() { return no }
+            if c.away { return "AwayRoom" }
+            if c.actor.muted { return "Muted" }
+            let speak = c.wants(.Speak, true)
+            if !speak.is_empty() { return speak }
+            if c.on_list(c.actor, c.used_open, c.used_roles, c.used_people) { "" } else { "NotListed" }
+        }
+    }
+}
+
+// ---- the real one
+
+priv fn Case.server(c: Case) -> Server {
+    let roles: Vec<model.Role> = []
+    for r in c.roles {
+        roles.push(model.Role {
+            id: a_role(r.id), server: model.Id<model.Server> { n: 5 }, name: "", flags: model.Flags.of(r.flags), self_assignable: r.picked
+        })
+    }
+    Server {
+        owner: a_user(c.owner), base: model.Flags.of(c.base), roles, closed: c.closed, has_rules: c.has_rules, wait_ms: c.wait_ms
+    }
+}
+
+priv fn Case.list(_c: Case, s: Server, open: bool, roles: Vec<i64>, people: Vec<i64>) -> List {
+    if open { return List {} }
+    let ids: Vec<model.Id<model.Role>> = []
+    for r in roles { ids.push(a_role(r)) }
+    let users: Vec<model.Id<model.User>> = []
+    for p in people { users.push(a_user(p)) }
+    List.only(s.set_of(ids), users)
+}
+
+priv fn Case.real(c: Case) -> str {
+    let s = c.server()
+    let m = s.member(c.actor)
+    if c.question == 11 {
+        let action: PersonAction = if c.yes { .Ban } else { .Mute }
+        return short(try m.check_person(s.member(c.other), action, NOW))
+    }
+    let room = Room {
+        kind: c.kind, seen_by: c.list(s, c.seen_open, c.seen_roles, c.seen_people)
+        used_by: c.list(s, c.used_open, c.used_roles, c.used_people), away: c.away
+    }
+    let a = m.access(room)
+    if c.question == 10 { return short(try a.check_speaks(NOW)) }
+    let action: Action = match c.question {
+        0 => .See
+        1 => .Write(Letter {})
+        2 => .StartPost(Letter {})
+        3 => .Edit { yours: c.yes, fixed: false }
+        4 => .Delete { yours: c.yes }
+        5 => .React
+        6 => .Pin
+        7 => .MentionRole { mentionable: c.yes }
+        8 => .Join { inside: 0, moved: false, back: false }
+        _ => .ManageRoom
+    }
+    short(try a.check(action, NOW))
+}
+
+priv fn short(answer: Result<(), model.Refusal>) -> str {
+    let s = told(answer)
+    if s == "yes" { "" } else { s }
+}
+
+test "the fast rules agree with the plain ones on random servers" (seed: u64) {
+    verify.compare<Case, str>(
+        .{ name: "rights", seed, trials: 2000 },
+        { mut t: std.Tape => draw_case(mut t) },
+        { c: Case => c.real() },
+        { c: Case => c.plain() },
+    )
+}
+
+test "the random servers give every answer now and then" {
+    let seen: Map<str, u64> = []
+    verify.property(seed: 3, trials: 6000) { mut t =>
+        let c = draw_case(mut t)
+        let kind = c.plain()
+        let end = kind.find("(") catch { NotFound { .. } => kind.find(" ") catch { NotFound { .. } => kind.len() } }
+        let head = kind[0..end].clone()
+        seen.insert(head.clone(), (seen.lookup(head) ?? 0) + 1)
+        true
+    }
+    let wanted: Vec<str> = [
+        "", "missing", "Lacks", "TimedOut", "Rules", "Waiting", "NotListed", "WrongRoom", "NotYours", "AwayRoom", "Muted"
+        "ServerClosed", "Oneself", "TheOwner", "Bot", "Rank"
+    ]
+    for w in wanted { assert (seen.lookup(w) ?? 0) >= 5 }
+}

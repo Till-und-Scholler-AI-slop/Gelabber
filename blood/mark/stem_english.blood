@@ -1,0 +1,158 @@
+/// The stem of an English word: Porter's second algorithm.
+namespace mark
+
+/// `Y` is a `y` that sounds as a consonant.
+priv fn is_vowel(c: u32) -> bool { c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'y' }
+
+/// The stem of a word in small letters.
+pub fn english_stem(word: str) -> str {
+    if word.len() <= 2 || word.len() > STEM_MOST { return word.clone() }
+    if irregular(word) is .Some(stem) { return stem }
+    let w = Stem.read(word)
+    for i in 0..w.c.len() { if w.c[i] == 'y' && (i == 0 || is_vowel(w.c[i - 1])) { w.c[i] = 'Y' } }
+    w.r1 = 0
+    for start in ["arsen", "commun", "emerg", "gener", "inter", "later", "organ", "past", "univers"] { if w.begins(start) { w.r1 = start.len() } }
+    if w.r1 == 0 { w.r1 = after_vowels(w.c, 0, is_vowel) }
+    w.r2 = after_vowels(w.c, w.r1, is_vowel)
+    english_plural(mut w)
+    english_past(mut w)
+    if w.c.len() > 2 && (w.last(1) == 'y' || w.last(1) == 'Y') && !is_vowel(w.last(2)) { w.swap(1, "i") }
+    english_double(mut w)
+    english_simple(mut w)
+    english_kind(mut w)
+    if w.last(1) == 'e' && (w.in_r2(1) || (w.in_r1(1) && !is_short(w, 1))) {
+        w.cut(1)
+    } else if w.ends("ll") && w.in_r2(1) {
+        w.cut(1)
+    }
+    for i in 0..w.c.len() { if w.c[i] == 'Y' { w.c[i] = 'y' } }
+    w.text()
+}
+
+priv fn irregular(word: str) -> Option<str> {
+    match word {
+        "skis" => .Some("ski")
+        "skies" => .Some("sky")
+        "idly" => .Some("idl")
+        "gently" => .Some("gentl")
+        "ugly" => .Some("ugli")
+        "early" => .Some("earli")
+        "only" => .Some("onli")
+        "singly" => .Some("singl")
+        "sky" | "news" | "howe" | "atlas" | "cosmos" | "bias" | "andes" => .Some(word.clone())
+        _ => .None
+    }
+}
+
+/// Whether the word without its last `n` letters ends in a short syllable, as in "hop" and "at".
+priv fn is_short(w: Stem, n: u64) -> bool {
+    let len = w.c.len() - n
+    if len == 4 && w.begins("past") { return true }
+    if len < 2 || is_vowel(w.c[len - 1]) || !is_vowel(w.c[len - 2]) { return false }
+    if len == 2 { return true }
+    let c = w.c[len - 1]
+    !is_vowel(w.c[len - 3]) && c != 'w' && c != 'x' && c != 'Y'
+}
+
+priv fn has_vowel(w: Stem, to: u64) -> bool {
+    for i in 0..to { if is_vowel(w.c[i]) { return true } }
+    false
+}
+
+priv fn english_plural(mut w: Stem) {
+    if w.ends("sses") {
+        w.cut(2)
+    } else if w.ends("ied") || w.ends("ies") {
+        w.cut(if w.c.len() > 4 { 2 } else { 1 })
+    } else if w.last(1) == 's' && w.last(2) != 'u' && w.last(2) != 's' && w.c.len() > 2 && has_vowel(w, w.c.len() - 2) {
+        w.cut(1)
+    }
+}
+
+priv fn english_past(mut w: Stem) {
+    let e = w.ending(["eedly", "ingly", "edly", "eed", "ing", "ed"])
+    if e.is_empty() { return }
+    if e == "eed" || e == "eedly" {
+        let whole = w.ends("proceed") || w.ends("exceed") || w.ends("succeed")
+        if w.in_r1(e.len()) && !whole { w.swap(e.len(), "ee") }
+        return
+    }
+    if e == "ing" && w.c.len() == 5 && w.last(4) == 'y' && !is_vowel(w.last(5)) {
+        w.swap(4, "ie")
+        return
+    }
+    if !has_vowel(w, w.c.len() - e.len()) || is_whole(w) { return }
+    w.cut(e.len())
+    if w.ends("at") || w.ends("bl") || w.ends("iz") {
+        w.swap(0, "e")
+    } else if w.last(1) == w.last(2) && is_double(w.last(1)) {
+        // "add", "egg" and "odd" keep both.
+        if w.c.len() != 3 || !(w.c[0] == 'a' || w.c[0] == 'e' || w.c[0] == 'o') { w.cut(1) }
+    } else if w.c.len() <= w.r1 && is_short(w, 0) {
+        w.swap(0, "e")
+    }
+}
+
+/// These name a thing and no doing.
+priv fn is_whole(w: Stem) -> bool {
+    let e = w.ending(["canning", "earring", "evening", "herring", "inning", "outing"])
+    !e.is_empty() && e.len() == w.c.len()
+}
+
+priv fn is_double(c: u32) -> bool {
+    match c { 'b' | 'd' | 'f' | 'g' | 'm' | 'n' | 'p' | 'r' | 't' => true, _ => false }
+}
+
+priv fn english_double(mut w: Stem) {
+    let e = w.ending([
+        "ational", "fulness", "iveness", "ization", "ousness", "biliti", "lessli", "tional", "alism", "aliti", "ation"
+        "entli", "fulli", "iviti", "ousli", "abli", "alli", "anci", "ator", "enci", "izer", "ogist", "bli", "ogi", "li"
+    ])
+    if e.is_empty() || !w.in_r1(e.len()) { return }
+    let with = match e {
+        "tional" => "tion"
+        "enci" => "ence"
+        "anci" => "ance"
+        "abli" => "able"
+        "entli" => "ent"
+        "izer" | "ization" => "ize"
+        "ational" | "ation" | "ator" => "ate"
+        "alism" | "aliti" | "alli" => "al"
+        "fulness" | "fulli" => "ful"
+        "ousli" | "ousness" => "ous"
+        "iveness" | "iviti" => "ive"
+        "biliti" | "bli" => "ble"
+        "lessli" => "less"
+        "ogist" => if w.last(6) == 'l' { "og" } else { "ogist" }
+        "ogi" => if w.last(4) == 'l' { "og" } else { "ogi" }
+        _ => if is_before_li(w.last(3)) { "" } else { "li" }
+    }
+    w.swap(e.len(), with)
+}
+
+priv fn is_before_li(c: u32) -> bool {
+    match c { 'c' | 'd' | 'e' | 'g' | 'h' | 'k' | 'm' | 'n' | 'r' | 't' => true, _ => false }
+}
+
+priv fn english_simple(mut w: Stem) {
+    let e = w.ending(["ational", "tional", "alize", "ative", "icate", "iciti", "ical", "ness", "ful"])
+    if e.is_empty() || !w.in_r1(e.len()) { return }
+    let with = match e {
+        "ational" => "ate"
+        "tional" => "tion"
+        "alize" => "al"
+        "icate" | "iciti" | "ical" => "ic"
+        "ative" => if w.in_r2(5) { "" } else { "ative" }
+        _ => ""
+    }
+    w.swap(e.len(), with)
+}
+
+priv fn english_kind(mut w: Stem) {
+    let e = w.ending([
+        "ement", "able", "ance", "ence", "ible", "ment", "ant", "ate", "ent", "ion", "ism", "iti", "ive", "ize", "ous", "al", "er", "ic"
+    ])
+    if e.is_empty() || !w.in_r2(e.len()) { return }
+    if e == "ion" && w.last(4) != 's' && w.last(4) != 't' { return }
+    w.cut(e.len())
+}

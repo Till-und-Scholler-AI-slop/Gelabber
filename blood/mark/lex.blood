@@ -1,0 +1,323 @@
+/// The pieces of a run of text in which no mark opens or closes: escaped characters, code, links
+/// and tokens. They are found once, from left to right. Whoever looks for a mark jumps over them.
+namespace mark
+
+@derive(Copy)
+priv struct Piece { at: Span, what: What }
+
+@derive(Copy)
+priv enum What {
+    /// A backslash and the character it protects.
+    Escape
+    /// `ticks` backticks on each side.
+    Code { ticks: u64 }
+    /// Backticks that nothing closes.
+    Ticks
+    Token(Kind)
+    /// `label` is empty where the address stands for itself.
+    Link { to: Span, label: Span, quiet: bool }
+}
+
+struct Lexed {
+    /// Where the run begins in its text.
+    base: u64
+    pieces: Vec<Piece>
+    /// For each byte of the run one more than the place of the piece that begins there, or zero.
+    starts: Vec<u32>
+}
+
+fn Lexed.new() -> Lexed { Lexed { base: 0, pieces: [], starts: [] } }
+
+/// Zero where no piece begins.
+@inline
+fn Lexed.start(l: Lexed, i: u64) -> u64 { l.starts[i - l.base].to_u64() }
+
+/// The end of the piece that begins at `i`, or `i`.
+@inline
+fn Lexed.end(l: Lexed, i: u64) -> u64 {
+    let n = l.start(i)
+    if n == 0 { i } else { l.pieces[n - 1].at.to }
+}
+
+fn Lexed.read(mut l: Lexed, s: str, from: u64, to: u64) {
+    l.base = from
+    l.pieces.clear()
+    l.starts.clear()
+    for _ in from..to { l.starts.push(0) }
+    l.scan(s, from, to, true)
+}
+
+priv fn Lexed.add(mut l: Lexed, from: u64, to: u64, what: What) {
+    l.pieces.push(Piece { at: Span { from, to }, what })
+    l.starts[from - l.base] = l.pieces.len().to_u32()
+}
+
+/// `links` is off inside the text of a link, which holds no other link with a text.
+priv fn Lexed.scan(mut l: Lexed, s: str, from: u64, to: u64, links: bool) {
+    let ticks = Ticks.read(s, from, to)
+    let closers = if links { closing_brackets(s, from, to) } else { [] }
+    let i = from
+    while i < to {
+        match s.byte(i) {
+            '\\' => {
+                let end = escape_end(s, i, to)
+                if end == 0 { i += 1 } else {
+                    l.add(i, end, .Escape)
+                    i = end
+                }
+            }
+            '`' => {
+                let (n, end) = ticks.span(i)
+                if end == 0 { l.add(i, i + n, .Ticks) } else { l.add(i, end, .Code { ticks: n }) }
+                i = if end == 0 { i + n } else { end }
+            }
+            '<' => {
+                let end = l.scan_angle(s, i, to)
+                i = if end == 0 { i + 1 } else { end }
+            }
+            '[' => {
+                let end = if closers.is_empty() { 0 } else { l.scan_masked(s, i, to, from, closers) }
+                i = if end == 0 { i + 1 } else { end }
+            }
+            'h' | 'H' => {
+                let end = bare_end(s, i, from, to)
+                if end > 0 && end - i <= ADDRESS_MOST {
+                    l.add(i, end, .Link { to: Span { from: i, to: end }, label: Span { from: i, to: i }, quiet: false })
+                }
+                i = if end == 0 { i + 1 } else { end }
+            }
+            _ => i += 1
+        }
+    }
+}
+
+/// Zero where the backslash escapes nothing: letters, digits and white space need none.
+priv fn escape_end(s: str, i: u64, to: u64) -> u64 {
+    if i + 1 >= to { return 0 }
+    let next = std.text.decode_char(s, i + 1)
+    if std.text.is_alphanumeric(next.c) || std.text.is_whitespace(next.c) { 0 } else { i + 1 + next.len }
+}
+
+/// `<…>`: a token or an address that gets no preview.
+priv fn Lexed.scan_angle(mut l: Lexed, s: str, i: u64, to: u64) -> u64 {
+    if token_at(s, i, to) is .Some(token) {
+        l.add(i, token.end, .Token(token.kind))
+        return token.end
+    }
+    if !is_web(s, i + 1, to) && !is_mail(s, i + 1, to) { return 0 }
+    let end = address_end(s, i + 1, to)
+    if end >= to || s.byte(end) != '>' || end - i > ADDRESS_MOST || !leads_somewhere(s, i + 1, end) { return 0 }
+    l.add(i, end + 1, .Link { to: Span { from: i + 1, to: end }, label: Span { from: i, to: i }, quiet: true })
+    end + 1
+}
+
+/// `[text](address)` or `[text](<address>)`. The text is one line without further brackets, shows
+/// something, and holds no token and no spoiler: those stay what they are, beside a plain link.
+priv fn Lexed.scan_masked(mut l: Lexed, s: str, i: u64, to: u64, from: u64, closers: Vec<u32>) -> u64 {
+    let label = Span { from: i + 1, to: label_end(s, i + 1, to) }
+    if label.to == 0 || label.to + 1 >= to || s.byte(label.to + 1) != '(' { return 0 }
+    let open = label.to + 2
+    let quiet = open < to && s.byte(open) == '<'
+    let first = if quiet { open + 1 } else { open }
+    if !is_web(s, first, to) && !is_mail(s, first, to) { return 0 }
+    let end = if quiet { address_end(s, first, to) } else { closers[open - from].to_u64() }
+    if end == 0 || end - first > ADDRESS_MOST { return 0 }
+    if quiet && (end + 1 >= to || s.byte(end) != '>' || s.byte(end + 1) != ')') { return 0 }
+    if !leads_somewhere(s, first, end) { return 0 }
+    let whole = if quiet { end + 2 } else { end + 1 }
+    l.add(i, whole, .Link { to: Span { from: first, to: end }, label, quiet })
+    l.scan(s, label.from, label.to, false)
+    whole
+}
+
+/// Zero where the brackets hold no text for a link.
+priv fn label_end(s: str, from: u64, to: u64) -> u64 {
+    let shows = false
+    let i = from
+    while i < to {
+        let b = s.byte(i)
+        if b == ']' { return if shows { i } else { 0 } }
+        if b == '[' || b == '\n' { return 0 }
+        if b == '\\' {
+            i += 1
+            if i >= to || s.byte(i) == '\n' { return 0 }
+            shows = true
+        }
+        if s.byte(i) == '|' && i + 1 < to && s.byte(i + 1) == '|' { return 0 }
+        if s.byte(i) == '<' && ((i + 1 < to && s.byte(i + 1) == '@') || token_at(s, i, to) is .Some(_)) { return 0 }
+        let c = std.text.decode_char(s, i)
+        if !is_invisible(c.c) { shows = true }
+        i += c.len
+    }
+    0
+}
+
+/// For each byte where the first `)` stands that no `(` from there on opened, or zero. White space
+/// and what else ends an address ends the search. Empty where the text has no `](`.
+priv fn closing_brackets(s: str, from: u64, to: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let found = false
+    for i in from..to { if s.byte(i) == ']' && i + 1 < to && s.byte(i + 1) == '(' { found = true } }
+    if !found { return out }
+    for _ in from..(to + 1) { out.push(0) }
+    let i = to
+    while i > from {
+        i -= 1
+        let b = s.byte(i)
+        let after = out[i + 1 - from].to_u64()
+        out[i - from] = if b == ')' {
+            i.to_u32()
+        } else if b == '(' {
+            if after == 0 { 0 } else { out[after + 1 - from] }
+        } else if b >= 128 && s.is_char_boundary(i) && std.text.is_whitespace(std.text.decode_char(s, i).c) {
+            0
+        } else if b <= 32 || b == '<' || b == '>' || b == '"' || b == 127 {
+            0
+        } else {
+            after.to_u32()
+        }
+    }
+    out
+}
+
+/// The end of the bare address at `i`, or zero.
+priv fn bare_end(s: str, i: u64, from: u64, to: u64) -> u64 {
+    if !is_web(s, i, to) { return 0 }
+    if i > from && std.text.is_alphanumeric(char_before(s, i)) { return 0 }
+    bare_address_end(s, i, to)
+}
+
+priv fn char_before(s: str, i: u64) -> std.text.Char { std.text.decode_char(s, std.text.char_start_before(s, i)).c }
+
+// ---- code
+
+/// The runs of backticks of a text, and for each the next one that closes it.
+priv struct Ticks {
+    runs: Vec<Span>
+    /// The place of the next run as long as this one, or zero. A run never closes the first one.
+    same: Vec<u64>
+    /// The same for a run without its first backtick, which a backslash took.
+    shorter: Vec<u64>
+}
+
+priv fn Ticks.read(s: str, from: u64, to: u64) -> Ticks {
+    let t = Ticks { runs: [], same: [], shorter: [] }
+    let longest: u64 = 0
+    let i = from
+    while i < to {
+        if s.byte(i) != '`' {
+            i += 1
+            continue
+        }
+        let end = i
+        while end < to && s.byte(end) == '`' { end += 1 }
+        t.runs.push(Span { from: i, to: end })
+        t.same.push(0)
+        t.shorter.push(0)
+        longest = std.num.max(longest, end - i)
+        i = end
+    }
+    let last: Vec<u64> = []
+    if !t.runs.is_empty() { for _ in 0..=longest { last.push(0) } }
+    let r = t.runs.len()
+    while r > 0 {
+        r -= 1
+        let n = t.runs[r].len()
+        t.same[r] = last[n]
+        t.shorter[r] = last[n - 1]
+        last[n] = r
+    }
+    t
+}
+
+/// How many backticks begin at `i`, and where the code ends that they open, or zero.
+priv fn Ticks.span(t: Ticks, i: u64) -> (u64, u64) {
+    let low: u64 = 0
+    let high = t.runs.len()
+    while low + 1 < high {
+        let mid = (low + high) / 2
+        if t.runs[mid].from <= i { low = mid } else { high = mid }
+    }
+    let run = t.runs[low]
+    let close = if run.from == i { t.same[low] } else { t.shorter[low] }
+    (run.to - i, if close == 0 { 0 } else { t.runs[close].to })
+}
+
+// ---- tokens
+
+@derive(Copy)
+priv struct Token { kind: Kind, end: u64 }
+
+/// `<@7>`, `<@&7>`, `<#7>`, `<t:7>`, `<t:7:R>` or `<:name:7>` at `i`.
+priv fn token_at(s: str, i: u64, to: u64) -> Option<Token> {
+    if i + 3 >= to || s.byte(i) != '<' { return .None }
+    let b = s.byte(i + 1)
+    if b == '@' && s.byte(i + 2) == '&' {
+        let n = id_at(s, i + 3, to)
+        return closed(s, n, to, .Role(n.value))
+    }
+    if b == '@' {
+        let n = id_at(s, i + 2, to)
+        return closed(s, n, to, .Person(n.value))
+    }
+    if b == '#' {
+        let n = id_at(s, i + 2, to)
+        return closed(s, n, to, .Room(n.value))
+    }
+    if b == ':' {
+        let name = Span { from: i + 2, to: name_end(s, i + 2, to) }
+        if name.len() < 2 || name.len() > 32 || name.to >= to || s.byte(name.to) != ':' { return .None }
+        let n = id_at(s, name.to + 1, to)
+        return closed(s, n, to, .Emoji { id: n.value, name })
+    }
+    if b == 't' && s.byte(i + 2) == ':' { time_at(s, i + 3, to) } else { .None }
+}
+
+priv fn closed(s: str, n: Number, to: u64, kind: Kind) -> Option<Token> {
+    if n.end == 0 || n.end >= to || s.byte(n.end) != '>' { return .None }
+    .Some(Token { kind, end: n.end + 1 })
+}
+
+priv fn time_at(s: str, from: u64, to: u64) -> Option<Token> {
+    let minus = from < to && s.byte(from) == '-'
+    let n = number_at(s, if minus { from + 1 } else { from }, to, 12)
+    if n.end == 0 || n.end >= to { return .None }
+    let at_s = if minus { 0 - n.value } else { n.value }
+    if s.byte(n.end) == '>' { return .Some(Token { kind: .Time { at_s, style: .DateAndClock }, end: n.end + 1 }) }
+    if n.end + 2 >= to || s.byte(n.end) != ':' || s.byte(n.end + 2) != '>' { return .None }
+    // The other letters come from Discord, and all show a date with a time.
+    let style: TimeStyle = match s.byte(n.end + 1) {
+        't' => .Clock
+        'R' => .Relative
+        'T' | 'd' | 'D' | 'f' | 'F' => .DateAndClock
+        _ => return .None
+    }
+    .Some(Token { kind: .Time { at_s, style }, end: n.end + 3 })
+}
+
+/// `end` is zero where no number stands.
+@derive(Copy)
+priv struct Number { value: i64, end: u64 }
+
+priv fn number_at(s: str, from: u64, to: u64, most: u64) -> Number {
+    let value: i64 = 0
+    let i = from
+    while i < to && s.byte(i) >= '0' && s.byte(i) <= '9' {
+        if i - from >= most { return Number { value: 0, end: 0 } }
+        value = value * 10 + (s.byte(i) - '0').to_i64()
+        i += 1
+    }
+    if i == from { Number { value: 0, end: 0 } } else { Number { value, end: i } }
+}
+
+/// Written in the one way the app writes it. Eighteen digits last for longer than any server.
+priv fn id_at(s: str, from: u64, to: u64) -> Number {
+    if from < to && s.byte(from) == '0' { return Number { value: 0, end: 0 } }
+    number_at(s, from, to, 18)
+}
+
+priv fn name_end(s: str, from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to && i - from < 33 && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_') { i += 1 }
+    i
+}

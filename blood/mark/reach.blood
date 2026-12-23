@@ -1,0 +1,102 @@
+/// What a text reaches outside itself: the people it calls and the addresses it leads to.
+namespace mark
+
+/// More people than this are not called by one message, and as many roles.
+pub const CALLED_MOST: u64 = 100
+
+pub const PREVIEWS_MOST: u64 = 3
+
+/// Whom a text names, in the order in which it does, before anybody asked whether its author may
+/// and whether they can read it. Code, links and what a backslash escapes name nobody.
+@derive(Eq, Show)
+pub struct Mentions {
+    /// At most `CALLED_MOST`, each once.
+    people: Vec<model.Id<model.User>> = []
+    roles: Vec<model.Id<model.Role>> = []
+    /// All different people and roles, also those left out. A server's own limit counts these.
+    named: u64 = 0
+    /// Whether some were left out, which the author is told.
+    left_out: bool = false
+    everyone: bool = false
+    here: bool = false
+}
+
+pub fn Doc.mentions(d: Doc) -> Mentions {
+    let m = Mentions {}
+    let people: Vec<i64> = []
+    let roles: Vec<i64> = []
+    for node in d.nodes {
+        match node.kind {
+            .Person(id) => people.push(id)
+            .Role(id) => roles.push(id)
+            .Everyone => m.everyone = true
+            .Here => m.here = true
+            _ => {}
+        }
+    }
+    let people = each_once(people)
+    let roles = each_once(roles)
+    m.named = people.len() + roles.len()
+    m.left_out = people.len() > CALLED_MOST || roles.len() > CALLED_MOST
+    for i in 0..std.num.min(people.len(), CALLED_MOST) { m.people.push(model.Id<model.User> { n: people[i] }) }
+    for i in 0..std.num.min(roles.len(), CALLED_MOST) { m.roles.push(model.Id<model.Role> { n: roles[i] }) }
+    m
+}
+
+/// The numbers without repeats, in their order. By sorting, because the writer picks the numbers
+/// and could make a hash table slow.
+priv fn each_once(ids: Vec<i64>) -> Vec<i64> {
+    let sorted: Vec<(i64, u64)> = []
+    for i in 0..ids.len() { sorted.push((ids[i], i)) }
+    sorted.sort_by() { a, b => if a.0 == b.0 { std.Ord.cmp(a.1, b.1) } else { std.Ord.cmp(a.0, b.0) } }
+    let first: Vec<u64> = []
+    for i in 0..sorted.len() { if i == 0 || sorted[i].0 != sorted[i - 1].0 { first.push(sorted[i].1) } }
+    first.sort()
+    let out: Vec<i64> = []
+    for i in first { out.push(ids[i]) }
+    out
+}
+
+@derive(Eq, Show)
+pub struct Linked {
+    /// As `Doc.address` gives it.
+    address: str
+    /// Every link to it is in a spoiler, so that a card would tell what is hidden.
+    hidden: bool
+    /// Every link to it asks for no card: `<address>`, and mail.
+    quiet: bool
+}
+
+/// The addresses that the text leads to, each once, at most `most`.
+pub fn Doc.links(d: Doc, src: str, most: u64) -> Vec<Linked> { d.linked(src, most, false) }
+
+/// Those that get a card with a preview. A hidden one gets a covered card.
+pub fn Doc.previews(d: Doc, src: str) -> Vec<Linked> { d.linked(src, PREVIEWS_MOST, true) }
+
+pub fn Doc.has_link(d: Doc) -> bool {
+    for node in d.nodes { if node.kind is .Link { .. } { return true } }
+    false
+}
+
+priv fn Doc.linked(d: Doc, src: str, most: u64, loud: bool) -> Vec<Linked> {
+    let out: Vec<Linked> = []
+    // The place after the outermost spoiler.
+    let hidden_to: u64 = 0
+    for i in 0..d.nodes.len() {
+        let node = d.nodes[i]
+        if i >= hidden_to && (node.kind is .Spoiler || node.kind is .SpoilerBlock) { hidden_to = node.next }
+        let .Link { quiet, .. } = node.kind else { continue }
+        let address = d.address(i, src)
+        let quiet = quiet || address.starts_with("mailto:")
+        if quiet && loud { continue }
+        let known = out.len()
+        for k in 0..out.len() { if out[k].address == address { known = k } }
+        if known < out.len() {
+            out[known].hidden = out[known].hidden && i < hidden_to
+            out[known].quiet = out[known].quiet && quiet
+        } else if out.len() < most {
+            out.push(Linked { address, hidden: i < hidden_to, quiet })
+        }
+    }
+    out
+}

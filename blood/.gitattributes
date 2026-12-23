@@ -2,3 +2,4 @@
 model/wire.blood merge=union
 srv/app/subjects.blood merge=union
 srv/app/package.blood merge=union
+docs/upstream.md merge=union

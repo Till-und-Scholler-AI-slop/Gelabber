@@ -1,0 +1,91 @@
+/// The tree of a text.
+namespace mark
+
+/// The bytes `from` up to `to` of the text.
+@derive(Copy, Eq, Show)
+pub struct Span { from: u64, to: u64 }
+
+pub fn Span.len(s: Span) -> u64 { s.to - s.from }
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    // Blocks.
+    Paragraph
+    Quote
+    /// From 1, the largest, to 3.
+    Heading(u64)
+    Small
+    /// `first` is the number of the first item, and below zero in a list with dots. Holds `Item`s.
+    List { first: i64 }
+    /// Its text, and after it the lists inside.
+    Item
+    /// Holds one `Text`. The name of the language may be empty.
+    CodeBlock { lang: Span }
+    /// A spoiler that has a code block in it. Holds blocks.
+    SpoilerBlock
+
+    // Within a line of text.
+    Text
+    Strong
+    Em
+    Underline
+    Strike
+    Spoiler
+    Code
+    /// Holds the text to show. `quiet` ones get no preview. For where it goes see `Doc.address`.
+    Link { to: Span, quiet: bool }
+    /// The number of a `model.Id<model.User>`.
+    Person(i64)
+    /// The number of a `model.Id<model.Role>`.
+    Role(i64)
+    /// The number of a `model.Id<model.Room>`.
+    Room(i64)
+    /// A moment in Unix seconds, which every reader sees in their own time zone.
+    Time { at_s: i64, style: TimeStyle }
+    /// One of a server's own, with the name it had when it was written.
+    Emoji { id: i64, name: Span }
+    Everyone
+    Here
+}
+
+@derive(Copy, Eq, Show)
+pub enum TimeStyle {
+    Clock
+    DateAndClock
+    /// The distance to now.
+    Relative
+}
+
+@derive(Copy, Eq, Show)
+pub struct Node {
+    kind: Kind
+    /// With its marks, as somebody typed it.
+    at: Span
+    /// Without them.
+    inner: Span
+    /// The place in `Doc.nodes` after everything inside this node.
+    next: u64
+}
+
+/// The nodes of a text in reading order, each before those inside it. The children of node `i`
+/// begin at `i + 1`, the one after a child is its `next`, and they end at `nodes[i].next`.
+///
+/// Text that belongs together may come as several `Text` nodes in a row, because marks and
+/// backslashes between them are left out.
+@derive(Eq, Show)
+pub struct Doc {
+    nodes: Vec<Node> = []
+}
+
+pub fn Kind.is_block(k: Kind) -> bool {
+    match k {
+        .Paragraph | .Quote | .Heading(_) | .Small | .List { .. } | .Item | .CodeBlock { .. } | .SpoilerBlock => true
+        _ => false
+    }
+}
+
+/// Where a link goes, in the one spelling that every browser gives it. `src` is the parsed text.
+pub fn Doc.address(d: Doc, at: u64, src: str) -> str {
+    let .Link { to, .. } = d.nodes[at].kind else { return "" }
+    safe_address(src[to.from..to.to]) ?? ""
+}

@@ -1,0 +1,210 @@
+/// Can managers without the owner get more than they were given? The model has two of them, two
+/// roles and everyone's rights, visits every state that their changes reach, and the real code
+/// goes the same ways.
+namespace rights
+
+/// What the model knows of the nineteen rights: these three.
+priv const KNOWN: [model.Flag; 3] = [.ManageServer, .Speak, .Administrator]
+
+/// One number holds it all: three bits of rights for everyone, three for each of the two roles,
+/// then two bits of roles for each of the two people. The rest is how it began, in the same shape.
+@derive(Copy) pub struct World { bits: u32 }
+
+priv const BASE: u32 = 0
+priv const PEOPLE: u32 = 9
+priv const SHAPE: u32 = 13
+
+priv fn World.flags(w: World, at: u32) -> u32 { (w.bits >> at) & 7 }
+
+priv fn World.roles(w: World, who: u32) -> u32 { (w.bits >> (PEOPLE + who * 2)) & 3 }
+
+priv fn World.began(w: World) -> World { World { bits: w.bits >> SHAPE } }
+
+/// The rights of a person as bits. Administrator is all.
+priv fn World.held(w: World, who: u32) -> u32 {
+    let sum = w.flags(BASE)
+    for r in 0..2 { if (w.roles(who) >> r.to_u32()) & 1 == 1 { sum |= w.flags(3 + 3 * r.to_u32()) } }
+    if sum & 4 != 0 { 7 } else { sum }
+}
+
+/// Zero for the first role, one for the second, two without one.
+priv fn World.height(w: World, who: u32) -> u32 {
+    let roles = w.roles(who)
+    if roles & 1 == 1 { 0 } else if roles == 2 { 1 } else { 2 }
+}
+
+@derive(Copy, Eq) pub enum Step {
+    /// Switches one right of one role, or of everyone with `role` 2.
+    Flip { who: u32, role: u32, flag: u32 }
+    /// Gives a role to somebody, or takes it.
+    Hand { who: u32, to: u32, role: u32 }
+}
+
+/// `careless` forgets that people only give what they hold.
+@derive(Copy) pub struct Managers { from: u32, careless: bool = false }
+
+priv fn start(base: u32, first: u32, second: u32, a: u32, b: u32) -> u32 {
+    let shape = base | (first << 3) | (second << 6) | (a << 9) | (b << 11)
+    shape | (shape << SHAPE)
+}
+
+/// How it may begin.
+priv fn starts() -> Vec<u32> {
+    let out: Vec<u32> = []
+    // The first manages by the upper role; the lower one has nothing, or a right they may lack.
+    for second in 0..4 { for base in 0..4 { out.push(start(base.to_u32(), 1, second.to_u32(), 1, 2)) } }
+    // An administrator who is not the owner, two who manage side by side, and everyone manages.
+    out.push(start(0, 4, 1, 1, 2))
+    out.push(start(0, 1, 2, 1, 1))
+    out.push(start(1, 0, 2, 1, 2))
+    out
+}
+
+impl verify.Model<u32, Step> for Managers {
+    fn init(m: Self, mut out: Vec<u32>) { out.push(m.from) }
+
+    fn actions(_m: Self, _s: u32, mut out: Vec<Step>) {
+        for who in 0..2 {
+            for role in 0..3 { for flag in 0..3 { out.push(.Flip { who: who.to_u32(), role: role.to_u32(), flag: flag.to_u32() }) } }
+            for to in 0..2 { for role in 0..2 { out.push(.Hand { who: who.to_u32(), to: to.to_u32(), role: role.to_u32() }) } }
+        }
+    }
+
+    fn step(m: Self, s: u32, a: Step) -> Option<u32> {
+        let w = World { bits: s }
+        let who = match a { .Flip { who, .. } => who, .Hand { who, .. } => who }
+        let held = w.held(who)
+        if held & 1 == 0 { return .None }
+        let next = match a {
+            .Flip { role, flag, .. } => {
+                if flag == 2 { return .None }
+                if role < 2 && w.height(who) >= role { return .None }
+                if !m.careless && (held >> flag) & 1 == 0 { return .None }
+                let at = if role == 2 { BASE } else { 3 + 3 * role }
+                s ^ (1u32 << (at + flag))
+            }
+            .Hand { to, role, .. } => {
+                if w.height(who) >= role { return .None }
+                let gives = (w.roles(to) >> role) & 1 == 0
+                if gives && !m.careless && w.flags(3 + 3 * role) & ~held != 0 { return .None }
+                s ^ (1u32 << (PEOPLE + to * 2 + role))
+            }
+        }
+        if (World { bits: next }).held(who) & 1 == 0 { return .None }
+        .Some(next)
+    }
+
+    fn check(_m: Self, s: u32, mut out: Vec<verify.FailureId>) {
+        let w = World { bits: s }
+        let old = w.began()
+        let had = old.held(0) | old.held(1)
+        if (w.held(0) | w.held(1)) & ~had != 0 { out.push(verify.FailureId.invariant("rights", .Custom("got a right nobody had"))) }
+        let top = std.num.min(old.height(0), old.height(1))
+        if std.num.min(w.height(0), w.height(1)) < top { out.push(verify.FailureId.invariant("rank", .Custom("rose above both"))) }
+        let owned = (old.flags(0) | old.flags(3) | old.flags(6)) & 4
+        let now = (w.flags(0) | w.flags(3) | w.flags(6)) & 4
+        if owned != now { out.push(verify.FailureId.invariant("administrator", .Custom("changed without the owner"))) }
+    }
+}
+
+impl verify.Named<Step> for Managers {
+    fn action_name(_m: Self, a: Step) -> str {
+        match a {
+            .Flip { who, role, flag } => "$who flips right $flag of $role"
+            .Hand { who, to, role } => "$who hands role $role to $to"
+        }
+    }
+}
+
+/// The real rules on a real server, behind the model's numbers.
+pub struct RealManagers { server: Server, people: Vec<MemberFacts>, began: u32 }
+
+priv fn known(bits: u32) -> model.Flags {
+    let out: Vec<model.Flag> = []
+    for i in 0..3 { if (bits >> i.to_u32()) & 1 == 1 { out.push(KNOWN[i]) } }
+    model.Flags.of(out)
+}
+
+priv fn bits_of(flags: model.Flags) -> u32 {
+    let out: u32 = 0
+    for i in 0..3 { if flags.has(KNOWN[i]) { out |= 1u32 << i.to_u32() } }
+    out
+}
+
+priv fn ids_of(roles: u32) -> Vec<model.Id<model.Role>> {
+    let out: Vec<model.Id<model.Role>> = []
+    for i in 0..2 { if (roles >> i.to_u32()) & 1 == 1 { out.push(a_role(i.to_i64())) } }
+    out
+}
+
+priv fn RealManagers.of(bits: u32) -> RealManagers {
+    let w = World { bits }
+    let roles: Vec<model.Role> = []
+    for i in 0..2 {
+        roles.push(model.Role {
+            id: a_role(i.to_i64()), server: model.Id<model.Server> { n: 5 }, name: "", flags: known(w.flags(3 + 3 * i.to_u32()))
+        })
+    }
+    let people: Vec<MemberFacts> = []
+    for i in 0..2 { people.push(MemberFacts { user: a_user(i.to_i64()), roles: ids_of(w.roles(i.to_u32())) }) }
+    RealManagers { server: Server { owner: a_user(9), base: known(w.flags(BASE)), roles }, people, began: bits >> SHAPE }
+}
+
+priv fn RealManagers.bits(r: RealManagers) -> u32 {
+    let roles = r.server.roles
+    let out = bits_of(r.server.base) | (bits_of(roles[0].flags) << 3) | (bits_of(roles[1].flags) << 6)
+    for i in 0..2 { out |= r.server.set_of(r.people[i].roles).bits.to_u32() << (PEOPLE + 2 * i.to_u32()) }
+    out | (r.began << SHAPE)
+}
+
+/// Does the step if the rules allow it.
+priv fn RealManagers.go(mut r: RealManagers, a: Step) fails { model.Refusal } {
+    match a {
+        .Flip { who, role, flag } => {
+            let m = r.server.member(r.people[who.to_u64()])
+            let old = if role == 2 { r.server.base } else { r.server.roles[role.to_u64()].flags }
+            let flags = old.changed(model.Flags.of([KNOWN[flag.to_u64()]]))
+            if role == 2 {
+                r.server.check_roles(m, .EditBase { flags }, NOW)?
+                r.server.base = flags
+            } else {
+                r.server.check_roles(m, .Edit { at: role.to_u64(), flags, self_assignable: false }, NOW)?
+                r.server.roles[role.to_u64()].flags = flags
+            }
+        }
+        .Hand { who, to, role } => {
+            let m = r.server.member(r.people[who.to_u64()])
+            let other = r.server.member(r.people[to.to_u64()])
+            let roles = RoleSet { bits: other.roles.bits ^ (1u64 << role.to_u64()) }
+            r.server.check_roles(m, .Give { to: other, roles }, NOW)?
+            r.people[to.to_u64()].roles = ids_of(roles.bits.to_u32())
+        }
+    }
+}
+
+impl verify.Sut<u32, Step> for RealManagers {
+    fn reset(mut sut: Self) { sut = RealManagers.of(sut.began | (sut.began << SHAPE)) }
+    fn apply(mut sut: Self, a: Step) fails { verify.Refused } {
+        if (try sut.go(a)) is .Err(_) { fail verify.Refused {} }
+    }
+    fn observe(sut: Self) -> u32 { sut.bits() }
+}
+
+test "managers together never get more than they were given" {
+    let states: u64 = 0
+    for from in starts() {
+        let spec = verify.spec<Managers, u32, Step>(Managers { from })
+        let space = spec.explore(.{ name: "managers", deadlock: false })
+        states += space.states.len()
+        let real = RealManagers.of(from)
+        spec.conform(space, mut real, .{ name: "managers" })
+    }
+    assert states > 500
+}
+
+test "the check finds managers who give what they do not hold" {
+    // The lower role may speak, and nobody else does.
+    let careless = Managers { from: start(0, 1, 2, 1, 0), careless: true }
+    let proof = verify.spec<Managers, u32, Step>(careless).try_explore(.{ name: "managers" }).verdict
+    verify.breaks("gives a right they lack", proof, op: .None, kind: .None).assert_caught()
+}

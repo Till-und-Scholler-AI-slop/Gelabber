@@ -70,6 +70,8 @@ pub enum Refusal {
     /// It does not exist, or this person may not know that it does.
     Missing
     Forbidden
+    /// They see it, but may not do this.
+    Denied(Denial)
     TooOften { wait_ms: u64 }
     Bad { field: Field, why: Why }
     /// The server failed. Trying again may help.

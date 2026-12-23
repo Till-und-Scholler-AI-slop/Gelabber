@@ -1,0 +1,65 @@
+/// The parser against the cases of the old app, and what they leave open.
+namespace mark
+
+test "messages give the trees of the old app" {
+    for c in old_cases() {
+        let got = tree(parse(c.source), c.source)
+        if got != c.tree { dbg("${c.what}\n  got  $got\n  want ${c.tree}") }
+        assert got == c.tree
+    }
+}
+
+test "a profile gives the trees of the old app" {
+    for c in old_profiles() {
+        let got = tree(parse_profile(c.source), c.source)
+        if got != c.tree { dbg("${c.what}\n  got  $got\n  want ${c.tree}") }
+        assert got == c.tree
+    }
+}
+
+test "plain text is what the old app shows" {
+    for c in old_cases() {
+        let got = plain_text(c.source, AsTyped {})
+        if got != c.plain { dbg("${c.what}\n  got  $got\n  want ${c.plain}") }
+        assert got == c.plain
+    }
+}
+
+test "a link that claims another address shows the real one" {
+    for c in old_links() {
+        let got = real_address(c.text, c.href) ?? ""
+        if got != c.address { dbg("${c.text}\n  got  $got\n  want ${c.address}") }
+        assert got == c.address
+    }
+}
+
+priv fn look_name(look: Look) -> str {
+    let out: Vec<str> = []
+    if look.strong { out.push("strong") }
+    if look.em { out.push("em") }
+    if look.underline { out.push("underline") }
+    if look.strike { out.push("strike") }
+    if look.spoiler { out.push("spoiler") }
+    if look.code { out.push("code") }
+    if look.mark { out.push("mark") }
+    if look.unit { out.push("unit") }
+    std.text.join(out, " ")
+}
+
+test "a draft shows its formatting and its marks, and names in one piece" {
+    for c in old_drafts() {
+        let src = ""
+        for (_, text) in c.runs { src.push(text) }
+        let names: Vec<Span> = []
+        for name in c.names { if (try src.find(name)) is .Ok(from) { names.push(Span { from, to: from + name.len() }) } }
+        let d = draft_look(src, names, c.keywords)
+        let got: Vec<str> = []
+        for s in d.strokes { got.push("${look_name(s.look)}=${src[s.at.from..s.at.to]}") }
+        let want: Vec<str> = []
+        for (look, text) in c.runs { want.push("$look=$text") }
+        if got != want { dbg("${c.what}\n  got  ${std.text.join(got, "; ")}\n  want ${std.text.join(want, "; ")}") }
+        assert got == want
+    }
+    let long = "**a** ".repeat(1400)
+    assert draft_look(long, [], true).strokes.len() == 1
+}

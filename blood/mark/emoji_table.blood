@@ -1,0 +1,379 @@
+/// All emoji with their names and search words in both languages: the picker, suggestions while
+/// typing, `:names:` and typed smileys.
+///
+/// The data is 245 kB. A client reads `EMOJI_DATA` as a file when somebody first needs it, and only
+/// the server has it in its program.
+namespace mark
+
+pub const TONES: u64 = 5
+
+/// The words of one language.
+@derive(Eq, Show)
+pub struct EmojiWords {
+    name: str
+    /// Name and search words in small letters, each between line breaks.
+    all: str
+    /// The same as `:name:` spells them.
+    short: str
+}
+
+@derive(Eq, Show)
+pub struct EmojiRow {
+    emoji: str
+    /// The place in `EmojiTable.groups`.
+    group: u64
+    /// With `*` where a skin tone goes. Empty for an emoji without tones.
+    toned: str
+    /// The same with a tone for each of two people or hands.
+    paired: str
+    german: EmojiWords
+    english: EmojiWords
+}
+
+@derive(Eq, Show)
+pub struct EmojiGroup { german: str, english: str }
+
+@derive(Eq, Show)
+pub struct EmojiTable {
+    groups: Vec<EmojiGroup>
+    rows: Vec<EmojiRow>
+    /// The row that a `:name:` stands for in each language, and `TWO` where it could be several.
+    /// English names and the usual codes of other apps work in both.
+    priv german: Map<str, u64>
+    priv english: Map<str, u64>
+}
+
+priv const TWO: u64 = 18446744073709551615
+
+@derive(Eq, Show)
+pub struct Glyph { emoji: str, name: str }
+
+/// Reads `EMOJI_DATA`. Lines that make no sense are left out.
+pub fn EmojiTable.read(data: str) -> EmojiTable {
+    let t = EmojiTable { groups: [], rows: [], german: [], english: [] }
+    for line in data.lines() {
+        let f = line.split("\t")
+        if f.len() == 2 { t.groups.push(EmojiGroup { german: f[0].replace("#", ""), english: f[1].clone() }) }
+        if f.len() != 8 || t.groups.is_empty() { continue }
+        let row = t.rows.len()
+        let codes = std.text.split_whitespace(f[7])
+        for code in codes {
+            name_row(mut t.german, code, row)
+            name_row(mut t.english, code, row)
+        }
+        name_row(mut t.german, short_name(f[3]), row)
+        name_row(mut t.german, short_name(f[5]), row)
+        name_row(mut t.english, short_name(f[5]), row)
+        t.rows.push(EmojiRow {
+            emoji: f[0].clone(), group: t.groups.len() - 1, toned: f[1].clone(), paired: f[2].clone()
+            german: words_of(f[3], f[4], codes), english: words_of(f[5], f[6], codes)
+        })
+    }
+    t
+}
+
+priv fn name_row(mut names: Map<str, u64>, name: str, row: u64) {
+    if name.is_empty() { return }
+    let known = names.lookup(name) ?? row
+    names.insert(name.clone(), if known == row { row } else { TWO })
+}
+
+priv fn words_of(name: str, words: str, codes: Vec<str>) -> EmojiWords {
+    let all = "\n${std.text.lower(name)}\n"
+    let short = "\n${short_name(name)}\n"
+    for code in codes { short.push("$code\n") }
+    for word in words.split("|") {
+        all.push("${std.text.lower(word)}\n")
+        short.push("${short_name(word)}\n")
+    }
+    EmojiWords { name: name.clone(), all, short }
+}
+
+/// "thumbs up" as `thumbs_up`.
+pub fn short_name(name: str) -> str {
+    let out = ""
+    let gap = false
+    for c in std.text.lower(name).chars() {
+        if std.text.is_alphanumeric(c) {
+            if gap && !out.is_empty() { out.push("_") }
+            gap = false
+            out.push_char(c)
+        } else {
+            gap = true
+        }
+    }
+    out
+}
+
+pub fn EmojiRow.words(r: EmojiRow, language: model.Language) -> view EmojiWords {
+    match language { .German => r.german, .English => r.english }
+}
+
+/// In a tone from 1, light, to 5, dark. Zero, or an emoji without tones, gives the usual yellow.
+pub fn EmojiRow.in_tone(r: EmojiRow, tone: u64) -> str {
+    if tone == 0 || tone > TONES || r.toned.is_empty() { r.emoji.clone() } else { filled(r.toned, tone, tone) }
+}
+
+/// All variants: one tone, then two different ones.
+pub fn EmojiRow.variants(r: EmojiRow, language: model.Language) -> Vec<Glyph> {
+    let out: Vec<Glyph> = []
+    let name = r.words(language).name
+    if !r.toned.is_empty() {
+        for a in 1..=TONES { out.push(Glyph { emoji: filled(r.toned, a, a), name: toned_name(name, tone_name(a, language)) }) }
+    }
+    if !r.paired.is_empty() {
+        for a in 1..=TONES {
+            for b in 1..=TONES {
+                if a == b { continue }
+                let tones = "${tone_name(a, language)}, ${tone_name(b, language)}"
+                out.push(Glyph { emoji: filled(r.paired, a, b), name: toned_name(name, tones) })
+            }
+        }
+    }
+    out
+}
+
+priv fn filled(template: str, first: u64, second: u64) -> str {
+    let out = ""
+    let tone = first
+    for c in template.chars() {
+        if c == '*' {
+            out.push(match tone { 1 => "\u{1F3FB}", 2 => "\u{1F3FC}", 3 => "\u{1F3FD}", 4 => "\u{1F3FE}", _ => "\u{1F3FF}" })
+            tone = second
+        } else {
+            out.push_char(c)
+        }
+    }
+    out
+}
+
+pub fn tone_name(tone: u64, language: model.Language) -> str {
+    match language {
+        .German => match tone {
+            1 => "helle Hautfarbe"
+            2 => "mittelhelle Hautfarbe"
+            3 => "mittlere Hautfarbe"
+            4 => "mitteldunkle Hautfarbe"
+            _ => "dunkle Hautfarbe"
+        }
+        .English => match tone {
+            1 => "light skin tone"
+            2 => "medium-light skin tone"
+            3 => "medium skin tone"
+            4 => "medium-dark skin tone"
+            _ => "dark skin tone"
+        }
+    }
+}
+
+/// "Person: blondes Haar" says the tone before the hair.
+priv fn toned_name(name: str, tones: str) -> str {
+    let at = name.find(": ") catch { NotFound { .. } => return "$name: $tones" }
+    "${name[0..at]}: $tones, ${name[at + 2..name.len()]}"
+}
+
+/// What the picker shows for some words: every emoji whose name and search words hold them all, in
+/// the person's tone. Where a word is one of a tone's name, the variants named so.
+pub fn EmojiTable.find(t: EmojiTable, query: str, language: model.Language, tone: u64) -> Vec<Glyph> {
+    let terms = std.text.split_whitespace(std.text.lower(query))
+    let out: Vec<Glyph> = []
+    for row in t.rows {
+        let words = row.words(language)
+        let others: Vec<str> = []
+        for term in terms { if !words.all.contains(term) && !row.emoji.contains(term) { others.push(term.clone()) } }
+        if others.is_empty() {
+            out.push(Glyph { emoji: row.in_tone(tone), name: words.name.clone() })
+            continue
+        }
+        if row.toned.is_empty() || !names_tone(others) { continue }
+        for v in row.variants(language) { if v.emoji.contains(others[0]) || names_variant(v.name, others) { out.push(v.clone()) } }
+    }
+    out
+}
+
+/// Whether the word could be one of a tone or an emoji, before two thousand variants are made.
+priv fn names_tone(terms: Vec<str>) -> bool {
+    for term in terms {
+        let known = term.byte(0) >= 0xF0
+        for tone in 1..=TONES {
+            if std.text.lower(tone_name(tone, .German)).contains(term) || tone_name(tone, .English).contains(term) { known = true }
+        }
+        if !known { return false }
+    }
+    true
+}
+
+/// Each term begins a word of the name, and at least one is a whole word of it.
+priv fn names_variant(name: str, terms: Vec<str>) -> bool {
+    let words = std.text.split_whitespace(std.text.lower(name).replace(",", " ").replace(":", " "))
+    let whole = false
+    for term in terms {
+        let begins = false
+        for word in words {
+            if word.starts_with(term) { begins = true }
+            if word == term { whole = true }
+        }
+        if !begins { return false }
+    }
+    whole
+}
+
+/// The rows to suggest after `:` and at least two letters: those that this person used first, in
+/// their order, then by whole name, beginning of a name and search word.
+pub fn EmojiTable.suggest(t: EmojiTable, query: str, used: Vec<str>, most: u64) -> Vec<u64> {
+    let found: Vec<(u64, u64)> = []
+    if model.length(query) < 2 { return [] }
+    let start = "\n${std.text.lower(query)}"
+    for i in 0..t.rows.len() {
+        let r = t.rows[i]
+        let rank = std.num.min(rank_in(r.german, start), rank_in(r.english, start))
+        if rank == NO_MATCH { continue }
+        let use = used.len()
+        for u in 0..used.len() { if use == used.len() && without_tones(used[u]) == without_tones(r.emoji) { use = u } }
+        found.push((use * 4 + rank, i))
+    }
+    found.sort_by() { a, b => std.Ord.cmp(a.0, b.0) }
+    let out: Vec<u64> = []
+    for i in 0..std.num.min(found.len(), most) { out.push(found[i].1) }
+    out
+}
+
+priv const NO_MATCH: u64 = 3
+
+priv fn rank_in(w: EmojiWords, start: str) -> u64 {
+    if !w.short.contains(start) { return NO_MATCH }
+    if w.short.starts_with("$start\n") { return 0 }
+    if w.short.starts_with(start) { 1 } else { 2 }
+}
+
+priv fn without_tones(emoji: str) -> str {
+    let out = ""
+    for c in emoji.chars() { if !is_tone(c) && c != DRAWN { out.push_char(c) } }
+    out
+}
+
+/// The emoji that a `:name:` stands for, or none where it names nothing or several.
+pub fn EmojiTable.named(t: EmojiTable, name: str, language: model.Language) -> Option<str> {
+    let key = std.text.lower(name)
+    let row = match language { .German => t.german.lookup(key), .English => t.english.lookup(key) }
+    if row is .Some(i) { return if i == TWO { .None } else { .Some(t.rows[i].emoji.clone()) } }
+    if !key.contains("skin_tone") && !key.contains("hautfarbe") { return .None }
+    for r in t.rows {
+        if r.toned.is_empty() { continue }
+        for v in r.variants(.English) { if short_name(v.name) == key { return .Some(v.emoji.clone()) } }
+        if language == .English { continue }
+        for v in r.variants(.German) { if short_name(v.name) == key { return .Some(v.emoji.clone()) } }
+    }
+    .None
+}
+
+/// What an emoji is called, in any tone, or none for what is not exactly one emoji of Unicode.
+pub fn EmojiTable.name(t: EmojiTable, emoji: str, language: model.Language) -> Option<str> {
+    if emoji.is_empty() || emoji_end(emoji, 0) != emoji.len() { return .None }
+    let plain = without_tones(emoji)
+    for r in t.rows {
+        if r.emoji == emoji { return .Some(r.words(language).name.clone()) }
+        if r.toned.is_empty() { continue }
+        if without_tones(r.toned.replace("*", "")) != plain && without_tones(r.paired.replace("*", "")) != plain { continue }
+        for v in r.variants(language) { if v.emoji == emoji { return .Some(v.name.clone()) } }
+    }
+    .None
+}
+
+/// Whether it is exactly one emoji of Unicode. A reaction has to be.
+pub fn EmojiTable.has(t: EmojiTable, emoji: str) -> bool { t.name(emoji, .English) is .Some(_) }
+
+/// One of a server's own emoji.
+@derive(Eq, Show)
+pub struct OwnEmoji { id: i64, name: str }
+
+/// The text as it is sent: every `:name:` that stands for one emoji becomes it, a server's own
+/// first, and with `smileys` so do `:)` and its like between spaces. Code, addresses and what a
+/// backslash escapes stay as typed.
+pub fn EmojiTable.convert(t: EmojiTable, src: str, language: model.Language, own: Vec<OwnEmoji>, smileys: bool) -> str {
+    let d = parse(src)
+    let out = ""
+    let copied: u64 = 0
+    let n: u64 = 0
+    while n < d.nodes.len() {
+        let node = d.nodes[n]
+        // Only the text of a link that has one of its own is prose.
+        let address = match node.kind { .Link { to, .. } => to == node.inner, _ => false }
+        if node.kind is .Code || node.kind is .CodeBlock { .. } || address {
+            n = node.next
+            continue
+        }
+        n += 1
+        if !(node.kind is .Text) || is_escaped(src, node.at.from) { continue }
+        let i = node.at.from
+        while i < node.at.to {
+            let free = i == copied || i == 0 || !blocks_name(char_before(src, i))
+            let end = if src.byte(i) == ':' && free { code_end(src, i, node.at.to) } else { 0 }
+            if end > 0 {
+                if t.meant(src[i + 1..end - 1].clone(), language, own) is .Some(emoji) {
+                    out.push(src[copied..i])
+                    out.push(emoji)
+                    i = end
+                    copied = i
+                    continue
+                }
+            }
+            if smileys && (i == 0 || std.text.is_whitespace(char_before(src, i))) {
+                if smiley_at(src, i) is .Some(s) {
+                    out.push(src[copied..i])
+                    out.push(s.emoji)
+                    i += s.typed.len()
+                    copied = i
+                    continue
+                }
+            }
+            i += 1
+        }
+    }
+    out.push(src[copied..src.len()])
+    out
+}
+
+priv fn is_escaped(src: str, at: u64) -> bool { at > 0 && src.byte(at - 1) == '\\' && escape_end(src, at - 1, src.len()) > 0 }
+
+priv fn EmojiTable.meant(t: EmojiTable, name: str, language: model.Language, own: Vec<OwnEmoji>) -> Option<str> {
+    for e in own { if std.text.lower(e.name) == std.text.lower(name) { return .Some("<:${e.name}:${e.id}>") } }
+    t.named(name, language)
+}
+
+/// Whether a colon after this character begins no name, as in `12:30`.
+priv fn blocks_name(c: std.text.Char) -> bool { c == ':' || is_word(c) }
+
+/// The end of `:name:` at `i`, or zero.
+priv fn code_end(src: str, i: u64, to: u64) -> u64 {
+    let j = i + 1
+    while j < to {
+        let c = std.text.decode_char(src, j)
+        if c.c == ':' { return if j > i + 1 { j + 1 } else { 0 } }
+        if !is_word(c.c) && c.c != '+' && c.c != '-' { return 0 }
+        j += c.len
+    }
+    0
+}
+
+priv struct Smiley { typed: str, emoji: str }
+
+priv fn smiley_at(src: str, i: u64) -> Option<Smiley> {
+    let found = if stands(src, i, src.len(), ":)") {
+        Smiley { typed: ":)", emoji: "🙂" }
+    } else if stands(src, i, src.len(), ":D") {
+        Smiley { typed: ":D", emoji: "😄" }
+    } else if stands(src, i, src.len(), ";)") {
+        Smiley { typed: ";)", emoji: "😉" }
+    } else if stands(src, i, src.len(), ":(") {
+        Smiley { typed: ":(", emoji: "🙁" }
+    } else if stands(src, i, src.len(), "<3") {
+        Smiley { typed: "<3", emoji: "❤️" }
+    } else {
+        return .None
+    }
+    let end = i + found.typed.len()
+    if end == src.len() { return .Some(found) }
+    let c = std.text.decode_char(src, end).c
+    if std.text.is_whitespace(c) || c == '.' || c == ',' || c == '!' || c == '?' { .Some(found) } else { .None }
+}

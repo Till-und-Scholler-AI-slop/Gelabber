@@ -1,0 +1,174 @@
+/// The formatting bar and its keys: puts marks around the selected text of a draft, or takes them
+/// away.
+namespace mark
+
+@derive(Copy, Eq, Show)
+pub enum Format { Bold, Italic, Underline, Strike, Spoiler, Code, Quote }
+
+/// A draft and what is selected in it. A caret is an empty span.
+@derive(Eq, Show)
+pub struct Selected { text: str, at: Span }
+
+/// The mark that `code` repeats and the others take once.
+priv fn sign(f: Format) -> str {
+    match f { .Bold => "**", .Italic => "*", .Underline => "__", .Strike => "~~", .Spoiler => "||", .Code => "`", .Quote => "> " }
+}
+
+/// Whether all of the selected text has the format.
+pub fn Selected.has(d: Selected, f: Format) -> bool {
+    if f == .Quote {
+        for line in lines_at(d) { if !is_quoted(d.text, line) { return false } }
+        return true
+    }
+    let pieces = pieces_of(d)
+    for piece in pieces { if marks_at(d.text, piece, f).width == 0 { return false } }
+    !pieces.is_empty()
+}
+
+/// The draft with the format, or without it where all of the selected text has it. The text stays
+/// selected, so a second call takes the first one back. At a caret the marks go around it.
+pub fn Selected.toggle(d: Selected, f: Format) -> Selected {
+    let remove = d.has(f)
+    if f == .Quote { return toggle_quote(d, remove) }
+    let pieces = pieces_of(d)
+    // Of several pieces each keeps its own marks inside the selection.
+    let several = pieces.len() > 1
+    let out = Selected { text: "", at: d.at }
+    let copied: u64 = 0
+    for n in 0..pieces.len() {
+        let piece = pieces[n]
+        let found = marks_at(d.text, piece, f)
+        let inner = piece
+        let outer = piece
+        let mark = ""
+        if remove && found.around {
+            outer = Span { from: piece.from - found.width, to: piece.to + found.width }
+        } else if remove {
+            inner = Span { from: piece.from + found.width, to: piece.to - found.width }
+        } else if found.width == 0 {
+            mark = if f == .Code { "`".repeat(longest_run(d.text, piece, '`') + 1) } else { sign(f) }
+        }
+        out.text.push(d.text[copied..outer.from])
+        if n == 0 { out.at.from = out.text.len() + if several { 0 } else { mark.len() } }
+        out.text.push("$mark${d.text[inner.from..inner.to]}$mark")
+        out.at.to = out.text.len() - if several { 0 } else { mark.len() }
+        copied = outer.to
+    }
+    out.text.push(d.text[copied..d.text.len()])
+    out
+}
+
+/// What the marks go around, without the space at its edges: all of the selection, or line by line
+/// where it holds a heading, a list or a quote, whose own mark stays at the beginning of the line.
+priv fn pieces_of(d: Selected) -> Vec<Span> {
+    if d.at.from == d.at.to { return [d.at] }
+    let lines = lines_at(d)
+    let pieces: Vec<Span> = []
+    let plain = true
+    for line in lines {
+        let text = row(d.text, line.from, line.to).text
+        if text > line.from { plain = false }
+        pieces.push(Span { from: std.num.max(d.at.from, text), to: std.num.min(d.at.to, line.to) })
+    }
+    if plain { pieces = [d.at] }
+    let out: Vec<Span> = []
+    for piece in pieces {
+        if piece.from >= piece.to { continue }
+        let text = d.text[piece.from..piece.to]
+        let from = after_space(text, 0)
+        if from == text.len() { continue }
+        out.push(Span { from: piece.from + from, to: piece.from + from + text[from..text.len()].trim().len() })
+    }
+    out
+}
+
+/// The lines that the selection touches. One that ends at the first character of a line leaves
+/// that line alone.
+priv fn lines_at(d: Selected) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let from = d.at.from
+    while from > 0 && d.text.byte(from - 1) != '\n' { from -= 1 }
+    while true {
+        let to = d.text.find_from("\n", from) catch { NotFound { .. } => d.text.len() }
+        out.push(Span { from, to })
+        if to == d.text.len() || to + 1 >= d.at.to { break }
+        from = to + 1
+    }
+    out
+}
+
+/// The marks of a format at a piece: how wide, or zero, and whether around it or at its own edges.
+@derive(Copy)
+priv struct Marks { width: u64, around: bool }
+
+priv fn marks_at(s: str, piece: Span, f: Format) -> Marks {
+    let c = sign(f).byte(0)
+    let around = std.num.min(run_before(s, 0, piece.from, c), run_after(s, piece.to, s.len(), c))
+    if own_width(around, f) > 0 { return Marks { width: own_width(around, f), around: true } }
+    let inside = std.num.min(run_after(s, piece.from, piece.to, c), run_before(s, piece.from, piece.to, c))
+    let none = Marks { width: 0, around: false }
+    if own_width(inside, f) == 0 || piece.len() <= 2 * inside { return none }
+    // Two marked words are not one marked text.
+    let i = piece.from + inside
+    while i < piece.to - inside {
+        let run = run_after(s, i, piece.to - inside, c)
+        if run > 0 && own_width(run, f) > 0 { return none }
+        i += std.num.max(run, 1)
+    }
+    Marks { width: own_width(inside, f), around: false }
+}
+
+/// How much of so many marks in a row is the format's own: `*` is italic, `**` bold, `***` both.
+priv fn own_width(run: u64, f: Format) -> u64 {
+    match f {
+        .Code => run
+        .Italic => if run == 1 || run >= 3 { 1 } else { 0 }
+        _ => if run >= 2 { 2 } else { 0 }
+    }
+}
+
+priv fn run_before(s: str, from: u64, at: u64, c: u8) -> u64 {
+    let n: u64 = 0
+    while at - n > from && s.byte(at - n - 1) == c { n += 1 }
+    n
+}
+
+priv fn run_after(s: str, at: u64, to: u64, c: u8) -> u64 {
+    let n: u64 = 0
+    while at + n < to && s.byte(at + n) == c { n += 1 }
+    n
+}
+
+priv fn longest_run(s: str, at: Span, c: u8) -> u64 {
+    let most: u64 = 0
+    let i = at.from
+    while i < at.to {
+        let run = run_after(s, i, at.to, c)
+        most = std.num.max(most, run)
+        i += run + 1
+    }
+    most
+}
+
+priv fn is_quoted(s: str, line: Span) -> bool { stands(s, line.from, line.to, sign(.Quote)) }
+
+priv fn toggle_quote(d: Selected, remove: bool) -> Selected {
+    let out = Selected { text: "", at: d.at }
+    let copied: u64 = 0
+    for line in lines_at(d) {
+        out.text.push(d.text[copied..line.from])
+        let begin = out.text.len()
+        let cut: u64 = if remove { 2 } else { 0 }
+        let mark = if remove || is_quoted(d.text, line) { "" } else { sign(.Quote) }
+        out.text.push("$mark${d.text[line.from + cut..line.to]}")
+        let first = begin + mark.len()
+        if d.at.from >= line.from && d.at.from <= line.to { out.at.from = first + left_of(d.at.from - line.from, cut) }
+        if d.at.to >= line.from { out.at.to = first + left_of(d.at.to - line.from, cut) }
+        copied = line.to
+    }
+    out.text.push(d.text[copied..d.text.len()])
+    out
+}
+
+/// What is left of `n` without `cut`.
+priv fn left_of(n: u64, cut: u64) -> u64 { if n > cut { n - cut } else { 0 } }

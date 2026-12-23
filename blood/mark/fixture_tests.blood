@@ -1,0 +1,64 @@
+/// A tree as one line, in the words of the old app's test cases.
+namespace mark
+
+priv fn tree(d: Doc, src: str) -> str { show_nodes(d, src, 0, d.nodes.len()) }
+
+priv fn quoted(s: str) -> str {
+    let shown = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+    "\"$shown\""
+}
+
+/// The text of the nodes, one string for texts in a row.
+priv fn texts(d: Doc, src: str, from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to { if d.nodes[i].kind is .Text { out.push(src[d.nodes[i].at.from..d.nodes[i].at.to]) } }
+    out
+}
+
+priv fn show_nodes(d: Doc, src: str, from: u64, to: u64) -> str {
+    let parts: Vec<str> = []
+    let i = from
+    while i < to {
+        let node = d.nodes[i]
+        if node.kind is .Text {
+            let end = i
+            while end < to && d.nodes[end].kind is .Text { end += 1 }
+            parts.push(quoted(texts(d, src, i, end)))
+            i = end
+            continue
+        }
+        parts.push(show_node(d, src, i))
+        i = node.next
+    }
+    std.text.join(parts, " ")
+}
+
+priv fn show_node(d: Doc, src: str, i: u64) -> str {
+    let node = d.nodes[i]
+    let inside = show_nodes(d, src, i + 1, node.next)
+    match node.kind {
+        .Paragraph => "paragraph[$inside]"
+        .Quote => "quote[$inside]"
+        .Heading(n) => "h$n[$inside]"
+        .Small => "subtext[$inside]"
+        .List { first } => if first < 0 { "ul[$inside]" } else { "ol$first[$inside]" }
+        .Item => "[$inside]"
+        .CodeBlock { lang } => "codeblock(${std.text.ascii_lower_str(src[lang.from..lang.to].clone())} $inside)"
+        .SpoilerBlock => "spoiler{$inside}"
+        .Text => ""
+        .Strong => "strong[$inside]"
+        .Em => "em[$inside]"
+        .Underline => "underline[$inside]"
+        .Strike => "strike[$inside]"
+        .Spoiler => "spoiler[$inside]"
+        .Code => "code(${if inside.is_empty() { "\"\"" } else { inside }})"
+        .Link { quiet, .. } => "${if quiet { "quietlink" } else { "link" }}(${d.address(i, src)} $inside)"
+        .Person(n) => "mention($n)"
+        .Role(n) => "role($n)"
+        .Room(n) => "channel($n)"
+        .Time { at_s, style } => "time($at_s ${match style { .Clock => "t", .DateAndClock => "f", .Relative => "R" }})"
+        .Emoji { id, name } => "emoji(${src[name.from..name.to]} $id)"
+        .Everyone => "everyone"
+        .Here => "here"
+    }
+}

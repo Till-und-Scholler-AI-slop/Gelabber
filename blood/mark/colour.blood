@@ -1,0 +1,206 @@
+/// Colours for code in a message. Rough, because nobody compiles it: words, strings, comments and
+/// signs are told apart by the table in `languages.blood`.
+namespace mark
+
+@derive(Copy, Eq, Show)
+pub enum Colour {
+    /// That of the code around it.
+    Plain
+    Keyword
+    Quoted
+    Comment
+    Number
+    /// What is called, and the name of a key.
+    Call
+    Sign
+    Added
+    Removed
+}
+
+@derive(Copy, Eq, Show)
+pub struct Tint { at: Span, colour: Colour }
+
+/// The code in runs of one colour, which leave nothing out. The places count from the beginning of
+/// `code`. `lang` is the name after the backticks, in any case.
+pub fn colours(lang: str, code: str) -> Vec<Tint> {
+    let p = Painter { out: [], unclosed: 0 }
+    if language_of(std.text.ascii_lower_str(lang)) is .Some(l) {
+        match l.syntax {
+            .Code => {
+                let i: u64 = 0
+                while i < code.len() { i = p.add(code, i, p.scan(l, code, i)) }
+            }
+            .Tags => p.tags(l, code)
+            .Changes => p.changes(code)
+        }
+    } else if !code.is_empty() {
+        p.out.push(Tint { at: Span { from: 0, to: code.len() }, colour: .Plain })
+    }
+    p.out
+}
+
+@derive(Copy)
+priv struct Scanned { colour: Colour, end: u64 }
+
+/// What the scanner knows while it goes through the code once.
+struct Painter {
+    out: Vec<Tint>
+    /// A bit for each quote of the language that opened and never closed. It is not tried again,
+    /// or many of them would each search the whole rest.
+    unclosed: u64
+}
+
+/// White space shows no colour, so it joins the run before it.
+priv fn Painter.add(mut p: Painter, s: str, from: u64, found: Scanned) -> u64 {
+    if found.end == from { return from }
+    let last = p.out.len()
+    if last > 0 && (p.out[last - 1].colour == found.colour || blank_end(s, from) >= found.end) {
+        p.out[last - 1].at.to = found.end
+    } else {
+        p.out.push(Tint { at: Span { from, to: found.end }, colour: found.colour })
+    }
+    found.end
+}
+
+/// The end of the white space at `i`.
+priv fn blank_end(s: str, from: u64) -> u64 { after_space(s, from) }
+
+/// The run that begins at `i`.
+priv fn Painter.scan(mut p: Painter, l: Language, s: str, i: u64) -> Scanned {
+    let to = s.len()
+    let blank = blank_end(s, i)
+    if blank > i { return Scanned { colour: .Plain, end: blank } }
+    let spaced = !l.spaced_comment || i == 0 || std.text.is_whitespace(char_before(s, i))
+    if !l.line_comment.is_empty() && spaced && stands(s, i, to, l.line_comment) {
+        return Scanned { colour: .Comment, end: s.find_from("\n", i) catch { NotFound { .. } => to } }
+    }
+    if !l.comment_open.is_empty() && stands(s, i, to, l.comment_open) {
+        let close = s.find_from(l.comment_close, i + l.comment_open.len()) catch { NotFound { .. } => to }
+        return Scanned { colour: .Comment, end: std.num.min(close + l.comment_close.len(), to) }
+    }
+    for q in 0..l.quotes.len() {
+        if !stands(s, i, to, l.quotes[q].open) { continue }
+        let end = p.quote_end(l.quotes[q], q, s, i)
+        if end > 0 { return Scanned { colour: if l.keys && end < to && s.byte(end) == ':' { .Call } else { .Quoted }, end } }
+    }
+    let c = std.text.decode_char(s, i)
+    for sigil in l.sigils {
+        if s.byte(i) != sigil.mark { continue }
+        let end = run_end(s, i + 1, l.in_words)
+        if end > i + 1 { return Scanned { colour: sigil.colour, end } }
+    }
+    if s.byte(i) >= '0' && s.byte(i) <= '9' { return Scanned { colour: .Number, end: digits_end(s, i) } }
+    if c.c == '_' || std.text.is_alphabetic(c.c) {
+        let end = run_end(s, i, l.in_words)
+        return Scanned { colour: word_colour(l, s, i, end), end }
+    }
+    if c.c == '\\' {
+        // An escaped quote outside a string opens none.
+        return Scanned { colour: .Sign, end: if i + 1 < to { i + 1 + std.text.decode_char(s, i + 1).len } else { to } }
+    }
+    Scanned { colour: if c.c > 32 && c.c < 127 { .Sign } else { .Plain }, end: i + c.len }
+}
+
+/// Past the closing mark, or zero without one, so that an apostrophe does not colour the rest.
+priv fn Painter.quote_end(mut p: Painter, q: Quote, n: u64, s: str, from: u64) -> u64 {
+    let to = s.len()
+    let i = from + q.open.len()
+    if q.single && (i >= to || s.byte(i) != '\\') {
+        if i < to { i += std.text.decode_char(s, i).len }
+        return if stands(s, i, to, q.close) { i + q.close.len() } else { 0 }
+    }
+    if q.lines && p.unclosed & (1 << n) != 0 { return 0 }
+    while i < to {
+        if stands(s, i, to, q.close) { return i + q.close.len() }
+        if s.byte(i) == '\n' && !q.lines { return 0 }
+        i += if s.byte(i) == '\\' && !q.raw { 2 } else { 1 }
+    }
+    if q.lines { p.unclosed = p.unclosed | (1 << n) }
+    0
+}
+
+/// The end of the letters, digits, `_` and characters of `more` at `from`.
+priv fn run_end(s: str, from: u64, more: str) -> u64 {
+    let i = from
+    while i < s.len() {
+        let c = std.text.decode_char(s, i)
+        if !is_word(c.c) && !more.contains(s[i..i + c.len]) { return i }
+        i += c.len
+    }
+    i
+}
+
+/// `1_000`, `0xff`, `1.5` and `10px` are one number each, and `1..2` ends at the dots.
+priv fn digits_end(s: str, from: u64) -> u64 {
+    let i = run_end(s, from, "")
+    while i + 1 < s.len() && s.byte(i) == '.' && s.byte(i + 1) >= '0' && s.byte(i + 1) <= '9' { i = run_end(s, i + 1, "") }
+    i
+}
+
+/// No word of a language is longer.
+priv const WORD_MOST: u64 = 12
+
+priv fn word_colour(l: Language, s: str, from: u64, to: u64) -> Colour {
+    if l.keys && to < s.len() && s.byte(to) == ':' && (to + 1 == s.len() || std.text.is_whitespace(std.text.decode_char(s, to + 1).c)) {
+        return .Call
+    }
+    // `map.delete(x)` deletes nothing in the language's own sense.
+    if to - from <= WORD_MOST && (from == 0 || s.byte(from - 1) != '.') {
+        let word = if l.any_case { std.text.lower(s[from..to]) } else { s[from..to].clone() }
+        if l.keywords.contains(" $word ") { return .Keyword }
+        if l.constants.contains(" $word ") { return .Number }
+    }
+    for call in l.calls { if stands(s, to, s.len(), call) { return .Call } }
+    .Plain
+}
+
+priv fn Painter.tags(mut p: Painter, l: Language, s: str) {
+    let inside = false
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if inside {
+            let found = p.scan(l, s, i)
+            // What is no sign and no value in a tag is the name of an attribute.
+            if found.colour == .Plain { found.colour = .Call }
+            inside = b != '>'
+            i = p.add(s, i, found)
+        } else if stands(s, i, s.len(), l.comment_open) {
+            i = p.add(s, i, p.scan(l, s, i))
+        } else if b == '<' {
+            let next: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { ' ' }
+            let name = i + if next == '/' || next == '!' || next == '?' { 2 } else { 1 }
+            let end = if name < s.len() && opens_name(s, name) { run_end(s, name, "-:.") } else { name }
+            inside = end > name
+            i = p.add(s, i, Scanned { colour: if inside { .Sign } else { .Plain }, end: if inside { name } else { i + 1 } })
+            if inside { i = p.add(s, i, Scanned { colour: .Keyword, end }) }
+        } else if b == '&' {
+            let name = run_end(s, i + 1, "#")
+            let whole = name > i + 1 && name < s.len() && s.byte(name) == ';'
+            i = p.add(s, i, if whole { Scanned { colour: .Number, end: name + 1 } } else { Scanned { colour: .Plain, end: i + 1 } })
+        } else {
+            let end = i
+            while end < s.len() && s.byte(end) != '<' && s.byte(end) != '&' { end += 1 }
+            i = p.add(s, i, Scanned { colour: .Plain, end })
+        }
+    }
+}
+
+priv fn opens_name(s: str, i: u64) -> bool {
+    let c = std.text.decode_char(s, i).c
+    c == '_' || std.text.is_alphabetic(c)
+}
+
+priv fn Painter.changes(mut p: Painter, s: str) {
+    let i: u64 = 0
+    while i < s.len() {
+        let end = (s.find_from("\n", i) catch { NotFound { .. } => s.len() - 1 }) + 1
+        i = p.add(s, i, Scanned { colour: change_colour(s, i), end })
+    }
+}
+
+priv fn change_colour(s: str, i: u64) -> Colour {
+    for head in ["+++ ", "--- ", "diff ", "index "] { if stands(s, i, s.len(), head) { return .Comment } }
+    if stands(s, i, s.len(), "@@") { return .Call }
+    match s.byte(i) { '+' => .Added, '-' => .Removed, _ => .Plain }
+}

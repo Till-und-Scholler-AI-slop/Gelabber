@@ -1,0 +1,111 @@
+/// Whether a link says where it goes.
+namespace mark
+
+/// A longer address is cut beside a link.
+pub const ADDRESS_SHOWN: u64 = 80
+
+/// An address at most `ADDRESS_SHOWN` characters long.
+pub fn short_address(address: str) -> str {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < address.len() {
+        if n == ADDRESS_SHOWN { return "${address[0..i]}…" }
+        i += std.text.decode_char(address, i).len
+        n += 1
+    }
+    address.clone()
+}
+
+/// The address to show beside a link whose text looks like another one, without a name before an
+/// `@`, which is not where it leads. None where the text claims no address, or the right one.
+pub fn real_address(text: str, address: str) -> Option<str> {
+    if safe_address(text) is .Some(same) { if same == address { return .None } }
+    let target = std.url.parse(address) catch { std.Malformed { .. } => return .Some(short_address(address)) }
+    for word in std.text.split_whitespace(text) {
+        if !leads_to(claim_of(word), target) {
+            let shown = target.href()
+            if !target.userinfo.is_empty() { shown = shown.replace("${target.userinfo}@", "") }
+            return .Some(short_address(shown))
+        }
+    }
+    .None
+}
+
+/// What a word claims: without characters that draw nothing, and the punctuation around it.
+priv fn claim_of(word: str) -> str {
+    let seen = ""
+    for c in word.chars() { if !is_invisible(c) { seen.push_char(c) } }
+    let from: u64 = 0
+    let to = seen.len()
+    while from < to && is_edge(seen.byte(from)) { from += 1 }
+    while to > from && is_edge(seen.byte(to - 1)) { to -= 1 }
+    if starts(seen, from, to, "mailto:") { from += 7 }
+    seen[from..to].clone()
+}
+
+priv fn is_edge(b: u8) -> bool {
+    match b {
+        '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '.' | ',' | ';' | ':' | '!' | '?' => true
+        _ => false
+    }
+}
+
+/// Whether the claim is no address, or one that the target is true to: the same page, or its site.
+priv fn leads_to(claim: str, target: std.url.Url) -> bool {
+    let full = claim.contains("://")
+    if !full && !looks_like_address(claim) { return true }
+    if !full && has_name(claim) {
+        return target.scheme == "mailto" && std.text.lower(target.path) == std.text.lower(claim)
+    }
+    let url = std.url.parse(if full { claim } else { "https://$claim" }) catch { std.Malformed { .. } => return true }
+    let page = page_of(url)
+    page == page_of(target) || (page == site_of(url) && page == site_of(target))
+}
+
+/// A name before an `@`, where no path comes first.
+priv fn has_name(claim: str) -> bool {
+    for i in 0..claim.len() {
+        let b = claim.byte(i)
+        if b == '@' { return true }
+        if b == '/' || b == '?' || b == '#' { return false }
+    }
+    false
+}
+
+/// `a.example` or `ada@a.example`, also with a port, a path or a question.
+priv fn looks_like_address(claim: str) -> bool {
+    let from: u64 = 0
+    if has_name(claim) { from = (claim.find("@") ?? 0) + 1 }
+    let to = from
+    let dot: u64 = 0
+    while to < claim.len() {
+        let c = std.text.decode_char(claim, to)
+        if c.c == '.' {
+            if to == from || to == dot { return false }
+            dot = to + 1
+        } else if c.c != '-' && !std.text.is_alphanumeric(c.c) {
+            break
+        }
+        to += c.len
+    }
+    if dot == 0 { return false }
+    let letters: u64 = 0
+    for c in claim[dot..to].chars() {
+        if !std.text.is_alphabetic(c) { return false }
+        letters += 1
+    }
+    let rest_ok = to == claim.len() || claim.byte(to) == ':' || claim.byte(to) == '/' || claim.byte(to) == '?' || claim.byte(to) == '#'
+    letters >= 2 && rest_ok
+}
+
+priv fn site_of(url: std.url.Url) -> str {
+    let host = if url.host.starts_with("www.") { url.host[4..url.host.len()].clone() } else { url.host.clone() }
+    if url.port is .Some(port) { "$host:$port" } else { host }
+}
+
+priv fn page_of(url: std.url.Url) -> str {
+    let page = "${site_of(url)}${url.path}"
+    if url.query is .Some(q) { page = "$page?$q" }
+    if url.fragment is .Some(f) { page = "$page#$f" }
+    if page.ends_with("/") { page[0..page.len() - 1].clone() } else { page }
+}

@@ -1,0 +1,10 @@
+/// Formatted text: what people write, as a tree. One parser serves the message list, the message
+/// field while somebody types, notifications, the search index and the server's mentions, so that
+/// they cannot disagree.
+///
+/// Start with `parse`. The tree names places in the text and holds none of it.
+Package {
+    name: "mark"
+    deps: [Dep { name: "model", caps: [.Clock] }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}
