@@ -181,6 +181,9 @@ const KICK_OR_BAN: Refusals = Refusals {
     owner: "The server owner cannot be kicked or banned.",
 };
 
+/// What a kick or ban of a bot (GEL-292) answers.
+const BOT: &str = "Delete the bot in the server settings instead.";
+
 const TIMEOUT: Refusals = Refusals {
     own: "You cannot give yourself a timeout.",
     owner: "The server owner cannot get a timeout.",
@@ -330,6 +333,8 @@ enum Removal {
 enum Standing {
     /// No account has this id.
     NoAccount,
+    /// A bot, of this server or of another one (GEL-292).
+    Bot,
     /// An account that is no member of the server.
     Outsider,
     Member(Rank),
@@ -340,6 +345,8 @@ enum Standing {
 enum Refusal {
     Caller,
     Owner,
+    /// Bots are deleted, not kicked or banned.
+    Bot,
     /// A member not ranked below the caller (GEL-317).
     Ranked,
     /// A kick of someone who is no member, a ban of an id with no account.
@@ -351,6 +358,7 @@ impl From<Refusal> for ApiError {
         match refusal {
             Refusal::Caller => ApiError::Forbidden(KICK_OR_BAN.own),
             Refusal::Owner => ApiError::Forbidden(KICK_OR_BAN.owner),
+            Refusal::Bot => ApiError::Forbidden(BOT),
             Refusal::Ranked => ApiError::RoleHierarchy,
             Refusal::Absent => ApiError::NotFound,
         }
@@ -385,9 +393,10 @@ async fn decide(
     removal: Removal,
     target_ids: &[Uuid],
 ) -> Result<Decision, ApiError> {
-    let rows: Vec<(Uuid, bool, bool, Option<i32>)> = sqlx::query_as(
+    let rows: Vec<(Uuid, bool, bool, bool, Option<i32>)> = sqlx::query_as(
         "SELECT t.id, \
                 EXISTS (SELECT 1 FROM users u WHERE u.id = t.id AND u.deleted_at IS NULL), \
+                EXISTS (SELECT 1 FROM users u WHERE u.id = t.id AND u.kind = 'bot'), \
                 EXISTS (SELECT 1 FROM server_members m \
                          WHERE m.server_id = $1 AND m.user_id = t.id), \
                 server_member_top_position($1, t.id) \
@@ -399,8 +408,9 @@ async fn decide(
     .fetch_all(db)
     .await?;
     let mut decision = Decision::default();
-    for (id, account, member, top) in rows {
+    for (id, account, bot, member, top) in rows {
         let standing = match (account, member) {
+            _ if bot => Standing::Bot,
             (_, true) => Standing::Member(top.map_or(Rank::Base, Rank::Role)),
             (true, false) => Standing::Outsider,
             (false, false) => Standing::NoAccount,
@@ -423,6 +433,7 @@ fn refusal(actor: &Membership, removal: Removal, id: Uuid, standing: Standing) -
         return Some(Refusal::Owner);
     }
     match (standing, removal) {
+        (Standing::Bot, _) => Some(Refusal::Bot),
         (Standing::Member(rank), _) if !actor.rank().outranks(rank) => Some(Refusal::Ranked),
         (Standing::Member(_), _) | (Standing::Outsider, Removal::Ban) => None,
         (Standing::Outsider, Removal::Kick) | (Standing::NoAccount, _) => Some(Refusal::Absent),
@@ -644,6 +655,7 @@ async fn prune_targets(
         "SELECT m.user_id, \
                 server_member_top_position(m.server_id, m.user_id) \
            FROM server_members m JOIN servers s ON s.id = m.server_id \
+           JOIN users u ON u.id = m.user_id AND u.kind = 'person' \
           WHERE m.server_id = $1 AND m.user_id <> s.owner_id AND m.user_id <> $2 \
             AND m.last_active_at < now() - make_interval(days => $3)",
     )

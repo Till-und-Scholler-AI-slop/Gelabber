@@ -32,6 +32,25 @@ export default tseslint.config(
     plugins: { gelabber: { rules: { "no-literal-ui-text": noLiteralUiText } } },
     rules: { "gelabber/no-literal-ui-text": "error" },
   },
+  // Every date and time follows the account's language and time format
+  // (GEL-260). The landing page has no account.
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.*", "src/i18n/format.ts", "src/public/**"],
+    rules: {
+      "no-restricted-properties": [
+        "error",
+        ...[
+          { object: "Intl", property: "DateTimeFormat" },
+          { property: "toLocaleTimeString" },
+          { property: "toLocaleDateString" },
+        ].map((banned) => ({
+          ...banned,
+          message: "Use formatDate or formatTime from src/i18n/format.ts.",
+        })),
+      ],
+    },
+  },
   // The voice session's modules keep their state on the session object, which
   // resetVoiceForTests replaces; sessionState.ts holds that object as `voice`.
   {

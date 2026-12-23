@@ -116,8 +116,6 @@
   /* Colours, radii, shadows and the font come from the active theme:
      themeVariables() in theme/model.ts, set on <html> by theme/startup.ts
      before the first render. index.html paints the page colour before that. */
-  /* Follows each theme's own green, which keeps its contrast (model.ts). */
-  --lr-speaking: var(--lr-online);
   --lr-media-space: 64px;
   /* Role colours (v0.10), the same in every theme, for dots and swatches,
      with an inset --lr-border ring on light themes. A name takes
@@ -1594,6 +1592,10 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-shrink: 0;
   color: var(--lr-muted);
 }
+/* What a marked channel warns of (GEL-264). */
+.channel-row-warning {
+  flex-shrink: 0;
+}
 /* A channel limited to roles (v0.10). */
 .channel-row-lock {
   display: inline-flex;
@@ -2138,7 +2140,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   position: relative;
   /* The glow sits outside the circle; the image keeps its own round edge. */
   overflow: visible;
-  box-shadow: 0 0 0 2px var(--lr-speaking);
+  box-shadow: 0 0 0 2px var(--lr-online);
 }
 .gel-avatar.is-speaking::after {
   content: "";
@@ -2147,8 +2149,8 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   border-radius: inherit;
   pointer-events: none;
   box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--lr-speaking) 30%, transparent),
-    0 0 8px 4px color-mix(in srgb, var(--lr-speaking) 45%, transparent);
+    0 0 0 4px color-mix(in srgb, var(--lr-online) 30%, transparent),
+    0 0 8px 4px color-mix(in srgb, var(--lr-online) 45%, transparent);
   opacity: 0.45;
   animation: lr-speaking-glow 1.2s ease-in-out infinite;
 }
@@ -2417,7 +2419,8 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
 .member-profile-button:hover {
   background: var(--lr-hover);
 }
-.member-presence-avatar .gel-avatar {
+.member-presence-avatar .gel-avatar,
+.member-presence-avatar.gel-avatar {
   --avatar-size: 32px;
   font-size: 13px;
 }
@@ -3168,7 +3171,7 @@ dialog:not(.gel-modal, .ui-sheet),
   width: 3px;
   height: 100%;
   border-radius: 1.5px;
-  background: var(--lr-speaking);
+  background: var(--lr-online);
   scale: 1 0.35;
   animation: lr-speaking-bars 0.9s ease-in-out infinite alternate;
 }

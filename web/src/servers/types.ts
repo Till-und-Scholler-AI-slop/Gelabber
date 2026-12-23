@@ -3,6 +3,7 @@
 import type { ProfileCard } from "../auth/types.ts";
 import type { Measure } from "../components/measure.ts";
 import type { JoinMode, Listing } from "../discover/types.ts";
+import type { ForumTag } from "../forums/types.ts";
 
 export type Permission =
   | "administrator"
@@ -27,7 +28,11 @@ export type Permission =
 
 export type Role = "owner" | "member";
 
-export type ChannelKind = "text" | "voice";
+export type ChannelKind = "text" | "voice" | "forum";
+
+/** What a channel warns of before someone opens it for the first time
+ * (GEL-264). */
+export type ContentWarning = "spoiler" | "adult";
 
 /** The microphone bitrate people in a voice channel send with (GEL-158). */
 export type ChannelAudioQuality = "standard" | "high" | "music";
@@ -102,6 +107,16 @@ export type Server = {
   /** Since when the statistics count (GEL-288). Absent from a v0.31 server,
    * which has none (remove in v0.33). */
   stats_since?: string;
+  /** An 18+ server (GEL-264): each member confirms once that they are 18 or
+   * older, and strangers never find it in the directory. Absent from a v0.31
+   * server, which knows no content warnings (remove in v0.33). */
+  adult?: boolean;
+  /** The caller has not confirmed that yet. Absent likewise (remove in
+   * v0.33). */
+  adult_notice?: boolean;
+  /** The server has a whiteboard (GEL-284). Absent from a v0.31 server, which
+   * has none (remove in v0.33). */
+  whiteboard?: boolean;
 };
 
 /** A folder of servers on the account's rail. */
@@ -174,6 +189,13 @@ export type Channel = {
   /** What the channel is for (GEL-186), in a message's wire form; `null` for
    * none. Absent from a v0.30 server, which knows none (remove in v0.32). */
   topic?: string | null;
+  /** `null` for none. Absent from a v0.31 server, which knows none (remove
+   * in v0.33). */
+  content_warning?: ContentWarning | null;
+  /** A forum's tags, in order (GEL-272); only a forum has them. */
+  tags?: ForumTag[];
+  /** New posts of the forum need a tag; absent: they do not. */
+  require_tag?: true;
 };
 
 export type Member = Pick<
@@ -199,12 +221,28 @@ export type Member = Pick<
   timeout_until?: string | null;
   /** The member deactivated their account (GEL-287). */
   deactivated: boolean;
+  /** A bot of this server (GEL-292). Absent from a v0.31 server, which has
+   * none (remove in v0.33). */
+  bot?: boolean;
   /** The name the member gave themselves in this server (GEL-91); null
    * for none. */
   nickname: string | null;
   /** The picture the member uploaded for this server (GEL-94); null for
    * none, which shows `avatar_url`. `memberPicture` reads both. */
   server_avatar_url: string | null;
+};
+
+/** A bot as the server settings list it (GEL-292); its roles are its member
+ * row's. */
+export type Bot = {
+  user_id: string;
+  name: string;
+  avatar_url: string | null;
+  /** `null` once the account of whoever created it is deleted. */
+  created_by: { id: string; name: string } | null;
+  created_at: string;
+  /** To a few minutes; `null` before its token's first use. */
+  last_used_at: string | null;
 };
 
 /** What a member shows in one server in place of their account's values
@@ -298,6 +336,12 @@ export type ServerDetail = Server & {
   /** Client-only: this is what the device kept (saved/sync.ts), with only a
    * few of `members`; the server has not answered yet. */
   saved?: true;
+  /** The channels whose content warning the caller has not confirmed yet
+   * (GEL-264). Absent from a v0.31 server: none (remove in v0.33). */
+  channel_notices?: string[];
+  /** The server has forum channels (GEL-272). Absent from a v0.31 server:
+   * nothing offers one (remove in v0.33). */
+  forums?: boolean;
 };
 
 export type Rules = {
@@ -394,6 +438,8 @@ export type CreateChannelInput = {
   audio_quality?: ChannelAudioQuality;
   /** Empty for none. */
   topic?: string;
+  /** Empty for none. */
+  content_warning?: ContentWarning | "";
 };
 
 export type CreateCategoryInput = {
@@ -439,6 +485,10 @@ export type UpdateChannelInput = {
   audio_quality?: ChannelAudioQuality;
   /** Empty for none. */
   topic?: string;
+  /** Empty for none. */
+  content_warning?: ContentWarning | "";
+  /** Forums only (GEL-272). */
+  require_tag?: boolean;
 };
 
 export type UpdateServerInput = {
@@ -462,6 +512,8 @@ export type UpdateServerInput = {
   /** The text of `rules`; empty for none. */
   rules_text?: string;
   rules_required?: boolean;
+  /** Turned on, it takes the server out of the directory (GEL-264). */
+  adult?: boolean;
 };
 
 export type CreateInviteInput = {
@@ -634,6 +686,8 @@ export type Layout = {
     name: string;
     starter_key?: string;
     kind: ChannelKind;
+    /** A forum's (GEL-272). */
+    tags?: Pick<ForumTag, "name" | "emoji">[];
     /** Its place in `categories`. */
     category: number | null;
   })[];

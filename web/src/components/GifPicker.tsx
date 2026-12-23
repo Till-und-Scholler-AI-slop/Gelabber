@@ -14,10 +14,11 @@ import { errorMessage } from "../auth/rules.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
-import { useReducedMotion } from "../interface/useReducedMotion.ts";
+import { useAutoplay } from "../messages/displaySettings.ts";
 import type { Gif } from "../messages/types.ts";
 import { StarIcon } from "./Icons.tsx";
 import { useDebouncedValue } from "./useDebouncedValue.ts";
+import { usePlayback } from "./usePlayback.ts";
 import { Input } from "./ui/Input.tsx";
 
 /** One GIF rendition through the server relay. With `playing` off it shows
@@ -66,20 +67,12 @@ export function GifImage({
   );
 }
 
-/** A GIF in a message. Plays in place unless `reduced`; then the first
- *  frame, animated while hovered. It is always a pause/play toggle, so
- *  animation that starts on its own can be stopped (WCAG 2.2.2). */
-export function GifMessageButton({
-  gif,
-  reduced,
-}: {
-  gif: Gif;
-  reduced: boolean;
-}) {
+/** A GIF in a message. Plays in place, or shows its first frame until it is
+ *  hovered, focused or clicked (`useAutoplay`). It is always a pause/play
+ *  toggle, so animation that starts on its own can be stopped (WCAG 2.2.2). */
+export function GifMessageButton({ gif }: { gif: Gif }) {
   const t = useT(chat);
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const [hover, setHover] = useState(false);
-  const playing = chosen ?? (!reduced || hover);
+  const { playing, toggle, watch } = usePlayback(useAutoplay());
   const box = gifBox(gif);
   const label = gifLabel(gif);
   return (
@@ -92,9 +85,8 @@ export function GifMessageButton({
       aria-label={t("gif.animationLabel", { label })}
       aria-pressed={playing}
       title={gif.title || undefined}
-      onClick={() => setChosen(!playing)}
-      onPointerEnter={() => setHover(true)}
-      onPointerLeave={() => setHover(false)}
+      onClick={toggle}
+      {...watch}
     >
       <GifImage
         gif={gif}
@@ -348,7 +340,7 @@ function GifTile({
   onSelect: () => void;
   onStarFailed: (text: string | null) => void;
 }) {
-  const reduced = useReducedMotion();
+  const autoplay = useAutoplay();
   const [active, setActive] = useState(false);
   return (
     <div className="lr-gif-cell">
@@ -363,7 +355,7 @@ function GifTile({
         onBlur={() => setActive(false)}
         className="lr-gif-tile"
       >
-        <GifImage gif={gif} playing={!reduced || active} alt="" fit="cover" />
+        <GifImage gif={gif} playing={autoplay || active} alt="" fit="cover" />
       </button>
       <GifStar gif={gif} onFailed={onStarFailed} />
     </div>

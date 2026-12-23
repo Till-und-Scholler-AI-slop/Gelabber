@@ -4,7 +4,7 @@
 // Opening a channel marks it read, so both shot tools call this before every
 // scene; otherwise each run would change what the next one sees. Themes
 // (say.mjs theme), notification settings, the servers' own emoji (say.mjs
-// emoji), the language (a scene's `locale`) and Google sign-in (say.mjs oidc-*)
+// emoji), its bots (say.mjs bot), the language (a scene's `locale`) and Google sign-in (say.mjs oidc-*)
 // go back to the seeded ones too, Lena's and Kai's signed-in devices to the reference's fixed ones, and no
 // fixture account has a data export (say.mjs export), a friend (say.mjs
 // friends), a look of its own for its card (say.mjs profile) or badges by age
@@ -13,8 +13,9 @@
 // no server has an event (say.mjs event).
 // Feedback goes back to the seeded entries and threads: anything a scene
 // added is deleted, and Tom's reply is unread again. The seeded running
-// poll has its time again. Wohnzimmer's statistics (GEL-288) are twelve
-// made-up weeks, whatever the scenes before did.
+// poll has its time again, and the forum's posts are as old as ever.
+// Wohnzimmer's statistics (GEL-288) are twelve made-up weeks, whatever the
+// scenes before did.
 // Run in web/: node scripts/parity/reset.mjs
 // GELABBER_PARITY_PSQL is the psql command line (default: the gnative-pg
 // container of the local stack).
@@ -44,6 +45,8 @@ const kino = uuid(fixture.servers.home.channels.Kino);
 const home = uuid(fixture.servers.home.id);
 const polls = uuid(fixture.servers.evening.polls);
 const poll = uuid(fixture.servers.evening.poll);
+const posts = fixture.servers.evening.posts;
+const forumPosts = Object.values(posts).map(uuid).join(", ");
 const people = Object.values(fixture.users)
   .map((u) => uuid(u.id))
   .join(", ");
@@ -52,7 +55,8 @@ const seededTheme = `'{"active": "dark", "version": 1, "revision": 1, "customThe
 const sql = `
 update account_themes set revision = 1, document = ${seededTheme}, updated_at = now()
 where user_id in (${people})
-  and (document->>'active' <> 'dark' or document->'customThemes' <> '[]'::jsonb);
+  and (document->>'active' <> 'dark' or document->'customThemes' <> '[]'::jsonb
+    or coalesce(document->'system' <> '{"light": "light", "dark": "dark"}'::jsonb, false));
 delete from notification_settings where user_id in (${people});
 update users set notifications_hide_content = false
 where id in (${people}) and notifications_hide_content;
@@ -66,6 +70,19 @@ update channel_read_state r set message_id = m.id, message_at = m.created_at, cr
 from (select id, created_at, created_order from messages where channel_id = ${allgemein}
       order by created_order desc limit 1) m
 where r.user_id = ${lena} and r.channel_id = ${allgemein};
+insert into channel_read_state (user_id, channel_id, membership_at, message_at, message_id, created_order)
+select distinct on (m.channel_id) ${lena}::uuid, m.channel_id, sm.joined_at, m.created_at, m.id, m.created_order
+from messages m join channels c on c.id = m.channel_id
+  join server_members sm on sm.server_id = c.server_id and sm.user_id = ${lena}
+where m.channel_id in (${forumPosts})
+order by m.channel_id, m.created_order desc;
+-- The cards tell how long ago the last reply was.
+update posts p set last_activity_at = now() - v.age, created_at = now() - v.age - interval '1 hour'
+from (values (${uuid(posts.followed)}::uuid, interval '2 hours 5 minutes'),
+             (${uuid(posts.own)}::uuid, interval '5 hours 5 minutes'),
+             (${uuid(posts.closed)}::uuid, interval '2 days 5 minutes'),
+             (${uuid(posts.pinned)}::uuid, interval '9 days 5 minutes')) v(id, age)
+where p.channel_id = v.id;
 -- The running poll always has the same time left, also after it ran out.
 delete from messages where reply_to = ${poll} and system is not null;
 update polls set ended_at = null, ends_at = now() + interval '6 days 12 hours'
@@ -80,6 +97,9 @@ where id in (${people}) and password_hash is null;
 delete from user_identities where user_id in (${people});
 -- A server's own emoji (say.mjs emoji); the trigger queues its picture.
 delete from server_emoji;
+-- Bots and what they wrote (say.mjs bot).
+delete from messages where author_id in (select id from users where kind = 'bot');
+delete from users where kind = 'bot';
 delete from oidc_results where subject = 'parity-neu';
 -- Signed-in devices: Lena's two other devices of the reference, and nothing
 -- else; the scene's own sign-in adds the current one.

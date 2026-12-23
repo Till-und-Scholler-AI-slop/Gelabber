@@ -61,11 +61,15 @@ pub enum ListMove {
 pub(crate) type PendingMoves = VecDeque<(ListMove, Vec<Category>, Vec<Channel>)>;
 
 /// Whether `other` stands in `category` beside `moved`. Without a category,
-/// text and voice channels are listed apart.
+/// voice channels are listed apart from the others.
 fn beside(moved: &Channel, category: Option<Uuid>, other: &Channel) -> bool {
     other.id != moved.id
         && other.category_id == category
-        && (category.is_some() || other.kind == moved.kind)
+        && (category.is_some() || is_voice(other) == is_voice(moved))
+}
+
+fn is_voice(channel: &Channel) -> bool {
+    channel.kind == ChannelKind::Voice
 }
 
 fn insert_after<T>(rows: &mut Vec<T>, row: T, after: Option<usize>, first: Option<usize>) {

@@ -160,10 +160,11 @@ pub(super) async fn to_new_address(
     user_id: Uuid,
     new_email: &str,
 ) -> Result<(Mail, Uuid), ApiError> {
-    let owner: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE lower(email) = $1")
-        .bind(new_email)
-        .fetch_optional(db)
-        .await?;
+    let owner: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM users WHERE lower(email) = $1 AND kind = 'person'")
+            .bind(new_email)
+            .fetch_optional(db)
+            .await?;
     if let Some(owner) = owner {
         return Ok((Mail::EmailInUse, owner));
     }

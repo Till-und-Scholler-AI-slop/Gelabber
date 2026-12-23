@@ -109,6 +109,20 @@ describe("notificationText", () => {
         noCount: true,
       });
   });
+
+  // GEL-264
+  it("says only where before a content warning is confirmed, and who when the content is hidden", () => {
+    const unconfirmed = { ...shown, dm: false, unconfirmed: true };
+    expect(notificationText(false, unconfirmed)).toEqual({
+      title: `Neue Nachricht in ${shown.label}`,
+      body: "",
+      titleMany: `Neue Nachrichten in ${shown.label}`,
+      noCount: true,
+    });
+    expect(notificationText(true, unconfirmed).title).toBe(
+      "Neue Nachricht von Ada",
+    );
+  });
 });
 
 // GEL-201 design pass: one long name does not push the others out of a

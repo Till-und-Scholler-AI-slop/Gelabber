@@ -28,6 +28,7 @@ client dropped its Tauri code.
 | `native/tests/signal_level_test.cc` | The capture's level in dB of full scale (`native/src/signal_level.h`, `inputDb` of `gm_audio_levels`), which the app holds against -80 dBFS for the notice of a microphone that sends no sound (GEL-169): a signal at -69 dBFS stays above it, zeros, a constant offset and a converter's last bit below; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/strong_filter_test.cc` | The "strong" microphone filter's slot (`native/src/strong_filter.h`) against a fake filter: built off the audio thread, warm-up, restart per stream, fallback to RNNoise when it cannot be built, fails or is too slow; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/background_filter_test.cc` | The camera's background slot (`native/src/background_filter.h`, GEL-184) against a fake effect: without an effect pictures pass unchanged, with one only finished pictures come out, and none once it failed or took more than 40 ms per picture over five seconds; plain C++, built and run by `core/tests/voice.rs` like the mix test |
+| `native/tests/system_echo_test.cc` | Which sound the echo canceller knows (`native/src/system_echo.h`, GEL-263), against a fake system sound: the output's while it can be read and echo cancellation runs, after a change of the output the new one's, after a change of the system's default the one the playout is on, otherwise the app's own, and the blocks it is cut into (`native/src/loopback_timeline.h`); plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_switch_test.cc` | Switching the microphone or speakers against a fake device module that refuses devices: restart, and rollback to the previous device; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_list_test.cc` | The audio device list (`native/src/audio_device_list.h`) from a fake module that cuts names as libwebrtc's PulseAudio module does: every name and id is valid UTF-8, a character the cut splits is dropped, and each id finds its device (GEL-492); plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/decoder_restart_test.cc` | A GStreamer decoder in front of a software one whose pipeline fails while it runs (`native/src/decoder_restart.h`): after frames it starts afresh once, before its first frame or a second time the software decoder takes over (GEL-520); plain C++, built and run by `core/tests/mediasoup_loopback.rs` |
@@ -644,6 +645,39 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   mixer before the mix) and not through the volume: a volume above 100 %
   plays through a gain that all streams share, and each step would be heard
   in the voices.
+- "Andere Programme leiser stellen, wenn jemand spricht" (GEL-263, Windows
+  and Linux): while such a voice speaks, other programs' streams go down by
+  6, 12 or 18 dB in steps of 3 dB every 10 ms. Half a second after it they
+  come back by 1 dB every 50 ms; when the call ends they are back at once.
+  `call/src/program_volumes.rs` decides, on one thread for the whole app;
+  the core only lists the streams and sets their volumes (`gm_programs_*`:
+  audio sessions on Windows, PipeWire nodes on Linux, `native/src/app_audio_*`).
+  Before the first change the originals go into `program-volumes.json`,
+  which is deleted once they are back; a start that finds the file restores
+  them first. Windows and WirePlumber keep a closed program's last volume, so
+  one that closed while it was down stays in the file until it plays again. A
+  volume that is not one of the app's own steps was set by someone else and
+  stays. The program whose sound the own Live sends is left alone, and all
+  of them when the Live sends every program's sound.
+- "Echo-Unterdrückung für den ganzen Systemton" (GEL-263, Windows): the echo
+  canceller's reference is then what the call's output device plays, read
+  with WASAPI loopback (`native/src/sound_capture_win.cc`), instead of the
+  app's own mix. `EchoReferenceProcessing` (`native/src/echo_reference.h`)
+  sits in front of the APM and swaps the two; `system_echo.h` decides which
+  one runs, and which endpoint is read: libwebrtc picks the default device's
+  endpoint when the playout opens and stays on it, so the loopback reads that
+  one until the playout closes, and follows the system's default otherwise.
+  Without the system's sound the app's own mix stays the reference
+  and `gm_audio_levels` says `"echoReference": "unavailable"`, which the
+  settings show. `gm_echo_measure` runs generated signals through this
+  processing, and `core/tests/voice.rs` holds the result: what it measures is
+  an echo of one short made-up room, not a real one.
+- "System-Tonverarbeitung umgehen" (GEL-263, Windows): the microphone runs
+  through an own WASAPI stream with `AUDCLNT_STREAMOPTIONS_RAW` in place of
+  libwebrtc's recording (`MonitoringAudioDevice::SetRaw` in
+  `native/src/audio_pipeline.h`). `gm_audio_devices` lists the inputs that
+  can (`rawInputs`). When such a stream does not open, the microphone opens
+  as without the switch, and the settings say so.
 - Voice messages and audio files (GEL-309, `call/src/voice_message.rs`): a
   recording is the microphone test with a sink
   (`gm_audio_monitor`), so it has the devices and the voice processing of

@@ -74,7 +74,7 @@ impl StartNote {
         let manages = me.role == Role::Owner
             || me.can(Permission::Administrator)
             || me.can(Permission::ManageChannels);
-        let alone = detail.members.len() == 1;
+        let alone = detail.people() == 1;
         let actions = [
             (manages, StartAction::EditChannel),
             (empty && alone && me.may_invite(), StartAction::Invite),

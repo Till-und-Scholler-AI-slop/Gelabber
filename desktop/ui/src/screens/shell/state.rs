@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, Utc};
 use gelabber_client::{
-    ApiError, AudioQuality, Channel, ChannelKind, Invite, Message, SharedFile, StarterLayout,
+    ApiError, AudioQuality, Channel, ChannelKind, ContentWarning, Invite, Message, SharedFile,
+    StarterLayout,
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -257,7 +258,7 @@ pub enum Dialog {
         server: Uuid,
         /// The channel being edited; `None` creates one.
         editing: Option<Uuid>,
-        voice: bool,
+        kind: ChannelKind,
         name: String,
         category: Option<Uuid>,
         error: Option<String>,
@@ -267,6 +268,8 @@ pub enum Dialog {
         /// An edited voice channel's settings (GEL-158).
         voice_edit: Option<Box<VoiceEdit>>,
         topic: Box<TopicEdit>,
+        warning: WarningEdit,
+        tags: Box<super::forum_tags::TagsEdit>,
         /// A new channel's lists show the chosen category's until the
         /// user edits one of them (GEL-95).
         follow: bool,
@@ -301,6 +304,10 @@ pub enum Dialog {
     /// A group's name, members and leaving (GEL-311).
     Group(Box<super::groups::GroupDialog>),
     NewMessage(NewMessage),
+    /// "Neuer Beitrag" (GEL-272).
+    NewPost(Box<crate::screens::chat::forum::new_post::Draft>),
+    /// A post's title or tags.
+    PostEdit(crate::screens::chat::forum::edit::Edit),
 }
 
 /// "Neue Nachricht".
@@ -348,7 +355,7 @@ pub struct VoiceSettings {
 }
 
 impl VoiceSettings {
-    /// Those of `channel`; `None` for a text channel.
+    /// Those of `channel`; `None` for any other than a voice channel.
     pub fn of(channel: &Channel) -> Option<Self> {
         (channel.kind == ChannelKind::Voice).then(|| Self {
             limit: channel
@@ -378,6 +385,14 @@ pub struct VoiceEdit {
     pub value: VoiceSettings,
     pub initial: VoiceSettings,
     pub error: bool,
+}
+
+/// The content warning in the channel dialog (GEL-264), and the one it
+/// opened with.
+#[derive(Clone, Copy)]
+pub struct WarningEdit {
+    pub value: Option<ContentWarning>,
+    pub initial: Option<ContentWarning>,
 }
 
 /// The topic field of the channel dialog (GEL-186).

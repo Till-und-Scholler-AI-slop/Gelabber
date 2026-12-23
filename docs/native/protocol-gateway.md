@@ -44,9 +44,10 @@ Signaling split (by design, `backend/api/src/gateway/mod.rs:15-17`,
 |---|---|---|
 | URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The web client and the app open `/ws` | `web/src/ws/client.ts` (`gatewayUrl`), `desktop/client/src/gateway.rs` |
 | `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1, the app with v0.16. `vc` (v0.16, GEL-211): the client shows the chats of voice channels. From v0.17 the server does not read it and every socket gets the message events (`e` with `c`) and the typing (`y`) of a voice channel's topic; the app stopped sending it with v0.18. `limit` (v0.17, GEL-541): the client knows close code `4429` (§1.5), so a v0.17 server accepts an upgrade over the socket limit and closes it instead of refusing it with HTTP 429. From v0.18 the server does not read `caps`: every upgrade over the limit is accepted and closed with `4429`. The clients sent `limit` for v0.17 servers until v0.19 | `backend/api/src/gateway/mod.rs` (`upgrade`) |
-| `knows` query | Comma-separated. `events` (v0.32, GEL-280): only sockets opened with it get the event `{"k":"ev"}` (§4.2) and the frame `ev` (§3), also in a replay; the web client and the app send it (remove in v0.33). `groups` (GEL-311): a v0.28 server sends `group` frames, and frames about a group, only to sockets opened with it, and leaves groups out of REST answers without the header `X-Gelabber-Knows: groups`. From v0.29 the server reads neither and every client gets groups. The clients sent both for v0.28 servers until v0.29 | `backend/api/src/gateway/mod.rs` (`upgrade`) |
+| `knows` query | Comma-separated tokens; the web client and the app send both of v0.32. `events` (v0.32, GEL-280): only sockets opened with it get the event `{"k":"ev"}` (§4.2) and the frame `ev` (§3), also in a replay (remove in v0.33). `forums` (v0.32, GEL-272): this socket hears about forums and posts; without it the server sends it none of `po`, `fp`, `mp`, no other frame about a post, and refuses their topics with `not_found` (remove in v0.33). REST: the header `X-Gelabber-Knows: forums` (protocol-rest-auth §6.6). `groups` (GEL-311): a v0.28 server sends `group` frames, and frames about a group, only to sockets opened with it, and leaves groups out of REST answers without the header `X-Gelabber-Knows: groups`. From v0.29 the server reads neither and every client gets groups. The clients sent both for v0.28 servers until v0.29 | `backend/api/src/gateway/mod.rs` (`upgrade`) |
 | Method | HTTP GET upgrade | `backend/api/src/gateway/mod.rs:44-46` |
 | Auth | Cookie `gelabber_session=<raw token>` (the raw token from the login/register `Set-Cookie`) | `backend/api/src/cookies.rs:8`, `backend/api/src/auth/session.rs:282` |
+| Auth of a bot | v0.32 (GEL-292): `Authorization: Bot <token>` instead of the cookie. Its socket may send `h`, `s` and `u` and gets `h`, `ok`, `e`, `pin`, `gap`, `resync` and `err` of its one server; every other frame it sends answers `forbidden`. It has no presence. See `bot-api.md` | `backend/api/src/bots.rs`, `gateway/protocol.rs` (`open_to_bots`) |
 | CSRF | Not needed for `/ws` (GET) | `backend/api/src/auth/session.rs:270-272` |
 | `Origin` header | Optional. If **absent** the upgrade passes (non-browser clients: "future native apps"). If present it must equal `Host` (scheme default ports ignored); `null` or non-ASCII is refused. Behind TLS (`API_COOKIE_SECURE=true`) an `http://` origin is refused unless loopback. **Native client: send no `Origin`.** | `backend/api/src/gateway/mod.rs:75-117` |
 | Failure: no/expired session | HTTP 401 (`CurrentSession` extractor), no upgrade | `backend/api/src/gateway/mod.rs:48-53` |
@@ -82,6 +83,7 @@ Server (env-configurable, defaults shown) — `backend/api/src/config.rs:20-25,8
 | typing budget | `API_RATE_WS_TYPING_PER_MIN`, `API_RATE_WS_TYPING_BURST` | 30/min, burst 10 | `y` frames per socket; past it they are dropped | `limits.rs` (`WS_TYPING`) |
 | signal budget | `API_RATE_WS_SIG_PER_MIN`, `API_RATE_WS_SIG_BURST` | 120/min, burst 20 | `sig` frames per socket; past it they wait like other frames | `limits.rs` (`WS_SIG`) |
 | presence budget | `API_RATE_WS_PRESENCE_PER_MIN`, `API_RATE_WS_PRESENCE_BURST` | 30/min, burst 10 | `p` frames per socket; past it they wait like other frames | `limits.rs` (`WS_PRESENCE`) |
+| cursor budget (v0.32) | — | 600/min, burst 10 | `wbc` frames per socket (§6.7); past it they are dropped | `limits.rs` (`WS_CURSOR`) |
 
 Client (web) — `web/src/ws/client.ts:48-51`:
 
@@ -167,10 +169,10 @@ socket whose session ended sends code **`4401`** with the reason why:
 | Reason | Cause |
 |---|---|
 | `expired` | the idle window or the absolute TTL ran out, or no other reason is known (a lost Redis note, see below) |
-| `signed_out` | a logout, the signed-in devices list (`DELETE /api/auth/sessions/{id}`, v0.15: `POST /api/auth/sessions/revoke-others`), a new sign-in in the same browser, or a provider sign-in that took over an unconfirmed account |
+| `signed_out` | a logout, the signed-in devices list (`DELETE /api/auth/sessions/{id}`, v0.15: `POST /api/auth/sessions/revoke-others`), a new sign-in in the same browser, or a provider sign-in that took over an unconfirmed account; v0.32: a bot got a new token |
 | `password_changed` | `POST /api/auth/password` or a password reset (`/password-reset/confirm`) |
 | `disabled` | an operator disabled the account |
-| `deleted` | the account was deleted |
+| `deleted` | the account was deleted, or the bot (v0.32) |
 
 The API process that revokes a session closes its own sockets at once and
 stores the reason in Redis (`gb:session:end:<session fingerprint>`, 10 min);
@@ -214,6 +216,7 @@ Web mirror: `web/src/ws/protocol.ts:25-44`. Unknown `op` or bad JSON →
 | `p` | `{"op":"p"}` / `{"op":"p","st":"o"[,"a":<bool>]}` / `{"op":"p","st":"i"[,"a":<bool>]}` | absent `st` or `"o"` = active; `"i"` = this socket goes idle. `a` (v0.25, GEL-198): whether there was input or speech on this device since the last `a` (§5.2.4); v0.25 web clients leave it out of the `i` they repeat after a `resync` | Activity / Idle | `protocol.rs:411-416`, `conn.rs:362-365` |
 | `y` | `{"op":"y","s":"<srv-or-dm>","c":"<chan>","on":true}` | typing start/stop; for DMs `s == c == dmId` | Activity | `protocol.rs:417-418`, `conn.rs:366-369,468-510` |
 | `vst` | `{"op":"vst","s":"<srv>","c":"<voiceChan>","text":"Raid 🎮"}` | v0.25 (GEL-162): the status of a voice channel, one line of at most 100 characters; without `text`, or with a blank one, it is cleared. See §5.2.2 | Activity | `signal.rs` (`set_status`) |
+| `wb`, `wbc` | §6.7 | v0.32 (GEL-284): opens or closes the server's whiteboard; the own cursor on it | `wb` Activity | `conn.rs` |
 
 "Activity" frames reset the server idle timer, flip `i`→`o` and slide the
 session expiry (throttled) — `conn.rs:122-129,165-168,247-273`. A heartbeat does none of that.
@@ -237,6 +240,8 @@ while there is input, plus the change to idle). Source:
 |---|---|---|---|
 | Server topic | `{s: serverId}` | `e` events with no `c` (kick/ban, join, leave, access, owner), `gap` for that topic | `protocol.rs:14-18,61-66` |
 | Channel topic | `{s: serverId, c: channelId}` (text **or voice** channel) | `e` message create/edit/delete for that channel, `y` typing and `pin` (v0.24, GEL-116) for that channel. A voice channel's are those of its chat (v0.16, GEL-211; not for a v0.15 app, see `caps` in §1.1). Both clients subscribe every channel of a server they show notifications for, voice channels included, whether or not the chat is on screen | same |
+| Forum topic | `{s: serverId, c: forumId}` | v0.32 (GEL-272): `po` for every post of the forum. It has no `e` events: a post's messages are on the post's topic. The clients subscribe it while the forum is open | `hub/fanout.rs` |
+| Post topic | `{s: serverId, c: postId}` | v0.32: as a channel topic, and `po` for this post. The clients subscribe it for the posts the account follows (the rows of `GET /api/messages/unread` with a `forum_id`) and the open one | same |
 | DM topic | `{s: dmId, c: dmId}` (s == c) | as a channel topic | `conn.rs:383-385,512-551`, `web/src/ws/useGateway.ts:51-65` |
 
 Topic key used by the client for maps: `"c:<channelId>"` if `c` present, else
@@ -339,13 +344,17 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `pin` | `{"op":"pin","s":"<srv-or-dm>","c":"<chan>","m":"<message>","on":true}` | v0.24 (GEL-116): message `m` was pinned in `c`, or with `on: false` its pin was taken away → refetch `GET /api/channels/{c}/pins` if `c` is open. To the subscribers of channel topic `c`, for DMs `s == c`. It has no `n` and is not replayed: refetch also after a gap, a `resync` and a new connection, and when a pinned message is edited or deleted. A sender-only message (GEL-21) sends none. Older clients ignore it | `protocol.rs` (`ServerFrame::Pin`, `LiveFrame::Pin`), `messages/pins.rs` |
 | `vst` | `{"op":"vst","s":"<srv>","c":"<voiceChan>"[,"text":"Raid 🎮"]}` | v0.25 (GEL-162): the status of voice channel `c` is now `text`, without it none. To the sockets that get `c`'s `sig` frames | `fanout.rs` (`deliver_voice`) |
 | `lp` | `{"op":"lp","s":"<srv>","c":"<voiceChan>","u":"<owner>"[,"n":1766000000000]}` | v0.26 (GEL-222): the Live of `u` in `c` has a new preview image, or without `n` none any more (§5.2.6). To the sockets that get `c`'s `sig` frames; not replayed. Older clients ignore it | `fanout.rs` (`deliver_voice`) |
+| `wb`, `wbc` | §6.7 | v0.32 (GEL-284): a change of the whiteboard, someone's cursor on it. Only to sockets that opened the board; not replayed | `whiteboard.rs` |
 | `ns` | `{"op":"ns"}` | notification settings changed on some device, or (v0.21, GEL-203) the default level of one of the account's servers changed → refetch them and the unread rows | `protocol.rs:512-515` |
+| `ds` | `{"op":"ds"}` | v0.32 (GEL-244): the account changed how messages are shown on some device (`PUT /api/me/display-settings`) → refetch `GET /api/me/display-settings`. Older clients ignore it | `protocol.rs` (`ServerFrame::DisplaySettings`) |
 | `rd` | `{"op":"rd","d":[ReadSync,…]}` | read positions moved on another device | `protocol.rs:516-534` |
 | `pm` | `{"op":"pm","m":"dnd","u":"2026-11-15T18:30:00Z"}` | the account's manual presence (#590) changed on some device (`PUT /api/me/presence`) or ran out → show `m` (`auto` \| `idle` \| `dnd` \| `invisible`) until `u` (absent: until changed). Servers older than v0.11 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::PresenceMode`, `UserFrame::PresenceMode`), `presence.rs` |
 | `lc` | `{"op":"lc","l":"en"}` | the account's language changed (`PUT /api/me/locale`) → switch to `l` (`de` \| `en`) and keep it as the device's cached language. Servers older than v0.10 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::Locale`, `UserFrame::Locale`), `profile.rs` (`put_locale`) |
+| `tf` | `{"op":"tf","f":"h12"}` | the account's time format changed (`PUT /api/me/locale`) → write times of day on that clock: `auto` (as the language does), `h12` or `h23`. Servers older than v0.32 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::TimeFormat`, `UserFrame::TimeFormat`), `profile.rs` (`put_locale`) |
 | `pf` | `{"op":"pf","p":ProfileSummary[,"u":"2026-12-21T23:00:00Z"]}` | v0.28 (GEL-278): someone this account shares a DM with changed their profile → patch their rows. v0.29 (GEL-102): also when a friendship with someone who shows their card only to friends began or ended, so `p` is whole or reduced now → also read a profile that is open again (`GET /api/users/{id}`), as after a `k:"m"` event. v0.29 (GEL-106): also when an operator turned the badge on their card on or off. v0.29 (GEL-111): also to the account's own sockets after its own change on any device or the end of its status; only then with `u`, when the status ends (`null`: never, or no status) → take over name, picture and status with that end. Not replayed: read `GET /api/me` again after a reconnect | `protocol.rs` (`ServerFrame::Profile`, `UserFrame::Profile`), `profile.rs` (`publish_changed`) |
 | `jn` | `{"op":"jn","s":"<srv>"}` | v0.10: this account is now a member of server `s`, because its request to join was accepted (protocol-rest-auth §4.7) → refetch the server list and show "Du bist jetzt Mitglied von {name}." | `protocol.rs` (`ServerFrame::Joined`, `UserFrame::Joined`), `directory/requests.rs` (`accept`) |
 | `ra` | `{"op":"ra","s":"<srv>"}` | v0.30 (GEL-160): this account accepted the rules of `s` on some device (protocol-rest-auth §4.3) → `needs_rules: false`, without a refetch | `protocol.rs` (`ServerFrame::RulesAccepted`), `servers/rules.rs` (`accept`) |
+| `ca` | `{"op":"ca","s":"<srv>"[,"c":"<chan>"]}` | v0.32 (GEL-264): this account confirmed on some device the content notice of the channel `c`, or without `c` that of the server `s` itself (protocol-rest-auth §4.3a) → take `c` out of `channel_notices`, or `adult_notice: false`, and refetch the read states for `content_hidden`. Older clients ignore it | `protocol.rs` (`ServerFrame::ContentAcknowledged`), `servers/content_warning.rs` |
 | `jd` | `{"op":"jd","s":"<srv>","n":"Ruderverein"[,"i":"/api/server-icons/…"],"u":"2026-12-29T10:00:00Z"}` | v0.30 (GEL-150): this account's request to join server `s`, named `n` with the icon `i`, was declined; it may ask again from `u` on → read the listings and the own requests (`GET /api/users/me/join-requests`) again and notify. It does not say who declined. Whoever was banned meanwhile gets none. Older clients ignore it, older servers never send it | `protocol.rs` (`ServerFrame::JoinDeclined`, `UserFrame::JoinDeclined`), `directory/own.rs` (`declined`) |
 | `jq` | `{"op":"jq","s":"<srv>","n":3[,"w":{"n":1,"u":<Person>}]}` | v0.10: server `s` now has `n` pending requests to join. Only to the owner and the members holding `moderate_members`, after a new request, a withdrawal, an accept or a decline → set the queue's count badge and refetch the queue if it is open. v0.30 (GEL-146): also when a request ends because its person joined another way, was banned or deleted their account, to everyone who answers when that may have changed (a role, the owner, a join, an unblocked server), and once per server the account answers for when a socket opens (`n` may be 0), so the counts of before a reconnect are gone. `w` announces requests that came in since the last notice: `w.n` how many, `w.u` who asked when it is one person (`{id, name, username, avatar_url}`, with a chosen name style); whoever blocks that person gets no `w`. A server's first request comes with `w` at once, the ones after it together, at most one notice in five minutes → notify as the account's settings for the server say. Older clients ignore `w`, older servers never send it | `protocol.rs` (`ServerFrame::JoinRequests`, `UserFrame::JoinRequests`), `directory/requests.rs` (`publish_queue`) |
 | `fl` | `{"op":"fl","s":"<srv>","n":2}` | v0.20 (GEL-136): server `s` now has `n` open flagged messages. Only to its flag moderators (the owner and the members holding `moderate_members` or `manage_messages`) who can see the flag's channel, after a new flag and after a flag is marked done; `n` counts only the flags in channels the recipient can see → set the count badge of "Gemeldete Nachrichten" and refetch `GET /api/servers/{id}/flags` if it is open | `protocol.rs` (`ServerFrame::Flags`, `UserFrame::Flags`), `servers/flags.rs` (`publish_count`) |
@@ -355,9 +364,13 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `bl` | `{"op":"bl"}` | v0.11 (#565): this account blocked or unblocked someone, on any device → refetch `GET /api/users/me/blocks` and `GET /api/dms` (their `blocked`). Only to the blocker | `protocol.rs` (`ServerFrame::Blocks`, `UserFrame::Blocks`), `blocks/mod.rs` |
 | `nn` | `{"op":"nn"}` | v0.28 (GEL-313): this account's private nicknames changed (one was set or removed, on any device) → refetch `GET /api/me/nicknames`. Only to the account's own sockets; the person named is not told. Older clients ignore it | `protocol.rs` (`ServerFrame::Nicknames`, `UserFrame::Nicknames`), `nicknames.rs` |
 | `pv` | `{"op":"pv"}` | v0.28 (GEL-320): whom this account takes message and friend requests from, or (v0.29, GEL-102) who sees its whole card, changed on any device → refetch `GET /api/privacy` (protocol-rest-auth §5.6). Only to the account's own sockets. Older clients ignore it | `protocol.rs` (`ServerFrame::Privacy`, `UserFrame::Privacy`), `privacy.rs` |
+| `th` | `{"op":"th","n":7}` | GEL-220: this account's themes were saved on some device; `n` is the new `revision` → refetch `GET /api/me/themes/v2`, unless the client already holds that revision. A client with a save of its own on the way looks again once it ends. Not replayed: after a (re)connect or `resync` the clients read the themes again. Only to the account's own sockets. Older clients ignore it | `protocol.rs` (`ServerFrame::Themes`, `UserFrame::Themes`), `themes.rs` |
 | `so` | `{"op":"so"}` | v0.31 (GEL-189, GEL-192): the account arranged its servers anew on some device, their order or their folders → refetch `GET /api/servers`. Only to the account's own sockets, and only when something changed. Older clients ignore it | `protocol.rs` (`ServerFrame::Rail`, `UserFrame::Rail`), `servers/rail.rs` |
 | `sc` | `{"op":"sc"}` | v0.23 (GEL-96): this account's scheduled messages changed (one was added, edited, deleted, sent or failed) → refetch `GET /api/me/scheduled`. Older clients ignore it | `protocol.rs` (`ServerFrame::Scheduled`, `UserFrame::Scheduled`), `messages/scheduled.rs` |
-| `bm` | `{"op":"bm"[,"n":{"id":"<uuid>","message":"<message>","channel":"<chan>"[,"server":"<srv>"][,"voice_chat":true],"from":Author,"excerpt":"…","at":ts}]}` | v0.24 (GEL-120): this account's saved messages changed → refetch `GET /api/me/bookmarks/marks`, and the list if it is open. With `n` a reminder is due: announce it as a direct message, also for the conversation in front; a click opens the message. `from` wrote the message, `excerpt` is in the account's language, `voice_chat` says that the channel is a voice channel. Each notice is sent once and not replayed: a client that missed it finds the bookmark `due`. Older clients ignore it | `protocol.rs` (`ServerFrame::Bookmarks`, `UserFrame::Bookmarks`), `messages/bookmarks.rs` |
+| `bm` | `{"op":"bm"[,"n":{"id":"<uuid>","message":"<message>","channel":"<chan>"[,"server":"<srv>"][,"voice_chat":true],"from":Author,"excerpt":"…","at":ts}]}` | v0.24 (GEL-120): this account's saved messages changed → refetch `GET /api/me/bookmarks/marks`, and the list if it is open. With `n` a reminder is due: announce it as a direct message, also for the conversation in front; a click opens the message. `from` wrote the message, `excerpt` is in the account's language and empty behind a content notice the account has not confirmed (v0.32, GEL-264), `voice_chat` says that the channel is a voice channel. Each notice is sent once and not replayed: a client that missed it finds the bookmark `due`. Older clients ignore it | `protocol.rs` (`ServerFrame::Bookmarks`, `UserFrame::Bookmarks`), `messages/bookmarks.rs` |
+| `po` | `{"op":"po","s":"<srv>","c":"<forum>","p":"<post>"[,"x":true]}` | v0.32 (GEL-272): post `p` of forum `c` is new or changed: its title, tags, first message, state or number of replies → refetch `GET /api/posts/{p}` or the list. To the subscribers of the forum's and of the post's topic. With `x` it was deleted, and it goes to every socket with a topic of the server whose account sees the forum. Not replayed: refetch also after a gap, a `resync` and a new connection | `protocol.rs` (`ServerFrame::Post`), `live.rs` (`publish_post`) |
+| `fp` | `{"op":"fp"}` | v0.32: the posts this account follows changed on some device, or one it follows is active again after 30 quiet days → refetch `GET /api/messages/unread` and subscribe the topics of its posts | `protocol.rs` (`UserFrame::FollowedPosts`), `forums/posts.rs` |
+| `mp` | `{"op":"mp","s":"<srv>","c":"<forum>","t":"<title>","d":Message}` | v0.32: a message this account is to hear of in a post whose topic its clients do not have: one that names it personally in a post it does not follow, or the reply that wakes a followed post after 30 quiet days. `d.channel_id` is the post → notify as for a mention. Not replayed; a mention is in `GET /api/me/mentions` | `protocol.rs` (`PostMention`), `forums/posts.rs` |
 | `nf` | `{"op":"nf","front":["<chan>"],"native":true}` | v0.15 (GEL-125): who announces this account's messages. `front`: the conversations its clients show in front (from their `f` with `c`), `native`: a client with `n:true` is connected. Sent to every socket of the account when that changes, and to a socket right after it connects while either is set; a socket that hears none has the empty state. A client shows no system notification for a conversation in `front`, and a browser tab none while `native` is true: the native app announces | `protocol.rs` (`ServerFrame::Notifiers`, `UserFrame::Notifiers`), `live.rs` (`set_notifier`, `publish_notifiers`), `conn.rs` |
 | `vr` | `{"op":"vr","s":"<srv>","c":"<chan>"[,"to":"<chan>"][,"r":"afk"]}` | v0.20 (GEL-145): a moderator took this socket's seat in `c`; the server dropped it already. Without `to`: disconnected → end the call without `l`, notice "A moderator disconnected you from {channel}". With `to`: moved → end the call without `l` and send `j` for `to` at once, keeping the own mute and deafen. With `r` `"afk"` (v0.25, GEL-198) the server moved the user for inactivity (§5.2.4): the notice is "You were moved to {channel} for inactivity." and the client is idle at once; a v0.24 client shows the moderator's notice. With `r` `"call_closed"` (v0.32, GEL-322) the call of a DM or group is closed to the user (§5.2.6). Only to the sockets that held the seat. Older clients ignore it | `protocol.rs` (`ServerFrame::VoiceRemoved`), `hub/fanout.rs`, `servers/voice_moderation.rs` |
 | `rg` | `{"op":"rg","s":"<srv>","c":"<chan>"[,"n":{"id":"<uuid>","at":ts,"u":{"id","name","avatar_url"}[,"q":true]}]}` | v0.25 (GEL-202): `u` rings this account into the voice channel `c` (§5.2.3): show the notice for two minutes. `q`: no sound and no system notification. `id` and `at` are those of its push. Without `n` the ring was answered on some device: take its notice down. Older clients ignore it | `protocol.rs` (`ServerFrame::Ring`, `UserFrame::Ring`), `servers/ring.rs` |
@@ -365,7 +378,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `cs` | `{"op":"cs","c":"<conv>","left":<ms>,"people":{"<user>":"ringing"\|"declined"\|"limited"}}` | v0.32 (GEL-322): to who started the call in `c`: whom it rings, complete each time. `left`: how long it still rings; whoever is `ringing` after that did not answer. `limited`: not rung, because the same caller rang them within two minutes. Older clients ignore it | `protocol.rs` (`ServerFrame::CallStatus`, `UserFrame::CallStatus`), `dms/calls.rs` |
 | `ev` | `{"op":"ev","n":{"id":"<uuid>","k":"started","event":"<uuid>","server":"<srv>","channel":"<voiceChan>","title":"…","server_name":"…","voice":"Sofa","starts_at":ts,"at":ts[,"q":true]}}` | v0.32 (GEL-280): an event this account is going to `started`, `moved` (`starts_at` is the new start) or was `cancelled` (protocol-rest-auth §4.9). Announce it; at the start with the way into the voice channel. `q`: only the popup, no sound and no system notification. `id` is that of its push. Only to sockets that know `events` (§1.1) | `protocol.rs` (`ServerFrame::EventNews`, `UserFrame::EventNews`), `servers/events.rs` |
 
-`ns`, `rd`, `lc`, `pm`, `jn`, `ra`, `jd`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `nn`, `pv`, `so`, `sc`, `bm`, `nf`, `rg`, `cr`, `cs`, `ev` (§1.1), `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn`, `ra`, `jd` and `jq` are best effort: they are not replayed (v0.30: the count is sent again when a socket opens, a missed `w` is not), `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
+`ns`, `ds`, `rd`, `lc`, `pm`, `jn`, `ra`, `ca`, `jd`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `nn`, `pv`, `th`, `so`, `sc`, `bm`, `nf`, `rg`, `cr`, `cs`, `ev` (§1.1), `fp`, `mp`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn`, `ra`, `ca`, `jd` and `jq` are best effort: they are not replayed (v0.30: the count is sent again when a socket opens, a missed `w` is not), `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
 
 ### 3.1 Error codes on `/ws`
 
@@ -404,6 +417,7 @@ Leaving a server voluntarily also sends `err` `not_found` with `s` (`servers/mod
 | `latest_order` | i64 \| `null` | |
 | `unread_count` | i64 | |
 | `mention_count` | i64 | |
+| `content_hidden` | bool | v0.32 (GEL-264), protocol-rest-auth §7 |
 
 Apply forward-only (`web/src/messages/readState.ts:280-330`): compare by
 `membership_at` (newer wins), then `read_order`, then `latest_order`; for rows
@@ -1014,6 +1028,43 @@ default themes "Gelabber Dunkel" / "Gelabber Hell" (`web/src/theme/defaults.json
 | enter | from opacity 0, translate `0 -6px` to rest, 180 ms `cubic-bezier(0.2, 0.8, 0.2, 1)` (`--lr-dur`, `--lr-ease-enter`); 0 ms under reduced motion. Exit is instant (element removed). The `restored` pill re-enters (new React `key`), the offline→reconnecting swap does not |
 | resulting height | 6 + 17.55 + 6 + 2 = ≈ 31.5 px |
 
+### 6.7 The whiteboard (`wb`, `wbc`; v0.32, GEL-284)
+
+Only a socket that opened a server's board gets its frames, so clients before
+v0.32 get none. The elements are read and written with REST
+(protocol-rest-auth §4.10); how a client keeps its copy is in
+ui-whiteboard §4.1.
+
+Client → server:
+
+| Frame | Meaning |
+|---|---|
+| `{"op":"wb","s":"<srv>","on":true}` | opens the board; every member may. Again after each reconnect and `resync`. |
+| `{"op":"wb","s":"<srv>","on":false}` | closes it; so does losing the server or the socket |
+| `{"op":"wbc","s":"<srv>","x":12,"y":-40}` | the pointer's place in board units, both from -100000 to 100000. Ignored without the board open |
+
+Server → client:
+
+| Frame | Meaning |
+|---|---|
+| `{"op":"wb","s","n":7,"on":true}` | the board is open; `n` is its revision now |
+| `{"op":"wb","s","n":8,"set":<Element>}` | an element is new, back or changed |
+| `{"op":"wb","s","n":9,"del":"<id>"}` | an element is gone |
+| `{"op":"wb","s","n":10,"reset":true}` | the board was cleared, or everything of a deleted account left it: read it again |
+| `{"op":"wbc","s","u":"<user>","x":12,"y":-40}` | someone's cursor, the own devices' too |
+| `{"op":"wbc","s","u":"<user>"}` | it is gone: they closed the board on that device |
+| `{"op":"err","e":"not_found"\|"server_blocked","r":"whiteboard","s"}` | the board was not opened. No subscription is concerned |
+
+`n` is the board's revision: each change raises it by one. Frames are sent once
+the change is stored; two of them can arrive in the wrong order, and one can be
+missing.
+
+**Cursors** are relayed, never stored, and never in the replay log. A person's
+go out at most 10 times a second over all their sockets, further ones are
+dropped. They have a budget of their own (`WS_CURSOR`, 600/min, burst 10); past
+it they cost a token of the frame budget and are dropped. While the account is
+invisible (§6.1) none goes out, and none reaches someone the person blocked.
+
 ---
 
 ## 7. Voice session: gateway + media together (web `voice/session.ts`)
@@ -1269,7 +1320,7 @@ Voice connection states exposed to UI (`web/src/voice/voiceStore.ts:16-21`):
    - notifications: last-visited ("remembered") server `{s}` + every **text** channel `{s,c}` of it + every DM `{s:dm,c:dm}` from `GET` DM list.
    - media: voice server `{s}` + voice channel `{s,c}` while joined.
    - Mounts `useLiveBridge` (presence/typing/sig → stores, 400 ms typing prune) and `useRealtimeBridge` (events, kick/ban, recovery).
-   - `useReadBridge` (`rd`) and `useNotificationSettingsBridge` (`ns`).
+   - `useReadBridge` (`rd`), `useNotificationSettingsBridge` (`ns`) and `useDisplaySettingsBridge` (`ds`).
 6. Socket opens → subscribes (§1.4) → per topic: replay/gap, `ok`, presence snapshot, voice snapshot → `ready` listeners → recovery round after 0–1000 ms random wait refetches visible histories and lists.
 7. Voice module (`ensureBound`, `session.ts:194-215`) registers `onSig`, `onErr`, `onReady` once.
 

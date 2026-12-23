@@ -6,12 +6,7 @@ import {
   useParams,
   useRouterState,
 } from "@tanstack/react-router";
-import {
-  useEffect,
-  useId,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, type CSSProperties, type ReactNode } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { useUserId } from "../auth/scope.ts";
@@ -77,6 +72,7 @@ import {
   openShortcutSheet,
   useShortcutSheetOpen,
 } from "../components/shortcutSheetOpen.ts";
+import { useListedChannelId } from "../forums/queries.ts";
 
 // After the first screen has settled, so it does not land among the start's
 // own notices; not on the page it would lead to.
@@ -340,6 +336,7 @@ function SelectedServer({
   const { data: server, error, isFetching, refetch } = useServer(serverId);
   const list = useServers();
   const listed = list.data?.find((row) => row.id === serverId);
+  const listedId = useListedChannelId(server, channelId);
   const goneError =
     error instanceof ApiError &&
     (error.code === "not_found" || error.code === "forbidden");
@@ -414,7 +411,7 @@ function SelectedServer({
         sidebar={
           server ? (
             <InServer server={server}>
-              <ChannelSidebar server={server} activeChannelId={channelId} />
+              <ChannelSidebar server={server} activeChannelId={listedId} />
             </InServer>
           ) : (
             <SidebarPlaceholder

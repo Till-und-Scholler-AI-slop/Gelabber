@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import { BlockedFold } from "../blocks/BlockedFold.tsx";
 import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
+import { BotLabel } from "../components/BotLabel.tsx";
 import { FileSummary } from "../components/FileSummary.tsx";
 import { formatFull, formatWhen } from "../components/messageTime.ts";
 import { personName } from "../components/personName.ts";
@@ -112,7 +113,10 @@ export function PinList({
             aria-label={t("menu.label", { name })}
           >
             <p>
-              <strong>{name}</strong>
+              <strong>
+                {name}
+                <BotLabel of={message.author} />
+              </strong>
               <time
                 dateTime={message.created_at}
                 title={formatFull(message.created_at)}

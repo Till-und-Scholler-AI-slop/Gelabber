@@ -846,6 +846,7 @@ fn a_blocked_author_raises_no_notice() {
             "mention_everyone": true, "revision": 1, "created_order": n,
         })),
         r: None,
+        personal: false,
     };
     client.on_gateway(GatewayEvent::Event(created(1, blocked)));
     assert!(client.take_notices().is_empty());
@@ -882,6 +883,7 @@ fn an_edit_that_mentions_me_anew_raises_a_notice() {
             "mentioned_now": now,
         })),
         r: None,
+        personal: false,
     };
     client.on_gateway(GatewayEvent::Event(edited(1, &[Uuid::from_u128(4)])));
     assert!(client.take_notices().is_empty());
@@ -910,6 +912,7 @@ fn an_ownership_move_reads_the_server_again() {
         i: None,
         d: Some(serde_json::json!({"k": k, "owner_id": Uuid::from_u128(1)})),
         r: None,
+        personal: false,
     };
     client.on_gateway(GatewayEvent::Event(event("o")));
     let detail = format!("GET /api/servers/{home} HTTP/1.1");
@@ -1663,6 +1666,7 @@ fn a_profile_changed_while_it_is_read_is_read_again() {
         i: Some(Uuid::from_u128(2)),
         d: Some(serde_json::json!({"k": "m", "profile": change})),
         r: None,
+        personal: false,
     }));
 }
 
@@ -2611,6 +2615,9 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
                     topic: None,
                     user_limit: None,
                     audio_quality: AudioQuality::Standard,
+                    content_warning: None,
+                    require_tag: false,
+                    tags: Default::default(),
                 };
                 c.spawn(async move {
                     client.create_channel(server, new).await;
@@ -2804,6 +2811,78 @@ fn recover(client: &Client) {
     client.spawn(async move {
         this.recover().await;
     });
+}
+
+const THEMES: &str = "/api/me/themes/v2";
+
+fn themes(revision: i64, active: &str) -> ThemeDocument {
+    ThemeDocument {
+        revision,
+        active: active.into(),
+        ..Default::default()
+    }
+}
+
+fn themes_json(revision: i64, active: &str) -> String {
+    serde_json::to_string(&themes(revision, active)).unwrap()
+}
+
+fn active_theme(client: &Client) -> String {
+    client.with_state(|s| s.themes.as_ref().unwrap().active.clone())
+}
+
+/// Another device changed the themes while the socket was down: its `th`
+/// reached nobody here, so the reconnect reads them (GEL-220).
+#[test]
+fn a_reconnect_shows_the_themes_changed_meanwhile() {
+    let (url, _held, release) =
+        holding_first_read(THEMES, themes_json(3, "nord"), themes_json(3, "nord"));
+    release.send(()).unwrap();
+    let client = Client::new(&url).unwrap();
+    client.write(|s| s.themes = Some(themes(2, "dark")));
+    recover(&client);
+    wait("the themes were not read again", || {
+        active_theme(&client) == "nord"
+    });
+}
+
+/// A reconnect during a save does not replace what is being saved; a save
+/// that fails, as on a conflict with the missed change, then shows it.
+#[test]
+fn a_reconnect_waits_for_a_themes_save_on_its_way() {
+    let (url, held, release) =
+        holding_first_read(THEMES, themes_json(3, "nord"), themes_json(3, "nord"));
+    release.send(()).unwrap();
+    let client = Client::new(&url).unwrap();
+    client.write(|s| {
+        s.themes = Some(themes(2, "dark"));
+        s.ops.insert("themes".into(), OpState::Pending);
+    });
+    recover(&client);
+    wait("the reconnect never ended", || !client.busy());
+    assert!(held.try_recv().is_err(), "read during the save");
+    assert_eq!(active_theme(&client), "dark");
+
+    // This server answers every PUT with an error.
+    client.save_themes(themes(2, "gruvbox"));
+    wait("the missed change was never read", || {
+        active_theme(&client) == "nord"
+    });
+}
+
+/// A save that ended while the reconnect's read was on its way stays.
+#[test]
+fn a_reconnects_late_themes_do_not_undo_a_newer_save() {
+    let (url, held, release) =
+        holding_first_read(THEMES, themes_json(2, "dark"), themes_json(3, "nord"));
+    let client = Client::new(&url).unwrap();
+    client.write(|s| s.themes = Some(themes(2, "dark")));
+    recover(&client);
+    held.recv_timeout(Duration::from_secs(5)).unwrap();
+    client.write(|s| s.themes = Some(themes(3, "nord")));
+    release.send(()).unwrap();
+    wait("the held read never ended", || !client.busy());
+    assert_eq!(active_theme(&client), "nord");
 }
 
 /// A read of the server list that left before a join and answers after

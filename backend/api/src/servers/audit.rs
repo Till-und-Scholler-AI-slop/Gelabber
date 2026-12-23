@@ -89,6 +89,9 @@ pub enum Action {
     ChannelCreate,
     ChannelUpdate,
     ChannelDelete,
+    /// A post deleted with its replies (GEL-272): the user is its author,
+    /// the target its title.
+    PostDelete,
     /// Likewise; the changes name the `category` when it is another one.
     ChannelMove,
     /// An invite made; the changes name the `roles` it gives (GEL-127).
@@ -131,10 +134,18 @@ pub enum Action {
     ServerTemplateDelete,
     /// "Ask everyone again" for the rules (GEL-160).
     ServerRulesAskAgain,
+    /// Everything on the whiteboard removed (GEL-284).
+    ServerWhiteboardClear,
+    /// A bot of the server (GEL-292), the user: created, its name or picture
+    /// changed, given a new token, deleted.
+    ServerBotCreate,
+    ServerBotUpdate,
+    ServerBotToken,
+    ServerBotDelete,
 }
 
 impl Action {
-    pub const ALL: [Action; 49] = [
+    pub const ALL: [Action; 55] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -162,6 +173,7 @@ impl Action {
         Self::ChannelCreate,
         Self::ChannelUpdate,
         Self::ChannelDelete,
+        Self::PostDelete,
         Self::ChannelMove,
         Self::InviteCreate,
         Self::InviteRevoke,
@@ -184,6 +196,11 @@ impl Action {
         Self::ServerTemplateSync,
         Self::ServerTemplateDelete,
         Self::ServerRulesAskAgain,
+        Self::ServerWhiteboardClear,
+        Self::ServerBotCreate,
+        Self::ServerBotUpdate,
+        Self::ServerBotToken,
+        Self::ServerBotDelete,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -215,6 +232,7 @@ impl Action {
             Self::ChannelCreate => "channel.create",
             Self::ChannelUpdate => "channel.update",
             Self::ChannelDelete => "channel.delete",
+            Self::PostDelete => "channel.post_delete",
             Self::ChannelMove => "channel.move",
             Self::InviteCreate => "invite.create",
             Self::InviteRevoke => "invite.revoke",
@@ -237,6 +255,11 @@ impl Action {
             Self::ServerTemplateSync => "server.template_sync",
             Self::ServerTemplateDelete => "server.template_delete",
             Self::ServerRulesAskAgain => "server.rules_ask_again",
+            Self::ServerWhiteboardClear => "server.whiteboard_clear",
+            Self::ServerBotCreate => "server.bot_create",
+            Self::ServerBotUpdate => "server.bot_update",
+            Self::ServerBotToken => "server.bot_token",
+            Self::ServerBotDelete => "server.bot_delete",
         }
     }
 }

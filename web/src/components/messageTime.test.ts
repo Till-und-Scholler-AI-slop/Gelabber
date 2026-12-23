@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { setLocale } from "../i18n/locale.ts";
+import { setLocale, setTimeFormat } from "../i18n/locale.ts";
 import {
   dayLabel,
   formatFull,
@@ -9,7 +9,10 @@ import {
   formatWhen,
 } from "./messageTime.ts";
 
-afterEach(() => setLocale("de", { persist: false }));
+afterEach(() => {
+  setLocale("de", { persist: false });
+  setTimeFormat("auto");
+});
 
 describe("formatWhen", () => {
   const now = new Date(2026, 10, 8, 18, 0);
@@ -76,5 +79,62 @@ describe("a time in a message (GEL-338)", () => {
     expect(formatMomentFull(soon)).toMatch(
       /^Freitag, 20\. November 2026 um 20:00 \S+$/,
     );
+  });
+});
+
+describe("the account's time format (GEL-260)", () => {
+  const now = new Date(2026, 10, 8, 18, 0);
+  const sent = new Date(2026, 10, 5, 14, 2);
+  const read = () => [
+    formatWhen(sent.toISOString(), now),
+    formatFull(sent.toISOString()),
+    formatMoment(sent.getTime() / 1000, "t", now),
+    formatMoment(sent.getTime() / 1000, "f", now),
+  ];
+
+  it.each(["auto", "h23"] as const)("%s keeps 24 hours", (format) => {
+    setTimeFormat(format);
+    expect(read()).toEqual([
+      "05.11., 14:02",
+      "Donnerstag, 5. November 2026 um 14:02",
+      "14:02",
+      "Do., 5. Nov., 14:02",
+    ]);
+    setLocale("en", { persist: false });
+    // ICU versions differ on the comma after the weekday.
+    expect(
+      read().map((text) =>
+        text.replace("Thursday,", "Thursday").replace("Thu,", "Thu"),
+      ),
+    ).toEqual([
+      "05/11, 14:02",
+      "Thursday 5 November 2026 at 14:02",
+      "14:02",
+      "Thu 5 Nov, 14:02",
+    ]);
+  });
+
+  it("h12 writes 12 hours", () => {
+    setTimeFormat("h12");
+    expect(read()).toEqual([
+      "05.11., 2:02 PM",
+      "Donnerstag, 5. November 2026 um 2:02 PM",
+      "2:02 PM",
+      "Do., 5. Nov., 2:02 PM",
+    ]);
+    expect(formatMomentFull(sent.getTime() / 1000)).toMatch(
+      /^Donnerstag, 5\. November 2026 um 2:02 PM \S+$/,
+    );
+    setLocale("en", { persist: false });
+    expect(
+      read().map((text) =>
+        text.replace("Thursday,", "Thursday").replace("Thu,", "Thu"),
+      ),
+    ).toEqual([
+      "05/11, 2:02 pm",
+      "Thursday 5 November 2026 at 2:02 pm",
+      "2:02 pm",
+      "Thu 5 Nov, 2:02 pm",
+    ]);
   });
 });

@@ -17,7 +17,9 @@
 //!    on them and their previews cascade). With `deletion_keep_messages`
 //!    only those nobody else reads (`sender_only`) and the lines that they
 //!    joined a server (GEL-138), which hold their name: the rest stays for
-//!    the others, under the tombstone of step 4;
+//!    the others, under the tombstone of step 4. A forum post it opened
+//!    (GEL-272) goes once no message is left in it; with replies of others
+//!    it stays with its title;
 //! 2. its DM channels whose other side is gone or under deletion too, and
 //!    message requests, with both sides' messages; the peer is told the way
 //!    a new DM is announced (`op: "dm"`), so its list reloads without it. A
@@ -60,12 +62,12 @@ use crate::avatars::{self, ImageKind};
 use crate::directory;
 use crate::error::{ApiError, OwnedServer};
 use crate::gateway::protocol::UserFrame;
-use crate::gateway::{Recheck, delivery};
+use crate::gateway::{Recheck, WhiteboardChange, delivery};
 use crate::i18n::Locale;
 use crate::mail::Mail;
 use crate::operator::servers::{mail_transferred, recipient};
 use crate::servers::stats::{self, Tally};
-use crate::servers::{self, ServerRemoval, membership, moderation};
+use crate::servers::{self, ServerRemoval, membership, moderation, whiteboard};
 use crate::state::{AppState, Worker};
 
 /// How often the worker looks for deleted accounts without being woken.
@@ -98,8 +100,9 @@ pub async fn owned_servers(
     user_id: Uuid,
 ) -> Result<Vec<OwnedServer>, ApiError> {
     Ok(sqlx::query_as::<_, OwnedServer>(
-        "SELECT s.id, s.name, count(m.user_id) AS member_count \
+        "SELECT s.id, s.name, count(u.id) AS member_count \
          FROM servers s LEFT JOIN server_members m ON m.server_id = s.id \
+         LEFT JOIN users u ON u.id = m.user_id AND u.kind = 'person' \
          WHERE s.owner_id = $1 GROUP BY s.id, s.name ORDER BY s.created_at, s.id",
     )
     .bind(user_id)
@@ -558,6 +561,13 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
         }
     }
 
+    let Some((mut tx, _)) = begin(state, user_id).await? else {
+        return Ok(false);
+    };
+    let posts = crate::forums::posts::remove_empty(&mut tx, user_id, None).await?;
+    tx.commit().await?;
+    crate::forums::posts::announce_removed(state, &posts).await;
+
     // 2. DM channels nobody stays in, and message requests, one per
     // transaction.
     loop {
@@ -597,7 +607,7 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
             delivery::enqueue_dm(&mut tx, peer, channel_id).await?;
         }
         tx.commit().await?;
-        state.gateway.drop_channel_log(channel_id).await;
+        state.gateway.drop_channel_logs(&[channel_id]).await;
         state
             .gateway
             .announce_recheck(Recheck::Channel(channel_id))
@@ -625,6 +635,23 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
         tx.commit().await?;
         crate::dms::group::after_leaving(state, left).await;
         info!(%user_id, %channel_id, "deleted account left a group");
+    }
+
+    // What they drew on whiteboards (GEL-284), one board per transaction.
+    // Whoever has it open reads it again.
+    loop {
+        let Some((mut tx, _)) = begin(state, user_id).await? else {
+            return Ok(false);
+        };
+        let board = whiteboard::forget_author(&mut tx, user_id).await?;
+        tx.commit().await?;
+        let Some((server_id, revision)) = board else {
+            break;
+        };
+        state
+            .gateway
+            .publish_whiteboard(server_id, revision, WhiteboardChange::Reset(true))
+            .await;
     }
 
     // 3. Uploads not bound to a message.
@@ -773,11 +800,12 @@ const TOMBSTONE_KEEPS: &[&str] = &[
 ];
 
 /// The references to `users` that stay on a tombstone, as
-/// `(table, column)`: kept messages and their files, the memberships of
+/// `(table, column)`: kept messages, posts and their files, the memberships of
 /// kept DMs, and the owner of a server, which an account under deletion
 /// never is ([`mark_deleted`]).
 pub const KEPT_REFERENCES: &[(&str, &str)] = &[
     ("messages", "author_id"),
+    ("posts", "author_id"),
     ("attachments", "uploader_id"),
     ("channel_members", "user_id"),
     ("servers", "owner_id"),

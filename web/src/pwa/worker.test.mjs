@@ -22,9 +22,9 @@ const appPages = [
 const origin = "https://gelabber.example";
 // The cache name under which browsers keep their copy of offline.html, and
 // the page it was last raised for. See the test at the end of this file.
-const OFFLINE_CACHE = "gelabber-pwa-offline-v4";
+const OFFLINE_CACHE = "gelabber-pwa-offline-v5";
 const OFFLINE_PAGE_SHA256 =
-  "814eabd943459f9824abead24ac6b6ababa83973d948df51819e172dc65ebed3";
+  "b3baa70bcc8b9fccfbde47f945922448be8d99913011164b9ea13d2e223132a7";
 
 function appWindow(path, state = {}) {
   const client = {
@@ -850,6 +850,7 @@ describe("PWA push: read elsewhere and mark as read", () => {
       headers: {
         "Content-Type": "application/json",
         "X-CSRF-Token": "token-1",
+        "X-Gelabber-Knows": "forums",
       },
       body: JSON.stringify({ message_id: "m2" }),
     });

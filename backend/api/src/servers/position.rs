@@ -3,8 +3,8 @@
 //! managers who move something at once then keep each other's moves.
 //!
 //! A channel stands among its siblings: those of its category or, without
-//! one, the channels of its kind without one. The clients list text channels
-//! and voice channels without a category apart.
+//! one, those without one that the clients list with it: voice channels
+//! apart, text channels and forums together.
 
 use std::collections::HashSet;
 
@@ -25,7 +25,7 @@ use crate::state::AppState;
 
 use super::access;
 use super::audit::{self, Action, Changes, Entry};
-use super::channel::{self, Channel};
+use super::channel::{self, Channel, ChannelKind};
 use super::membership;
 use super::permissions::Permission;
 use super::{validate, visible_to};
@@ -106,7 +106,8 @@ async fn move_channel(
     let beside = |other: &Channel| {
         other.id != channel_id
             && other.category_id == category_id
-            && (category_id.is_some() || other.kind == moved.kind)
+            && (category_id.is_some()
+                || (other.kind == ChannelKind::Voice) == (moved.kind == ChannelKind::Voice))
     };
     let siblings: HashSet<Uuid> = channels
         .iter()

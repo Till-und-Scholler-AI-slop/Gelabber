@@ -64,7 +64,7 @@ const SESSION_ROW: &str = concat!(
          (u.last_seen_on < current_date OR u.retention_delete_on IS NOT NULL) AS use_unrecorded \
      FROM sessions s JOIN users u ON u.id = s.user_id \
      WHERE s.token_hash = $1 AND s.expires_at > now() AND u.disabled_at IS NULL \
-         AND u.deactivated_at IS NULL AND u.deleted_at IS NULL"
+         AND u.deactivated_at IS NULL AND u.deleted_at IS NULL AND u.kind = 'person'"
 );
 
 #[derive(sqlx::FromRow)]
@@ -358,6 +358,9 @@ pub struct CurrentSession {
     /// The account's use today is not recorded yet, or a deletion is
     /// scheduled (`account::retention`): this use records it.
     pub use_unrecorded: bool,
+    /// The one server of a bot (GEL-292), whose token `hash` is of. `None`
+    /// for a person's session, a row of `sessions`.
+    pub bot: Option<Uuid>,
 }
 
 impl CurrentSession {
@@ -385,9 +388,15 @@ impl CurrentSession {
         lock_wait: Duration,
     ) -> Result<Option<sqlx::Transaction<'a, sqlx::Postgres>>, ApiError> {
         let mut tx = db.begin().await?;
-        let exists = tokio::time::timeout(lock_wait, self.lock_row(&mut tx))
-            .await
-            .map_err(|_| ApiError::Internal("session lock timed out".into()))??;
+        // A bot waits for its server's row, which the socket's check of any
+        // member waits for without a bound.
+        let exists = if self.bot.is_some() {
+            self.lock_row(&mut tx).await?
+        } else {
+            tokio::time::timeout(lock_wait, self.lock_row(&mut tx))
+                .await
+                .map_err(|_| ApiError::Internal("session lock timed out".into()))??
+        };
         Ok(exists.map(|_| tx))
     }
 
@@ -399,6 +408,9 @@ impl CurrentSession {
     /// later in the same transaction (`presence::restore`) can still meet
     /// them in a deadlock; disabling tries again then.
     async fn lock_row(&self, db: &mut sqlx::PgConnection) -> Result<Option<Vec<u8>>, ApiError> {
+        if let Some(server_id) = self.bot {
+            return crate::bots::lock_row(db, &self.hash, server_id).await;
+        }
         Ok(sqlx::query_scalar(
             "SELECT s.token_hash FROM sessions s JOIN users u ON u.id = s.user_id \
              WHERE s.token_hash = $1 AND s.user_id = $2 AND s.expires_at > now() \
@@ -438,12 +450,14 @@ pub async fn lookup(db: &PgPool, raw: &str) -> Result<Option<CurrentSession>, Ap
         expires_at: row.expires_at,
         id: row.session_id,
         use_unrecorded: row.use_unrecorded,
+        bot: None,
     }))
 }
 
 /// The session `limits::gate` looked up for this request, `None` when the
 /// cookie matches no live one. Mutations under `/api` carry it, so their
-/// extractors do not query the session a second time.
+/// extractors do not query the session a second time. Every request with a
+/// bot's token carries it too (`bots::authenticate`).
 #[derive(Debug, Clone)]
 pub struct Resolved(pub Option<CurrentSession>);
 
@@ -460,6 +474,10 @@ async fn session_of(
     let Some(mut session) = session else {
         return Ok(None);
     };
+    // A bot's token has no end to move (`bots`).
+    if session.bot.is_some() {
+        return Ok(Some(session));
+    }
     let renewed = renew(state, &session, Device::from_headers(&parts.headers)).await;
     // Also when the end cannot move: a session at its absolute end
     // (`API_SESSION_TTL_HOURS`) is used without being renewed.
@@ -650,6 +668,8 @@ pub async fn end_reason(state: &AppState, hash: &[u8], user_id: Uuid) -> EndReas
         Ok(Ok(Some((_, true, _)))) => EndReason::Deleted,
         Ok(Ok(Some((true, _, _)))) => EndReason::Disabled,
         Ok(Ok(Some((_, _, true)))) => EndReason::SignedOut,
+        // A bot whose server was deleted (GEL-292) went with it.
+        Ok(Ok(None)) => EndReason::Deleted,
         _ => EndReason::Expired,
     }
 }

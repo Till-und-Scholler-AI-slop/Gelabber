@@ -7,6 +7,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
 import { useUserId } from "../auth/scope.ts";
+import { peopleCount } from "./roles.ts";
 import type { ServerDetail } from "./types.ts";
 
 const SHOWN_MS = 30 * 24 * 60 * 60 * 1000;
@@ -68,7 +69,7 @@ export function firstSteps(
 ): { step: FirstStep; done: boolean }[] | null {
   if (kept?.hidden || !offered(server, now)) return null;
   const steps = [
-    { step: "invite", done: server.members.length > 1 },
+    { step: "invite", done: peopleCount(server) > 1 },
     { step: "picture", done: Boolean(server.icon_url) },
     { step: "welcome", done: Boolean(server.welcome) },
     {

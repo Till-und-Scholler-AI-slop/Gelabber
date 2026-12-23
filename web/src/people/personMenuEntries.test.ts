@@ -32,7 +32,7 @@ const actions = (): PersonMenuActions => ({
 const context = (
   change: Partial<PersonMenuContext> = {},
 ): PersonMenuContext => ({
-  person: { id: "bea", name: "Bea", deleted: false },
+  person: { id: "bea", name: "Bea", deleted: false, bot: false },
   self: false,
   relation: "none",
   blocked: false,
@@ -114,8 +114,19 @@ describe("personMenuEntries", () => {
 
   it("has no menu for a deleted account", () => {
     expect(
-      entriesFor({ person: { id: "x", name: "", deleted: true } }),
+      entriesFor({ person: { id: "x", name: "", deleted: true, bot: false } }),
     ).toEqual([]);
+  });
+
+  it("offers for a bot what one can do with it (GEL-292)", () => {
+    expect(
+      entriesFor({
+        person: { id: "x", name: "Wetter", deleted: false, bot: true },
+        surface: "server-channel",
+        canWrite: true,
+        moderation: { timedOut: false },
+      }),
+    ).toEqual(["Profil", "Erwähnen", "Blockieren", "—", "Auszeit …"]);
   });
 
   it("drops messaging and friendship for someone blocked", () => {

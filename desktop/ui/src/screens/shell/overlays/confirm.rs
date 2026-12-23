@@ -77,7 +77,16 @@ pub enum ConfirmAction {
         server: Uuid,
         category: Uuid,
     },
+    /// A post with every reply (GEL-272).
+    DeletePost {
+        forum: Uuid,
+        post: Uuid,
+    },
     LeaveServer {
+        server: Uuid,
+    },
+    /// Everything off the server's whiteboard (GEL-284).
+    ClearWhiteboard {
         server: Uuid,
     },
     /// Leaves a group of friends (GEL-311).
@@ -725,14 +734,6 @@ fn ask(
     answer
 }
 
-/// Whether leaving `server` must also leave the page.
-fn in_server(route: &Route, server: Uuid) -> bool {
-    matches!(
-        route,
-        Route::Server(id) | Route::Channel(id, _) | Route::ServerSettings(id) if *id == server
-    )
-}
-
 fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
     match *action {
         ConfirmAction::Kick {
@@ -765,13 +766,15 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
         ConfirmAction::DeleteCategory { server, category } => {
             app.client.delete_category(server, category)
         }
+        ConfirmAction::DeletePost { forum, post } => app.client.delete_post(forum, post),
         ConfirmAction::LeaveServer { server } => {
             crate::screens::shell::leave_server(ctx, app.client, server);
             app.client.leave_server(server);
-            if in_server(app.nav.route(), server) {
+            if app.nav.route().server() == Some(server) {
                 app.nav.replace("/");
             }
         }
+        ConfirmAction::ClearWhiteboard { server } => app.client.clear_whiteboard(server),
         ConfirmAction::LeaveGroup { group } => {
             app.client.leave_group(group);
             if *app.nav.route() == Route::Dm(group) {
@@ -802,25 +805,5 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
             }
             crate::platform::open_link(ctx, link.href());
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::in_server;
-    use crate::route::Route;
-    use uuid::Uuid;
-
-    /// Leaving a server leaves its pages, and only its pages: from the
-    /// rail, another server's page or the DMs stay open.
-    #[test]
-    fn leaving_another_server_keeps_the_route() {
-        let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
-        assert!(in_server(&Route::Channel(a, c), a));
-        assert!(in_server(&Route::Server(a), a));
-        assert!(in_server(&Route::ServerSettings(a), a));
-        assert!(!in_server(&Route::Channel(b, c), a));
-        assert!(!in_server(&Route::Server(b), a));
-        assert!(!in_server(&Route::Dms, a));
     }
 }

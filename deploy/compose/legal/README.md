@@ -55,6 +55,16 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   person's data export contains the calls they started and the ones they
   missed. To ring a phone the server sends a push message with the name of
   who calls. The calls run over your own media server and are not recorded.
+- **Whiteboards of servers:** each server has a board on which its members
+  draw lines, notes, rectangles and arrows. The server stores every element
+  with who drew it and when, until it is erased or someone with "Manage
+  server" clears the board; nothing expires on its own. An erased element
+  loses its content at once. Everyone who may see the server sees the board
+  and who drew what. Where someone points is passed on only to the people who
+  have the board open at that moment, with their name, and is never stored.
+  The audit log keeps for 90 days who cleared the board, not what was on it.
+  Deleting the account deletes the person's elements. The data export
+  contains them.
 - **Saved messages and reminders:** for each message a person saves for
   themselves, the server stores which one it is, when they saved it and the
   time of a reminder if they set one. It stores no copy of the message. The
@@ -79,6 +89,13 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   out or changes the account, and after ten minutes; if the app is closed by
   then, when it next opens. The server gets them only when the person sends
   the message.
+- **Content notices:** a channel can warn of spoilers or adult content, and a
+  server can be marked "18+". When a person confirms such a notice, the
+  server stores which channel or server it was, what the notice warned of
+  and when. "I am 18 or older" is the person's own statement: the server asks
+  for no date of birth and checks nothing. Only the person sees their
+  confirmations. They stay until the channel, the server or the account is
+  deleted. The data export contains them.
 - **Nicknames for friends:** a person can store a name of their own for a
   friend. Only they see it; the friend is not told. The server stores it
   until the person removes it, also after the friendship ends, and deletes
@@ -96,6 +113,14 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   them with the name, the picture or the profile, for the name also someone
   the person blocks. They stay until the person changes them or the account
   is deleted. The data export contains them.
+- **How messages are shown:** a person can choose whether GIFs play on their
+  own and whether they see link previews and reactions. The server stores
+  the three choices until the person changes them or their account is
+  deleted, and their browser keeps a copy. Only the person sees them. The
+  data export contains them.
+- **Time format:** a person can choose a 12-hour or a 24-hour clock. The
+  server stores the choice with the account's language until the account is
+  deleted. Only the person sees it. The data export contains it.
 - **Servers and folders in the rail:** the server stores the order a person
   gives their servers, and the folders they group them into with their names
   and colours, until they change them or their account is deleted. Only the
@@ -195,6 +220,16 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   their account together with their messages. It goes when the copy itself
   is deleted, for example with the messages of the person who forwarded it.
   Your privacy text should say so.
+- **Forum posts:** a person can open a post with a title in a forum channel;
+  everyone who sees the forum sees it with their name. The title and the
+  post stay when the person deletes the post's first message, for the
+  replies of the others; a moderator can delete the whole post. When the
+  person deletes their account together with their messages, posts nobody
+  else wrote in are deleted; the others stay with their titles, without the
+  person's name. The server also stores which posts a
+  person follows, which nobody else sees, until they stop following, leave
+  the server or delete their account. The data export contains the posts
+  they opened with their titles and the posts they follow.
 - **Status:** a person can show a short status text, one emoji in front
   of it, or both, and choose when the status ends. The server stores the
   text, the emoji and the end with the account. When the end passes, nobody
@@ -221,6 +256,14 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   addresses and no device names. This is off until they tick it, and the
   dialog shows the content. Operators can download it. It stays until the
   feedback entry or the account is deleted.
+- **Bots:** who may manage a server can create bots for it, accounts that a
+  program uses with a token. The server stores who created a bot and when its
+  token was last used, to about 5 minutes. Everyone who may manage the server
+  sees both. They stay until the bot or the server is deleted; deleting the
+  creator's account leaves the bot without their name. The creator's data
+  export contains their bots with these times. A bot's program reads the
+  messages of the channels its roles open to it, with their authors, and may
+  store them outside the server. Your privacy text should say so.
 - **The Impressum itself** comes from the `GELABBER_OPERATOR_*` values in
   `.env`, not from a file. Without name, street, city and email it is not
   published.

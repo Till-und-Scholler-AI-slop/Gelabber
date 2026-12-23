@@ -177,6 +177,10 @@ crate::strings! {
     theme_issue_text = "Text ist auf mindestens einer Fläche schwer lesbar."
         | "Text is hard to read on at least one surface.";
     theme_issue_muted = "Sekundärtext braucht mehr Kontrast." | "Secondary text needs more contrast.";
+    theme_issue_sidebar_text = "Text in den Seitenleisten ist schwer lesbar."
+        | "Text in the sidebars is hard to read.";
+    theme_issue_sidebar_muted = "Sekundärtext in den Seitenleisten braucht mehr Kontrast."
+        | "Secondary text in the sidebars needs more contrast.";
     theme_issue_accent_ink = "Schrift auf der Akzentfarbe ist schwer lesbar."
         | "Text on the accent colour is hard to read.";
     theme_issue_accent_text = "Links in der Akzentfarbe heben sich zu wenig ab."
@@ -433,6 +437,24 @@ pub fn notify_new_messages_from(author: &str) -> String {
     match get() {
         Locale::De => format!("Neue Nachrichten von {author}"),
         Locale::En => format!("New messages from {author}"),
+    }
+}
+
+/// `notify.newMessageIn`: the title behind a content notice the reader has
+/// not confirmed (GEL-264).
+pub fn notify_new_message_in(place: &str) -> String {
+    match get() {
+        Locale::De => format!("Neue Nachricht in {place}"),
+        Locale::En => format!("New message in {place}"),
+    }
+}
+
+/// `notify.newMessagesIn`: that title once the notification stands for
+/// several messages.
+pub fn notify_new_messages_in(place: &str) -> String {
+    match get() {
+        Locale::De => format!("Neue Nachrichten in {place}"),
+        Locale::En => format!("New messages in {place}"),
     }
 }
 

@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::whiteboard::{Place, WhiteboardCursor, WhiteboardFrame};
 use crate::auth::user::ProfileSummary;
-use crate::i18n::Locale;
+use crate::i18n::{Locale, TimeFormat};
 use crate::operator::messages::Arrived;
 use crate::operator::report_notices::ReportNotice;
 use crate::typing_style::TypingStyle;
@@ -764,6 +765,27 @@ pub enum ClientFrame {
         #[serde(default)]
         text: Option<String>,
     },
+    /// Opens the server's whiteboard on this socket (GEL-284), or closes it.
+    #[serde(rename = "wb")]
+    Whiteboard { s: Uuid, on: bool },
+    /// Where the user points on the open whiteboard.
+    #[serde(rename = "wbc")]
+    WhiteboardCursor {
+        s: Uuid,
+        #[serde(flatten)]
+        at: Place,
+    },
+}
+
+impl ClientFrame {
+    /// Whether a bot may send the frame (GEL-292); the others answer
+    /// `forbidden`.
+    pub fn open_to_bots(&self) -> bool {
+        matches!(
+            self,
+            Self::Heartbeat | Self::Subscribe { .. } | Self::Unsubscribe { .. }
+        )
+    }
 }
 
 impl ClientFrame {
@@ -907,10 +929,34 @@ pub enum ServerFrame {
     /// A message was pinned or unpinned in a channel or DM (GEL-116).
     #[serde(rename = "pin")]
     Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
+    /// Post `p` of forum `c` is new or changed (GEL-272): its title, tags,
+    /// state, first message or replies. Fetch `/api/posts/{p}` again, or
+    /// with `x` drop it: it was deleted. To whoever has the forum or the
+    /// post open, a deletion to everyone on the server who sees the forum.
+    #[serde(rename = "po")]
+    Post {
+        s: Uuid,
+        c: Uuid,
+        p: Uuid,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        x: bool,
+    },
+    /// The posts the account follows changed (GEL-272), on some device or
+    /// because one was deleted: fetch `/api/messages/unread` again. Only to
+    /// the account's own sockets.
+    #[serde(rename = "fp")]
+    FollowedPosts,
+    /// See [`PostMention`]. Only to the sockets of who is mentioned.
+    #[serde(rename = "mp")]
+    MentionedInPost(Box<PostMention>),
     /// The account's notification settings changed on some device: fetch
     /// them again. Only to that account's own sockets.
     #[serde(rename = "ns")]
     NotificationSettings,
+    /// How the account's clients show messages changed on some device
+    /// (GEL-244): fetch it again. Only to that account's own sockets.
+    #[serde(rename = "ds")]
+    DisplaySettings,
     /// Read positions moved on some device (issue #244): the account's
     /// other sockets clear badges and notifications without asking.
     #[serde(rename = "rd")]
@@ -919,6 +965,10 @@ pub enum ServerFrame {
     /// socket of the account switches. Only to that account's own sockets.
     #[serde(rename = "lc")]
     Locale { l: Locale },
+    /// The account's time format changed on some device (GEL-260): every
+    /// socket of the account switches. Only to that account's own sockets.
+    #[serde(rename = "tf")]
+    TimeFormat { f: TimeFormat },
     /// The account's manual presence (#590) changed on some device or ran
     /// out: `m` the mode, `u` when it ends (none: until changed). Only to
     /// that account's own sockets, which show it instead of what others see.
@@ -936,6 +986,15 @@ pub enum ServerFrame {
     /// (GEL-160): it takes part there now. Only to its own sockets.
     #[serde(rename = "ra")]
     RulesAccepted { s: Uuid },
+    /// The account confirmed a content notice of server `s` on some device
+    /// (GEL-264): of its channel `c`, or without one its own. Only to its own
+    /// sockets.
+    #[serde(rename = "ca")]
+    ContentAcknowledged {
+        s: Uuid,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        c: Option<Uuid>,
+    },
     /// Server `s` has `n` pending requests to join now (issue #520). Only to
     /// the accounts that answer them, on every change and, since v0.30, for
     /// each of their servers when a socket opens (0 included). With `w` new
@@ -991,6 +1050,11 @@ pub enum ServerFrame {
     /// account's own sockets.
     #[serde(rename = "pv")]
     Privacy,
+    /// The account's themes changed on some device (GEL-220) and are at
+    /// revision `n` now: a client that shows an older one fetches
+    /// `/api/me/themes/v2` again. Only to the account's own sockets.
+    #[serde(rename = "th")]
+    Themes { n: i64 },
     /// The account arranged its servers anew on some device, their order
     /// (GEL-189) or folders (GEL-192): fetch `/api/servers` again. Only to
     /// its own sockets.
@@ -1119,6 +1183,13 @@ pub enum ServerFrame {
     /// sockets that know events ([`crate::knows`]).
     #[serde(rename = "ev")]
     ServerEvent { n: EventNotice },
+    /// The server's whiteboard changed (GEL-284). Only to the sockets that
+    /// opened it.
+    #[serde(rename = "wb")]
+    Whiteboard(WhiteboardFrame),
+    /// Someone points on the whiteboard, likewise.
+    #[serde(rename = "wbc")]
+    WhiteboardCursor(WhiteboardCursor),
     /// Someone blocked or unblocked the account (GEL-316). Never written to
     /// a socket: the connection task updates whom it hides
     /// ([`BlockChange::apply`]) and sends what follows from it.
@@ -1258,7 +1329,8 @@ pub struct ReactionNotice {
     /// message whom the author does not block: those a bundled notice
     /// stands for too.
     pub others: i64,
-    /// The message as its push previews it, in the author's language.
+    /// The message as its push previews it, in the author's language; empty
+    /// while they have not confirmed the content notice in front of it.
     pub excerpt: String,
     pub at: DateTime<Utc>,
 }
@@ -1280,7 +1352,8 @@ pub struct ReminderNotice {
     pub voice_chat: bool,
     /// Who wrote the message.
     pub from: crate::messages::Author,
-    /// The message as its push previews it, in the account's language.
+    /// The message as its push previews it, in the account's language; empty
+    /// while it has not confirmed the content notice in front of it.
     pub excerpt: String,
     pub at: DateTime<Utc>,
 }
@@ -1398,6 +1471,16 @@ impl ServerFrame {
         }
     }
 
+    /// A whiteboard that was not opened (GEL-284).
+    pub fn whiteboard_refused(code: &'static str, server_id: Uuid) -> Self {
+        Self::Err {
+            e: code,
+            r: Some(super::whiteboard::REFUSED),
+            s: Some(server_id),
+            c: None,
+        }
+    }
+
     pub fn sig(event: SigEvent) -> Self {
         Self::Sig {
             t: event.t,
@@ -1486,6 +1569,22 @@ impl ServerFrame {
         HistoryCut::Quoted(Box::new(frame))
     }
 
+    /// Whether a bot's socket gets the frame (GEL-292): what happens in its
+    /// server, and the answers to its own frames. No presence, no typing, no
+    /// voice, and nothing an account's devices tell each other.
+    pub fn open_to_bots(&self) -> bool {
+        matches!(
+            self,
+            Self::Resync
+                | Self::Heartbeat
+                | Self::Ok { .. }
+                | Self::Event { .. }
+                | Self::Gap { .. }
+                | Self::Err { .. }
+                | Self::Pin { .. }
+        )
+    }
+
     /// The frame as `user` may read it, whom `blockers` block (GEL-316):
     /// each of them reads offline and is left out of presence snapshots.
     /// What of a profile `user` may read is [`Self::reduce_card`]'s part. A
@@ -1504,6 +1603,11 @@ impl ServerFrame {
         } else {
             self.behind_blocks(blockers)
         };
+        if let Self::WhiteboardCursor(cursor) = &frame
+            && blockers.contains(&cursor.u)
+        {
+            return None;
+        }
         let (t, s, c, n, ep, i, d, r) = match frame {
             Self::Event {
                 t,
@@ -1731,7 +1835,7 @@ fn reduce_summary(row: &mut Value) {
     }
 }
 
-/// Owned presence, typing or pin payload on Redis Pub/Sub. Separate from
+/// Owned presence, typing, pin or post payload on Redis Pub/Sub. Separate from
 /// [`ServerFrame`] so we do not deserialize the `'static` `err` variant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op")]
@@ -1758,6 +1862,28 @@ pub enum LiveFrame {
     },
     #[serde(rename = "pin")]
     Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
+    #[serde(rename = "po")]
+    Post {
+        s: Uuid,
+        c: Uuid,
+        p: Uuid,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        x: bool,
+    },
+}
+
+/// A message of a post the account does not follow mentions it (GEL-272):
+/// its clients hold no such post, so the frame says what a notification
+/// shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PostMention {
+    pub s: Uuid,
+    /// The forum.
+    pub c: Uuid,
+    /// The post's title.
+    pub t: String,
+    /// The message, as the post's event stream has it.
+    pub d: Value,
 }
 
 /// News of a friend or message request for its popup (GEL-242), on `fr`
@@ -1820,10 +1946,18 @@ pub enum RequestEvent {
 pub enum UserFrame {
     #[serde(rename = "ns")]
     NotificationSettings,
+    #[serde(rename = "ds")]
+    DisplaySettings,
+    #[serde(rename = "fp")]
+    FollowedPosts,
+    #[serde(rename = "mp")]
+    MentionedInPost(Box<PostMention>),
     #[serde(rename = "rd")]
     Read { d: Vec<ReadSync> },
     #[serde(rename = "lc")]
     Locale { l: Locale },
+    #[serde(rename = "tf")]
+    TimeFormat { f: TimeFormat },
     #[serde(rename = "pm")]
     PresenceMode {
         m: PresenceMode,
@@ -1834,6 +1968,12 @@ pub enum UserFrame {
     Joined { s: Uuid },
     #[serde(rename = "ra")]
     RulesAccepted { s: Uuid },
+    #[serde(rename = "ca")]
+    ContentAcknowledged {
+        s: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        c: Option<Uuid>,
+    },
     #[serde(rename = "jq")]
     JoinRequests {
         s: Uuid,
@@ -1863,6 +2003,8 @@ pub enum UserFrame {
     Nicknames,
     #[serde(rename = "pv")]
     Privacy,
+    #[serde(rename = "th")]
+    Themes { n: i64 },
     #[serde(rename = "so")]
     Rail,
     #[serde(rename = "sc")]
@@ -1946,11 +2088,16 @@ impl UserFrame {
     pub fn for_sockets(self) -> Option<ServerFrame> {
         Some(match self {
             UserFrame::NotificationSettings => ServerFrame::NotificationSettings,
+            UserFrame::DisplaySettings => ServerFrame::DisplaySettings,
+            UserFrame::FollowedPosts => ServerFrame::FollowedPosts,
+            UserFrame::MentionedInPost(mention) => ServerFrame::MentionedInPost(mention),
             UserFrame::Read { d } => ServerFrame::Read { d },
             UserFrame::Locale { l } => ServerFrame::Locale { l },
+            UserFrame::TimeFormat { f } => ServerFrame::TimeFormat { f },
             UserFrame::PresenceMode { m, u } => ServerFrame::PresenceMode { m, u },
             UserFrame::Joined { s } => ServerFrame::Joined { s },
             UserFrame::RulesAccepted { s } => ServerFrame::RulesAccepted { s },
+            UserFrame::ContentAcknowledged { s, c } => ServerFrame::ContentAcknowledged { s, c },
             UserFrame::JoinRequests { s, n, w } => ServerFrame::JoinRequests { s, n, w },
             UserFrame::JoinDeclined(notice) => ServerFrame::JoinDeclined(notice),
             UserFrame::Flags { s, n } => ServerFrame::Flags { s, n },
@@ -1960,6 +2107,7 @@ impl UserFrame {
             UserFrame::Blocks => ServerFrame::Blocks,
             UserFrame::Nicknames => ServerFrame::Nicknames,
             UserFrame::Privacy => ServerFrame::Privacy,
+            UserFrame::Themes { n } => ServerFrame::Themes { n },
             UserFrame::Rail => ServerFrame::Rail,
             UserFrame::Scheduled => ServerFrame::Scheduled,
             UserFrame::Bookmarks { n } => ServerFrame::Bookmarks { n },
@@ -2002,6 +2150,7 @@ impl From<LiveFrame> for ServerFrame {
             LiveFrame::Presence { s, u, st, snap } => Self::Presence { s, u, st, snap },
             LiveFrame::Typing { s, c, u, on, st } => Self::Typing { s, c, u, on, st },
             LiveFrame::Pin { s, c, m, on } => Self::Pin { s, c, m, on },
+            LiveFrame::Post { s, c, p, x } => Self::Post { s, c, p, x },
         }
     }
 }
@@ -2753,6 +2902,17 @@ mod tests {
                 r#"{"op":"ra","s":"00000000-0000-0000-0000-000000000001"}"#,
             ),
             (
+                super::UserFrame::ContentAcknowledged { s, c: None },
+                r#"{"op":"ca","s":"00000000-0000-0000-0000-000000000001"}"#,
+            ),
+            (
+                super::UserFrame::ContentAcknowledged {
+                    s,
+                    c: Some(Uuid::from_u128(2)),
+                },
+                r#"{"op":"ca","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002"}"#,
+            ),
+            (
                 super::UserFrame::JoinDeclined(super::JoinDecline {
                     s,
                     n: "Filmclub".into(),
@@ -2823,6 +2983,7 @@ mod tests {
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
             (super::UserFrame::Nicknames, r#"{"op":"nn"}"#),
             (super::UserFrame::Privacy, r#"{"op":"pv"}"#),
+            (super::UserFrame::Themes { n: 7 }, r#"{"op":"th","n":7}"#),
             (super::UserFrame::Scheduled, r#"{"op":"sc"}"#),
             (super::UserFrame::Bookmarks { n: None }, r#"{"op":"bm"}"#),
             (
@@ -2838,6 +2999,7 @@ mod tests {
                             name: "Tom".into(),
                             avatar_url: None,
                             deleted: false,
+                            bot: false,
                         },
                         excerpt: "the plan".into(),
                         at: "2026-12-19T09:00:00Z".parse().unwrap(),
@@ -2885,6 +3047,7 @@ mod tests {
                 name: "Ada".into(),
                 avatar_url: None,
                 deleted: false,
+                bot: false,
             },
             others: 3,
             excerpt: "hallo zusammen".into(),
@@ -3106,6 +3269,7 @@ mod tests {
                     name: "Tom".into(),
                     avatar_url: None,
                     deleted: false,
+                    bot: false,
                 },
                 q,
             }),

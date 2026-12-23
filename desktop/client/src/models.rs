@@ -12,6 +12,8 @@ use uuid::Uuid;
 use gelabber_i18n::servers::starter_name;
 
 use crate::Voice;
+use crate::forums::{ForumTag, ForumTagChanges, HitPlace, PostCard};
+use crate::whiteboard::BoardElement;
 
 pub type Timestamp = DateTime<Utc>;
 
@@ -44,7 +46,7 @@ where
 }
 
 /// A list the server always sends, read element by element.
-fn lenient_list<'de, D, T>(de: D) -> Result<Vec<T>, D::Error>
+pub(crate) fn lenient_list<'de, D, T>(de: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: DeserializeOwned,
@@ -58,6 +60,22 @@ where
     T: DeserializeOwned,
 {
     Option::<Vec<serde_json::Value>>::deserialize(de).map(|v| v.map(lenient_items))
+}
+
+/// [`lenient_list`] of what has a [`ChannelKind`], without those of a kind
+/// this client does not know.
+fn known_kinds<'de, D, T>(de: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + HasKind,
+{
+    let mut items: Vec<T> = lenient_list(de)?;
+    items.retain(|item| item.channel_kind() != ChannelKind::Unknown);
+    Ok(items)
+}
+
+trait HasKind {
+    fn channel_kind(&self) -> ChannelKind;
 }
 
 /// A value this client does not know reads as absent.
@@ -154,6 +172,10 @@ pub struct User {
     pub card: CardStyle,
     /// The account's language, `de` or `en`.
     pub locale: String,
+    /// The clock it reads times on, `auto`, `h12` or `h23` (GEL-260). A
+    /// v0.31 server has none (remove in v0.33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_format: Option<String>,
 }
 
 impl User {
@@ -224,6 +246,9 @@ pub struct PublicProfile {
     pub card: CardStyle,
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
+    /// A bot of a server the viewer is in (GEL-292).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
     /// An instance operator who shows it (GEL-106).
     pub operator: bool,
     /// The viewer may start a direct message with them (GEL-320).
@@ -331,10 +356,15 @@ pub struct MailStatus {
     pub enabled: bool,
 }
 
-/// `PUT /api/me/locale`, both ways: `{"locale":"en"}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// `PUT /api/me/locale`: the one that changes, `{"locale":"en"}` or
+/// `{"time_format":"h12"}`. The answer has both.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocaleBody {
-    pub locale: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    /// Not in a v0.31 server's answer (remove in v0.33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_format: Option<String>,
 }
 
 /// `PATCH /api/me`: absent = unchanged, `""` = clear (not for `name`).
@@ -725,23 +755,44 @@ impl std::fmt::Debug for RegisterBody {
 
 // ------------------------------------------------------------------- themes
 
-/// `GET/PUT /api/me/themes`, the only camelCase shape of the API. The server
-/// refuses unknown keys, so nothing may be added here.
+/// `GET/PUT /api/me/themes/v2`, the only camelCase shape of the API. The
+/// server refuses unknown keys, so nothing may be added here.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeDocument {
     pub version: u8,
     pub revision: i64,
     pub active: String,
+    /// Absent in version 1, which [`Http::themes`](crate::Http::themes)
+    /// reads from an older server.
+    #[serde(default)]
+    pub system: SystemPair,
     pub custom_themes: Vec<Theme>,
+}
+
+/// The theme "System" shows while the device is light and while it is dark.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SystemPair {
+    pub light: String,
+    pub dark: String,
+}
+
+impl Default for SystemPair {
+    fn default() -> Self {
+        Self {
+            light: "light".into(),
+            dark: "dark".into(),
+        }
+    }
 }
 
 impl Default for ThemeDocument {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             revision: 0,
             active: "dark".into(),
+            system: SystemPair::default(),
             custom_themes: Vec::new(),
         }
     }
@@ -750,6 +801,7 @@ impl Default for ThemeDocument {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Theme {
+    /// 2 with sidebar colours, which version 1 does not know.
     pub version: u8,
     /// `custom-<uuid>`.
     pub id: String,
@@ -762,6 +814,7 @@ pub struct Theme {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ThemeColors {
     pub background: String,
     pub panel: String,
@@ -771,6 +824,11 @@ pub struct ThemeColors {
     pub muted: String,
     pub accent: String,
     pub border: String,
+    /// Text on the sidebars in place of `text` and `muted`: both or neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_muted: Option<String>,
 }
 
 // ------------------------------------------------------------------ servers
@@ -973,6 +1031,18 @@ pub struct Server {
     /// server, which has none (remove in v0.33).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats_since: Option<Timestamp>,
+    /// An 18+ server (GEL-264). `None` from a v0.31 server, which keeps no
+    /// content warnings (remove in v0.33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adult: Option<bool>,
+    /// The caller still has to confirm the server's notice; read it through
+    /// [`crate::State::content_notice`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adult_notice: bool,
+    /// The server has a whiteboard (GEL-284). Never from a v0.31 server
+    /// (remove in v0.33).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whiteboard: bool,
 }
 
 /// A folder of servers on the account's rail (GEL-192).
@@ -1168,7 +1238,7 @@ pub struct ServerDetail {
     #[serde(deserialize_with = "lenient_list")]
     pub categories: Vec<Category>,
     /// A channel of a kind this client does not know is left out.
-    #[serde(deserialize_with = "lenient_list")]
+    #[serde(deserialize_with = "known_kinds")]
     pub channels: Vec<Channel>,
     #[serde(deserialize_with = "lenient_list")]
     pub members: Vec<Member>,
@@ -1201,6 +1271,14 @@ pub struct ServerDetail {
         skip_serializing_if = "Option::is_none"
     )]
     pub rules: Option<Rules>,
+    /// The marked channels whose warning the caller still has to confirm
+    /// (GEL-264).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channel_notices: Vec<Uuid>,
+    /// Whether the server has forums (GEL-272); a v0.31 one creates none
+    /// (remove in v0.33).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forums: bool,
 }
 
 /// The rules of a server (GEL-160), in the formatting of messages.
@@ -1233,6 +1311,38 @@ pub struct Welcome {
     pub text: String,
     /// When the text last changed: who collapsed it sees the new one.
     pub updated_at: Timestamp,
+}
+
+/// A bot as the server settings list it (GEL-292); its roles are its member
+/// row's.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Bot {
+    pub user_id: Uuid,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    /// `None` once the account of whoever created it is deleted.
+    pub created_by: Option<BotCreator>,
+    pub created_at: Timestamp,
+    /// To a few minutes; `None` before its token's first use.
+    pub last_used_at: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct BotCreator {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// A bot's token, which only the answer that makes it carries.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct BotToken {
+    pub token: String,
+}
+
+impl std::fmt::Debug for BotToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BotToken(…)") // i18n-ok
+    }
 }
 
 /// A server's own emoji (GEL-349).
@@ -1286,6 +1396,12 @@ pub fn same_reaction(a: &str, b: &str) -> bool {
 }
 
 impl ServerDetail {
+    /// Whether the server keeps content warnings (GEL-264); a v0.31 one
+    /// would drop what the dialogs send (remove in v0.33).
+    pub fn knows_warnings(&self) -> bool {
+        self.server.adult.is_some()
+    }
+
     /// Whether the server keeps channel topics (GEL-186); a v0.30 one would
     /// drop what a dialog sends (remove in v0.32).
     pub fn knows_topics(&self) -> bool {
@@ -1296,11 +1412,17 @@ impl ServerDetail {
         self.roles.iter().find(|r| r.id == id)
     }
 
+    /// How many people the server has: its members without its bots.
+    pub fn people(&self) -> usize {
+        self.members.iter().filter(|m| !m.is_bot()).count()
+    }
+
     /// Whether `me`, the signed-in user, talks in `channel` (GEL-92, the
     /// server's rule): the owner and holders of `administrator` always,
     /// everyone in a channel not `send_limited`, else holders of one of
     /// its `send_role_ids`; nobody in the AFK channel (GEL-198). A channel
-    /// this detail does not list holds nobody back.
+    /// this detail does not list holds nobody back; a post has its forum's
+    /// setting, so ask for that ([`crate::State::listed_channel`]).
     pub fn talks_in(&self, channel: Uuid, me: Uuid) -> Talk {
         if self.server.is_afk_channel(channel) {
             return Talk::Nobody;
@@ -1616,6 +1738,7 @@ pub struct Layout {
     #[serde(default, deserialize_with = "lenient_list")]
     pub roles: Vec<LayoutRole>,
     pub categories: Vec<LayoutCategory>,
+    #[serde(deserialize_with = "known_kinds")]
     pub channels: Vec<LayoutChannel>,
 }
 
@@ -1782,6 +1905,13 @@ pub enum ChannelKind {
     Dm,
     /// A conversation of up to ten friends without a server (GEL-311).
     Group,
+    /// A channel that holds posts instead of messages (GEL-272).
+    Forum,
+    /// A post of a forum: a conversation that no channel list has.
+    Post,
+    /// One a newer server names; whatever is of it is left out.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158): `reason`
@@ -1853,6 +1983,79 @@ pub struct Channel {
         skip_serializing_if = "Option::is_none"
     )]
     pub topic: Option<Option<String>>,
+    /// What a notice warns of before the channel (GEL-264); none also for a
+    /// warning this client does not know.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub content_warning: Option<ContentWarning>,
+    /// A forum's tags (GEL-272), the oldest first.
+    #[serde(
+        default,
+        deserialize_with = "lenient_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub tags: Vec<ForumTag>,
+    /// A new post of this forum needs a tag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_tag: bool,
+}
+
+impl HasKind for Channel {
+    fn channel_kind(&self) -> ChannelKind {
+        self.kind
+    }
+}
+
+impl HasKind for LayoutChannel {
+    fn channel_kind(&self) -> ChannelKind {
+        self.kind
+    }
+}
+
+impl HasKind for InboxMention {
+    fn channel_kind(&self) -> ChannelKind {
+        self.channel_kind
+    }
+}
+
+/// What a channel warns of (GEL-264).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContentWarning {
+    Spoiler,
+    /// 18+.
+    Adult,
+}
+
+impl ContentWarning {
+    /// Its name on the wire.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Spoiler => "spoiler",
+            Self::Adult => "adult",
+        }
+    }
+}
+
+/// A notice the user still has to confirm before what stands behind it
+/// (GEL-264).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentNotice {
+    /// An 18+ server's.
+    Server,
+    Channel(Uuid, ContentWarning),
+}
+
+impl ContentNotice {
+    pub fn warning(self) -> ContentWarning {
+        match self {
+            Self::Server => ContentWarning::Adult,
+            Self::Channel(_, warning) => warning,
+        }
+    }
 }
 
 impl Channel {
@@ -1897,9 +2100,17 @@ pub struct Member {
     /// of [`Self::avatar_url`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_avatar_url: Option<String>,
+    /// A bot of this server (GEL-292). `None` from a v0.31 server, which
+    /// has none (remove in v0.33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<bool>,
 }
 
 impl Member {
+    pub fn is_bot(&self) -> bool {
+        self.bot == Some(true)
+    }
+
     /// The name everyone in the server sees: the nickname there, else the
     /// account's. The viewer's own nickname for them comes on top
     /// ([`crate::State::shown_member`]).
@@ -2331,6 +2542,10 @@ pub struct ServerPatch {
     pub rules_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rules_required: Option<bool>,
+    /// Needs `manage_server` (GEL-264); takes a listed server out of the
+    /// directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adult: Option<bool>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
@@ -2354,6 +2569,12 @@ pub struct ChannelPatch {
     /// `Some("")` for none (GEL-186).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// A [`ContentWarning`]'s code, `Some("")` for none (GEL-264).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_warning: Option<String>,
+    /// Forums only (GEL-272).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_tag: Option<bool>,
 }
 
 /// A channel to create: what `POST /api/servers/{id}/channels` takes, and a
@@ -2366,8 +2587,12 @@ pub struct NewChannel {
     /// Who sees it and who talks in it; a list left out is open.
     pub lists: ChannelLists,
     pub topic: Option<String>,
+    pub content_warning: Option<ContentWarning>,
     pub user_limit: Option<u8>,
     pub audio_quality: AudioQuality,
+    /// A forum's (GEL-272).
+    pub require_tag: bool,
+    pub tags: ForumTagChanges,
 }
 
 /// A channel's two lists as create and update take them: who sees it
@@ -2985,6 +3210,9 @@ pub struct Author {
     /// As [`Peer::deleted`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// As [`PublicProfile::bot`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
 }
 
 impl Author {
@@ -3084,6 +3312,9 @@ pub struct ForwardOrigin {
     /// As [`Channel::starter_key`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_starter_key: Option<String>,
+    /// The forum of a post (GEL-272), whose title is the channel's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_name: Option<String>,
     pub message_id: Uuid,
 }
 
@@ -3478,6 +3709,9 @@ pub struct ReplyAuthor {
     /// As [`Peer::deleted`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// As [`PublicProfile::bot`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
 }
 
 impl ReplyAuthor {
@@ -3575,6 +3809,21 @@ pub struct SearchPage {
     pub total: Option<u32>,
     /// The words of these messages that matched, lower-cased.
     pub matched: Vec<String>,
+    /// The posts whose title matches (GEL-272), on the first page of a
+    /// search over a server or a forum.
+    #[serde(
+        default,
+        deserialize_with = "lenient_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub posts: Vec<PostCard>,
+    /// Where the hits are that were found in a post, by the post's id.
+    #[serde(
+        default,
+        deserialize_with = "lenient_default",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub places: std::collections::BTreeMap<Uuid, HitPlace>,
 }
 
 /// A pinned message (GEL-116).
@@ -3644,6 +3893,11 @@ pub struct SavedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_starter_key: Option<String>,
     pub channel_kind: ChannelKind,
+    /// As [`ForwardOrigin::forum_name`].
+    #[serde(default)]
+    pub forum_name: Option<String>,
+    #[serde(default)]
+    pub forum_id: Option<Uuid>,
     pub peer: Option<Author>,
 }
 
@@ -3749,6 +4003,11 @@ pub struct InboxMention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_starter_key: Option<String>,
     pub channel_kind: ChannelKind,
+    /// As [`ForwardOrigin::forum_name`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_id: Option<Uuid>,
 }
 
 impl InboxMention {
@@ -3765,7 +4024,7 @@ impl InboxMention {
 /// `before` the last entry's `created_order`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MentionPage {
-    #[serde(deserialize_with = "lenient_list")]
+    #[serde(deserialize_with = "known_kinds")]
     pub mentions: Vec<InboxMention>,
     pub has_more: bool,
 }
@@ -3874,6 +4133,9 @@ pub enum ScheduledTarget {
         /// As [`Channel::starter_key`], beside the stored name.
         #[serde(default)]
         channel_starter_key: Option<String>,
+        /// As [`ForwardOrigin::forum_name`].
+        #[serde(default)]
+        forum_name: Option<String>,
     },
     Dm {
         /// `None` once the DM is gone.
@@ -3980,6 +4242,18 @@ pub struct ReadState {
     /// The flag of the channel's server setting (GEL-207): `@everyone` and
     /// `@here` alone are no mention.
     pub suppress_everyone: bool,
+    /// The user has not confirmed the channel's or its server's content
+    /// notice (GEL-264): its previews say nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub content_hidden: bool,
+    /// The forum of a post (GEL-272), and its title. In one the account
+    /// follows every unread reply counts as a mention.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub following: bool,
 }
 
 impl ReadState {
@@ -4129,6 +4403,8 @@ pub enum ReadTarget {
     Conversation(Uuid),
     Server(Uuid),
     Category(Uuid),
+    /// The posts of a forum the user follows (GEL-272).
+    Forum(Uuid),
     All(ReadScope),
 }
 
@@ -4232,6 +4508,50 @@ impl TypingStyle {
             Some(1) => Self::Pulse,
             Some(2) => Self::Still,
             _ => Self::Dots,
+        }
+    }
+}
+
+/// `GET /api/me/display-settings`: how the account wants messages shown, on
+/// every device (GEL-244).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DisplaySettings {
+    /// GIFs and uploaded animated pictures play on their own.
+    pub autoplay_gifs: bool,
+    /// The cards under messages with links.
+    pub link_previews: bool,
+    /// The reactions under messages.
+    pub reactions: bool,
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self {
+            autoplay_gifs: true,
+            link_previews: true,
+            reactions: true,
+        }
+    }
+}
+
+/// `PUT /api/me/display-settings`: only what changes, so that a switch
+/// another device just turned stays as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autoplay_gifs: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_previews: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reactions: Option<bool>,
+}
+
+impl DisplayChange {
+    pub fn applied_to(self, before: DisplaySettings) -> DisplaySettings {
+        DisplaySettings {
+            autoplay_gifs: self.autoplay_gifs.unwrap_or(before.autoplay_gifs),
+            link_previews: self.link_previews.unwrap_or(before.link_previews),
+            reactions: self.reactions.unwrap_or(before.reactions),
         }
     }
 }
@@ -4447,6 +4767,9 @@ pub struct ListingSettings {
     pub request_prompt: Option<String>,
     /// Whether a request needs a message.
     pub message_required: bool,
+    /// An 18+ server cannot be listed (GEL-264).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adult: bool,
 }
 
 /// `PUT /api/servers/{id}/listing`: `listed`, `description`, `language` and
@@ -5696,6 +6019,10 @@ pub const VOICE_STATUS: &str = "voice_status";
 /// the call is not concerned.
 pub const VOICE_SEAT: &str = "voice_seat";
 
+/// The reason (`r`) of an `err` that refuses a [`ClientFrame::Whiteboard`]:
+/// no subscription is concerned.
+pub const WHITEBOARD: &str = "whiteboard";
+
 /// Frames the client sends on `/ws` (`gateway/protocol.rs` `ClientFrame`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op")]
@@ -5773,6 +6100,12 @@ pub enum ClientFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// Opens or closes the server's whiteboard (GEL-284).
+    #[serde(rename = "wb")]
+    Whiteboard { s: Uuid, on: bool },
+    /// The own pointer on the open whiteboard, in board units.
+    #[serde(rename = "wbc")]
+    WhiteboardCursor { s: Uuid, x: i32, y: i32 },
 }
 
 /// Frames the server sends on `/ws`. Unknown ops decode as `Unknown`.
@@ -5818,7 +6151,7 @@ pub enum ServerFrame {
         e: String,
         /// Why, where `e` alone does not say: [`CHANNEL_FULL`],
         /// [`RULES_NOT_ACCEPTED`],
-        /// [`VOICE_STATUS`], [`VOICE_SEAT`].
+        /// [`VOICE_STATUS`], [`VOICE_SEAT`], [`WHITEBOARD`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5843,6 +6176,33 @@ pub enum ServerFrame {
         u: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         n: Option<u64>,
+    },
+    /// The open whiteboard of `s` is at revision `n` (GEL-284): it opened
+    /// (`on`), an element is new, back or changed (`set`), one is gone
+    /// (`del`), or everything is (`reset`).
+    #[serde(rename = "wb")]
+    Whiteboard {
+        s: Uuid,
+        n: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set: Option<BoardElement>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        del: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+    },
+    /// Where the pointer of `u` is on the whiteboard; without a place it
+    /// is gone.
+    #[serde(rename = "wbc")]
+    WhiteboardCursor {
+        s: Uuid,
+        u: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        y: Option<i32>,
     },
     #[serde(rename = "p")]
     Presence {
@@ -5875,6 +6235,9 @@ pub enum ServerFrame {
     Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
     #[serde(rename = "ns")]
     NotificationSettings,
+    /// Another device changed how messages are shown (GEL-244): fetch it.
+    #[serde(rename = "ds")]
+    DisplaySettings,
     #[serde(rename = "rd")]
     Read {
         #[serde(deserialize_with = "lenient_list")]
@@ -5883,6 +6246,9 @@ pub enum ServerFrame {
     /// The account's language changed (on another device, or here).
     #[serde(rename = "lc")]
     Locale { l: String },
+    /// The account's time format changed (on another device, or here).
+    #[serde(rename = "tf")]
+    TimeFormat { f: String },
     /// The account's manual presence (#590) changed on some device or ran
     /// out: `m` until `u` (none: until changed).
     #[serde(rename = "pm")]
@@ -5897,6 +6263,14 @@ pub enum ServerFrame {
     /// The account accepted the rules of `s` on some device (GEL-160).
     #[serde(rename = "ra")]
     RulesAccepted { s: Uuid },
+    /// The account confirmed the content notice of `c`, or without it of
+    /// the server `s` itself, on some device (GEL-264).
+    #[serde(rename = "ca")]
+    ContentAcknowledged {
+        s: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        c: Option<Uuid>,
+    },
     /// The account's request to join `s`, named `n` with the picture `i`,
     /// was declined; it may ask again from `u` on (GEL-150).
     #[serde(rename = "jd")]
@@ -5964,6 +6338,10 @@ pub enum ServerFrame {
     /// `/privacy`.
     #[serde(rename = "pv")]
     Privacy,
+    /// The account's themes are at revision `n` now (GEL-220): fetch them
+    /// unless they are already.
+    #[serde(rename = "th")]
+    Themes { n: i64 },
     /// The account arranged its servers anew on some device (GEL-189,
     /// GEL-192): fetch the list again.
     #[serde(rename = "so")]
@@ -6069,6 +6447,28 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r: Option<RemovalReason>,
     },
+    /// The post `p` of the forum `c` is new or changed (GEL-272): fetch it
+    /// again. With `x` it was deleted.
+    #[serde(rename = "po")]
+    Post {
+        s: Uuid,
+        c: Uuid,
+        p: Uuid,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        x: bool,
+    },
+    /// The posts the account follows changed: fetch the unread rows.
+    #[serde(rename = "fp")]
+    FollowedPosts,
+    /// The message `d`, written or edited, names the account in a post
+    /// titled `t` of the forum `c` that it does not follow.
+    #[serde(rename = "mp")]
+    PostMention {
+        s: Uuid,
+        c: Uuid,
+        t: String,
+        d: serde_json::Value,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -6116,6 +6516,9 @@ pub struct EventFrame {
     pub d: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r: Option<i64>,
+    /// It came as `mp` (GEL-272): the server says that it names the account.
+    #[serde(skip)]
+    pub personal: bool,
 }
 
 impl EventFrame {
@@ -6141,14 +6544,17 @@ impl EventFrame {
 
     /// An edit event that mentions `me` for the first time (GEL-217).
     pub fn mentions_now(&self, me: Uuid) -> bool {
+        self.t == EventKind::E && self.names_now(me)
+    }
+
+    /// Its message was edited and names `me` since then.
+    pub(crate) fn names_now(&self, me: Uuid) -> bool {
         let me = me.to_string();
-        self.t == EventKind::E
-            && self
-                .d
-                .as_ref()
-                .and_then(|d| d.get("mentioned_now"))
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(me.as_str())))
+        self.d
+            .as_ref()
+            .and_then(|d| d.get("mentioned_now"))
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(me.as_str())))
     }
 
     /// The message of a create/edit event; `r` overrides `d.revision`.

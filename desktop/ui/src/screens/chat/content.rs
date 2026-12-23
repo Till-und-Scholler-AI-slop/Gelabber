@@ -15,7 +15,7 @@ use egui::{
     Color32, CornerRadius, FontFamily, FontId, Galley, Pos2, Rect, Sense, Stroke, TextureHandle,
     Ui, pos2,
 };
-use gelabber_client::{RoleColor, ServerDetail};
+use gelabber_client::{ChannelKind, RoleColor, ServerDetail};
 use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
@@ -185,7 +185,7 @@ enum Span {
     Channel {
         server: Uuid,
         id: Uuid,
-        voice: bool,
+        kind: ChannelKind,
     },
     /// A channel the reader does not see.
     UnknownChannel,
@@ -698,7 +698,7 @@ impl Builder<'_> {
                     let span = Span::Channel {
                         server: channel.server,
                         id,
-                        voice: channel.voice,
+                        kind: channel.kind,
                     };
                     self.push(&channel.name, format, span, marks);
                     // The chip starts with its icon.
@@ -1545,13 +1545,13 @@ impl Laid {
                                 stroke,
                                 egui::StrokeKind::Inside,
                             );
-                            if let Span::Channel { voice, .. } = section.span
+                            if let Span::Channel { kind, .. } = section.span
                                 && Some(r) == first
                                 && section.spoiler.is_none_or(|(_, shown)| shown)
                             {
                                 // `vertical-align: -0.13em`.
                                 let top = b - 14.0 + 0.13 * body.size;
-                                let icon = if voice { Icon::Speaker } else { Icon::Hash };
+                                let icon = crate::screens::shell::common::channel_icon(kind);
                                 let at = pos2(left + lo + 1.0, top);
                                 icons::paint(ui.painter(), icon, at, 14.0, c.accent_text);
                             }
@@ -2057,16 +2057,19 @@ mod tests {
         roles: HashMap<Uuid, RoleTag>,
         mention_roles: Vec<Uuid>,
     ) -> Harness<'static, State> {
-        let channels = [(PLANS, "pläne", false), (LOUNGE, "Lounge", true)]
-            .map(|(id, name, voice)| {
-                let tag = crate::screens::chat::mentions::ChannelTag {
-                    server: Uuid::nil(),
-                    name: name.into(),
-                    voice,
-                };
-                (id, tag)
-            })
-            .into();
+        let channels = [
+            (PLANS, "pläne", ChannelKind::Text),
+            (LOUNGE, "Lounge", ChannelKind::Voice),
+        ]
+        .map(|(id, name, kind)| {
+            let tag = crate::screens::chat::mentions::ChannelTag {
+                server: Uuid::nil(),
+                name: name.into(),
+                kind,
+            };
+            (id, tag)
+        })
+        .into();
         Harness::builder()
             .with_size(egui::vec2(700.0, 300.0))
             .build_ui_state(

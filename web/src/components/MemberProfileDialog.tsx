@@ -218,7 +218,7 @@ export function MemberProfileDialog({
               >
                 {t("profile.edit")}
               </Link>
-            ) : card?.can_message === false ? null : (
+            ) : member.bot || card?.can_message === false ? null : (
               <button
                 type="button"
                 className="lr-primary"
@@ -241,18 +241,22 @@ export function MemberProfileDialog({
             ) : null}
             {self ? null : (
               <>
-                <FriendButton
-                  userId={member.user_id}
-                  name={shown}
-                  canFriend={card?.can_friend}
-                />
+                {member.bot ? null : (
+                  <FriendButton
+                    userId={member.user_id}
+                    name={shown}
+                    canFriend={card?.can_friend}
+                  />
+                )}
                 <NicknameActions userId={member.user_id} name={member.name} />
                 <BlockButton userId={member.user_id} name={shown} />
-                <ReportButton
-                  userId={member.user_id}
-                  name={member.name}
-                  server={server.id}
-                />
+                {member.bot ? null : (
+                  <ReportButton
+                    userId={member.user_id}
+                    name={member.name}
+                    server={server.id}
+                  />
+                )}
               </>
             )}
             <GhostButton onClick={close}>{tc("close")}</GhostButton>

@@ -12,6 +12,8 @@ pub enum MemberHeading<'a> {
     Role(&'a ServerRole),
     /// Online, Abwesend or Offline.
     Presence(PresenceStatus),
+    /// The server's bots (GEL-292), which have no presence.
+    Bots,
 }
 
 /// A group of the member list: its members, each with their own presence,
@@ -84,12 +86,13 @@ impl State {
             })
             .chain(
                 [
-                    PresenceStatus::Online,
-                    PresenceStatus::Idle,
-                    PresenceStatus::Offline,
+                    MemberHeading::Presence(PresenceStatus::Online),
+                    MemberHeading::Presence(PresenceStatus::Idle),
+                    MemberHeading::Bots,
+                    MemberHeading::Presence(PresenceStatus::Offline),
                 ]
-                .map(|status| MemberGroup {
-                    heading: MemberHeading::Presence(status),
+                .map(|heading| MemberGroup {
+                    heading,
                     members: Vec::new(),
                 }),
             )
@@ -100,7 +103,11 @@ impl State {
             let role = (status != PresenceStatus::Offline)
                 .then(|| group_role(member, detail))
                 .flatten();
-            let heading = role.map_or(MemberHeading::Presence(status), MemberHeading::Role);
+            let heading = if member.is_bot() {
+                MemberHeading::Bots
+            } else {
+                role.map_or(MemberHeading::Presence(status), MemberHeading::Role)
+            };
             if let Some(group) = groups.iter_mut().find(|g| g.heading == heading) {
                 group.members.push((member, presence));
             }

@@ -236,6 +236,8 @@ fn main() -> eframe::Result {
         instance::Claim::First(instance) => instance,
         instance::Claim::Running => return Ok(()),
     };
+    // Before anything else sounds: what a crash left turned down.
+    platform::start_program_volumes();
     autostart::refresh();
     // The language before any window: this device's, the system's or English.
     gelabber_ui::setup::start_locale();

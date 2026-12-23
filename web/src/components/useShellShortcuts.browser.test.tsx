@@ -20,6 +20,10 @@ vi.mock("../dms/queries.ts", async (original) => ({
   ...(await original<typeof import("../dms/queries.ts")>()),
   useDms: () => ({ data: [] }),
 }));
+vi.mock("../forums/queries.ts", async (original) => ({
+  ...(await original<typeof import("../forums/queries.ts")>()),
+  useListedChannelId: (_server: unknown, id: string | undefined) => id,
+}));
 vi.mock("../messages/useBadge.ts", () => ({ useBadges: () => new Map() }));
 vi.mock("../messages/notificationSettings.ts", async (original) => ({
   ...(await original<typeof import("../messages/notificationSettings.ts")>()),

@@ -15,6 +15,7 @@ type Key = keyof typeof serverSettings.de & string;
 type FieldKey = Extract<
   Key,
   | `audit.field.${string}`
+  | "adult.label"
   | "afk.channelLabel"
   | "afk.timeLabel"
   | "welcome.label"
@@ -114,6 +115,12 @@ const audioQualityName = (quality: string) =>
     ? translate(servers, `channel.quality.${quality}`)
     : quality;
 
+/** "Spoiler" for a channel's content warning (GEL-264), else the value. */
+const contentWarningName = (warning: string) =>
+  warning === "spoiler" || warning === "adult"
+    ? translate(servers, `channel.warning.${warning}`)
+    : warning;
+
 /** "5 Minuten" for a choice the Safety section offers, else the number. */
 const choiceName = (prefix: "safety.wait" | "safety.age") => (n: number) => {
   const key = `${prefix}${n}`;
@@ -140,9 +147,17 @@ const FIELDS: Record<string, Field> = {
   roles: { label: "audit.field.roles", show: "set" },
   send_roles: { label: "audit.field.sendRoles", show: "set" },
   members: { label: "audit.field.members", show: "set" },
+  // A forum's (GEL-272).
+  tags: { label: "audit.field.tags", show: "set" },
+  require_tag: { label: "audit.field.requireTag" },
   category: { label: "audit.field.category" },
   user_limit: { label: "audit.field.userLimit" },
   audio_quality: { label: "audit.field.audioQuality", name: audioQualityName },
+  content_warning: {
+    label: "audit.field.contentWarning",
+    name: contentWarningName,
+  },
+  adult: { label: "adult.label" },
   order: { label: "audit.field.order", show: "order" },
   listed: { label: "audit.field.listed" },
   description: {
@@ -227,6 +242,7 @@ const ACTIONS: Record<string, Action> = {
   },
   "channel.move": { sentence: "audit.action.channel.move" },
   "channel.delete": { sentence: "audit.action.channel.delete" },
+  "channel.post_delete": { sentence: "audit.action.channel.postDelete" },
   "invite.create": {
     sentence: "audit.action.invite.create",
     // The roles the link gives (GEL-127).
@@ -256,6 +272,9 @@ const ACTIONS: Record<string, Action> = {
   "server.emoji_delete": { sentence: "audit.action.server.emojiDelete" },
   "server.transfer": { sentence: "audit.action.server.transfer" },
   "server.listing": { sentence: "audit.action.server.listing" },
+  "server.whiteboard_clear": {
+    sentence: "audit.action.server.whiteboardClear",
+  },
   "server.safety": { sentence: "audit.action.server.safety" },
   "message.reaction_remove": {
     sentence: "audit.action.message.reactionRemove",
@@ -281,6 +300,14 @@ const ACTIONS: Record<string, Action> = {
   },
   "server.joins_resume": { sentence: "audit.action.server.joinsResume" },
   "server.rules_ask_again": { sentence: "audit.action.server.rulesAskAgain" },
+  "server.bot_create": { sentence: "audit.action.server.botCreate" },
+  "server.bot_update": {
+    sentence: "audit.action.server.botUpdate",
+    renamed: "audit.renamed.bot",
+    fields: { avatar: { label: "audit.field.picture", show: "changed" } },
+  },
+  "server.bot_token": { sentence: "audit.action.server.botToken" },
+  "server.bot_delete": { sentence: "audit.action.server.botDelete" },
   "server.template_create": { sentence: "audit.action.server.templateCreate" },
   "server.template_sync": { sentence: "audit.action.server.templateSync" },
   "server.template_delete": { sentence: "audit.action.server.templateDelete" },

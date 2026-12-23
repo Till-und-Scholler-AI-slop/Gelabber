@@ -12,14 +12,14 @@ use std::time::Instant;
 use egui::{Id, Order, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::store::{OpenRing, RequestKind};
 use gelabber_client::{
-    Attachment, ChannelKind, FriendAction, Message, Notice, NotificationLevel, RequestEvent,
+    Attachment, ChannelKind, FriendAction, Message, Notice, NotificationLevel, RequestEvent, State,
 };
 use gelabber_i18n::{chat, shell, voice};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::platform::notify::rules::{InServer, conversation_setting};
+use crate::platform::notify::rules::{self, InServer, conversation_setting};
 use crate::route::Route;
 use crate::screens::chat::mentions;
 use crate::screens::settings::prefs;
@@ -147,6 +147,8 @@ impl Toast {
                 HEIGHT + ACTIONS
             }
             Source::JoinDeclined => HEIGHT + ACTIONS + text::BODY.line_px(),
+            // Without the line of its text.
+            Source::Hidden => HEIGHT - text::BODY.line_px(),
             _ => HEIGHT,
         }
     }
@@ -202,6 +204,9 @@ enum Source {
     /// A message in a channel or a DM, with its author's account name:
     /// the picture's initials keep it under a nickname (GEL-313).
     Message(String),
+    /// A message behind a content notice not confirmed yet (GEL-264): it
+    /// says only where, so there is no picture.
+    Hidden,
     /// An official message from the operators (GEL-191): their mark in
     /// place of a picture, and a click opens their conversation.
     Operator,
@@ -480,13 +485,7 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
             | Notice::Banned { server, text }
             | Notice::Blocked { server, text } => {
                 app.toasts.notify(text);
-                let here = match app.nav.route() {
-                    Route::Server(s) | Route::Channel(s, _) | Route::ServerSettings(s) => {
-                        *s == server
-                    }
-                    _ => false,
-                };
-                if here {
+                if app.nav.route().server() == Some(server) {
                     app.nav.replace("/");
                 }
             }
@@ -498,7 +497,11 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                 gone,
                 error,
             } => app.toasts.failure(failed, gone, &error),
-            Notice::Message { server, message } => {
+            Notice::Message {
+                server,
+                message,
+                personal,
+            } => {
                 let prefs = prefs::get(ctx);
                 let (place, enabled) = popup(
                     stage,
@@ -509,7 +512,7 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                 if quiet || !enabled || viewing == Some(message.channel_id) {
                     continue;
                 }
-                let Some(incoming) = incoming(app, server, &message) else {
+                let Some(incoming) = incoming(app, server, &message, personal) else {
                     continue;
                 };
                 match place {
@@ -787,20 +790,24 @@ fn picture_of(app: &AppCtx, channel: Uuid, author: &gelabber_client::Author) -> 
 fn place(app: &AppCtx, server: Option<Uuid>, channel: Uuid) -> (String, bool) {
     match server {
         None => (chat::toast_direct_message().to_owned(), false),
-        Some(server) => app.client.with_state(|s| {
-            let detail = s.detail(server);
-            let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));
-            let voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
-            let place = found.map_or_else(
-                || chat::toast_channel().to_owned(),
-                |c| channel_label(c.name(), voice_chat),
-            );
-            (
-                with_server(&place, detail.map(|d| d.server.name.as_str())),
-                voice_chat,
-            )
-        }),
+        Some(server) => app.client.with_state(|s| server_place(s, server, channel)),
     }
+}
+
+/// As [`place`] for a channel of `server`.
+fn server_place(s: &State, server: Uuid, channel: Uuid) -> (String, bool) {
+    let detail = s.detail(server);
+    let server = detail.map(|d| d.server.name.as_str());
+    if let Some(post) = rules::post_label(s, channel) {
+        return (with_server(&post, server), false);
+    }
+    let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));
+    let voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
+    let place = found.map_or_else(
+        || chat::toast_channel().to_owned(),
+        |c| channel_label(c.name(), voice_chat),
+    );
+    (with_server(&rules::title_part(&place), server), voice_chat)
 }
 
 /// The friend and message requests since `seen` (GEL-242): "{name} hat
@@ -1000,7 +1007,8 @@ fn live_toasts(
 }
 
 /// Whether and how a message shows (`wantsNotification`, `channelLabel`).
-fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
+/// `personal`: the server says that it names the account.
+fn incoming(app: &AppCtx, server: Uuid, message: &Message, personal: bool) -> Option<Incoming> {
     let channel = message.channel_id;
     let at = app.client.http().server_now();
     app.client.with_state(|s| {
@@ -1010,7 +1018,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
         }
         // A DM or a group (GEL-311): a conversation outside servers.
         let dm = s.conversation_people(channel);
-        let (level, muted, suppress_everyone) = match s.read.get(&channel) {
+        let (level, muted, suppress_everyone) = match s.notify_row(channel) {
             Some(row) => (row.level, row.is_muted(at), row.suppress_everyone),
             None => {
                 // A conversation too new for a row: as the server works it
@@ -1021,8 +1029,9 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             }
         };
         let roles = crate::platform::notify::rules::my_roles(s, server, me);
-        let mentioned =
-            crate::platform::notify::rules::mentions_me(message, me, suppress_everyone, roles);
+        let mentioned = personal
+            || rules::followed_post(s, channel)
+            || rules::mentions_me(message, me, suppress_everyone, roles);
         let wanted = !muted
             && match level {
                 NotificationLevel::None => false,
@@ -1052,18 +1061,29 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
                 (label, names)
             }
             None => {
+                let label;
+                (label, voice_chat) = server_place(s, server, channel);
                 let detail = s.detail(server);
-                let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));
-                voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
-                let place = found.map_or_else(
-                    || chat::toast_channel().to_owned(),
-                    |c| channel_label(c.name(), voice_chat),
-                );
-                let label = with_server(&place, detail.map(|d| d.server.name.as_str()));
                 let names = detail.map(mentions::server_names).unwrap_or_default();
                 (label, names)
             }
         };
+        // Behind a content notice not confirmed yet (GEL-264): only where.
+        if dm.is_none() && s.content_hidden(server, channel) {
+            return Some(Incoming {
+                channel,
+                server,
+                dm: false,
+                voice_chat,
+                label,
+                author: chat::notify_new_message().to_owned(),
+                avatar: None,
+                person: None,
+                mentioned: false,
+                preview: String::new(),
+                source: Source::Hidden,
+            });
+        }
         let preview = preview_text(
             &crate::screens::chat::poll::one_line(message, &names, &mentions::known_channels(s)),
             &message.attachments,
@@ -1104,13 +1124,12 @@ fn channel_label(name: &str, voice_chat: bool) -> String {
 
 /// The place with its server, as the system notification's title has them
 /// (`label` in platform/notify): two servers may each have an #allgemein
-/// (GEL-514). Each part cut on its own, as in the title; the popup's one
-/// line may still clip two long names.
+/// (GEL-514). `place` comes cut; the popup's one line may still clip two
+/// long names.
 fn with_server(place: &str, server: Option<&str>) -> String {
-    use crate::platform::notify::rules::title_part;
     match server {
-        Some(server) => format!("{} · {}", title_part(place), title_part(server)),
-        None => title_part(place),
+        Some(server) => format!("{place} · {}", rules::title_part(server)),
+        None => place.to_owned(),
     }
 }
 
@@ -1299,9 +1318,10 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 let painter = ui.painter();
                 let fill = paint_card(painter, &theme, rect, hover, toast.mentioned);
                 let avatar = Rect::from_min_size(rect.min + Vec2::splat(13.0), Vec2::splat(32.0));
+                let hidden = matches!(toast.source, Source::Hidden);
                 if matches!(toast.source, Source::Operator) {
                     crate::screens::shell::operator_messages::paint_mark(ui, avatar);
-                } else {
+                } else if !hidden {
                     let name = match &toast.source {
                         Source::AtMessage(at) => &at.name,
                         Source::Message(account) | Source::Live(LiveToast { account, .. }) => {
@@ -1321,7 +1341,11 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                         fill,
                     );
                 }
-                let left = avatar.right() + 12.0;
+                let left = if hidden {
+                    avatar.left()
+                } else {
+                    avatar.right() + 12.0
+                };
                 let max = rect.right() - 41.0 - left;
                 let mut ty = rect.top() + 13.0;
                 let w = line(ui, &where_, text::META, c.muted, max);

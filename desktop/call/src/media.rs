@@ -32,6 +32,7 @@ use crate::diagnostics::{Flow, Picture, PictureMeter};
 use crate::left_call::{LeftCall, Place};
 use crate::live_causes::LIMIT_SEND;
 use crate::logic::{self, Kind};
+use crate::program_volumes::{self, Wanted};
 use crate::socket::{MediaError, MediaSocket, SocketEvent};
 use crate::{
     CallSettings, CallState, CallStatus, Device, Devices, Frame, Inner, LiveApp, LiveSeat,
@@ -802,6 +803,7 @@ fn list_devices(engine: &core::Engine) -> Devices {
             .unwrap_or_default()
     };
     let audio = engine.audio_devices().unwrap_or(Value::Null);
+    let apps = engine.audio_apps();
     let mut cameras = entries(&engine.video_devices().unwrap_or(Value::Null));
     if crate::fake_media() && cameras.is_empty() {
         cameras.push(Device {
@@ -813,10 +815,37 @@ fn list_devices(engine: &core::Engine) -> Devices {
         inputs: entries(&audio["inputs"]),
         outputs: entries(&audio["outputs"]),
         cameras,
-        // Without PipeWire there are none to list, as in the web's catch.
-        apps: entries(&engine.audio_apps().unwrap_or(Value::Null)),
+        raw_inputs: audio["rawInputs"].as_array().map(|ids| {
+            let ids = ids.iter().filter_map(Value::as_str);
+            ids.map(str::to_owned).collect()
+        }),
+        // Without PipeWire there are neither programs to list, as in the
+        // web's catch, nor volumes to change.
+        program_volumes: cfg!(any(windows, target_os = "linux")).then_some(apps.is_ok()),
+        apps: entries(&apps.unwrap_or(Value::Null)),
         ..Devices::default()
     }
+}
+
+/// The settings that decide how the microphone opens, for before it does.
+fn prepare_microphone(engine: &core::Engine, settings: &CallSettings) {
+    if crate::fake_media() {
+        return;
+    }
+    let options = json!({
+        "systemEcho": settings.system_echo,
+        "rawInput": settings.raw_microphone,
+    });
+    if let Err(e) = engine.configure_audio(&options) {
+        tracing::debug!("microphone options: {e}");
+    }
+}
+
+/// Whether the running microphone follows [`prepare_microphone`].
+fn note_microphone(state: &mut CallState, levels: &Value) {
+    let failed = |key: &str| levels[key] == "unavailable";
+    state.system_echo_failed = failed("echoReference");
+    state.raw_microphone_failed = failed("rawInput");
 }
 
 /// `selectInput`: the chosen microphone, else the system's when that one
@@ -881,6 +910,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
         let started = blocking(move || {
             let inner = call2.upgrade()?;
             let engine = inner.media.engine().ok()?;
+            prepare_microphone(&engine, &inner.settings());
             // The chosen microphone first, as a call takes it.
             let input = if fake {
                 Ok(chosen)
@@ -938,6 +968,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
             if count != blocks {
                 blocks = count;
                 moved = now;
+                inner.write(|s| note_microphone(s, &levels));
                 let quiet = silent.note(logic::input_db(&levels, true), now);
                 inner.set_mic_test_of(turn, |t| {
                     t.silent = quiet;
@@ -1002,6 +1033,8 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
             || previous.output != next.output
             || previous.input_gain != next.input_gain
             || previous.spatial_audio != next.spatial_audio
+            || previous.system_echo != next.system_echo
+            || previous.raw_microphone != next.raw_microphone
             || previous.gate_options() != next.gate_options()
         {
             let mut options = json!({
@@ -1010,6 +1043,14 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
             });
             if previous.spatial_audio != next.spatial_audio {
                 options["spatial"] = next.spatial_audio.into();
+            }
+            if previous.system_echo != next.system_echo {
+                options["systemEcho"] = next.system_echo.into();
+                inner.write(|s| s.system_echo_failed = false);
+            }
+            if previous.raw_microphone != next.raw_microphone && !crate::fake_media() {
+                options["rawInput"] = next.raw_microphone.into();
+                inner.write(|s| s.raw_microphone_failed = false);
             }
             if previous.output != next.output {
                 options["output"] = next.output.clone().into();
@@ -1347,6 +1388,8 @@ impl Session {
             (st.seat.take(), locals)
         };
         if let Some(inner) = self.inner() {
+            *inner.programs.lock() = Wanted::NOTHING;
+            program_volumes::want(Wanted::NOTHING);
             inner.live_preview.ended();
             self.remember_watched(&inner);
         }
@@ -1409,10 +1452,13 @@ impl Session {
             options["output"] = settings.output.clone().into();
             options["inputGain"] = settings.input_gain.clamp(0.0, 2.0).into();
         }
-        if options != json!({}) {
-            let engine = engine.clone();
-            let _ = blocking(move || engine.configure_audio(&options)).await;
-        }
+        let _ = blocking(move || {
+            prepare_microphone(&engine, &settings);
+            if options != json!({}) {
+                let _ = engine.configure_audio(&options);
+            }
+        })
+        .await;
         drop(inner);
         self.run_seat().await;
     }
@@ -2825,6 +2871,23 @@ impl Session {
         });
     }
 
+    /// Tells what the other programs are to do now.
+    fn lower_programs(&self) {
+        let Some(inner) = self.inner() else { return };
+        let captured = {
+            let st = self.st.lock();
+            let sound = st.screen_audio.as_ref();
+            sound.map(|_| st.screen_audio_app.clone())
+        };
+        let next = programs_wanted(&inner, captured);
+        let mut wanted = inner.programs.lock();
+        // Under the lock: `stop`, which ends the session first, comes after.
+        if self.live() && *wanted != next {
+            program_volumes::want(next.clone());
+            *wanted = next;
+        }
+    }
+
     /// Moves the Lives on by `elapsed`; whether they have arrived.
     fn step_ducking(&self, elapsed: Duration) -> bool {
         let seat = self.seat();
@@ -2840,6 +2903,7 @@ impl Session {
 
     fn apply_volumes(&self) {
         self.duck_lives();
+        self.lower_programs();
         let Some(inner) = self.inner() else { return };
         let Some(seat) = self.seat() else { return };
         let deafened = inner.read(CallState::headset_closed);
@@ -3292,6 +3356,7 @@ impl Session {
         drop(st);
         inner.write(|s| s.participants = people);
         self.duck_lives();
+        self.lower_programs();
     }
 
     // -------------------------------------------------------- recovery
@@ -3640,6 +3705,7 @@ impl Session {
             let gate = logic::gate_levels(&meters);
             let filter = logic::noise_filter_levels(&meters);
             inner.write(|s| {
+                note_microphone(s, &meters);
                 s.input_gate = gate;
                 s.noise_filter = filter;
             });
@@ -4149,18 +4215,49 @@ fn ducking_target(inner: &Inner) -> f64 {
     let Some(strength) = settings.live_ducking else {
         return 0.0;
     };
-    let heard = inner.read(|s| {
+    if voice_heard(inner, &settings, settings.live_ducking_own) {
+        strength.db()
+    } else {
+        0.0
+    }
+}
+
+/// Whether someone speaks whom this person hears; their own voice counts
+/// with `own`.
+fn voice_heard(inner: &Inner, settings: &CallSettings, own: bool) -> bool {
+    inner.read(|s| {
         let deafened = s.headset_closed();
         s.participants.iter().any(|p| {
             p.speaking
                 && if p.me {
-                    settings.live_ducking_own && !deafened
+                    own && !deafened
                 } else {
-                    received_volume(Kind::A, p.user, inner, &settings, deafened) > 0.0
+                    received_volume(Kind::A, p.user, inner, settings, deafened) > 0.0
                 }
         })
-    });
-    if heard { strength.db() } else { 0.0 }
+    })
+}
+
+/// "Andere Programme leiser stellen, wenn jemand spricht" (GEL-263), now.
+/// `captured` is the program whose sound the own Live sends ("" all): its
+/// viewers would hear it go down.
+fn programs_wanted(inner: &Inner, captured: Option<String>) -> Wanted {
+    let settings = inner.settings();
+    let Some(strength) = settings.program_ducking else {
+        return Wanted::NOTHING;
+    };
+    if inner.read(CallState::headset_closed) || captured.as_deref() == Some("") {
+        return Wanted::NOTHING;
+    }
+    Wanted {
+        db: if voice_heard(inner, &settings, false) {
+            -strength.db() as u8
+        } else {
+            0
+        },
+        at_once: false,
+        spared: captured,
+    }
 }
 
 /// Where the fade of the Lives is (GEL-215), in dB.
@@ -5968,6 +6065,87 @@ mod tests {
         assert_eq!(target(), 0.0);
         call.inner.write(|s| s.participants.clear());
         assert_eq!(target(), 0.0, "a pause");
+    }
+
+    /// GEL-263: other programs go down for voices heard here, never for the
+    /// own one, and stay as they are while deafened or while the own Live
+    /// sends every program's sound.
+    #[test]
+    fn other_programs_go_down_only_for_voices_heard_here() {
+        let call = offline();
+        let session = session(&call);
+        let [me, ada] = [session.me, Uuid::from_u128(2)];
+        session.on_sig(&sig(&session, SigKind::J, ada, None));
+        let speaks = |user: Option<Uuid>| {
+            session.st.lock().speaking_now = user.into_iter().collect();
+            session.publish_participants();
+        };
+        let wants = || call.inner.programs.lock().clone();
+        let set = |program_ducking| {
+            call.set_settings(CallSettings {
+                program_ducking,
+                ..CallSettings::default()
+            });
+            session.apply_volumes();
+        };
+        let down = |db| Wanted {
+            db,
+            at_once: false,
+            spared: None,
+        };
+        speaks(Some(ada));
+        assert_eq!(wants(), Wanted::NOTHING, "off by default");
+        for (strength, db) in [
+            (logic::DuckingStrength::Light, 6),
+            (logic::DuckingStrength::Strong, 18),
+            (logic::DuckingStrength::Medium, 12),
+        ] {
+            set(Some(strength));
+            assert_eq!(wants(), down(db));
+        }
+        speaks(None);
+        assert_eq!(wants(), down(0), "a pause");
+        speaks(Some(me));
+        assert_eq!(wants(), down(0), "the own voice");
+        speaks(Some(ada));
+        call.set_user_muted(ada, true);
+        session.apply_volumes();
+        assert_eq!(wants(), down(0), "muted here");
+        call.set_user_muted(ada, false);
+        session.apply_volumes();
+        assert_eq!(wants(), down(12));
+        call.inner.write(|s| s.moderator_deafened = true);
+        session.apply_volumes();
+        assert_eq!(wants(), Wanted::NOTHING, "deafened");
+        call.inner.write(|s| s.moderator_deafened = false);
+
+        let live = |app: &str| programs_wanted(&call.inner, Some(app.into()));
+        assert_eq!(live(""), Wanted::NOTHING);
+        let spared = Some("game.exe".to_owned());
+        assert_eq!(live("game.exe"), Wanted { spared, ..down(12) });
+
+        session.apply_volumes();
+        assert_eq!(wants(), down(12));
+        session.stop();
+        assert_eq!(wants(), Wanted::NOTHING, "the call ended");
+        session.lower_programs();
+        assert_eq!(wants(), Wanted::NOTHING, "a word that came late");
+    }
+
+    /// GEL-263: the settings learn from the running microphone that it does
+    /// without the system's sound or its raw mode.
+    #[test]
+    fn a_microphone_that_cannot_follow_the_settings_says_so() {
+        let mut state = CallState::default();
+        let mut found = |echo: &str, raw: &str| {
+            let levels = json!({ "echoReference": echo, "rawInput": raw });
+            note_microphone(&mut state, &levels);
+            (state.system_echo_failed, state.raw_microphone_failed)
+        };
+        assert_eq!(found("playout", "off"), (false, false));
+        assert_eq!(found("unavailable", "on"), (true, false));
+        assert_eq!(found("system", "unavailable"), (false, true));
+        assert_eq!(found("system", "on"), (false, false));
     }
 
     /// GEL-215: who speaks fades the Lives, without another word from the

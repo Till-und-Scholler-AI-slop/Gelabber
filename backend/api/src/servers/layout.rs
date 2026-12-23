@@ -6,7 +6,7 @@
 //!
 //! It names no server, member, message or id: roles and categories go by
 //! their place in the list, and what a topic names by its id goes by its
-//! name ([`topic_without_ids`]). Single members a channel is opened to are left
+//! name ([`topic_without_ids`]). A forum comes without its posts. Single members a channel is opened to are left
 //! out, so a channel for them alone stays limited, to nobody.
 //!
 //! A snapshot can be older than the server that reads it. [`Layout::parse`]
@@ -21,10 +21,12 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::{ApiError, FieldErrors};
+use crate::forums::tags;
 use crate::i18n::{Locale, Starter};
 use crate::messages::tokens::{self, Token};
 
 use super::channel::{self, AudioQuality, ChannelKind};
+use super::content_warning::ContentWarning;
 use super::permissions::{Permission, Permissions};
 use super::{ServerRow, roles, validate};
 
@@ -85,8 +87,24 @@ pub struct Channel {
     /// channel without a topic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// Missing from a snapshot of before v0.32 (GEL-264), as from one of a
+    /// channel without a warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_warning: Option<ContentWarning>,
+    /// Of a forum (GEL-272), as its tags; absent elsewhere.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_tag: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<Tag>,
     #[serde(flatten)]
     pub access: Access,
+}
+
+/// A forum's tag.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tag {
+    pub name: String,
+    pub emoji: Option<String>,
 }
 
 /// Who sees a category or channel and who writes or speaks there: `None` is
@@ -182,6 +200,17 @@ impl Layout {
                     kind: channel.kind,
                     user_limit: channel.user_limit,
                     audio_quality: channel.audio_quality,
+                    content_warning: channel.content_warning,
+                    require_tag: channel.require_tag,
+                    tags: channel
+                        .tags
+                        .0
+                        .into_iter()
+                        .map(|tag| Tag {
+                            name: tag.name,
+                            emoji: tag.emoji,
+                        })
+                        .collect(),
                 })
                 .collect(),
             categories: categories
@@ -210,6 +239,14 @@ impl Layout {
                 })
                 .collect(),
         })
+    }
+
+    /// What a client that does not know forums reads of it
+    /// ([`crate::knows`], remove in v0.33).
+    pub fn without_forums(mut self) -> Self {
+        self.channels
+            .retain(|channel| channel.kind != ChannelKind::Forum);
+        self
     }
 
     /// A stored snapshot, if this server would still make it.
@@ -261,8 +298,16 @@ impl Layout {
             }
         }
         for channel in &mut self.channels {
-            if channel.kind.is_conversation() {
-                return Err("invalid");
+            match channel.kind {
+                ChannelKind::Text | ChannelKind::Voice => {
+                    if channel.require_tag || !channel.tags.is_empty() {
+                        return Err("invalid");
+                    }
+                }
+                ChannelKind::Forum => check_tags(&mut channel.tags, &mut errors),
+                ChannelKind::Dm | ChannelKind::Group | ChannelKind::Post => {
+                    return Err("invalid");
+                }
             }
             if let Some(name) = validate::channel_name(&channel.name, channel.kind, &mut errors) {
                 channel.name = name;
@@ -398,9 +443,10 @@ impl Layout {
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO channels \
                      (server_id, category_id, name, starter_key, kind, user_limit, \
-                      audio_quality, topic, limited, send_limited, position, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, \
-                         now() + $11 * interval '1 microsecond') \
+                      audio_quality, topic, content_warning, limited, send_limited, position, \
+                      require_tag, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
+                         now() + $12 * interval '1 microsecond') \
                  RETURNING id",
             )
             .bind(server_id)
@@ -411,11 +457,25 @@ impl Layout {
             .bind(channel.user_limit)
             .bind(channel.audio_quality.name())
             .bind(&channel.topic)
+            .bind(channel.content_warning)
             .bind(channel.access.seen_by.is_some())
             .bind(channel.access.talk_by.is_some())
             .bind(place)
+            .bind(channel.require_tag)
             .fetch_one(&mut *db)
             .await?;
+            for (place, tag) in (0_i32..).zip(&channel.tags) {
+                sqlx::query(
+                    "INSERT INTO forum_tags (forum_id, name, emoji, position) \
+                     VALUES ($1, $2, $3, $4)",
+                )
+                .bind(id)
+                .bind(&tag.name)
+                .bind(&tag.emoji)
+                .bind(place)
+                .execute(&mut *db)
+                .await?;
+            }
             channels.add(id, &channel.access, &role_ids);
             if channel.kind == ChannelKind::Text && channel.access == Access::default() {
                 greeting.get_or_insert(id);
@@ -456,6 +516,27 @@ impl Layout {
                 .await?;
         }
         Ok(greeting)
+    }
+}
+
+/// A forum's tags under the rules of [`tags`], each name once.
+fn check_tags(list: &mut [Tag], errors: &mut FieldErrors) {
+    let mut names = BTreeSet::new();
+    if list.len() > tags::MAX {
+        errors.insert("tags", "too_many");
+    }
+    for tag in list {
+        if let Some(name) = tags::name(&tag.name, errors) {
+            tag.name = name;
+        }
+        if let Some(emoji) = &tag.emoji {
+            tag.emoji = validate::one_emoji("emoji", emoji, errors)
+                .flatten()
+                .map(str::to_owned);
+        }
+        if !names.insert(tag.name.to_lowercase()) {
+            errors.insert("tags", "taken");
+        }
     }
 }
 
@@ -509,7 +590,13 @@ mod tests {
                   "seen_by": null, "talk_by": [0] },
                 { "name": "Runde", "kind": "voice", "category": null, "user_limit": 5,
                   "audio_quality": "music", "topic": "Freitags\n**ab acht**",
-                  "seen_by": [0, 1], "talk_by": null }
+                  "content_warning": "spoiler",
+                  "seen_by": [0, 1], "talk_by": null },
+                { "name": "hilfe", "kind": "forum", "category": 0, "user_limit": null,
+                  "audio_quality": "standard", "topic": "Eine Frage je Beitrag",
+                  "require_tag": true,
+                  "tags": [{ "name": "Frage", "emoji": "❓" }, { "name": "Idee", "emoji": null }],
+                  "seen_by": null, "talk_by": null }
             ]
         })
     }
@@ -592,6 +679,16 @@ mod tests {
             ("/channels/0/name", json!("x".repeat(101))),
             ("/channels/0/kind", json!("dm")),
             ("/channels/0/kind", json!("voice")),
+            ("/channels/0/kind", json!("post")),
+            ("/channels/2/kind", json!("text")),
+            ("/channels/2/tags/0/name", json!("IDEE")),
+            ("/channels/2/tags/0/emoji", json!("nope")),
+            (
+                "/channels/2/tags",
+                (0..21)
+                    .map(|n| json!({ "name": format!("Tag {n}"), "emoji": null }))
+                    .collect(),
+            ),
             ("/channels/0/category", json!(1)),
             ("/channels/0/user_limit", json!(5)),
             ("/channels/0/audio_quality", json!("music")),
@@ -599,6 +696,7 @@ mod tests {
             ("/channels/1/user_limit", json!(100)),
             ("/channels/1/topic", json!("x".repeat(1025))),
             ("/channels/1/audio_quality", json!("lossless")),
+            ("/channels/1/content_warning", json!("gore")),
         ] {
             let mut snapshot = stored();
             *snapshot.pointer_mut(at).unwrap() = value.clone();

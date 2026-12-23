@@ -9,6 +9,7 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use super::channel::{self, AudioQuality, Category, Channel, ChannelKind};
+use super::content_warning::ContentWarning;
 use super::permissions::Permissions;
 use super::roles::{self, Role};
 use super::rules::{self, Rules};
@@ -17,6 +18,7 @@ use super::template::{self, Template};
 use super::welcome::{self, Welcome};
 use super::{DefaultLevel, ServerRow, server_columns};
 use crate::error::ApiError;
+use crate::forums::tags::Tag;
 use crate::messages::tokens::{self, Token};
 
 /// One `servers/{id}.json` of the archive.
@@ -53,6 +55,8 @@ struct Settings {
     join_approval: bool,
     join_request_prompt: Option<String>,
     join_message_required: bool,
+    /// Marked "18+".
+    adult: bool,
     /// The entry in the directory; `null` when the form was never saved.
     directory: Option<Directory>,
 }
@@ -84,6 +88,16 @@ struct OwnedChannel {
     audio_quality: AudioQuality,
     /// Whom it mentions stands as "@…".
     topic: Option<String>,
+    content_warning: Option<ContentWarning>,
+    /// A forum's (GEL-272); absent elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forum: Option<OwnedForum>,
+}
+
+#[derive(Debug, Serialize)]
+struct OwnedForum {
+    require_tag: bool,
+    tags: Vec<Tag>,
 }
 
 fn without_members(topic: &str) -> String {
@@ -108,6 +122,11 @@ impl From<Channel> for OwnedChannel {
             user_limit: channel.user_limit,
             audio_quality: channel.audio_quality,
             topic: channel.topic.as_deref().map(without_members),
+            content_warning: channel.content_warning,
+            forum: (channel.kind == ChannelKind::Forum).then_some(OwnedForum {
+                require_tag: channel.require_tag,
+                tags: channel.tags.0,
+            }),
         }
     }
 }
@@ -172,6 +191,7 @@ pub async fn load(
             join_approval: server.join_approval,
             join_request_prompt: server.join_request_prompt,
             join_message_required: server.join_message_required,
+            adult: server.adult,
             directory,
         },
         template: template::of_server(db, server_id).await?,

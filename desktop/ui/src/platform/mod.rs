@@ -79,6 +79,15 @@ pub const FLATPAK_INFO: &str = "/.flatpak-info";
 /// icon and portal permissions carry; fixed once people have installed it.
 pub const FLATPAK_APP_ID: &str = "io.github.till_und_scholler_ai_slop.Gelabber";
 
+/// Gives back what a crashed run left turned down of other programs, and
+/// turns them down for the calls of this one (GEL-263).
+#[cfg(feature = "media")]
+pub fn start_program_volumes() {
+    if let Some(file) = paths::file("program-volumes.json") {
+        gelabber_call::program_volumes::start(file);
+    }
+}
+
 /// Whether this process runs in a Flatpak sandbox (GEL-249).
 pub fn flatpak() -> bool {
     static FLATPAK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1044,6 +1053,7 @@ impl Platform {
         {
             account.call = None;
         }
+        gelabber_call::program_volumes::close();
         self.save();
         // The queued writes (state, settings, volumes) finish before the process ends.
         if !paths::flush(Duration::from_secs(3)) {
@@ -1717,6 +1727,7 @@ mod tests {
                     "edited_at": null, "revision": 1, "created_order": 1, "mentions": [],
                 })),
                 r: None,
+                personal: false,
             });
             let mut input = egui::RawInput::default();
             input

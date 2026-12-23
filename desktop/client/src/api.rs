@@ -7,6 +7,10 @@ use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::forums::{
+    CreatedPost, ForumTag, ForumTagPatch, POSTS_PAGE, PostBody, PostCard, PostPage, PostPatch,
+    PostQuery,
+};
 use crate::http::{ApiError, Download, Http, encode_component, query};
 use crate::models::*;
 
@@ -132,6 +136,49 @@ fn with_code(mut body: serde_json::Value, code: Option<&str>) -> serde_json::Val
         body["code"] = code.into();
     }
     body
+}
+
+/// Version 1 of the theme document, for a server without version 2 (remove
+/// in v0.33).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ThemeDocumentV1 {
+    version: u8,
+    revision: i64,
+    active: String,
+    custom_themes: Vec<Theme>,
+}
+
+impl ThemeDocumentV1 {
+    fn of(doc: &ThemeDocument) -> Self {
+        let active = match doc.active.as_str() {
+            "light-dark-sidebars" => "light",
+            id => id,
+        };
+        Self {
+            version: 1,
+            revision: doc.revision,
+            active: active.into(),
+            custom_themes: doc
+                .custom_themes
+                .iter()
+                .map(|theme| Theme {
+                    version: 1,
+                    colors: ThemeColors {
+                        sidebar_text: None,
+                        sidebar_muted: None,
+                        ..theme.colors.clone()
+                    },
+                    ..theme.clone()
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A version 1 answer as the document the app works with.
+fn themes_v1(answer: Result<ThemeDocument>) -> Result<ThemeDocument> {
+    answer.map(|doc| ThemeDocument { version: 2, ..doc })
 }
 
 impl Http {
@@ -539,12 +586,9 @@ impl Http {
         self.send(Method::PATCH, "/me", patch).await
     }
 
-    /// Saves the account's language, `de` or `en`.
-    pub async fn set_locale(&self, locale: &str) -> Result<LocaleBody> {
-        let body = LocaleBody {
-            locale: locale.to_owned(),
-        };
-        self.send(Method::PUT, "/me/locale", &body).await
+    /// Saves the account's language or time format, whichever `change` has.
+    pub async fn set_locale(&self, change: &LocaleBody) -> Result<LocaleBody> {
+        self.send(Method::PUT, "/me/locale", change).await
     }
 
     /// Raw PNG/JPEG/WebP, at most 256×256 and 512 KiB.
@@ -584,14 +628,27 @@ impl Http {
         self.get(&format!("/users/{user}{query}")).await
     }
 
+    /// The account's themes; from a server without version 2 of the
+    /// document what version 1 holds (remove in v0.33).
     pub async fn themes(&self) -> Result<ThemeDocument> {
-        self.get("/me/themes").await
+        match self.get("/me/themes/v2").await {
+            Err(e) if e.status() == Some(404) => themes_v1(self.get("/me/themes").await),
+            answer => answer,
+        }
     }
 
     /// Send the document with the revision last read; `409 theme_conflict`
-    /// when another device saved meanwhile.
+    /// when another device saved meanwhile. A server without version 2
+    /// stores it without what version 1 has no place for: the System pair,
+    /// sidebar colours and the preset with dark sidebars (remove in v0.33).
     pub async fn put_themes(&self, doc: &ThemeDocument) -> Result<ThemeDocument> {
-        self.send(Method::PUT, "/me/themes", doc).await
+        match self.send(Method::PUT, "/me/themes/v2", doc).await {
+            Err(e) if e.status() == Some(404) => {
+                let old = ThemeDocumentV1::of(doc);
+                themes_v1(self.send(Method::PUT, "/me/themes", &old).await)
+            }
+            answer => answer,
+        }
     }
 
     /// `GET /api/me/upload-quota` (GEL-227).
@@ -851,6 +908,65 @@ impl Http {
 
     pub async fn delete_server_emoji(&self, server: Uuid, emoji: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/servers/{server}/emoji/{emoji}"))
+            .await
+    }
+
+    /// The server's bots (GEL-292); this and the next calls need
+    /// `manage_server`.
+    pub async fn bots(&self, server: Uuid) -> Result<Vec<Bot>> {
+        self.get(&format!("/servers/{server}/bots")).await
+    }
+
+    pub async fn create_bot(&self, server: Uuid, name: &str) -> Result<BotToken> {
+        self.send(
+            Method::POST,
+            &format!("/servers/{server}/bots"),
+            &json!({"name": name}),
+        )
+        .await
+    }
+
+    pub async fn rename_bot(&self, server: Uuid, bot: Uuid, name: &str) -> Result<Bot> {
+        self.send(
+            Method::PATCH,
+            &format!("/servers/{server}/bots/{bot}"),
+            &json!({"name": name}),
+        )
+        .await
+    }
+
+    /// Ends the bot's token and answers its new one.
+    pub async fn new_bot_token(&self, server: Uuid, bot: Uuid) -> Result<BotToken> {
+        self.send_empty(Method::POST, &format!("/servers/{server}/bots/{bot}/token"))
+            .await
+    }
+
+    pub async fn upload_bot_picture(
+        &self,
+        server: Uuid,
+        bot: Uuid,
+        content_type: &str,
+        data: Vec<u8>,
+    ) -> Result<Bot> {
+        self.send_bytes(
+            Method::PUT,
+            &format!("/servers/{server}/bots/{bot}/avatar"),
+            content_type,
+            data,
+        )
+        .await
+    }
+
+    pub async fn remove_bot_picture(&self, server: Uuid, bot: Uuid) -> Result<Bot> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/servers/{server}/bots/{bot}/avatar"),
+        )
+        .await
+    }
+
+    pub async fn delete_bot(&self, server: Uuid, bot: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/servers/{server}/bots/{bot}"))
             .await
     }
 
@@ -1248,9 +1364,11 @@ impl Http {
             .await
     }
 
-    /// `kind` is text or voice; text names are normalised by the server.
+    /// `kind` is text, voice or forum; text names are normalised by the server.
     /// `lists` limits who sees it and who writes or speaks in it; a list
-    /// left out is open. `topic` is left out for none.
+    /// left out is open. `topic` and `content_warning` are left out for
+    /// none.
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_channel(
         &self,
         server: Uuid,
@@ -1259,9 +1377,11 @@ impl Http {
         category: Option<Uuid>,
         lists: &ChannelLists,
         topic: Option<&str>,
+        content_warning: Option<ContentWarning>,
     ) -> Result<Channel> {
         let kind = match kind {
             ChannelKind::Voice => "voice",
+            ChannelKind::Forum => "forum",
             _ => "text",
         };
         // The web always sends `category_id`, "" for none.
@@ -1271,6 +1391,7 @@ impl Http {
         {
             body.extend(lists);
             body.extend(topic.map(|topic| ("topic".to_owned(), json!(topic))));
+            body.extend(content_warning.map(|w| ("content_warning".to_owned(), json!(w))));
         }
         self.send(Method::POST, &format!("/servers/{server}/channels"), &body)
             .await
@@ -1283,6 +1404,72 @@ impl Http {
 
     pub async fn delete_channel(&self, id: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/channels/{id}"))
+            .await
+    }
+
+    // ------------------------------------------------------------ forums
+
+    /// A page of `forum`'s posts (GEL-272), after the cursor `before`.
+    pub async fn posts(
+        &self,
+        forum: Uuid,
+        of: &PostQuery,
+        before: Option<String>,
+    ) -> Result<PostPage> {
+        let tags: Vec<String> = of.tags.iter().map(Uuid::to_string).collect();
+        let qs = query(&[
+            ("sort", Some(of.sort.as_str().to_owned())),
+            ("tags", (!tags.is_empty()).then(|| tags.join(","))),
+            ("limit", Some(POSTS_PAGE.to_string())),
+            ("before", before),
+        ]);
+        self.get(&format!("/channels/{forum}/posts{qs}")).await
+    }
+
+    pub async fn post(&self, id: Uuid) -> Result<PostCard> {
+        self.get(&format!("/posts/{id}")).await
+    }
+
+    pub async fn create_post(&self, forum: Uuid, body: &PostBody) -> Result<CreatedPost> {
+        self.send(Method::POST, &format!("/channels/{forum}/posts"), body)
+            .await
+    }
+
+    pub async fn update_post(&self, id: Uuid, patch: &PostPatch) -> Result<PostCard> {
+        self.send(Method::PATCH, &format!("/posts/{id}"), patch)
+            .await
+    }
+
+    /// The post with every reply.
+    pub async fn delete_post(&self, id: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/posts/{id}"))
+            .await
+    }
+
+    pub async fn follow_post(&self, id: Uuid, on: bool) -> Result<()> {
+        let method = if on { Method::PUT } else { Method::DELETE };
+        self.send_empty(method, &format!("/posts/{id}/follow"))
+            .await
+    }
+
+    pub async fn create_forum_tag(
+        &self,
+        forum: Uuid,
+        name: &str,
+        emoji: Option<&str>,
+    ) -> Result<ForumTag> {
+        let body = json!({"name": name, "emoji": emoji});
+        self.send(Method::POST, &format!("/channels/{forum}/tags"), &body)
+            .await
+    }
+
+    pub async fn update_forum_tag(&self, id: Uuid, patch: &ForumTagPatch) -> Result<ForumTag> {
+        self.send(Method::PATCH, &format!("/forum-tags/{id}"), patch)
+            .await
+    }
+
+    pub async fn delete_forum_tag(&self, id: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/forum-tags/{id}"))
             .await
     }
 
@@ -1895,6 +2082,13 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
+    /// The posts of `forum` the user follows (GEL-272), likewise.
+    pub async fn mark_forum_read(&self, forum: Uuid) -> Result<Vec<ReadState>> {
+        self.send_empty(Method::PUT, &format!("/forums/{forum}/read"))
+            .await
+            .map(|Lenient(v)| v)
+    }
+
     pub async fn mark_all_read(&self, scope: ReadScope) -> Result<Vec<ReadState>> {
         self.send(Method::PUT, "/messages/read-all", &json!({"scope": scope}))
             .await
@@ -2011,6 +2205,21 @@ impl Http {
         privacy: NotificationPrivacy,
     ) -> Result<NotificationPrivacy> {
         self.send(Method::PUT, "/notification-privacy", &privacy)
+            .await
+    }
+
+    /// How the account wants messages shown (GEL-244); `None` from a v0.31
+    /// server, which has no switches (remove in v0.33).
+    pub async fn display_settings(&self) -> Result<Option<DisplaySettings>> {
+        match self.get("/me/display-settings").await {
+            Ok(settings) => Ok(Some(settings)),
+            Err(e) if e.status() == Some(404) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn set_display_settings(&self, change: DisplayChange) -> Result<DisplaySettings> {
+        self.send(Method::PUT, "/me/display-settings", &change)
             .await
     }
 
@@ -2216,6 +2425,21 @@ impl Http {
                 &json!({"version": version}),
             )
             .await?;
+        Ok(())
+    }
+
+    /// Confirms the notice before the server or one of its channels
+    /// (GEL-264); a 422 with `content_warning: outdated` when the channel
+    /// warns of something else by now.
+    pub async fn acknowledge_content(&self, server: Uuid, notice: ContentNotice) -> Result<()> {
+        let (path, body) = match notice {
+            ContentNotice::Server => (format!("/servers/{server}/acknowledge"), json!({})),
+            ContentNotice::Channel(channel, warning) => (
+                format!("/channels/{channel}/acknowledge"),
+                json!({"content_warning": warning}),
+            ),
+        };
+        let _: serde_json::Value = self.send(Method::POST, &path, &body).await?;
         Ok(())
     }
 
@@ -2769,6 +2993,63 @@ mod tests {
             "permissions": [], "member_permissions": [], "blocked": false,
         })
         .to_string()
+    }
+
+    /// An older server has no `/me/themes/v2`: its version 1 document reads
+    /// with the default pair, and gets nothing it would refuse.
+    #[test]
+    fn an_older_server_reads_and_stores_version_1_themes() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.contains("/me/themes/v2") {
+                let missing = r#"{"error":{"code":"not_found","message":"Not found."}}"#;
+                return ("404 Not Found", missing.to_owned());
+            }
+            let doc = r#"{"version":1,"revision":4,"active":"system","customThemes":[]}"#;
+            ("200 OK", doc.to_owned())
+        });
+        let http = Http::new(&base).unwrap();
+        let color = || "#101418".to_owned();
+        let read = runtime.block_on(async {
+            let read = http.themes().await.unwrap();
+            let mut doc = read.clone();
+            doc.active = "light-dark-sidebars".into();
+            doc.system.dark = "nord".into();
+            doc.custom_themes.push(Theme {
+                version: 2,
+                id: "custom-1".into(),
+                name: "Abend".into(),
+                mode: "dark".into(),
+                style: "soft".into(),
+                colors: ThemeColors {
+                    background: color(),
+                    panel: color(),
+                    surface: color(),
+                    rail: color(),
+                    text: color(),
+                    muted: color(),
+                    accent: color(),
+                    border: color(),
+                    sidebar_text: Some(color()),
+                    sidebar_muted: Some(color()),
+                },
+            });
+            http.put_themes(&doc).await.unwrap();
+            read
+        });
+        assert_eq!(read.version, 2);
+        assert_eq!(read.system, SystemPair::default());
+        let (line, body) = seen.lock().last().cloned().unwrap();
+        assert_eq!(line, "PUT /api/me/themes HTTP/1.1");
+        let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(sent["version"], 1);
+        assert_eq!(sent["active"], "light");
+        assert_eq!(sent.get("system"), None);
+        assert_eq!(sent["customThemes"][0]["version"], 1);
+        assert_eq!(
+            sent["customThemes"][0]["colors"].as_object().unwrap().len(),
+            8
+        );
     }
 
     /// The server tag's own routes (GEL-98); 404 is a server without them.

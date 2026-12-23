@@ -9,12 +9,19 @@ import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
-import { changeAccountLocale } from "../i18n/account.ts";
+import { changeAccountLocale, changeTimeFormat } from "../i18n/account.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { language } from "../i18n/catalogs/language.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
-import { LOCALES, useCurrentLocale } from "../i18n/locale.ts";
+import { formatTime } from "../i18n/format.ts";
+import {
+  currentTimeFormat,
+  isTimeFormat,
+  LOCALES,
+  TIME_FORMATS,
+  useCurrentLocale,
+} from "../i18n/locale.ts";
 import { useDrawnScale } from "../interface/drawnScale.ts";
 import {
   APP_ICONS,
@@ -34,12 +41,19 @@ import {
   type UiScale,
 } from "../interface/preferences.ts";
 import {
-  changeTheme,
-  retryThemes,
-  syncThemes,
-  useAccountThemes,
-} from "../theme/account.ts";
-import { BUILTIN_THEMES, builtinTheme, themeName } from "../theme/presets.ts";
+  changeDisplaySettings,
+  useDisplaySettings,
+  type DisplaySettings,
+} from "../messages/displaySettings.ts";
+import { retryThemes, syncThemes, useAccountThemes } from "../theme/account.ts";
+import { chooseTheme, ownThemeId, useDeviceTheme } from "../theme/device.ts";
+import type { ThemeDefinition } from "../theme/model.ts";
+import {
+  BUILTIN_THEMES,
+  builtinTheme,
+  systemThemes,
+  themeName,
+} from "../theme/presets.ts";
 
 /** Each text size's name in the catalog; the stored keys start with digits. */
 const SCALE_LABELS = {
@@ -70,15 +84,8 @@ const MESSAGE_SCALE_LABELS = {
 const MODES = ["light", "dark", "system"] as const;
 
 /** A small picture of the theme on its card: page, panel, text and accent. */
-function ModeSwatch({ id }: { id: "light" | "dark" | "system" }) {
-  if (id === "system")
-    return (
-      <span className="settings-mode-swatch settings-mode-swatch--split">
-        <ModeSwatch id="light" />
-        <ModeSwatch id="dark" />
-      </span>
-    );
-  const { colors } = builtinTheme(id);
+function ModeSwatch({ theme }: { theme: ThemeDefinition }) {
+  const { colors } = theme;
   return (
     <span
       className="settings-mode-swatch"
@@ -91,14 +98,22 @@ function ModeSwatch({ id }: { id: "light" | "dark" | "system" }) {
   );
 }
 
+/** An afternoon, whose hour tells the two clocks apart. */
+const EXAMPLE_TIME = new Date(2026, 0, 1, 14, 30);
+
 /**
- * The account's language. Each option is named in its own language, with
- * its name in the interface's language below when that differs.
+ * The account's language and time format. Each language is named in itself,
+ * with its name in the interface's language below when that differs.
  */
 function LanguageSettings() {
   const t = useT(language);
   const locale = useCurrentLocale();
   const status = useInlineStatus();
+  const showSaved = (saved: boolean) =>
+    status.show({
+      tone: saved ? "success" : "error",
+      message: translate(common, saved ? "saved" : "notSaved"),
+    });
   return (
     <SettingsGroup
       section="language"
@@ -118,18 +133,76 @@ function LanguageSettings() {
               label={label}
               description={name === label ? undefined : name}
               checked={locale === option}
-              onChange={async () => {
-                const saved = await changeAccountLocale(option);
-                status.show({
-                  tone: saved ? "success" : "error",
-                  message: translate(common, saved ? "saved" : "notSaved"),
-                });
-              }}
+              onChange={async () =>
+                showSaved(await changeAccountLocale(option))
+              }
             />
           );
         })}
       </div>
       <p className="settings-hint">{t("hint")}</p>
+      <div className="settings-row settings-row--stacked">
+        <label htmlFor="time-format" className="ui-choice-text">
+          {t("time.label")}
+          <small>{t("time.example", { time: formatTime(EXAMPLE_TIME) })}</small>
+        </label>
+        <Select
+          id="time-format"
+          value={currentTimeFormat()}
+          onChange={async (event) => {
+            const format = event.target.value;
+            if (isTimeFormat(format)) showSaved(await changeTimeFormat(format));
+          }}
+        >
+          {TIME_FORMATS.map((format) => (
+            <option key={format} value={format}>
+              {t(`time.${format}`)}
+            </option>
+          ))}
+        </Select>
+      </div>
+      <InlineStatus status={status.status} />
+    </SettingsGroup>
+  );
+}
+
+const MESSAGE_SWITCHES = [
+  ["autoplay_gifs", "appearance.autoplayGifs"],
+  ["link_previews", "appearance.linkPreviews"],
+  ["reactions", "appearance.showReactions"],
+] as const satisfies readonly (readonly [keyof DisplaySettings, string])[];
+
+/** What messages show, for the account on every device (GEL-244). A v0.31
+ * server keeps none of it (remove in v0.33). */
+function MessageSettings() {
+  const t = useT(settings);
+  const shown = useDisplaySettings();
+  const status = useInlineStatus();
+  if (!shown.supported) return null;
+  return (
+    <SettingsGroup
+      section="messages"
+      title={t("appearance.messages")}
+      scope="account"
+    >
+      {MESSAGE_SWITCHES.map(([key, label]) => (
+        <Switch
+          key={key}
+          className="settings-row"
+          label={t(label)}
+          description={t(`${label}Hint`)}
+          checked={shown[key]}
+          onChange={async (event) => {
+            const saved = await changeDisplaySettings({
+              [key]: event.target.checked,
+            });
+            status.show({
+              tone: saved ? "success" : "error",
+              message: translate(common, saved ? "saved" : "notSaved"),
+            });
+          }}
+        />
+      ))}
       <InlineStatus status={status.status} />
     </SettingsGroup>
   );
@@ -137,7 +210,7 @@ function LanguageSettings() {
 
 /** Settings area "Darstellung": light or dark, text size, how messages are
  * laid out and their own text size, density, the DM list's message
- * preview, smaller uploads. */
+ * preview, smaller uploads, and what messages show. */
 export function AppearanceSettings() {
   const t = useT(settings);
   const tc = useT(common);
@@ -145,7 +218,13 @@ export function AppearanceSettings() {
   const drawnScale = useDrawnScale();
   const themes = useAccountThemes();
   const status = useInlineStatus();
-  const active = themes.doc.active;
+  // This device's own theme, chosen in Themes, else the account's.
+  const own = ownThemeId(
+    themes.doc,
+    useDeviceTheme((s) => s.id),
+  );
+  const active = own ?? themes.doc.active;
+  const system = systemThemes(themes.doc);
   // Not disabled while a choice saves: a disabled radio would drop the
   // keyboard focus that just picked it.
   const unavailable =
@@ -169,7 +248,7 @@ export function AppearanceSettings() {
       <SettingsGroup
         section="color-scheme"
         title={t("appearance.colorScheme")}
-        scope="account"
+        scope={own === null ? "account" : "device"}
       >
         <div className="settings-mode-options">
           {MODES.map((mode) => (
@@ -183,7 +262,7 @@ export function AppearanceSettings() {
                 onChange={async () => {
                   if (saving) return;
                   status.show(
-                    (await changeTheme({ kind: "apply", id: mode }))
+                    (await chooseTheme(mode, themes.doc))
                       ? { tone: "success", message: translate(common, "saved") }
                       : {
                           tone: "error",
@@ -192,7 +271,14 @@ export function AppearanceSettings() {
                   );
                 }}
               />
-              <ModeSwatch id={mode} />
+              {mode === "system" ? (
+                <span className="settings-mode-swatch settings-mode-swatch--split">
+                  <ModeSwatch theme={system.light} />
+                  <ModeSwatch theme={system.dark} />
+                </span>
+              ) : (
+                <ModeSwatch theme={builtinTheme(mode)} />
+              )}
               <span className="ui-choice-text">
                 {t(`appearance.mode.${mode}`)}
                 <small>
@@ -396,6 +482,8 @@ export function AppearanceSettings() {
           </div>
         </div>
       </SettingsGroup>
+
+      <MessageSettings />
     </>
   );
 }

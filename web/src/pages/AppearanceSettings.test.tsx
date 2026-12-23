@@ -12,9 +12,10 @@ const fixture = vi.hoisted(() => ({
   themes: {
     owner: "u1",
     doc: {
-      version: 1,
+      version: 2,
       revision: 1,
       active: "dark",
+      system: { light: "light", dark: "dark" },
       customThemes: [] as { id: string; name: string }[],
     },
     pending: { kind: "apply", id: "light" } as unknown,

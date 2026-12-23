@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use egui::{Id, Pos2, Rect, Sense, Ui, pos2, vec2};
-use gelabber_i18n::servers as texts;
+use gelabber_i18n::{forums, servers as texts};
 use uuid::Uuid;
 
 use super::content::{self, ContentAction, Laid, Mentions};
@@ -28,6 +28,8 @@ const CARD_PAD: f32 = 14.0;
 pub struct Topic<'a> {
     pub channel: Uuid,
     pub text: &'a str,
+    /// A forum's guideline (GEL-272).
+    pub guideline: bool,
     pub mentions: Mentions<'a>,
     /// Its spoilers that were opened, and its code block just copied.
     pub revealed: &'a HashSet<usize>,
@@ -37,6 +39,22 @@ pub struct Topic<'a> {
 impl Topic<'_> {
     fn lay_out(&self, ui: &Ui, width: f32) -> Laid {
         content::layout(ui, self.text, width, &self.mentions, self.revealed, None)
+    }
+
+    fn label(&self) -> &'static str {
+        if self.guideline {
+            forums::guideline()
+        } else {
+            texts::channel_topic_label()
+        }
+    }
+
+    fn open_label(&self) -> &'static str {
+        if self.guideline {
+            forums::guideline_open()
+        } else {
+            texts::channel_topic_open()
+        }
     }
 
     /// The first line as plain text; what the topic starts with where it has
@@ -80,7 +98,7 @@ pub fn line(
     announce(&response, egui::Role::Button, &label);
     ui.ctx().accesskit_node_builder(id, |node| {
         node.set_expanded(*open);
-        node.set_description(texts::channel_topic_open());
+        node.set_description(topic.open_label());
     });
     ui.painter()
         .vline(left + 0.5, rect.y_range(), egui::Stroke::new(1.0, c.border));
@@ -91,7 +109,7 @@ pub fn line(
         crate::widgets::focus_ring_inset(ui.painter(), rect, theme.radius.sm, &theme);
     }
     if !*open {
-        Tooltip::new(texts::channel_topic_open()).on_hover(&response, Side::Below);
+        Tooltip::new(topic.open_label()).on_hover(&response, Side::Below);
     }
     if response.clicked() {
         *open = !*open;
@@ -130,7 +148,7 @@ pub fn line(
 pub fn details(ui: &mut Ui, rect: Rect, topic: &Topic) -> (f32, Option<ContentAction>) {
     let c = Theme::of(ui.ctx()).c;
     let id = Id::unique(("gelabber-topic-details", topic.channel));
-    let heading = Block::single(ui, texts::channel_topic_label(), text::UI, c.text);
+    let heading = Block::single(ui, topic.label(), text::UI, c.text);
     let laid = topic.lay_out(ui, rect.width() - 40.0);
     let head = heading.height() + 4.0;
     let full = 12.0 + head + outer_height(&laid) + 12.0;
@@ -143,12 +161,46 @@ pub fn details(ui: &mut Ui, rect: Rect, topic: &Topic) -> (f32, Option<ContentAc
         let at = all.min + vec2(20.0, 12.0);
         let title = Rect::from_min_size(at, heading.size());
         let title = ui.interact(title, id.with("title"), Sense::hover());
-        announce(&title, egui::Role::Heading, texts::channel_topic_label());
+        announce(&title, egui::Role::Heading, topic.label());
         heading.paint(ui.painter(), at);
         paint(ui, topic, &laid, at + vec2(0.0, head), id)
     });
     crate::widgets::rule_h(ui.painter(), c.border, rect.x_range(), bottom);
     (bottom + 1.0, action)
+}
+
+/// In a frame of its own at the cursor, at most `tallest` high.
+pub fn framed(ui: &mut Ui, topic: &Topic, tallest: f32) -> Option<ContentAction> {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    // The page and the dialog over it can both show it.
+    let id = ui.scope_id().with(("topic-framed", topic.channel));
+    let pad = vec2(14.0, 12.0);
+    let width = ui.available_width();
+    let heading = Block::single(ui, topic.label(), text::UI, c.text);
+    let head = heading.height() + 4.0;
+    let laid = topic.lay_out(ui, width - 2.0 * pad.x);
+    let full = pad.y + head + outer_height(&laid) + pad.y;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, full.min(tallest)), Sense::hover());
+    ui.painter().rect_stroke(
+        rect,
+        crate::theme::corner(theme.radius.md),
+        egui::Stroke::new(1.0, c.border),
+        egui::StrokeKind::Inside,
+    );
+    let area = rect.shrink(1.0);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    child.set_clip_rect(area.intersect(ui.clip_rect()));
+    child.spacing_mut().item_spacing = egui::Vec2::ZERO;
+    scrolled(&mut child, id, area.height(), |ui| {
+        let (all, _) = ui.allocate_exact_size(vec2(area.width(), full - 2.0), Sense::hover());
+        let at = all.min + pad - vec2(1.0, 1.0);
+        let title = Rect::from_min_size(at, heading.size());
+        let title = ui.interact(title, id.with("title"), Sense::hover());
+        announce(&title, egui::Role::Heading, topic.label());
+        heading.paint(ui.painter(), at);
+        paint(ui, topic, &laid, at + vec2(0.0, head), id)
+    })
 }
 
 fn scrolled<R>(ui: &mut Ui, id: Id, tallest: f32, content: impl FnOnce(&mut Ui) -> R) -> R {

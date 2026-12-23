@@ -17,6 +17,11 @@
       "user": "lena"
     },
     {
+      "name": "whiteboard",
+      "path": "/s/{home}/whiteboard",
+      "user": "lena"
+    },
+    {
       "name": "channel-allgemein",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena"
@@ -86,6 +91,19 @@
       "actions": [{ "link": "Emoji" }, { "wait": 300 }]
     },
     {
+      "name": "server-settings-bots",
+      "path": "/s/{home}/settings",
+      "user": "lena",
+      "before": "bot lena home Wetterfrosch Morgen wird es sonnig.",
+      "actions": [{ "link": "Bots" }, { "wait": 300 }]
+    },
+    {
+      "name": "message-bot",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena",
+      "before": "bot lena home Wetterfrosch Morgen wird es sonnig."
+    },
+    {
       "name": "message-formatted",
       "path": "/s/{home}/c/{spiele}",
       "user": "lena",
@@ -131,10 +149,60 @@
       "actions": [{ "click": "Regeln" }, { "wait": 300 }]
     },
     {
+      "name": "content-notice-spoiler",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "/^krimi/" }, { "wait": 300 }]
+    },
+    {
+      "name": "content-notice-adult",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "/^nachtschicht/" }, { "wait": 300 }]
+    },
+    {
       "name": "channel-polls",
       "path": "/s/{evening}",
       "user": "lena",
       "actions": [{ "link": "allgemein" }, { "wait": 1500 }]
+    },
+    {
+      "name": "forum-list",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "before": "posts-unread lena",
+      "actions": [{ "link": "/^hilfe/" }, { "wait": 1000 }]
+    },
+    {
+      "name": "forum-post",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "before": "posts-unread lena",
+      "actions": [
+        { "link": "/^hilfe/" },
+        { "wait": 1000 },
+        { "link": "/^Mein Mikrofon knackt/" },
+        { "wait": 1500 }
+      ]
+    },
+    {
+      "name": "forum-new-post",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [
+        { "link": "/^hilfe/" },
+        { "wait": 1000 },
+        { "click": "Neuer Beitrag" },
+        { "wait": 500 }
+      ]
+    },
+    {
+      "name": "forum-list-en",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "locale": "en",
+      "before": "posts-unread lena",
+      "actions": [{ "link": "/^hilfe/" }, { "wait": 1000 }]
     },
     {
       "name": "dm-list",
@@ -1661,6 +1729,12 @@
       "path": "/s/{home}",
       "user": "lena",
       "before": "theme lena light"
+    },
+    {
+      "name": "light-dark-sidebars",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "theme lena light-dark-sidebars"
     },
     {
       "name": "light-dm",

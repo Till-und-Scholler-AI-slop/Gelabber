@@ -159,6 +159,70 @@ describe("joining during a timeout", () => {
   });
 });
 
+// GEL-264: the notice of a marked channel or an 18+ server comes before the
+// call as it comes before the page.
+describe("joining behind a content warning", () => {
+  const membership = server("member", ["join_voice"]);
+  const calls: string[] = [];
+
+  beforeEach(() => {
+    calls.length = 0;
+    vi.stubGlobal("fetch", async (path: RequestInfo | URL) => {
+      calls.push(String(path));
+      return new Response(null, { status: 204 });
+    });
+    useSession.setState({
+      status: "authenticated",
+      user: { id: "lena", name: "Lena" } as never,
+    });
+    setQueryScope("lena", scopeGeneration());
+    queryClient.setQueryData(
+      serverKeys.detail("lena", scopeGeneration(), "s1"),
+      {
+        ...membership,
+        adult: true,
+        adult_notice: true,
+        channels: [{ ...sofa, content_warning: "spoiler" }],
+        channel_notices: ["sofa"],
+      },
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    queryClient.clear();
+    setQueryScope(null, scopeGeneration());
+    useConfirm.setState({ pending: null });
+    useSession.setState({ status: "unknown", user: null });
+  });
+
+  const asked = async (title: string) => {
+    await vi.waitFor(() =>
+      expect(useConfirm.getState().pending?.title).toBe(title),
+    );
+    const { pending, answer } = useConfirm.getState();
+    return (yes: boolean) => answer(pending!.id, yes);
+  };
+
+  it("confirms the server's, then the channel's, then joins", async () => {
+    joinChannel(membership, sofa);
+    (await asked("Diese Inhalte sind nur für Erwachsene"))(true);
+    (await asked("Dieser Kanal enthält Spoiler"))(true);
+    await vi.waitFor(() => expect(session.joinVoice).toHaveBeenCalledOnce());
+    expect(calls.map((path) => path.replace(/^.*\/api/, ""))).toEqual([
+      "/servers/s1/acknowledge",
+      "/channels/sofa/acknowledge",
+    ]);
+  });
+
+  it("neither confirms nor joins when it is turned down", async () => {
+    joinChannel(membership, sofa);
+    (await asked("Diese Inhalte sind nur für Erwachsene"))(false);
+    await vi.waitFor(() => expect(useConfirm.getState().pending).toBeNull());
+    expect(calls).toEqual([]);
+    expect(session.joinVoice).not.toHaveBeenCalled();
+  });
+});
+
 // GEL-158: a full channel says so, and a running call stays where it is.
 describe("joining a full channel", () => {
   const membership = server("member", ["join_voice"]);

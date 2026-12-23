@@ -1,6 +1,6 @@
 //! Themes (web/src/i18n/catalogs/themes.ts): the gallery and editor
 //! (Einstellungen → Themes), the theme sync's messages and the small
-//! preview of the app. The two Gelabber presets are named in the
+//! preview of the app. Gelabber's own presets are named in the
 //! interface's language; the other presets' names (Nord, Catppuccin) are
 //! proper names and stay as they are, and custom themes keep their own.
 
@@ -15,6 +15,8 @@ crate::strings! {
     color_muted = "Sekundärtext" | "Secondary text";
     color_accent = "Akzent" | "Accent";
     color_border = "Rahmen" | "Borders";
+    color_sidebar_text = "Seitenleisten: Text" | "Sidebars: text";
+    color_sidebar_muted = "Seitenleisten: Sekundärtext" | "Sidebars: secondary text";
     style_clear = "Klar" | "Clear";
     style_soft = "Weich" | "Soft";
     style_terminal = "Terminal" | "Terminal";
@@ -28,6 +30,8 @@ crate::strings! {
 
     preset_dark = "Gelabber Dunkel" | "Gelabber Dark";
     preset_light = "Gelabber Hell" | "Gelabber Light";
+    preset_light_dark_sidebars = "Gelabber Hell mit dunklen Seitenleisten"
+        | "Gelabber Light with dark sidebars";
 
     gallery_label = "Themes" | "Themes";
     gallery_empty = "Keine eigenen Themes." | "No custom themes.";
@@ -35,10 +39,20 @@ crate::strings! {
     system_name = "System" | "System";
     system_hint = "Folgt dem Gerät" | "Follows your device";
     system_title = "Wie dein Gerät" | "Same as your device";
-    /// "System" with the KDE colour scheme's colours.
+    system_pick_hint = "Welches Theme erscheint, wenn dein Gerät hell oder dunkel ist."
+        | "Which theme shows while your device is light and while it is dark.";
+
+    /// The desktop's own colours as a theme, on this device only.
+    desktop_name = "Farben deines Desktops" | "Your desktop’s colours";
+    /// Its source: the KDE colour scheme's colours.
     system_source_kde = "KDE-Farben" | "KDE colours";
-    /// "System" with the desktop's accent colour.
+    /// Its source: Gelabber's light or dark with the desktop's accent.
     system_source_accent = "Akzentfarbe des Geräts" | "Your device’s accent colour";
+
+    device_label = "Auf diesem Gerät ein anderes Theme verwenden"
+        | "Use a different theme on this device";
+    device_off = "Dieses Gerät zeigt das Theme deines Kontos."
+        | "This device shows your account’s theme.";
 
     /// The toolbar's and the chosen theme's way to a copy of it.
     action_copy = "Als eigenes Theme kopieren" | "Copy as custom theme";
@@ -72,6 +86,8 @@ crate::strings! {
     editor_mode = "Modus" | "Mode";
     editor_style = "Stil" | "Style";
     editor_colors = "Farben" | "Colours";
+    editor_sidebars = "Eigene Textfarben für die Seitenleisten"
+        | "Separate text colours for the sidebars";
     editor_save = "Speichern und anwenden" | "Save and apply";
     draft_discard_title = "Ungespeicherten Theme-Entwurf verwerfen?" | "Discard unsaved theme draft?";
     draft_discard_message = "Deine Änderungen an diesem Theme gehen verloren."
@@ -135,7 +151,8 @@ pub fn color_pick_label(name: &str) -> String {
     }
 }
 
-/// "System" with Omarchy's current theme: "Omarchy: Tokyo Night".
+/// The desktop's colours from Omarchy's current theme: "Omarchy: Tokyo
+/// Night".
 pub fn system_source_omarchy(name: &str) -> String {
     match get() {
         Locale::De => format!("Omarchy: {name}"),
@@ -156,6 +173,19 @@ pub fn copy_name(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} – Eigene"),
         Locale::En => format!("{name} – Custom"),
+    }
+}
+
+/// Under the switch for this device's own theme while it is on; `name`:
+/// the account's theme.
+pub fn device_on(name: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("Was du hier wählst, gilt nur auf diesem Gerät. Dein Konto behält „{name}“.")
+        }
+        Locale::En => {
+            format!("What you pick here applies to this device only. Your account keeps “{name}”.")
+        }
     }
 }
 

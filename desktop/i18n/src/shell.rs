@@ -145,8 +145,8 @@ crate::strings! {
         | "Server, channel, person or setting";
     switcher_placeholder = "Server, Kanal, Person oder Einstellung suchen"
         | "Search servers, channels, people or settings";
-    switcher_prefixes = "Beginne mit # für Textkanäle, ! für Sprachkanäle, * für Server oder @ für Personen."
-        | "Start with # for text channels, ! for voice channels, * for servers or @ for people.";
+    switcher_prefixes = "Beginne mit # für Textkanäle und Foren, ! für Sprachkanäle, * für Server oder @ für Personen."
+        | "Start with # for text channels and forums, ! for voice channels, * for servers or @ for people.";
     switcher_open_invite = "Einladung öffnen" | "Open invite";
     switcher_open_template = "Vorlage öffnen" | "Open template";
     switcher_hint = "↑ ↓ auswählen · Enter öffnen · Esc schließen"
@@ -778,8 +778,8 @@ pub fn rail_more_calls(count: u64) -> String {
 /// A server tile leads to the text channel last open there.
 pub fn rail_opens_channel(channel: &str) -> String {
     match get() {
-        Locale::De => format!("Öffnet #{channel}"),
-        Locale::En => format!("Opens #{channel}"),
+        Locale::De => format!("Öffnet {channel}"),
+        Locale::En => format!("Opens {channel}"),
     }
 }
 
@@ -793,7 +793,7 @@ pub fn rail_opens_voice(channel: &str) -> String {
 
 /// `rail_opens_channel` in the tooltip, short (GEL-508).
 pub fn rail_to_channel(channel: &str) -> String {
-    format!("→ #{channel}")
+    format!("→ {channel}")
 }
 
 /// `rail_opens_voice` in the tooltip, short (GEL-508).

@@ -1105,7 +1105,7 @@ pub fn person_tile(
         painter.circle_filled(avatar.center(), diameter / 2.0 + CUSHION, c.selected);
     }
     if p.speaking {
-        // `outline: 3px solid var(--lr-speaking); outline-offset: 2px`.
+        // `outline: 3px solid var(--lr-online); outline-offset: 2px`.
         clip.circle_stroke(
             avatar.center(),
             diameter / 2.0 + 2.0 + 1.5,

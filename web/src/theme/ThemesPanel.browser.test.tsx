@@ -23,26 +23,50 @@ const mine: ThemeDefinition = {
 };
 
 vi.mock("@tanstack/react-router", () => ({ useBlocker: () => {} }));
+const account = vi.hoisted(() => ({
+  change: vi.fn<(op: unknown) => Promise<boolean>>(async () => true),
+  active: "dark",
+}));
 vi.mock("./account.ts", () => ({
-  changeTheme: vi.fn(),
+  changeTheme: account.change,
   discardPendingTheme: vi.fn(),
   retryThemes: vi.fn(),
   syncThemes: vi.fn(),
   useAccountThemes: () => ({
     owner: "u1",
-    doc: { version: 1, revision: 1, active: "dark", customThemes: [mine] },
+    doc: {
+      version: 2,
+      revision: 1,
+      active: account.active,
+      system: { light: "light", dark: "dark" },
+      customThemes: [mine],
+    },
     pending: null,
-    status: "idle",
+    status: "ready",
     error: null,
   }),
 }));
 
-import { setLocale } from "../i18n/locale.ts";
+import { setDeviceTheme, useDeviceTheme } from "./device.ts";
+import { setLocale, setTimeFormat } from "../i18n/locale.ts";
 import { ThemesPanel } from "./ThemesPanel.tsx";
 
-afterEach(() => setLocale("de", { persist: false }));
+afterEach(() => {
+  setLocale("de", { persist: false });
+  setDeviceTheme(null);
+  account.active = "dark";
+  account.change.mockClear();
+  setTimeFormat("auto");
+});
 
 describe("themes panel", () => {
+  it("previews messages on the account's 12-hour clock", async () => {
+    setTimeFormat("h12");
+    await render(<ThemesPanel />);
+    await expect.element(page.getByText("6:42 PM").last()).toBeVisible();
+    expect(page.getByText("18:42").all()).toEqual([]);
+  });
+
   it.each([
     [
       "en",
@@ -94,4 +118,67 @@ describe("themes panel", () => {
       screen.unmount();
     },
   );
+
+  it("picks a light and a dark theme for System", async () => {
+    account.active = "system";
+    await render(<ThemesPanel />);
+    const light = page.getByRole("combobox", { name: "Hell", exact: true });
+    const dark = page.getByRole("combobox", { name: "Dunkel", exact: true });
+    await expect.element(light).toHaveValue("light");
+    await expect.element(dark).toHaveValue("dark");
+    // Each lists its own mode, the account's own themes included.
+    const names = (select: typeof light) =>
+      [...(select.element() as HTMLSelectElement).options].map((o) => o.text);
+    expect(names(light)).toContain("Gelabber Hell mit dunklen Seitenleisten");
+    expect(names(light)).not.toContain("Nord");
+    expect(names(dark)).toEqual(expect.arrayContaining(["Nord", mine.name]));
+    await dark.selectOptions(mine.name);
+    expect(account.change).toHaveBeenCalledExactlyOnceWith({
+      kind: "system",
+      system: { light: "light", dark: mine.id },
+    });
+  });
+
+  it("keeps a theme to this device until that is switched off", async () => {
+    await render(<ThemesPanel />);
+    const own = page.getByRole("switch", {
+      name: /^Auf diesem Gerät ein anderes Theme verwenden/,
+    });
+    await expect.element(own).not.toBeChecked();
+    await own.click();
+    await page.getByRole("radio", { name: /Nord/ }).click();
+    await page.getByRole("button", { name: "Behalten" }).click();
+    expect(useDeviceTheme.getState().id).toBe("nord");
+    await own.click();
+    expect(useDeviceTheme.getState().id).toBeNull();
+    // The account never heard of it.
+    expect(account.change).not.toHaveBeenCalled();
+  });
+
+  it("gives a custom theme its own sidebar text", async () => {
+    account.active = mine.id;
+    await render(<ThemesPanel />);
+    await page.getByRole("button", { name: "Bearbeiten" }).click();
+    const field = page.getByLabelText("Seitenleisten: Text Hexwert");
+    await expect.element(field).not.toBeInTheDocument();
+    await page
+      .getByRole("switch", { name: "Eigene Textfarben für die Seitenleisten" })
+      .click();
+    await expect.element(field).toBeVisible();
+    await page.getByRole("button", { name: /speichern/i }).click();
+    expect(account.change).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        kind: "save",
+        theme: {
+          ...mine,
+          version: 2,
+          colors: {
+            ...mine.colors,
+            sidebarText: mine.colors.text,
+            sidebarMuted: mine.colors.muted,
+          },
+        },
+      }),
+    );
+  });
 });

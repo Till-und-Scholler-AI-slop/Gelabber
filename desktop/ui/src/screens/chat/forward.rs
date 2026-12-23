@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::{clipboard, composer, mentions, poll};
 use crate::app::AppCtx;
+use crate::bot_label::{self, BotLabel};
 use crate::icons::Icon;
 use crate::images::Images;
 use crate::rules;
@@ -40,6 +41,7 @@ pub struct ForwardDialog {
     /// The message's own address.
     path: String,
     author: String,
+    bot: bool,
     excerpt: String,
     /// It has files: a target has to take them.
     files: bool,
@@ -136,6 +138,7 @@ impl ForwardDialog {
             message: message.id,
             path,
             author: message.author.shown_name().to_owned(),
+            bot: message.author.bot,
             excerpt,
             files,
             text_only: !files && message.gif.is_none(),
@@ -281,12 +284,18 @@ impl ForwardDialog {
 
         let width = ui.available_width();
         let who = line(ui, &self.author, text::UI.weight(600.0), c.text, width);
-        let room = (width - who.width() - 6.0).max(0.0);
+        let bot = BotLabel::of(ui, self.bot);
+        let end = who.width() + bot_label::width(bot.as_ref());
+        let room = (width - end - 6.0).max(0.0);
         let what = line(ui, &self.excerpt, text::UI, c.muted, room);
         let (quote, response) = ui.allocate_exact_size(vec2(width, who.height()), Sense::hover());
         who.paint(ui.painter(), quote.min);
-        what.paint(ui.painter(), quote.min + vec2(who.width() + 6.0, 0.0));
-        let said = format!("{} {}", self.author, self.excerpt);
+        if let Some(bot) = &bot {
+            bot.paint(ui, quote.min + vec2(who.width(), who.height() / 2.0));
+        }
+        what.paint(ui.painter(), quote.min + vec2(end + 6.0, 0.0));
+        let author = bot_label::spoken(&self.author, self.bot);
+        let said = format!("{author} {}", self.excerpt);
         announce(&response, egui::Role::Label, &said);
 
         ui.add_space(GAP);
@@ -408,14 +417,19 @@ fn conversations(
         }
         Target::Channel(server, id) => s.detail(server).is_some_and(|detail| {
             let can = |permission| detail.server.can(permission);
-            // A voice channel's list is about speaking (GEL-92).
-            let voice = detail
-                .channels
-                .iter()
-                .any(|c| c.id == id && c.kind == ChannelKind::Voice);
-            can(Permission::SendMessages)
+            let kind = detail.channels.iter().find(|c| c.id == id).map(|c| c.kind);
+            let talks = match kind {
+                Some(ChannelKind::Text) => detail.talks_in(id, me).talks(),
+                // Its list is about speaking (GEL-92).
+                Some(ChannelKind::Voice) => true,
+                // A forum takes posts, which have a title. A followed post is
+                // not offered, as on the web: nothing here says whether it is
+                // closed.
+                _ => false,
+            };
+            talks
+                && can(Permission::SendMessages)
                 && (!files || can(Permission::SendFiles))
-                && (voice || detail.talks_in(id, me).talks())
                 && detail.server.hold(now).is_none()
                 && !s.previewing(server)
         }),

@@ -17,6 +17,7 @@ mod requests;
 mod rings;
 mod shared;
 mod voice;
+mod whiteboard;
 
 pub use active_calls::{ActiveCall, ActiveRow, CallPerson, PersonCall, fresh_rows, held_rows};
 pub use arrivals::Arrivals;
@@ -35,11 +36,14 @@ pub use presence::{MemberGroup, MemberHeading};
 pub use requests::{RequestArrival, RequestKind};
 pub use rings::{CALL_RINGS_FOR, CallAnswers, OpenRing, RING_FOR, Ring, conversation_call};
 pub use shared::{SharedList, SharedRead};
+pub(crate) use whiteboard::{BoardChange, BoardWriteKind};
+pub use whiteboard::{BoardCursor, CURSOR_KEPT, Whiteboard};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gelabber_i18n::{chat, dms, friends, polls, servers, settings, shell};
+use gelabber_i18n::{chat, dms, forums, friends, polls, servers, settings, shell};
 use uuid::Uuid;
 
 use crate::gateway::GatewayStatus;
@@ -130,8 +134,10 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         | "system_channel"
         | "welcome_text"
         | "rules_text"
-        | "rules_required" => servers::error_server_not_saved(),
+        | "rules_required"
+        | "adult" => servers::error_server_not_saved(),
         "accept_rules" => servers::error_rules_not_accepted(),
+        "acknowledge" => servers::error_content_not_confirmed(),
         "ask_rules_again" => servers::error_rules_not_asked_again(),
         "server_picture" => servers::error_picture_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
@@ -142,6 +148,11 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "create_channel" => servers::error_channel_not_created(),
         "channel" => servers::error_channel_not_saved(),
         "delete_channel" => servers::error_channel_not_deleted(),
+        "forum_tags" => forums::tags_not_saved(),
+        "post_follow" | "post_pin" | "post_close" => forums::post_not_saved(),
+        "post_delete" => forums::post_not_deleted(),
+        // Creating a post and changing its title or tags fail in their
+        // dialogs.
         "revoke" => servers::error_invite_not_revoked(),
         "kick" => servers::error_member_not_kicked(),
         "ban" => servers::error_member_not_banned(),
@@ -149,6 +160,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "timeout" => servers::error_member_not_timed_out(),
         "lift_timeout" => servers::error_timeout_not_lifted(),
         "nickname_reset" => servers::error_nickname_not_reset(),
+        "whiteboard_clear" => gelabber_i18n::whiteboard::not_cleared(),
         "pause_joins" => servers::error_joins_not_paused(),
         "resume_joins" => servers::error_joins_not_resumed(),
         "choose_role" => servers::error_member_roles_not_saved(),
@@ -358,6 +370,8 @@ pub enum Notice {
     Message {
         server: Uuid,
         message: Box<Message>,
+        /// As [`crate::EventFrame::personal`].
+        personal: bool,
     },
     /// An operator blocked the server: like a kick it leaves the server's
     /// view, but the server stays listed, marked.
@@ -452,6 +466,9 @@ impl AccountClosed {
     }
 }
 
+/// A file's bytes and the id the server gave it.
+pub(crate) type UploadedFile = (Arc<Vec<u8>>, Uuid);
+
 #[derive(Debug, Default)]
 pub struct State {
     pub session: Session,
@@ -525,6 +542,9 @@ pub struct State {
     /// v0.32).
     pub category_settings: bool,
     pub notification_privacy: Option<NotificationPrivacy>,
+    /// How the account wants messages shown (GEL-244); `None`, which means
+    /// everything on, until read and from a v0.31 server (remove in v0.33).
+    pub display_settings: Option<DisplaySettings>,
     /// How the account's typing looks to others; read when the settings
     /// show it.
     pub typing_style: Option<TypingStyle>,
@@ -534,6 +554,9 @@ pub struct State {
     /// socket hears otherwise.
     pub notifiers: Notifiers,
     pub themes: Option<ThemeDocument>,
+    /// The newest revision of them the gateway told of (GEL-220), or may
+    /// have told of while the socket was down.
+    pub(crate) themes_announced: i64,
     pub mail: Option<MailStatus>,
     pub gifs: Option<GifStatus>,
     /// The account's favourite GIFs; `None` until read, and from a server
@@ -717,6 +740,26 @@ pub struct State {
     /// The answers the reader wants in a poll, by message, until the server
     /// has them all: what the poll shows meanwhile.
     pub(crate) poll_votes: HashMap<Uuid, Vec<usize>>,
+    /// The whiteboard on screen by server (GEL-284), and those that still
+    /// send the account's changes ([`State::whiteboard`]).
+    pub(crate) whiteboards: HashMap<Uuid, Whiteboard>,
+    /// The posts of forums (GEL-272) this client has read, by id.
+    pub posts: HashMap<Uuid, crate::PostCard>,
+    /// The list of each forum that was opened.
+    pub post_lists: HashMap<Uuid, crate::PostList>,
+    /// Posts the account does not follow and was named in (`mp`).
+    pub(crate) mentioned_posts: HashMap<Uuid, crate::PostPlace>,
+    /// Posts that are gone since this client held them, with their forum:
+    /// a page still on one goes there.
+    pub gone_posts: HashMap<Uuid, Uuid>,
+    /// The messages announced last, the newest first, with their revision.
+    pub(crate) announced: VecDeque<(Uuid, i64)>,
+    /// The nonce and the id of the post created last, for its dialog to
+    /// open; the dialog takes it.
+    pub created_post: Option<(Uuid, Uuid)>,
+    /// The files a new post that did not go through has uploaded, with its
+    /// nonce: a retry does not send them again.
+    pub(crate) post_uploads: Option<(Uuid, Vec<UploadedFile>)>,
 }
 
 impl State {
@@ -839,9 +882,54 @@ impl State {
         self.server_details.get(&id)
     }
 
+    /// Which read of the server's detail was written last: another number
+    /// means that it was read again, whether or not it differs.
+    pub fn detail_read(&self, id: Uuid) -> u64 {
+        self.server_read_written
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The notice the user still has to confirm before what is in `server`,
+    /// or in `channel` of it (GEL-264); the server's own comes first. Their
+    /// own, whatever a preview shows.
+    pub fn content_notice(&self, server: Uuid, channel: Option<Uuid>) -> Option<ContentNotice> {
+        let detail = self.raw_detail(server);
+        let entry = detail
+            .map(|d| &d.server)
+            .or_else(|| self.raw_server(server))?;
+        if entry.adult == Some(true) && entry.adult_notice {
+            return Some(ContentNotice::Server);
+        }
+        // A post has its forum's notice (GEL-272).
+        let (detail, channel) = (detail?, self.listed_channel(channel?));
+        if !detail.channel_notices.contains(&channel) {
+            return None;
+        }
+        let marked = detail.channels.iter().find(|c| c.id == channel)?;
+        Some(ContentNotice::Channel(channel, marked.content_warning?))
+    }
+
+    /// Whether previews leave out what is written in `channel` of `server`:
+    /// the user has not confirmed its notice or the server's (GEL-264). By
+    /// the unread rows while the server's detail is not loaded; before those
+    /// too, it is hidden.
+    pub fn content_hidden(&self, server: Uuid, channel: Uuid) -> bool {
+        if self.content_notice(server, Some(channel)).is_some() {
+            return true;
+        }
+        self.raw_detail(server).is_none()
+            && self
+                .read
+                .get(&self.listed_channel(channel))
+                .map_or(self.read.is_empty(), |row| row.content_hidden)
+    }
+
     /// The category `channel` of `server` is in, as far as the server's
     /// detail is loaded.
     pub fn category_of(&self, server: Uuid, channel: Uuid) -> Option<Uuid> {
+        let channel = self.listed_channel(channel);
         self.raw_detail(server)?
             .channels
             .iter()
@@ -924,8 +1012,10 @@ impl State {
         }
     }
 
-    /// A channel of any loaded server.
+    /// A channel of any loaded server; for a post its forum, whose rights
+    /// and settings it has.
     pub fn channel(&self, id: Uuid) -> Option<&Channel> {
+        let id = self.listed_channel(id);
         self.server_details
             .values()
             .flat_map(|d| d.channels.iter())
@@ -1287,6 +1377,9 @@ impl State {
                     && let Some(detail) = self.server_details.get_mut(&event.s)
                 {
                     detail.channels.retain(|c| c.id != channel);
+                    self.posts.retain(|_, post| post.forum_id != channel);
+                    self.read.retain(|_, row| row.forum_id != Some(channel));
+                    self.post_lists.remove(&channel);
                 }
             }
             // A profile change, or the nickname (GEL-91) or the picture
@@ -1350,6 +1443,10 @@ impl State {
                 friend.status_text.clone_from(&profile.status_text);
                 friend.status_emoji.clone_from(&profile.status_emoji);
             }
+        }
+        for card in self.posts.values_mut().filter(|c| c.author.id == user) {
+            card.author.name.clone_from(&profile.name);
+            card.author.avatar_url.clone_from(&profile.avatar_url);
         }
         for detail in self.server_details.values_mut() {
             for member in detail.members.iter_mut().filter(|m| m.user_id == user) {
@@ -1437,12 +1534,15 @@ impl State {
 
     /// A member's account was deleted (`k: "x"`): their messages leave the
     /// loaded histories of the server's channels, as deleted ones do; the
-    /// server removes them without an event per message.
+    /// server removes them without an event per message. A post that others
+    /// replied to stays, without its first message and its author's name.
     pub fn drop_author_messages(&mut self, server: Uuid, author: Uuid) {
         let Some(detail) = self.server_details.get(&server) else {
             return;
         };
-        let channels: Vec<Uuid> = detail.channels.iter().map(|c| c.id).collect();
+        let listed = detail.channels.iter().map(|c| c.id);
+        let posts = self.posts.values().filter(|p| p.server_id == server);
+        let channels: Vec<Uuid> = listed.chain(posts.map(|p| p.id)).collect();
         for channel in channels {
             let Some(history) = self.channels.get_mut(&channel) else {
                 continue;
@@ -1456,6 +1556,14 @@ impl State {
             for id in ids {
                 history.remove(id);
             }
+        }
+        let written = |p: &&mut crate::PostCard| p.server_id == server && p.author.id == author;
+        for post in self.posts.values_mut().filter(written) {
+            post.author.deleted = true;
+            post.author.avatar_url = None;
+            post.first_message_id = None;
+            post.excerpt = None;
+            post.files = 0;
         }
     }
 
@@ -1505,10 +1613,12 @@ impl State {
         self.server_fetched.remove(&server);
         self.server_names_asked.remove(&server);
         self.servers.retain(|s| s.id != server);
+        self.forget_posts(server);
         if let Some(detail) = self.server_details.remove(&server) {
             for channel in detail.channels {
                 self.channels.remove(&channel.id);
                 self.typing.remove(&channel.id);
+                self.post_lists.remove(&channel.id);
             }
         }
         self.read.retain(|_, r| r.server_id != Some(server));
@@ -1519,6 +1629,7 @@ impl State {
         self.lives_told(server, &began);
         self.watches.remove(&server);
         self.calls.remove(&server);
+        self.whiteboards.remove(&server);
         if self.view.server == Some(server) {
             self.view = View::default();
         }
@@ -1593,8 +1704,9 @@ impl State {
 
     /// The gateway topics the web subscribes (`useGateway.ts`): the open
     /// server and channel, every channel of the open (or last) server (a
-    /// voice channel has a chat too, GEL-211), every DM, the voice room
-    /// while in a call, and every listed server.
+    /// voice channel has a chat too, GEL-211) but its forums, which only
+    /// say something of posts on screen, every followed post, every DM, the
+    /// voice room while in a call, and every listed server.
     pub fn desired_topics(&self) -> Vec<Topic> {
         let mut topics = Vec::new();
         if let Some(server) = self.view.server {
@@ -1608,10 +1720,14 @@ impl State {
         if let Some(server) = self.view.server.or(self.last_server) {
             topics.push(Topic::server(server));
             if let Some(detail) = self.server_details.get(&server) {
-                for channel in &detail.channels {
+                let forum = |c: &&Channel| c.kind == ChannelKind::Forum;
+                for channel in detail.channels.iter().filter(|c| !forum(c)) {
                     topics.push(Topic::channel(server, channel.id));
                 }
             }
+        }
+        for (post, place) in self.followed_posts() {
+            topics.push(Topic::channel(place.server, post));
         }
         for dm in &self.dms {
             topics.push(Topic::dm(dm.id()));
@@ -1674,3 +1790,5 @@ mod tests;
 mod tests_polls;
 #[cfg(test)]
 mod tests_server_nicknames;
+#[cfg(test)]
+mod tests_whiteboard;

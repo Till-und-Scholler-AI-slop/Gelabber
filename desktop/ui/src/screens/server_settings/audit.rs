@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 49] = [
+const PHRASES: [(&str, Text, Option<Text>); 55] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -340,6 +340,11 @@ const PHRASES: [(&str, Text, Option<Text>); 49] = [
     ),
     ("channel.move", texts::audit_channel_move, None),
     ("channel.delete", texts::audit_channel_delete, None),
+    (
+        "channel.post_delete",
+        texts::audit_channel_post_delete,
+        None,
+    ),
     ("invite.create", texts::audit_invite_create, None),
     ("invite.revoke", texts::audit_invite_revoke, None),
     (
@@ -366,6 +371,14 @@ const PHRASES: [(&str, Text, Option<Text>); 49] = [
         texts::audit_server_emoji_delete,
         None,
     ),
+    ("server.bot_create", texts::audit_server_bot_create, None),
+    (
+        "server.bot_update",
+        texts::audit_server_bot_update,
+        Some(texts::audit_server_bot_rename),
+    ),
+    ("server.bot_token", texts::audit_server_bot_token, None),
+    ("server.bot_delete", texts::audit_server_bot_delete, None),
     ("server.transfer", texts::audit_server_transfer, None),
     (
         "server.template_create",
@@ -384,6 +397,11 @@ const PHRASES: [(&str, Text, Option<Text>); 49] = [
     ),
     ("server.listing", texts::audit_server_listing, None),
     ("server.safety", texts::audit_server_safety, None),
+    (
+        "server.whiteboard_clear",
+        texts::audit_server_whiteboard_clear,
+        None,
+    ),
     (
         "message.reaction_remove",
         texts::audit_message_reaction_remove,
@@ -429,6 +447,8 @@ enum Shape {
     Days,
     /// A voice channel's audio quality (GEL-158), read by its name.
     AudioQuality,
+    /// A channel's content warning (GEL-264), read by its label.
+    ContentWarning,
     /// Seconds read as minutes: the time until AFK (GEL-198).
     Seconds,
     /// Only that it changed, without its values (GEL-156).
@@ -437,9 +457,10 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 40] = [
+const FIELDS: [(&str, Text, Shape); 45] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
+    ("avatar", texts::audit_field_picture, Shape::Changed),
     ("color", texts::audit_field_color, Shape::Value),
     ("color2", texts::audit_field_color2, Shape::Value),
     ("icon", texts::audit_field_icon, Shape::Value),
@@ -455,6 +476,12 @@ const FIELDS: [(&str, Text, Shape); 40] = [
         servers::channel_topic_label,
         Shape::Changed,
     ),
+    (
+        "content_warning",
+        servers::channel_warning_label,
+        Shape::ContentWarning,
+    ),
+    ("adult", texts::adult_label, Shape::Value),
     (
         "permissions",
         texts::audit_field_permissions,
@@ -477,6 +504,13 @@ const FIELDS: [(&str, Text, Shape); 40] = [
     ),
     ("send_roles", texts::audit_field_send_roles, Shape::Set),
     ("members", texts::audit_field_members, Shape::Set),
+    // A forum's (GEL-272).
+    ("tags", gelabber_i18n::forums::tags_label, Shape::Set),
+    (
+        "require_tag",
+        gelabber_i18n::forums::tags_require,
+        Shape::Value,
+    ),
     ("listed", texts::audit_field_listed, Shape::Value),
     ("description", texts::audit_field_description, Shape::Value),
     ("language", texts::audit_field_language, Shape::Value),
@@ -670,7 +704,8 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
         | Shape::Days
         | Shape::Seconds
         | Shape::Changed
-        | Shape::AudioQuality => None,
+        | Shape::AudioQuality
+        | Shape::ContentWarning => None,
     };
     let amount = |v: &Option<AuditValue>| match v {
         Some(AuditValue::Other(n)) => n.as_u64().and_then(|n| u16::try_from(n).ok()),
@@ -683,6 +718,11 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
             .to_owned(),
         (Shape::NotifyLevel, Some(AuditValue::Text(level))) => notify_level_label(level),
         (Shape::AudioQuality, Some(AuditValue::Text(quality))) => audio_quality_label(quality),
+        (Shape::ContentWarning, Some(AuditValue::Text(warning))) => match warning.as_str() {
+            "spoiler" => servers::channel_warning_spoiler().to_owned(),
+            "adult" => servers::channel_warning_adult().to_owned(),
+            other => other.to_owned(),
+        },
         (Shape::Minutes, v) if let Some(name) = amount(v).and_then(super::safety::wait_name) => {
             name.to_owned()
         }
@@ -979,6 +1019,36 @@ mod tests {
         assert_eq!(describe(&e).changes, ["Welcome text changed"]);
     }
 
+    /// GEL-272: a deleted post by its title and author, a forum's tags as
+    /// added and removed.
+    #[test]
+    fn a_forums_entries_read_in_words() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let deleted = entry(json!({
+            "action": "channel.post_delete",
+            "user": {"id": Uuid::from_u128(2), "name": "Bo", "avatar_url": null},
+            "target": {"id": Uuid::from_u128(5), "name": "Mein Mikrofon knackt"}
+        }));
+        assert_eq!(
+            describe(&deleted).sentence,
+            "Ada hat den Beitrag „Mein Mikrofon knackt“ von Bo gelöscht"
+        );
+        let changed = entry(json!({
+            "action": "channel.update",
+            "changes": {
+                "require_tag": {"old": false, "new": true},
+                "tags": {"old": ["Frage", "Idee"], "new": ["Frage", "🐛 Fehler"]}
+            }
+        }));
+        assert_eq!(
+            describe(&changed).changes,
+            [
+                "Tags: +🐛 Fehler, \u{2212}Idee",
+                "Neue Beiträge brauchen einen Tag: aus \u{2192} an"
+            ]
+        );
+    }
+
     /// GEL-186: likewise a channel's topic.
     #[test]
     fn a_channels_topic_reads_as_changed() {
@@ -988,6 +1058,23 @@ mod tests {
             "changes": {"channel_topic": {"old": null, "new": null}}
         }));
         assert_eq!(describe(&e).changes, ["Thema geändert"]);
+    }
+
+    /// GEL-264: a channel's content warning by its label, an 18+ server as
+    /// switched.
+    #[test]
+    fn content_warnings_read_by_their_labels() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "channel.update",
+            "changes": {"content_warning": {"old": "spoiler", "new": "adult"}}
+        }));
+        assert_eq!(lines(&e).1, ["Inhaltswarnung: Spoiler → 18+"]);
+        let e = entry(json!({
+            "action": "server.update",
+            "changes": {"adult": {"old": false, "new": true}}
+        }));
+        assert_eq!(lines(&e).1, ["18+-Server: aus → an"]);
     }
 
     /// GEL-160: the rules' text likewise, the requirement by its state.
@@ -1383,6 +1470,7 @@ mod tests {
             "server.template_delete",
             "server.listing",
             "server.safety",
+            "server.whiteboard_clear",
             "message.reaction_remove",
             "message.reaction_clear",
         ] {

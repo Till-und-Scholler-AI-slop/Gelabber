@@ -26,12 +26,14 @@ crate::strings! {
         | "Block list";
     appearance = "Aussehen, Design"
         | "Look, design";
-    appearance_language = "Deutsch, Englisch"
-        | "German, English";
+    appearance_language = "Deutsch, Englisch, Zeitformat, Uhrzeit, 12 Stunden, 24 Stunden, AM, PM"
+        | "German, English, time format, clock, 12-hour, 24-hour, am, pm";
     appearance_color_scheme = "Theme, Design, Hell, Dunkel, Heller Modus, Dunkler Modus"
         | "Theme, light, dark, light mode, dark mode, color scheme";
     appearance_view = "Textgröße, Schriftgröße, Zoom, Kompakt, Animationen, Weniger Bewegung, App-Symbol, Logo"
         | "Text size, font size, zoom, compact, animations, reduced motion, app icon, logo";
+    appearance_messages = "GIFs, Automatisch abspielen, Link-Vorschau, Reaktionen ausblenden"
+        | "GIFs, autoplay, link previews, hide reactions";
     chat = "Nachrichten schreiben, Smileys, Emoticons, Tippanzeige, Spoiler"
         | "Writing messages, smileys, emoticons, typing indicator, spoilers";
     themes = "Farben, Farbpaletten, Design"
@@ -42,10 +44,10 @@ crate::strings! {
         | "Input, mic, headset, gain, sensitivity, noise filter, noise suppression";
     audio_push_to_talk = "PTT, Sprechtaste, Sprachaktivierung"
         | "PTT, voice activity";
-    audio_output = "Lautsprecher, Kopfhörer, Headset, Lautstärke, Signaltöne, Live-Ton"
-        | "Speakers, headphones, headset, volume, call sounds";
-    audio_voice_processing = "Echounterdrückung, Rauschunterdrückung, Automatische Verstärkung"
-        | "Echo cancellation, noise suppression, automatic gain";
+    audio_output = "Lautsprecher, Kopfhörer, Headset, Lautstärke, Signaltöne, Live-Ton, Andere Programme leiser"
+        | "Speakers, headphones, headset, volume, call sounds, turn other programs down";
+    audio_voice_processing = "Echounterdrückung, Rauschunterdrückung, Automatische Verstärkung, Systemton, System-Tonverarbeitung"
+        | "Echo cancellation, noise suppression, automatic gain, system sound, system audio processing";
     audio_diagnostics = "Fehlersuche, Verbindung"
         | "Troubleshooting, connection";
     video = "Bildqualität, Webcam, Bitrate, Upload"

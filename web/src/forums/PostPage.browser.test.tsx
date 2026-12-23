@@ -1,0 +1,357 @@
+// A post of a forum (GEL-272): a chat under its title, on the real channel
+// page.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
+
+import {
+  accountDeleted,
+  card,
+  followed,
+  ME,
+  World,
+} from "./forumWorld.testing.tsx";
+
+let world: World;
+beforeEach(() => {
+  world = new World();
+  world.posts = [card("frage", 1, { tag_ids: ["technik"], following: true })];
+  world.start();
+});
+afterEach(() => world.stop());
+
+const composer = page.getByRole("combobox", { name: /^Nachricht/ });
+const openMenu = () =>
+  page.getByRole("button", { name: "Aktionen für den Beitrag" }).click();
+const openMessageMenu = async () => {
+  const text = page.getByText("Text von frage");
+  await expect.element(text).toBeVisible();
+  await text.click({ button: "right" });
+};
+const item = (name: string) => page.getByRole("menuitem", { name });
+/** The menu's entries under the ones everyone has. */
+const offered = () =>
+  page
+    .getByRole("menuitem")
+    .elements()
+    .map((entry) => entry.textContent)
+    .slice(3);
+
+it("shows its title, tags and messages, and leads back to the forum", async () => {
+  const { at } = await world.open("frage");
+  await expect
+    .element(page.getByRole("heading", { level: 1, name: "frage" }))
+    .toBeVisible();
+  await expect.element(page.getByText("Text von frage")).toBeVisible();
+  await expect.element(page.getByText(/Technik/).first()).toBeVisible();
+  await expect.element(composer).toBeVisible();
+  await page.getByRole("link", { name: "Zurück zu hilfe" }).click();
+  await expect.poll(at).toBe("hilfe");
+});
+
+it("reads again only what shows when posts change", async () => {
+  world.posts = [...world.posts, card("andere", 2, { following: true })];
+  await world.open("frage");
+  await expect.element(composer).toBeVisible();
+  world.change("andere", { title: "Andere Frage" });
+  world.change("frage", { title: "Neue Frage" });
+  await expect
+    .element(page.getByRole("heading", { level: 1, name: "Neue Frage" }))
+    .toBeVisible();
+  expect(world.reads).not.toContain("/posts/andere");
+});
+
+it("closes the search when the hit is the post that is open", async () => {
+  world.instead = ({ path }) =>
+    path.endsWith("/messages/search")
+      ? {
+          status: 200,
+          body: {
+            messages: [],
+            has_more: false,
+            total: 0,
+            matched: [],
+            posts: world.posts,
+            places: {},
+          },
+        }
+      : undefined;
+  const { at } = await world.open("frage");
+  const search = page.getByRole("searchbox");
+  await search.fill("frage");
+  await page
+    .getByRole("region", { name: "Beiträge" })
+    .getByRole("button", { name: /frage/ })
+    .click();
+  await expect.element(search).toHaveValue("");
+  await expect.element(composer).toBeVisible();
+  expect(at()).toBe("frage");
+});
+
+it("follows and stops following", async () => {
+  await world.open("frage");
+  await page.getByRole("button", { name: "Folge ich" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Folgen", exact: true }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Folgen", exact: true }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Folge ich" }))
+    .toBeVisible();
+  expect(world.writes.map(({ call }) => call)).toEqual([
+    "DELETE /posts/frage/follow",
+    "PUT /posts/frage/follow",
+  ]);
+});
+
+describe("a closed post", () => {
+  it("takes no replies and says so, also when it is closed meanwhile", async () => {
+    await world.open("frage");
+    await expect.element(composer).toBeVisible();
+    world.change("frage", { closed: true });
+    await expect
+      .element(page.getByText("Dieser Beitrag ist geschlossen."))
+      .toBeVisible();
+    await expect.element(composer).not.toBeInTheDocument();
+    await expect.element(page.getByText("Text von frage")).toBeVisible();
+    expect(
+      page.getByRole("button", { name: "Wieder öffnen" }).query(),
+    ).toBeNull();
+  });
+
+  it("still lets authors edit and delete their messages", async () => {
+    world.change("frage", {
+      closed: true,
+      author: { id: ME, name: "Lena", avatar_url: null },
+    });
+    await world.open("frage");
+    await openMessageMenu();
+    await expect.element(item("Bearbeiten")).toBeVisible();
+    await expect.element(item("Löschen")).toBeVisible();
+    await expect.element(item("Antworten")).not.toBeInTheDocument();
+    await item("Bearbeiten").click();
+    await page
+      .getByRole("combobox", { name: "Nachricht bearbeiten" })
+      .fill("Neuer Text");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Neuer Text")).toBeVisible();
+    await expect
+      .element(page.getByRole("combobox", { name: "Nachricht bearbeiten" }))
+      .not.toBeInTheDocument();
+    expect(world.writes.map(({ call }) => call)).toEqual([
+      "PATCH /messages/frage-1",
+    ]);
+  });
+
+  it("offers no mention, which would go into its composer", async () => {
+    await world.open("frage");
+    const author = page.getByRole("button", { name: "Tom", exact: true });
+    await author.first().click({ button: "right" });
+    await expect.element(item("Erwähnen")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    world.change("frage", { closed: true });
+    await expect
+      .element(page.getByText("Dieser Beitrag ist geschlossen."))
+      .toBeVisible();
+    await author.first().click({ button: "right" });
+    await expect.element(item("Profil")).toBeVisible();
+    await expect.element(item("Erwähnen")).not.toBeInTheDocument();
+  });
+
+  it("is opened again by a moderator", async () => {
+    world.allow("manage_messages");
+    world.change("frage", { closed: true });
+    await world.open("frage");
+    await page.getByRole("button", { name: "Wieder öffnen" }).click();
+    await expect.element(composer).toBeVisible();
+    expect(world.writes).toEqual([
+      { call: "PATCH /posts/frage", body: { closed: false } },
+    ]);
+  });
+});
+
+it("is marked unread only by someone who follows it", async () => {
+  await world.open("frage");
+  await openMessageMenu();
+  await expect.element(item("Als ungelesen markieren")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  world.change("frage", { following: false });
+  await expect
+    .element(page.getByRole("button", { name: "Folgen", exact: true }))
+    .toBeVisible();
+  await openMessageMenu();
+  await expect.element(item("Link kopieren")).toBeVisible();
+  await expect.element(item("Als ungelesen markieren")).not.toBeInTheDocument();
+});
+
+it("loses the messages of a deleted account", async () => {
+  await world.open("frage");
+  await expect.element(page.getByText("Text von frage")).toBeVisible();
+  world.says(accountDeleted("tom"));
+  await expect
+    .element(page.getByText("Text von frage"))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("heading", { level: 1, name: "frage" }))
+    .toBeVisible();
+});
+
+describe("the menu", () => {
+  it("offers a reader what concerns only them", async () => {
+    world.rows = [followed(world.posts[0]!, 0)];
+    await world.open("frage");
+    await openMenu();
+    await expect.element(item("Nicht mehr folgen")).toBeVisible();
+    await expect.element(item("Link kopieren")).toBeVisible();
+    await expect.element(item("Als gelesen markieren")).toBeDisabled();
+    expect(offered()).toEqual([]);
+  });
+
+  it("lets the author change title and tags", async () => {
+    world.change("frage", {
+      author: { id: ME, name: "Lena", avatar_url: null },
+    });
+    await world.open("frage");
+    await openMenu();
+    await expect.element(item("Titel ändern")).toBeVisible();
+    expect(offered()).toEqual(["Titel ändern", "Tags ändern"]);
+
+    await item("Titel ändern").click();
+    const title = page.getByRole("textbox", { name: "Titel" });
+    await title.fill(" ");
+    await page.getByRole("button", { name: "Speichern" }).click();
+    await expect.element(title).toHaveAttribute("aria-invalid", "true");
+    await title.fill("Neue Frage");
+    await page.getByRole("button", { name: "Speichern" }).click();
+    await expect
+      .element(page.getByRole("heading", { level: 1, name: "Neue Frage" }))
+      .toBeVisible();
+
+    await openMenu();
+    await item("Tags ändern").click();
+    const dialog = page.getByRole("dialog", { name: "Tags ändern" });
+    await dialog.getByRole("button", { name: "Technik" }).click();
+    await dialog.getByRole("button", { name: "Regeln" }).click();
+    await dialog.getByRole("button", { name: "Speichern" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(world.writes).toEqual([
+      { call: "PATCH /posts/frage", body: { title: "Neue Frage" } },
+      { call: "PATCH /posts/frage", body: { tag_ids: ["regeln"] } },
+    ]);
+  });
+
+  it("saves tags without one that is deleted meanwhile", async () => {
+    world.allow("manage_messages");
+    await world.open("frage");
+    await openMenu();
+    await item("Tags ändern").click();
+    const dialog = page.getByRole("dialog", { name: "Tags ändern" });
+    await dialog.getByRole("button", { name: "Regeln" }).click();
+    world.dropTag("technik");
+    await expect
+      .element(dialog.getByRole("button", { name: "Technik" }))
+      .not.toBeInTheDocument();
+    await dialog.getByRole("button", { name: "Speichern" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(world.writes).toEqual([
+      { call: "PATCH /posts/frage", body: { tag_ids: ["regeln"] } },
+    ]);
+  });
+
+  it("gives each right its own actions", async () => {
+    world.allow("pin_messages");
+    await world.open("frage");
+    await openMenu();
+    await expect.element(item("Beitrag anpinnen")).toBeVisible();
+    expect(offered()).toEqual(["Beitrag anpinnen"]);
+  });
+
+  it("lets a moderator retag, close and delete, but not retitle", async () => {
+    world.allow("manage_messages");
+    await world.open("frage");
+    await openMenu();
+    await expect.element(item("Beitrag schließen")).toBeVisible();
+    expect(offered()).toEqual(
+      expect.arrayContaining([
+        "Tags ändern",
+        "Beitrag schließen",
+        "Beitrag löschen",
+      ]),
+    );
+    expect(offered()).not.toContain("Titel ändern");
+  });
+
+  it("says that a forum has no room for another pin", async () => {
+    world.allow("pin_messages");
+    world.instead = ({ method }) =>
+      method === "PATCH"
+        ? { status: 409, body: { error: "pins_full", message: "" } }
+        : undefined;
+    await world.open("frage");
+    await openMenu();
+    await item("Beitrag anpinnen").click();
+    await expect
+      .element(page.getByText(/schon 50 Beiträge angepinnt/))
+      .toBeVisible();
+  });
+});
+
+describe("a post that goes away", () => {
+  it("leads to the forum when someone deletes it, and says so", async () => {
+    const { at } = await world.open("frage");
+    await expect.element(composer).toBeVisible();
+    world.drop("frage");
+    await expect.poll(at).toBe("hilfe");
+    await expect
+      .element(page.getByText("Der Beitrag „frage“ wurde gelöscht."))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("heading", { name: "Noch keine Beiträge" }))
+      .toBeVisible();
+  });
+
+  it("asks before a moderator deletes it", async () => {
+    world.allow("manage_messages");
+    const { at } = await world.open("frage");
+    await openMenu();
+    await item("Beitrag löschen").click();
+    await expect
+      .element(page.getByText(/„frage“ und alle Antworten werden gelöscht/))
+      .toBeVisible();
+    expect(world.writes).toEqual([]);
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Beitrag löschen" })
+      .click();
+    await expect.poll(at).toBe("hilfe");
+    expect(world.writes).toEqual([
+      { call: "DELETE /posts/frage", body: undefined },
+    ]);
+  });
+
+  // remove in v0.33
+  it("opens the first channel at once on a server without forums", async () => {
+    delete world.server.forums;
+    // What a v0.31 server says to a path it does not know.
+    world.instead = ({ path }) =>
+      path.startsWith("/api/posts/")
+        ? { status: 405, body: { error: "http_405", message: "" } }
+        : undefined;
+    const { at } = await world.open("nie");
+    await expect.poll(at).toBe("allgemein");
+    expect(world.reads).not.toContain("/posts/nie");
+  });
+
+  it("shows on what the device kept from before the server had forums", async () => {
+    delete world.server.forums;
+    world.server.saved = true;
+    await world.open("frage");
+    await expect
+      .element(page.getByRole("heading", { level: 1, name: "frage" }))
+      .toBeVisible();
+  });
+
+  it("opens the first channel for the address of a post that never was", async () => {
+    const { at } = await world.open("nie");
+    await expect.poll(at).toBe("allgemein");
+  });
+});

@@ -336,7 +336,8 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                 "\x20 account.json            dein Konto und Profil, deine Einstellungen,\n\
                  \x20                         deine angemeldeten Geräte, deine Server mit\n\
                  \x20                         deinen Rollen dort und den Wochen, in denen\n\
-                 \x20                         du aktiv warst, und die Einladungen, die du\n\
+                 \x20                         du aktiv warst, die Inhaltshinweise, die du\n\
+                 \x20                         bestätigt hast, und die Einladungen, die du\n\
                  \x20                         erstellt hast\n\
                  \x20 profile/                dein Profilbild und Banner, wenn du welche\n\
                  \x20                         hochgeladen hast, in recent-avatars/ deine\n\
@@ -352,8 +353,10 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
             ),
             (
                 "Nachrichten",
-                "\x20 messages/servers/       deine Nachrichten in Serverkanälen, je Server und\n\
-                 \x20                         Kanal, auch in Servern, die du verlassen hast\n\
+                "\x20 messages/servers/       deine Nachrichten in Serverkanälen und Beiträgen,\n\
+                 \x20                         je Server und Kanal oder Beitrag, auch in\n\
+                 \x20                         Servern, die du verlassen hast; deine Beiträge\n\
+                 \x20                         mit ihrem Titel\n\
                  \x20 messages/dms/           deine Direktnachrichten und Gruppen, je\n\
                  \x20                         Unterhaltung, mit dem Namen der Gruppe und\n\
                  \x20                         ihren Mitgliedern\n\
@@ -364,9 +367,13 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20 pins.json               welche Nachrichten du angepinnt hast und wann du\n\
                  \x20                         die angepinnten Nachrichten eines Kanals zuletzt\n\
                  \x20                         geöffnet hast\n\
+                 \x20 followed_posts.json     welchen Beiträgen in Foren du folgst, wenn du\n\
+                 \x20                         welchen folgst\n\
                  \x20 dm_list.json            welche Unterhaltungen du angeheftet oder\n\
                  \x20                         geschlossen hast, wenn du welche hast\n\
-                 \x20 missed_calls.json       Anrufe, die du verpasst hast, wenn es welche gibt\n",
+                 \x20 missed_calls.json       Anrufe, die du verpasst hast, wenn es welche gibt\n\
+                 \x20 whiteboard.json         was du auf Whiteboards gezeichnet und\n\
+                 \x20                         geschrieben hast, wenn es etwas gibt\n",
             ),
             (
                 "Gesendete Dateien",
@@ -385,8 +392,9 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                 "Account and profile",
                 "\x20 account.json            your account and profile, your settings, your\n\
                  \x20                         signed-in devices, your servers with your roles\n\
-                 \x20                         there and the weeks you were active, and the\n\
-                 \x20                         invites you created\n\
+                 \x20                         there and the weeks you were active, the\n\
+                 \x20                         content notices you confirmed, and the invites\n\
+                 \x20                         you created\n\
                  \x20 profile/                your profile picture and banner, if you uploaded\n\
                  \x20                         them, in recent-avatars/ your earlier profile\n\
                  \x20                         pictures, and in profile/servers/ the picture\n\
@@ -401,8 +409,10 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
             ),
             (
                 "Messages",
-                "\x20 messages/servers/       your messages in server channels, per server and\n\
-                 \x20                         channel, also in servers you have left\n\
+                "\x20 messages/servers/       your messages in server channels and posts, per\n\
+                 \x20                         server and channel or post, also in servers\n\
+                 \x20                         you have left; the posts you opened with their\n\
+                 \x20                         title\n\
                  \x20 messages/dms/           your direct messages and groups, per\n\
                  \x20                         conversation, with the group's name and\n\
                  \x20                         members\n\
@@ -412,9 +422,12 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20 bookmarks.json          which messages you saved\n\
                  \x20 pins.json               which messages you pinned, and when you last\n\
                  \x20                         opened the pinned messages of a channel\n\
+                 \x20 followed_posts.json     which forum posts you follow, if you follow any\n\
                  \x20 dm_list.json            which conversations you pinned or closed, if\n\
                  \x20                         you have any\n\
-                 \x20 missed_calls.json       calls you missed, if there are any\n",
+                 \x20 missed_calls.json       calls you missed, if there are any\n\
+                 \x20 whiteboard.json         what you drew and wrote on whiteboards, if\n\
+                 \x20                         there is anything\n",
             ),
             (
                 "Files you sent",

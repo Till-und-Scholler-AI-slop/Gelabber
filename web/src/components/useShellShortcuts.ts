@@ -34,6 +34,7 @@ import {
   stepIndex,
   type ShellShortcut,
 } from "./shellShortcuts.ts";
+import { useListedChannelId } from "../forums/queries.ts";
 
 function modalOpen(): boolean {
   try {
@@ -109,7 +110,8 @@ export function useShellShortcuts({
   const { data: servers } = useServers();
   const { data: server } = useServer(serverId);
   // As the list shows them; a folded category's are among them.
-  const { rows: listed } = usePersonalRows(server, channelId);
+  const listedId = useListedChannelId(server, channelId);
+  const { rows: listed } = usePersonalRows(server, listedId);
   const { data: dms } = useDms();
   const badges = useBadges();
   const byUser = useLastChannel((s) => s.byUser);
@@ -173,7 +175,7 @@ export function useShellShortcuts({
       : onDms
         ? (dms ?? []).map((dm) => dm.id)
         : [];
-    const index = channelId ? ids.indexOf(channelId) : -1;
+    const index = listedId ? ids.indexOf(listedId) : -1;
     const at =
       shortcut.kind === "channel"
         ? stepIndex(ids.length, index, shortcut.step)

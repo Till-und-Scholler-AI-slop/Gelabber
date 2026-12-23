@@ -76,6 +76,7 @@ describe("ws protocol", () => {
 
   it("accepts the account's language frame", () => {
     expect(decode('{"op":"lc","l":"en"}')).toEqual({ op: "lc", l: "en" });
+    expect(decode('{"op":"tf","f":"h12"}')).toEqual({ op: "tf", f: "h12" });
   });
 
   it("accepts the manual presence frame (#590)", () => {
@@ -160,6 +161,8 @@ describe("ws protocol", () => {
     for (const frame of [
       { op: "err", e: "server_blocked", s: "srv" },
       { op: "ns" },
+      // How messages are shown changed (GEL-244).
+      { op: "ds" },
       {
         op: "rd",
         d: [
@@ -180,6 +183,8 @@ describe("ws protocol", () => {
       { op: "nn" },
       // Who may send the account requests changed (GEL-320).
       { op: "pv" },
+      // The account's themes changed on some device (GEL-220).
+      { op: "th", n: 7 },
       // The account arranged its servers anew (GEL-189, GEL-192).
       { op: "so" },
       // A scheduled message was added, sent or failed (GEL-96).
@@ -257,6 +262,16 @@ describe("ws protocol", () => {
   });
 
   // What lets a newer server send its new frames, as `rg` was (GEL-202).
+  it("accepts the frames about forum posts (GEL-272)", () => {
+    for (const frame of [
+      { op: "po", s: "s1", c: "f1", p: "p1" },
+      { op: "po", s: "s1", c: "f1", p: "p1", x: true },
+      { op: "fp" },
+      { op: "mp", s: "s1", c: "f1", t: "Wie viele Karten?", d: { id: "m1" } },
+    ])
+      expect(decode(JSON.stringify(frame))).toEqual(frame);
+  });
+
   it("skips a frame of a newer server", () => {
     const frame = { op: "newer", s: "srv", c: "voice", n: { id: "r1" } };
     expect(decode(JSON.stringify(frame))).toBeNull();

@@ -1,6 +1,6 @@
 // Themes: the gallery and editor (Einstellungen → Themes), the theme sync's
-// messages, the contrast check and the small preview of the app. The two
-// Gelabber presets are named here (`preset.<id>`); the other presets' names
+// messages, the contrast check and the small preview of the app. Gelabber's
+// own presets are named here (`preset.<id>`); the other presets' names
 // (Nord, Catppuccin) are proper names and stay as they are.
 import { defineCatalog } from "../catalog.ts";
 
@@ -15,6 +15,8 @@ export const themes = defineCatalog(
     "color.muted": "Sekundärtext",
     "color.accent": "Akzent",
     "color.border": "Rahmen",
+    "color.sidebarText": "Seitenleisten: Text",
+    "color.sidebarMuted": "Seitenleisten: Sekundärtext",
     "color.pickLabel": "{name} wählen",
     "color.hexLabel": "{name} Hexwert",
     "style.clear": "Klar",
@@ -36,7 +38,15 @@ export const themes = defineCatalog(
     "system.hint": "Folgt dem Gerät",
     "preset.dark": "Gelabber Dunkel",
     "preset.light": "Gelabber Hell",
+    "preset.lightDarkSidebars": "Gelabber Hell mit dunklen Seitenleisten",
     "system.title": "Wie dein Gerät",
+    "system.pickHint":
+      "Welches Theme erscheint, wenn dein Gerät hell oder dunkel ist.",
+
+    "device.label": "Auf diesem Gerät ein anderes Theme verwenden",
+    "device.off": "Dieses Gerät zeigt das Theme deines Kontos.",
+    "device.on":
+      "Was du hier wählst, gilt nur auf diesem Gerät. Dein Konto behält „{name}“.",
 
     "action.copy": "Als eigenes Theme kopieren",
     "action.import": "Importieren",
@@ -68,6 +78,7 @@ export const themes = defineCatalog(
     "editor.mode": "Modus",
     "editor.style": "Stil",
     "editor.colors": "Farben",
+    "editor.sidebars": "Eigene Textfarben für die Seitenleisten",
     "editor.save": "Speichern und anwenden",
     "draft.discardTitle": "Ungespeicherten Theme-Entwurf verwerfen?",
     "draft.discardMessage": "Deine Änderungen an diesem Theme gehen verloren.",
@@ -80,6 +91,9 @@ export const themes = defineCatalog(
 
     "issue.text": "Text ist auf mindestens einer Fläche schwer lesbar.",
     "issue.muted": "Sekundärtext braucht mehr Kontrast.",
+    "issue.sidebarText": "Text in den Seitenleisten ist schwer lesbar.",
+    "issue.sidebarMuted":
+      "Sekundärtext in den Seitenleisten braucht mehr Kontrast.",
     "issue.accentInk": "Schrift auf der Akzentfarbe ist schwer lesbar.",
     "issue.accentText": "Links in der Akzentfarbe heben sich zu wenig ab.",
     "issue.border": "Rahmen von Eingabefeldern heben sich zu wenig ab.",
@@ -125,6 +139,8 @@ export const themes = defineCatalog(
     "color.muted": "Secondary text",
     "color.accent": "Accent",
     "color.border": "Borders",
+    "color.sidebarText": "Sidebars: text",
+    "color.sidebarMuted": "Sidebars: secondary text",
     "color.pickLabel": "Pick {name}",
     "color.hexLabel": "{name} hex value",
     "style.clear": "Clear",
@@ -146,7 +162,15 @@ export const themes = defineCatalog(
     "system.hint": "Follows your device",
     "preset.dark": "Gelabber Dark",
     "preset.light": "Gelabber Light",
+    "preset.lightDarkSidebars": "Gelabber Light with dark sidebars",
     "system.title": "Same as your device",
+    "system.pickHint":
+      "Which theme shows while your device is light and while it is dark.",
+
+    "device.label": "Use a different theme on this device",
+    "device.off": "This device shows your account’s theme.",
+    "device.on":
+      "What you pick here applies to this device only. Your account keeps “{name}”.",
 
     "action.copy": "Copy as custom theme",
     "action.import": "Import",
@@ -178,6 +202,7 @@ export const themes = defineCatalog(
     "editor.mode": "Mode",
     "editor.style": "Style",
     "editor.colors": "Colours",
+    "editor.sidebars": "Separate text colours for the sidebars",
     "editor.save": "Save and apply",
     "draft.discardTitle": "Discard unsaved theme draft?",
     "draft.discardMessage": "Your changes to this theme will be lost.",
@@ -190,6 +215,8 @@ export const themes = defineCatalog(
 
     "issue.text": "Text is hard to read on at least one surface.",
     "issue.muted": "Secondary text needs more contrast.",
+    "issue.sidebarText": "Text in the sidebars is hard to read.",
+    "issue.sidebarMuted": "Secondary text in the sidebars needs more contrast.",
     "issue.accentInk": "Text on the accent colour is hard to read.",
     "issue.accentText": "Links in the accent colour don’t stand out enough.",
     "issue.border": "Input field borders don’t stand out enough.",

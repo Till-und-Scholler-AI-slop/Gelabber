@@ -131,7 +131,7 @@ enum Target {
     Channel {
         id: Uuid,
         name: Option<String>,
-        voice: bool,
+        kind: ChannelKind,
     },
 }
 
@@ -147,14 +147,14 @@ fn rail_target(last: Option<Uuid>, in_voice: bool, channels: Option<&[Channel]>)
         return Target::Channel {
             id,
             name: None,
-            voice: false,
+            kind: ChannelKind::Text,
         };
     };
     match channels.iter().find(|c| c.id == id) {
         Some(channel) => Target::Channel {
             id,
             name: Some(channel.name().to_owned()),
-            voice: channel.kind == ChannelKind::Voice,
+            kind: channel.kind,
         },
         None => Target::Overview,
     }
@@ -167,12 +167,14 @@ fn leads(target: &Target) -> String {
         Target::Channel { name: None, .. } => shell::rail_opens_last().to_owned(),
         Target::Channel {
             name: Some(name),
-            voice: true,
+            kind: ChannelKind::Voice,
             ..
         } => shell::rail_opens_voice(name),
         Target::Channel {
-            name: Some(name), ..
-        } => shell::rail_opens_channel(name),
+            name: Some(name),
+            kind,
+            ..
+        } => shell::rail_opens_channel(&common::channel_tag(*kind, name)),
     }
 }
 
@@ -184,12 +186,14 @@ fn to(target: &Target) -> String {
         Target::Channel { name: None, .. } => shell::rail_to_last().to_owned(),
         Target::Channel {
             name: Some(name),
-            voice: true,
+            kind: ChannelKind::Voice,
             ..
         } => shell::rail_to_voice(name),
         Target::Channel {
-            name: Some(name), ..
-        } => shell::rail_to_channel(name),
+            name: Some(name),
+            kind,
+            ..
+        } => shell::rail_to_channel(&common::channel_tag(*kind, name)),
     }
 }
 

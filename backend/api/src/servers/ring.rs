@@ -121,7 +121,7 @@ async fn ringable(
         "SELECT m.user_id FROM server_members m \
          JOIN servers s ON s.id = m.server_id JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1 AND m.user_id <> $3 AND ($4 IS NULL OR m.user_id = $4) \
-           AND u.deactivated_at IS NULL AND u.disabled_at IS NULL \
+           AND u.deactivated_at IS NULL AND u.disabled_at IS NULL AND u.kind = 'person' \
            AND channel_visible_to($2, m.user_id) \
            AND (m.user_id = s.owner_id OR server_member_bits(m.server_id, m.user_id) & $5 <> 0) \
            AND NOT EXISTS (SELECT 1 FROM user_blocks b \
@@ -247,6 +247,7 @@ async fn deliver(
         name: caller.name,
         avatar_url: caller.avatar_url,
         deleted: false,
+        bot: false,
     };
     let at = chrono::Utc::now();
     if may_push && !quiet {

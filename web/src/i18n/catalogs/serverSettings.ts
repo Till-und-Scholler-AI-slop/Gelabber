@@ -50,6 +50,9 @@ export const serverSettings = defineCatalog(
     "general.notifyLabel": "Standard-Benachrichtigungen",
     "general.notifyHint":
       "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
+    "adult.label": "18+-Server",
+    "adult.hint":
+      "Vor dem ersten Öffnen bestätigt jeder, 18 oder älter zu sein. Der Server steht nicht im Verzeichnis.",
     "afk.channelLabel": "AFK-Kanal",
     "afk.channelHint":
       "Wer in einem anderen Sprachkanal so lange nichts eingibt und nicht spricht, wird hierher verschoben. In diesem Kanal kann niemand sprechen.",
@@ -288,6 +291,44 @@ export const serverSettings = defineCatalog(
     "approval.admitsDirectly": "Direkter Beitritt",
 
     // Vorlagen: the server's structure as a link (GEL-142).
+    "section.bots": "Bots",
+    "bots.hint":
+      "Ein Bot ist ein Konto für ein Programm. Es liest und schreibt auf diesem Server, soweit seine Rollen es erlauben.",
+    "bots.docs": "Anleitung für Programme",
+    "bots.loading": "Bots werden geladen…",
+    "bots.loadFailed": "Bots nicht geladen.",
+    "bots.empty": "Dieser Server hat noch keine Bots.",
+    "bots.count": "{count} von {max}",
+    "bots.create": "Bot erstellen",
+    "bots.creating": "Wird erstellt…",
+    "bots.nameLabel": "Name",
+    "bots.createdBy": "Erstellt von {name} am {date}",
+    "bots.created": "Erstellt am {date}",
+    "bots.used": "Token zuletzt benutzt: {date}",
+    "bots.unused": "Token noch nicht benutzt",
+    "bots.edit": "Bot bearbeiten",
+    "bots.editLabel": "{name} bearbeiten",
+    "bots.pictureUpload": "Bild hochladen",
+    "bots.picturePick": "Bild für den Bot auswählen",
+    "bots.tokenLabel": "Neues Token für {name}",
+    "bots.tokenTitle": "Neues Token für {name}?",
+    "bots.tokenMessage":
+      "Das bisherige Token gilt sofort nicht mehr. Das Programm verbindet sich erst wieder mit dem neuen.",
+    "bots.tokenConfirm": "Neues Token",
+    "bots.tokenRefused":
+      "Dieser Bot darf mehr als du oder sieht Kanäle, die du nicht siehst. Ein neues Token bekommt nur, wer mindestens so viel darf.",
+    "bots.secretTitle": "Token von {name}",
+    "bots.secretLead":
+      "Kopiere das Token jetzt: Es wird nur dieses eine Mal angezeigt. Wer es hat, kann als dieser Bot lesen und schreiben.",
+    "bots.secretField": "Token",
+    "bots.secretCopy": "Token kopieren",
+    "bots.secretCopyFailed":
+      "Nicht kopiert. Markiere das Token und kopiere es.",
+    "bots.secretDone": "Fertig",
+    "bots.deleteLabel": "{name} löschen",
+    "bots.deleteTitle": "{name} löschen?",
+    "bots.deleteMessage":
+      "Das Token gilt sofort nicht mehr. Die Nachrichten des Bots bleiben stehen.",
     "section.template": "Vorlagen",
     "template.hint":
       "Speichere Kanäle und Rollen dieses Servers als Link. Wer ihn öffnet, kann daraus einen eigenen Server erstellen.",
@@ -524,6 +565,8 @@ export const serverSettings = defineCatalog(
     "audit.action.channel.update": "{actor} hat den Kanal #{target} geändert",
     "audit.action.channel.move": "{actor} hat den Kanal #{target} verschoben",
     "audit.action.channel.delete": "{actor} hat den Kanal #{target} gelöscht",
+    "audit.action.channel.postDelete":
+      "{actor} hat den Beitrag „{target}“ von {user} gelöscht",
     "audit.action.invite.create": "{actor} hat die Einladung {target} erstellt",
     "audit.action.invite.revoke":
       "{actor} hat die Einladung {target} widerrufen",
@@ -544,6 +587,7 @@ export const serverSettings = defineCatalog(
       "{actor} hat den Verzeichniseintrag geändert",
     "audit.action.server.safety":
       "{actor} hat die Sicherheitseinstellungen geändert",
+    "audit.action.server.whiteboardClear": "{actor} hat das Whiteboard geleert",
     "audit.action.message.reactionRemove":
       "{actor} hat die Reaktion {target} von {user} entfernt",
     "audit.action.message.reactionClear":
@@ -559,6 +603,13 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsResume": "{actor} hat Beitritte fortgesetzt",
     "audit.action.server.rulesAskAgain":
       "{actor} hat alle Mitglieder die Regeln erneut akzeptieren lassen",
+    "audit.action.server.botCreate": "{actor} hat den Bot {user} erstellt",
+    "audit.action.server.botUpdate": "{actor} hat den Bot {user} bearbeitet",
+    "audit.action.server.botToken":
+      "{actor} hat dem Bot {user} ein neues Token gegeben",
+    "audit.action.server.botDelete": "{actor} hat den Bot {user} gelöscht",
+    "audit.renamed.bot": "{actor} hat den Bot {old} in {new} umbenannt",
+    "audit.field.picture": "Bild",
     "audit.action.server.templateCreate":
       "{actor} hat einen Vorlagenlink erstellt",
     "audit.action.server.templateSync":
@@ -587,9 +638,12 @@ export const serverSettings = defineCatalog(
     "audit.field.inviteRoles": "Rollen",
     "audit.field.sendRoles": "Rollen, die schreiben dürfen",
     "audit.field.members": "Einzelne Mitglieder",
+    "audit.field.tags": "Tags",
+    "audit.field.requireTag": "Neue Beiträge brauchen einen Tag",
     "audit.field.category": "Kategorie",
     "audit.field.userLimit": "Benutzerlimit",
     "audit.field.audioQuality": "Audioqualität",
+    "audit.field.contentWarning": "Inhaltswarnung",
     "audit.field.order": "Reihenfolge",
     "audit.field.listed": "Im Verzeichnis",
     "audit.field.description": "Beschreibung",
@@ -630,6 +684,8 @@ export const serverSettings = defineCatalog(
     "directory.loadFailed": "Der Eintrag konnte nicht geladen werden.",
     "directory.delisted":
       "Der Betreiber hat diesen Server aus dem Verzeichnis genommen.",
+    "directory.adult":
+      "Ein 18+-Server steht nicht im Verzeichnis. Schalte zuerst unter Allgemein „18+-Server“ aus.",
     "directory.listed": "Im Verzeichnis zeigen",
     "directory.description": "Beschreibung",
     "directory.descriptionHint": "Dieselbe wie unter Allgemein.",
@@ -787,6 +843,9 @@ export const serverSettings = defineCatalog(
     "general.notifyLabel": "Default notifications",
     "general.notifyHint":
       "For members without their own setting for this server: push, badges and pop-ups follow this level.",
+    "adult.label": "18+ server",
+    "adult.hint":
+      "Before they open it for the first time, everyone confirms they are 18 or older. The server is not in the directory.",
     "afk.channelLabel": "AFK channel",
     "afk.channelHint":
       "Anyone in another voice channel who doesn’t type, click or speak for this long is moved here. Nobody can speak in this channel.",
@@ -1017,6 +1076,43 @@ export const serverSettings = defineCatalog(
       "Anyone who opens a link requests to join first. Only links from you and from members who may moderate members let people join straight away.",
     "approval.admitsDirectly": "Joins directly",
 
+    "section.bots": "Bots",
+    "bots.hint":
+      "A bot is an account for a program. It reads and writes on this server as far as its roles allow.",
+    "bots.docs": "Guide for programs",
+    "bots.loading": "Loading bots…",
+    "bots.loadFailed": "Bots not loaded.",
+    "bots.empty": "This server has no bots yet.",
+    "bots.count": "{count} of {max}",
+    "bots.create": "Create bot",
+    "bots.creating": "Creating…",
+    "bots.nameLabel": "Name",
+    "bots.createdBy": "Created by {name} on {date}",
+    "bots.created": "Created on {date}",
+    "bots.used": "Token last used: {date}",
+    "bots.unused": "Token not used yet",
+    "bots.edit": "Edit bot",
+    "bots.editLabel": "Edit {name}",
+    "bots.pictureUpload": "Upload picture",
+    "bots.picturePick": "Choose a picture for the bot",
+    "bots.tokenLabel": "New token for {name}",
+    "bots.tokenTitle": "New token for {name}?",
+    "bots.tokenMessage":
+      "The current token stops working at once. The program connects again only with the new one.",
+    "bots.tokenConfirm": "New token",
+    "bots.tokenRefused":
+      "This bot may do more than you, or sees channels you do not see. Only someone with at least its permissions gets a new token.",
+    "bots.secretTitle": "Token of {name}",
+    "bots.secretLead":
+      "Copy the token now: it is shown only this once. Whoever has it can read and write as this bot.",
+    "bots.secretField": "Token",
+    "bots.secretCopy": "Copy token",
+    "bots.secretCopyFailed": "Not copied. Select the token and copy it.",
+    "bots.secretDone": "Done",
+    "bots.deleteLabel": "Delete {name}",
+    "bots.deleteTitle": "Delete {name}?",
+    "bots.deleteMessage":
+      "The token stops working at once. The bot's messages stay.",
     "section.template": "Templates",
     "template.hint":
       "Save this server’s channels and roles as a link. Whoever opens it can create a server of their own from it.",
@@ -1227,6 +1323,8 @@ export const serverSettings = defineCatalog(
     "audit.action.channel.update": "{actor} changed the channel #{target}",
     "audit.action.channel.move": "{actor} moved the channel #{target}",
     "audit.action.channel.delete": "{actor} deleted the channel #{target}",
+    "audit.action.channel.postDelete":
+      "{actor} deleted the post “{target}” by {user}",
     "audit.action.invite.create": "{actor} created the invite {target}",
     "audit.action.invite.revoke": "{actor} revoked the invite {target}",
     "audit.action.server.update": "{actor} changed the server",
@@ -1240,6 +1338,7 @@ export const serverSettings = defineCatalog(
     "audit.action.server.transfer": "{actor} transferred the server to {user}",
     "audit.action.server.listing": "{actor} changed the directory listing",
     "audit.action.server.safety": "{actor} changed the safety settings",
+    "audit.action.server.whiteboardClear": "{actor} cleared the whiteboard",
     "audit.action.message.reactionRemove":
       "{actor} removed {user}’s {target} reaction",
     "audit.action.message.reactionClear":
@@ -1254,6 +1353,12 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsResume": "{actor} resumed joins",
     "audit.action.server.rulesAskAgain":
       "{actor} asked every member to accept the rules again",
+    "audit.action.server.botCreate": "{actor} created the bot {user}",
+    "audit.action.server.botUpdate": "{actor} edited the bot {user}",
+    "audit.action.server.botToken": "{actor} gave the bot {user} a new token",
+    "audit.action.server.botDelete": "{actor} deleted the bot {user}",
+    "audit.renamed.bot": "{actor} renamed the bot {old} to {new}",
+    "audit.field.picture": "Picture",
     "audit.action.server.templateCreate": "{actor} created a template link",
     "audit.action.server.templateSync": "{actor} synced the template link",
     "audit.action.server.templateDelete": "{actor} deleted the template link",
@@ -1278,9 +1383,12 @@ export const serverSettings = defineCatalog(
     "audit.field.inviteRoles": "Roles",
     "audit.field.sendRoles": "Roles that may write",
     "audit.field.members": "Individual members",
+    "audit.field.tags": "Tags",
+    "audit.field.requireTag": "New posts need a tag",
     "audit.field.category": "Category",
     "audit.field.userLimit": "User limit",
     "audit.field.audioQuality": "Audio quality",
+    "audit.field.contentWarning": "Content warning",
     "audit.field.order": "Order",
     "audit.field.listed": "In the directory",
     "audit.field.description": "Description",
@@ -1319,6 +1427,8 @@ export const serverSettings = defineCatalog(
     "directory.loadFailed": "The listing couldn’t be loaded.",
     "directory.delisted":
       "The operator has removed this server from the directory.",
+    "directory.adult":
+      "An 18+ server is not in the directory. Turn off “18+ server” under General first.",
     "directory.listed": "Show in the directory",
     "directory.description": "Description",
     "directory.descriptionHint": "The same as under General.",

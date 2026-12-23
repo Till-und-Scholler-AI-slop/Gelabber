@@ -48,7 +48,8 @@ export const withStarterNames = (detail: ServerDetail): ServerDetail => ({
  * the call, whenever the interface's language changes. Returns the
  * unsubscribe. */
 export function followStarterNames(client: QueryClient): () => void {
-  return useLocale.subscribe(() => {
+  return useLocale.subscribe((state, previous) => {
+    if (state.locale === previous.locale) return;
     client.setQueriesData<ServerDetail>(
       {
         predicate: ({ queryKey }) =>

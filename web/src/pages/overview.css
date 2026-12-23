@@ -558,6 +558,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.overview-card__hidden {
+  margin-top: 4px;
+  color: var(--lr-muted);
+  font: 400 13px / 1.3 var(--lr-font);
+}
 .overview-card__preview-author {
   color: var(--lr-text);
   font-weight: 500;
@@ -696,6 +701,10 @@
   font: 600 14px / 1.3 var(--lr-font);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Outside the name, which a narrow card cuts short: 6px after it. */
+.overview-message__top .bot-label {
+  margin-inline-start: -2px;
 }
 .overview-message__top time {
   flex-shrink: 0;
@@ -854,6 +863,9 @@
 .overview-shared__name {
   color: var(--lr-text);
   font-weight: 600;
+}
+.overview-shared__by .bot-label {
+  margin-inline-start: 0;
 }
 .overview-shared__by time {
   flex-shrink: 0;
@@ -1019,4 +1031,13 @@ html[data-density="compact"] .voice-room-participants {
   display: flex;
   justify-content: flex-end;
   margin-top: -10px;
+}
+/* The bar has its link to the whiteboard; a phone shows no bar. */
+.overview-whiteboard {
+  display: none;
+}
+@container app (max-width: 800px) {
+  .overview-whiteboard {
+    display: inline-flex;
+  }
 }

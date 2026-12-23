@@ -22,8 +22,9 @@ use super::safety::JoinsPause;
 /// roles' flags, their rank among the roles, whether an operator blocked
 /// the server, the end of the caller's timeout and of their waiting period
 /// while each runs, whether they still choose their roles after joining and
-/// have the server's rules to accept, the folder they put the server in, and the server's pause of joins while it is active (the database clock
-/// decides).
+/// have the server's rules to accept, whether they still have to confirm
+/// its "18+" notice, the folder they put the server in, and the server's
+/// pause of joins while it is active (the database clock decides).
 macro_rules! membership_columns {
     () => {
         concat!(
@@ -45,6 +46,9 @@ macro_rules! membership_columns {
             $crate::servers::rail::rail_folder!(),
             ", \
          server_member_needs_rules(m.server_id, m.user_id) AS needs_rules, \
+         s.adult AND NOT EXISTS (SELECT 1 FROM content_acknowledgements a \
+                                  WHERE a.server_id = s.id AND a.user_id = m.user_id) \
+             AS adult_notice, \
          (SELECT p.until FROM server_joins_pauses p WHERE p.server_id = s.id) \
              AS joins_pause_until, \
          (SELECT p.dms FROM server_joins_pauses p WHERE p.server_id = s.id) \
@@ -94,6 +98,9 @@ pub struct Membership {
     /// The server requires its rules to be accepted and the caller has not
     /// (GEL-160, [`super::rules`]). Never for the owner.
     pub needs_rules: bool,
+    /// The server is marked "18+" and the caller has not confirmed its notice
+    /// (GEL-264, [`super::content_warning`]). The owner is asked, too.
+    pub adult_notice: bool,
     /// The folder the caller put the server in on their rail (GEL-192).
     pub rail_folder: Option<sqlx::types::Json<super::rail::RailFolder>>,
     /// The server's active pause of joins: its end ...
@@ -181,6 +188,7 @@ impl Membership {
             waiting_until: None,
             role_choice: false,
             needs_rules: false,
+            adult_notice: false,
             rail_folder: None,
             joins_pause_until: None,
             joins_pause_dms: None,
@@ -589,6 +597,7 @@ mod tests {
                 join_request_prompt: None,
                 join_message_required: false,
                 stats_since: Utc::now(),
+                adult: false,
             },
             user,
         )
@@ -611,6 +620,10 @@ mod tests {
             user_limit: None,
             audio_quality: Default::default(),
             topic: None,
+            content_warning: None,
+            parent_id: None,
+            require_tag: false,
+            tags: Default::default(),
         }
     }
 

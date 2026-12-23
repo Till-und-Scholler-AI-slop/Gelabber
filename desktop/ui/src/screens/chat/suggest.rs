@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::commands::{self, CommandContext};
 use super::mentions::{self, Face, Kind, Member};
 use super::{emoji, emoji_codes, emoji_tone, emoji_usage, own_emoji};
+use crate::bot_label::BotLabel;
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::text::{Block, TextStyle};
@@ -91,6 +92,8 @@ pub struct Suggestion {
     /// A person's picture, drawn before the label; without one, the
     /// initials of `name`.
     avatar: Option<Avatar>,
+    /// "Bot" after the label (GEL-292).
+    bot: bool,
     /// Drawn before the label; its pick counts as a use (emoji_usage.rs).
     emoji: Option<String>,
     /// Where the picture of a server's emoji is, drawn before the label.
@@ -128,6 +131,7 @@ impl Suggestion {
                 name: name.to_owned(),
                 url: face.avatar.clone(),
             }),
+            bot: face.bot,
             note: face.username.as_ref().map(|name| format!("@{name}")),
             ..Self::default()
         }
@@ -239,8 +243,12 @@ fn mention_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
                     let initials = member.account_name().to_owned();
                     match member.kind {
                         Kind::Person(Face {
-                            username, avatar, ..
+                            username,
+                            avatar,
+                            bot,
+                            ..
                         }) => {
+                            row.bot = bot;
                             row.note = username.filter(|_| twin).map(|name| format!("@{name}"));
                             row.avatar = Some(Avatar {
                                 id: member.id,
@@ -263,13 +271,17 @@ fn channel_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
     mentions::channel_suggestions(query, source.mentionable)
         .into_iter()
         .filter_map(|channel| {
-            let Kind::Channel { voice, category } = &channel.kind else {
+            let Kind::Channel {
+                channel: kind,
+                category,
+            } = &channel.kind
+            else {
                 return None;
             };
             Some(Suggestion {
                 pick: Pick::Inserts(format!("#{}", channel.name)),
                 label: channel.name.clone(),
-                icon: Some(if *voice { Icon::Speaker } else { Icon::Hash }),
+                icon: Some(crate::screens::shell::common::channel_icon(*kind)),
                 note: category.clone(),
                 names: Some(channel.pick()),
                 ..Default::default()
@@ -543,7 +555,11 @@ pub fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool)
         &ui.painter().with_clip_rect(r.shrink2(vec2(10.0, 0.0))),
         pos2(left, r.top() + 6.0),
     );
-    let after = left + label.width();
+    let mut after = left + label.width();
+    if let Some(bot) = BotLabel::of(ui, row.bot) {
+        bot.paint(ui, pos2(after, r.top() + 6.0 + style.line_px() / 2.0));
+        after += bot.width();
+    }
     if let Some(color) = row.role {
         // As a name's role dot.
         let center = pos2(after + 6.0 + 4.0, r.top() + 6.0 + style.line_px() / 2.0);

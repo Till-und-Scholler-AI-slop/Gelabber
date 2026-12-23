@@ -308,7 +308,7 @@ async fn destinations(
     let voice: Vec<Channel> = sqlx::query_as::<_, Channel>(concat!(
         "SELECT ",
         crate::servers::channel::channel_columns!(),
-        " FROM channels c WHERE c.server_id = $1 AND c.kind = 'voice' ORDER BY ",
+        " FROM channels c WHERE c.server_id = $1 AND c.parent_id IS NULL AND c.kind = 'voice' ORDER BY ",
         crate::servers::position::channel_order!()
     ))
     .bind(server_id)

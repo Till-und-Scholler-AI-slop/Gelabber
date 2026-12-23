@@ -8,8 +8,17 @@ vi.mock("../api/client.ts", async (original) => ({
 
 import { useSession } from "../auth/store.ts";
 import type { User } from "../auth/types.ts";
-import { changeAccountLocale, followAccountLocale } from "./account.ts";
-import { currentLocale, setLocale } from "./locale.ts";
+import {
+  changeAccountLocale,
+  changeTimeFormat,
+  followAccountLocale,
+} from "./account.ts";
+import {
+  currentLocale,
+  currentTimeFormat,
+  setLocale,
+  setTimeFormat,
+} from "./locale.ts";
 
 const lena: User = {
   id: "u1",
@@ -20,6 +29,7 @@ const lena: User = {
   avatar_url: null,
   created_at: "2026-01-01T00:00:00Z",
   locale: "de",
+  time_format: "auto",
 };
 
 beforeEach(() => {
@@ -30,6 +40,7 @@ afterEach(() => {
   api.mockReset();
   useSession.setState({ status: "unknown", user: null });
   setLocale("de", { persist: false });
+  setTimeFormat("auto");
 });
 
 describe("changeAccountLocale", () => {
@@ -55,6 +66,33 @@ describe("changeAccountLocale", () => {
     expect(await saving).toBe(false);
     expect(currentLocale()).toBe("de");
     expect(useSession.getState().user?.locale).toBe("de");
+  });
+});
+
+describe("changeTimeFormat", () => {
+  it("saves only the time format and keeps it on the user", async () => {
+    api.mockResolvedValue({ locale: "de", time_format: "h12" });
+    const saving = changeTimeFormat("h12");
+    expect(currentTimeFormat()).toBe("h12");
+    expect(api).toHaveBeenCalledWith("/me/locale", {
+      method: "PUT",
+      body: { time_format: "h12" },
+    });
+    expect(await saving).toBe(true);
+    expect(useSession.getState().user?.time_format).toBe("h12");
+    expect(currentLocale()).toBe("de");
+  });
+
+  it("switches back when the save fails, and leaves the language", async () => {
+    let fail!: (error: unknown) => void;
+    api.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    const saving = changeTimeFormat("h12");
+    api.mockResolvedValueOnce({ locale: "en", time_format: "auto" });
+    expect(await changeAccountLocale("en")).toBe(true);
+    fail(new Error("offline"));
+    expect(await saving).toBe(false);
+    expect(currentTimeFormat()).toBe("auto");
+    expect(currentLocale()).toBe("en");
   });
 });
 
@@ -136,6 +174,22 @@ describe("followAccountLocale", () => {
       expect(currentLocale()).toBe("en");
       useSession.setState({ status: "anonymous", user: null });
       expect(currentLocale()).toBe("en");
+    } finally {
+      stop();
+    }
+  });
+
+  it("shows the time format of the account that signs in", () => {
+    useSession.setState({ status: "anonymous", user: null });
+    const stop = followAccountLocale();
+    try {
+      useSession.setState({
+        status: "authenticated",
+        user: { ...lena, time_format: "h12" },
+      });
+      expect(currentTimeFormat()).toBe("h12");
+      useSession.setState({ user: { ...lena, id: "u2" } });
+      expect(currentTimeFormat()).toBe("auto");
     } finally {
       stop();
     }

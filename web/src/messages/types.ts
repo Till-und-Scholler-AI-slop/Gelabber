@@ -9,6 +9,8 @@ export type MessageAuthor = {
   avatar_url: string | null;
   /** The account was deleted (GEL-291); absent otherwise. */
   deleted?: boolean;
+  /** A bot (GEL-292); absent for a person. */
+  bot?: boolean;
 };
 
 /** What the sender's client says of a voice message (GEL-309). */
@@ -129,6 +131,8 @@ export type Forward = {
     channel_id: string;
     channel_name?: string;
     channel_starter_key?: string;
+    /** The forum of a post (GEL-272), whose title is `channel_name`. */
+    forum_name?: string;
     message_id: string;
   };
 };
@@ -151,6 +155,7 @@ export function asForward(value: unknown): Forward | null {
           channel_id: origin.channel_id,
           channel_name: text(origin.channel_name),
           channel_starter_key: text(origin.channel_starter_key),
+          forum_name: text(origin.forum_name),
           message_id: origin.message_id,
         },
       }
@@ -166,7 +171,7 @@ export type Reply = {
    *  older history (GEL-607). The server also says `deleted`. */
   unavailable?: boolean;
   /** `deleted`: the author's account was deleted (GEL-291). */
-  author?: { id: string; name: string; deleted?: boolean };
+  author?: { id: string; name: string; deleted?: boolean; bot?: boolean };
   excerpt?: string;
   has_attachment?: boolean;
   /** The original is a voice message of this length. */
@@ -433,7 +438,10 @@ export type Mention = {
   channel_name: string | null;
   /** As `Channel.starter_key`, beside the stored name. */
   channel_starter_key?: string | null;
-  channel_kind: "text" | "voice" | "dm" | "group";
+  /** The forum of a post (GEL-272), whose title is `channel_name`. */
+  forum_name?: string | null;
+  forum_id?: string | null;
+  channel_kind: "text" | "voice" | "post" | "dm" | "group";
 };
 
 /** A page of mentions, newest first. `next`: the `before` of the page

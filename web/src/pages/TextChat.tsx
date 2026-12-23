@@ -1,0 +1,268 @@
+// A server conversation's messages, with what its server allows there and shows
+// of its people.
+import { ServerEmojiContext } from "../components/serverEmojiContext.ts";
+import { useMemo, useState, type ReactNode } from "react";
+
+import { useUserId } from "../auth/scope.ts";
+import { LinkIcon, PencilIcon } from "../components/Icons.tsx";
+import { BanDialog } from "../components/MemberActions.tsx";
+import { ChannelTopicDetails } from "../components/ChannelTopic.tsx";
+import {
+  AuthorFrames,
+  AuthorStyles,
+  BanAuthor,
+  CountsUnread,
+  FlagsToModerators,
+  OpenProfile,
+  type KnownPerson,
+} from "../components/messagePaneContext.ts";
+import { MessagePane } from "../components/MessagePane.tsx";
+import "../components/chat.css";
+import { avatarFrames } from "../components/profileStyle.ts";
+import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
+import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
+import { PanePersonPlace } from "../people/panePlace.ts";
+import { ChannelDialog } from "../components/ServerDialogs.tsx";
+import { TypingBar } from "../components/TypingBar.tsx";
+import { Button } from "../components/ui/Button.tsx";
+import { useT } from "../i18n/catalog.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
+import { conversationPath } from "../messages/appLinks.ts";
+import { channelOptions } from "../messages/channelLinks.ts";
+import { mentionMembers, mentionRoles } from "../messages/mentions.ts";
+import { ModeratesHere } from "../messages/spoilers.ts";
+import { nameStyle } from "../people/nameStyle.ts";
+import { channelTag } from "../servers/overview.ts";
+import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
+import { promptInvite } from "../servers/invitePrompt.ts";
+import { can, mayPin } from "../servers/permissions.ts";
+import { membersWhoSee } from "../servers/roles.ts";
+import type { Channel, ServerDetail } from "../servers/types.ts";
+import { useTypingInput } from "../ws/useLive.ts";
+import { useWriting } from "../servers/useWriting.ts";
+import { useServerSearch } from "../servers/useServerSearch.ts";
+
+/** The chat of a text or voice channel, or of a `post` of the forum `channel`,
+ * whose rights and members are the forum's (GEL-272). */
+export function TextChat({
+  server,
+  channel,
+  title,
+  notice,
+  actions,
+  post,
+}: {
+  server: ServerDetail;
+  channel: Channel;
+  title: ReactNode;
+  notice: ReactNode;
+  actions: ReactNode;
+  post?: {
+    id: string;
+    title: string;
+    following: boolean;
+    /** "Dieser Beitrag", as where to search. */
+    searchLabel: string;
+    /** Where its messages begin. */
+    begin: ReactNode;
+    /** In place of the composer of a closed one. */
+    closed: ReactNode;
+  };
+}) {
+  const voice = channel.kind === "voice";
+  const userId = useUserId();
+  const { canWrite, readOnlyNote, preview, writes, acts } = useWriting(
+    server,
+    channel,
+  );
+  const chatId = post?.id ?? channel.id;
+  /** A closed post takes no new messages; one's own can still be edited. */
+  const canSend = canWrite && !post?.closed;
+  const typing = useTypingInput(server.id, chatId, canSend);
+  const members = useMemo(
+    () => mentionMembers(server.members),
+    [server.members],
+  );
+  // `@…` offers only who can read the channel; names in messages still
+  // resolve against every member.
+  const mentionable = useMemo(
+    () => mentionMembers(membersWhoSee(server, channel)),
+    [server, channel],
+  );
+  const roles = useMemo(() => mentionRoles(server), [server]);
+  const channels = useMemo(() => channelOptions(server), [server]);
+  // "Kanal bearbeiten" at the start opens the dialog the row menu opens.
+  const [editing, setEditing] = useState(false);
+  // "Konto sperren" on a former member's message (GEL-121).
+  const [banning, setBanning] = useState<{ id: string; name: string } | null>(
+    null,
+  );
+  // Someone who reacted (GEL-100), an author or someone mentioned
+  // (GEL-313); `known` for someone who is no member.
+  const [profile, setProfile] = useState<{
+    id: string;
+    known?: KnownPerson;
+  } | null>(null);
+  const openProfile = (id: string, known?: KnownPerson) =>
+    setProfile({ id, known });
+  const place = useMemo(
+    () => ({
+      surface: "server-channel" as const,
+      server,
+      mentionIn: canSend ? chatId : null,
+    }),
+    [server, canSend, chatId],
+  );
+  const leftServer =
+    profile && !server.members.some((m) => m.user_id === profile.id)
+      ? profile
+      : null;
+  const wideSearch = useServerSearch(server, post?.searchLabel);
+  const start = (empty: boolean) => (
+    <ChannelStartLines
+      start={channelStart(server, channel, empty)}
+      onEdit={() => setEditing(true)}
+      onInvite={() => {
+        if (userId) promptInvite({ userId, id: server.id, name: server.name });
+      }}
+    />
+  );
+  // Author names take their style here (GEL-321, GEL-82).
+  const authorStyles = useMemo(
+    () => new Map(server.members.map((m) => [m.user_id, nameStyle(m, server)])),
+    [server],
+  );
+  const authorFrames = useMemo(
+    () => avatarFrames(server.members.map((m) => [m.user_id, m])),
+    [server.members],
+  );
+  return (
+    <AuthorStyles.Provider value={authorStyles}>
+      <AuthorFrames.Provider value={authorFrames}>
+        <FlagsToModerators.Provider value={true}>
+          <BanAuthor.Provider
+            value={can(server, "moderate_members") ? setBanning : null}
+          >
+            <ModeratesHere.Provider value={can(server, "manage_messages")}>
+              <ServerEmojiContext.Provider value={server.emoji}>
+                <OpenProfile.Provider value={openProfile}>
+                  <PanePersonPlace.Provider value={place}>
+                    <CountsUnread.Provider value={post?.following ?? true}>
+                      <MessagePane
+                        key={chatId}
+                        title={title}
+                        notice={notice}
+                        actions={actions}
+                        channelId={chatId}
+                        channelName={post?.title ?? channel.name}
+                        mention={post ? "" : "#"}
+                        about={
+                          channel.topic && !post ? (
+                            <ChannelTopicDetails topic={channel.topic} />
+                          ) : null
+                        }
+                        path={conversationPath({
+                          serverId: server.id,
+                          channelId: chatId,
+                        })}
+                        voice={voice}
+                        canSend={canSend}
+                        canEdit={canWrite}
+                        readOnlyNote={readOnlyNote}
+                        preview={preview ? { writes } : undefined}
+                        canReact={acts && can(server, "add_reactions")}
+                        canSendFiles={acts && can(server, "send_files")}
+                        canModerate={can(server, "manage_messages")}
+                        canPin={!preview && mayPin(server)}
+                        canMentionEveryone={can(server, "mention_everyone")}
+                        members={members}
+                        mentionable={mentionable}
+                        roles={roles}
+                        channels={channels}
+                        notify={{
+                          scope: "channel",
+                          id: channel.id,
+                          name: channelTag(channel),
+                          serverId: server.id,
+                          ...(post && { forum: true }),
+                        }}
+                        start={start}
+                        begin={post?.begin}
+                        composer={post?.closed}
+                        wideSearch={preview ? undefined : wideSearch}
+                        footer={
+                          <TypingBar
+                            channelId={chatId}
+                            members={server.members}
+                          />
+                        }
+                        onDraftChange={typing.onChange}
+                        onDraftStop={typing.stop}
+                      />
+                    </CountsUnread.Provider>
+                  </PanePersonPlace.Provider>
+                </OpenProfile.Provider>
+              </ServerEmojiContext.Provider>
+            </ModeratesHere.Provider>
+          </BanAuthor.Provider>
+        </FlagsToModerators.Provider>
+        <ChannelDialog
+          server={server}
+          state={editing ? { mode: "edit", channel } : null}
+          onClose={() => setEditing(false)}
+        />
+        <BanDialog
+          serverId={server.id}
+          target={banning}
+          onClose={() => setBanning(null)}
+        />
+        <MemberProfileDialog
+          server={server}
+          memberId={profile?.id ?? null}
+          onClose={() => setProfile(null)}
+        />
+        {leftServer?.known ? (
+          <UserProfileDialog
+            userId={leftServer.id}
+            known={leftServer.known}
+            open
+            onClose={() => setProfile(null)}
+          />
+        ) : null}
+      </AuthorFrames.Provider>
+    </AuthorStyles.Provider>
+  );
+}
+
+/** Under "Anfang des Kanals." (GEL-103): whom a limited channel is for,
+ * and "Leute einladen" and "Kanal bearbeiten" for who may. */
+function ChannelStartLines({
+  start,
+  onEdit,
+  onInvite,
+}: {
+  start: ChannelStart;
+  onEdit: () => void;
+  onInvite: () => void;
+}) {
+  const t = useT(chat);
+  return (
+    <>
+      {start.audience ? <p>{start.audience}</p> : null}
+      {start.invite || start.edit ? (
+        <div className="lr-history-start__actions">
+          {start.invite ? (
+            <Button size="sm" icon={<LinkIcon size={16} />} onClick={onInvite}>
+              {t("start.invite")}
+            </Button>
+          ) : null}
+          {start.edit ? (
+            <Button size="sm" icon={<PencilIcon size={16} />} onClick={onEdit}>
+              {t("start.edit")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}

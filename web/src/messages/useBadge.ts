@@ -11,6 +11,7 @@ import { useMuteClock } from "./notificationSettings.ts";
 import { useReadState, useReadingChannel } from "./readState.ts";
 
 export type BadgeScope = {
+  /** A forum's adds up its followed posts (GEL-272). */
   channelId?: string;
   serverId?: string;
   /** The servers of a folder on the rail (GEL-192), added up. */
@@ -41,7 +42,7 @@ export function useBadge({
       .filter((row) => !except?.has(row.channel_id))
       .filter((row) =>
         channelId
-          ? row.channel_id === channelId
+          ? row.channel_id === channelId || row.forum_id === channelId
           : dms
             ? row.server_id === null
             : serverIds
@@ -55,14 +56,21 @@ export function useBadge({
     : badge;
 }
 
-/** Every conversation's badge, by channel id. */
+/** Every conversation's badge, by channel id; a forum's adds up its followed
+ * posts (GEL-272). */
 export function useBadges(): ReadonlyMap<string, Badge> {
   const reading = useReadingChannel();
   const now = useMuteClock();
   const { data } = useReadState();
-  return new Map(
-    (data ?? []).map((row) => [row.channel_id, badgeOf(row, reading, now)]),
-  );
+  const badges = new Map<string, Badge>();
+  const add = (id: string, badge: Badge) =>
+    badges.set(id, sumBadges([badges.get(id) ?? sumBadges([]), badge]));
+  for (const row of data ?? []) {
+    const badge = badgeOf(row, reading, now);
+    add(row.channel_id, badge);
+    if (row.forum_id !== undefined) add(row.forum_id, badge);
+  }
+  return badges;
 }
 
 /** The servers where a mention waits, with their count (notifyLevel.ts

@@ -35,3 +35,10 @@ it("asks nobody for other text, in a small server and where it reaches no one", 
   );
   expect(massMentionReach("@here", { ...server, online: {} })).toBeNull();
 });
+
+it("counts no bots: a mention reaches people", () => {
+  const audience = people.map((one, n) => ({ ...one, bot: n > 20 }));
+  expect(massMentionReach("@everyone", { ...server, audience })?.count).toBe(
+    20,
+  );
+});

@@ -8,6 +8,7 @@ pub mod badges;
 mod blocks;
 mod commands;
 pub mod device_sign_in;
+pub mod forums;
 mod friends;
 pub mod gateway;
 pub mod http;
@@ -28,6 +29,7 @@ mod server_tag;
 pub mod store;
 pub mod version;
 mod voice;
+mod whiteboard;
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -38,11 +40,16 @@ use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 pub use api::{FriendTarget, HistoryQuery, SearchQuery, SearchScope};
 pub use commands::{
     BookmarkChange, ForwardTarget, InviteSend, SAVE_EVENT, ScheduledChange, SettingTarget,
-    call_answer_op,
+    call_answer_op, clear_whiteboard_op,
 };
 pub use device_sign_in::{
     DeviceSignInCode, DeviceSignInLookup, DeviceSignInPoll, approve_device_url, format_device_code,
     normalize_device_code,
+};
+pub use forums::{
+    FORUM_TAG_NAME_MAX, FORUM_TAGS_MAX, ForumTag, ForumTagChanges, ForumTagPatch, HitPlace,
+    NewPost, POST_TITLE_MAX, PostCard, PostList, PostPatch, PostPlace, PostQuery, PostSort,
+    post_op,
 };
 pub use friends::FriendAction;
 pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
@@ -60,9 +67,13 @@ pub use server_tag::{SET_SERVER_TAG, ServerTagChoice, ServerTagChoices};
 pub use store::{
     AccountClosed, ChannelMessages, LivePicture, Notice, Occupancy, OpState, OutgoingFile,
     PendingMessage, ProfileOf, SendError, SendStatus, Session, SessionEnd, State, StatusRights,
-    StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf, profile_op,
+    StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf, Whiteboard, profile_op,
 };
 pub use voice::Voice;
+pub use whiteboard::{
+    BOARD_NOTE_MAX, BOARD_POINTS_MAX, BOARD_REACH, BoardColor, BoardElement, BoardPage,
+    BoardRemoval, BoardShape, BoardSize,
+};
 
 /// Called whenever the state changes, so the interface repaints.
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
@@ -114,6 +125,16 @@ struct Recovery {
     retry: u64,
 }
 
+/// The changes of one [`commands::AccountChoice`]: only the newest speaks for
+/// the account.
+#[derive(Default)]
+struct ChoiceChanges {
+    newest: AtomicU64,
+    /// What the server confirmed for an older change while a newer one was
+    /// still on its way, with the account's epoch.
+    meanwhile: Mutex<Option<(u64, String)>>,
+}
+
 struct Inner {
     /// `Option` so `Drop` can shut it down from any thread, even a worker.
     runtime: Option<tokio::runtime::Runtime>,
@@ -138,6 +159,8 @@ struct Inner {
     opening: Mutex<std::collections::HashSet<View>>,
     /// Debounce generation for unread refreshes.
     unread_generation: AtomicU64,
+    /// Posts whose `po` came, until they are read again together (GEL-272).
+    changed_posts: Mutex<std::collections::HashSet<uuid::Uuid>>,
     /// The newest "server detail changed" event per server whose refetch
     /// waits for the burst to end, numbered across servers.
     detail_refresh: Mutex<(u64, std::collections::HashMap<uuid::Uuid, u64>)>,
@@ -145,16 +168,19 @@ struct Inner {
     /// already replaced are dropped.
     gateway_generation: AtomicU64,
     event_tap: RwLock<Option<EventTap>>,
-    /// Counts language changes: only the newest speaks for the account.
-    locale_change: AtomicU64,
-    /// What the server confirmed for an older change while a newer one was
-    /// still on its way, with the account's epoch.
-    locale_meanwhile: Mutex<Option<(u64, String)>>,
+    locale_changes: ChoiceChanges,
+    time_format_changes: ChoiceChanges,
     /// Counts stars set or taken (GEL-351): only the newest one's list is
     /// the whole truth.
     star_change: AtomicU64,
     /// Stars reach the server in the order they were set.
     star_turn: tokio::sync::Mutex<()>,
+    /// Counts reads and changes of [`State::display_settings`]: only the
+    /// newest one's answer counts.
+    display_change: AtomicU64,
+    /// Counts the changes alone: the newest one's answer settles their
+    /// operation, also when a read has overtaken it.
+    display_save: AtomicU64,
     frame_tap: RwLock<Option<FrameTap>>,
     /// Attachments fetched to disk to open or play (GEL-271).
     media: MediaCache,
@@ -218,12 +244,15 @@ impl Client {
                 notices: Mutex::new(Vec::new()),
                 opening: Mutex::new(Default::default()),
                 unread_generation: AtomicU64::new(0),
+                changed_posts: Mutex::default(),
                 detail_refresh: Mutex::new(Default::default()),
                 gateway_generation: AtomicU64::new(0),
                 event_tap: RwLock::new(None),
-                locale_change: AtomicU64::new(0),
-                locale_meanwhile: Mutex::new(None),
+                locale_changes: ChoiceChanges::default(),
+                time_format_changes: ChoiceChanges::default(),
                 star_change: AtomicU64::new(0),
+                display_change: AtomicU64::new(0),
+                display_save: AtomicU64::new(0),
                 star_turn: Default::default(),
                 frame_tap: RwLock::new(None),
                 media: MediaCache::default(),
@@ -392,8 +421,12 @@ impl Client {
     /// success the session user carries the language.
     pub fn set_locale_blocking(&self, locale: &str) -> Result<(), ApiError> {
         let http = self.inner.http.clone();
-        let saved = self.block_on(async move { http.set_locale(locale).await })?;
-        self.write(|s| commands::record_locale(s, saved.locale));
+        let choice = commands::AccountChoice::Locale;
+        let change = choice.body(locale.to_owned());
+        let saved = self.block_on(async move { http.set_locale(&change).await })?;
+        if let Some(saved) = choice.of(saved) {
+            self.write(|s| choice.record(s, saved));
+        }
         Ok(())
     }
 
@@ -888,6 +921,7 @@ mod tests {
             i: Some(uuid::Uuid::from_u128(9)),
             d: Some(message),
             r: None,
+            personal: false,
         }));
         // Longer than the old 750 ms debounce.
         std::thread::sleep(std::time::Duration::from_millis(1_200));
@@ -939,6 +973,7 @@ mod tests {
             i: None,
             d: Some(serde_json::json!({"k": k})),
             r: None,
+            personal: false,
         };
         let fetches = || {
             let seen = seen.lock();
@@ -993,6 +1028,7 @@ mod tests {
                 i: None,
                 d: Some(serde_json::json!({"k": "a"})),
                 r: None,
+                personal: false,
             }));
         }
         settle(&client);
@@ -1032,6 +1068,7 @@ mod tests {
                 i: None,
                 d: Some(d),
                 r: None,
+                personal: false,
             })
         };
         let listed = |channel: uuid::Uuid| {
@@ -1238,5 +1275,41 @@ mod tests {
         frame(r#"{"op":"om"}"#);
         assert_eq!(seen.lock().len(), 2, "{:?}", seen.lock());
         assert_eq!(client.with_state(|s| s.operator_arrived.len()), 1);
+    }
+
+    /// `th` (GEL-220): themes another device changed are read again; a
+    /// revision that is here already, as after the own save, is not.
+    #[test]
+    fn a_themes_frame_reads_themes_that_are_not_here_yet() {
+        let (url, seen) = recording_server(
+            r#"{"version":2,"revision":3,"active":"nord","system":{"light":"light","dark":"dark"},"customThemes":[]}"#,
+        );
+        let client = Client::new(&url).unwrap();
+        let frame = |json: &str| {
+            let frame: ServerFrame = serde_json::from_str(json).unwrap();
+            client.on_gateway(GatewayEvent::Frame(frame));
+            settle(&client);
+        };
+        frame(r#"{"op":"th","n":3}"#);
+        assert_eq!(*seen.lock(), ["GET /api/me/themes/v2 HTTP/1.1"]);
+        let active = client.with_state(|s| s.themes.as_ref().map(|t| t.active.clone()));
+        assert_eq!(active.as_deref(), Some("nord"));
+        frame(r#"{"op":"th","n":3}"#);
+        assert_eq!(seen.lock().len(), 1, "{:?}", seen.lock());
+
+        // While a save is on its way, its own end looks again.
+        client.write(|s| s.ops.insert("themes".into(), OpState::Pending));
+        frame(r#"{"op":"th","n":4}"#);
+        assert_eq!(seen.lock().len(), 1, "{:?}", seen.lock());
+        client.save_themes(ThemeDocument::default());
+        settle(&client);
+        assert_eq!(
+            seen.lock()[1..],
+            [
+                "GET /api/auth/session HTTP/1.1",
+                "PUT /api/me/themes/v2 HTTP/1.1",
+                "GET /api/me/themes/v2 HTTP/1.1",
+            ]
+        );
     }
 }

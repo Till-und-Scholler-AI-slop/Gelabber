@@ -131,7 +131,8 @@ macro_rules! server_select {
     () => {
         "SELECT s.id, s.name, s.icon_url, s.created_at, s.owner_id, \
              o.name AS owner_name, o.email AS owner_email, \
-             (SELECT COUNT(*) FROM server_members m WHERE m.server_id = s.id) AS members, \
+             (SELECT COUNT(*) FROM server_members m JOIN users u ON u.id = m.user_id \
+                 WHERE m.server_id = s.id AND u.kind = 'person') AS members, \
              COALESCE((SELECT SUM(a.size_bytes) FROM attachments a \
                          JOIN channels c ON c.id = a.channel_id \
                         WHERE c.server_id = s.id AND a.message_id IS NOT NULL \
@@ -617,6 +618,7 @@ async fn members(
          FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1 AND m.user_id <> $2 \
            AND u.deleted_at IS NULL AND u.disabled_at IS NULL AND u.deactivated_at IS NULL \
+           AND u.kind = 'person' \
            AND ($3::text IS NULL \
              OR u.name ILIKE $3 ESCAPE '\\' OR u.email ILIKE $3 ESCAPE '\\') \
          ORDER BY u.name, u.id LIMIT $4",

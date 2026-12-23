@@ -30,6 +30,7 @@ import {
   type SharedLists,
 } from "../messages/sharedLists.ts";
 import { useSpoilersShown } from "../messages/spoilers.ts";
+import { BotLabel } from "./BotLabel.tsx";
 import { OtherFiles } from "./Attachments.tsx";
 import { useDownload } from "./download.ts";
 import { playable, useCovers } from "./fileFace.ts";
@@ -437,7 +438,10 @@ function Row({
 function Sent({ row }: { row: SharedAttachment | SharedLink }) {
   return (
     <p className="lr-shared-sent">
-      <strong>{personName(row.author)}</strong>
+      <strong>
+        {personName(row.author)}
+        <BotLabel of={row.author} />
+      </strong>
       <time dateTime={row.created_at} title={formatFull(row.created_at)}>
         {formatWhen(row.created_at)}
       </time>

@@ -60,6 +60,7 @@ const NOTHING_MISSED = {
   messages: new Map(),
   shownMessages: new Set<string>(),
   loaded: true,
+  forums: false,
 };
 
 beforeEach(() => {

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 
 import { useSession } from "../auth/session.ts";
+import { contentNotice } from "../servers/contentWarning.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { canJoinVoice } from "./joinChannel.ts";
 import {
@@ -12,7 +13,8 @@ import { useVoiceRoster } from "./roster.ts";
 
 /**
  * The preview image of a Live the viewer may join, asked for while this is
- * shown: null without one, for the own Live, and while `person` is null.
+ * shown: null without one, for the own Live, before a content notice the
+ * viewer has not confirmed (GEL-264), and while `person` is null.
  */
 export function useLivePreview(
   server: ServerDetail,
@@ -29,6 +31,7 @@ export function useLivePreview(
     live &&
     userId !== me &&
     canJoinVoice(server) &&
+    contentNotice(server, channelId) === null &&
     server.channels.some((channel) => channel.id === channelId);
   useEffect(
     () =>

@@ -885,9 +885,9 @@ impl Failure {
 
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
-        // This app knows server events (GEL-280): without that the server
-        // sends none (remove in v0.33).
-        .ws_url("/ws?knows=events")
+        // This app knows server events (GEL-280) and forums (GEL-272): without
+        // that the server sends none (remove in v0.33).
+        .ws_url("/ws?knows=events,forums")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
     let cookies = http.cookie_header();
@@ -1098,6 +1098,18 @@ mod tests {
         let f: ServerFrame = serde_json::from_str(ra).unwrap();
         assert_eq!(f, ServerFrame::RulesAccepted { s: id(1) });
         assert_eq!(serde_json::to_string(&f).unwrap(), ra);
+        // A confirmed content notice (GEL-264), of a channel or the server.
+        for channel in [None, Some(id(2))] {
+            let c = channel.map_or(String::new(), |c| format!(r#","c":"{c}""#));
+            let ca = format!(r#"{{"op":"ca","s":"00000000-0000-0000-0000-000000000001"{c}}}"#);
+            let f: ServerFrame = serde_json::from_str(&ca).unwrap();
+            let said = ServerFrame::ContentAcknowledged {
+                s: id(1),
+                c: channel,
+            };
+            assert_eq!(f, said);
+            assert_eq!(serde_json::to_string(&f).unwrap(), ca);
+        }
         for picture in ["", r#""i":"/uploads/a.png","#] {
             let jd = format!(
                 r#"{{"op":"jd","s":"00000000-0000-0000-0000-000000000001","n":"Keller",{picture}"u":"2026-12-29T10:00:00Z"}}"#
@@ -1171,6 +1183,15 @@ mod tests {
             assert_eq!(f, frame);
             assert_eq!(serde_json::to_string(&f).unwrap(), text);
         }
+    }
+
+    /// `th` (GEL-220) names the revision the account's themes are at.
+    #[test]
+    fn the_themes_frame_decodes_like_the_server_sends_it() {
+        let text = r#"{"op":"th","n":7}"#;
+        let frame: ServerFrame = serde_json::from_str(text).unwrap();
+        assert_eq!(frame, ServerFrame::Themes { n: 7 });
+        assert_eq!(serde_json::to_string(&frame).unwrap(), text);
     }
 
     /// `group` (GEL-311) names the group that changed.
@@ -1723,7 +1744,7 @@ mod tests {
         };
 
         let uri = upgrades.recv_timeout(wait).unwrap();
-        assert!(uri.ends_with("/ws?knows=events"), "{uri}");
+        assert!(uri.ends_with("/ws?knows=events,forums"), "{uri}");
         until(&limited);
         // The backoff's first retry is immediate; the long delay is not.
         assert!(upgrades.recv_timeout(Duration::from_millis(500)).is_err());

@@ -760,7 +760,8 @@ async fn by_code<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
 async fn server_summary(db: &PgPool, server_id: Uuid) -> Result<InviteServer, ApiError> {
     sqlx::query_as::<_, InviteServer>(
         "SELECT s.id, s.name, s.icon_url, s.banner_url, s.description, \
-                (SELECT count(*) FROM server_members m WHERE m.server_id = s.id) AS member_count \
+                (SELECT count(*) FROM server_members m JOIN users mu ON mu.id = m.user_id \
+                  WHERE m.server_id = s.id AND mu.kind = 'person') AS member_count \
          FROM servers s WHERE s.id = $1",
     )
     .bind(server_id)

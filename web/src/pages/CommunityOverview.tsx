@@ -13,6 +13,7 @@ import { useBlockedIds } from "../blocks/queries.ts";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import { AttachmentList } from "../components/Attachments.tsx";
 import { Avatar } from "../components/Avatar.tsx";
+import { BotLabel } from "../components/BotLabel.tsx";
 import { placeholderColour } from "../components/imageBox.ts";
 import {
   ArrowRightIcon,
@@ -97,7 +98,9 @@ import {
   type CallRoom,
   type MissedCard,
 } from "../servers/overview.ts";
+import { contentNotice } from "../servers/contentWarning.ts";
 import { can } from "../servers/permissions.ts";
+import { peopleCount } from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
 import { RulesLink } from "../servers/Rules.tsx";
@@ -122,6 +125,7 @@ import { useShownPerson } from "../people/shownPerson.ts";
 import { useFirstSteps } from "../servers/firstSteps.ts";
 import { FirstSteps } from "./FirstSteps.tsx";
 import { Welcome } from "./Welcome.tsx";
+import { WhiteboardLink } from "../whiteboard/WhiteboardLink.tsx";
 import "./overview.css";
 import { memberPicture } from "../people/displayName.ts";
 
@@ -150,6 +154,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
               {t("overview.label")}
             </span>
             <JumpField />
+            <WhiteboardLink server={server} />
             <MemberPanelToggle />
           </div>
           <div className="community-overview__body">
@@ -159,6 +164,10 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
               <Greeting server={server} missed={missed} />
               <Welcome server={server} />
               <RulesLink server={server} />
+              <WhiteboardLink
+                server={server}
+                className="overview-aside overview-whiteboard"
+              />
               <FirstSteps server={server} />
               <Calls server={server} />
               <Streams server={server} />
@@ -211,7 +220,7 @@ export function Greeting({
   const name = useSession((s) => s.user?.name ?? "");
   // The hour as the page was drawn; a new visit greets anew.
   const [hour] = useState(() => new Date().getHours());
-  const allRead = missed.loaded && missed.cards.length === 0;
+  const allRead = missed.loaded && missed.cards.length === 0 && !missed.forums;
   const { steps, hidden } = useFirstSteps(server);
   return (
     <div className="overview-hello">
@@ -228,7 +237,7 @@ export function Greeting({
       {allRead &&
       !steps &&
       !hidden &&
-      server.members.length === 1 &&
+      peopleCount(server) === 1 &&
       can(server, "create_invites") ? (
         <Alone server={server} />
       ) : null}
@@ -634,6 +643,8 @@ type MissedState = {
   /** Messages the cards show: "Geteilt" leaves their files out. */
   shownMessages: ReadonlySet<string>;
   loaded: boolean;
+  /** Forums with unread replies: the sidebar counts them, no card does. */
+  forums: boolean;
 };
 
 /** The unread channels and their newest unread messages. A new message
@@ -670,7 +681,8 @@ function useMissed(server: ServerDetail): MissedState {
             card.readOrder,
             count,
           ),
-        enabled: Boolean(userId),
+        enabled:
+          Boolean(userId) && contentNotice(server, card.channel.id) === null,
         staleTime: 30_000,
         retry: false,
         // The old messages stay until the new ones are there.
@@ -679,7 +691,11 @@ function useMissed(server: ServerDetail): MissedState {
     }),
   });
   const messages = new Map(
-    cards.map((card, n) => [card.channel.id, results[n]?.data]),
+    cards.map((card, n) => [
+      card.channel.id,
+      // Marked since they came: they go (GEL-264).
+      contentNotice(server, card.channel.id) ? undefined : results[n]?.data,
+    ]),
   );
   const shownMessages = new Set(
     [...messages.values()].flatMap((list) => (list ?? []).map((m) => m.id)),
@@ -691,6 +707,10 @@ function useMissed(server: ServerDetail): MissedState {
     messages,
     shownMessages,
     loaded: data !== undefined,
+    forums: server.channels.some(
+      (channel) =>
+        channel.kind === "forum" && (badges.get(channel.id)?.count ?? 0) > 0,
+    ),
   };
 }
 
@@ -803,6 +823,7 @@ export function MissedChannel({
   // which.
   const hold = useActiveHold(server);
   const { channel } = card;
+  const hidden = contentNotice(server, channel.id) !== null;
   const voice = channel.kind === "voice";
   // A voice channel's card leads to its chat, beside the stage (GEL-512).
   const to = {
@@ -862,10 +883,13 @@ export function MissedChannel({
           {name}
           {count}
           <span className="overview-card__preview">
-            {last ? (
+            {hidden ? (
+              t("contentNotice.hidden")
+            ) : last ? (
               <>
                 <span className="overview-card__preview-author">
-                  {shown(last.author).name}:
+                  {shown(last.author).name}
+                  <BotLabel of={last.author} />:
                 </span>{" "}
                 {linePreview(last, members, roles, knownChannels, server.emoji)}
               </>
@@ -892,6 +916,9 @@ export function MissedChannel({
         {count}
         {actions}
       </div>
+      {hidden ? (
+        <p className="overview-card__hidden">{t("contentNotice.hidden")}</p>
+      ) : null}
       {messages?.map((message) => (
         <OverviewMessage
           key={message.id}
@@ -908,7 +935,7 @@ export function MissedChannel({
           <ArrowRightIcon size={14} />
         </Link>
       ) : null}
-      {reply && !hold && can(server, "send_messages") ? (
+      {reply && !hidden && !hold && can(server, "send_messages") ? (
         <ReplyField
           channelId={channel.id}
           channelName={channelTag(channel)}
@@ -988,6 +1015,7 @@ function OverviewMessage({
           <span className="overview-message__author">
             {shown(message.author).name}
           </span>
+          <BotLabel of={message.author} />
           <time
             dateTime={message.created_at}
             title={formatFull(message.created_at)}
@@ -1115,7 +1143,11 @@ function Shared({
   });
   const blocked = useBlockedIds();
   const files = sharedShown(
-    (data ?? []).filter((file) => !blocked.has(file.author.id)),
+    (data ?? []).filter(
+      (file) =>
+        !blocked.has(file.author.id) &&
+        contentNotice(server, file.channel_id) === null,
+    ),
     shownMessages,
   );
   if (files.length === 0) return null;
@@ -1143,7 +1175,7 @@ function Shared({
   );
 }
 
-function SharedItem({
+export function SharedItem({
   server,
   file,
   channel,
@@ -1224,6 +1256,7 @@ function SharedItem({
           decorative
         />
         <span className="overview-shared__name">{author.name}</span>
+        <BotLabel of={file.author} />
         <time dateTime={file.created_at} title={formatFull(file.created_at)}>
           {formatWhen(file.created_at)}
         </time>

@@ -28,6 +28,7 @@ use crate::auth::session::CurrentUser;
 use crate::auth::user::User;
 use crate::error::{ApiError, FieldErrors};
 use crate::i18n::layouts::StarterLayout;
+use crate::knows::Knows;
 use crate::limits::{MINUTE, TEMPLATE_PER_MIN};
 use crate::path::Id;
 use crate::state::AppState;
@@ -94,17 +95,27 @@ pub async fn of_server(
     .await?)
 }
 
+/// `layout` as the client `knows` it.
+fn shown(layout: Layout, knows: Knows) -> Layout {
+    if knows.forums {
+        layout
+    } else {
+        layout.without_forums()
+    }
+}
+
 async fn own_template(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    knows: Knows,
 ) -> Result<Json<OwnTemplate>, ApiError> {
     let mut tx = membership::lock_server(&state.db, server_id, false).await?;
     let member = membership::load(&mut *tx, server_id, user.id).await?;
     member.require_owner()?;
     Ok(Json(OwnTemplate {
         template: of_server(&mut *tx, server_id).await?,
-        layout: Layout::of_server(&mut tx, &member.server).await?,
+        layout: shown(Layout::of_server(&mut tx, &member.server).await?, knows),
     }))
 }
 
@@ -232,8 +243,11 @@ async fn preview(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Path(code): Path<String>,
+    knows: Knows,
 ) -> Result<Json<Preview>, ApiError> {
-    Ok(Json(by_code(&state, user.id, &code).await?))
+    let mut preview = by_code(&state, user.id, &code).await?;
+    preview.layout = shown(preview.layout, knows);
+    Ok(Json(preview))
 }
 
 /// What `template` of `POST /api/servers` names: a starter layout or a code.

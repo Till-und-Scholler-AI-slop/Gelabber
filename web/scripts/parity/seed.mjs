@@ -9,7 +9,7 @@
 // The base URL is the web origin (Vite proxies /api), default 127.0.0.1:5180.
 // Start that Vite with GELABBER_DEV_PUBLIC_PAGES=scripts/parity/public-pages.json:
 // the sign-in scenes show the legal links of all three pages.
-/* global process, console, fetch */
+/* global process, console, crypto, fetch */
 import { writeFile } from "node:fs/promises";
 
 const BASE = process.argv[2] ?? "http://127.0.0.1:5180";
@@ -33,7 +33,8 @@ class Client {
   }
 
   async call(method, path, body) {
-    const headers = { Accept: "application/json" };
+    // remove the header in v0.33
+    const headers = { Accept: "application/json", "X-Gelabber-Knows": "forums" };
     if (this.cookies.size)
       headers.Cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -207,6 +208,11 @@ await jonas.call("PATCH", `/servers/${evening.id}`, {
     `3. Abgestimmt wird nur in <#${polls}>.`,
   ].join("\n"),
 });
+// Two marked channels (v0.32) that Lena has not confirmed.
+for (const [name, content_warning] of [["krimi", "spoiler"], ["nachtschicht", "adult"]])
+  await jonas.call("POST", `/servers/${evening.id}/channels`, {
+    name, kind: "text", category_id: "", content_warning,
+  });
 const poll = (client, question, answers, multiple = false) =>
   client.call("POST", `/channels/${polls}/messages`, {
     poll: { question, answers, multiple, duration_hours: 168 },
@@ -230,6 +236,39 @@ await vote(tom, game, 2);
 await vote(lena, game, 0);
 await vote(lena, game, 3);
 for (const p of [lena, jonas, tom]) await p.call("PUT", `/channels/${polls}/read`, {});
+
+// A forum (v0.32), below Spieleabend's allgemein: the pinned post is Jonas',
+// the closed one Tom's, and Lena follows Tom's other one, which she replied
+// to. reset.mjs keeps their times and marks them read; say.mjs posts-unread
+// makes the replies after Lena's unread again.
+const forum = await jonas.call("POST", `/servers/${evening.id}/channels`, {
+  name: "hilfe",
+  kind: "forum",
+  category_id: eveningDetail.channels.find((c) => c.id === polls).category_id,
+});
+await jonas.call("PATCH", `/channels/${forum.id}`, {
+  topic: "Fragen zu Spielen, Regeln und Technik. **Eine Frage je Beitrag**, und schreib dazu, was du schon probiert hast.",
+});
+const tag = async (name, emoji) =>
+  (await jonas.call("POST", `/channels/${forum.id}/tags`, { name, emoji })).id;
+const technik = await tag("Technik", "🎧");
+const regeln = await tag("Regeln", "📖");
+const mitspieler = await tag("Mitspieler", "🎲");
+const open = async (client, title, content, tag_ids) =>
+  (await client.call("POST", `/channels/${forum.id}/posts`, { title, content, tag_ids })).id;
+const posts = {
+  closed: await open(tom, "Wie viele Karten zieht man am Anfang?", "In der Anleitung steht fünf, im Video sind es sieben.", [regeln]),
+  pinned: await open(jonas, "So bekommst du schnell eine Antwort", "Schreib in den Titel, worum es geht, und wähl einen Tag. Ein Bild vom Tisch hilft oft mehr als drei Absätze.", []),
+  own: await open(lena, "Wer hat am Samstag Zeit für eine Runde?", "Mir fehlen noch zwei Leute, Vorkenntnisse braucht ihr keine.", [mitspieler]),
+  followed: await open(tom, "Mein Mikrofon knackt beim Beitreten", "Seit gestern knackt es in den ersten Sekunden, danach ist alles gut. Am Handy passiert es nicht.", [technik, mitspieler]),
+};
+await say(jonas, posts.closed, "Fünf, das Video zeigt eine ältere Auflage.");
+await say(tom, posts.closed, "Danke, dann passt es ja.");
+await say(lena, posts.followed, "Hast du die Rauschunterdrückung an?");
+await say(tom, posts.followed, "Ja, auf **Stark**.");
+await say(jonas, posts.followed, "Stell sie mal auf *Standard*, bei mir war es dann weg.");
+await jonas.call("PATCH", `/posts/${posts.closed}`, { closed: true });
+await jonas.call("PATCH", `/posts/${posts.pinned}`, { pinned: true });
 
 // Roles (v0.10), as in roles-editor.png: Moderation for Jonas, Stammgäste
 // for Jonas, Mira and Tom; spiele is only for them, so Ada does not see it.
@@ -263,6 +302,25 @@ await lena.call("PATCH", `/channels/${music.id}`, {
     "- Die Liste steht unter https://example.org/musik",
   ].join("\n"),
 });
+
+// The whiteboard (v0.32) of Wohnzimmer, by Lena and Mira: every kind of
+// element, in all seven colours.
+const wave = (x, y, length) =>
+  Array.from({ length }, (_, i) => [x + i * 6, Math.round(y + 24 * Math.sin(i / 4))]).flat();
+for (const [client, kind, data] of [
+  [lena, "rect", { color: "blue", size: "m", x: -420, y: -220, w: 340, h: 220 }],
+  [lena, "note", { color: "amber", x: -390, y: -190, text: "Freitag, 20 Uhr\nJonas bringt Snacks mit" }],
+  [mira, "note", { color: "green", x: 60, y: -200, text: "Karten mischen und die Spielfiguren nach Farben sortieren" }],
+  [mira, "arrow", { color: "text", size: "s", x: -60, y: -110, x2: 40, y2: -160 }],
+  [mira, "pen", { color: "red", size: "l", points: wave(-400, 90, 60) }],
+  [lena, "pen", { color: "violet", size: "s", points: wave(60, 60, 40) }],
+  [lena, "pen", { color: "accent", size: "l", points: [330, 100] }],
+])
+  await client.call(
+    "PUT",
+    `/servers/${home.id}/whiteboard/elements/${crypto.randomUUID()}`,
+    { kind, data },
+  );
 
 // Betrieb (v0.10), for the operator scenes: two beta invitations by Lena,
 // one bound to an address and one for anyone with the link, and an open
@@ -362,7 +420,7 @@ const fixture = {
   ),
   servers: {
     home: { id: home.id, channels: { allgemein: g, spiele: games.id, musik: music.id, Sofa: sofa.id, Kino: cinema.id } },
-    evening: { id: evening.id, polls, poll: game.id },
+    evening: { id: evening.id, polls, poll: game.id, forum: forum.id, posts },
   },
   dm: dm.id,
 };

@@ -71,7 +71,7 @@ export const account = defineCatalog(
     "export.hint.building": "Wird erstellt. Das kann eine Weile dauern.",
     "export.hint.ready": "Bereit bis {date}, {size}.",
     "export.hint.next":
-      "Einen neuen Export kannst du ab {date}, {time} Uhr anfordern.",
+      "Einen neuen Export kannst du ab {date}, {time} anfordern.",
     "export.hint.failed": "Etwas ist schiefgelaufen. Versuche es erneut.",
     "export.hint.tooLarge":
       "Das Archiv wäre größer als {size}. Lass deine Dateien weg und versuche es erneut.",

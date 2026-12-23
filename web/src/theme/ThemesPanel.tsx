@@ -6,6 +6,7 @@ import { Button } from "../components/ui/Button.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { Select } from "../components/ui/Select.tsx";
+import { Switch } from "../components/ui/Switch.tsx";
 import type { InlineStatusValue } from "../components/ui/useInlineStatus.ts";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { nextChipIndex } from "../components/ui/chipKeys.ts";
@@ -14,7 +15,12 @@ import { common } from "../i18n/catalogs/common.ts";
 import { themes } from "../i18n/catalogs/themes.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import { blockThemeLeave, confirmDiscardThemeDraft } from "./discardDraft.ts";
-import { BUILTIN_THEMES, builtinTheme, themeName } from "./presets.ts";
+import {
+  BUILTIN_THEMES,
+  builtinTheme,
+  themeName,
+  themeShown,
+} from "./presets.ts";
 import {
   COLOR_KEYS,
   contrastIssues,
@@ -22,7 +28,10 @@ import {
   importTheme,
   MAX_IMPORT_BYTES,
   MAX_THEMES,
+  SIDEBAR_COLOR_KEYS,
+  withSidebarColors,
   type ThemeDefinition,
+  type ThemeMode,
 } from "./model.ts";
 import {
   changeTheme,
@@ -31,6 +40,12 @@ import {
   syncThemes,
   useAccountThemes,
 } from "./account.ts";
+import {
+  chooseTheme,
+  ownThemeId,
+  setDeviceTheme,
+  useDeviceTheme,
+} from "./device.ts";
 import {
   endThemePreview,
   escapeEndsPreview,
@@ -45,6 +60,7 @@ import "./themes.css";
 const STYLES = ["clear", "soft", "terminal"] as const;
 const FILTERS = ["all", "light", "dark", "own"] as const;
 type Filter = (typeof FILTERS)[number];
+const MODES = ["light", "dark"] as const satisfies readonly ThemeMode[];
 const systemDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
 function copyTheme(theme: ThemeDefinition): ThemeDefinition {
   return {
@@ -125,16 +141,16 @@ export function ThemesPanel() {
   const file = useRef<HTMLInputElement>(null);
   const cards = useRef<(HTMLButtonElement | null)[]>([]);
   const all = [...BUILTIN_THEMES, ...state.doc.customThemes];
-  const active = state.doc.active;
+  // What this device shows: its own theme, else the account's.
+  const deviceTheme = useDeviceTheme((s) => s.id);
+  const own = ownThemeId(state.doc, deviceTheme);
+  const active = own ?? state.doc.active;
   const selected = picked ?? active;
   const nameOf = (id: string) =>
     id === "system"
       ? t("system.name")
       : themeName(all.find((theme) => theme.id === id) ?? builtinTheme("dark"));
-  const chosen =
-    selected === "system"
-      ? builtinTheme(systemDark() ? "dark" : "light")
-      : (all.find((t) => t.id === selected) ?? builtinTheme("dark"));
+  const chosen = themeShown(selected, state.doc, systemDark());
   const shown = draft ?? chosen;
   const dirty = draft !== null && JSON.stringify(draft) !== baseline;
   const preview = galleryPreview(picked, active, draft !== null);
@@ -202,7 +218,7 @@ export function ThemesPanel() {
   };
   const keep = async () => {
     const name = nameOf(selected);
-    if (await changeTheme({ kind: "apply", id: selected })) {
+    if (await chooseTheme(selected, state.doc)) {
       setPicked(null);
       setNotice({
         tone: "success",
@@ -213,6 +229,31 @@ export function ThemesPanel() {
         tone: "error",
         message: tc("notSaved"),
       });
+  };
+  const chooseSystem = async (mode: ThemeMode, id: string) => {
+    // Not disabled while a choice saves: the select would lose the focus.
+    if (state.status === "saving") return;
+    const system = { ...state.doc.system, [mode]: id };
+    setNotice(
+      (await changeTheme({ kind: "system", system }))
+        ? { tone: "success", message: tc("saved") }
+        : { tone: "error", message: tc("notSaved") },
+    );
+  };
+  const colorField = (
+    key: (typeof COLOR_KEYS | typeof SIDEBAR_COLOR_KEYS)[number],
+  ) => {
+    const value = draft?.colors[key];
+    return draft && value ? (
+      <ColorField
+        key={key}
+        name={t(`color.${key}`)}
+        value={value}
+        onChange={(color) =>
+          setDraft({ ...draft, colors: { ...draft.colors, [key]: color } })
+        }
+      />
+    ) : null;
   };
   return (
     <div className="themes-panel">
@@ -296,6 +337,21 @@ export function ThemesPanel() {
           )}
         </div>
       )}
+      <Switch
+        className="themes-device"
+        label={t("device.label")}
+        description={
+          own === null
+            ? t("device.off")
+            : t("device.on", { name: nameOf(state.doc.active) })
+        }
+        checked={own !== null}
+        onChange={(event) => {
+          setDeviceTheme(event.target.checked ? active : null);
+          setPicked(null);
+          setNotice(null);
+        }}
+      />
       <InlineStatus className="themes-notice" status={notice} />
       <ChipGroup
         className="themes-filter"
@@ -397,14 +453,31 @@ export function ThemesPanel() {
                   : themeName(chosen)}
             </h3>
           </header>
+          {selected === "system" && !draft && (
+            <div className="theme-system-pair">
+              {MODES.map((mode) => (
+                <label key={mode}>
+                  {t(`mode.${mode}`)}
+                  <Select
+                    value={state.doc.system[mode]}
+                    disabled={blocked && state.status !== "saving"}
+                    onChange={(e) => void chooseSystem(mode, e.target.value)}
+                  >
+                    {all
+                      .filter((theme) => theme.mode === mode)
+                      .map((theme) => (
+                        <option key={theme.id} value={theme.id}>
+                          {themeName(theme)}
+                        </option>
+                      ))}
+                  </Select>
+                </label>
+              ))}
+              <p>{t("system.pickHint")}</p>
+            </div>
+          )}
           <div className="theme-large-preview">
-            <ThemePreview
-              theme={
-                selected === "system" && !draft
-                  ? builtinTheme(systemDark() ? "dark" : "light")
-                  : shown
-              }
-            />
+            <ThemePreview theme={shown} />
             {issues.length > 0 && (
               <div className="theme-contrast" role="status">
                 <strong>{t("contrast.title")}</strong>
@@ -431,8 +504,10 @@ export function ThemesPanel() {
                   await changeTheme({
                     kind: "save",
                     theme: { ...draft, name: draft.name.trim() },
+                    keepActive: own !== null,
                   })
                 ) {
+                  if (own !== null) setDeviceTheme(draft.id);
                   setPicked(null);
                   setDraft(null);
                   setNotice({
@@ -489,20 +564,20 @@ export function ThemesPanel() {
               <fieldset>
                 <legend>{t("editor.colors")}</legend>
                 <div className="theme-color-grid">
-                  {COLOR_KEYS.map((key) => (
-                    <ColorField
-                      key={key}
-                      name={t(`color.${key}`)}
-                      value={draft.colors[key]}
-                      onChange={(color) =>
-                        setDraft({
-                          ...draft,
-                          colors: { ...draft.colors, [key]: color },
-                        })
-                      }
-                    />
-                  ))}
+                  {COLOR_KEYS.map(colorField)}
                 </div>
+                <Switch
+                  label={t("editor.sidebars")}
+                  checked={draft.colors.sidebarText !== undefined}
+                  onChange={(e) =>
+                    setDraft(withSidebarColors(draft, e.target.checked))
+                  }
+                />
+                {draft.colors.sidebarText && (
+                  <div className="theme-color-grid theme-sidebar-colors">
+                    {SIDEBAR_COLOR_KEYS.map(colorField)}
+                  </div>
+                )}
               </fieldset>
               <div className="themes-actions">
                 <Button

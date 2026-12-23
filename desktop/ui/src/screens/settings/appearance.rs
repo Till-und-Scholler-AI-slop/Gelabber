@@ -1,10 +1,11 @@
-//! "Darstellung" (pages/AppearanceSettings.tsx): the account's language,
-//! light, dark or system, text size, how messages stand and their own text
-//! size, density, reduced motion, the DM list's message preview
-//! and the app icon.
+//! "Darstellung" (pages/AppearanceSettings.tsx): the account's language and
+//! time format, light, dark or system, text size, how messages stand and
+//! their own text size, density, reduced motion, the DM list's message
+//! preview and the app icon.
 
 use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_client::OpState;
+use gelabber_i18n::intl::{self, TimeFormat};
 use gelabber_i18n::{Locale, Text, common, language, settings as texts};
 
 use super::Section;
@@ -36,6 +37,10 @@ const MODES: [(&str, Text, Text); 3] = [
     ),
 ];
 
+/// The client's op keys of the two account choices here.
+const LANGUAGE_OP: &str = "locale";
+const TIME_FORMAT_OP: &str = "time-format";
+
 #[derive(Default)]
 pub struct State {
     status: Status,
@@ -44,9 +49,20 @@ pub struct State {
     pub(super) navigate: Option<&'static str>,
     /// The language section's own status line.
     language_status: Status,
-    /// The language chosen last, until the server answers: for the status
-    /// line only; [`settle_language`] goes back on a failure.
-    language_saving: Option<Locale>,
+    /// The language or time format chosen last, until the server answers, by
+    /// op key: for the status line only; [`settle_language`] and
+    /// [`show_time_format`] go back on a failure.
+    language_saving: Vec<&'static str>,
+    messages: super::messages::State,
+}
+
+impl State {
+    /// Waits for the answer to the save `op` for the status line.
+    fn saves(&mut self, op: &'static str) {
+        self.language_saving.retain(|key| *key != op);
+        self.language_saving.push(op);
+        self.language_status.clear();
+    }
 }
 
 /// `ModeSwatch`: page, panel strip, a text bar and an accent bar.
@@ -156,7 +172,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             Some(_) => s.status.error(ui, common::not_saved()),
         }
     }
-    let active = sync.doc.active.clone();
+    // This device's own theme, chosen in Themes, else the account's.
+    let own = themes::own_theme(ui.ctx(), &sync.doc);
+    let scope = if own.is_some() {
+        Scope::Device
+    } else {
+        Scope::Account
+    };
+    let active = own.unwrap_or_else(|| sync.doc.active.clone());
     // Not loaded yet, or stuck on a change the server did not take: the
     // cards cannot be chosen and say so (GEL-447), as the web's disabled
     // radios. Not while a choice saves: that would drop the keyboard focus
@@ -168,26 +191,15 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui,
         Section::ColorScheme,
         texts::appearance_color_scheme(),
-        Scope::Account,
+        scope,
     );
     ui.add_space(4.0);
     let top = ui.cursor().min;
     let card_h = 126.3;
     let mut arrowed = None;
-    // "System" with the desktop theme's own palette shows that palette and
-    // where it comes from.
-    let (system, source) = themes::system_theme(ui.ctx());
-    let desktop = matches!(
-        source,
-        themes::SystemSource::Omarchy(_) | themes::SystemSource::Kde
-    );
+    let [light, dark] = themes::system_themes(&sync.doc);
     for (i, (id, label, hint)) in MODES.iter().enumerate() {
-        let label = label();
-        let hint = match source {
-            themes::SystemSource::Scheme => hint().to_owned(),
-            _ if *id == "system" => source.hint(),
-            _ => hint().to_owned(),
-        };
+        let (label, hint) = (label(), hint());
         let rect = cards.rect(top, i, card_h);
         let wid = Id::unique(("gelabber-mode", *id));
         let checked = active == *id;
@@ -258,10 +270,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             vec2(rect.width() - 26.0, 56.0),
         );
         let r = theme.radius.sm.round() as u8;
-        if *id == "system" && desktop {
-            swatch(ui, sw, &system.colors, corner(theme.radius.sm), [true; 4]);
-        } else if *id == "system" {
-            let (l, d) = (preset("light").colors, preset("dark").colors);
+        if *id == "system" {
             let half = sw.width() / 2.0;
             let left = Rect::from_min_size(sw.min, vec2(half, sw.height()));
             let right =
@@ -269,7 +278,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             swatch(
                 ui,
                 left,
-                &l,
+                &light.colors,
                 egui::CornerRadius {
                     nw: r,
                     sw: r,
@@ -281,7 +290,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             swatch(
                 ui,
                 right,
-                &d,
+                &dark.colors,
                 egui::CornerRadius {
                     nw: 0,
                     sw: 0,
@@ -307,7 +316,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         );
         let x = rect.left() + 43.0;
         Block::single(ui, label, text::UI, c.text).paint(ui.painter(), pos2(x, rect.top() + 77.0));
-        Block::single(ui, &hint, text::META, c.muted).paint(
+        Block::single(ui, hint, text::META, c.muted).paint(
             ui.painter(),
             pos2(x, rect.top() + 77.0 + text::UI.line_px() + 2.0),
         );
@@ -319,7 +328,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             });
         }
         if response.clicked() && !checked && !sync.saving && sync.ready {
-            themes::change(ui.ctx(), app, themes::Op::Apply(id.to_string()));
+            themes::choose_theme(ui.ctx(), app, &sync.doc, id);
             s.waiting = true;
         }
     }
@@ -327,7 +336,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         let id = MODES[next].0;
         ui.memory_mut(|m| m.request_focus(Id::unique(("gelabber-mode", id))));
         if active != id && !sync.saving && sync.ready {
-            themes::change(ui.ctx(), app, themes::Op::Apply(id.to_string()));
+            themes::choose_theme(ui.ctx(), app, &sync.doc, id);
             s.waiting = true;
         }
     }
@@ -486,6 +495,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if p != before {
         prefs::update(ui.ctx(), |x| *x = p);
     }
+    super::messages::group(ui, app, &mut s.messages);
 }
 
 /// `.settings-row--stacked`: the name, its hint, the control below and the
@@ -561,7 +571,7 @@ pub fn settle_language(
     client: &gelabber_client::Client,
     confirmed: impl FnOnce() -> Option<String>,
 ) {
-    let op = client.with_state(|st| st.op("locale").cloned());
+    let op = client.with_state(|st| st.op(LANGUAGE_OP).cloned());
     settle_on(ctx, op.as_ref(), confirmed);
 }
 
@@ -600,21 +610,23 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, cards: Cards) 
     // Again here, on the same reading as the status line: an answer that
     // came after the app's call this frame goes back before the status line
     // takes its words.
-    let op = app.client.with_state(|st| st.op("locale").cloned());
-    settle_on(ui.ctx(), op.as_ref(), || Some(confirmed));
-    if s.language_saving.is_some() {
+    let [language, clock] = app
+        .client
+        .with_state(|st| [LANGUAGE_OP, TIME_FORMAT_OP].map(|key| st.op(key).cloned()));
+    settle_on(ui.ctx(), language.as_ref(), || Some(confirmed));
+    s.language_saving.retain(|key| {
+        let op = if *key == LANGUAGE_OP {
+            &language
+        } else {
+            &clock
+        };
         match op {
-            Some(OpState::Done) => {
-                s.language_saving = None;
-                s.language_status.success(ui, common::saved());
-            }
-            Some(OpState::Failed(_)) => {
-                s.language_saving = None;
-                s.language_status.error(ui, common::not_saved());
-            }
-            _ => {}
+            Some(OpState::Done) => s.language_status.success(ui, common::saved()),
+            Some(OpState::Failed(_)) => s.language_status.error(ui, common::not_saved()),
+            _ => return true,
         }
-    }
+        false
+    });
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     controls::section_legend(
@@ -725,22 +737,79 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, cards: Cards) 
     // Not held back while a choice saves: the newest choice is the one kept.
     if let Some(next) = chosen {
         choose_language(ui.ctx(), app.client, next);
-        s.language_saving = Some(next);
-        s.language_status.clear();
+        s.saves(LANGUAGE_OP);
     }
     ui.add_space(10.0);
     controls::hint(ui, language::hint());
+    if crate::app::account_time_format(app.session, app.client).is_some() {
+        time_format_row(ui, app.client, s);
+    }
     let w = ui.available_width();
     s.language_status.ui(ui, w);
     ui.add_space(24.0 + 32.0);
+}
+
+/// "Zeitformat" (GEL-260): the clock every time of day is written on, with
+/// what it makes of an afternoon's.
+fn time_format_row(ui: &mut Ui, client: &gelabber_client::Client, s: &mut State) {
+    let afternoon = intl::DateTime {
+        year: 2026,
+        month: 1,
+        day: 1,
+        weekday: 3,
+        hour: 14,
+        minute: 30,
+    };
+    let name = language::time_label();
+    let example = language::time_example(&intl::format_time(&afternoon));
+    stacked_row(ui, "time-format-hint", name, &example, |ui| {
+        let options =
+            TimeFormat::ALL.map(|f| (f.as_str().to_owned(), language::time_format(f).to_owned()));
+        let mut key = intl::time_format().as_str().to_owned();
+        if stacked_select(ui, "time-format", name, &options, &mut key)
+            && let Some(next) = TimeFormat::parse(&key)
+        {
+            intl::set_time_format(next);
+            client.set_time_format(next.as_str());
+            ui.data_mut(|d| d.insert_temp(time_format_saving_id(), next));
+            s.saves(TIME_FORMAT_OP);
+        }
+    });
+}
+
+/// The time format a save is under way for, beside the app as
+/// [`language_saving_id`] is.
+fn time_format_saving_id() -> Id {
+    Id::unique("gelabber-time-format-saving")
+}
+
+/// Run by the app each frame: writes times on the clock being saved, else on
+/// the one the server last confirmed. Signing out keeps the last one.
+pub fn show_time_format(
+    ctx: &egui::Context,
+    client: &gelabber_client::Client,
+    session: &crate::app::Session,
+) {
+    if session.user().is_none() {
+        return;
+    }
+    let saving = client.with_state(|st| matches!(st.op(TIME_FORMAT_OP), Some(OpState::Pending)));
+    let chosen = ctx
+        .data(|d| d.get_temp(time_format_saving_id()))
+        .filter(|_| saving);
+    let format = chosen.or_else(|| crate::app::account_time_format(session, client));
+    intl::set_time_format(format.unwrap_or_default());
 }
 
 #[cfg(test)]
 mod tab_tests {
     use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT, Queryable};
+    use gelabber_i18n::intl::{self, TimeFormat};
     use gelabber_i18n::{Locale, settings as texts};
     use serde_json::json;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use crate::app::testkit::{
         FakeApi, Reply, click, click_role, focused_label, launcher, lena, wait_for, wait_for_label,
@@ -790,6 +859,85 @@ mod tab_tests {
             Some(Locale::En),
             "the next start shows it too"
         );
+    }
+
+    /// GEL-260: Lena, German, with a time format; `PUT /me/locale` waits for
+    /// `answer`, then saves or fails.
+    fn clock_api(saves: bool, answer: Arc<AtomicBool>) -> FakeApi {
+        let mut user = lena();
+        user["time_format"] = "auto".into();
+        FakeApi::with_gateway(true, move |method, path, body| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(
+                json!({"user": user, "csrf_token": "csrf", "operator": false}),
+            )),
+            ("GET", "/me") => Some(Reply::json(user.clone())),
+            ("PUT", "/me/locale") => {
+                while !answer.load(Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                if !saves {
+                    return Some(Reply::error(500, "internal"));
+                }
+                assert_eq!(body, r#"{"time_format":"h12"}"#);
+                Some(Reply::json(json!({"locale": "de", "time_format": "h12"})))
+            }
+            _ => workspace(method, path),
+        })
+    }
+
+    const EXAMPLE_24: &str = "Uhrzeiten sehen so aus: 14:30";
+    const EXAMPLE_12: &str = "Uhrzeiten sehen so aus: 2:30 PM";
+
+    /// A time format shows at once, before the server answers, and is saved
+    /// with the account; another device's choice shows without a reload.
+    #[test]
+    fn a_time_format_shows_at_once_is_saved_and_follows_other_devices() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _clock = intl::clock_on_this_thread(TimeFormat::Auto);
+        let _config = TempConfig::new("time-format-saved");
+        let answer = Arc::new(AtomicBool::new(false));
+        let api = clock_api(true, answer.clone());
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, EXAMPLE_24);
+        click_role(&mut harness, Role::ComboBox, "Zeitformat");
+        click_role(&mut harness, Role::ListBoxOption, "12 Stunden");
+        wait_for_label(&mut harness, EXAMPLE_12);
+        answer.store(true, Ordering::Relaxed);
+        wait_for_label(&mut harness, "Gespeichert.");
+        assert_eq!(intl::time_format(), TimeFormat::H12);
+        api.gateway.push(json!({"op": "tf", "f": "h23"}));
+        wait_for_label(&mut harness, EXAMPLE_24);
+        assert_eq!(intl::time_format(), TimeFormat::H23);
+    }
+
+    #[test]
+    fn a_failed_time_format_save_goes_back() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _clock = intl::clock_on_this_thread(TimeFormat::Auto);
+        let _config = TempConfig::new("time-format-failed");
+        let answer = Arc::new(AtomicBool::new(false));
+        let api = clock_api(false, answer.clone());
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, EXAMPLE_24);
+        click_role(&mut harness, Role::ComboBox, "Zeitformat");
+        click_role(&mut harness, Role::ListBoxOption, "12 Stunden");
+        wait_for_label(&mut harness, EXAMPLE_12);
+        answer.store(true, Ordering::Relaxed);
+        wait_for_label(&mut harness, "Nicht gespeichert – erneut versuchen");
+        assert!(harness.query_by_label(EXAMPLE_24).is_some());
+        assert_eq!(intl::time_format(), TimeFormat::Auto);
+    }
+
+    /// A v0.31 server knows no time format (remove in v0.33).
+    #[test]
+    fn a_server_without_time_formats_offers_none() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("time-format-unknown");
+        let api = language_api(true);
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, "Sprache");
+        wait_until_idle(&mut harness);
+        assert!(harness.query_by_label("Zeitformat").is_none());
     }
 
     /// A failed save goes back to the account's language and says so.
@@ -868,16 +1016,16 @@ mod tab_tests {
         let (held, loads) = (release.clone(), Arc::new(AtomicUsize::new(0)));
         let counted = loads.clone();
         let api = FakeApi::start(true, move |method, path, body| match (method, path) {
-            ("GET", "/me/themes") if counted.fetch_add(1, Ordering::SeqCst) == 0 => {
+            ("GET", "/me/themes/v2") if counted.fetch_add(1, Ordering::SeqCst) == 0 => {
                 Some(Reply::error(500, "internal"))
             }
-            ("GET", "/me/themes") => {
+            ("GET", "/me/themes/v2") => {
                 while !held.load(Ordering::Relaxed) {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 workspace(method, path)
             }
-            ("PUT", "/me/themes") => Some(Reply::json(serde_json::from_str(body).unwrap())),
+            ("PUT", "/me/themes/v2") => Some(Reply::json(serde_json::from_str(body).unwrap())),
             _ => workspace(method, path),
         });
         let mut harness = launcher(&api, "/settings/appearance");
@@ -927,7 +1075,7 @@ mod tab_tests {
         wait_for(&mut harness, "the document", |h| !light(h));
         click(&mut harness, "Hell");
         wait_for_label(&mut harness, "Gespeichert.");
-        assert!(api.saw("PUT /me/themes"));
+        assert!(api.saw("PUT /me/themes/v2"));
     }
 
     /// GEL-252: the hint under "Bewegung reduzieren" follows the choice, and

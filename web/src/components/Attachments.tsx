@@ -20,6 +20,7 @@ import {
 } from "../messages/api.ts";
 import { CodeText } from "../messages/CodeText.tsx";
 import { codeTokens } from "../messages/codeTokens.ts";
+import { useAutoplay } from "../messages/displaySettings.ts";
 import {
   isPendingId,
   useAttachmentText,
@@ -48,7 +49,7 @@ import { chat } from "../i18n/catalogs/chat.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { useDownload } from "./download.ts";
 import { playable, useCovers, type Covers } from "./fileFace.ts";
-import { CheckIcon, PaperclipIcon } from "./Icons.tsx";
+import { CheckIcon, PaperclipIcon, PauseIcon, PlayIcon } from "./Icons.tsx";
 import {
   imageFit,
   knownImageSize,
@@ -71,6 +72,7 @@ import {
 } from "./playbackSpeed.ts";
 import { RowMenu } from "./RowMenu.tsx";
 import { SpoilerCover } from "./SpoilerCover.tsx";
+import { usePlayback } from "./usePlayback.ts";
 import { VoiceMessage } from "./VoiceMessage.tsx";
 
 /** Where my own message's alt texts are changed (#575). */
@@ -394,8 +396,18 @@ function AttachmentImage({
   const original = attachment.preview_url ?? attachmentUrl(attachment.id);
   const playsInline =
     attachment.animated === true && attachment.size <= ANIMATED_INLINE_MAX;
+  const autoplay = useAutoplay();
+  const { playing, toggle, watch } = usePlayback(autoplay);
+  // An animation that does not start on its own has a play button, but not
+  // under a spoiler's cover or a "+N".
+  const startable = playsInline && !autoplay && !onReveal && moreCount === 0;
+  const atRest = playsInline && !(startable ? playing : autoplay);
+  // Its still is the thumbnail. Only the server makes one: until it has,
+  // there is nothing to show that does not move.
+  const withoutStill = atRest && attachment.thumbnail !== true;
   const thumbed =
-    attachment.thumbnail === true && !attachment.preview_url && !playsInline;
+    attachment.thumbnail === true &&
+    (atRest || (!attachment.preview_url && !playsInline));
   const src = thumbed ? thumbnailUrl(attachment.id, 400) : original;
   // The thumbnails are measured on the long edge, so each one's width
   // is the picture's share of it; and boxes are drawn with cover, so the
@@ -436,7 +448,7 @@ function AttachmentImage({
     ...sized,
     ...(colour ? { backgroundColor: colour } : {}),
   };
-  const picture = (
+  const picture = withoutStill ? null : (
     <img
       key={attempt}
       src={src}
@@ -488,8 +500,12 @@ function AttachmentImage({
   return (
     <div
       className={tile ? "lr-picture is-tile" : "lr-picture"}
+      // Else as wide as what the box holds: nothing yet, or a thumbnail
+      // smaller than the picture.
+      style={sized && { width: sized.width }}
       data-picture={attachment.id}
       tabIndex={attachment.spoiler ? -1 : undefined}
+      {...(startable ? watch : {})}
     >
       <a
         href={original}
@@ -528,6 +544,21 @@ function AttachmentImage({
         ) : null}
         {overlays}
       </a>
+      {startable ? (
+        <button
+          type="button"
+          className="lr-attachment-play"
+          // A neutral name: the pressed state already says whether it plays.
+          aria-label={t("gif.animationLabel", {
+            label: attachment.description ?? attachment.filename,
+          })}
+          aria-pressed={playing}
+          onClick={toggle}
+        >
+          {playing ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
+          {t("attachment.animated")}
+        </button>
+      ) : null}
       <AltTextBadge
         attachment={attachment}
         onEdit={

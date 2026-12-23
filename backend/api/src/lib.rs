@@ -5,14 +5,17 @@ pub mod attachments;
 pub mod auth;
 pub mod avatars;
 pub mod blocks;
+pub mod bots;
 pub mod client_version;
 pub mod config;
 pub mod cookies;
 pub mod csrf;
 pub mod directory;
+pub mod display_settings;
 pub mod dms;
 pub mod error;
 pub mod feedback;
+pub mod forums;
 pub mod friends;
 pub mod gateway;
 pub mod gifs;
@@ -97,6 +100,7 @@ pub fn app(state: AppState) -> Router {
         .merge(profile::router())
         .merge(presence::router())
         .merge(typing_style::router())
+        .merge(display_settings::router())
         .merge(avatars::router())
         .merge(themes::router())
         .merge(servers::router())
@@ -105,6 +109,7 @@ pub fn app(state: AppState) -> Router {
         .merge(blocks::router())
         .merge(nicknames::router())
         .merge(messages::router())
+        .merge(forums::router())
         .merge(media::router())
         .merge(attachments::router())
         .merge(gifs::router())
@@ -118,6 +123,10 @@ pub fn app(state: AppState) -> Router {
         .merge(feedback::router())
         // CSRF runs first: a refused cross-site post must not use up the
         // visitor's address window (the outer layer runs first).
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            knows::hide_forums,
+        ))
         .layer(middleware::from_fn_with_state(state.clone(), limits::gate))
         .layer(middleware::from_fn(csrf::require));
 
@@ -138,6 +147,12 @@ pub fn app(state: AppState) -> Router {
         // the CSRF check; it makes its own checks (`feedback::public`).
         .merge(feedback::public::router())
         .merge(clients)
+        // Around every route, so that none is open to a bot unless
+        // `bots::ROUTES` names it.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            bots::authenticate,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::session::refresh_cookie,

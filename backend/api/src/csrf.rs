@@ -10,6 +10,9 @@
 //! As a second, independent check the `Sec-Fetch-Site` header — which
 //! browsers attach and pages cannot spoof — rejects `cross-site` mutations
 //! outright. Non-browser clients do not send it and are unaffected.
+//!
+//! A bot's request (`bots`) carries no cookie a browser would add, so there
+//! is nothing to forge and neither check applies.
 
 use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderName, Method};
@@ -23,9 +26,10 @@ use crate::error::ApiError;
 pub const CSRF_HEADER: HeaderName = HeaderName::from_static("x-csrf-token");
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 
-/// Axum middleware: lets safe methods through, verifies everything else.
+/// Axum middleware: lets safe methods and bots through, verifies everything
+/// else.
 pub async fn require(request: Request, next: Next) -> Result<Response, ApiError> {
-    if is_safe(request.method()) {
+    if is_safe(request.method()) || crate::bots::session(&request).is_some() {
         return Ok(next.run(request).await);
     }
     check(request.headers())?;

@@ -1,5 +1,5 @@
 // Choosing a theme for the landing page: the light-dark button in the bar
-// and the fourteen swatches. early.ts applies the choice on the next visit.
+// and the swatches. early.ts applies the choice on the next visit.
 
 const KEY = "gelabber.landing.theme";
 const root = document.documentElement;

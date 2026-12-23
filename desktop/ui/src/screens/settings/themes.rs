@@ -1,13 +1,14 @@
 //! Themes: the built-in palettes (theme/presets.ts), the account's theme
-//! document (`/me/themes`, theme/account.ts) and which theme the window
-//! shows, and the "Themes" area (theme/ThemesPanel.tsx, ThemePreview.tsx,
-//! themes.css): gallery, large preview, editor, import and export.
+//! document (`/me/themes/v2`, theme/account.ts), this device's own theme
+//! (theme/device.ts) and which theme the window shows, and the "Themes" area
+//! (theme/ThemesPanel.tsx, ThemePreview.tsx, themes.css): gallery, large
+//! preview, editor, import and export.
 
 use std::sync::Arc;
 
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
-use gelabber_client::{ApiError, Client, ThemeColors, ThemeDocument};
-use gelabber_i18n::{Text, common, themes as texts};
+use gelabber_client::{ApiError, Client, SystemPair, ThemeColors, ThemeDocument};
+use gelabber_i18n::{Text, common, intl, themes as texts};
 use parking_lot::Mutex;
 
 use super::controls::{self, Confirm, Picked, Status};
@@ -16,7 +17,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{self, BaseColors, Definition, Mode, Style, Theme, corner, hex};
+use crate::theme::{self, BaseColors, Definition, Mode, SidebarInk, Style, Theme, corner, hex};
 use crate::widgets::{Button, ButtonVariant, Link, eased, focus_ring, keyboard_focus, link};
 
 const MAX_THEMES: usize = 50;
@@ -34,6 +35,7 @@ fn colors(v: [u32; 8]) -> BaseColors {
         muted: hex(v[5]),
         accent: hex(v[6]),
         border: hex(v[7]),
+        sidebars: None,
     }
 }
 
@@ -56,6 +58,7 @@ pub fn presets() -> Vec<Definition> {
         match d.id.as_str() {
             "dark" => d.name = texts::preset_dark().into(),
             "light" => d.name = texts::preset_light().into(),
+            "light-dark-sidebars" => d.name = texts::preset_light_dark_sidebars().into(),
             _ => {}
         }
     }
@@ -68,6 +71,7 @@ fn build_presets() -> Vec<Definition> {
     [
         Definition::dark(),
         Definition::light(),
+        Definition::light_dark_sidebars(),
         def(
             "catppuccin",
             "Catppuccin",
@@ -190,9 +194,12 @@ pub fn preset(id: &str) -> Definition {
         .unwrap_or_else(Definition::dark)
 }
 
-fn is_builtin(id: &str) -> bool {
-    id == "system" || presets().iter().any(|t| t.id == id)
-}
+/// The light and the dark theme of the account, as the device says.
+const SYSTEM: &str = "system";
+
+/// The desktop's own colours ([`desktop_theme`]). Never in the account's
+/// document: other devices have another desktop, or none.
+const DESKTOP: &str = "desktop";
 
 // ------------------------------------------------------------ conversion
 
@@ -229,6 +236,14 @@ pub fn definition_of(t: &gelabber_client::Theme) -> Option<Definition> {
             muted: parse_hex(&c.muted)?,
             accent: parse_hex(&c.accent)?,
             border: parse_hex(&c.border)?,
+            sidebars: match (&c.sidebar_text, &c.sidebar_muted) {
+                (Some(text), Some(muted)) => Some(SidebarInk {
+                    text: parse_hex(text)?,
+                    muted: parse_hex(muted)?,
+                }),
+                (None, None) => None,
+                _ => return None,
+            },
         },
     })
 }
@@ -236,7 +251,7 @@ pub fn definition_of(t: &gelabber_client::Theme) -> Option<Definition> {
 pub fn stored_of(d: &Definition) -> gelabber_client::Theme {
     let c = &d.colors;
     gelabber_client::Theme {
-        version: 1,
+        version: if c.sidebars.is_some() { 2 } else { 1 },
         id: d.id.clone(),
         name: d.name.clone(),
         mode: if d.mode == Mode::Light {
@@ -260,98 +275,127 @@ pub fn stored_of(d: &Definition) -> gelabber_client::Theme {
             muted: hex_of(c.muted),
             accent: hex_of(c.accent),
             border: hex_of(c.border),
+            sidebar_text: c.sidebars.map(|ink| hex_of(ink.text)),
+            sidebar_muted: c.sidebars.map(|ink| hex_of(ink.muted)),
         },
     }
 }
 
-fn system_dark(ctx: &egui::Context) -> bool {
-    crate::theme::system_dark(ctx)
-}
-
-/// Where "System" takes its colours from.
+/// Where the desktop's own colours come from.
 #[derive(Clone, Debug, PartialEq)]
-pub enum SystemSource {
+pub enum DesktopSource {
     /// Omarchy's current theme, by its name.
     Omarchy(String),
     /// The KDE colour scheme.
     Kde,
     /// Gelabber Dunkel or Hell with the desktop's accent colour.
     Accent,
-    /// Gelabber Dunkel or Hell, as the desktop's light or dark says.
-    Scheme,
 }
 
-impl SystemSource {
-    /// The "System" card's line: where its colours come from.
-    pub fn hint(&self) -> String {
+impl DesktopSource {
+    /// The line on the desktop's card.
+    fn hint(&self) -> String {
         match self {
             Self::Omarchy(name) => texts::system_source_omarchy(name),
             Self::Kde => texts::system_source_kde().into(),
             Self::Accent => texts::system_source_accent().into(),
-            Self::Scheme => texts::system_hint().into(),
         }
     }
 }
 
-/// "System": the desktop theme's palette (Omarchy's current theme, as the
-/// preset of the same name where Gelabber has one; the KDE colour scheme),
-/// else Gelabber Dunkel or Hell in the desktop's mode and accent colour.
-pub fn system_theme(ctx: &egui::Context) -> (Definition, SystemSource) {
+/// The desktop's own colours as a theme: its palette (Omarchy's current
+/// theme, as the preset of the same name where Gelabber has one; the KDE
+/// colour scheme), else Gelabber Dunkel or Hell with its accent colour.
+/// `None` on a desktop that says no more than light or dark.
+pub fn desktop_theme(ctx: &egui::Context) -> Option<(Definition, DesktopSource)> {
     match theme::desktop_palette(ctx) {
         Some(theme::DesktopPalette::Omarchy { slug, colors }) => {
-            let known = presets()
-                .into_iter()
-                .find(|t| t.id == slug && t.id != "dark" && t.id != "light");
+            // Gelabber's own presets are no Omarchy themes.
+            let own = ["dark", "light", "light-dark-sidebars"].contains(&slug.as_str());
+            let known = presets().into_iter().find(|t| t.id == slug && !own);
             let d = known.unwrap_or_else(|| theme::fixed(colors));
             let name = d.name.clone();
-            (d, SystemSource::Omarchy(name))
+            Some((d, DesktopSource::Omarchy(name)))
         }
-        Some(theme::DesktopPalette::Kde(d)) => (theme::fixed(d), SystemSource::Kde),
+        Some(theme::DesktopPalette::Kde(d)) => Some((theme::fixed(d), DesktopSource::Kde)),
         None => {
-            let mut d = preset(if system_dark(ctx) { "dark" } else { "light" });
-            match theme::os_accent(ctx) {
-                Some(accent) => {
-                    d.colors.accent = accent;
-                    (theme::fixed(d), SystemSource::Accent)
-                }
-                None => (d, SystemSource::Scheme),
-            }
+            let accent = theme::os_accent(ctx)?;
+            let mut d = preset(if theme::system_dark(ctx) {
+                "dark"
+            } else {
+                "light"
+            });
+            d.colors.accent = accent;
+            Some((theme::fixed(d), DesktopSource::Accent))
         }
     }
 }
 
-/// The definition behind a theme id of `doc` ("system" follows the
-/// desktop, [`system_theme`]).
+/// A preset or a custom theme of `doc`.
+fn find(doc: &ThemeDocument, id: &str) -> Option<Definition> {
+    presets().into_iter().find(|t| t.id == id).or_else(|| {
+        let custom = doc.custom_themes.iter().find(|t| t.id == id)?;
+        definition_of(custom)
+    })
+}
+
+/// Both themes of "System", the light one first.
+pub fn system_themes(doc: &ThemeDocument) -> [Definition; 2] {
+    [
+        find(doc, &doc.system.light).unwrap_or_else(Definition::light),
+        find(doc, &doc.system.dark).unwrap_or_else(Definition::dark),
+    ]
+}
+
+/// The definition behind a theme id: "system" takes the account's light or
+/// dark theme, as the device says; so does "desktop" on a device whose
+/// desktop has no colours of its own any more.
 fn resolve(ctx: &egui::Context, doc: &ThemeDocument, id: &str) -> Definition {
-    if id == "system" {
-        return system_theme(ctx).0;
-    }
-    if let Some(d) = presets().into_iter().find(|t| t.id == id) {
+    if id == DESKTOP
+        && let Some((d, _)) = desktop_theme(ctx)
+    {
         return d;
     }
-    doc.custom_themes
-        .iter()
-        .find(|t| t.id == id)
-        .and_then(definition_of)
-        .unwrap_or_else(Definition::dark)
+    if id == SYSTEM || id == DESKTOP {
+        let [light, dark] = system_themes(doc);
+        return if theme::system_dark(ctx) { dark } else { light };
+    }
+    find(doc, id).unwrap_or_else(Definition::dark)
 }
 
 /// The name of `id` as the gallery says it.
 pub fn theme_name(doc: &ThemeDocument, id: &str) -> String {
-    if id == "system" {
-        return texts::system_name().into();
+    match id {
+        SYSTEM => texts::system_name().into(),
+        DESKTOP => texts::desktop_name().into(),
+        _ => find(doc, id).map_or_else(|| texts::preset_dark().into(), |t| t.name),
     }
-    presets()
-        .into_iter()
-        .find(|t| t.id == id)
-        .map(|t| t.name)
-        .or_else(|| {
-            doc.custom_themes
-                .iter()
-                .find(|t| t.id == id)
-                .map(|t| t.name.clone())
-        })
-        .unwrap_or_else(|| texts::preset_dark().into())
+}
+
+// ---------------------------------------------------------------- device
+
+/// This device's own theme (theme/device.ts), or `None` while it follows
+/// the account: also when it is a custom theme the account no longer has.
+pub fn own_theme(ctx: &egui::Context, doc: &ThemeDocument) -> Option<String> {
+    super::prefs::get(ctx)
+        .device_theme
+        .clone()
+        .filter(|id| id == SYSTEM || id == DESKTOP || find(doc, id).is_some())
+}
+
+fn set_own_theme(ctx: &egui::Context, id: Option<String>) {
+    super::prefs::update(ctx, |p| p.device_theme = id);
+    ctx.request_repaint();
+}
+
+/// Applies `id` where this device takes its theme from: here only, or for
+/// the whole account. The desktop's colours are always for here.
+pub fn choose_theme(ctx: &egui::Context, app: &AppCtx, doc: &ThemeDocument, id: &str) -> bool {
+    if id != DESKTOP && own_theme(ctx, doc).is_none() {
+        return change(ctx, app, Op::Apply(id.to_owned()));
+    }
+    set_own_theme(ctx, Some(id.to_owned()));
+    true
 }
 
 // ------------------------------------------------------------------ sync
@@ -360,20 +404,30 @@ pub fn theme_name(doc: &ThemeDocument, id: &str) -> String {
 #[derive(Clone, Debug)]
 pub enum Op {
     Apply(String),
-    Save(Box<gelabber_client::Theme>),
+    Save {
+        theme: Box<gelabber_client::Theme>,
+        /// Only stored, while this device shows a theme of its own.
+        keep_active: bool,
+    },
+    System(SystemPair),
     Delete(String),
 }
 
 fn apply_op(doc: &ThemeDocument, op: &Op) -> Result<ThemeDocument, String> {
     let mut next = doc.clone();
     match op {
-        Op::Save(t) => {
+        Op::Save {
+            theme: t,
+            keep_active,
+        } => {
             next.custom_themes.retain(|x| x.id != t.id);
             if next.custom_themes.len() >= MAX_THEMES {
                 return Err(texts::error_too_many().into());
             }
             next.custom_themes.push((**t).clone());
-            next.active = t.id.clone();
+            if !keep_active {
+                next.active = t.id.clone();
+            }
         }
         Op::Delete(id) => {
             next.custom_themes.retain(|x| &x.id != id);
@@ -381,9 +435,27 @@ fn apply_op(doc: &ThemeDocument, op: &Op) -> Result<ThemeDocument, String> {
                 next.active = "dark".into();
             }
         }
+        Op::System(pair) => next.system = pair.clone(),
         Op::Apply(id) => next.active = id.clone(),
     }
-    if !is_builtin(&next.active) && !next.custom_themes.iter().any(|t| t.id == next.active) {
+    let is = |id: &str, mode| find(&next, id).is_some_and(|t| t.mode == mode);
+    let (light, dark) = (
+        is(&next.system.light, Mode::Light),
+        is(&next.system.dark, Mode::Dark),
+    );
+    if matches!(op, Op::Save { .. } | Op::Delete(_)) {
+        // A theme "System" shows is gone, or changed its mode.
+        let default = SystemPair::default();
+        if !light {
+            next.system.light = default.light;
+        }
+        if !dark {
+            next.system.dark = default.dark;
+        }
+    } else if !(light && dark) {
+        return Err(texts::error_unavailable().into());
+    }
+    if next.active != SYSTEM && find(&next, &next.active).is_none() {
         return Err(texts::error_unavailable().into());
     }
     Ok(next)
@@ -503,10 +575,17 @@ fn poll_sync(client: &Client, s: &mut Sync) {
     }
 }
 
+/// The document as changed here, or the account's once another device
+/// changed it since.
 fn effective(client: &Client, s: &Sync) -> Option<ThemeDocument> {
-    s.local
-        .clone()
-        .or_else(|| client.with_state(|st| st.themes.clone()))
+    client.with_state(|st| newest(st.themes.as_ref(), s).cloned())
+}
+
+fn newest<'a>(account: Option<&'a ThemeDocument>, s: &'a Sync) -> Option<&'a ThemeDocument> {
+    let here = s.local.as_ref();
+    account
+        .filter(|doc| here.is_none_or(|h| s.pending.is_none() && doc.revision > h.revision))
+        .or(here)
 }
 
 pub fn sync_state(ctx: &egui::Context, app: &AppCtx) -> SyncView {
@@ -604,7 +683,10 @@ pub fn apply_theme(ctx: &egui::Context, client: &Client) {
     }
     let wanted = match (&s.preview, effective(client, &s)) {
         (Some((d, _)), _) => Some(d.clone()),
-        (None, Some(doc)) => Some(resolve(ctx, &doc, &doc.active)),
+        (None, Some(doc)) => {
+            let own = own_theme(ctx, &doc);
+            Some(resolve(ctx, &doc, own.as_ref().unwrap_or(&doc.active)))
+        }
         (None, None) => super::prefs::get(ctx)
             .theme
             .as_ref()
@@ -632,10 +714,11 @@ pub fn apply_theme(ctx: &egui::Context, client: &Client) {
 /// `ThemePreview`: the sidebar, chat and call bar of `def`'s own tokens.
 fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect) {
     let t = Theme::from_definition(def.clone());
-    let c = &t.c;
+    // The sidebar first, in its own colours if the theme has some.
+    let c = &t.sidebars.as_deref().unwrap_or(&t).c;
     let painter = ui.painter().with_clip_rect(rect.intersect(clip));
     let radius = if small { 0.0 } else { t.radius.md };
-    painter.rect_filled(rect, corner(radius), c.bg);
+    painter.rect_filled(rect, corner(radius), t.c.bg);
     let inner = if small { rect } else { rect.shrink(1.0) };
     let footer_h = if small { 0.0 } else { 46.0 };
     let side = Rect::from_min_size(
@@ -709,6 +792,7 @@ fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect)
         y += small_st.line_px() + gap;
     }
     // Chat.
+    let c = &t.c;
     let chat = Rect::from_min_max(
         pos2(side.right(), inner.top()),
         pos2(inner.right(), side.bottom()),
@@ -736,11 +820,22 @@ fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect)
         y += 15.0;
     }
     y += f(16.0, 7.0);
-    let question = ("MA", "Mara", "18:42", texts::preview_question());
+    let sample = |minute| {
+        intl::format_time(&intl::DateTime {
+            year: 2026,
+            month: 1,
+            day: 1,
+            weekday: 3,
+            hour: 18,
+            minute,
+        })
+    };
+    let (asked, answered) = (sample(42), sample(43));
+    let question = ("MA", "Mara", asked.as_str(), texts::preview_question());
     let answer = (
         texts::preview_you_initials(),
         texts::preview_you(),
-        "18:43",
+        answered.as_str(),
         texts::preview_answer(),
     );
     let msgs: &[(&str, &str, &str, &str)] = if small {
@@ -853,7 +948,7 @@ pub struct PanelState {
     draft: Option<gelabber_client::Theme>,
     baseline: Option<gelabber_client::Theme>,
     /// Hex fields while typed (`editing` of ColorField).
-    editing: [Option<String>; 8],
+    editing: [Option<String>; COLOR_LABELS.len()],
     color_open: Option<usize>,
     notice: Status,
     importing: Option<Picked>,
@@ -886,7 +981,8 @@ impl PanelState {
     }
 }
 
-const COLOR_LABELS: [Text; 8] = [
+/// The editor's colours; from [`OWN_SIDEBARS`] on those of the sidebars.
+const COLOR_LABELS: [Text; 10] = [
     texts::color_background,
     texts::color_panel,
     texts::color_surface,
@@ -895,7 +991,10 @@ const COLOR_LABELS: [Text; 8] = [
     texts::color_muted,
     texts::color_accent,
     texts::color_border,
+    texts::color_sidebar_text,
+    texts::color_sidebar_muted,
 ];
+const OWN_SIDEBARS: usize = 8;
 
 fn color_slot(c: &mut ThemeColors, i: usize) -> &mut String {
     match i {
@@ -906,8 +1005,18 @@ fn color_slot(c: &mut ThemeColors, i: usize) -> &mut String {
         4 => &mut c.text,
         5 => &mut c.muted,
         6 => &mut c.accent,
-        _ => &mut c.border,
+        7 => &mut c.border,
+        8 => c.sidebar_text.get_or_insert_with(|| c.text.clone()),
+        _ => c.sidebar_muted.get_or_insert_with(|| c.muted.clone()),
     }
+}
+
+/// `t` with its own sidebar text, starting from its text, or without.
+fn with_own_sidebars(t: &mut gelabber_client::Theme, own: bool) {
+    let c = &mut t.colors;
+    t.version = if own { 2 } else { 1 };
+    c.sidebar_text = own.then(|| c.text.clone());
+    c.sidebar_muted = own.then(|| c.muted.clone());
 }
 
 fn copy_theme(d: &Definition) -> gelabber_client::Theme {
@@ -939,8 +1048,11 @@ fn import_theme(bytes: &[u8]) -> Result<gelabber_client::Theme, String> {
             .name
             .chars()
             .any(|c| (c as u32) < 32 || (127..=159).contains(&(c as u32)));
-    let colors_ok = obj["colors"].as_object().is_some_and(|c| c.len() == 8);
-    if t.version != 1
+    // Version 1 has no sidebar colours; version 2 has both or neither.
+    let own_sidebars = t.colors.sidebar_text.is_some() && t.version == 2;
+    let colors = if own_sidebars { 10 } else { 8 };
+    let colors_ok = obj["colors"].as_object().is_some_and(|c| c.len() == colors);
+    if ![1, 2].contains(&t.version)
         || t.id.len() > 80
         || !name_ok
         || !["dark", "light"].contains(&t.mode.as_str())
@@ -978,23 +1090,18 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     let c = &theme.c;
     let sync_view = sync_state(&ctx, app);
     let doc = sync_view.doc.clone();
-    let active = doc.active.clone();
+    // What this device shows: its own theme, else the account's.
+    let own = own_theme(&ctx, &doc);
+    let active = own.clone().unwrap_or_else(|| doc.active.clone());
     let selected = s.picked.clone().unwrap_or_else(|| active.clone());
     let all: Vec<Definition> = presets()
         .into_iter()
         .chain(doc.custom_themes.iter().filter_map(definition_of))
         .collect();
-    let (system, source) = system_theme(&ctx);
-    let chosen = if selected == "system" {
-        system
-    } else {
-        all.iter()
-            .find(|t| t.id == selected)
-            .cloned()
-            .unwrap_or_else(Definition::dark)
-    };
+    let desktop = desktop_theme(&ctx);
+    let chosen = resolve(&ctx, &doc, &selected);
     let blocked = sync_view.saving || !sync_view.ready;
-    let can_create = doc.custom_themes.len() < MAX_THEMES;
+    let can_create = can_create(&doc);
 
     // Answers and finished work.
     if let Some(slot) = &s.importing {
@@ -1026,6 +1133,9 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     if let Some(true) = controls::answer(&ctx, "theme-delete")
         && change(&ctx, app, Op::Delete(chosen.id.clone()))
     {
+        if own.as_ref() == Some(&chosen.id) {
+            set_own_theme(&ctx, None);
+        }
         s.picked = None;
         s.keep_after_save = Some(texts::notice_deleted());
     }
@@ -1160,6 +1270,25 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         }
         ui.allocate_exact_size(vec2(width, h), Sense::hover());
     }
+    ui.add_space(8.0);
+    let mut here = own.is_some();
+    let what = if here {
+        texts::device_on(&theme_name(&doc, &doc.active))
+    } else {
+        texts::device_off().into()
+    };
+    if controls::switch_row_open(
+        ui,
+        "device-theme",
+        texts::device_label(),
+        Some(&what),
+        &mut here,
+        false,
+    ) {
+        set_own_theme(&ctx, here.then(|| active.clone()));
+        s.picked = None;
+        s.notice.clear();
+    }
     if s.notice.current(ui).is_some() {
         ui.add_space(12.0);
         s.notice.ui(ui, width);
@@ -1186,7 +1315,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     let card_h = 207.5;
     let mut options: Vec<(String, Option<Definition>)> = Vec::new();
     if s.filter == Filter::All {
-        options.push(("system".into(), None));
+        options.push((SYSTEM.into(), None));
+        if desktop.is_some() || active == DESKTOP {
+            options.push((DESKTOP.into(), None));
+        }
     }
     for t in &all {
         let keep = match s.filter {
@@ -1272,14 +1404,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
                 let y = rect.top() + 1.0 + (card_h - 2.0 - content_h) / 2.0;
                 let x = rect.left() + 19.0;
                 icons::paint(ui.painter(), Icon::Screen, pos2(x, y), 32.0, c.accent_text);
-                Block::single(
-                    ui,
-                    texts::system_name(),
-                    TextStyle::new(16.0, 700.0, 1.5),
-                    c.text,
-                )
-                .paint(ui.painter(), pos2(x, y + 41.0));
-                Block::single(ui, &source.hint(), controls::HINT, c.muted)
+                let hint = match &desktop {
+                    Some((_, source)) if id == DESKTOP => source.hint(),
+                    _ => texts::system_hint().into(),
+                };
+                let title = TextStyle::new(16.0, 700.0, 1.5);
+                Block::single(ui, &theme_name(&doc, id), title, c.text)
+                    .paint(ui.painter(), pos2(x, y + 41.0));
+                Block::single(ui, &hint, controls::HINT, c.muted)
                     .paint(ui.painter(), pos2(x, y + 74.0));
             }
         }
@@ -1382,7 +1514,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     bench.spacing_mut().item_spacing = egui::Vec2::ZERO;
-    workbench(&mut bench, app, s, &chosen, &selected, blocked, can_create);
+    workbench(&mut bench, app, s, &doc, &chosen, &selected, blocked);
     let bench_h = bench.min_rect().height();
     if (bench_h - s.bench_h).abs() > 0.5 {
         s.bench_h = bench_h;
@@ -1452,9 +1584,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
                     )
                     .clicked()
                 {
-                    let id = selected.clone();
-                    let message = texts::notice_applied(&theme_name(&doc, &id));
-                    if change(&ctx, app, Op::Apply(id)) {
+                    let message = texts::notice_applied(&theme_name(&doc, &selected));
+                    if choose_theme(&ctx, app, &doc, &selected) {
                         s.picked = None;
                         s.notice.success(ui, message);
                     } else {
@@ -1556,20 +1687,25 @@ fn open_draft(s: &mut PanelState, t: gelabber_client::Theme, new: bool) {
     s.notice.clear();
 }
 
+fn can_create(doc: &ThemeDocument) -> bool {
+    doc.custom_themes.len() < MAX_THEMES
+}
+
 const EYEBROW: TextStyle = text::CAPS;
 
 fn workbench(
     ui: &mut Ui,
     app: &mut AppCtx,
     s: &mut PanelState,
+    doc: &ThemeDocument,
     chosen: &Definition,
     selected: &str,
     blocked: bool,
-    can_create: bool,
 ) {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
     let c = &theme.c;
+    let can_create = can_create(doc);
     let width = ui.available_width();
     let top = ui.cursor().min;
     let eyebrow = if s.draft.is_some() {
@@ -1582,13 +1718,18 @@ fn workbench(
     let title = match &s.draft {
         Some(d) if d.name.trim().is_empty() => texts::workbench_new_theme().to_owned(),
         Some(d) => d.name.clone(),
-        None if selected == "system" => texts::system_title().to_owned(),
+        None if selected == SYSTEM => texts::system_title().to_owned(),
+        None if selected == DESKTOP => texts::desktop_name().to_owned(),
         None => chosen.name.clone(),
     };
     ui.add_space(24.0 + 4.0);
     let w = ui.available_width();
     controls::paragraph(ui, &title, text::TITLE_SM, c.text, w);
     ui.add_space(16.0);
+    if selected == SYSTEM && s.draft.is_none() {
+        system_pair(ui, app, s, doc);
+        ui.add_space(16.0);
+    }
     let draft_def = s.draft.as_ref().and_then(definition_of);
     let shown = draft_def.clone().unwrap_or_else(|| chosen.clone());
     let prev = Rect::from_min_size(ui.cursor().min, vec2(width, 270.0));
@@ -1663,7 +1804,7 @@ fn workbench(
             let t = copy_theme(chosen);
             open_draft(s, t, true);
         }
-        if chosen.id.starts_with("custom-") && selected != "system" {
+        if chosen.id.starts_with("custom-") && selected == chosen.id {
             if ui
                 .add(Button::new(texts::action_edit()).small().disabled(blocked))
                 .clicked()
@@ -1697,6 +1838,52 @@ fn workbench(
             export_theme(&ctx, &stored_of(chosen));
         }
     });
+}
+
+/// "System": the themes for the device's light and dark, saved at once.
+fn system_pair(ui: &mut Ui, app: &AppCtx, s: &mut PanelState, doc: &ThemeDocument) {
+    let ctx = ui.ctx().clone();
+    let c = Theme::of(&ctx).c;
+    let label = TextStyle::new(12.0, 400.0, 1.5);
+    let half = (ui.available_width() - 10.0) / 2.0;
+    let top = ui.cursor().min;
+    let height = 18.0 + 6.0 + 37.0;
+    let mut pair = doc.system.clone();
+    let mut picked = false;
+    for (i, (mode, name, id)) in [
+        (Mode::Light, texts::mode_light(), &mut pair.light),
+        (Mode::Dark, texts::mode_dark(), &mut pair.dark),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rect = Rect::from_min_size(
+            pos2(top.x + i as f32 * (half + 10.0), top.y),
+            vec2(half, height),
+        );
+        let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+        child.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        controls::paint(&child, rect.min, name, label, c.text);
+        child.add_space(18.0 + 6.0);
+        let options: Vec<(String, String)> = presets()
+            .into_iter()
+            .chain(doc.custom_themes.iter().filter_map(definition_of))
+            .filter(|t| t.mode == mode)
+            .map(|t| (t.id, t.name))
+            .collect();
+        picked |= controls::select_named(&mut child, ("theme-system", i), Some(name), &options, id);
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(ui.available_width(), height)));
+    if picked {
+        if change(&ctx, app, Op::System(pair)) {
+            s.keep_after_save = Some(common::saved());
+        } else {
+            s.notice.error(ui, common::not_saved());
+        }
+    }
+    ui.add_space(6.0);
+    let width = ui.available_width();
+    controls::paragraph(ui, texts::system_pick_hint(), label, c.muted, width);
 }
 
 /// A 40px editor input on the panel colour (`.theme-editor input`).
@@ -1743,75 +1930,25 @@ fn editor_field(
     r
 }
 
-fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
+/// The editor's fields of the colours `shown`, two in a row.
+fn color_grid(
+    ui: &mut Ui,
+    s: &mut PanelState,
+    draft: &mut gelabber_client::Theme,
+    shown: std::ops::Range<usize>,
+) {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
     let c = &theme.c;
     let width = ui.available_width();
-    let label = TextStyle::new(12.0, 400.0, 1.5);
-    let Some(mut draft) = s.draft.take() else {
-        return;
-    };
-    controls::paint(ui, ui.cursor().min, texts::editor_name(), label, c.text);
-    ui.add_space(18.0 + 6.0);
-    let mut name = draft.name.clone();
-    if editor_field(ui, "theme-name", &mut name, false, 60).changed() {
-        draft.name = name;
-    }
-    ui.add_space(16.0);
     let half = (width - 10.0) / 2.0;
-    let top = ui.cursor().min;
-    for (i, (title, options)) in [
-        (
-            texts::editor_mode(),
-            vec![("dark", texts::mode_dark()), ("light", texts::mode_light())],
-        ),
-        (
-            texts::editor_style(),
-            vec![
-                ("clear", texts::style_clear()),
-                ("soft", texts::style_soft()),
-                ("terminal", texts::style_terminal()),
-            ],
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let rect = Rect::from_min_size(
-            pos2(top.x + i as f32 * (half + 10.0), top.y),
-            vec2(half, 70.0),
-        );
-        let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
-        child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        controls::paint(&child, rect.min, title, label, c.text);
-        child.add_space(18.0 + 6.0);
-        let opts: Vec<(String, String)> = options
-            .iter()
-            .map(|(k, l)| ((*k).to_owned(), (*l).to_owned()))
-            .collect();
-        let value = if i == 0 {
-            &mut draft.mode
-        } else {
-            &mut draft.style
-        };
-        controls::select(&mut child, ("theme-editor", i), &opts, value);
-    }
-    ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(width, 18.0 + 6.0 + 37.0)));
-    ui.add_space(16.0);
-    controls::paint(
-        ui,
-        ui.cursor().min,
-        texts::editor_colors(),
-        TextStyle::new(13.0, 600.0, 1.5),
-        c.text,
-    );
-    ui.add_space(19.5 + 10.0);
+    let label = TextStyle::new(12.0, 400.0, 1.5);
+    let rows = shown.len().div_ceil(2) as f32;
     let grid_top = ui.cursor().min;
     let cell_h = 18.0 + 6.0 + 40.0;
-    for (i, name) in COLOR_LABELS.iter().enumerate() {
-        let col = (i % 2) as f32;
-        let row = (i / 2) as f32;
+    for (at, i) in shown.clone().enumerate() {
+        let col = (at % 2) as f32;
+        let row = (at / 2) as f32;
         let rect = Rect::from_min_size(
             pos2(
                 grid_top.x + col * (half + 10.0),
@@ -1821,7 +1958,7 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
         );
         let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
         child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        controls::paint(&child, rect.min, name(), label, c.text);
+        controls::paint(&child, rect.min, COLOR_LABELS[i](), label, c.text);
         child.add_space(18.0 + 6.0);
         let slot = color_slot(&mut draft.colors, i);
         let current = parse_hex(slot).unwrap_or(Color32::BLACK);
@@ -1889,8 +2026,91 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
     }
     ui.advance_cursor_after_rect(Rect::from_min_size(
         grid_top,
-        vec2(width, 4.0 * cell_h + 3.0 * 10.0),
+        vec2(width, rows * cell_h + (rows - 1.0) * 10.0),
     ));
+}
+
+fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
+    let ctx = ui.ctx().clone();
+    let theme = Theme::of(&ctx);
+    let c = &theme.c;
+    let width = ui.available_width();
+    let label = TextStyle::new(12.0, 400.0, 1.5);
+    let Some(mut draft) = s.draft.take() else {
+        return;
+    };
+    controls::paint(ui, ui.cursor().min, texts::editor_name(), label, c.text);
+    ui.add_space(18.0 + 6.0);
+    let mut name = draft.name.clone();
+    if editor_field(ui, "theme-name", &mut name, false, 60).changed() {
+        draft.name = name;
+    }
+    ui.add_space(16.0);
+    let half = (width - 10.0) / 2.0;
+    let top = ui.cursor().min;
+    for (i, (title, options)) in [
+        (
+            texts::editor_mode(),
+            vec![("dark", texts::mode_dark()), ("light", texts::mode_light())],
+        ),
+        (
+            texts::editor_style(),
+            vec![
+                ("clear", texts::style_clear()),
+                ("soft", texts::style_soft()),
+                ("terminal", texts::style_terminal()),
+            ],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rect = Rect::from_min_size(
+            pos2(top.x + i as f32 * (half + 10.0), top.y),
+            vec2(half, 70.0),
+        );
+        let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+        child.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        controls::paint(&child, rect.min, title, label, c.text);
+        child.add_space(18.0 + 6.0);
+        let opts: Vec<(String, String)> = options
+            .iter()
+            .map(|(k, l)| ((*k).to_owned(), (*l).to_owned()))
+            .collect();
+        let value = if i == 0 {
+            &mut draft.mode
+        } else {
+            &mut draft.style
+        };
+        controls::select(&mut child, ("theme-editor", i), &opts, value);
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(width, 18.0 + 6.0 + 37.0)));
+    ui.add_space(16.0);
+    controls::paint(
+        ui,
+        ui.cursor().min,
+        texts::editor_colors(),
+        TextStyle::new(13.0, 600.0, 1.5),
+        c.text,
+    );
+    ui.add_space(19.5 + 10.0);
+    color_grid(ui, s, &mut draft, 0..OWN_SIDEBARS);
+    ui.add_space(4.0);
+    let mut own = draft.colors.sidebar_text.is_some();
+    if controls::switch_row_open(
+        ui,
+        "theme-sidebars",
+        texts::editor_sidebars(),
+        None,
+        &mut own,
+        false,
+    ) {
+        with_own_sidebars(&mut draft, own);
+        s.editing = Default::default();
+    }
+    if own {
+        color_grid(ui, s, &mut draft, OWN_SIDEBARS..COLOR_LABELS.len());
+    }
     ui.add_space(16.0);
     let mut save = false;
     let mut cancel = false;
@@ -1911,7 +2131,16 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
     if save {
         let mut t = draft.clone();
         t.name = t.name.trim().to_owned();
-        if change(&ctx, app, Op::Save(Box::new(t))) {
+        let own = sync_state(&ctx, app).doc;
+        let own = own_theme(&ctx, &own).map(|_| t.id.clone());
+        let op = Op::Save {
+            theme: Box::new(t),
+            keep_active: own.is_some(),
+        };
+        if change(&ctx, app, op) {
+            if own.is_some() {
+                set_own_theme(&ctx, own);
+            }
             s.picked = None;
             s.baseline = None;
             s.keep_after_save = Some(texts::notice_saved());
@@ -1934,19 +2163,24 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::testkit::click_role;
+    use crate::app::testkit::{click_last, click_role};
 
     #[test]
     fn presets_round_trip_and_ops() {
         let all = presets();
-        assert_eq!(all.len(), 14);
+        assert_eq!(all.len(), 15);
         for d in &all {
             assert_eq!(definition_of(&stored_of(d)).as_ref(), Some(d));
         }
         let doc = ThemeDocument::default();
         let custom = copy_theme(&preset("nord"));
         assert!(custom.name.ends_with(" – Eigene"));
-        let saved = apply_op(&doc, &Op::Save(Box::new(custom.clone()))).unwrap();
+        let save = |keep_active| Op::Save {
+            theme: Box::new(custom.clone()),
+            keep_active,
+        };
+        assert_eq!(apply_op(&doc, &save(true)).unwrap().active, "dark");
+        let saved = apply_op(&doc, &save(false)).unwrap();
         assert_eq!(saved.active, custom.id);
         let deleted = apply_op(&saved, &Op::Delete(custom.id.clone())).unwrap();
         assert_eq!(deleted.active, "dark");
@@ -2038,8 +2272,8 @@ mod tests {
         let garbage = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let serve = garbage.clone();
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("PUT", "/me/themes") => Some(Reply::error(500, "internal")),
-            ("GET", "/me/themes") if serve.load(std::sync::atomic::Ordering::SeqCst) => {
+            ("PUT", "/me/themes/v2") => Some(Reply::error(500, "internal")),
+            ("GET", "/me/themes/v2") if serve.load(std::sync::atomic::Ordering::SeqCst) => {
                 Some(Reply::json(serde_json::json!({"active": 7})))
             }
             _ => None,
@@ -2086,7 +2320,7 @@ mod tests {
         let up = std::sync::Arc::new(AtomicBool::new(false));
         let serve = up.clone();
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/me/themes") if !serve.load(Ordering::SeqCst) => {
+            ("GET", "/me/themes/v2") if !serve.load(Ordering::SeqCst) => {
                 Some(Reply::error(503, "unavailable"))
             }
             _ => None,
@@ -2116,7 +2350,7 @@ mod tests {
         let up = std::sync::Arc::new(AtomicBool::new(false));
         let serve = up.clone();
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/me/themes") if !serve.load(Ordering::SeqCst) => {
+            ("GET", "/me/themes/v2") if !serve.load(Ordering::SeqCst) => {
                 Some(Reply::error(503, "unavailable"))
             }
             _ => None,
@@ -2183,21 +2417,52 @@ mod tests {
         assert!(frame(egui::Theme::Light));
     }
 
-    /// "System": the desktop theme's palette first (Omarchy's theme as the
-    /// preset of its name where Gelabber has one), then light or dark with
-    /// the desktop's accent, then plain light or dark.
+    /// "System" shows the theme picked for the device's mode, the presets
+    /// and own themes of that mode alone; a deleted one falls back.
     #[test]
-    fn system_takes_the_desktop_colours() {
+    fn system_shows_the_chosen_pair() {
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-pair");
+        let ctx = egui::Context::default();
+        let custom = copy_theme(&preset("light-dark-sidebars"));
+        let save = Op::Save {
+            theme: Box::new(custom.clone()),
+            keep_active: false,
+        };
+        let doc = apply_op(&ThemeDocument::default(), &save).unwrap();
+        let pair = |light: &str, dark: &str| {
+            Op::System(SystemPair {
+                light: light.into(),
+                dark: dark.into(),
+            })
+        };
+        assert!(apply_op(&doc, &pair("nord", "dark")).is_err());
+        assert!(apply_op(&doc, &pair("light", "missing")).is_err());
+        let doc = apply_op(&doc, &pair(&custom.id, "nord")).unwrap();
+        crate::theme::set_os_dark(&ctx, true);
+        assert_eq!(resolve(&ctx, &doc, "system"), preset("nord"));
+        crate::theme::set_os_dark(&ctx, false);
+        assert_eq!(resolve(&ctx, &doc, "system").id, custom.id);
+        let doc = apply_op(&doc, &Op::Delete(custom.id)).unwrap();
+        assert_eq!(doc.system.light, "light");
+        assert_eq!(doc.system.dark, "nord");
+    }
+
+    /// The desktop's colours are a theme of their own: its palette first
+    /// (Omarchy's theme as the preset of its name where Gelabber has one),
+    /// then light or dark with its accent; none where it has neither. The
+    /// other themes, "System" too, ignore them.
+    #[test]
+    fn the_desktop_has_its_own_entry() {
         let ctx = egui::Context::default();
         crate::theme::set_os_dark(&ctx, true);
-        assert_eq!(system_theme(&ctx), (preset("dark"), SystemSource::Scheme));
+        assert_eq!(desktop_theme(&ctx), None);
         let doc = ThemeDocument::default();
-        assert_eq!(resolve(&ctx, &doc, "system"), preset("dark"));
+        assert_eq!(resolve(&ctx, &doc, "desktop"), preset("dark"));
 
         let accent = Color32::from_rgb(53, 132, 228);
         crate::theme::set_os_accent(&ctx, Some(accent));
-        let (d, source) = system_theme(&ctx);
-        assert_eq!(source, SystemSource::Accent);
+        let (d, source) = desktop_theme(&ctx).unwrap();
+        assert_eq!(source, DesktopSource::Accent);
         assert_eq!(d.colors.accent, accent);
         assert_eq!(d.colors.background, preset("dark").colors.background);
 
@@ -2214,36 +2479,127 @@ mod tests {
                     colors: derived.clone(),
                 }),
             );
+            desktop_theme(&ctx).unwrap()
         };
-        omarchy("nord");
-        assert_eq!(
-            system_theme(&ctx),
-            (preset("nord"), SystemSource::Omarchy("Nord".into()))
-        );
-        assert_eq!(resolve(&ctx, &doc, "system"), preset("nord"));
-        omarchy("hackerman");
+        let nord = DesktopSource::Omarchy("Nord".into());
+        assert_eq!(omarchy("nord"), (preset("nord"), nord));
+        assert_eq!(resolve(&ctx, &doc, "desktop"), preset("nord"));
+        assert_eq!(resolve(&ctx, &doc, "system"), preset("dark"));
+        assert_eq!(resolve(&ctx, &doc, "gruvbox"), preset("gruvbox"));
         // Contrast fixed as the presets are.
         let fixed = crate::theme::fixed(derived.clone());
-        assert_eq!(
-            system_theme(&ctx),
-            (fixed.clone(), SystemSource::Omarchy("Hackerman".into()))
-        );
+        let hackerman = DesktopSource::Omarchy("Hackerman".into());
+        assert_eq!(omarchy("hackerman"), (fixed.clone(), hackerman));
         // Not Gelabber's own presets: those are no Omarchy theme.
-        omarchy("light");
-        assert_eq!(system_theme(&ctx).0, fixed);
+        assert_eq!(omarchy("light").0, fixed);
 
         crate::theme::set_desktop_palette(
             &ctx,
             Some(crate::theme::DesktopPalette::Kde(derived.clone())),
         );
-        assert_eq!(system_theme(&ctx), (fixed, SystemSource::Kde));
-        // Other themes ignore the desktop.
-        assert_eq!(resolve(&ctx, &doc, "nord"), preset("nord"));
+        assert_eq!(desktop_theme(&ctx), Some((fixed, DesktopSource::Kde)));
+    }
 
-        crate::theme::set_desktop_palette(&ctx, None);
-        crate::theme::set_os_accent(&ctx, None);
-        crate::theme::set_os_dark(&ctx, false);
-        assert_eq!(system_theme(&ctx), (preset("light"), SystemSource::Scheme));
+    /// The theme of this device wins over the account's until it is
+    /// switched off, and a theme the account no longer has does not.
+    #[test]
+    fn the_devices_own_theme_wins() {
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-device");
+        let ctx = egui::Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        sync(&ctx).lock().local = Some(ThemeDocument::default());
+        let shown = || {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                apply_theme(ui.ctx(), &client);
+            });
+            out.textures_delta.clear();
+            Theme::of(&ctx).definition.id.clone()
+        };
+        assert_eq!(shown(), "dark");
+        set_own_theme(&ctx, Some("light-dark-sidebars".into()));
+        assert_eq!(shown(), "light-dark-sidebars");
+        set_own_theme(&ctx, Some("custom-gone".into()));
+        assert_eq!(shown(), "dark");
+        set_own_theme(&ctx, None);
+        assert_eq!(shown(), "dark");
+    }
+
+    /// Another device's change (the client read a newer document) shows at
+    /// once, but not over a change that is still to be saved here.
+    #[test]
+    fn a_newer_document_replaces_the_local_one() {
+        let doc = |active: &str, revision| ThemeDocument {
+            active: active.into(),
+            revision,
+            ..ThemeDocument::default()
+        };
+        let account = doc("gruvbox", 5);
+        let mut s = Sync {
+            local: Some(doc("nord", 4)),
+            ..Sync::default()
+        };
+        assert_eq!(newest(Some(&account), &s).unwrap().active, "gruvbox");
+        s.pending = Some(Op::Apply("nord".into()));
+        assert_eq!(newest(Some(&account), &s).unwrap().active, "nord");
+    }
+
+    /// The pickers of "System", the switch for this device and the
+    /// sidebars' colours in the editor, each used once.
+    #[test]
+    fn the_themes_area_offers_the_pair_the_device_and_the_sidebars() {
+        use crate::app::testkit::{FakeApi, Reply, launcher, wait_for};
+        use egui::accesskit::Role;
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-area");
+        let saved = Arc::new(Mutex::new(ThemeDocument {
+            revision: 1,
+            active: "system".into(),
+            ..ThemeDocument::default()
+        }));
+        let store = saved.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            let mut doc = store.lock();
+            match (method, path) {
+                ("PUT", "/me/themes/v2") => {
+                    *doc = serde_json::from_str(body).expect("a document");
+                    doc.revision += 1;
+                }
+                ("GET", "/me/themes/v2") => {}
+                _ => return None,
+            }
+            Some(Reply::json(serde_json::to_value(&*doc).unwrap()))
+        });
+        let mut harness = launcher(&api, "/settings/themes");
+        harness.set_size(vec2(1280.0, 1600.0));
+        click_role(&mut harness, Role::ComboBox, "Hell");
+        click_role(&mut harness, Role::ListBoxOption, "Flexoki Light");
+        wait_for(&mut harness, "the pair", |_| {
+            saved.lock().system.light == "flexoki-light"
+        });
+
+        click_last(&mut harness, Role::Switch, texts::device_label());
+        let own = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            super::super::prefs::get(&h.ctx).device_theme.clone()
+        };
+        wait_for(&mut harness, "the switch", |h| {
+            own(h).as_deref() == Some("system")
+        });
+        assert_eq!(saved.lock().active, "system");
+
+        let draft = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            super::super::page_state(&h.ctx).lock().themes.draft.clone()
+        };
+        crate::app::testkit::click_node(&mut harness, texts::action_copy(), |h| {
+            use egui_kittest::kittest::Queryable;
+            h.query_all_by_role_and_label(Role::Button, texts::action_copy())
+                .next()
+                .map(crate::app::testkit::id_of)
+        });
+        wait_for(&mut harness, "the draft", |h| draft(h).is_some());
+        click_last(&mut harness, Role::Switch, texts::editor_sidebars());
+        wait_for(&mut harness, "the sidebars' colours", |h| {
+            draft(h).is_some_and(|t| t.version == 2 && t.colors.sidebar_text.is_some())
+        });
     }
 
     #[test]
@@ -2252,6 +2608,17 @@ mod tests {
         let json = serde_json::to_vec(&t).unwrap();
         let imported = import_theme(&json).unwrap();
         assert!(imported.id.starts_with("custom-"));
+        // Sidebar colours come in version 2, both or neither.
+        let own = stored_of(&preset("light-dark-sidebars"));
+        assert_eq!((t.version, own.version), (1, 2));
+        let import = |t: &gelabber_client::Theme| import_theme(&serde_json::to_vec(t).unwrap());
+        assert_eq!(import(&own).unwrap().colors, own.colors);
+        let mut old = own.clone();
+        old.version = 1;
+        assert!(import(&old).is_err());
+        let mut half = own;
+        half.colors.sidebar_muted = None;
+        assert!(import(&half).is_err());
         assert!(import_theme(b"{").is_err());
         assert!(import_theme(br#"{"version":1}"#).is_err());
     }

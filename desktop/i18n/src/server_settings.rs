@@ -15,6 +15,7 @@ crate::strings! {
     section_general = "Allgemein" | "General";
     section_emoji = "Emoji" | "Emoji";
     section_roles = "Rollen" | "Roles";
+    section_bots = "Bots" | "Bots";
     section_invites = "Einladungen" | "Invites";
     section_members = "Mitglieder" | "Members";
     section_bans = "Sperren" | "Bans";
@@ -33,6 +34,9 @@ crate::strings! {
     general_notify_label = "Standard-Benachrichtigungen" | "Default notifications";
     general_notify_hint = "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe."
         | "For members without their own setting for this server: push, badges and pop-ups follow this level.";
+    adult_label = "18+-Server" | "18+ server";
+    adult_hint = "Vor dem ersten Öffnen bestätigt jeder, 18 oder älter zu sein. Der Server steht nicht im Verzeichnis."
+        | "Before they open it for the first time, everyone confirms they are 18 or older. The server is not in the directory.";
     afk_channel_label = "AFK-Kanal" | "AFK channel";
     afk_channel_hint = "Wer in einem anderen Sprachkanal so lange nichts eingibt und nicht spricht, wird hierher verschoben. In diesem Kanal kann niemand sprechen."
         | "Anyone in another voice channel who doesn’t type, click or speak for this long is moved here. Nobody can speak in this channel.";
@@ -78,6 +82,35 @@ crate::strings! {
     banner_hint = "Wird auf 3 : 1 zugeschnitten. Wer einen Einladungslink hat, sieht das Banner auch ohne Konto."
         | "Cropped to 3 : 1. Anyone with an invite link sees the banner, even without an account.";
 
+    // Bots (GEL-292).
+    bots_hint = "Ein Bot ist ein Konto für ein Programm. Es liest und schreibt auf diesem Server, soweit seine Rollen es erlauben."
+        | "A bot is an account for a program. It reads and writes on this server as far as its roles allow.";
+    bots_docs = "Anleitung für Programme" | "Guide for programs";
+    bots_loading = "Bots werden geladen…" | "Loading bots…";
+    bots_load_failed = "Bots nicht geladen." | "Bots not loaded.";
+    bots_empty = "Dieser Server hat noch keine Bots." | "This server has no bots yet.";
+    /// At ten, the most a server may have.
+    bots_full = "Dieser Server hat schon 10 Bots. Lösche zuerst einen."
+        | "This server already has 10 bots. Delete one first.";
+    bots_create = "Bot erstellen" | "Create bot";
+    bots_creating = "Wird erstellt…" | "Creating…";
+    bots_name_label = "Name" | "Name";
+    bots_unused = "Token noch nicht benutzt" | "Token not used yet";
+    bots_edit = "Bot bearbeiten" | "Edit bot";
+    bots_picture_upload = "Bild hochladen" | "Upload picture";
+    bots_picture_pick = "Bild für den Bot auswählen" | "Choose a picture for the bot";
+    bots_token_message = "Das bisherige Token gilt sofort nicht mehr. Das Programm verbindet sich erst wieder mit dem neuen."
+        | "The current token stops working at once. The program connects again only with the new one.";
+    bots_token_confirm = "Neues Token" | "New token";
+    bots_token_refused = "Dieser Bot darf mehr als du oder sieht Kanäle, die du nicht siehst. Ein neues Token bekommt nur, wer mindestens so viel darf."
+        | "This bot may do more than you, or sees channels you do not see. Only someone with at least its permissions gets a new token.";
+    bots_secret_lead = "Kopiere das Token jetzt: Es wird nur dieses eine Mal angezeigt. Wer es hat, kann als dieser Bot lesen und schreiben."
+        | "Copy the token now: it is shown only this once. Whoever has it can read and write as this bot.";
+    bots_secret_field = "Token" | "Token";
+    bots_secret_copy = "Token kopieren" | "Copy token";
+    bots_secret_done = "Fertig" | "Done";
+    bots_delete_message = "Das Token gilt sofort nicht mehr. Die Nachrichten des Bots bleiben stehen."
+        | "The token stops working at once. The bot’s messages stay.";
     /// The server's own emoji (GEL-349).
     emoji_hint_manage = "Eigene Emojis für Nachrichten und Reaktionen auf diesem Server. PNG, JPEG, WebP oder ein nicht animiertes GIF, höchstens 256 KiB."
         | "Your own emoji for messages and reactions on this server. PNG, JPEG, WebP or a GIF that is not animated, 256 KiB at most.";
@@ -392,6 +425,8 @@ crate::strings! {
         | "The listing couldn’t be loaded.";
     directory_delisted = "Der Betreiber hat diesen Server aus dem Verzeichnis genommen."
         | "The operator has removed this server from the directory.";
+    directory_adult = "Ein 18+-Server steht nicht im Verzeichnis. Schalte zuerst unter Allgemein „18+-Server“ aus."
+        | "An 18+ server is not in the directory. Turn off “18+ server” under General first.";
     directory_listed = "Im Verzeichnis zeigen" | "Show in the directory";
     directory_description = "Beschreibung" | "Description";
     directory_description_hint = "Dieselbe wie unter Allgemein." | "The same as under General.";
@@ -639,6 +674,8 @@ crate::strings! {
         | "{actor} renamed #{old} to #{new}";
     audit_channel_move = "{actor} hat #{target} verschoben" | "{actor} moved #{target}";
     audit_channel_delete = "{actor} hat #{target} gelöscht" | "{actor} deleted #{target}";
+    audit_channel_post_delete = "{actor} hat den Beitrag „{target}“ von {user} gelöscht"
+        | "{actor} deleted the post “{target}” by {user}";
     audit_invite_create = "{actor} hat die Einladung {target} erstellt"
         | "{actor} created the invite {target}";
     audit_invite_revoke = "{actor} hat die Einladung {target} widerrufen"
@@ -661,6 +698,13 @@ crate::strings! {
         | "{actor} renamed the emoji {old} to {new}";
     audit_server_emoji_delete = "{actor} hat das Emoji {target} gelöscht"
         | "{actor} deleted the emoji {target}";
+    audit_server_bot_create = "{actor} hat den Bot {user} erstellt" | "{actor} created the bot {user}";
+    audit_server_bot_update = "{actor} hat den Bot {user} bearbeitet" | "{actor} edited the bot {user}";
+    audit_server_bot_rename = "{actor} hat den Bot {old} in {new} umbenannt"
+        | "{actor} renamed the bot {old} to {new}";
+    audit_server_bot_token = "{actor} hat dem Bot {user} ein neues Token gegeben"
+        | "{actor} gave the bot {user} a new token";
+    audit_server_bot_delete = "{actor} hat den Bot {user} gelöscht" | "{actor} deleted the bot {user}";
     audit_server_transfer = "{actor} hat den Server an {user} übergeben"
         | "{actor} transferred the server to {user}";
     audit_server_template_create = "{actor} hat einen Vorlagenlink erstellt"
@@ -673,6 +717,8 @@ crate::strings! {
         | "{actor} changed the directory listing";
     audit_server_safety = "{actor} hat die Sicherheitseinstellungen geändert"
         | "{actor} changed the safety settings";
+    audit_server_whiteboard_clear = "{actor} hat das Whiteboard geleert"
+        | "{actor} cleared the whiteboard";
     /// A moderator took reactions off a message (GEL-149); `{target}` is
     /// the emoji.
     audit_message_reaction_remove = "{actor} hat die Reaktion {target} von {user} entfernt"
@@ -697,6 +743,7 @@ crate::strings! {
     /// The changed fields' labels.
     audit_field_name = "Name" | "Name";
     audit_field_nickname = "Spitzname" | "Nickname";
+    audit_field_picture = "Bild" | "Picture";
     audit_field_color = "Farbe" | "Colour";
     audit_field_color2 = "Zweite Farbe" | "Second colour";
     audit_field_icon = "Rollensymbol" | "Role icon";
@@ -752,6 +799,58 @@ pub fn emoji_count(count: usize, max: usize) -> String {
     match get() {
         Locale::De => format!("{count} von {max}"),
         Locale::En => format!("{count} of {max}"),
+    }
+}
+
+/// "3 von 10": a server's bots and how many it may have (GEL-292).
+pub fn bots_count(count: usize, max: usize) -> String {
+    emoji_count(count, max)
+}
+
+/// Who created the bot, when, and when its token was last used.
+pub fn bots_created(by: Option<&str>, date: &str) -> String {
+    match (get(), by) {
+        (Locale::De, Some(name)) => format!("Erstellt von {name} am {date}"),
+        (Locale::En, Some(name)) => format!("Created by {name} on {date}"),
+        (Locale::De, None) => format!("Erstellt am {date}"),
+        (Locale::En, None) => format!("Created on {date}"),
+    }
+}
+
+pub fn bots_used(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Token zuletzt benutzt: {date}"),
+        Locale::En => format!("Token last used: {date}"),
+    }
+}
+
+/// A bot's row buttons.
+pub fn bots_edit_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} bearbeiten"),
+        Locale::En => format!("Edit {name}"),
+    }
+}
+
+pub fn bots_token_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Neues Token für {name}"),
+        Locale::En => format!("New token for {name}"),
+    }
+}
+
+pub fn bots_delete_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} löschen"),
+        Locale::En => format!("Delete {name}"),
+    }
+}
+
+/// Over the token just made.
+pub fn bots_secret_title(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Token von {name}"),
+        Locale::En => format!("Token of {name}"),
     }
 }
 

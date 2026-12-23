@@ -3,12 +3,13 @@ use crate::models::{Badge, Conversation, ReadState, ReadSync, Timestamp};
 use uuid::Uuid;
 
 impl State {
-    /// The sidebar badge of one conversation (`notifyLevel.ts` `badgeOf`).
+    /// The sidebar badge of one conversation (`notifyLevel.ts` `badgeOf`);
+    /// a forum has those of the posts the account follows.
     pub fn channel_badge(&self, channel: Uuid, now: Timestamp) -> Badge {
-        self.read
-            .get(&channel)
-            .map(|r| r.badge(self.view.channel, now))
+        let own = self.read.get(&channel);
+        own.map(|r| r.badge(self.view.channel, now))
             .unwrap_or_default()
+            + self.posts_badge(channel, now)
     }
 
     /// The server rail badge: the sum over its channels.
@@ -81,9 +82,7 @@ impl State {
         for row in rows {
             match self.read.get(&row.channel_id) {
                 Some(current) if row.position() < current.position() => {}
-                _ => {
-                    self.read.insert(row.channel_id, row);
-                }
+                _ => self.put_read(row),
             }
         }
     }
@@ -92,6 +91,16 @@ impl State {
     /// `PUT /messages/read-restore`, GEL-225): taken as they are.
     pub fn take_read_states(&mut self, rows: Vec<ReadState>) {
         for row in rows {
+            self.put_read(row);
+        }
+    }
+
+    /// Of the posts only the followed ones have a row here; the answer for
+    /// one marked read comes for any (GEL-272).
+    fn put_read(&mut self, row: ReadState) {
+        if row.forum_id.is_some() && !row.following {
+            self.read.remove(&row.channel_id);
+        } else {
             self.read.insert(row.channel_id, row);
         }
     }

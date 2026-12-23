@@ -133,7 +133,8 @@ async fn send(
     let mut tx = state.db.begin().await?;
     // Holds off the purge of an account under deletion until the commit.
     let exists: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR KEY SHARE",
+        "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND kind = 'person' \
+         FOR KEY SHARE",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -175,11 +176,12 @@ async fn sent(
     Id(id): Id,
 ) -> Result<Json<SentList>, ApiError> {
     let mut conn = state.db.acquire().await?;
-    let exists: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL")
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await?;
+    let exists: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND kind = 'person'",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
     exists.ok_or(ApiError::NotFound)?;
     let messages = sqlx::query_as(
         "SELECT id, content, created_at, sent_by_email AS sent_by FROM operator_messages \

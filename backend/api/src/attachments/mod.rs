@@ -845,7 +845,8 @@ pub async fn check_uploads(
 /// Bind pending uploads to a new message, under the channel lock. Each id
 /// must still belong to this channel and uploader, be unbound and not
 /// expired, or be held by the scheduled message `held` that this one sends.
-/// `check_uploads` has already asked the store.
+/// `check_uploads` has already asked the store. An upload to a forum moves to
+/// the post its message opens (GEL-272).
 pub async fn bind_to_message(
     tx: &mut Transaction<'_, Postgres>,
     message_id: Uuid,
@@ -873,6 +874,7 @@ pub async fn bind_to_message(
         // from now on the file is the one without metadata.
         let updated = sqlx::query_as::<_, AttachmentRow>(concat!(
             "UPDATE attachments SET message_id = $2, scheduled_id = NULL, \
+                 channel_id = (SELECT channel_id FROM messages WHERE id = $2), \
                  quota_state='consumed', \
                  size_bytes = COALESCE(stripped_size, size_bytes) \
              WHERE id = $1 AND message_id IS NULL \

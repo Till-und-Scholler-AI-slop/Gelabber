@@ -8,6 +8,7 @@ import {
 
 import { useReadBridge } from "../messages/readState.ts";
 import { useUnreadIndicators } from "../messages/unreadIndicators.ts";
+import { useDisplaySettingsBridge } from "../messages/displaySettings.ts";
 import { useNotificationSettingsBridge } from "../messages/notificationSettings.ts";
 import { useSession } from "../auth/session.ts";
 import { useAccountLocaleBridge } from "../i18n/account.ts";
@@ -70,6 +71,7 @@ import { VoiceSessionControls } from "./VoiceSessionControls.tsx";
 import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { useForumBridge } from "../forums/queries.ts";
 import { useOutbox } from "../messages/queries.ts";
 import { ForwardHost } from "./ForwardDialog.tsx";
 import { ReportHost } from "../reports/ReportDialog.tsx";
@@ -101,6 +103,7 @@ function AuthenticatedRealtime() {
   useOperatorInboxBridge();
   useReactionNoticeBridge();
   useReportBridge();
+  useForumBridge();
   return null;
 }
 
@@ -128,6 +131,7 @@ export function AppShell() {
   // Sends that wait for the connection go once it is back (GEL-306).
   useOutbox(user?.id ?? null);
   usePresenceModeBridge(user?.id ?? null);
+  useDisplaySettingsBridge(user?.id ?? null);
   usePushSubscription(user?.id ?? null);
   useMessageToastsBridge();
   useLiveNotices();

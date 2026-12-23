@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, Utc};
 
-use super::Locale;
+use super::{Locale, TimeFormat};
 use crate::gateway::protocol::EventNews;
 
 /// Title of a hidden notification (#268): who wrote, nothing else.
@@ -22,6 +22,25 @@ pub fn new_messages_from(locale: Locale, author: &str) -> String {
     match locale {
         Locale::De => format!("Neue Nachrichten von {author}"),
         Locale::En => format!("New messages from {author}"),
+    }
+}
+
+/// Title of a message behind a content notice the reader has not confirmed
+/// (GEL-264): where, neither who nor what. The pages say
+/// `notify.newMessageIn`.
+pub fn new_message_in(locale: Locale, place: &str) -> String {
+    match locale {
+        Locale::De => format!("Neue Nachricht in {place}"),
+        Locale::En => format!("New message in {place}"),
+    }
+}
+
+/// That title once the notification stands for several messages
+/// (`data.many`).
+pub fn new_messages_in(locale: Locale, place: &str) -> String {
+    match locale {
+        Locale::De => format!("Neue Nachrichten in {place}"),
+        Locale::En => format!("New messages in {place}"),
     }
 }
 
@@ -327,11 +346,13 @@ pub fn unknown_channel(locale: Locale) -> &'static str {
     }
 }
 
-/// A time written in a message (GEL-338).
-pub fn time(locale: Locale, at: DateTime<Utc>) -> String {
-    let format = match locale {
-        Locale::De => "%d.%m.%Y, %H:%M UTC",
-        Locale::En => "%d/%m/%Y, %H:%M UTC",
+/// A time written in a message (GEL-338), on the reader's clock (GEL-260).
+pub fn time(locale: Locale, clock: TimeFormat, at: DateTime<Utc>) -> String {
+    let format = match (locale, clock) {
+        (Locale::De, TimeFormat::H12) => "%d.%m.%Y, %-I:%M %p UTC",
+        (Locale::De, _) => "%d.%m.%Y, %H:%M UTC",
+        (Locale::En, TimeFormat::H12) => "%d/%m/%Y, %-I:%M %P UTC",
+        (Locale::En, _) => "%d/%m/%Y, %H:%M UTC",
     };
     at.format(format).to_string()
 }

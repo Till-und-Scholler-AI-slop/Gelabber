@@ -32,6 +32,7 @@ import { formatUntil } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import type { PublicProfile } from "../auth/types.ts";
+import type { ListingSettings } from "../discover/types.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import { profileKeys } from "../profile/queries.ts";
 import { randomUuid } from "../lib/uuid.ts";
@@ -39,6 +40,8 @@ import * as remote from "./api.ts";
 import { withChannelLast, withMove, type ListMove } from "./channelMoves.ts";
 import { isPendingId, pendingId } from "./pendingId.ts";
 import { endPreview, usePreviewLens } from "./preview.ts";
+import { refreshReadState } from "../messages/readState.ts";
+import type { ContentNotice } from "./contentWarning.ts";
 import { effectivePermissions } from "./roles.ts";
 import { storedName } from "./rules.ts";
 import type {
@@ -93,6 +96,8 @@ export const serverKeys = {
       "safety",
       ...(id === undefined ? [] : [id]),
     ] as const,
+  bots: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "bots", id] as const,
   prunable: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "prunable", id] as const,
   /** Every filter of a server's audit log; the filter follows. */
@@ -102,6 +107,9 @@ export const serverKeys = {
     ["user", userId, generation, "servers", "template", id] as const,
   stats: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "stats", id] as const,
+  /** Its entry in the directory, as its settings show it. */
+  listingSettings: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "directory", "settings", id] as const,
   invitePreviews: (userId: string, generation: number) =>
     ["user", userId, generation, "invite"] as const,
   invite: (userId: string, generation: number, code: string) =>
@@ -425,6 +433,8 @@ function toListItem(detail: ServerDetail): Server {
     join_message_required,
     needs_rules,
     rail_folder,
+    adult,
+    adult_notice,
   } = detail;
   return {
     id,
@@ -451,6 +461,8 @@ function toListItem(detail: ServerDetail): Server {
     join_message_required,
     needs_rules,
     rail_folder,
+    adult,
+    adult_notice,
   };
 }
 
@@ -899,6 +911,7 @@ export function useUpdateServer(serverId: string) {
           next.join_request_prompt = patch.join_request_prompt.trim() || null;
         if (patch.join_message_required !== undefined)
           next.join_message_required = patch.join_message_required;
+        if (patch.adult !== undefined) next.adult = patch.adult;
         if (patch.member_permissions !== undefined) {
           next.member_permissions = patch.member_permissions;
           if (server.role === "member")
@@ -921,6 +934,13 @@ export function useUpdateServer(serverId: string) {
           return next;
         },
       );
+      // Marked 18+ (GEL-264) it leaves the directory, and stays out when the
+      // mark goes.
+      if (patch.adult)
+        client.setQueryData<ListingSettings>(
+          serverKeys.listingSettings(stamp.userId, stamp.generation, serverId),
+          (listing) => listing && { ...listing, listed: false },
+        );
       return { ...stamp, snap };
     },
     onError: (error, _patch, ctx) => {
@@ -935,10 +955,12 @@ export function useUpdateServer(serverId: string) {
       if (lastInFlight())
         mergeServer(client, ctx.userId, ctx.generation, server);
     },
-    onSettled: (_data, _error, _patch, ctx) => {
+    onSettled: (_data, _error, patch, ctx) => {
       if (!stampHolds(ctx)) return;
       const failed = lastInFlight() && resync.current;
       if (failed) resync.current = false;
+      if (patch.adult !== undefined)
+        refetchListingSettings(client, ctx.userId, ctx.generation, serverId);
       settleBurst(client, ctx, serverId, failed);
     },
   });
@@ -969,6 +991,40 @@ export function useServerPicture(serverId: string, part: ServerPicturePart) {
     onSuccess: ({ server, stamp }) => {
       if (stamp && stampHolds(stamp))
         mergeServer(client, stamp.userId, stamp.generation, server);
+    },
+  });
+}
+
+/** The server's bots (GEL-292). Read again each time the section shows them:
+ * the gateway tells of their member rows, not of a token's use. */
+export function useBots(serverId: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.bots(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.listBots(serverId, signal),
+    enabled: userId.length > 0,
+    staleTime: STALE_MS,
+    refetchOnMount: "always",
+  });
+}
+
+/** One change of the server's bots. The list is read again after it; the
+ * member list follows by the server's event. */
+export function useBotChange<Input, Answer>(
+  serverId: string,
+  change: (input: Input) => Promise<Answer>,
+) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: change,
+    onMutate: () => takeStamp(),
+    onSettled: (_answer, _error, _input, stamp) => {
+      if (!stamp || !stampHolds(stamp)) return;
+      refreshAudit(client, stamp, serverId);
+      void client.invalidateQueries({
+        queryKey: serverKeys.bots(stamp.userId, stamp.generation, serverId),
+      });
     },
   });
 }
@@ -1443,6 +1499,7 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
         user_limit: input.user_limit ?? null,
         audio_quality: input.audio_quality ?? "standard",
         topic: input.topic || null,
+        content_warning: input.content_warning || null,
         member_ids: [],
         send_limited: false,
         send_role_ids: [],
@@ -1499,6 +1556,8 @@ function patchChannel(ch: Channel, patch: UpdateChannelInput): Channel {
   if (patch.audio_quality !== undefined)
     next.audio_quality = patch.audio_quality;
   if (patch.topic !== undefined) next.topic = patch.topic || null;
+  if (patch.content_warning !== undefined)
+    next.content_warning = patch.content_warning || null;
   return { ...next, ...patchAccess(ch, ch, patch) };
 }
 
@@ -1558,6 +1617,11 @@ function unpatchChannel(
     next.audio_quality = was.audio_quality;
   if (patch.topic !== undefined && ch.topic === ours.topic)
     next.topic = was.topic;
+  if (
+    patch.content_warning !== undefined &&
+    ch.content_warning === ours.content_warning
+  )
+    next.content_warning = was.content_warning;
   if (
     (patch.limited !== undefined ||
       patch.role_ids !== undefined ||
@@ -1636,7 +1700,7 @@ export function updateChannelOptions(client: QueryClient, serverId: string) {
         refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.channelNotSaved"));
     },
-    onSuccess: (channel, _vars, ctx) => {
+    onSuccess: (channel, { patch }, ctx) => {
       if (!stampHolds(ctx)) return;
       patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
         ...detail,
@@ -1644,6 +1708,10 @@ export function updateChannelOptions(client: QueryClient, serverId: string) {
           ch.id === channel.id ? channel : ch,
         ),
       }));
+      // Whether its notice stands before the user again comes with the
+      // server.
+      if (patch.content_warning !== undefined)
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
     },
   });
 }
@@ -2478,6 +2546,19 @@ function refetchServer(
   void client.invalidateQueries({
     queryKey: serverKeys.list(userId, generation),
   });
+  // Marked 18+ meanwhile, it left the directory (GEL-264).
+  refetchListingSettings(client, userId, generation, serverId);
+}
+
+function refetchListingSettings(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  serverId: string,
+): void {
+  void client.invalidateQueries({
+    queryKey: serverKeys.listingSettings(userId, generation, serverId),
+  });
 }
 
 /** The API refused roles that no longer exist: another admin deleted one
@@ -3094,6 +3175,64 @@ export function useAcceptRules(serverId: string) {
       notifyError(error, translate(servers, "error.rulesNotAccepted"));
     },
   });
+}
+
+/** The user confirmed a content warning, here or on another device
+ * (GEL-264): the channel's, or without `channelId` the 18+ server's own. A
+ * read that left before would ask them again: it is made again. */
+export function contentAcknowledged(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+  serverId: string,
+  channelId?: string,
+): void {
+  if (channelId === undefined)
+    patchList(client, stamp.userId, stamp.generation, (servers) =>
+      servers.map((s) =>
+        s.id === serverId ? { ...s, adult_notice: false } : s,
+      ),
+    );
+  settleDeleted(client, stamp, serverId, (detail) =>
+    channelId === undefined
+      ? { ...detail, adult_notice: false }
+      : {
+          ...detail,
+          channel_notices: detail.channel_notices?.filter(
+            (id) => id !== channelId,
+          ),
+        },
+  );
+  void refreshReadState(client, stamp);
+}
+
+/** Confirms what a content notice asks (GEL-264). `false` when it did not
+ * go through, which is said. */
+export async function acknowledgeContent(
+  client: QueryClient,
+  serverId: string,
+  notice: ContentNotice,
+): Promise<boolean> {
+  const stamp = takeStamp();
+  if (!stamp) return false;
+  try {
+    if (notice.of === "server") await remote.acknowledgeServer(serverId);
+    else await remote.acknowledgeChannel(notice.channelId, notice.warning);
+  } catch (error) {
+    if (!stampHolds(stamp)) return false;
+    // The warning is another one since: the notice to read is, too.
+    if (error instanceof ApiError && error.fields.content_warning)
+      refetchServer(client, stamp.userId, stamp.generation, serverId);
+    notifyError(error, translate(servers, "error.contentNotConfirmed"));
+    return false;
+  }
+  if (!stampHolds(stamp)) return false;
+  contentAcknowledged(
+    client,
+    stamp,
+    serverId,
+    notice.of === "channel" ? notice.channelId : undefined,
+  );
+  return true;
 }
 
 /** Has every member but the owner accept the rules again (GEL-160). */

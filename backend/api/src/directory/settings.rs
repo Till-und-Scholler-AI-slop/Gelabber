@@ -57,6 +57,9 @@ pub struct ListingSettings {
     pub message_required: bool,
     /// The operator took the server out of the directory.
     pub delisted: bool,
+    /// The server is marked "18+" (GEL-264), so it cannot be listed: marking
+    /// it took it out. Taking the mark away does not list it again.
+    pub adult: bool,
     /// The first time the owner listed it.
     pub listed_at: Option<DateTime<Utc>>,
     /// The operator's reason, end date and contact while `delisted`, for
@@ -97,7 +100,7 @@ async fn load(
                 l.tag, l.tag_emoji, \
                 s.join_request_prompt AS request_prompt, \
                 s.join_message_required AS message_required, \
-                s.delisted_at IS NOT NULL AS delisted, \
+                s.delisted_at IS NOT NULL AS delisted, s.adult, \
                 l.listed_at, s.delisted_reason, s.delisted_until \
          FROM servers s LEFT JOIN server_listings l ON l.server_id = s.id \
          WHERE s.id = $1",
@@ -184,6 +187,9 @@ async fn save(
         errors.insert("listed", "required");
     }
     let listed = body.listed.unwrap_or(false);
+    if listed && member.server.adult {
+        errors.insert("listed", "adult");
+    }
     let description = validate::description(body.description.as_deref(), listed, &mut errors);
     let language = validate::language(body.language.as_deref(), &mut errors);
     let topic = validate::topic(

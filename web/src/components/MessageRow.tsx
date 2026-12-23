@@ -25,6 +25,7 @@ import { MessageContent } from "../messages/MessageContent.tsx";
 import { useMarkUnread } from "../messages/readState.ts";
 import { quickReactionsFor } from "../messages/quickReactions.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
+import { BotLabel } from "./BotLabel.tsx";
 import {
   hasText,
   setEditDraft,
@@ -51,10 +52,12 @@ import type {
   Message,
   Reply,
 } from "../messages/types.ts";
+import { useDisplaySettings } from "../messages/displaySettings.ts";
 import { asForward, asGif, asPreviewList, asReply } from "../messages/types.ts";
 import { conversationPath, shareLink } from "../messages/appLinks.ts";
 import { useOpenInApp } from "../messages/useOpenInApp.ts";
 import { plainLine, pollLine } from "../messages/system.ts";
+import { currentTimeFormat, useLocale } from "../i18n/locale.ts";
 import { spokenExcerpt } from "../messages/excerpt.ts";
 import {
   attachmentLabel,
@@ -63,7 +66,6 @@ import {
 } from "../messages/voiceMessage.ts";
 import { hidesLinkText } from "../messages/previews.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
-import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton, GifStar } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarFrame } from "./AvatarFrame.tsx";
@@ -131,6 +133,7 @@ import {
   AuthorStyles,
   BanAuthor,
   ConversationPath,
+  CountsUnread,
   Bookmarking,
   Pinning,
   FlagsToModerators,
@@ -158,6 +161,7 @@ import { translate, useT } from "../i18n/catalog.ts";
 import { blocks } from "../i18n/catalogs/blocks.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { postName } from "../forums/postName.ts";
 
 /** What a double tap leaves alone: it has a meaning of its own there. */
 const TAPPED =
@@ -170,6 +174,8 @@ type MessageRowProps = {
   arrival?: Arrival;
   mine: boolean;
   canSend: boolean;
+  /** May edit their own message; as `canSend` unless given. */
+  canEdit?: boolean;
   /** May add reactions (`add_reactions`); independent of `canSend`. */
   canReact: boolean;
   canDelete: boolean;
@@ -252,6 +258,7 @@ function MessageRowContent({
   arrival,
   mine,
   canSend: sends,
+  canEdit: edits = sends,
   canReact: reacts,
   canDelete: deletes,
   canModerate: moderates = false,
@@ -261,6 +268,7 @@ function MessageRowContent({
   onDelete,
 }: MessageRowProps) {
   const canSend = sends && !readOnly;
+  const canEdit = edits && !readOnly;
   const canReact = reacts && !readOnly;
   const canDelete = deletes && !readOnly;
   const canModerate = moderates && !readOnly;
@@ -274,10 +282,13 @@ function MessageRowContent({
   const serverEmoji = useServerEmoji();
   const mentioned = !mine && mentionsMe(message, me);
   const renderMention = useMentionRenderer(message);
+  // Its words and times are in the language and on the clock it was made in.
+  const { locale, timeFormat } = useLocale();
   const excerpt = useMemo(
     () =>
       spokenExcerpt(message, { members, roles, channels, emoji: serverEmoji }),
-    [message, members, roles, channels, serverEmoji],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `locale` and `timeFormat` remake it
+    [message, members, roles, channels, serverEmoji, locale, timeFormat],
   );
   // Kept by message id outside the row (editDrafts.ts): the row unmounts
   // when it scrolls out of the virtual window.
@@ -467,12 +478,12 @@ function MessageRowContent({
   const gif = asGif(message.gif);
   // A message that is only a picture link shows the picture alone, as an
   // image upload does (GEL-159); the edit form still has the address.
-  const linkOnly = hidesLinkText(
-    message.content,
-    asPreviewList(message.previews),
-  );
+  const previews = useDisplaySettings((state) => state.link_previews)
+    ? message.previews
+    : undefined;
+  const linkOnly = hidesLinkText(message.content, asPreviewList(previews));
   const description = (!editing && !linkOnly && excerpt) || undefined;
-  const showEdit = mine && canSend && !pending && !editing && hasText(message);
+  const showEdit = mine && canEdit && !pending && !editing && hasText(message);
   const offerReactions = canReact && !pending && !editing;
   const [taps] = useState(doubleTapGesture);
   const canReply = canSend && !pending && !editing;
@@ -500,6 +511,7 @@ function MessageRowContent({
   );
 
   const conversation = useContext(ConversationPath);
+  const counts = useContext(CountsUnread);
   const markUnread = useMarkUnread();
   const pinning = useContext(Pinning);
   const bookmarking = useContext(Bookmarking);
@@ -569,12 +581,17 @@ function MessageRowContent({
               ? () => bookmarking.remind(message.id)
               : undefined,
           // Only in a pane: leaving it ends the hold (unreadHold.ts).
-          markUnread: conversation
-            ? () =>
-                void markUnread(message.channel_id, message.id).catch((error) =>
-                  notifyError(error, translate(chat, "menu.notMarkedUnread")),
-                )
-            : undefined,
+          markUnread:
+            conversation && counts
+              ? () =>
+                  void markUnread(message.channel_id, message.id).catch(
+                    (error) =>
+                      notifyError(
+                        error,
+                        translate(chat, "menu.notMarkedUnread"),
+                      ),
+                  )
+              : undefined,
           flag: canFlag
             ? () =>
                 openReport({
@@ -933,7 +950,7 @@ function MessageRowContent({
       role="img"
       aria-label={t("bookmarks.title")}
       title={t("bookmarks.title")}
-      className="lr-message-saved"
+      className={`lr-message-saved${currentTimeFormat() === "h12" ? " is-beside-time" : ""}`}
     >
       <BookmarkIcon size={12} />
     </span>
@@ -973,7 +990,8 @@ function MessageRowContent({
         </span>
         <div className="min-w-0 flex-1">
           <span id={whoId} className="sr-only">
-            {shownAuthor}, {when}
+            {shownAuthor}
+            <BotLabel of={message.author} />, {when}
           </span>
           {poll ??
             (message.content && !linkOnly ? (
@@ -996,7 +1014,7 @@ function MessageRowContent({
           />
           <LinkPreviews
             messageId={message.id}
-            previews={message.previews}
+            previews={previews}
             canRemove={canDelete && !pending}
           />
           {pending || poll ? null : <InviteCards content={message.content} />}
@@ -1059,6 +1077,7 @@ function MessageRowContent({
               <PersonButton person={message.author} known={message.author}>
                 <StyledName style={authorStyle}>{shownAuthor}</StyledName>
               </PersonButton>
+              <BotLabel of={message.author} />
             </span>
             {authorStyle.tag ? (
               <ServerTagChip tag={authorStyle.tag} tabIndex={-1} />
@@ -1196,7 +1215,7 @@ function MessageRowContent({
         {!editing ? (
           <LinkPreviews
             messageId={message.id}
-            previews={message.previews}
+            previews={previews}
             canRemove={canDelete && !pending}
           />
         ) : null}
@@ -1445,7 +1464,10 @@ function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
       })}
     >
       <ReplyIcon size={13} />
-      <span className="lr-reply-author">{personName(reply.author)}</span>
+      <span className="lr-reply-author">
+        {personName(reply.author)}
+        <BotLabel of={reply.author} />
+      </span>
       <span className="lr-reply-excerpt">
         {summary}
         {reply.excerpt && (reply.has_attachment || reply.has_gif) ? (
@@ -1454,6 +1476,15 @@ function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
       </span>
     </button>
   );
+}
+
+/** "#allgemein" or "hilfe › Titel"; null for a direct message. */
+function originName(origin: NonNullable<Forward["origin"]>): string | null {
+  if (!origin.server_id) return null;
+  const name = origin.channel_name ?? "";
+  return origin.forum_name
+    ? postName(origin.forum_name, name)
+    : `#${starterName(name, origin.channel_starter_key)}`;
 }
 
 /** "Weitergeleitet", where from and when it was written. The place only for
@@ -1467,9 +1498,7 @@ function ForwardHeader({ forward }: { forward: Forward }) {
       <ForwardIcon size={13} />
       <span className="lr-reply-excerpt">
         {t("forward.label")}
-        {origin
-          ? ` · ${origin.server_id ? `#${starterName(origin.channel_name ?? "", origin.channel_starter_key)}` : t("forward.dm")}`
-          : null}
+        {origin ? ` · ${originName(origin) ?? t("forward.dm")}` : null}
         {" · "}
         <MessageTime at={created_at}>{formatWhen(created_at)}</MessageTime>
       </span>
@@ -1503,7 +1532,7 @@ function ForwardHeader({ forward }: { forward: Forward }) {
 function GifMessage({ gif, canStar }: { gif: Gif; canStar: boolean }) {
   return (
     <div className="lr-gif-cell lr-message-gif-cell">
-      <GifMessageButton gif={gif} reduced={useReducedMotion()} />
+      <GifMessageButton gif={gif} />
       {canStar ? (
         <GifStar
           gif={gif}

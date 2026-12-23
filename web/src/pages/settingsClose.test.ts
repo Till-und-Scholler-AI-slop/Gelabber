@@ -32,6 +32,7 @@ describe("where settings close to", () => {
       "/",
       "/s/s1",
       "/s/s1/c/c1",
+      "/s/s1/whiteboard",
       "/d",
       "/d/abc",
       "/d/friends",

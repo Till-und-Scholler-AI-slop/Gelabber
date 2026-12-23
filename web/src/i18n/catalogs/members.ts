@@ -81,6 +81,8 @@ export const members = defineCatalog(
     // For moderators: the server's search for what the member wrote (GEL-144).
     "profile.messages": "Nachrichten von {name}",
 
+    "bot.label": "Bot",
+    "bot.group": "Bots",
     "moderation.title": "Moderation",
     "moderation.kick": "Vom Server entfernen",
     "moderation.ban": "Sperren",
@@ -192,6 +194,8 @@ export const members = defineCatalog(
     "profile.opening": "Opening conversation…",
     "profile.messages": "Messages by {name}",
 
+    "bot.label": "Bot",
+    "bot.group": "Bots",
     "moderation.title": "Moderation",
     "moderation.kick": "Remove from server",
     "moderation.ban": "Ban",

@@ -16,6 +16,7 @@ use super::call_status;
 use super::channel_moves;
 use super::collapsed;
 use super::common::{self, line, paint_mid};
+use super::content_notice;
 use super::new_channel;
 use super::overlays::notify;
 use super::personal_list::{self, Personal};
@@ -30,7 +31,9 @@ use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::layout::ListSizes;
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::{AvatarFrame, Button, Popover, hairline_h, mention_badge, tooltip};
+use crate::widgets::{
+    AvatarFrame, Button, Popover, count_badge, hairline_h, mention_badge, tooltip,
+};
 
 /// What the list shows, in the web's order (servers/rows.ts).
 enum Row {
@@ -822,7 +825,7 @@ pub(super) enum Listed<'a> {
     Channel(&'a Channel),
 }
 
-/// `sidebarRows`: uncategorised text channels, the uncategorised voice
+/// `sidebarRows`: uncategorised text channels and forums, the uncategorised voice
 /// rooms under their own heading, then the categories. A category named
 /// like the heading in either language ("Sprachkanäle" or "Voice
 /// channels") takes the rooms at its top instead, so the heading does not
@@ -830,15 +833,15 @@ pub(super) enum Listed<'a> {
 /// so a channel created from one of them is uncategorised too, and deleting
 /// that category leaves them under their own heading again.
 pub(super) fn listed(detail: &gelabber_client::ServerDetail) -> Vec<Listed<'_>> {
-    let loose = |kind: ChannelKind| {
+    let loose = |voice: bool| {
         detail
             .channels
             .iter()
-            .filter(move |c| c.category_id.is_none() && c.kind == kind)
+            .filter(move |c| c.category_id.is_none() && (c.kind == ChannelKind::Voice) == voice)
     };
-    let voice: Vec<&Channel> = loose(ChannelKind::Voice).collect();
+    let voice: Vec<&Channel> = loose(true).collect();
     let home = detail.voice_home().filter(|_| !voice.is_empty());
-    let mut out: Vec<Listed<'_>> = loose(ChannelKind::Text).map(Listed::Channel).collect();
+    let mut out: Vec<Listed<'_>> = loose(false).map(Listed::Channel).collect();
     if home.is_none() && !voice.is_empty() {
         out.push(Listed::Section);
         out.extend(voice.iter().map(|c| Listed::Channel(c)));
@@ -1036,7 +1039,7 @@ fn category_link_id(category: Uuid) -> Id {
 }
 
 /// The link of `channel`'s row.
-fn row_link_id(channel: Uuid) -> Id {
+pub(super) fn row_link_id(channel: Uuid) -> Id {
     Id::unique(("channel-row", channel))
 }
 
@@ -1096,6 +1099,8 @@ struct Marks {
     live: bool,
     /// How full a voice channel with a user limit is (GEL-158).
     seats: bool,
+    /// What the channel warns of (GEL-264).
+    warning: bool,
     draft: bool,
     lock: bool,
 }
@@ -1103,7 +1108,8 @@ struct Marks {
 /// `trailingMarks` (channelRowMarks.ts): two marks at most, in this order
 /// (design review F25, GEL-512). The unread "@" and the Live say what
 /// happens now, a draft is the user's own, the lock never changes. How full
-/// a voice channel is always shows and takes the room of one.
+/// a voice channel is and what a channel warns of always show and take the
+/// room of one each.
 fn trailing_marks(has: Marks) -> Marks {
     let mut room = 2;
     let mut take = |wanted: bool| {
@@ -1116,11 +1122,13 @@ fn trailing_marks(has: Marks) -> Marks {
     let mention = take(has.mention);
     let live = take(has.live);
     take(has.seats);
+    take(has.warning);
     let draft = take(has.draft);
     Marks {
         mention,
         live,
         seats: has.seats,
+        warning: has.warning,
         draft,
         lock: take(has.lock),
     }
@@ -1225,7 +1233,7 @@ fn channel_row(
     }
     icons::paint(
         &painter,
-        if voice { Icon::Speaker } else { Icon::Hash },
+        common::channel_icon(ch.kind),
         pos2(row.left() + 10.0, row.center().y - 8.5),
         17.0,
         icon_color,
@@ -1254,12 +1262,13 @@ fn channel_row(
         mention: badge.count > 0,
         live: live && voice,
         seats: occupancy.is_some(),
+        warning: ch.content_warning.is_some(),
         draft,
         // One lock a row: that of a full channel goes before.
         lock: ch.limited && !full,
     });
     // The LIVE chip sits at the end of the link, the "@" of an unread
-    // mention (a server channel counts nothing else) before it.
+    // mention or a forum's unread replies before it.
     if marks.live {
         let chip_style = text::TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
         let block = Block::single(ui, "LIVE", chip_style, c.on_live);
@@ -1275,7 +1284,12 @@ fn channel_row(
         // Beside the hover actions, not under them (GEL-213).
         let right = actions.map_or(name_right, |a| name_right.min(a.left() - 6.0));
         let count = badge.count.min(i64::from(u32::MAX)) as u32;
-        let r = mention_badge(&painter, ui, pos2(right, row.center().y + 9.0), count, None);
+        let at = pos2(right, row.center().y + 9.0);
+        // A forum's number counts replies.
+        let r = match ch.kind {
+            ChannelKind::Forum => count_badge(&painter, ui, at, count, None),
+            _ => mention_badge(&painter, ui, at, count, None),
+        };
         name_right = r.left() - 10.0;
     }
     if let Some(Occupancy { people, limit }) = occupancy {
@@ -1362,6 +1376,20 @@ fn channel_row(
         crate::widgets::announce(&mark, egui::Role::Label, shell::channel_draft());
         mark.on_hover_text(shell::channel_draft());
         name_right = pencil.left() - 10.0;
+    }
+    if let Some(warning) = ch.content_warning {
+        // `.channel-row-warning`, a neutral `.ui-badge`.
+        let label = content_notice::label(warning);
+        let words = Block::single(ui, &label.to_uppercase(), text::CAPS, c.muted);
+        let badge = Rect::from_min_max(
+            pos2(name_right - words.width() - 12.0, row.center().y - 10.0),
+            pos2(name_right, row.center().y + 10.0),
+        );
+        painter.rect_filled(badge, corner(theme.radius.xs), c.surface);
+        paint_mid(&painter, &words, badge.left() + 6.0, badge.center().y);
+        let mark = ui.interact(badge, link_id.with("warning"), egui::Sense::hover());
+        crate::widgets::announce(&mark, egui::Role::Label, label);
+        name_right = badge.left() - 10.0;
     }
     let name = line(ui, ch.name(), style, name_color, name_right - name_left);
     paint_mid(&painter, &name, name_left, row.center().y);
@@ -2177,6 +2205,7 @@ mod tests {
             mention: true,
             live: true,
             seats: false,
+            warning: false,
             draft: true,
             lock: true,
         };
@@ -2219,6 +2248,19 @@ mod tests {
             Marks {
                 lock: false,
                 ..limited
+            }
+        );
+        // What the channel warns of likewise (GEL-264).
+        let marked = Marks {
+            warning: true,
+            ..limited
+        };
+        assert_eq!(
+            trailing_marks(marked),
+            Marks {
+                seats: true,
+                warning: true,
+                ..Marks::default()
             }
         );
     }
@@ -3058,7 +3100,7 @@ mod tests {
                 if path == "/server-banners/white" {
                     return Some(Reply::file(png.clone()));
                 }
-                if (method, path) == ("GET", "/me/themes") {
+                if (method, path) == ("GET", "/me/themes/v2") {
                     return Some(Reply::json(serde_json::json!({
                         "version": 1, "revision": 0, "active": id, "customThemes": []
                     })));
@@ -3071,7 +3113,8 @@ mod tests {
             });
             let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
             wait_until_idle(&mut h);
-            let now = crate::theme::Theme::of(&h.ctx);
+            let page = crate::theme::Theme::of(&h.ctx);
+            let now = page.sidebars.as_deref().unwrap_or(&page);
             assert_eq!(now.c.panel, theme.colors.panel, "{}", theme.id);
             let role = egui::accesskit::Role::DisclosureTriangle;
             let name = h.get_by_role_and_label(role, "Wohnzimmer").rect();

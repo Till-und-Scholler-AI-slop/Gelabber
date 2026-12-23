@@ -58,6 +58,26 @@ describe("an audit entry's text", () => {
     });
   });
 
+  it("says whose forum post was deleted, and a forum's changed tags (GEL-272)", () => {
+    expect(
+      auditText(
+        entry({
+          action: "channel.post_delete",
+          user: bob,
+          target: { id: "p1", name: "Wie viele Karten?" },
+        }),
+      ).sentence,
+    ).toBe("Ada hat den Beitrag „Wie viele Karten?“ von Bob gelöscht");
+    expect(
+      auditText(
+        entry({
+          target: { id: "c1", name: "hilfe" },
+          changes: { tags: { old: ["Technik"], new: ["Technik", "Regeln"] } },
+        }),
+      ).changes.join(),
+    ).toMatch(/Tags.*Regeln/);
+  });
+
   it("says that the welcome text changed, not to what (GEL-156)", () => {
     const changed = entry({
       action: "server.update",
@@ -411,6 +431,13 @@ describe("an audit entry's text", () => {
     expect(said("member.voice_move")).toBe(
       "Ada moved Bob to the voice channel Lounge",
     );
+  });
+
+  it("names who cleared the whiteboard (GEL-284)", () => {
+    expect(auditText(entry({ action: "server.whiteboard_clear" }))).toEqual({
+      sentence: "Ada hat das Whiteboard geleert",
+      changes: [],
+    });
   });
 
   it("says Gelöschtes Konto for a deleted actor or member", () => {

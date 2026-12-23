@@ -3,6 +3,7 @@
 // into the conversation. Opened from the rail, with Strg/⌘+I and from the
 // overview's "{n} weitere Kanäle" (inboxView.ts).
 
+import { BotLabel } from "./BotLabel.tsx";
 import { NO_SERVER_EMOJI, ServerEmojiContext } from "./serverEmojiContext.ts";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef } from "react";
@@ -18,6 +19,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { servers as serverTexts } from "../i18n/catalogs/servers.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { useContentHidden } from "../messages/hiddenContent.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { mentionRoles, type MentionMember } from "../messages/mentions.ts";
 import { useMuteClock } from "../messages/notificationSettings.ts";
@@ -33,13 +35,7 @@ import { starterName } from "../servers/starterNames.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
 import { confirmWithUndo, useMarkEverythingRead } from "./confirmedActions.ts";
-import {
-  CheckCheckIcon,
-  CheckIcon,
-  CloseIcon,
-  HashIcon,
-  SpeakerIcon,
-} from "./Icons.tsx";
+import { CheckCheckIcon, CheckIcon, CloseIcon } from "./Icons.tsx";
 import {
   closeInbox,
   showInbox,
@@ -59,6 +55,8 @@ import { shellShortcut } from "./shellShortcuts.ts";
 import { notifyError } from "./toasts.ts";
 import { nextChipIndex } from "./ui/chipKeys.ts";
 import "./inbox.css";
+import { ChannelIcon } from "./ChannelIcon.tsx";
+import { postName } from "../forums/postName.ts";
 
 export function InboxPanel() {
   const t = useT(shell);
@@ -229,10 +227,14 @@ function MentionRow({
   dms: readonly Conversation[];
 }) {
   const t = useT(shell);
+  const ts = useT(serverTexts);
   const me = useUserId();
   const self = useSession((state) => state.user);
   const nameOf = useConversationName();
   const { message } = mention;
+  const hidden = useContentHidden(
+    mention.server_id && (mention.forum_id ?? message.channel_id),
+  );
   const dm =
     mention.server_id === null
       ? dms.find((row) => row.id === message.channel_id)
@@ -274,19 +276,34 @@ function MentionRow({
     ) : (
       <span className="inbox-where">
         <span className="inbox-where__place">
-          {mention.channel_kind === "voice" ? (
-            <SpeakerIcon size={14} />
-          ) : (
-            <HashIcon size={14} />
-          )}
-          {starterName(mention.channel_name ?? "", mention.channel_starter_key)}
+          <ChannelIcon
+            kind={
+              mention.channel_kind === "voice"
+                ? "voice"
+                : mention.channel_kind === "post"
+                  ? "forum"
+                  : "text"
+            }
+            size={14}
+          />
+          {mention.forum_name
+            ? postName(mention.forum_name, mention.channel_name ?? "")
+            : starterName(
+                mention.channel_name ?? "",
+                mention.channel_starter_key,
+              )}
         </span>
         <span className="inbox-where__detail">
           {mention.server_name ?? detail?.name ?? ""}
         </span>
       </span>
     );
-  const body = (
+  const body = hidden ? (
+    <>
+      {where}
+      <span className="inbox-mention__text">{ts("contentNotice.hidden")}</span>
+    </>
+  ) : (
     <>
       {where}
       <span className="inbox-mention__message">
@@ -300,6 +317,7 @@ function MentionRow({
           <span className="inbox-mention__top">
             <span className="inbox-mention__author">
               {personName(message.author)}
+              <BotLabel of={message.author} />
             </span>
             <time
               dateTime={message.created_at}
@@ -491,10 +509,11 @@ function UnreadSection({
                     url={entry.avatar ?? null}
                     decorative
                   />
-                ) : entry.kind === "voice" ? (
-                  <SpeakerIcon size={16} />
                 ) : (
-                  <HashIcon size={16} />
+                  <ChannelIcon
+                    kind={entry.kind === "post" ? "forum" : entry.kind}
+                    size={16}
+                  />
                 )}
               </span>
               <span className="inbox-unread__name">{entry.name}</span>

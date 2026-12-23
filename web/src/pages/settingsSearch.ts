@@ -85,6 +85,12 @@ const SECTIONS: readonly Section[] = [
     keywords: "appearance.view",
   },
   {
+    area: "appearance",
+    section: "messages",
+    name: named(settings, "appearance.messages"),
+    keywords: "appearance.messages",
+  },
+  {
     area: "audio",
     section: "input",
     name: named(voiceSettings, "input.microphone"),

@@ -20,11 +20,14 @@ export const settingsSearch = defineCatalog(
     feedback: "Rückmeldung, Fehler melden, Idee",
     blocked: "Blockieren, Blockliste",
     appearance: "Aussehen, Design",
-    "appearance.language": "Deutsch, Englisch",
+    "appearance.language":
+      "Deutsch, Englisch, Zeitformat, Uhrzeit, 12 Stunden, 24 Stunden, AM, PM",
     "appearance.colorScheme":
       "Theme, Design, Hell, Dunkel, Heller Modus, Dunkler Modus",
     "appearance.view":
       "Textgröße, Schriftgröße, Zoom, Kompakt, Animationen, Weniger Bewegung, App-Symbol, Logo, Datensparen, Bilder verkleinern",
+    "appearance.messages":
+      "GIFs, Automatisch abspielen, Link-Vorschau, Reaktionen ausblenden",
     chat: "Nachrichten schreiben, Smileys, Emoticons, Tippanzeige, Spoiler",
     themes: "Farben, Farbpaletten, Design",
     audio: "Ton, Lautstärke, Headset, Kopfhörer",
@@ -68,11 +71,13 @@ export const settingsSearch = defineCatalog(
     feedback: "Report a bug, idea",
     blocked: "Block list",
     appearance: "Look, design",
-    "appearance.language": "German, English",
+    "appearance.language":
+      "German, English, time format, clock, 12-hour, 24-hour, am, pm",
     "appearance.colorScheme":
       "Theme, light, dark, light mode, dark mode, color scheme",
     "appearance.view":
       "Text size, font size, zoom, compact, animations, reduced motion, app icon, logo, data saver, smaller images",
+    "appearance.messages": "GIFs, autoplay, link previews, hide reactions",
     chat: "Writing messages, smileys, emoticons, typing indicator, spoilers",
     themes: "Colours, colors, palettes",
     audio: "Sound, volume, headset, headphones",

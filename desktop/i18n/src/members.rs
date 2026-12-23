@@ -14,6 +14,9 @@ crate::strings! {
     card_away = "Abwesend" | "Away";
     /// A deactivated account's row and card (GEL-287).
     deactivated = "Deaktiviert" | "Deactivated";
+    /// After a bot's name, and the member list's group of them (GEL-292).
+    bot = "Bot" | "Bot";
+    bots = "Bots" | "Bots";
 
     /// The badges of a profile card (GEL-106): name, what it means on a
     /// card, and in the settings how one gets it.

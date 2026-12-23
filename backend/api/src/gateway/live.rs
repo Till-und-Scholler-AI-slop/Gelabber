@@ -168,7 +168,7 @@ fn conn_index_key(user_id: Uuid) -> String {
 /// The account's manual mode (#590) as one letter (`i`, `d`, `v`), with the
 /// mode's end as its expiry; no key is automatic. `users.presence_mode` is
 /// the record, this the copy the presence scripts read.
-fn mode_key(user_id: Uuid) -> String {
+pub(super) fn mode_key(user_id: Uuid) -> String {
     format!("{REDIS_PREFIX}p:m:{user_id}")
 }
 
@@ -1087,6 +1087,35 @@ impl Gateway {
             },
         )
         .await
+    }
+
+    /// Tell whoever has the forum or the post open that the post is new,
+    /// changed or, `gone`, deleted (GEL-272). A deletion takes the post's
+    /// topic from its sockets at any moment after it, so that goes to every
+    /// socket on the server that may see the forum.
+    pub async fn publish_post(
+        &self,
+        server_id: Uuid,
+        forum_id: Uuid,
+        post_id: Uuid,
+        gone: bool,
+    ) -> Result<(), ApiError> {
+        let frame = ServerFrame::Post {
+            s: server_id,
+            c: forum_id,
+            p: post_id,
+            x: gone,
+        };
+        if gone {
+            return self
+                .publish_live(LiveTopic::Presence(server_id), &frame)
+                .await;
+        }
+        for channel in [forum_id, post_id] {
+            self.publish_live(LiveTopic::Typing(channel), &frame)
+                .await?;
+        }
+        Ok(())
     }
 
     pub async fn stop_typing(

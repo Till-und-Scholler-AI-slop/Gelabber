@@ -28,6 +28,7 @@ import {
   statusPatch,
   type StatusDraft,
 } from "../profile/status.ts";
+import { BOTS_MAX } from "../servers/rules.ts";
 import { holdSentence } from "../servers/timeout.ts";
 import { PasskeyPromptError } from "./passkeys.ts";
 import { normaliseUsername, validateUsername } from "./username.ts";
@@ -40,6 +41,7 @@ import type {
   ProfilePatch,
   User,
 } from "./types.ts";
+import { forums } from "../i18n/catalogs/forums.ts";
 
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
@@ -406,6 +408,7 @@ export function validateCardForm(
 }
 
 type FieldName =
+  | "tag_ids"
   | "email"
   | "password"
   | "current_password"
@@ -506,6 +509,7 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   reason: "fieldLabel.reason",
   description: "fieldLabel.description",
   topic: "fieldLabel.topic",
+  tag_ids: "fieldLabel.tagIds",
   welcome_text: "fieldLabel.welcomeText",
   rules_text: "fieldLabel.rulesText",
   tag: "fieldLabel.tag",
@@ -875,10 +879,16 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.blocksFull");
     case "gif_favourites_full":
       return translate(auth, "error.gifFavouritesFull");
+    case "whiteboard_full":
+      return translate(servers, "whiteboard.full");
     case "scheduled_full":
       return translate(chat, "error.scheduledFull");
     case "pins_full":
       return translate(chat, "error.pinsFull");
+    case "post_closed":
+      return translate(forums, "error.postClosed");
+    case "forum_tags_full":
+      return translate(forums, "error.tagsFull");
     case "bookmarks_full":
       return translate(chat, "error.bookmarksFull");
     case "events_full":
@@ -889,6 +899,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.roleHierarchy");
     case "permission_not_held":
       return translate(auth, "error.permissionNotHeld");
+    case "bots_full":
+      return translate(auth, "error.botsFull", { max: BOTS_MAX });
     case "own_manage_server":
       return translate(auth, "error.ownManageServer");
     case "administrator_owner_only":

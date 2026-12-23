@@ -20,6 +20,7 @@ use super::protocol::{
     CatchUp, Event, EventDraft, LiveLimit, LiveTopic, Moderated, REDIS_PREFIX, RemovalReason,
     Roster, ServerFrame, SigEvent, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
 };
+use super::whiteboard::{WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::EndReason;
 use crate::error::ApiError;
 use crate::servers::permissions::Permissions;
@@ -162,6 +163,8 @@ pub(super) struct Socket {
     /// ([`Gateway::history_from`]). Refreshed by every access check.
     groups: HashMap<Uuid, chrono::DateTime<chrono::Utc>>,
     pub(super) voice_rosters: HashMap<Uuid, Roster>,
+    /// The servers whose whiteboard is open on this socket (GEL-284).
+    pub(super) whiteboards: HashSet<Uuid>,
     /// Channels this socket started typing in (`server`, `channel`).
     typing: HashSet<(Uuid, Uuid)>,
     pub(super) topics: HashSet<Topic>,
@@ -180,7 +183,7 @@ pub(super) struct Socket {
     catching_up: HashMap<Topic, Vec<Event>>,
     /// What the client said it knows (`/ws?knows=…`, [`crate::knows`]).
     /// remove in v0.33.
-    knows: crate::knows::Knows,
+    pub(super) knows: crate::knows::Knows,
     pub(super) tx: mpsc::Sender<ServerFrame>,
 }
 
@@ -210,6 +213,22 @@ impl Socket {
             || channel
                 .and_then(|id| self.rooms.get(&id))
                 .is_some_and(|seat| seat.server_id == server)
+    }
+
+    /// Lets `server` go unless a topic, a voice seat or the open whiteboard
+    /// still needs its membership recheck.
+    pub(super) fn release(&mut self, server: Uuid) {
+        if self.scopes.values().any(|sid| *sid == server)
+            || self.rooms.values().any(|seat| seat.server_id == server)
+            || self.whiteboards.contains(&server)
+        {
+            return;
+        }
+        self.servers.remove(&server);
+        self.dms.remove(&server);
+        self.groups.remove(&server);
+        self.access.remove(&server);
+        self.voice_rosters.remove(&server);
     }
 
     /// Ends the socket for an overflow, unless it is ending already.
@@ -292,6 +311,7 @@ impl ConnTable {
                 dms: HashSet::new(),
                 groups: HashMap::new(),
                 voice_rosters: HashMap::new(),
+                whiteboards: HashSet::new(),
                 typing: HashSet::new(),
                 topics: HashSet::new(),
                 epochs: HashMap::new(),
@@ -431,15 +451,8 @@ impl ConnTable {
         if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
             socket.topics.remove(&topic);
             socket.catching_up.remove(&topic);
-            if let Some(server) = socket.scopes.remove(&topic)
-                && !socket.scopes.values().any(|sid| *sid == server)
-                && !socket.rooms.values().any(|seat| seat.server_id == server)
-            {
-                socket.servers.remove(&server);
-                socket.dms.remove(&server);
-                socket.groups.remove(&server);
-                socket.access.remove(&server);
-                socket.voice_rosters.remove(&server);
+            if let Some(server) = socket.scopes.remove(&topic) {
+                socket.release(server);
             }
         }
     }
@@ -561,6 +574,9 @@ impl Gateway {
                 warn!(error = err.code(), "voice leave on detach failed");
             }
         }
+        for server in socket.whiteboards {
+            self.hide_cursor(server, socket.user_id).await;
+        }
         Some((socket.user_id, socket.servers, socket.typing))
     }
 
@@ -648,7 +664,7 @@ impl Gateway {
         reason: &'static str,
         only_if_held: bool,
     ) -> Option<Uuid> {
-        let (user_id, rooms, typing) = {
+        let (user_id, rooms, typing, whiteboard) = {
             let mut sockets = self.connections.inner.sockets.write().await;
             let socket = sockets.get_mut(&id)?;
             if only_if_held && !socket.access.contains_key(&server_id) {
@@ -660,6 +676,7 @@ impl Gateway {
             socket.groups.remove(&server_id);
             socket.scopes.retain(|_, sid| *sid != server_id);
             socket.voice_rosters.remove(&server_id);
+            let whiteboard = socket.whiteboards.remove(&server_id);
             socket.topics.remove(&Topic::Server(server_id));
             socket.catching_up.remove(&Topic::Server(server_id));
             for channel_id in channel_ids {
@@ -682,8 +699,11 @@ impl Gateway {
                 socket.typing.remove(pair);
             }
             socket.send(ServerFrame::error(reason, Some(server_id), None));
-            (socket.user_id, rooms, typing)
+            (socket.user_id, rooms, typing, whiteboard)
         };
+        if whiteboard {
+            self.hide_cursor(server_id, user_id).await;
+        }
         for cid in rooms {
             if let Err(err) = self.leave_voice(id, user_id, server_id, cid).await {
                 warn!(error = err.code(), "voice cleanup failed");
@@ -930,9 +950,17 @@ impl Gateway {
                 socket.hears_voice(*s, Some(*c))
             }
             ServerFrame::Presence { s, .. } => socket.servers.contains(s),
+            ServerFrame::Whiteboard(WhiteboardFrame { s, .. })
+            | ServerFrame::WhiteboardCursor(WhiteboardCursor { s, .. }) => {
+                socket.whiteboards.contains(s)
+            }
             ServerFrame::Typing { c, .. } | ServerFrame::Pin { c, .. } => {
                 socket.topics.contains(&Topic::Channel(*c))
             }
+            ServerFrame::Post { s, x: true, .. } => socket.servers.contains(s),
+            ServerFrame::Post { c, p, .. } => [c, p]
+                .into_iter()
+                .any(|id| socket.topics.contains(&Topic::Channel(*id))),
             _ => true,
         }
     }
@@ -1230,22 +1258,35 @@ impl Gateway {
     /// which would otherwise keep its last bodies. Call it after the delete,
     /// which also removed the channel's queued outbox rows, has committed.
     /// Best effort.
-    pub async fn drop_channel_log(&self, channel_id: Uuid) {
-        let topic = Topic::Channel(channel_id);
-        let dropped = self
-            .connections
-            .with_conn(|mut conn| async move {
-                redis::cmd("DEL")
-                    .arg(topic.seq_key())
-                    .arg(topic.log_key())
-                    .arg(topic.epoch_key())
-                    .arg(topic.delivery_key())
-                    .query_async::<()>(&mut conn)
-                    .await
-            })
-            .await;
-        if let Err(err) = dropped {
-            warn!(error = %err, %channel_id, "deleted channel's realtime keys not dropped");
+    pub async fn drop_channel_logs(&self, channel_ids: &[Uuid]) {
+        for some in channel_ids.chunks(500) {
+            let keys: Vec<String> = some
+                .iter()
+                .map(|id| Topic::Channel(*id))
+                .flat_map(|topic| {
+                    [
+                        topic.seq_key(),
+                        topic.log_key(),
+                        topic.epoch_key(),
+                        topic.delivery_key(),
+                    ]
+                })
+                .collect();
+            let dropped = self
+                .connections
+                .with_conn(|mut conn| {
+                    let keys = keys.clone();
+                    async move {
+                        redis::cmd("DEL")
+                            .arg(keys)
+                            .query_async::<()>(&mut conn)
+                            .await
+                    }
+                })
+                .await;
+            if let Err(err) = dropped {
+                warn!(error = %err, channels = some.len(), "deleted channels' realtime keys not dropped");
+            }
         }
     }
 
@@ -1697,6 +1738,25 @@ impl Gateway {
     ) -> Result<(), ApiError> {
         let raw = serde_json::to_string(frame)
             .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
+        self.publish_user_raw(user, raw).await
+    }
+
+    /// [`Self::publish_user`] for a frame about a post (GEL-272): only the
+    /// sockets that know forums get it. remove in v0.33 (`crate::knows`).
+    pub async fn publish_post_user(
+        &self,
+        user: Uuid,
+        frame: &super::protocol::UserFrame,
+    ) -> Result<(), ApiError> {
+        let mut value = serde_json::to_value(frame)
+            .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
+        if let Some(fields) = value.as_object_mut() {
+            fields.insert("post".to_owned(), serde_json::Value::Bool(true));
+        }
+        self.publish_user_raw(user, value.to_string()).await
+    }
+
+    async fn publish_user_raw(&self, user: Uuid, raw: String) -> Result<(), ApiError> {
         self.connections.ensure_subscriber();
         let channel = format!("{USER_PREFIX}{user}");
         self.connections
@@ -1983,7 +2043,7 @@ mod resilience_tests {
             .await
             .unwrap();
         g.revoke_channel(s, c).await.unwrap();
-        g.drop_channel_log(c).await;
+        g.drop_channel_logs(&[c]).await;
         // Redis hands a subscriber the messages in the order it ran their
         // PUBLISH: everything the revoke published comes before this.
         let mut conn = client.get_multiplexed_async_connection().await.unwrap();

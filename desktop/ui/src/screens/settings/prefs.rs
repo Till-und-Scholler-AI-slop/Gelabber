@@ -405,6 +405,10 @@ pub struct Prefs {
     /// [`CAMERA_BACKGROUNDS`].
     pub camera_background: String,
     pub echo_cancellation: bool,
+    /// "Echo-Unterdrückung für den ganzen Systemton" and
+    /// "System-Tonverarbeitung umgehen" (GEL-263, Windows).
+    pub system_echo: bool,
+    pub raw_microphone: bool,
     pub noise_suppression: bool,
     pub auto_gain_control: bool,
     pub output_volume: f64,
@@ -419,6 +423,10 @@ pub struct Prefs {
     pub live_ducking: bool,
     pub live_ducking_strength: DuckingStrength,
     pub live_ducking_own: bool,
+    /// "Andere Programme leiser stellen, wenn jemand spricht" (GEL-263,
+    /// Windows and Linux).
+    pub program_ducking: bool,
+    pub program_ducking_strength: DuckingStrength,
     /// "Vorschaubild zeigen" (GEL-222).
     pub live_preview: bool,
     /// "Neue Lives automatisch ansehen" (GEL-222).
@@ -490,7 +498,10 @@ pub struct Prefs {
     pub only_with_picture: bool,
     /// "Technische Angaben" on every large picture.
     pub picture_stats: bool,
-    /// The account's last theme, painted at start before /me/themes answers.
+    /// This device's own theme (GEL-220), which wins over the account's
+    /// until it is switched off; `None` follows the account.
+    pub device_theme: Option<String>,
+    /// The last theme shown, painted at start before /me/themes answers.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
     /// signed out (the web's `localStorage["gelabber.locale"]`).
@@ -512,6 +523,10 @@ pub struct Prefs {
     /// server or all DMs (GEL-137; the web's
     /// `localStorage["gelabber.search.conversationOnly"]`).
     pub search_conversation_only: bool,
+    /// Every forum lists its newest posts first instead of the last
+    /// answered ones (GEL-272; the web's
+    /// `localStorage["gelabber.forum.sort"]`).
+    pub newest_posts_first: bool,
     /// The chat's videos (GEL-271), all of them together: their loudness
     /// 0 to 1, whether they are muted, and their speed, one of
     /// `gelabber_call::VIDEO_SPEEDS` (the web's
@@ -540,6 +555,8 @@ impl Default for Prefs {
             camera_preview: true,
             camera_background: "off".into(),
             echo_cancellation: true,
+            system_echo: false,
+            raw_microphone: false,
             noise_suppression: true,
             auto_gain_control: true,
             output_volume: 1.0,
@@ -551,6 +568,8 @@ impl Default for Prefs {
             live_ducking: false,
             live_ducking_strength: DuckingStrength::default(),
             live_ducking_own: false,
+            program_ducking: false,
+            program_ducking_strength: DuckingStrength::default(),
             live_preview: false,
             auto_watch_lives: false,
             spatial_audio: false,
@@ -587,6 +606,7 @@ impl Default for Prefs {
             hide_own_picture: false,
             only_with_picture: false,
             picture_stats: false,
+            device_theme: None,
             theme: None,
             locale: None,
             whats_new_seen: None,
@@ -594,6 +614,7 @@ impl Default for Prefs {
             trusted_domains: Vec::new(),
             sign_out_unasked: false,
             search_conversation_only: false,
+            newest_posts_first: false,
             video_volume: 1.0,
             video_muted: false,
             video_speed: 1.0,
@@ -630,6 +651,8 @@ impl Prefs {
         let d = Self::default();
         *self = Self {
             echo_cancellation: d.echo_cancellation,
+            system_echo: d.system_echo,
+            raw_microphone: d.raw_microphone,
             noise_suppression: d.noise_suppression,
             auto_gain_control: d.auto_gain_control,
             output_volume: d.output_volume,
@@ -640,6 +663,8 @@ impl Prefs {
             live_ducking: d.live_ducking,
             live_ducking_strength: d.live_ducking_strength,
             live_ducking_own: d.live_ducking_own,
+            program_ducking: d.program_ducking,
+            program_ducking_strength: d.program_ducking_strength,
             live_preview: d.live_preview,
             auto_watch_lives: d.auto_watch_lives,
             processing_mode: d.processing_mode,
@@ -699,6 +724,8 @@ impl Prefs {
             audio_output_id: s("audioOutputId", ""),
             video_input_id: s("videoInputId", ""),
             echo_cancellation: b("echoCancellation", d.echo_cancellation),
+            system_echo: b("systemEcho", d.system_echo),
+            raw_microphone: b("rawMicrophone", d.raw_microphone),
             noise_suppression: b("noiseSuppression", d.noise_suppression),
             auto_gain_control: b("autoGainControl", d.auto_gain_control),
             output_volume: n("outputVolume", d.output_volume).clamp(0.0, 4.0),
@@ -714,6 +741,8 @@ impl Prefs {
             live_ducking: b("liveDucking", d.live_ducking),
             live_ducking_strength: DuckingStrength::parse(&s("liveDuckingStrength", "")),
             live_ducking_own: b("liveDuckingOwn", d.live_ducking_own),
+            program_ducking: b("programDucking", d.program_ducking),
+            program_ducking_strength: DuckingStrength::parse(&s("programDuckingStrength", "")),
             live_preview: b("livePreview", d.live_preview),
             auto_watch_lives: b("autoWatchLives", d.auto_watch_lives),
             spatial_audio: b("spatialAudio", d.spatial_audio),
@@ -786,6 +815,10 @@ impl Prefs {
             hide_own_picture: b("hideOwnPicture", d.hide_own_picture),
             only_with_picture: b("onlyWithPicture", d.only_with_picture),
             picture_stats: b("pictureStats", d.picture_stats),
+            device_theme: v
+                .get("deviceTheme")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -813,6 +846,7 @@ impl Prefs {
                 }),
             sign_out_unasked: b("signOutUnasked", d.sign_out_unasked),
             search_conversation_only: b("searchConversationOnly", d.search_conversation_only),
+            newest_posts_first: b("newestPostsFirst", d.newest_posts_first),
             video_volume: n("videoVolume", d.video_volume).clamp(0.0, 1.0),
             video_muted: b("videoMuted", d.video_muted),
             // `isPlaybackSpeed`: another number is the default.
@@ -849,6 +883,8 @@ impl Prefs {
         put("audioOutputId", json!(self.audio_output_id));
         put("videoInputId", json!(self.video_input_id));
         put("echoCancellation", json!(self.echo_cancellation));
+        put("systemEcho", json!(self.system_echo));
+        put("rawMicrophone", json!(self.raw_microphone));
         put("noiseSuppression", json!(self.noise_suppression));
         put("autoGainControl", json!(self.auto_gain_control));
         put("outputVolume", json!(self.output_volume));
@@ -863,6 +899,11 @@ impl Prefs {
             json!(self.live_ducking_strength.as_str()),
         );
         put("liveDuckingOwn", json!(self.live_ducking_own));
+        put("programDucking", json!(self.program_ducking));
+        put(
+            "programDuckingStrength",
+            json!(self.program_ducking_strength.as_str()),
+        );
         put("livePreview", json!(self.live_preview));
         put("autoWatchLives", json!(self.auto_watch_lives));
         put("spatialAudio", json!(self.spatial_audio));
@@ -918,9 +959,13 @@ impl Prefs {
             "searchConversationOnly",
             json!(self.search_conversation_only),
         );
+        put("newestPostsFirst", json!(self.newest_posts_first));
         put("videoVolume", json!(self.video_volume));
         put("videoMuted", json!(self.video_muted));
         put("videoSpeed", json!(self.video_speed));
+        if let Some(id) = &self.device_theme {
+            put("deviceTheme", json!(id));
+        }
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -1284,6 +1329,8 @@ mod tests {
         };
         let mut p = Prefs {
             echo_cancellation: !d.echo_cancellation,
+            system_echo: !d.system_echo,
+            raw_microphone: !d.raw_microphone,
             noise_suppression: !d.noise_suppression,
             auto_gain_control: !d.auto_gain_control,
             output_volume: 0.3,
@@ -1294,6 +1341,8 @@ mod tests {
             live_ducking: !d.live_ducking,
             live_ducking_strength: DuckingStrength::Strong,
             live_ducking_own: !d.live_ducking_own,
+            program_ducking: !d.program_ducking,
+            program_ducking_strength: DuckingStrength::Strong,
             live_preview: !d.live_preview,
             auto_watch_lives: !d.auto_watch_lives,
             processing_mode: "original".into(),
@@ -1345,6 +1394,10 @@ mod tests {
             dm_preview: false,
             input_gain: 1.5,
             spatial_audio: true,
+            system_echo: true,
+            raw_microphone: true,
+            program_ducking: true,
+            program_ducking_strength: DuckingStrength::Strong,
             live_ducking: true,
             live_ducking_strength: DuckingStrength::Light,
             live_ducking_own: true,
@@ -1370,6 +1423,7 @@ mod tests {
             trusted_domains: vec!["a.example".into(), "example.org".into()],
             sign_out_unasked: true,
             search_conversation_only: true,
+            newest_posts_first: true,
             emoticons: true,
             spoilers: Spoilers::Moderated,
             video_volume: 0.4,
@@ -1408,6 +1462,8 @@ mod tests {
         assert_eq!(p.to_json()["dmPreview"], false);
         // Off until someone asks for them (GEL-201, GEL-194).
         assert!(!partial.open_conversation_sound && !partial.spatial_audio);
+        // The system's sound stays alone until someone asks (GEL-263).
+        assert!(!partial.system_echo && !partial.raw_microphone && !partial.program_ducking);
         // The floating view floats top right, small, until chosen otherwise.
         assert!(partial.live_float);
         assert!(partial.camera_preview);
@@ -1424,6 +1480,7 @@ mod tests {
         assert!(partial.trusted_domains.is_empty());
         assert!(!partial.sign_out_unasked);
         assert!(!partial.search_conversation_only);
+        assert!(!partial.newest_posts_first);
         assert!(!partial.emoticons);
         assert_eq!(partial.spoilers, Spoilers::Click);
         // Videos play at full loudness and at 1x until chosen otherwise; a

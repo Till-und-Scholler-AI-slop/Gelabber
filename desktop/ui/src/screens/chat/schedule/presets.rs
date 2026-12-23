@@ -1,9 +1,10 @@
 //! The times the menu beside "Senden" offers.
 
 use chrono::{DateTime, Datelike, Days, Duration, NaiveDate, TimeZone, Utc};
-use gelabber_i18n::chat as texts;
+use gelabber_i18n::{chat as texts, intl};
 
 use super::super::calendar::on_the_clock;
+use super::super::time::fields;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
@@ -13,11 +14,13 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub fn label(self) -> &'static str {
+    /// Names it with the time of day it is `at`, on the account's clock.
+    pub fn label<Tz: TimeZone>(self, at: &DateTime<Tz>) -> String {
+        let time = intl::format_time(&fields(at.clone()));
         match self {
-            Self::InHour => texts::schedule_in_hour(),
-            Self::Tomorrow => texts::schedule_tomorrow(),
-            Self::Monday => texts::schedule_monday(),
+            Self::InHour => texts::schedule_in_hour().to_owned(),
+            Self::Tomorrow => texts::schedule_tomorrow(&time),
+            Self::Monday => texts::schedule_monday(&time),
         }
     }
 }
@@ -50,10 +53,7 @@ fn ahead(now: DateTime<Utc>, by: Duration) -> DateTime<Utc> {
 
 /// The times a reminder of a message offers (GEL-120): tomorrow is the
 /// next day at 9:00 on the clock of `zone`.
-pub fn reminders<Tz: TimeZone>(
-    now: DateTime<Utc>,
-    zone: &Tz,
-) -> Vec<(&'static str, DateTime<Utc>)> {
+pub fn reminders<Tz: TimeZone>(now: DateTime<Utc>, zone: &Tz) -> Vec<(String, DateTime<Utc>)> {
     let tomorrow = now.with_timezone(zone).date_naive().succ_opt();
     let nine = tomorrow.and_then(|day| at_nine(day, zone));
     [
@@ -61,9 +61,9 @@ pub fn reminders<Tz: TimeZone>(
         (texts::schedule_in_hour(), Duration::hours(1)),
         (texts::bookmarks_in_3_hours(), Duration::hours(3)),
     ]
-    .map(|(label, by)| (label, ahead(now, by)))
+    .map(|(label, by)| (label.to_owned(), ahead(now, by)))
     .into_iter()
-    .chain(nine.map(|at| (texts::schedule_tomorrow(), at.to_utc())))
+    .chain(nine.map(|at| (Preset::Tomorrow.label(&at), at.to_utc())))
     .collect()
 }
 
@@ -124,12 +124,12 @@ pub(super) mod tests {
     }
 
     /// Each entry's label, what the clock shows then and what is sent.
-    fn menu(now: &str) -> Vec<(&'static str, String, String)> {
+    fn menu(now: &str) -> Vec<(String, String, String)> {
         presets(now.parse().unwrap(), &Berlin)
             .into_iter()
             .map(|(preset, at)| {
                 let sent = at.to_utc().format("%m-%dT%H:%MZ").to_string();
-                (preset.label(), clock(&at), sent)
+                (preset.label(&at), clock(&at), sent)
             })
             .collect()
     }
@@ -138,8 +138,8 @@ pub(super) mod tests {
         at.naive_local().format("%a %d.%m. %H:%M").to_string()
     }
 
-    fn row(label: &'static str, shown: &str, sent: &str) -> (&'static str, String, String) {
-        (label, shown.into(), sent.into())
+    fn row(label: &str, shown: &str, sent: &str) -> (String, String, String) {
+        (label.into(), shown.into(), sent.into())
     }
 
     /// Tomorrow at 9:00 stays 9:00 over the night the clocks change.
@@ -154,10 +154,10 @@ pub(super) mod tests {
         assert_eq!(
             sent("2026-12-16T13:20:45Z"),
             [
-                ("In 30 Minuten", "12-16T13:50Z".into()),
-                ("In 1 Stunde", "12-16T14:20Z".into()),
-                ("In 3 Stunden", "12-16T16:20Z".into()),
-                ("Morgen um 9:00", "12-17T08:00Z".into()),
+                ("In 30 Minuten".into(), "12-16T13:50Z".into()),
+                ("In 1 Stunde".into(), "12-16T14:20Z".into()),
+                ("In 3 Stunden".into(), "12-16T16:20Z".into()),
+                ("Morgen um 09:00".into(), "12-17T08:00Z".into()),
             ]
         );
         let summer = sent("2026-10-24T12:00:00Z");
@@ -171,8 +171,8 @@ pub(super) mod tests {
             menu(now),
             [
                 row("In 1 Stunde", "Wed 16.12. 15:20", "12-16T14:20Z"),
-                row("Morgen um 9:00", "Thu 17.12. 09:00", "12-17T08:00Z"),
-                row("Montag um 9:00", "Mon 21.12. 09:00", "12-21T08:00Z"),
+                row("Morgen um 09:00", "Thu 17.12. 09:00", "12-17T08:00Z"),
+                row("Montag um 09:00", "Mon 21.12. 09:00", "12-21T08:00Z"),
             ]
         );
         let _english = on_this_thread(Locale::En);
@@ -180,8 +180,37 @@ pub(super) mod tests {
             menu(now),
             [
                 row("In 1 hour", "Wed 16.12. 15:20", "12-16T14:20Z"),
-                row("Tomorrow at 9:00", "Thu 17.12. 09:00", "12-17T08:00Z"),
-                row("Monday at 9:00", "Mon 21.12. 09:00", "12-21T08:00Z"),
+                row("Tomorrow at 09:00", "Thu 17.12. 09:00", "12-17T08:00Z"),
+                row("Monday at 09:00", "Mon 21.12. 09:00", "12-21T08:00Z"),
+            ]
+        );
+    }
+
+    /// GEL-260: both menus name the time on the account's clock.
+    #[test]
+    fn the_times_are_named_on_a_twelve_hour_clock() {
+        let _clock = intl::clock_on_this_thread(intl::TimeFormat::H12);
+        let now = "2026-12-16T13:20:45Z";
+        let names = || {
+            let menu = menu(now).into_iter().skip(1).map(|(label, ..)| label);
+            let reminder = reminders(now.parse().unwrap(), &Berlin).pop().unwrap().0;
+            menu.chain([reminder]).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(),
+            [
+                "Morgen um 9:00 AM",
+                "Montag um 9:00 AM",
+                "Morgen um 9:00 AM"
+            ]
+        );
+        let _english = on_this_thread(Locale::En);
+        assert_eq!(
+            names(),
+            [
+                "Tomorrow at 9:00 am",
+                "Monday at 9:00 am",
+                "Tomorrow at 9:00 am"
             ]
         );
     }
@@ -190,7 +219,7 @@ pub(super) mod tests {
     fn on_a_sunday_tomorrow_is_the_monday() {
         assert_eq!(
             menu("2026-12-20T10:00:00Z")[1..],
-            [row("Morgen um 9:00", "Mon 21.12. 09:00", "12-21T08:00Z")]
+            [row("Morgen um 09:00", "Mon 21.12. 09:00", "12-21T08:00Z")]
         );
     }
 
@@ -202,8 +231,8 @@ pub(super) mod tests {
             menu("2026-12-20T23:30:00Z"),
             [
                 row("In 1 Stunde", "Mon 21.12. 01:30", "12-21T00:30Z"),
-                row("Morgen um 9:00", "Tue 22.12. 09:00", "12-22T08:00Z"),
-                row("Montag um 9:00", "Mon 28.12. 09:00", "12-28T08:00Z"),
+                row("Morgen um 09:00", "Tue 22.12. 09:00", "12-22T08:00Z"),
+                row("Montag um 09:00", "Mon 28.12. 09:00", "12-28T08:00Z"),
             ]
         );
     }
@@ -214,8 +243,8 @@ pub(super) mod tests {
             menu("2026-12-31T22:30:00Z"),
             [
                 row("In 1 Stunde", "Fri 01.01. 00:30", "12-31T23:30Z"),
-                row("Morgen um 9:00", "Fri 01.01. 09:00", "01-01T08:00Z"),
-                row("Montag um 9:00", "Mon 04.01. 09:00", "01-04T08:00Z"),
+                row("Morgen um 09:00", "Fri 01.01. 09:00", "01-01T08:00Z"),
+                row("Montag um 09:00", "Mon 04.01. 09:00", "01-04T08:00Z"),
             ]
         );
     }
@@ -228,8 +257,8 @@ pub(super) mod tests {
             menu("2026-03-28T19:00:00Z"),
             [
                 row("In 1 Stunde", "Sat 28.03. 21:00", "03-28T20:00Z"),
-                row("Morgen um 9:00", "Sun 29.03. 09:00", "03-29T07:00Z"),
-                row("Montag um 9:00", "Mon 30.03. 09:00", "03-30T07:00Z"),
+                row("Morgen um 09:00", "Sun 29.03. 09:00", "03-29T07:00Z"),
+                row("Montag um 09:00", "Mon 30.03. 09:00", "03-30T07:00Z"),
             ]
         );
         // In the hour the clock skips, and in the one it shows twice.
@@ -241,7 +270,7 @@ pub(super) mod tests {
             menu("2026-10-25T00:30:00Z")[..2],
             [
                 row("In 1 Stunde", "Sun 25.10. 02:30", "10-25T01:30Z"),
-                row("Morgen um 9:00", "Mon 26.10. 09:00", "10-26T08:00Z"),
+                row("Morgen um 09:00", "Mon 26.10. 09:00", "10-26T08:00Z"),
             ]
         );
         // A time the clock skips is the one an hour later.

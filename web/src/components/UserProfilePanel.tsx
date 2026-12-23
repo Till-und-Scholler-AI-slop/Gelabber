@@ -86,14 +86,18 @@ export function UserProfilePanel({
       <div className="member-profile__actions">
         {self ? null : (
           <>
-            <FriendButton
-              userId={userId}
-              name={shown}
-              canFriend={card?.can_friend}
-            />
+            {person.bot ? null : (
+              <FriendButton
+                userId={userId}
+                name={shown}
+                canFriend={card?.can_friend}
+              />
+            )}
             <NicknameActions userId={userId} name={person.name} />
             <BlockButton userId={userId} name={shown} />
-            <ReportButton userId={userId} name={person.name} />
+            {person.bot ? null : (
+              <ReportButton userId={userId} name={person.name} />
+            )}
           </>
         )}
         {onClose ? (

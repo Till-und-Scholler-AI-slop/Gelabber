@@ -147,6 +147,15 @@ crate::strings! {
         | "Animations stay still, even if your device allows them.";
     appearance_motion_full_hint = "Animationen laufen, auch wenn dein Gerät sie reduziert."
         | "Animations play, even if your device reduces them.";
+    appearance_messages = "Nachrichten" | "Messages";
+    appearance_autoplay_gifs = "GIFs automatisch abspielen" | "Play GIFs automatically";
+    appearance_autoplay_gifs_hint = "Wenn aus, spielen GIFs und animierte Bilder erst, wenn du auf sie zeigst oder sie startest."
+        | "When off, GIFs and animated images play only when you point at them or start them.";
+    appearance_link_previews = "Link-Vorschauen anzeigen" | "Show link previews";
+    appearance_link_previews_hint = "Wenn aus, siehst du nur den Link." | "When off, you see only the link.";
+    appearance_show_reactions = "Reaktionen anzeigen" | "Show reactions";
+    appearance_show_reactions_hint = "Wenn aus, siehst du unter Nachrichten keine Reaktionen, auch deine eigenen nicht. Reagieren kannst du weiterhin."
+        | "When off, you see no reactions under messages, not even your own. You can still react.";
     appearance_app_icon = "App-Symbol" | "App icon";
     appearance_app_icon_amber = "Bernstein" | "Amber";
     appearance_app_icon_light = "Hell" | "Light";
@@ -339,6 +348,12 @@ crate::strings! {
     media_output_ducking_medium = "Mittel" | "Medium";
     media_output_ducking_strong = "Stark" | "Strong";
     media_output_ducking_own = "Auch wenn du selbst sprichst" | "Also when you speak yourself";
+    media_output_programs = "Andere Programme leiser stellen, wenn jemand spricht"
+        | "Turn other programs down when someone speaks";
+    media_output_programs_hint = "Spiele, Musik und andere Programme werden leiser, solange du jemanden im Anruf sprechen hörst. Danach sind sie wieder so laut wie vorher. Ein Programm, dessen Ton du in deinem Live zeigst, bleibt gleich laut."
+        | "Games, music and other programs get quieter while you hear someone speak in the call. Afterwards they are as loud as before. A program whose sound is in your Live keeps its volume.";
+    media_output_programs_missing = "Nicht verfügbar. Unter Linux muss dafür PipeWire laufen."
+        | "Not available. On Linux, PipeWire has to be running for this.";
     media_output_spatial = "Räumlicher Klang" | "Spatial audio";
     media_output_spatial_hint = "Jede Stimme kommt etwas von links oder rechts, passend zu ihrem Platz auf der Bühne. Mit einem Mono-Gerät hörst du keinen Unterschied."
         | "Each voice comes slightly from the left or right, matching its place on the stage. On a mono device you hear no difference.";
@@ -359,6 +374,16 @@ crate::strings! {
     media_advanced_echo = "Echo" | "Echo";
     media_advanced_echo_hint = "Echo-Unterdrückung (AEC). Bei Lautsprechern empfohlen. Für Musik mit Kopfhörern kannst du sie ausschalten."
         | "Echo cancellation (AEC). Recommended with speakers. For music on headphones, you can turn it off.";
+    media_advanced_system_echo = "Echo-Unterdrückung für den ganzen Systemton"
+        | "Echo cancellation for all system sound";
+    media_advanced_system_echo_hint = "Die Echo-Unterdrückung kennt dann alles, was aus dem Lautsprecher kommt, auch Spiele und Musik. Dieser Ton wird nur dafür benutzt und nicht gesendet oder gespeichert."
+        | "Echo cancellation then knows everything your speaker plays, games and music too. This sound is only used for that and is not sent or saved.";
+    media_advanced_system_echo_failed = "Der Systemton lässt sich gerade nicht lesen. Die Echo-Unterdrückung kennt deshalb nur den Ton von Gelabber."
+        | "System sound can’t be read right now, so echo cancellation only knows Gelabber’s own sound.";
+    media_advanced_raw = "System-Tonverarbeitung umgehen" | "Bypass system audio processing";
+    media_advanced_raw_hint = "Das Mikrofon kommt ohne die Filter von Windows und vom Hersteller an. Auch deren Rauschunterdrückung fällt dann weg."
+        | "Your microphone arrives without the filters of Windows and the manufacturer. Their noise suppression is gone too.";
+    media_advanced_raw_missing = "Für dieses Mikrofon nicht verfügbar." | "Not available for this microphone.";
     media_advanced_noise = "Rauschunterdrückung" | "Noise suppression";
     media_advanced_noise_hint = "Rauschunterdrückung von WebRTC." | "WebRTC’s noise suppression.";
     media_advanced_auto_gain = "Auto-Gain" | "Auto gain";

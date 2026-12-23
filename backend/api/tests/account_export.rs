@@ -235,6 +235,16 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     .await
     .unwrap();
 
+    // How her apps show messages (GEL-244).
+    let res = ada
+        .send(
+            Method::PUT,
+            "/api/me/display-settings",
+            Some(json!({ "reactions": false })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
     // A server of Bob's that Ada joins and writes in.
     let res = bob
         .send(
@@ -416,6 +426,15 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // The clock she reads times on, too (GEL-260).
+    let res = ada
+        .send(
+            Method::PUT,
+            "/api/me/locale",
+            Some(json!({ "time_format": "h23" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     // Whom Ada blocks goes with the account (#565). Blocking ends a
     // friendship, so the block goes to someone else than Bob.
     let cleo = signed_up(&state, "cleo@example.com", "Cleo").await;
@@ -495,6 +514,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         "{account}"
     );
     assert_eq!(account["locale"], "de");
+    assert_eq!(account["time_format"], "h23");
     assert_eq!(account["live_notices"], true);
     assert_eq!(account["message_requests"], false, "{account}");
     assert_eq!(account["friend_requests_from"], "code", "{account}");
@@ -543,6 +563,11 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(passkey["name"], "MacBook", "{account}");
     assert!(passkey["created_at"].is_string() && passkey["last_used_at"].is_null());
     assert_eq!(passkey.as_object().unwrap().len(), 3, "{passkey}");
+    assert_eq!(
+        account["display_settings"],
+        json!({ "autoplay_gifs": true, "link_previews": true, "reactions": false }),
+        "{account}"
+    );
     let favourite = &account["gif_favourites"][0];
     assert_eq!(favourite["gif"]["title"], "Hammer", "{account}");
     assert!(favourite["created_at"].is_string(), "{favourite}");
@@ -1051,6 +1076,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
             "limited": true,
             "role_ids": [role],
             "member_ids": [bob.user_id()],
+            "content_warning": "adult",
             "topic": format!("Nur **intern**, <@&{role}> fragt <@{}>", bob.user_id()),
         }),
     )
@@ -1089,6 +1115,24 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let template = res.body;
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/acknowledge"),
+            Some(json!({ "content_warning": "adult" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/bots"),
+            Some(json!({ "name": "Wetter" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let bot = res.body;
 
     request_parts(&mut ada, json!({})).await;
     assert_eq!(built(&state, ada_id).await, "ready");
@@ -1102,12 +1146,30 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
 
     // Her own links name the roles they give (GEL-127).
     let account = json_entry(&entries, "account.json");
+    // Which content notices she confirmed (GEL-264).
+    let confirmed = &account["content_acknowledgements"];
+    assert_eq!(confirmed.as_array().unwrap().len(), 1, "{confirmed}");
+    assert_eq!(confirmed[0]["channel_id"], channel.as_str());
+    assert_eq!(confirmed[0]["content_warning"], "adult");
+    assert!(confirmed[0]["server_id"].is_null(), "{confirmed}");
+    assert!(confirmed[0]["created_at"].is_string(), "{confirmed}");
     assert_eq!(account["invites"][0]["roles"], json!([]));
     assert_eq!(
         account["invites"][1]["roles"],
         json!([{ "id": role, "name": "Moderation" }]),
         "{}",
         account["invites"]
+    );
+    // And the bots she created (GEL-292).
+    assert_eq!(
+        account["bots"],
+        json!([{
+            "id": bot["user_id"],
+            "name": "Wetter",
+            "server_id": server_id,
+            "created_at": bot["created_at"],
+            "token_last_used_at": null,
+        }])
     );
 
     let server = json_entry(&entries, &name);
@@ -1174,6 +1236,8 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         leitung["topic"],
         format!("Nur **intern**, <@&{role}> fragt @…")
     );
+    assert_eq!(leitung["content_warning"], "adult");
+    assert_eq!(server["settings"]["adult"], false);
 
     let text = server.to_string();
     for private in ["bob@example.com", "Bobby", bob.user_id()] {
@@ -1693,6 +1757,43 @@ async fn scheduled_messages_and_their_files_are_in_the_archive(pool: PgPool) {
     assert_eq!(entries[&path], b"Plan");
 }
 
+/// What the person drew on whiteboards, theirs alone and without what they
+/// removed (GEL-284).
+#[sqlx::test]
+async fn the_archive_holds_what_the_person_drew(pool: PgPool) {
+    let state = without_worker(pool);
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
+    let team = json!({ "name": "Team" });
+    let res = ada.send(Method::POST, "/api/servers", Some(team)).await;
+    let server = id_of(&res.body);
+    let note = json!({ "color": "red", "x": 1, "y": 2, "text": "Hallo" });
+    let shape = json!({ "kind": "note", "data": note });
+    let [kept, removed] = [Uuid::new_v4(), Uuid::new_v4()];
+    let element = |id: Uuid| format!("/api/servers/{server}/whiteboard/elements/{id}");
+    for id in [kept, removed] {
+        let res = ada
+            .send(Method::PUT, &element(id), Some(shape.clone()))
+            .await;
+        assert!(res.status.is_success(), "{}", res.body);
+    }
+    ada.send(Method::DELETE, &element(removed), None).await;
+
+    for client in [&mut ada, &mut bob] {
+        request_parts(client, json!({ "messages": true })).await;
+        assert_eq!(built(&state, uuid(client.user_id())).await, "ready");
+    }
+    let drawn = json_entry(&download(&mut ada).await, "whiteboard.json");
+    assert_eq!(drawn.as_array().unwrap().len(), 1, "{drawn}");
+    assert_eq!(drawn[0]["id"], kept.to_string());
+    assert_eq!(drawn[0]["server_id"], server.as_str());
+    assert_eq!(drawn[0]["server_name"], "Team");
+    assert_eq!(drawn[0]["kind"], "note");
+    assert_eq!(drawn[0]["data"], note);
+    assert!(drawn[0]["created_at"].is_string());
+    assert!(!download(&mut bob).await.contains_key("whiteboard.json"));
+}
+
 /// GEL-282: the DMs the person pinned or closed in their list, with when,
 /// and nothing of the peer's.
 #[sqlx::test]
@@ -2019,4 +2120,52 @@ async fn the_archive_holds_the_events(pool: PgPool) {
     request_parts(&mut lena, json!({ "account": true })).await;
     assert_eq!(built(&state, uuid(lena.user_id())).await, "ready");
     assert!(!download(&mut lena).await.contains_key("events.json"));
+}
+
+/// GEL-272: a post's title is what its author wrote, so it is there also
+/// when they deleted the post's first message.
+#[sqlx::test]
+async fn the_archive_holds_the_opened_and_the_followed_posts(pool: PgPool) {
+    let state = without_worker(pool);
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Team" })),
+        )
+        .await;
+    let server = id_of(&res.body);
+    let mut create = async |path: String, body: Value| {
+        let knows = |request: &mut axum::http::request::Builder| {
+            let known = std::mem::take(request);
+            *request = known.header("x-gelabber-knows", "forums");
+        };
+        let res = ada.send_with(Method::POST, &path, Some(body), knows).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{path}: {}", res.body);
+        res.body
+    };
+    let forum = json!({ "name": "hilfe", "kind": "forum" });
+    let forum = id_of(&create(format!("/api/servers/{server}/channels"), forum).await);
+    let body = json!({ "title": "Drucker klemmt", "content": "Papierstau" });
+    let post = create(format!("/api/channels/{forum}/posts"), body).await;
+    let first = post["first_message_id"].as_str().unwrap();
+    let post = id_of(&post);
+    let res = ada
+        .send(Method::DELETE, &format!("/api/messages/{first}"), None)
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+
+    assert_eq!(request(&mut ada).await.status, StatusCode::ACCEPTED);
+    assert_eq!(built(&state, uuid(ada.user_id())).await, "ready");
+    let entries = download(&mut ada).await;
+    let file = json_entry(&entries, &format!("messages/servers/{server}/{post}.json"));
+    let about = &file["channel"];
+    assert_eq!(about["name"], "Drucker klemmt", "{file}");
+    assert_eq!(about["forum"], json!({ "id": forum, "name": "hilfe" }));
+    assert!(about["opened_at"].is_string(), "{file}");
+    assert_eq!(
+        json_entry(&entries, "followed_posts.json"),
+        json!([{ "post_id": post, "forum_id": forum, "server_id": server, "following": true }])
+    );
 }

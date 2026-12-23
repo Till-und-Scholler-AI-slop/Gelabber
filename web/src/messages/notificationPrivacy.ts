@@ -152,6 +152,8 @@ export type ShownMessage = {
    * Runde". Unused for a direct message. */
   label: string;
   preview: string;
+  /** The user has not confirmed the content warning before it (GEL-264). */
+  unconfirmed?: boolean;
 };
 
 export type NotificationText = {
@@ -183,6 +185,8 @@ export type NotificationText = {
  *    people, the latest one's author before its text, the count last
  *    (`countedBody` in pwa/notifications.ts).
  *  - Hidden: only who wrote, no text and no count.
+ *  - Behind a content notice the user has not confirmed (GEL-264): only
+ *    where, "Neue Nachricht in #allgemein · Runde".
  */
 export function notificationText(
   hide: boolean,
@@ -194,6 +198,13 @@ export function notificationText(
       title: translate(chat, "notify.newMessageFrom", { author }),
       body: "",
       titleMany: translate(chat, "notify.newMessagesFrom", { author }),
+      noCount: true,
+    };
+  if (shown.unconfirmed)
+    return {
+      title: translate(chat, "notify.newMessageIn", { place: label }),
+      body: "",
+      titleMany: translate(chat, "notify.newMessagesIn", { place: label }),
       noCount: true,
     };
   if (dm) return { title: author, body: preview };

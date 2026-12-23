@@ -3,7 +3,7 @@
 
 use std::os::raw::{c_char, c_int, c_void};
 
-pub const GM_ABI_VERSION: u32 = 17;
+pub const GM_ABI_VERSION: u32 = 18;
 
 /// `GM_ERROR_NO_AUDIO_DEVICE`: gm_last_error() after gm_engine_new when the
 /// platform's audio device module cannot start.
@@ -60,6 +60,10 @@ pub struct gm_consumer {
 }
 #[repr(C)]
 pub struct gm_sound {
+    _private: [u8; 0],
+}
+#[repr(C)]
+pub struct gm_programs {
     _private: [u8; 0],
 }
 #[repr(C)]
@@ -234,7 +238,23 @@ unsafe extern "C" {
         fps: c_int,
     ) -> *mut gm_source;
     pub fn gm_source_new_screen(engine: *mut gm_engine, options: *const c_char) -> *mut gm_source;
+    pub fn gm_echo_measure(options: *const c_char) -> *mut c_char;
     pub fn gm_audio_apps(engine: *mut gm_engine) -> *mut c_char;
+    pub fn gm_programs_open() -> *mut gm_programs;
+    pub fn gm_programs_free(programs: *mut gm_programs);
+    pub fn gm_programs_list(programs: *mut gm_programs) -> *mut c_char;
+    pub fn gm_programs_volumes(
+        programs: *mut gm_programs,
+        id: *const c_char,
+        volumes: *mut f32,
+        size: c_int,
+    ) -> c_int;
+    pub fn gm_programs_set(
+        programs: *mut gm_programs,
+        id: *const c_char,
+        volumes: *const f32,
+        count: c_int,
+    ) -> c_int;
     pub fn gm_source_new_app_audio(
         engine: *mut gm_engine,
         options: *const c_char,

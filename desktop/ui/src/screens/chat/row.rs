@@ -7,7 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Attachment, FileEdit, Forward, Message, Poll};
+use gelabber_client::{Attachment, FileEdit, Forward, LinkPreview, Message, Poll};
+use gelabber_i18n::intl::{self, TimeFormat};
 use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
@@ -23,9 +24,11 @@ use super::poll::{self, PollAction};
 use super::reactions::{self, ChipAction, Chips, Shown};
 use super::suggest::{self, Suggestions, Took};
 use super::{system, time};
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::images::{Images, cover_uv};
 use crate::initials::{initials, person_tone};
+use crate::screens::settings::messages;
 use crate::screens::settings::prefs::MessageDisplay;
 use crate::server_tag::{self as chip, Chip};
 use crate::text::{Block, TextStyle};
@@ -164,6 +167,8 @@ pub struct RowCx<'a> {
     pub reply_folded: bool,
     pub send: Option<SendState>,
     pub can_send: bool,
+    /// Edit one's own: also in a closed post, which takes no reply.
+    pub can_edit: bool,
     /// Add reactions (GEL-329); taking one's own away needs no flag.
     pub can_react: bool,
     pub can_delete: bool,
@@ -329,6 +334,7 @@ struct Head {
     name: Block,
     /// The author's style: the role's dot and icon after the name.
     styled: crate::name::Name,
+    bot: Option<BotLabel>,
     tag: Option<Chip>,
     time: Block,
     status: Option<Block>,
@@ -365,7 +371,8 @@ impl Head {
             (Some(status), Some(SendState::Failed { .. })) => after(18.0 + status.width()),
             _ => 0.0,
         };
-        after(self.name.width() + self.styled.marks_width()) + tag + status
+        let bot = bot_label::width(self.bot.as_ref());
+        after(self.name.width() + self.styled.marks_width() + bot) + tag + status
     }
 }
 
@@ -375,6 +382,7 @@ struct ReplyLine {
     /// "Anzeigen" follows: the quote of someone the user blocks, folded.
     folded: bool,
     author: Option<Block>,
+    bot: Option<BotLabel>,
     excerpt: Block,
     clip: bool,
     target: Uuid,
@@ -398,10 +406,15 @@ impl ForwardLine {
         if let Some(origin) = &forward.origin {
             place.push_str(" · "); // i18n-ok
             match origin.server_id {
-                Some(_) => {
-                    place.push('#');
-                    place.push_str(origin.channel_name());
-                }
+                Some(_) => match &origin.forum_name {
+                    Some(forum) => {
+                        place.push_str(&gelabber_i18n::forums::place(forum, origin.channel_name()))
+                    }
+                    None => {
+                        place.push('#');
+                        place.push_str(origin.channel_name());
+                    }
+                },
                 None => place.push_str(texts::forward_dm()),
             }
         }
@@ -572,6 +585,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     jumps: false,
                     folded: false,
                     author: None,
+                    bot: None,
                     excerpt: Block::single(ui, texts::row_reply_deleted(), style, c.muted),
                     clip: false,
                     target: r.id,
@@ -582,6 +596,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     jumps: false,
                     folded: true,
                     author: None,
+                    bot: None,
                     excerpt: Block::single(ui, &note, REPLY, c.muted),
                     clip: false,
                     target: r.id,
@@ -615,7 +630,9 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 });
                 let author_block =
                     Block::single(ui, &author, REPLY.weight(600.0), mix(c.muted, c.text, 0.85));
-                let room = (column - 13.0 - 6.0 - author_block.width() - 6.0).max(10.0);
+                let bot = BotLabel::of(ui, r.author.as_ref().is_some_and(|a| a.bot));
+                let bot_w = bot_label::width(bot.as_ref());
+                let room = (column - 13.0 - 6.0 - author_block.width() - bot_w - 6.0).max(10.0);
                 let mut job = crate::text::job(&summary, REPLY, c.muted, Some(room));
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
@@ -623,6 +640,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     jumps: true,
                     folded: false,
                     author: Some(author_block),
+                    bot,
                     excerpt: Block::new(ui, job, REPLY),
                     clip: r.excerpt.is_some() && (r.has_attachment || r.has_gif),
                     target: r.id,
@@ -644,6 +662,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         out.head = Some(Head {
             name: styled.single(ui, cx.author_shown(), c.text),
             styled,
+            bot: BotLabel::of(ui, msg.author.bot),
             tag: cx
                 .author_style
                 .and_then(|style| style.tag.as_ref())
@@ -671,7 +690,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             head.line = Some(HeadLine::new(stack.add(1.0, style.line_px(), 0.0), style));
         }
     };
-    let link_only = attachments::hides_link_text(&msg.content, &msg.previews);
+    let link_only = attachments::hides_link_text(&msg.content, link_previews(ui, msg));
     if let Some(draft) = cx.edit {
         name_alone(&mut out, &mut stack, NAME);
         let editor = edit_field_height(ui, draft, column);
@@ -824,9 +843,13 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         let top = stack.add(6.0, media.height, 0.0);
         out.media = Some((top, media));
     }
-    if let Some(previews) =
-        attachments::layout_previews(ui, msg.id, &msg.previews, column, cx.spoilers_shown)
-    {
+    if let Some(previews) = attachments::layout_previews(
+        ui,
+        msg.id,
+        link_previews(ui, msg),
+        column,
+        cx.spoilers_shown,
+    ) {
         let top = stack.add(6.0, previews.height, 0.0);
         out.previews = Some((top, previews));
     }
@@ -834,10 +857,20 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         let top = stack.add(6.0, super::invite_card::height(&cx.invites), 0.0);
         out.invites = Some(top);
     }
-    if !cx.pending() && !cx.reactions.is_empty() {
+    if messages::shown(ui.ctx()).reactions && !cx.pending() && !cx.reactions.is_empty() {
         let chips = reactions::layout(ui, &cx.reactions, cx.own, column);
         let top = stack.add(6.0, chips.height, 0.0);
         out.reactions = Some((top, chips));
+    }
+}
+
+/// The previews to draw under `msg`: none where the account wants no cards
+/// (GEL-244), and the links stay.
+fn link_previews<'a>(ui: &Ui, msg: &'a Message) -> &'a [LinkPreview] {
+    if messages::shown(ui.ctx()).link_previews {
+        &msg.previews
+    } else {
+        &[]
     }
 }
 
@@ -1019,7 +1052,7 @@ fn offers(cx: &RowCx) -> Option<Offers> {
     let offers = Offers {
         react: cx.can_react,
         reply: cx.can_send,
-        edit: cx.mine && cx.can_send && cx.msg.text_editable(),
+        edit: cx.mine && cx.can_edit && cx.msg.text_editable(),
         delete: cx.can_delete,
         copy: !cx.msg.content.is_empty(),
     };
@@ -1382,7 +1415,12 @@ pub fn paint(
             let mut tx = x + 13.0 + 6.0;
             if let Some(author) = &reply.author {
                 author.paint(ui.painter(), pos2(tx, y));
-                tx += author.width() + 6.0;
+                tx += author.width();
+                if let Some(bot) = &reply.bot {
+                    bot.paint(ui, pos2(tx, y + REPLY.line_px() / 2.0));
+                    tx += bot.width();
+                }
+                tx += 6.0;
             }
             reply
                 .excerpt
@@ -1436,7 +1474,12 @@ pub fn paint(
         let name_end = x + head.name.width();
         let mid = y + NAME.line_px() / 2.0;
         let marks = head.styled.paint_marks(ui, id, name_end, mid);
-        let mut tx = name_end + marks + 8.0;
+        let mut tx = name_end + marks;
+        if let Some(bot) = &head.bot {
+            bot.paint(ui, pos2(tx, mid));
+            tx += bot.width();
+        }
+        tx += 8.0;
         if let Some(tag) = &head.tag {
             // No control of the message: the keyboard reaches the tag on
             // the profile card.
@@ -1500,7 +1543,14 @@ pub fn paint(
         // In the row's margin, where it moves nothing.
         let head = layout.head.is_some() && !cx.compact();
         let down = if head { 9.0 } else { 7.0 };
-        let mark = Rect::from_min_size(rect.min + vec2(5.0, down), Vec2::splat(12.0));
+        // A 12-hour time in the avatar's column runs into the margin
+        // (GEL-260): the mark stands in the gap between the time and the text.
+        let left = if !head && intl::time_format() == TimeFormat::H12 {
+            cx.pad_x + AVATAR
+        } else {
+            5.0
+        };
+        let mark = Rect::from_min_size(rect.min + vec2(left, down), Vec2::splat(12.0));
         icons::paint(ui.painter(), Icon::Bookmark, mark.min, 12.0, c.accent);
         let label = texts::bookmarks_title();
         let response = ui.interact(mark, id.with("saved"), Sense::hover());
@@ -1740,10 +1790,10 @@ fn author_links(
     name: Rect,
 ) -> Option<RowAction> {
     let theme = Theme::of(ui.ctx());
-    let label = cx.author_shown();
+    let label = bot_label::spoken(cx.author_shown(), cx.msg.author.bot);
     let avatar = avatar.map(|at| ui.interact(at, id.with("author-avatar"), Sense::CLICK));
     let name = ui.interact(name.expand(2.0), id.with("author"), Sense::click());
-    name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
+    name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &*label));
     if name.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring(ui.painter(), name.rect, 2.0, &theme);
     }
@@ -2162,6 +2212,7 @@ mod tests {
             reply_folded: false,
             send: None,
             can_send: true,
+            can_edit: true,
             can_react: true,
             can_delete: true,
             moderate_reactions: false,
@@ -2221,6 +2272,65 @@ mod tests {
         quick: Vec<String>,
     }
 
+    /// GEL-260: the saved mark is beside the time in the avatar's column on
+    /// either clock, not over it, and the row is equally tall.
+    #[test]
+    fn the_saved_mark_is_beside_the_time_on_either_clock() {
+        let _clock = intl::clock_on_this_thread(TimeFormat::Auto);
+        let draw = |clock, display, continued, saved| {
+            intl::set_time_format(clock);
+            let fixture = Fixture::new();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(600.0, 60.0))
+                .renderer(crate::app::testkit::gpu_renderer())
+                .build_ui_state(
+                    move |ui, height: &mut f32| {
+                        crate::fonts::install(ui.ctx());
+                        crate::theme::ensure(ui.ctx());
+                        let cx = RowCx {
+                            display,
+                            continued,
+                            saved,
+                            ..fixture.cx()
+                        };
+                        let laid = layout(ui, &cx, 600.0);
+                        *height = laid.height;
+                        let rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, laid.height));
+                        let look = Look {
+                            hovered: true,
+                            menu_open: false,
+                        };
+                        paint(ui, &cx, &laid, rect, look, None);
+                    },
+                    0.0,
+                );
+            harness.run_steps(4);
+            (harness.render().expect("render"), *harness.state())
+        };
+        for (display, continued) in [
+            (MessageDisplay::Cozy, true),
+            (MessageDisplay::Compact, true),
+            (MessageDisplay::Compact, false),
+        ] {
+            let heights = [TimeFormat::H23, TimeFormat::H12].map(|clock| {
+                let (plain, height) = draw(clock, display, continued, false);
+                let (marked, _) = draw(clock, display, continued, true);
+                let ground = *plain.get_pixel(1, 12);
+                let mut mark = 0;
+                for (x, y, pixel) in marked.enumerate_pixels() {
+                    if pixel != plain.get_pixel(x, y) {
+                        mark += 1;
+                        let under = *plain.get_pixel(x, y);
+                        assert_eq!(under, ground, "{clock:?} {display:?} at {x}, {y}");
+                    }
+                }
+                assert!(mark > 0, "the mark shows");
+                height
+            });
+            assert_eq!(heights[0], heights[1]);
+        }
+    }
+
     impl Fixture {
         fn new() -> Self {
             let me = Uuid::from_u128(1);
@@ -2257,6 +2367,7 @@ mod tests {
                 reply_folded: false,
                 send: None,
                 can_send: true,
+                can_edit: true,
                 can_react: true,
                 can_delete: true,
                 moderate_reactions: false,
@@ -2355,6 +2466,7 @@ mod tests {
 
         let silent = RowCx {
             can_send: false,
+            can_edit: false,
             can_react: false,
             ..f.cx()
         };
@@ -2367,6 +2479,7 @@ mod tests {
         // GEL-329: reacting follows add_reactions, not send_messages.
         let reader = RowCx {
             can_send: false,
+            can_edit: false,
             ..f.cx()
         };
         assert_eq!(
@@ -2533,6 +2646,7 @@ mod tests {
                     reply_folded: false,
                     send: None,
                     can_send: true,
+                    can_edit: true,
                     can_react: true,
                     can_delete: true,
                     moderate_reactions: false,
@@ -2651,6 +2765,7 @@ mod tests {
                         reply_folded: false,
                         send: None,
                         can_send: true,
+                        can_edit: true,
                         can_react: true,
                         can_delete: true,
                         moderate_reactions: false,
@@ -3012,6 +3127,7 @@ mod tests {
                     reply_folded: false,
                     send: None,
                     can_send: true,
+                    can_edit: true,
                     can_react: true,
                     can_delete: true,
                     moderate_reactions: false,
@@ -3380,6 +3496,7 @@ mod tests {
                         reply_folded: false,
                         send: Some(send.clone()),
                         can_send: true,
+                        can_edit: true,
                         can_react: true,
                         can_delete: true,
                         moderate_reactions: false,

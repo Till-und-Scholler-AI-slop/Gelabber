@@ -13,8 +13,11 @@ import {
   type SigEvent,
   type Topic,
   type PinFrame,
+  type PostFrame,
   type TypingFrame,
   type VoiceStatusFrame,
+  type WhiteboardCursorFrame,
+  type WhiteboardFrame,
   decode,
   encode,
   nextCursor,
@@ -74,9 +77,10 @@ const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
 
 /** The gateway's address. It says that this client knows server events
- * (GEL-280): without that the server sends none (remove in v0.33). */
+ * (GEL-280) and forums (GEL-272): without that the server sends none
+ * (remove in v0.33). */
 export function gatewayUrl(): string {
-  const path = "/ws?knows=events";
+  const path = "/ws?knows=events,forums";
   if (typeof location === "undefined") {
     return path;
   }
@@ -149,8 +153,12 @@ export class Gateway {
   private accountListeners = new Set<(frame: AccountFrame) => void>();
   private typingListeners = new Set<(frame: TypingFrame) => void>();
   private pinListeners = new Set<(frame: PinFrame) => void>();
+  private postListeners = new Set<(frame: PostFrame) => void>();
   private voiceStatusListeners = new Set<(frame: VoiceStatusFrame) => void>();
   private livePreviewListeners = new Set<(frame: LivePreviewFrame) => void>();
+  private whiteboardListeners = new Set<
+    (frame: WhiteboardFrame | WhiteboardCursorFrame) => void
+  >();
   private statusListeners = new Set<(status: GatewayStatus) => void>();
   private currentStatus: GatewayStatus = "idle";
 
@@ -373,10 +381,26 @@ export class Gateway {
     };
   }
 
+  onWhiteboard(
+    listener: (frame: WhiteboardFrame | WhiteboardCursorFrame) => void,
+  ): () => void {
+    this.whiteboardListeners.add(listener);
+    return () => {
+      this.whiteboardListeners.delete(listener);
+    };
+  }
+
   onPin(listener: (frame: PinFrame) => void): () => void {
     this.pinListeners.add(listener);
     return () => {
       this.pinListeners.delete(listener);
+    };
+  }
+
+  onPost(listener: (frame: PostFrame) => void): () => void {
+    this.postListeners.add(listener);
+    return () => {
+      this.postListeners.delete(listener);
     };
   }
 
@@ -776,12 +800,15 @@ export class Gateway {
         return;
       case "group":
       case "ns":
+      case "ds":
       case "rd":
       case "lc":
+      case "tf":
       case "pm":
       case "jn":
       case "jd":
       case "ra":
+      case "ca":
       case "jq":
       case "fl":
       case "rh":
@@ -790,6 +817,7 @@ export class Gateway {
       case "bl":
       case "nn":
       case "pv":
+      case "th":
       case "so":
       case "sc":
       case "bm":
@@ -805,6 +833,8 @@ export class Gateway {
       case "ev":
       case "vm":
       case "vr":
+      case "fp":
+      case "mp":
         for (const listener of this.accountListeners) {
           if (!alive()) return;
           listener(frame);
@@ -828,6 +858,12 @@ export class Gateway {
           listener(frame);
         }
         return;
+      case "po":
+        for (const listener of this.postListeners) {
+          if (!alive()) return;
+          listener(frame);
+        }
+        return;
       case "vst":
         for (const listener of this.voiceStatusListeners) {
           if (!alive()) return;
@@ -836,6 +872,13 @@ export class Gateway {
         return;
       case "lp":
         for (const listener of this.livePreviewListeners) {
+          if (!alive()) return;
+          listener(frame);
+        }
+        return;
+      case "wb":
+      case "wbc":
+        for (const listener of this.whiteboardListeners) {
           if (!alive()) return;
           listener(frame);
         }

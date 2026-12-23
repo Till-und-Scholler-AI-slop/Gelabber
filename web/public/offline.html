@@ -37,10 +37,12 @@
           localStorage.getItem("gelabber.theme.paint") ?? "null",
         );
         const hex = (value) => /^#[0-9a-f]{6}$/i.test(value);
-        let mode = cache?.theme?.mode;
-        let colors = cache?.theme?.colors;
+        const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+        const paint = cache?.system?.[dark ? "dark" : "light"] ?? cache?.theme;
+        let mode = paint?.mode;
+        let colors = paint?.colors;
+        // The cache from before "System" had a theme for each mode.
         if (cache?.system === true) {
-          const dark = matchMedia("(prefers-color-scheme: dark)").matches;
           mode = dark ? "dark" : "light";
           colors = dark
             ? { background: "#17191a", text: "#eef0ee", muted: "#a4abb1" }

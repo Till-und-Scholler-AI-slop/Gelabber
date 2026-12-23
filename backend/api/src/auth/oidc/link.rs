@@ -102,6 +102,7 @@ pub async fn sign_in(
         "SELECT id, email_verified_at IS NOT NULL, registration_pending, \
              disabled_at IS NOT NULL, disabled_reason, disabled_until \
          FROM users WHERE (lower(email) = $1 OR lower(email) = $2) AND deleted_at IS NULL \
+             AND kind = 'person' \
          ORDER BY lower(email) = $1 DESC LIMIT 1 FOR UPDATE",
     )
     .bind(email)

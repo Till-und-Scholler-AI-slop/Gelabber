@@ -28,6 +28,7 @@ import type {
   Ban,
   Category,
   Channel,
+  ContentWarning,
   CreateCategoryInput,
   CreateChannelInput,
   CreateInviteInput,
@@ -44,6 +45,7 @@ import type {
   ServerDetail,
   ServerRole,
   ServerEmoji,
+  Bot,
   ServerSafety,
   ServerSafetyInput,
   ServerStats,
@@ -153,6 +155,42 @@ export const renameServerEmoji = (id: string, emojiId: string, name: string) =>
 export const deleteServerEmoji = (id: string, emojiId: string) =>
   api<null>(`/servers/${id}/emoji/${emojiId}`, { method: "DELETE" });
 
+/** The bots of a server (GEL-292); all of these need `manage_server`. */
+export const listBots = (serverId: string, signal?: AbortSignal) =>
+  api<Bot[]>(`/servers/${serverId}/bots`, { signal });
+
+/** The answer alone carries the token. */
+export const createBot = (serverId: string, name: string) =>
+  api<Bot & { token: string }>(`/servers/${serverId}/bots`, {
+    method: "POST",
+    body: { name },
+  });
+
+export const renameBot = (serverId: string, botId: string, name: string) =>
+  api<Bot>(`/servers/${serverId}/bots/${botId}`, {
+    method: "PATCH",
+    body: { name },
+  });
+
+/** Ends the bot's token and answers its new one. */
+export const newBotToken = (serverId: string, botId: string) =>
+  api<{ token: string }>(`/servers/${serverId}/bots/${botId}/token`, {
+    method: "POST",
+  });
+
+/** An image rendered at `AVATAR_TARGET`; `null` removes the picture. */
+export const setBotPicture = (
+  serverId: string,
+  botId: string,
+  image: Blob | null,
+) =>
+  api<Bot>(`/servers/${serverId}/bots/${botId}/avatar`, {
+    ...(image ? { method: "PUT", body: image } : { method: "DELETE" }),
+  });
+
+export const deleteBot = (serverId: string, botId: string) =>
+  api<null>(`/servers/${serverId}/bots/${botId}`, { method: "DELETE" });
+
 export const deleteServer = (id: string) =>
   api<null>(`/servers/${id}`, { method: "DELETE" });
 
@@ -220,6 +258,9 @@ export const createChannel = (serverId: string, input: CreateChannelInput) =>
       kind: input.kind,
       category_id: input.category_id ?? "",
       ...(input.topic ? { topic: input.topic } : {}),
+      ...(input.content_warning
+        ? { content_warning: input.content_warning }
+        : {}),
       ...accessFields(input),
     },
   }).then(wholeChannel);
@@ -242,6 +283,12 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
         ? { audio_quality: patch.audio_quality }
         : {}),
       ...(patch.topic !== undefined ? { topic: patch.topic } : {}),
+      ...(patch.content_warning !== undefined
+        ? { content_warning: patch.content_warning }
+        : {}),
+      ...(patch.require_tag !== undefined
+        ? { require_tag: patch.require_tag }
+        : {}),
       ...accessFields(patch),
     },
   }).then(wholeChannel);
@@ -671,6 +718,21 @@ export const acceptRules = (serverId: string, version: number) =>
     method: "POST",
     body: { version },
   });
+
+/** The caller wants to see the channel despite the warning they read
+ * (GEL-264). */
+export const acknowledgeChannel = (
+  channelId: string,
+  content_warning: ContentWarning,
+) =>
+  api<null>(`/channels/${channelId}/acknowledge`, {
+    method: "POST",
+    body: { content_warning },
+  });
+
+/** The caller says that they are old enough for the 18+ server (GEL-264). */
+export const acknowledgeServer = (serverId: string) =>
+  api<null>(`/servers/${serverId}/acknowledge`, { method: "POST" });
 
 /** Every member but the owner has to accept the rules again (GEL-160). */
 export const askRulesAgain = (serverId: string) =>

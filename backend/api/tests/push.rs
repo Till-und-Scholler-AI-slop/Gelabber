@@ -1896,6 +1896,41 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     assert_eq!(payload["body"], "Nachricht gelöscht");
 }
 
+/// GEL-260: a time in a message reads on the recipient's clock, in the push
+/// of the message and in that of a reaction to it.
+#[sqlx::test]
+async fn a_push_writes_a_time_on_the_recipient_clock(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let bob_browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &bob_browser).await;
+    let ada_browser = Browser::new(&service, "sub/ada");
+    subscribe(&mut a, &ada_browser).await;
+    for (client, body) in [
+        (&mut a, json!({ "time_format": "h12" })),
+        (&mut b, json!({ "locale": "en", "time_format": "h12" })),
+    ] {
+        let r = client.send(Method::PUT, "/api/me/locale", Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+    let message = post(&mut a, &dm, "um <t:1795287600:t>").await;
+    let push = bob_browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "um 21/11/2026, 7:00 pm UTC");
+
+    let id = message["id"].as_str().unwrap();
+    let path = format!("/api/messages/{id}/reactions/%F0%9F%91%8D");
+    let r = b.send(Method::PUT, &path, None).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let push = ada_browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "um 21.11.2026, 7:00 PM UTC");
+}
+
 /// GEL-115: a push names an unrenamed starter channel, where it was written
 /// and where its text links one, in the recipient's language.
 #[sqlx::test]
@@ -4800,4 +4835,127 @@ async fn the_start_of_an_event_pushes_to_those_going(pool: PgPool) {
     focus_is(&state, b.user_id(), true).await;
     begin().await;
     assert!(hits.try_recv().is_err(), "a page in front");
+}
+
+/// GEL-264: until a person confirms the notice of a marked channel, or of a
+/// server marked "18+", its pushes say only where something was written.
+#[sqlx::test]
+async fn a_marked_channel_pushes_no_text_until_confirmed(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let write = async |client: &mut Client, method: Method, path: String, body: Value| {
+        let r = client.send(method, &path, Some(body)).await;
+        assert!(r.status.is_success(), "{path}: {}", r.body);
+    };
+    let channel_path = format!("/api/channels/{channel}");
+    let server_path = format!("/api/servers/{server}");
+    let secret = format!("<@{bob}> geheim");
+
+    let spoiler = json!({ "content_warning": "spoiler" });
+    write(&mut a, Method::PATCH, channel_path.clone(), spoiler.clone()).await;
+    post(&mut a, &channel, &secret).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Neue Nachricht in #allgemein · Chat");
+    assert_eq!(payload["body"], "");
+    assert_eq!(payload["many"], "Neue Nachrichten in #allgemein · Chat");
+    assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
+    let whole = payload.to_string();
+    assert!(
+        !whole.contains("geheim") && !whole.contains("Ada"),
+        "{whole}"
+    );
+
+    // Reactions to Bob's own message there quote nothing of it either.
+    let own = post(&mut b, &channel, "mein Geheimnis").await;
+    let all = json!({ "reactions": "all" });
+    write(&mut b, Method::PUT, "/api/notification-privacy".into(), all).await;
+    let react = format!(
+        "/api/messages/{}/reactions/%F0%9F%91%8D",
+        own["id"].as_str().unwrap()
+    );
+    let r = a.send(Method::PUT, &react, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["body"], "", "{payload}");
+
+    write(
+        &mut b,
+        Method::POST,
+        format!("{channel_path}/acknowledge"),
+        spoiler,
+    )
+    .await;
+    post(&mut a, &channel, &secret).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Ada hat dich erwähnt");
+    assert_eq!(payload["body"], "#allgemein · Chat\n@Bob geheim");
+
+    let adult = json!({ "adult": true });
+    write(&mut a, Method::PATCH, server_path.clone(), adult).await;
+    post(&mut a, &channel, &secret).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Neue Nachricht in #allgemein · Chat");
+    assert_eq!(payload["body"], "");
+}
+
+/// GEL-272: a reply in a forum post reaches those who follow the post, as an
+/// answer to their own message does, and nobody else.
+#[sqlx::test]
+async fn a_reply_in_a_post_pushes_to_its_followers(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let known = |request: &mut axum::http::request::Builder| {
+        let builder = std::mem::take(request);
+        *request = builder.header("x-gelabber-knows", "forums");
+    };
+    let forum = json!({"name": "hilfe", "kind": "forum"});
+    let path = format!("/api/servers/{server}/channels");
+    let forum = a.send_with(Method::POST, &path, Some(forum), known).await;
+    let forum = forum.body["id"].as_str().expect("a forum").to_owned();
+    // Only what names Ada or Bob pushes.
+    level(&mut a, "servers", &server, json!("mentions")).await;
+    level(&mut b, "servers", &server, json!("mentions")).await;
+    let ada = Browser::new(&service, "sub/ada");
+    subscribe(&mut a, &ada).await;
+    let bob = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &bob).await;
+
+    let body = json!({"title": "Drucker klemmt", "content": "Papierstau"});
+    let path = format!("/api/channels/{forum}/posts");
+    let opened = a.send_with(Method::POST, &path, Some(body), known).await;
+    let opened = opened.body["id"].as_str().expect("a post").to_owned();
+    let replies = format!("/api/channels/{opened}/messages");
+    settled(&state).await;
+    assert!(hits.try_recv().is_err(), "Bob does not follow it");
+
+    let body = json!({"content": "Klappe auf"});
+    let sent = b.send_with(Method::POST, &replies, Some(body), known).await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let push = ada.open(&next(&mut hits).await);
+    assert_eq!(push["title"], "Bob · hilfe › Drucker klemmt · Chat");
+    assert_eq!(push["body"], "Klappe auf");
+
+    // Bob follows it by replying.
+    let body = json!({"content": "Danke"});
+    let sent = a.send_with(Method::POST, &replies, Some(body), known).await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let push = bob.open(&next(&mut hits).await);
+    assert_eq!(push["title"], "Ada · hilfe › Drucker klemmt · Chat");
 }
