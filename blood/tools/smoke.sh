@@ -17,7 +17,7 @@ url=http://localhost:$port
 
 fail() { echo "FAILED: $1"; cat "$dir/log"; exit 1; }
 start() {
-    .out/gelabber 2>>"$dir/log" & pid=$!
+    .out/gelabber >>"$dir/lines" 2>>"$dir/log" & pid=$!
     for _ in $(seq 100); do curl -s -o /dev/null "$url/" && return; sleep 0.05; done
     fail "the server does not start"
 }
@@ -32,6 +32,10 @@ token() { awk '$6=="sid"{print $7}' "$dir/$1"; }
 
 start
 expect "the web client's page" '<!doctype html>*' "$(curl -s "$url/servers/1")"
+expect "health" '{"status":"ok"}' "$(curl -s "$url/health")"
+expect "ready" '{"status":"ready"*' "$(curl -s "$url/ready")"
+expect "the numbers" 'gelabber_http_requests_total{method="GET",status="200"} *' "$(curl -s "$url/metrics" | grep GET.*200)"
+expect "not through a proxy" 404 "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' "$url/metrics")"
 expect "register" '{"id":*} 201' "$(register till till)"
 expect "register a second person" '{"id":*} 201' "$(register rafi rafi)"
 expect "a taken name" '*"Taken"* 409' "$(register till nobody)"
@@ -57,6 +61,8 @@ node tools/smoke.mjs "$port" "$(token till)" "$(token rafi)" "$file" > "$dir/sta
 cat "$dir/state"
 expect "now for others too" 200 "$(curl -s -o /dev/null -b "$dir/rafi" -w '%{http_code}' "$url/api/files/$file")"
 
+expect "a line in the log for each request" '{"time":*"path":"/api/files/*' "$(grep /api/files/ "$dir/lines" | tail -1)"
+expect "a wrong setting" 'GELABBER_LOG: *' "$(GELABBER_LOG=loud .out/gelabber 2>&1 || :)"
 expect "a second server on the same folder" '*another server uses*' "$(GELABBER_ADDRESS=127.0.0.1:0 .out/gelabber 2>&1 || :)"
 expect "backup" 'ok: *' "$(.out/gelabber backup "$dir/backup" 2>&1)"
 stop; echo "ok: SIGTERM ends it with 0"

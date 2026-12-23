@@ -148,7 +148,7 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
             l.leave(mut fx)
             out.push(.SignedOut)
         }
-        .No { id, refusal } => {
+        .No { id, refusal, .. } => {
             if l.take(id) is .Some(a) {
                 if refusal is .SignedOut {
                     l.leave(mut fx)

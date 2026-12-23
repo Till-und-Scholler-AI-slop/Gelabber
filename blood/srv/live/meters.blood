@@ -1,0 +1,67 @@
+/// Numbers for the operator: how often something happened and how long it took. They count from the
+/// start of the server, in the text format of Prometheus.
+namespace srv.live
+
+/// Upper ends of the buckets of a duration, in milliseconds.
+priv const ENDS_MS: [u64; 11] = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000]
+
+priv struct Times { buckets: [u64; 11], count: u64, sum_us: u64 }
+
+pub struct Meters { priv counts: Map<str, u64>, priv times: Map<str, Times> }
+
+pub fn Meters.new() -> Meters { Meters { counts: Map.new(), times: Map.new() } }
+
+/// `series` is a name with its labels, such as `gelabber_mail_failed_total{kind="reset"}`. Labels come
+/// from a fixed set of words, never from a person, or the memory would grow without an end.
+pub fn Meters.count(mut m: Meters, series: str) {
+    let n = m.counts.lookup(series) ?? 0
+    m.counts.insert(series.clone(), n + 1)
+}
+
+pub fn Meters.took(mut m: Meters, name: str, us: u64) {
+    let t = m.times.lookup(name) ?? Times { buckets: [0; 11], count: 0, sum_us: 0 }
+    for i in 0..ENDS_MS.len() { if us <= ENDS_MS[i] * 1000 { t.buckets[i] += 1 } }
+    t.count += 1
+    t.sum_us += us
+    m.times.insert(name.clone(), move t)
+}
+
+/// How often it happened since the start.
+pub fn Meters.of(m: Meters, series: str) -> u64 { m.counts.lookup(series) ?? 0 }
+
+/// The sum over all labels of a name.
+pub fn Meters.sum(m: Meters, name: str) -> u64 {
+    let n: u64 = 0
+    m.counts.for_each { series, count => if name_of(series) == name { n += count } }
+    n
+}
+
+priv fn name_of(series: str) -> str { series[..series.find("{") ?? series.len()].clone() }
+
+/// Everything as `GET /metrics` answers it. `gauges` are values of this moment.
+pub fn Meters.text(m: Meters, gauges: Vec<(str, u64)>) -> str {
+    let out = ""
+    for (name, value) in gauges { out.push("# TYPE ${name_of(name)} gauge\n$name $value\n") }
+    let lines: Vec<(str, u64)> = []
+    m.counts.for_each { series, count => lines.push((series.clone(), count)) }
+    lines.sort_by { a, b => a.0.cmp(b.0) }
+    let last = ""
+    for (series, count) in lines {
+        let name = name_of(series)
+        if name != last { out.push("# TYPE $name counter\n") }
+        last = name
+        out.push("$series $count\n")
+    }
+    m.times.for_each { name, t =>
+        out.push("# TYPE $name histogram\n")
+        for i in 0..ENDS_MS.len() { out.push("${name}_bucket{le=\"${seconds(ENDS_MS[i] * 1000)}\"} ${t.buckets[i]}\n") }
+        out.push("${name}_bucket{le=\"+Inf\"} ${t.count}\n${name}_sum ${seconds(t.sum_us)}\n${name}_count ${t.count}\n")
+    }
+    out
+}
+
+/// Microseconds as a number of seconds.
+priv fn seconds(us: u64) -> str {
+    let rest = "${us % 1_000_000 + 1_000_000}"
+    "${us / 1_000_000}.${rest[1..]}"
+}
