@@ -16,11 +16,6 @@ export type ListMove =
   /** After another category, or first. */
   | { kind: "category"; id: string; after: string | null };
 
-/** Whether the server keeps an order: a v0.30 server does not, and sends no
- * `rail_folder`, which is as old as the order (remove in v0.32). */
-export const keepsOrder = (server: ServerDetail) =>
-  server.rail_folder !== undefined;
-
 const inGroup = (moved: Channel, category: string | null) => (other: Channel) =>
   other.id !== moved.id &&
   !isPendingId(other.id) &&
@@ -177,7 +172,7 @@ export function withChannelLast(
   id: string,
 ): ServerDetail {
   const row = server.channels.find((channel) => channel.id === id);
-  if (!row || !keepsOrder(server)) return server;
+  if (!row) return server;
   return {
     ...server,
     channels: [...server.channels.filter((other) => other !== row), row],

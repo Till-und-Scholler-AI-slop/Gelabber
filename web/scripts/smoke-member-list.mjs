@@ -59,6 +59,7 @@ const server = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
 };
 /** Member `n`, named so that the list's order is theirs. */
 const member = (n) => ({
@@ -92,6 +93,7 @@ function detail(count) {
         role_ids: [],
         user_limit: null,
         audio_quality: "standard",
+        topic: null,
       },
     ],
     members: [

@@ -413,17 +413,15 @@ impl Layout {
         }
 
         // Categories and channels take the time of their server, `now()` in
-        // its transaction, a microsecond apart: the clients tell by it that
-        // nobody added them (GEL-115), and a v0.30 server orders by it
-        // (remove the microseconds in v0.32).
+        // its transaction: the clients tell by it that nobody added them
+        // (GEL-115).
         let mut categories = RoleRows::default();
         let mut category_ids = Vec::with_capacity(self.categories.len());
         for (place, category) in (0_i32..).zip(&self.categories) {
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO categories \
-                     (server_id, name, starter_key, limited, send_limited, position, \
-                      created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, now() + $6 * interval '1 microsecond') \
+                     (server_id, name, starter_key, limited, send_limited, position) \
+                 VALUES ($1, $2, $3, $4, $5, $6) \
                  RETURNING id",
             )
             .bind(server_id)
@@ -445,9 +443,8 @@ impl Layout {
                 "INSERT INTO channels \
                      (server_id, category_id, name, starter_key, kind, user_limit, \
                       audio_quality, topic, content_warning, limited, send_limited, position, \
-                      require_tag, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
-                         now() + $12 * interval '1 microsecond') \
+                      require_tag) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
                  RETURNING id",
             )
             .bind(server_id)

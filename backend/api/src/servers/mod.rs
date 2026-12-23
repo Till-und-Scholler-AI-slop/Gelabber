@@ -244,8 +244,7 @@ pub struct ServerView {
     pub stats_since: DateTime<Utc>,
     /// The folder the caller put the server in on their rail (GEL-192,
     /// [`rail`]). The list is in the caller's order (GEL-189), a folder's
-    /// servers one after another. A server of v0.30 lacks the field and
-    /// takes no layout (remove in v0.32).
+    /// servers one after another.
     pub rail_folder: Option<rail::RailFolder>,
     /// The server has a whiteboard (GEL-284): every one does since v0.32. A
     /// v0.31 server lacks the field (remove in v0.33).

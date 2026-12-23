@@ -83,6 +83,7 @@ const spiele: Channel = {
   role_ids: ["r-mod"],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 };
 const moderation = role("r-mod", "Moderation", 0, ["moderate_members"]);
 const regulars = role("r-reg", "Stammgäste", 1);
@@ -98,6 +99,7 @@ const listItem: Server = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",

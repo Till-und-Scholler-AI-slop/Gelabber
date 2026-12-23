@@ -123,6 +123,7 @@ function server(permissions: Permission[]): ServerDetail {
     join_request_prompt: null,
     join_message_required: false,
     needs_rules: false,
+    rail_folder: null,
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",
@@ -147,6 +148,7 @@ function server(permissions: Permission[]): ServerDetail {
         role_ids: [],
         user_limit: null,
         audio_quality: "standard",
+        topic: null,
       },
     ],
     // Out of position order on purpose.

@@ -338,11 +338,9 @@ export const deleteChannel = (id: string) =>
 export const listInvites = (serverId: string, signal?: AbortSignal) =>
   api<Invite[]>(`/servers/${serverId}/invites`, { signal });
 
-/** The caller's own links that still work, newest first; any member. A v0.30
- * server leaves those with roles (GEL-127) out without the parameter (remove
- * in v0.32). */
+/** The caller's own links that still work, newest first; any member. */
 export const listOwnInvites = (serverId: string, signal?: AbortSignal) =>
-  api<Invite[]>(`/servers/${serverId}/invites/mine?roles=true`, { signal });
+  api<Invite[]>(`/servers/${serverId}/invites/mine`, { signal });
 
 export const createInvite = (serverId: string, input: CreateInviteInput) =>
   api<Invite>(`/servers/${serverId}/invites`, { method: "POST", body: input });
