@@ -92,9 +92,14 @@ priv fn tick_sign_ins(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.C
 }
 
 /// Signs a person in on the browser or app that sent `r`, next to the other accounts there. `status` is
-/// for scripts: 201 for a new account.
+/// for scripts: 201 for a new account. A page that an app opened signs in the app instead.
 priv fn sign_in_here(mut w: srv.live.World, r: srv.live.Request, status: u16, user: model.Id<model.User>, lost: Vec<str>) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     let now = srv.live.now_ms()
+    if r.asked("app") is .Some(code) {
+        let d = newcomer(code)? ?? fail .Account(.Old)
+        let _ = sql"UPDATE new_devices SET user = $user, until_ms = ${now + PICK_UP_MS} WHERE id = ${d.id}".exec()?
+        return answer(200, .Handed, .None)
+    }
     let cookie = srv.live.secret()
     let (_, others) = keepers(w, r.token)?
     let count: u64 = 1

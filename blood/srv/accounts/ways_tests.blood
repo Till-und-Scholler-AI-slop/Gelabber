@@ -1,0 +1,410 @@
+namespace srv.accounts
+
+/// A passkey in software, with its key and the times it was used.
+priv struct Key { seed: [u8; 32], id: str, count: u32 }
+
+priv fn new_key(name: str) -> Key { Key { seed: std.crypto.sha256(name), id: std.enc.base64_str(name, .UrlNoPad), count: 0 } }
+
+priv fn client_of(what: str, a: model.Passkey.Ask, origin: str) -> str { "{\"type\":\"webauthn.$what\",\"challenge\":\"${a.challenge}\",\"origin\":\"$origin\",\"crossOrigin\":false}" }
+priv fn text_of(b: [u8]) -> str { std.enc.base64_str(b, .UrlNoPad) }
+
+/// What a passkey writes about itself. `seen`: it checked who touched it.
+priv fn data_of(k: Key, host: str, seen: bool, with_key: bool) -> std.bytes.Bytes fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(std.crypto.sha256(host))
+    let flags: u8 = 1 | (if seen { 4 } else { 0 }) | if with_key { 64 } else { 0 }
+    out.push_byte(flags)
+    out.push_u32_be(k.count)
+    if with_key {
+        let id = std.enc.base64_decode_vec(k.id, .UrlNoPad)?
+        out.push_bytes(std.enc.hex_decode_vec("00000000000000000000000000000000")?)
+        out.push_u16_be(id.len().to_u16())
+        out.push_bytes(id)
+        // {1: 1, 3: -8, -1: 6, -2: the key}
+        out.push_bytes(std.enc.hex_decode_vec("a4010103272006215820")?)
+        out.push_bytes(std.crypto.ed25519_public(k.seed))
+    }
+    out
+}
+
+priv fn Key.make(mut k: Key, a: model.Passkey.Ask) -> model.Passkey.New fails { std.Malformed } {
+    k.count += 1
+    let data = data_of(k, a.host, true, true)?
+    let note = std.bytes.Bytes.new()
+    // {"fmt": "none", "attStmt": {}, "authData": bytes with a length of two bytes}
+    note.push_bytes(std.enc.hex_decode_vec("a363666d74646e6f6e656761747453746d74a068617574684461746159")?)
+    note.push_u16_be(data.len().to_u16())
+    note.push_bytes(data)
+    model.Passkey.New { wait: a.wait.clone(), client: text_of(client_of("create", a, "https://${a.host}")), note: text_of(note) }
+}
+
+priv fn Key.answer(mut k: Key, a: model.Passkey.Ask, seen: bool) -> model.Passkey.Answer fails { std.Malformed } {
+    k.count += 1
+    let client = client_of("get", a, "https://${a.host}")
+    let data = data_of(k, a.host, seen, false)?
+    let signed = data.clone()
+    signed.push_bytes(std.crypto.sha256(client))
+    model.Passkey.Answer { wait: a.wait.clone(), id: k.id.clone(), client: text_of(client), data: text_of(data), signature: text_of(std.crypto.ed25519_sign_bytes(k.seed, signed)) }
+}
+
+priv fn asked_in(g: Got) -> model.Passkey.Ask fails { model.Refusal, std.json.Bad } { if g.reply()? is .Passkey(a) { a.clone() } else { fail .Broken } }
+priv fn asked_of(r: Result<model.Reply, model.Refusal>) -> model.Passkey.Ask fails { model.Refusal } { if r is .Ok(.Account(.Passkey(a))) { a.clone() } else { fail .Broken } }
+
+/// Adds a passkey to the account.
+priv fn put_key(mut s: srv.live.Stage, me: srv.live.Actor, mut k: Key, name: str, move proof: model.Account.Proof) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { model.Refusal } {
+    let ask = asked_of(command(mut s, me, .PasskeyStart { proof }))?
+    let new = k.make(ask) catch { std.Malformed { .. } => fail .Broken }
+    if command(mut s, me, .PasskeyAdd { name: name.clone(), new }) is .Err(no) { fail no }
+}
+
+/// Runs a job of a test. The provider in it believes whatever the code says.
+priv fn run_job(job: jobs.Job) -> jobs.Done needs { std.sys.Fs } {
+    if job is .Ask(f) { .Told(at_provider(f)) } else { jobs.alone(job) }
+}
+
+priv const ISSUER: str = "https://id.example"
+
+/// A code of this provider is the nonce and what it knows about the person, with bars between.
+priv fn at_provider(f: jobs.Fetch) -> Option<jobs.Fetched> {
+    if f.url == "$ISSUER/.well-known/openid-configuration" {
+        return .Some(jobs.Fetched { status: 200, body: std.bytes.of_str("{\"issuer\":\"$ISSUER\",\"authorization_endpoint\":\"$ISSUER/page\",\"token_endpoint\":\"$ISSUER/tokens\"}") })
+    }
+    if f.url != "$ISSUER/tokens" || !f.post { return .None }
+    let form = std.text.from_utf8(f.body) catch { std.Malformed { .. } => return .None }
+    let code = form_value(form, "code").split("|")
+    if form_value(form, "client_secret") != "secret" || code.len() != 6 { return .Some(jobs.Fetched { status: 400 }) }
+    let claims = "{\"iss\":\"$ISSUER\",\"aud\":\"${code[5]}\",\"exp\":9999999999,\"nonce\":\"${code[0]}\",\"sub\":\"${code[1]}\",\"email\":\"${code[2]}\",\"email_verified\":${code[3]},\"name\":\"${code[4]}\"}"
+    .Some(jobs.Fetched { status: 200, body: std.bytes.of_str("{\"id_token\":\"e30.${text_of(claims)}.c2ln\"}") })
+}
+
+priv fn form_value(form: str, name: str) -> str { srv.live.Request { method: .Get, path: "", query: form.clone() }.asked(name) ?? "" }
+
+priv struct Person { subject: str, email: str, vouched: bool = true, name: str = "Anna K.", client: str = "client" }
+
+/// Goes to the provider as this person and comes back. Gives the secret that the page gets.
+priv fn visit(mut s: srv.live.Stage, address: str, p: Person) -> str needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { model.Refusal, sql.Error } {
+    let asked = address.split("?")[1].clone()
+    let nonce = form_value(asked, "nonce")
+    let code = ""
+    std.url.encode_form(mut code, "$nonce|${p.subject}|${p.email}|${p.vouched}|${p.name}|${p.client}")
+    come_back(mut s, "state=${form_value(asked, "state")}&code=$code")?
+}
+
+priv fn come_back(mut s: srv.live.Stage, query: str) -> str needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { model.Refusal, sql.Error } {
+    let r = srv.live.Request { method: .Get, path: "/api/auth/oidc/test/callback", query: query.clone() }
+    let done: Option<jobs.Done> = .None
+    while true {
+        let got = s.world.act<Option<srv.live.Response>>(done) { mut w => request(mut w, .None, r, false)? }?
+        match got {
+            .Some(.Go { to }) => {
+                assert_page(to)?
+                return if to.contains("#") { to.split("#")[1].clone() } else { "" }
+            }
+            .Some(.Later(job)) => done = .Some(run_job(job))
+            _ => fail .Broken
+        }
+    }
+    fail .Broken
+}
+priv fn assert_page(to: str) fails { model.Refusal } { if !to.starts_with("https://chat.example/sign-in/back") { fail .Broken } }
+
+priv fn with_provider(mut s: srv.live.Stage) {
+    with_mail(mut s)
+    s.world.settings.accounts.providers = [srv.live.Provider { id: "test", name: "Test", issuer: ISSUER, client: "client", secret: "secret" }].to_vec()
+}
+
+/// A whole sign-in through the provider in the browser that holds `token`.
+priv fn through(mut s: srv.live.Stage, token: str, p: Person) -> Got needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { model.Refusal, sql.Error, std.json.Bad } {
+    let (address, wait) = if ask_door(mut s, token, .Provider { provider: "test" }).reply()? is .Go { address, wait } { (address.clone(), wait.clone()) } else { fail .Broken }
+    let theirs = visit(mut s, address, p)?
+    ask_door(mut s, token, .Back { wait, theirs })
+}
+
+priv fn anna_there() -> Person { Person { subject: "a-1", email: "Anna@example.org" } }
+
+/// An account of Anna with a confirmed address, and its sign-in.
+priv fn confirmed_anna(mut s: srv.live.Stage) -> str needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { sql.Error } {
+    let _ = enroll(mut s, entry("anna@example.org", "anna"))
+    let link = mails(mut s)?[0].2.clone()
+    ask_door(mut s, "", .Confirm { link, password: "right horse", username: .None }).cookie
+}
+
+test "half ACC-050 ACC-051 ACC-052 ACC-054 a passkey is added, its owner is told, and it signs in alone" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_mail(mut s)
+        let token = confirmed_anna(mut s)?
+        let .Some(me) = who(s.world, token)? else { assert false }
+        assert page(mut s, me)?.passkeys_on
+        let key = new_key("one")
+        assert command(mut s, me, .PasskeyStart { proof: proof("wrong horse") }) == .Err(WRONG)
+        put_key(mut s, me, mut key, " Laptop ", proof("right horse"))?
+        assert mails(mut s)?.view_of().any({ m => m.1 == "New passkey for your Gelabber account" })
+        let kept = page(mut s, me)?.passkeys
+        assert kept.len() == 1 && kept[0].name == "Laptop" && kept[0].used_ms == .None
+
+        std.sys.Clock.Test.advance(after(5000))
+        let ask = asked_in(ask_door(mut s, "", .PasskeyAsk { step: "" }))?
+        assert ask.host == "chat.example" && ask.keys.is_empty()
+        let in = ask_door(mut s, "", .PasskeyIn { step: "", answer: key.answer(ask, true)? })
+        assert in.status == 200 && who(s.world, in.cookie)?.is_some()
+        assert page(mut s, me)?.passkeys[0].used_ms == .Some(srv.live.now_ms())
+        // Each question is answered once.
+        assert ask_door(mut s, "", .PasskeyIn { step: "", answer: key.answer(ask, true)? }).no() == .Some(.Account(.Old))
+        // A passkey that did not check who touched it is one factor only.
+        let again = asked_in(ask_door(mut s, "", .PasskeyAsk { step: "" }))?
+        assert ask_door(mut s, "", .PasskeyIn { step: "", answer: key.answer(again, false)? }).no() == .Some(.Account(.Passkey))
+        std.sys.Clock.Test.advance(after(PASSKEY_MINUTES * srv.live.MINUTE_MS + 1))
+        assert ask_door(mut s, "", .PasskeyIn { step: "", answer: key.answer(again, true)? }).no() == .Some(.Account(.Old))
+        let stranger = new_key("two")
+        let third = asked_in(ask_door(mut s, "", .PasskeyAsk { step: "" }))?
+        assert ask_door(mut s, "", .PasskeyIn { step: "", answer: stranger.answer(third, true)? }).no() == .Some(.Account(.Passkey))
+    }
+}
+
+test "half ACC-050 a passkey needs a name, a server with a name, and there are at most twenty" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_mail(mut s)
+        let token = confirmed_anna(mut s)?
+        let .Some(me) = who(s.world, token)? else { assert false }
+        let key = new_key("bad name")
+        assert (try put_key(mut s, me, mut key, "", proof("right horse"))).is_err()
+        for i in 0..model.PASSKEYS_MOST {
+            let k = new_key("key $i")
+            put_key(mut s, me, mut k, "Key $i", proof("right horse"))?
+        }
+        assert command(mut s, me, .PasskeyStart { proof: proof("right horse") }) == .Err(.Account(.Full))
+        for (public, host) in [("https://203.0.113.7", ""), ("https://[2001:db8::1]:8443", ""), ("http://chat.example", ""), ("https://chat.example:8443", "chat.example"), ("http://localhost:8080", "localhost")] {
+            s.world.settings.public = public.clone()
+            assert (passkey_host(s.world.settings) ?? "") == host
+        }
+    }
+}
+
+test "half ACC-047 ACC-050 ACC-053 ACC-069 with a second factor a passkey does instead of the code" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_mail(mut s)
+        let token = confirmed_anna(mut s)?
+        let .Some(me) = who(s.world, token)? else { assert false }
+        let (app, _) = switch_on(mut s, me)?
+        let key = new_key("one")
+        assert command(mut s, me, .PasskeyStart { proof: proof("right horse") }) == .Err(.Account(.CodeNeeded))
+        put_key(mut s, me, mut key, "Laptop", proof_with("", app_code(app, 1)?))?
+
+        let half = if log_in(mut s, "anna@example.org", "right horse").reply()? is .Second { step } { step.clone() } else { "" }
+        let ask = asked_in(ask_door(mut s, "", .PasskeyAsk { step: half.clone() }))?
+        assert ask.keys == [key.id.clone()].to_vec()
+        assert ask_door(mut s, "", .PasskeyIn { step: half, answer: key.answer(ask, false)? }).reply()? is .In { .. }
+
+        // It proves changes too, together with the password.
+        let proving = asked_of(command(mut s, me, .PasskeyProof))?
+        let shown = model.Account.Proof { passkey: .Some(key.answer(proving, false)?), ..proof("right horse") }
+        assert command(mut s, me, .SignOutOthers { proof: shown.clone() }) == .Ok(.Done)
+        assert command(mut s, me, .SignOutOthers { proof: shown }) == .Err(.Account(.Old))
+        let (code, _, _) = shown_code(mut s, false)?
+        assert command(mut s, me, .LetIn { code: code.clone(), proof: proof("") }) == .Err(.Account(.CodeNeeded))
+        let last = asked_of(command(mut s, me, .PasskeyProof))?
+        assert command(mut s, me, .LetIn { code, proof: model.Account.Proof { passkey: .Some(key.answer(last, false)?) } }) == .Ok(.Done)
+    }
+}
+
+priv fn shown_code(mut s: srv.live.Stage, app: bool) -> (str, str, i64) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { model.Refusal, std.json.Bad } {
+    let g = send_from(mut s, "192.0.2.9", "Gelabber-Desktop/1.2.3 (macos)", "/api/door", "", std.json.encode(model.Door.Ask.NewDevice { app }))
+    if g.reply()? is .Shown { code, wait, until_ms } { (code.clone(), wait.clone(), until_ms) } else { fail .Broken }
+}
+
+test "half ACC-053 ACC-065 the last way in stays" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_provider(mut s)
+        let .Newcomer { step, .. } = through(mut s, "", anna_there())?.reply()? else { assert false }
+        let in = ask_door(mut s, "", .Join { step, name: "Anna", username: "anna", language: .German, invite: "", adult: false })
+        let .Some(me) = who(s.world, in.cookie)? else { assert false }
+        assert command(mut s, me, .Disconnect { provider: "test" }) == .Err(.Account(.LastWay))
+        let key = new_key("one")
+        put_key(mut s, me, mut key, "Phone", proof(""))?
+        let id = page(mut s, me)?.passkeys[0].id
+        assert command(mut s, me, .Disconnect { provider: "test" }) == .Ok(.Done)
+        assert page(mut s, me)?.connected.is_empty()
+        assert command(mut s, me, .PasskeyDrop { proof: proof(""), id }) == .Err(.Account(.LastWay))
+        // A first password, while the sign-in is fresh.
+        assert command(mut s, me, .ChangePassword { proof: proof(""), new: "a new horse" }) == .Ok(.Done)
+        assert command(mut s, me, .PasskeyDrop { proof: proof("a new horse"), id }) == .Ok(.Done)
+        assert page(mut s, me)?.passkeys.is_empty() && who(s.world, in.cookie)?.is_some()
+        assert command(mut s, me, .PasskeyDrop { proof: proof("a new horse"), id }) == .Err(.Missing)
+    }
+}
+
+test "half ACC-057 ACC-058 somebody new comes through a provider, picks names and is in, also the next time" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_provider(mut s)
+        s.world.settings.accounts.least_age = 16
+        assert ask_door(mut s, "", .Look).reply()? is .Sight(x) && x.providers == [model.Door.Provider { id: "test", name: "Test" }].to_vec()
+        let got = through(mut s, "", anna_there())?.reply()?
+        let step = if got is .Newcomer { step, name, email } && name == "Anna K." && email == "anna@example.org" { step.clone() } else { "" }
+        let join = model.Door.Ask.Join { step: step.clone(), name: "Anna", username: "anna", language: .English, invite: "", adult: true }
+        assert ask_door(mut s, "", .Join { step: step.clone(), name: "Anna", username: "anna", language: .English, invite: "", adult: false }).no() == .Some(.Account(.TooYoung))
+        assert ask_door(mut s, "", .Join { step, name: "Anna", username: "A", language: .English, invite: "", adult: true }).no() == .Some(.Bad { field: .Username, why: .Short })
+        let in = ask_door(mut s, "", join)
+        assert in.status == 201 && who(s.world, in.cookie)?.is_some()
+        assert ask_door(mut s, "", join).no() == .Some(.Account(.Old))
+        assert through(mut s, "", Person { email: "other@example.org", ..anna_there() })?.reply()? is .In { .. }
+        // Nobody can sign in with an empty password.
+        assert log_in(mut s, "anna@example.org", "").no() == .Some(WRONG)
+    }
+}
+
+test "half ACC-057 the way through a provider ends after ten minutes, and the names after thirty" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_provider(mut s)
+        let .Go { address, wait } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
+        std.sys.Clock.Test.advance(after(AT_PROVIDER_MINUTES * srv.live.MINUTE_MS + 1))
+        assert visit(mut s, address, anna_there())? == ""
+        assert ask_door(mut s, "", .Back { wait, theirs: "" }).no() == .Some(.Account(.Old))
+        let .Newcomer { step, .. } = through(mut s, "", anna_there())?.reply()? else { assert false }
+        std.sys.Clock.Test.advance(after(NAMES_MINUTES * srv.live.MINUTE_MS + 1))
+        assert ask_door(mut s, "", .Join { step, name: "Anna", username: "anna", language: .English, invite: "", adult: true }).no() == .Some(.Account(.Old))
+    }
+}
+
+test "a link that somebody else sent signs nobody in, and nobody in for them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_provider(mut s)
+        let .Go { address, wait } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
+        let theirs = visit(mut s, address, anna_there())?
+        for (mine, other) in [("".clone(), theirs.clone()), (wait.clone(), "".clone()), (wait.clone(), "guess".clone()), (theirs.clone(), wait.clone())] { assert ask_door(mut s, "", .Back { wait: mine.clone(), theirs: other.clone() }).no() == .Some(.Account(.Old)) }
+        assert ask_door(mut s, "", .Back { wait, theirs }).reply()? is .Newcomer { .. }
+        // A token for another program is not one for this server.
+        assert through(mut s, "", Person { client: "other", ..anna_there() })?.no() == .Some(.Account(.Provider))
+    }
+}
+
+test "half ACC-059 ACC-061 a provider that vouches for the address opens the account that has it, if it was confirmed" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        let _ = anna(mut s)
+        with_provider(mut s)
+        assert through(mut s, "", Person { vouched: false, ..anna_there() })?.no() == .Some(.Account(.Unvouched))
+        assert through(mut s, "", anna_there())?.no() == .Some(.Account(.Unproven))
+        let _ = ask_door(mut s, "", .Again { email: "anna@example.org" })
+        let link = mails(mut s)?[0].2.clone()
+        assert ask_door(mut s, "", .Confirm { link, password: "right horse", username: .None }).status == 200
+        let _ = mails(mut s)?
+        let in = through(mut s, "", anna_there())?
+        assert in.reply()? is .In { .. } && mails(mut s)?.view_of().any({ m => m.1 == "New way to sign in to your Gelabber account" })
+        let .Some(me) = who(s.world, in.cookie)? else { assert false }
+        assert page(mut s, me)?.connected[0].email == "anna@example.org"
+        bar(mut s.world, me.user, "spam", .None)?
+        assert through(mut s, "", anna_there())?.no() == .Some(.Disabled { reason: "spam", until_ms: .None })
+    }
+}
+
+test "half ACC-060 a provider takes over a registration that nobody confirmed" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_provider(mut s)
+        let _ = enroll(mut s, entry("anna@example.org", "anna"))
+        let link = mails(mut s)?[0].2.clone()
+        let .Newcomer { step, .. } = through(mut s, "", anna_there())?.reply()? else { assert false }
+        assert ask_door(mut s, "", .Join { step, name: "Anna", username: "anna", language: .English, invite: "", adult: false }).status == 201
+        assert ask_door(mut s, "", .Confirm { link, password: "right horse", username: .None }).no() == .Some(.Account(.Old))
+        assert log_in(mut s, "anna@example.org", "right horse").no() == .Some(WRONG)
+    }
+}
+
+test "half ACC-062 why the way through a provider failed" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_provider(mut s)
+        for (error, no) in [("access_denied", model.Account.No.Cancelled), ("server_error", .Provider)] {
+            let .Go { address, wait } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
+            let theirs = come_back(mut s, "state=${form_value(address.split("?")[1], "state")}&error=$error")?
+            assert ask_door(mut s, "", .Back { wait, theirs }).no() == .Some(.Account(no.clone()))
+        }
+        s.world.settings.accounts.providers[0].issuer = "https://down.example"
+        assert ask_door(mut s, "", .Provider { provider: "test" }).no() == .Some(.Account(.Provider))
+        assert ask_door(mut s, "", .Provider { provider: "other" }).no() == .Some(.Missing)
+    }
+}
+
+test "half ACC-064 ACC-066 a person connects a provider, and renews a sign-in through it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_provider(mut s)
+        let token = confirmed_anna(mut s)?
+        let .Some(me) = who(s.world, token)? else { assert false }
+        assert command(mut s, me, .Connect { proof: proof("wrong horse"), provider: "test" }) == .Err(WRONG)
+        let .Ok(.Account(.Go { address, wait })) = command(mut s, me, .Connect { proof: proof("right horse"), provider: "test" }) else { assert false }
+        let theirs = visit(mut s, address, Person { subject: "b-2", email: "b@example.org" })?
+        assert ask_door(mut s, "", .Back { wait: wait.clone(), theirs: theirs.clone() }).no() == .Some(.SignedOut)
+        assert ask_door(mut s, token, .Back { wait, theirs }).reply()? == .Connected { provider: "test" }
+        assert page(mut s, me)?.connected[0].email == "b@example.org"
+        assert through(mut s, "", Person { subject: "b-2", email: "b@example.org" })?.reply()? == .In { id: me.user }
+
+        let _ = sql"UPDATE accounts SET password = '' WHERE user = ${me.user}".exec()?
+        std.sys.Clock.Test.advance(after(FRESH_MS + 1))
+        assert command(mut s, me, .ChangePassword { proof: proof(""), new: "a new horse" }) == .Err(.Account(.Recent)) && !page(mut s, me)?.recent
+        for (subject, reply) in [("other", model.Door.Reply.Done), ("b-2", .Renewed)] {
+            let .Ok(.Account(.Go { address: again, wait: wait2 })) = command(mut s, me, .Renew { provider: "test" }) else { assert false }
+            let got = ask_door(mut s, token, .Back { wait: wait2, theirs: visit(mut s, again, Person { subject: subject.clone(), email: "b@example.org" })? })
+            assert if reply is .Renewed { got.reply()? is .Renewed } else { got.no() == .Some(.Account(.Elsewhere)) }
+        }
+        assert page(mut s, me)?.recent && command(mut s, me, .ChangePassword { proof: proof(""), new: "a new horse" }) == .Ok(.Done)
+    }
+}
+
+test "half ACC-073 a reset cuts off providers that belong to another address" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_provider(mut s)
+        let _ = confirmed_anna(mut s)?
+        assert through(mut s, "", anna_there())?.status == 200
+        let turns: [(str, bool); 2] = [("anna@example.org", false), ("else@example.org", true)]
+        for (address, lost) in turns {
+            // The address at the provider changed.
+            assert through(mut s, "", Person { email: address.clone(), ..anna_there() })?.status == 200
+            let _ = mails(mut s)?
+            let _ = ask_door(mut s, "", .Forgot { email: "anna@example.org" })
+            let link = mails(mut s)?[0].2.clone()
+            let got = ask_door(mut s, "", .Reset { link, password: "a new horse" }).reply()?
+            assert if !lost { got is .In { .. } } else { got is .InWithout { providers, .. } && providers == ["Test".clone()].to_vec() }
+        }
+    }
+}
+
+test "half ACC-055 ACC-063 an app signs in through a page in the browser, which stays signed out" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        std.sys.Clock.Test.advance(after(1_000_000_000))
+        with_provider(mut s)
+        let _ = confirmed_anna(mut s)?
+        let (code, wait, _) = shown_code(mut s, true)?
+        assert ask_door(mut s, "", .App { code: code.clone() }).reply()? is .App(d) && d.program == .Desktop && d.system == .MacOs
+        assert ask_door(mut s, "", .Wait { wait: wait.clone() }).reply()? == .Waiting
+        std.sys.Clock.Test.advance(after(AT_PROVIDER_MINUTES * srv.live.MINUTE_MS))
+        let .Go { address: address, wait: own } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
+        let theirs = visit(mut s, address, anna_there())?
+        let page = send(mut s, "/api/door?app=$code", "", std.json.encode(model.Door.Ask.Back { wait: own, theirs }))
+        assert page.reply()? == .Handed && page.cookie == "-"
+        let in = send_from(mut s, "192.0.2.9", "Gelabber-Desktop/1.2.3 (macos)", "/api/door", "", std.json.encode(model.Door.Ask.Wait { wait }))
+        assert in.reply()? is .In { .. } && who(s.world, in.cookie)?.is_some()
+        assert ask_door(mut s, "", .App { code }).no() == .Some(.Account(.Old))
+    }
+}

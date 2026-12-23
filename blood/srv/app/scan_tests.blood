@@ -126,7 +126,7 @@ test "no command reads a whole table" {
         let _ = register(mut a, "bert")
         assert post(mut a, "/api/sign-in", "", std.json.encode(model.Account.SignIn { email: "bert@example.org", password: "right horse" })).0 == 200
         a.world.settings.mail = move mail
-        for ask in [model.Door.Ask.Look, .NewDevice, .Forgot { email: "bert@example.org" }, .Again { email: "bert@example.org" }] { assert post(mut a, "/api/door", token, std.json.encode(ask)).0 == 200 }
+        for ask in [model.Door.Ask.Look, .NewDevice { app: false }, .Forgot { email: "bert@example.org" }, .Again { email: "bert@example.org" }] { assert post(mut a, "/api/door", token, std.json.encode(ask)).0 == 200 }
         for ask in [model.Door.Ask.Confirm { link: "x", password: "x", username: .None }, .Reset { link: "x", password: "right horse" }, .Move { link: "x" }, .Code { step: "x", code: "1" }, .Wait { wait: "x" }] { assert post(mut a, "/api/door", token, std.json.encode(ask)).0 == 410 }
         assert post(mut a, "/api/sign-out", token, "").0 == 200
         a.clear_up()

@@ -40,6 +40,8 @@ pub enum Response {
     /// `wait_ms` says when to ask again after a limit.
     Json { status: u16, body: str, cookie: Option<str> = .None, wait_ms: u64 = 0 }
     File(model.File)
+    /// Sends the browser to another page.
+    Go { to: str }
     /// As in `Answer`.
     Later(jobs.Job)
 }

@@ -71,6 +71,16 @@ pub enum Account.Command {
     Stranger { code: str }
     /// Lets it in.
     LetIn { code: str, proof: Account.Proof }
+    /// Asks one of the person's passkeys for a `Proof`.
+    PasskeyProof
+    PasskeyStart { proof: Account.Proof }
+    PasskeyAdd { name: str, new: Passkey.New }
+    PasskeyDrop { proof: Account.Proof, id: Id<Passkey> }
+    /// Begins to connect a provider. The browser goes there and comes back to `Door.Ask.Back`.
+    Connect { proof: Account.Proof, provider: str }
+    Disconnect { provider: str }
+    /// Signs in once more at a provider that is connected, so that the sign-in is fresh.
+    Renew { provider: str }
     /// Everybody sees the account as gone until its person signs in and restores it.
     Rest { proof: Account.Proof }
     /// Without a password `email` is typed in full.

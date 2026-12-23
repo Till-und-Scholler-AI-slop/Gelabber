@@ -4,9 +4,9 @@ namespace model
 pub const CODES: u64 = 10
 
 /// What an important change asks for: the password, if the account has one, and a code if the second
-/// factor is on. Without a password the sign-in has to be fresh.
+/// factor is on. A passkey does instead of the code. Without a password the sign-in has to be fresh.
 @derive(Eq, Show, std.Json)
-pub struct Account.Proof { password: str = "", code: str = "" }
+pub struct Account.Proof { password: str = "", code: str = "", passkey: Option<Passkey.Answer> = .None }
 
 @derive(Eq, Show, std.Json)
 pub enum Account.Reply {
@@ -19,6 +19,9 @@ pub enum Account.Reply {
     Stranger(Account.Device)
     /// The new address has to be confirmed by the mail that went there.
     Mailed
+    Passkey(Passkey.Ask)
+    /// The page of the provider; `wait` as in `Door.Reply.Go`.
+    Go { address: str, wait: str }
 }
 
 @derive(Eq, Show, std.Json)
@@ -34,6 +37,13 @@ pub struct Account.Security {
     grace_days: i64
     /// Whether a new address is confirmed by mail.
     mail: bool
+    /// Whether this server can take passkeys.
+    passkeys_on: bool = false
+    passkeys: Vec<Account.Passkey> = []
+    providers: Vec<Door.Provider> = []
+    connected: Vec<Account.Connected> = []
+    /// The sign-in is young enough for a change that would ask for a password if there were one.
+    recent: bool = false
 }
 
 @derive(Copy, Eq, Show, std.Json)

@@ -60,3 +60,15 @@ pub fn gone(instance: str, kept: bool) -> lang.Letter {
         "dein Gelabber-Konto auf $instance ist gelöscht. $de Du bist aus allen Servern ausgetreten.\n\nDiese Mail ist nur eine Bestätigung; du musst nichts tun."
         "Your Gelabber account on $instance has been deleted. $en You have left every server.\n\nThis email is only a confirmation; there is nothing you need to do.")
 }
+
+pub fn new_passkey(base: str, instance: str, name: str, at_ms: i64) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Neuer Passkey für dein Gelabber-Konto", en: "New passkey for your Gelabber account" }
+        "zu deinem Gelabber-Konto auf $instance wurde am ${lang.Moment.at(at_ms, 0).date(.German)} der Passkey „$name“ hinzugefügt. Mit ihm kann man sich ohne Passwort anmelden.\n\nWarst du das nicht? Dann entferne ihn in den Einstellungen unter „Sicherheit“ und ändere dein Passwort:\n\n$base/settings/security"
+        "The passkey “$name” was added to your Gelabber account on $instance on ${lang.Moment.at(at_ms, 0).date(.English)}. It signs in without a password.\n\nWasn't you? Then remove it in the settings under “Security” and change your password:\n\n$base/settings/security")
+}
+
+pub fn new_provider(base: str, instance: str, provider: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Neue Anmeldung für dein Gelabber-Konto", en: "New way to sign in to your Gelabber account" }
+        "dein Gelabber-Konto auf $instance ist jetzt mit $provider verbunden, weil sich dort jemand mit deiner bestätigten E-Mail-Adresse angemeldet hat. Mit $provider kann man sich ab jetzt hier anmelden.\n\nWarst du das nicht? Dann trenne die Verbindung in den Einstellungen unter „Sicherheit“ und ändere dein Passwort:\n\n$base/settings/security"
+        "Your Gelabber account on $instance is now connected to $provider, because somebody signed in there with your confirmed email address. $provider can sign in here from now on.\n\nWasn't you? Then disconnect it in the settings under “Security” and change your password:\n\n$base/settings/security")
+}

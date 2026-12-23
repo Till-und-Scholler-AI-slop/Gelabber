@@ -84,9 +84,31 @@ priv fn step(kind: str, secret: str) -> Step needs { sql.Db, std.sys.Clock } fai
 
 priv fn drop_step(s: Step) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM halves WHERE id = ${s.id}".exec()? }
 
+/// A question to a passkey or a provider whose answer is still to come, and the names for a new account.
+/// Only the browser that asked knows the secret behind `mine`. `theirs` comes back through the provider.
+@derive(sql.Row)
+priv struct Open { id: model.Id<Open>, user: Option<model.Id<model.User>>, data: str }
+
+priv fn new_ask(mut w: srv.live.World, kind: str, user: Option<model.Id<model.User>>, theirs: Option<str>, data: str, minutes: i64) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let id: model.Id<Open> = w.new_id()
+    let mine = srv.live.secret()
+    let theirs_stamp: Option<str> = if theirs is .Some(t) { .Some(stamp(t)) } else { .None }
+    let _ = sql"INSERT INTO asks(id, kind, mine, theirs, user, data, until_ms) VALUES($id, $kind, ${stamp(mine)}, $theirs_stamp, $user, $data, ${srv.live.now_ms() + minutes * srv.live.MINUTE_MS})".exec()?
+    mine
+}
+
+/// What was asked under this secret. Whoever gets it ends it, unless the request is refused.
+priv fn take_ask(kind: str, mine: str) -> Open needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let now = srv.live.now_ms()
+    let a = sql"SELECT id, user, data FROM asks WHERE mine = ${stamp(mine)} AND kind = $kind AND until_ms > $now".query_opt<Open>()? ?? fail .Account(.Old)
+    let _ = sql"DELETE FROM asks WHERE id = ${a.id}".exec()?
+    a
+}
+
 /// Nothing that was begun before goes on: neither links nor steps nor devices that wait.
 priv fn drop_open(user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
     drop_links(user)?
     for id in store.ids<Step>(sql"SELECT id FROM halves WHERE user = $user")? { let _ = sql"DELETE FROM halves WHERE id = $id".exec()? }
     for id in store.ids<Newcomer>(sql"SELECT id FROM new_devices WHERE user = $user")? { let _ = sql"DELETE FROM new_devices WHERE id = $id".exec()? }
+    for id in store.ids<Open>(sql"SELECT id FROM asks WHERE user = $user")? { let _ = sql"DELETE FROM asks WHERE id = $id".exec()? }
 }

@@ -15,13 +15,18 @@ priv enum Shown {
 /// The code that somebody who registers came with. It may be an invite to a server, which this package
 /// cannot tell.
 pub fn code_in(r: srv.live.Request) -> Option<str> {
-    if r.path != "/api/register" { return .None }
-    let a: Option<model.Account.Register> = try r.read<model.Account.Register>()
-    if a is .Some(x) { .Some(x.invite.trim()) } else { .None }
+    if r.path == "/api/register" {
+        let a: Option<model.Account.Register> = try r.read<model.Account.Register>()
+        return if a is .Some(x) { .Some(x.invite.trim()) } else { .None }
+    }
+    if r.path != "/api/door" { return .None }
+    let a: Option<model.Door.Ask> = try r.read<model.Door.Ask>()
+    if a is .Some(.Join { invite, .. }) { .Some(invite.trim()) } else { .None }
 }
 
 /// `guest`: `code_in` is a valid invite to one of the servers here.
 pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request, guest: bool) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    if r.method is .Get && r.path.starts_with(BACK) && r.path.ends_with("/callback") { return .Some(returned(mut w, r)?) }
     if !(r.method is .Post) { return .None }
     let ours = r.path == "/api/register" || r.path == "/api/sign-in" || r.path == "/api/sign-out" || r.path == "/api/door"
     if !ours { return .None }
@@ -29,10 +34,10 @@ pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.R
     if r.open && !w.settings.accounts.plain_http && !w.settings.is_local() { fail .Account(.Open) }
     if r.path == "/api/register" { return .Some(register(mut w, r, r.read<model.Account.Register>()?, guest)?) }
     if r.path == "/api/sign-in" { return .Some(sign_in(mut w, r, r.read<model.Account.SignIn>()?)?) }
-    .Some(ask(mut w, r, r.read<model.Door.Ask>()?)?)
+    .Some(ask(mut w, who, r, r.read<model.Door.Ask>()?, guest)?)
 }
 
-priv fn ask(mut w: srv.live.World, r: srv.live.Request, a: model.Door.Ask) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+priv fn ask(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request, a: model.Door.Ask, guest: bool) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     match a {
         .Look => look(w, r)?
         .Again { email } => again(mut w, r, email)?
@@ -42,7 +47,23 @@ priv fn ask(mut w: srv.live.World, r: srv.live.Request, a: model.Door.Ask) -> sr
         .Move { link } => move_address(mut w, r, link)?
         .Code { step, code } => second_step(mut w, r, step, code)?
         .Restore { step } => restore(mut w, r, step)?
-        .NewDevice => new_device(mut w, r)?
+        .NewDevice { app } => new_device(mut w, r, app)?
+        .App { code } => {
+            knock(mut w, r)?
+            answer(200, .App(as_device(newcomer(code)? ?? fail .Account(.Old))), .None)
+        }
+        .PasskeyAsk { step } => door_passkey(mut w, r, step)?
+        .PasskeyIn { step, answer } => passkey_in(mut w, r, step, answer)?
+        .Provider { provider } => {
+            knock(mut w, r)?
+            match begin(mut w, provider, "enter", .None)? { .Later(job) => .Later(job), .Go { address, wait } => answer(200, .Go { address: address.clone(), wait: wait.clone() }, .None) }
+        }
+        .Back { wait, theirs } => back(mut w, who, r, wait, theirs)?
+        .Join { step, name, username, language, invite, adult } => {
+            let now = srv.live.now_ms()
+            let adult_ms: Option<i64> = if adult { .Some(now) } else { .None }
+            join(mut w, r, step, Waiting { id: w.new_id(), email: "", password: "", language: language.code(), name: name.trim(), username: username.clone(), invite: invite.trim(), adult_ms, terms_ms: .Some(now) }, guest)?
+        }
         .Wait { wait } => wait_for(mut w, r, wait)?
         .Switch { user } => switch(w, r, user)?
         .SignOutAll => {
@@ -73,7 +94,7 @@ priv fn look(w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs 
     let ids: Vec<model.Id<model.User>> = []
     for (_, who) in keepers(w, r.token)?.1 { ids.push(who.user) }
     let a = w.settings.accounts
-    answer(200, .Sight(model.Door.Sight { invited_only: a.invited_only, least_age: a.least_age, mail: w.sends_mail(), contact: a.contact.clone(), here: w.people_of(ids) }), .None)
+    answer(200, .Sight(model.Door.Sight { invited_only: a.invited_only, least_age: a.least_age, mail: w.sends_mail(), contact: a.contact.clone(), here: w.people_of(ids), providers: offered(w), passkeys: passkey_host(w.settings) is .Some(_) }), .None)
 }
 
 priv fn sign_out(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -284,11 +305,12 @@ priv fn reset(mut w: srv.live.World, r: srv.live.Request, link: str, password: s
         return sign_in_here(mut w, r, 201, user, [])?
     }
     let a = if l.user is .Some(user) { account(user)? ?? fail .Account(.Old) } else { fail .Account(.Old) }
+    let lost = cut_off(w, a)?
     let _ = sql"UPDATE accounts SET password = $hash, confirmed_ms = ${srv.live.now_ms()} WHERE user = ${a.user}".exec()?
     end_all(mut w, a.user, .None, .Password)?
     drop_open(a.user)?
     forgive_all(mut w, a.email)
-    go_in(mut w, r, account(a.user)? ?? fail .Account(.Old), .Mailbox, [])?
+    go_in(mut w, r, account(a.user)? ?? fail .Account(.Old), .Mailbox, lost)?
 }
 
 /// Whoever reads the mailbox is the owner, whatever others guessed before.
@@ -322,15 +344,19 @@ priv struct Waits { id: model.Id<Newcomer>, user: Option<model.Id<model.User>> }
 priv const CODE_SHOWN_MS: i64 = 120_000
 priv const PICK_UP_MS: i64 = 60_000
 
-priv fn new_device(mut w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+/// An app keeps its code for as long as the way through a browser takes.
+priv const APP_WAITS_MS: i64 = 900_000
+
+priv fn new_device(mut w: srv.live.World, r: srv.live.Request, app: bool) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     knock(mut w, r)?
     let now = srv.live.now_ms()
     let id: model.Id<Newcomer> = w.new_id()
-    let code = letters(8)
+    let code = letters(if app { 32 } else { 8 })
+    let until_ms = now + if app { APP_WAITS_MS } else { CODE_SHOWN_MS }
     let wait = srv.live.secret()
     let (program, system, version) = model.Account.Device.kind(r.agent)
-    let _ = sql"INSERT INTO new_devices(id, code, wait, program, system, version, made_ms, until_ms) VALUES($id, ${stamp(code)}, ${stamp(wait)}, ${word(program)}, ${word(system)}, $version, $now, ${now + CODE_SHOWN_MS})".exec()?
-    answer(200, .Shown { code, wait, until_ms: now + CODE_SHOWN_MS }, .None)
+    let _ = sql"INSERT INTO new_devices(id, code, wait, program, system, version, made_ms, until_ms) VALUES($id, ${stamp(code)}, ${stamp(wait)}, ${word(program)}, ${word(system)}, $version, $now, $until_ms)".exec()?
+    answer(200, .Shown { code, wait, until_ms }, .None)
 }
 
 priv fn wait_for(mut w: srv.live.World, r: srv.live.Request, wait: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {

@@ -25,13 +25,27 @@ pub enum Door.Ask {
     Code { step: str, code: str }
     /// Takes back that the account goes.
     Restore { step: str }
-    /// A code that a device which is signed in can let in.
-    NewDevice
+    /// A code that a device which is signed in can let in. With `app` it is a long one, which the app opens
+    /// a page of the browser with; whoever signs in there signs in the app. Requests of that page carry
+    /// the code as `?app=`.
+    NewDevice { app: bool }
+    /// Which app shows this code.
+    App { code: str }
     /// Whether somebody did.
     Wait { wait: str }
     /// Another account that is signed in here.
     Switch { user: Id<User> }
     SignOutAll
+    /// Asks a passkey: any for a sign-in without a name, or the ones of the person of `step`.
+    PasskeyAsk { step: str }
+    PasskeyIn { step: str, answer: Passkey.Answer }
+    /// Begins a sign-in at a provider.
+    Provider { provider: str }
+    /// The provider sent the browser back. `theirs` stood in the address, `wait` came with `Go`: only the
+    /// browser that began has both.
+    Back { wait: str, theirs: str }
+    /// The names for a new account, whose address the provider vouches for.
+    Join { step: str, name: str, username: str, language: Language, invite: str, adult: bool }
 }
 
 @derive(Eq, Show, std.Json)
@@ -49,6 +63,18 @@ pub enum Door.Reply {
     InWithout { id: Id<User>, providers: Vec<str> }
     Shown { code: str, wait: str, until_ms: i64 }
     Waiting
+    Passkey(Passkey.Ask)
+    /// The page of the provider.
+    Go { address: str, wait: str }
+    /// Nobody here has this address yet. `Join` makes the account.
+    Newcomer { step: str, name: str, email: str }
+    /// The provider opens the account from now on.
+    Connected { provider: str }
+    /// The sign-in counts as fresh.
+    Renewed
+    App(Account.Device)
+    /// The app is signed in, and this browser is not.
+    Handed
 }
 
 /// The server from outside.
@@ -63,6 +89,8 @@ pub struct Door.Sight {
     contact: str = ""
     /// Signed in on this browser, the current one first.
     here: Vec<User> = []
+    providers: Vec<Door.Provider> = []
+    passkeys: bool = false
 }
 
 /// What a refusal about an account says.
@@ -89,6 +117,18 @@ pub enum Account.No {
     NoMail
     /// The connection to this server is not encrypted.
     Open
+    /// No passkey of this server, or not one of this person.
+    Passkey
+    /// The provider did not let the person in, or does not answer.
+    Provider
+    /// The person turned back at the provider.
+    Cancelled
+    /// The provider does not say that the address belongs to its person.
+    Unvouched
+    /// That account at the provider opens another account here.
+    Elsewhere
+    /// There is an account with this address, but nobody ever showed that the address is theirs.
+    Unproven
 }
 
 /// Why a sign-in is over.

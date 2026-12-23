@@ -10,7 +10,8 @@ priv const SAFARI: str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)
 
 /// One request to the end, with its jobs, as the server does it. A refusal is an answer too.
 priv fn send_from(mut s: srv.live.Stage, from: str, agent: str, path: str, token: str, body: str) -> Got needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } {
-    let r = srv.live.Request { method: .Post, path: path.clone(), token: token.clone(), body: body.clone(), from: from.clone(), agent: agent.clone() }
+    let parts = path.split("?")
+    let r = srv.live.Request { method: .Post, path: parts[0].clone(), query: if parts.len() > 1 { parts[1].clone() } else { "" }, token: token.clone(), body: body.clone(), from: from.clone(), agent: agent.clone() }
     let done: Option<jobs.Done> = .None
     while true {
         let got = s.world.act<Option<srv.live.Response>>(done) { mut w =>
@@ -24,7 +25,7 @@ priv fn send_from(mut s: srv.live.Stage, from: str, agent: str, path: str, token
         }
         match got {
             .Some(.Json { status, body, cookie }) => return Got { status, body: body.clone(), cookie: cookie ?? "-" }
-            .Some(.Later(job)) => done = .Some(jobs.alone(job))
+            .Some(.Later(job)) => done = .Some(run_job(job))
             _ => break
         }
     }
@@ -62,7 +63,7 @@ priv fn command(mut s: srv.live.Stage, me: srv.live.Actor, cmd: model.Account.Co
         }
         match got {
             .Yes(reply) => return .Ok(reply.clone())
-            .Later(job) => done = .Some(jobs.alone(job))
+            .Later(job) => done = .Some(run_job(job))
         }
     }
     .Err(.Broken)
@@ -198,7 +199,7 @@ test "half ACC-009 ACC-010 the age is asked for and its confirmation and that of
         let s = srv.live.Stage.open([tables()])?
         s.world.settings.accounts.least_age = 16
         std.sys.Clock.Test.advance(after(5000))
-        assert ask_door(mut s, "", .Look).reply()? == .Sight(model.Door.Sight { least_age: 16 })
+        assert ask_door(mut s, "", .Look).reply()? == .Sight(model.Door.Sight { least_age: 16, passkeys: true })
         assert enroll(mut s, entry("anna@example.org", "anna")).no() == .Some(.Account(.TooYoung))
         assert enroll(mut s, model.Account.Register { adult: true, ..entry("anna@example.org", "anna") }).status == 201
         assert sql"SELECT adult_ms = ${srv.live.now_ms()} AND terms_ms = ${srv.live.now_ms()} FROM accounts".scalar<i64>()? == 1
@@ -361,14 +362,14 @@ test "ACC-026 one network can knock twenty times a minute" {
         with_mail(mut s)
         let asks = [
             ("/api/register", std.json.encode(entry("a@example.org", "a_1"))), ("/api/sign-in", std.json.encode(model.Account.SignIn { email: "a@example.org", password: "x" }))
-            ("/api/door", std.json.encode(model.Door.Ask.Forgot { email: "b@example.org" })), ("/api/door", std.json.encode(model.Door.Ask.NewDevice))
+            ("/api/door", std.json.encode(model.Door.Ask.Forgot { email: "b@example.org" })), ("/api/door", std.json.encode(model.Door.Ask.NewDevice { app: false }))
         ]
         // Two addresses of one household.
         for i in 0..20 { let _ = send_from(mut s, "2001:db8:1:2::${1 + i % 2}", FIREFOX, asks[i % 4].0, "", asks[i % 4].1) }
         for (path, body) in asks { assert send_from(mut s, "2001:db8:1:2::9", FIREFOX, path, "", body).status == 429 }
-        assert send_from(mut s, "2001:db8:1:3::9", FIREFOX, "/api/door", "", std.json.encode(model.Door.Ask.NewDevice)).status == 200
+        assert send_from(mut s, "2001:db8:1:3::9", FIREFOX, "/api/door", "", std.json.encode(model.Door.Ask.NewDevice { app: false })).status == 200
         std.sys.Clock.Test.advance(after(srv.live.MINUTE_MS))
-        assert send_from(mut s, "2001:db8:1:2::9", FIREFOX, "/api/door", "", std.json.encode(model.Door.Ask.NewDevice)).status == 200
+        assert send_from(mut s, "2001:db8:1:2::9", FIREFOX, "/api/door", "", std.json.encode(model.Door.Ask.NewDevice { app: false })).status == 200
     }
 }
 

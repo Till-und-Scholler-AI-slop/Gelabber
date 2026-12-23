@@ -123,7 +123,7 @@ test "half ACC-067 ACC-068 ACC-069 a new device shows a code and is let in once"
         let s = srv.live.Stage.open([tables()])?
         std.sys.Clock.Test.advance(after(1_000_000_000))
         let .Some(me) = who(s.world, anna(mut s))? else { assert false }
-        let new = send_from(mut s, HOME, SAFARI, "/api/door", "", std.json.encode(model.Door.Ask.NewDevice))
+        let new = send_from(mut s, HOME, SAFARI, "/api/door", "", std.json.encode(model.Door.Ask.NewDevice { app: false }))
         let .Shown { code, wait, until_ms } = new.reply()? else { assert false }
         assert code.len() == 8 && until_ms == srv.live.now_ms() + 120_000
         assert ask_door(mut s, "", .Wait { wait: wait.clone() }).reply()? is .Waiting
@@ -141,7 +141,7 @@ test "half ACC-067 ACC-068 ACC-069 a new device shows a code and is let in once"
         assert ask_door(mut s, "", .Wait { wait }).no() == .Some(.Account(.Old))
         let turns: [(i64, bool); 2] = [(120_000, false), (60_000, true)]
         for (wait_ms, let_in) in turns {
-            let .Shown { code, wait, .. } = ask_door(mut s, "", .NewDevice).reply()? else { assert false }
+            let .Shown { code, wait, .. } = ask_door(mut s, "", .NewDevice { app: false }).reply()? else { assert false }
             if let_in { assert command(mut s, me, .LetIn { code, proof: proof_with("", codes[2]) }) == .Ok(.Done) }
             std.sys.Clock.Test.advance(after(wait_ms))
             assert ask_door(mut s, "", .Wait { wait }).no() == .Some(.Account(.Old))

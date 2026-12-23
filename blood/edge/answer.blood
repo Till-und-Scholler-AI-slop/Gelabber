@@ -26,6 +26,13 @@ priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs, std
             if !e.peers[i].head_only { e.peers[i].tx.push_str(body) }
             e.peers[i].mode = next_mode(e.peers[i])
         }
+        .Go { to } => {
+            start(mut e, i, 303)
+            field(mut e.peers[i].tx, "Location", to)
+            field(mut e.peers[i].tx, "Cache-Control", "no-store")
+            finish(mut e, i, 0)
+            e.peers[i].mode = next_mode(e.peers[i])
+        }
         .File(f) => file(mut e, i, f)
         // `srv.app` waits for jobs itself.
         .Later(_) => refuse(mut e, i, .Broken)

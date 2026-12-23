@@ -1,0 +1,112 @@
+/// Passkeys: how they are made, asked and removed. `srv.passkeys` checks what they say.
+namespace srv.accounts
+
+priv const PASSKEY_MINUTES: i64 = 5
+
+@derive(sql.Row)
+priv struct Kept { id: model.Id<model.Passkey>, user: model.Id<model.User>, key: str, public: str, count: i64 }
+
+/// The name that passkeys of this server belong to. None without a public address that has a name, because
+/// browsers make no passkeys for numbers.
+priv fn passkey_host(s: srv.live.Settings) -> Option<str> {
+    if s.is_local() && s.public.starts_with("http://localhost") { return .Some("localhost") }
+    if !s.public.starts_with("https://") { return .None }
+    let host = s.public[8..].clone().split("/")[0].split(":")[0].clone()
+    if host.is_empty() || host.starts_with("[") || !host.contains(".") { return .None }
+    let last = host.byte(host.len() - 1)
+    if last >= '0' && last <= '9' { .None } else { .Some(host) }
+}
+
+priv fn bytes_of(text: str) -> Vec<u8> fails { model.Refusal } {
+    if text.len() > 100_000 { fail .Account(.Passkey) }
+    std.enc.base64_decode_vec(text, .UrlNoPad) catch { std.Malformed { .. } => fail .Account(.Passkey) }
+}
+
+priv fn passkeys_of(user: model.Id<model.User>) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<str> = []
+    for k in sql"SELECT id, user, key, public, count FROM passkeys WHERE user = $user ORDER BY id".query_as<Kept>()? { out.push(k.key.clone()) }
+    out
+}
+
+/// A question for the passkeys of `user`, or for any passkey. `kind` keeps an answer from being used for something else.
+priv fn ask_passkey(mut w: srv.live.World, kind: str, user: Option<model.Id<model.User>>) -> model.Passkey.Ask needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let host = passkey_host(w.settings) ?? fail .Account(.Passkey)
+    let challenge = srv.live.secret()
+    let keys: Vec<str> = if user is .Some(u) { passkeys_of(u)? } else { [] }
+    model.Passkey.Ask { wait: new_ask(mut w, kind, user, .None, challenge, PASSKEY_MINUTES)?, challenge, host, keys }
+}
+
+priv fn asked(w: srv.live.World, challenge: str) -> srv.passkeys.Asked fails { model.Refusal } {
+    srv.passkeys.Asked { origin: w.settings.public.clone(), host: passkey_host(w.settings) ?? fail .Account(.Passkey), challenge: challenge.clone() }
+}
+
+/// Whose passkey answered, and whether it checked who touched it.
+priv fn take_passkey(w: srv.live.World, kind: str, a: model.Passkey.Answer) -> (model.Id<model.User>, bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let ask = take_ask(kind, a.wait)?
+    let kept = sql"SELECT id, user, key, public, count FROM passkeys WHERE key = ${a.id}".query_opt<Kept>()? ?? fail .Account(.Passkey)
+    if ask.user is .Some(only) && only != kept.user { fail .Account(.Passkey) }
+    let key = srv.passkeys.Key { id: bytes_of(kept.key)?, public: bytes_of(kept.public)?, count: kept.count.to_u32() }
+    let used = srv.passkeys.used(asked(w, ask.data)?, key, bytes_of(a.client)?, bytes_of(a.data)?, bytes_of(a.signature)?) catch { srv.passkeys.Refused { .. } => fail .Account(.Passkey), _ => ? }
+    let _ = sql"UPDATE passkeys SET count = ${used.count.to_i64()}, used_ms = ${srv.live.now_ms()} WHERE id = ${kept.id}".exec()?
+    (kept.user, used.seen)
+}
+
+/// `step` is the sign-in that waits for a second factor; empty for a sign-in with the passkey alone.
+priv fn door_passkey(mut w: srv.live.World, r: srv.live.Request, half: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    if half.is_empty() { return answer(200, .Passkey(ask_passkey(mut w, "passkey", .None)?), .None) }
+    let s = step("code", half)?
+    answer(200, .Passkey(ask_passkey(mut w, "second", .Some(s.user))?), .None)
+}
+
+priv fn passkey_in(mut w: srv.live.World, r: srv.live.Request, half: str, a: model.Passkey.Answer) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    if half.is_empty() {
+        let (user, seen) = take_passkey(w, "passkey", a)?
+        // Without this it is only something that somebody has.
+        if !seen { fail .Account(.Passkey) }
+        return go_in(mut w, r, account(user)? ?? fail .Account(.Passkey), .Both, [])?
+    }
+    let s = step("code", half)?
+    let (user, _) = take_passkey(w, "second", a)?
+    if user != s.user { fail .Account(.Passkey) }
+    drop_step(s)?
+    go_in(mut w, r, account(user)? ?? fail .Account(.Old), .Both, [])?
+}
+
+/// Begins a new passkey.
+priv fn start_passkey(mut w: srv.live.World, who: srv.live.Actor, a: Holder) -> model.Passkey.Ask needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    if passkeys_of(who.user)?.len() >= model.PASSKEYS_MOST { fail .Account(.Full) }
+    let me = w.people.get_cloned(who.user) ?? fail .Missing
+    model.Passkey.Ask { owner: .Some(model.Passkey.Owner { id: std.enc.base64_str("${who.user.n}", .UrlNoPad), email: a.email.clone(), name: me.name.clone() }), ..ask_passkey(mut w, "new passkey", .Some(who.user))? }
+}
+
+priv fn add_passkey(mut w: srv.live.World, who: srv.live.Actor, name: str, new: model.Passkey.New) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    model.Account.check_passkey_name(name)?
+    let ask = take_ask("new passkey", new.wait)?
+    if ask.user != .Some(who.user) { fail .Account(.Old) }
+    if passkeys_of(who.user)?.len() >= model.PASSKEYS_MOST { fail .Account(.Full) }
+    let key = srv.passkeys.made(asked(w, ask.data)?, bytes_of(new.client)?, bytes_of(new.note)?) catch { srv.passkeys.Refused { .. } => fail .Account(.Passkey), _ => ? }
+    let text = std.enc.base64_str(key.id, .UrlNoPad)
+    if sql"SELECT id FROM passkeys WHERE key = $text".scalar_opt<i64>()? is .Some(_) { fail .Account(.Passkey) }
+    let id: model.Id<model.Passkey> = w.new_id()
+    let now = srv.live.now_ms()
+    let _ = sql"INSERT INTO passkeys(id, user, key, public, count, name, made_ms) VALUES($id, ${who.user}, $text, ${std.enc.base64_str(key.public, .UrlNoPad)}, ${key.count.to_i64()}, ${name.trim()}, $now)".exec()?
+    w.mail(.Person(who.user), lang.mail.new_passkey(w.settings.public, w.settings.instance(), name.trim(), now))?
+}
+
+priv fn drop_passkey(who: srv.live.Actor, a: Holder, id: model.Id<model.Passkey>) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    if ways(a)? <= 1 { fail .Account(.LastWay) }
+    let _ = sql"DELETE FROM passkeys WHERE id = $id AND user = ${who.user}".exec()?
+}
+
+priv fn has_passkey(user: model.Id<model.User>, id: model.Id<model.Passkey>) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id FROM passkeys WHERE id = $id AND user = $user".scalar_opt<i64>()? is .Some(_)
+}
+
+/// In how many ways this person can sign in.
+priv fn ways(a: Holder) -> i64 needs { sql.Db } fails { sql.Error } {
+    let keys = sql"SELECT count(*) FROM passkeys WHERE user = ${a.user}".scalar<i64>()?
+    let elsewhere = sql"SELECT count(*) FROM identities WHERE user = ${a.user}".scalar<i64>()?
+    keys + elsewhere + if a.password.is_empty() { 0 } else { 1 }
+}

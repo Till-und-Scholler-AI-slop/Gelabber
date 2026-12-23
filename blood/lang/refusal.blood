@@ -70,6 +70,12 @@ fn account(l: model.Language, no: model.Account.No) -> str {
         .Full => Text { de: "Hier sind schon fünf Konten angemeldet. Melde vorher eins ab.", en: "Five accounts are already signed in here. Sign one out first." }
         .SameAddress => Text { de: "Das ist schon deine Adresse.", en: "This is already your address." }
         .NoMail => Text { de: "Dieser Server verschickt keine Mails. Wende dich an die Person, die ihn betreibt.", en: "This server sends no email. Ask the person who runs it." }
+        .Passkey => Text { de: "Dieser Passkey passt hier nicht. Nimm einen anderen oder melde dich mit dem Passwort an.", en: "This passkey does not fit here. Take another one, or sign in with your password." }
+        .Provider => Text { de: "Die Anmeldung beim Anbieter hat nicht geklappt. Versuch es noch einmal.", en: "Signing in at the provider did not work. Try again." }
+        .Cancelled => Text { de: "Du hast die Anmeldung beim Anbieter abgebrochen.", en: "You cancelled the sign-in at the provider." }
+        .Unvouched => Text { de: "Deine E-Mail-Adresse ist beim Anbieter nicht bestätigt. Bestätige sie dort und versuch es noch einmal.", en: "Your email address is not confirmed at the provider. Confirm it there and try again." }
+        .Elsewhere => Text { de: "Dieses Konto beim Anbieter gehört schon zu einem anderen Konto hier.", en: "That account at the provider already belongs to another account here." }
+        .Unproven => Text { de: "Zu dieser Adresse gibt es ein Konto, aber sie ist nicht bestätigt. Melde dich mit dem Passwort an oder setze ein neues.", en: "There is an account with this address, but the address is not confirmed. Sign in with the password or set a new one." }
         .Open => Text { de: "Die Verbindung ist nicht verschlüsselt. Öffne die Adresse mit https.", en: "The connection is not encrypted. Open the address with https." }
     }
     t.to(l)

@@ -22,4 +22,11 @@ pub struct Rules {
     plain_http: bool = false
     /// Encrypts the secrets of second factors. Empty: this server has none.
     key: Vec<u8> = []
+    /// Where people can sign in with an account they have there.
+    providers: Vec<Provider> = []
 }
+
+/// A provider of accounts (OpenID Connect), such as Google. `issuer` is its address, `client` and `secret`
+/// are what it calls this server.
+@derive(Eq, Show)
+pub struct Provider { id: str, name: str, issuer: str, client: str, secret: str }

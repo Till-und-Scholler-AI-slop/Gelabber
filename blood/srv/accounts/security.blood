@@ -77,12 +77,36 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Accoun
         .Stranger { code } => .Yes(.Account(.Stranger(stranger(mut w, who, code)?)))
         .LetIn { code, proof } => {
             let d = stranger(mut w, who, code)?
-            if !a.second.is_empty() {
-                if proof.code.is_empty() { fail .Account(.CodeNeeded) }
-                ask_code(mut w, a, proof.code, true)?
-            }
+            ask_second(mut w, a, proof)?
             let _ = sql"UPDATE new_devices SET user = ${who.user}, until_ms = ${srv.live.now_ms() + PICK_UP_MS} WHERE id = ${d.id}".exec()?
             .Yes(.Done)
+        }
+        .PasskeyProof => .Yes(.Account(.Passkey(ask_passkey(mut w, "proof", .Some(who.user))?)))
+        .PasskeyStart { proof } => {
+            if prove_lightly(mut w, who, a, proof)? is .Some(job) { return .Later(job) }
+            .Yes(.Account(.Passkey(start_passkey(mut w, who, a)?)))
+        }
+        .PasskeyAdd { name, new } => {
+            add_passkey(mut w, who, name, new)?
+            changed(mut w, who)
+        }
+        .PasskeyDrop { proof, id } => {
+            if !has_passkey(who.user, id)? { fail .Missing }
+            if prove_lightly(mut w, who, a, proof)? is .Some(job) { return .Later(job) }
+            drop_passkey(who, a, id)?
+            changed(mut w, who)
+        }
+        .Connect { proof, provider } => {
+            // The answer of the provider is a job too, and the password was right before that one began.
+            if !w.has_fetched() && prove(mut w, who, a, proof, "")? is .Later(job) { return .Later(job) }
+            go(begin(mut w, provider, "connect", .Some(who.clone()))?)
+        }
+        .Renew { provider } => go(begin(mut w, provider, "renew", .Some(who.clone()))?)
+        .Disconnect { provider } => {
+            if sql"SELECT id FROM identities WHERE user = ${who.user} AND provider = $provider".scalar_opt<i64>()? is .None { fail .Missing }
+            if ways(a)? <= 1 { fail .Account(.LastWay) }
+            let _ = sql"DELETE FROM identities WHERE user = ${who.user} AND provider = $provider".exec()?
+            changed(mut w, who)
         }
         .Rest { proof } => leave(mut w, who, a, proof, .None)?
         .Delete { proof, email, keep_messages } => {
@@ -91,6 +115,8 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Accoun
         }
     }
 }
+
+priv fn go(b: Begun) -> srv.live.Answer { match b { .Later(job) => .Later(job.clone()), .Go { address, wait } => .Yes(.Account(.Go { address: address.clone(), wait: wait.clone() })) } }
 
 /// Every open page about security of this person looks again.
 priv fn changed(mut w: srv.live.World, who: srv.live.Actor) -> srv.live.Answer {
@@ -104,6 +130,8 @@ priv fn security(w: srv.live.World, who: srv.live.Actor, a: Holder) -> model.Acc
         email: a.email.clone(), confirmed: a.confirmed_ms is .Some(_), password: !a.password.is_empty(), codes: !w.settings.accounts.key.is_empty()
         second: if a.second.is_empty() { .None } else { .Some(model.Account.Second { since_ms: a.second_ms, left }) }
         devices: devices(w, who)?, grace_days: w.settings.accounts.grace_days, mail: w.sends_mail()
+        passkeys_on: passkey_host(w.settings) is .Some(_), passkeys: sql"SELECT id, name, made_ms, used_ms FROM passkeys WHERE user = ${who.user} ORDER BY id".query_as<model.Account.Passkey>()?
+        providers: offered(w), connected: connected(w, who.user)?, recent: is_recent(who)?
     }
 }
 
@@ -113,15 +141,14 @@ priv enum Proof { Later(jobs.Job), Yes(str) }
 /// Makes sure that the owner sits in front of the device and not somebody who found it open.
 priv fn prove(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proof: model.Account.Proof, new: str) -> Proof needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     let me = "${who.user.n}"
-    if !a.second.is_empty() {
+    if !a.second.is_empty() && proof.passkey is .None {
         if proof.code.is_empty() { fail .Account(.CodeNeeded) }
         // Counted now, because a run after a job does not count.
         w.limit("code", me, CODES_RATE)?
     }
     let hash = ""
     if a.password.is_empty() {
-        let made = sql"SELECT made_ms FROM sign_ins WHERE id = ${who.sign_in}".scalar_opt<i64>()? ?? 0
-        if srv.live.now_ms() - made > FRESH_MS { fail .Account(.Recent) }
+        if !is_recent(who)? { fail .Account(.Recent) }
         if !new.is_empty() {
             let .Some(.Hashed(h)) = w.job_done() else { return .Later(.Hash { password: new.clone(), salt: srv.live.random(16) }) }
             hash = h.clone()
@@ -143,11 +170,39 @@ priv fn prove(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proof: mode
         }
         w.unlimit("password", "$me at ${who.sign_in.n}")
     }
-    if !a.second.is_empty() {
+    if proof.passkey is .Some(answer) { if !a.second.is_empty() { let _ = take_passkey(w, "proof", answer)? } }
+    else if !a.second.is_empty() {
         if !take_code(w, a, proof.code, true)? { fail .Bad { field: .Code, why: .Wrong } }
         w.clear_limit("code", me)
     }
     .Yes(hash)
+}
+
+priv fn is_recent(who: srv.live.Actor) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let last = sql"SELECT max(made_ms, proved_ms) FROM sign_ins WHERE id = ${who.sign_in}".scalar_opt<i64>()?
+    last is .Some(at) && srv.live.now_ms() - at <= FRESH_MS
+}
+
+/// The second factor alone, if there is one.
+priv fn ask_second(mut w: srv.live.World, a: Holder, proof: model.Account.Proof) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if a.second.is_empty() { return }
+    if proof.passkey is .Some(answer) {
+        let _ = take_passkey(w, "proof", answer)?
+        return
+    }
+    if proof.code.is_empty() { fail .Account(.CodeNeeded) }
+    ask_code(mut w, a, proof.code, true)?
+}
+
+/// What passkeys ask for: the second factor if there is one, or else what `prove` asks for. Gives the
+/// job to wait for.
+priv fn prove_lightly(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proof: model.Account.Proof) -> Option<jobs.Job> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    if !a.second.is_empty() {
+        ask_second(mut w, a, proof)?
+        return .None
+    }
+    if prove(mut w, who, a, proof, "")? is .Later(job) { return .Some(job) }
+    .None
 }
 
 priv fn change_email(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proof: model.Account.Proof, typed: str) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
@@ -173,16 +228,24 @@ priv fn change_email(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proo
 @derive(sql.Row)
 priv struct Stranger { id: model.Id<model.Account.SignIn>, program: str, system: str, version: str, made_ms: i64 }
 
-/// The device that shows this code right now.
-priv fn stranger(mut w: srv.live.World, who: srv.live.Actor, typed: str) -> model.Account.Device needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let code = model.Account.device_code(typed) ?? fail .Bad { field: .Code, why: .Wrong }
-    w.limit("device code", "${who.user.n}", CODES_RATE)?
-    let d = sql"SELECT id, program, system, version, made_ms FROM new_devices WHERE code = ${stamp(code)} AND user IS NULL AND until_ms > ${srv.live.now_ms()}".query_opt<Stranger>()? ?? fail .Bad { field: .Code, why: .Wrong }
-    w.clear_limit("device code", "${who.user.n}")
+/// The device that shows this code right now and is not let in yet.
+priv fn newcomer(code: str) -> Option<Stranger> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"SELECT id, program, system, version, made_ms FROM new_devices WHERE code = ${stamp(code)} AND user IS NULL AND until_ms > ${srv.live.now_ms()}".query_opt<Stranger>()?
+}
+
+priv fn as_device(d: Stranger) -> model.Account.Device {
     model.Account.Device {
         id: d.id, program: read_word<model.Program>(d.program) ?? .Other, system: read_word<model.System>(d.system) ?? .Other, version: d.version.clone(), made_ms: d.made_ms
         seen_ms: d.made_ms
     }
+}
+
+priv fn stranger(mut w: srv.live.World, who: srv.live.Actor, typed: str) -> model.Account.Device needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let code = model.Account.device_code(typed) ?? fail .Bad { field: .Code, why: .Wrong }
+    w.limit("device code", "${who.user.n}", CODES_RATE)?
+    let d = newcomer(code)? ?? fail .Bad { field: .Code, why: .Wrong }
+    w.clear_limit("device code", "${who.user.n}")
+    as_device(d)
 }
 
 /// Signs the person out everywhere. `delete` says whether the messages stay; without it the account only rests.
