@@ -285,13 +285,11 @@ describe("saving data on uploads", () => {
     useInterfacePreferences.getState().patch({ uploadSaver: true });
     await renderComposer();
     await userEvent.fill(page.getByRole("combobox"), "Schau");
-    let decode = () => {};
+    const decoded = Promise.withResolvers<void>();
     const real = window.createImageBitmap.bind(window);
     vi.spyOn(window, "createImageBitmap").mockImplementation(
       async (...args: unknown[]) => {
-        await new Promise<void>((done) => {
-          decode = done;
-        });
+        await decoded.promise;
         return real(...(args as [Blob]));
       },
     );
@@ -300,10 +298,8 @@ describe("saving data on uploads", () => {
       .element(page.getByText("Bilder werden verkleinert …"))
       .toBeVisible();
     await expect.element(button("Senden")).toBeDisabled();
-    await vi.waitUntil(() => {
-      decode();
-      return page.getByText("foto.jpg").query() !== null;
-    });
+    decoded.resolve();
+    await expect.element(page.getByText("foto.jpg")).toBeVisible();
     await expect
       .element(page.getByText("Bilder werden verkleinert …"))
       .not.toBeInTheDocument();
