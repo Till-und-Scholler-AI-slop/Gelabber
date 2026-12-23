@@ -270,7 +270,9 @@ try {
     await page.locator(".voice-room").waitFor();
     console.log("PASS: voice channel shows the voice room");
     await page.goto(`${ORIGIN}/settings/appearance`);
-    await page.getByRole("combobox", { name: /^Textgröße/ }).waitFor();
+    await page
+      .getByRole("combobox", { name: /^Textgröße(?! der Nachrichten)/ })
+      .waitFor();
     console.log("PASS: settings area renders");
     await page.goto(`${ORIGIN}/s/${SERVER}/settings`);
     await page
@@ -311,7 +313,9 @@ try {
     );
     blocked.on = false;
     await page.getByRole("button", { name: "Seite neu laden" }).click();
-    await page.getByRole("combobox", { name: /^Textgröße/ }).waitFor();
+    await page
+      .getByRole("combobox", { name: /^Textgröße(?! der Nachrichten)/ })
+      .waitFor();
     console.log(
       "PASS: a missing chunk shows the error in place, no automatic reload; the reload button recovers",
     );
