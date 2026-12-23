@@ -19,6 +19,7 @@ priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, s
     let today = srv.live.first_id(now - now % srv.live.DAY_MS)
     let warnings: Vec<model.Operator.Warning> = []
     if !w.sends_mail() { warnings.push(.NoMail) }
+    if w.backup_broke_ms is .Some(ms) { warnings.push(.BackupBroke { ms }) }
     if w.proxy_silent { warnings.push(.ProxySilent) }
     model.Operator.Overview {
         accounts

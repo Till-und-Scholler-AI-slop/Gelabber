@@ -128,6 +128,20 @@ test "OPS-100 OPS-101 OPS-102 answers forbid what the app never needs, and HTTPS
     }
 }
 
+test "OPS-104 search engines list no invitation and no template" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = with_web(srv.live.Settings { public: "https://chat.example.org", files: "/data/files" })?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            for path in ["/invite/abc", "/template/abc"] { assert ask(mut e, mut w, "GET", path, "", "", [])?.field("X-Robots-Tag") == "noindex" }
+            assert ask(mut e, mut w, "GET", "/", "", "", [])?.field("X-Robots-Tag") == ""
+        }
+    }
+}
+
 test "OPS-089 a proxy that hides its clients is named in the log, not again and again" {
     provide { Sims } {
         std.sim.Env.seed(1)

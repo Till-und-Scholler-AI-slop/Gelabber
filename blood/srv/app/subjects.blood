@@ -33,7 +33,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 }
 
 /// Reading is not limited by the number of changes.
-priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .Contact(.Official) | .Operator(_) }
+priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .Contact(.Official | .Feedback(.Mine { .. })) | .Operator(_) }
 
 /// What a client needs for its first screen.
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -54,6 +54,7 @@ priv fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Req
 /// None when the path belongs to no subject.
 priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     if srv.accounts.request(mut w, who, r)? is .Some(a) { return .Some(a) }
+    if srv.contact.request(mut w, r)? is .Some(a) { return .Some(a) }
     if srv.files.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     .None
 }

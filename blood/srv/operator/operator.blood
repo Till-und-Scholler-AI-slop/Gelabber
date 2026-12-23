@@ -60,13 +60,25 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operat
             record(mut w, me, "accounts.messages", to.n, "")?
             .Yes(.Operator(.Written(all)))
         }
+        .Feedback(work) => {
+            let (act, target): (str, i64) = match work {
+                .List { .. } => ("feedback.list", 0)
+                .Open { id } => ("feedback.read", id.n)
+                .Answer { id, .. } => ("feedback.reply", id.n)
+                .Finish { id, done } => (if done { "feedback.done" } else { "feedback.reopen" }, id.n)
+                .Delete { id } => ("feedback.delete", id.n)
+            }
+            let reply = srv.contact.work(mut w, me.email, work)?
+            record(mut w, me, act, target, "")?
+            .Yes(.Operator(reply))
+        }
     }
 }
 
 /// None for everybody who is no operator.
 pub fn start(w: srv.live.World, who: srv.live.Actor) -> Option<model.Operator.Start> needs { sql.Db } fails { sql.Error } {
     if operator(w, who)? is .None { return .None }
-    .Some(model.Operator.Start { waiting: model.Operator.Waiting {}, choices: choices(who.user)?, mail: w.sends_mail() })
+    .Some(model.Operator.Start { waiting: model.Operator.Waiting { feedback: srv.contact.open_feedback()? }, choices: choices(who.user)?, mail: w.sends_mail() })
 }
 
 @derive(sql.Row)

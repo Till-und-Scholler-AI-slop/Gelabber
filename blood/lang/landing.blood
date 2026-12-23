@@ -24,7 +24,7 @@ pub const QUALITY_TITLE: lang.Text = lang.Text { de: "4K mit 60 FPS kostet nicht
 pub const QUALITY_BODY: lang.Text = lang.Text { de: "Bei Discord brauchst du dafür Nitro. Ohne Nitro endet ein Stream bei 720p und 30 FPS.", en: "On Discord you need Nitro for that. Without Nitro, a stream stops at 720p and 30 FPS." }
 pub const QUALITY_SLIDER: lang.Text = lang.Text { de: "Trennlinie zwischen 720p und 4K verschieben", en: "Move the line between 720p and 4K" }
 pub const QUALITY_CLOSER: lang.Text = lang.Text { de: "Dreifach vergrößert.", en: "Magnified three times." }
-pub const QUALITY_NOTE: lang.Text = lang.Text { de: "Dein Browser zeichnet beide Bilder gerade live: links 1280 × 720 Pixel mit 30 FPS, rechts in der Auflösung deines Bildschirms.", en: "Your browser is drawing both pictures live: 1280 × 720 pixels at 30 FPS on the left, your screen’s own resolution on the right." }
+pub const QUALITY_NOTE: lang.Text = lang.Text { de: "Dein Browser hat beide Bilder gezeichnet: links mit so vielen Pixeln wie bei 720p, rechts in der Auflösung deines Bildschirms.", en: "Your browser drew both pictures: with as many pixels as at 720p on the left, in your screen’s own resolution on the right." }
 
 pub const THEMES_TITLE: lang.Text = lang.Text { de: "Hell oder dunkel.", en: "Light or dark." }
 pub const THEMES_DARK: lang.Text = lang.Text { de: "Dunkel", en: "Dark" }

@@ -1,0 +1,158 @@
+/// What people tell the operators, and the talk about it. The feature is there as long as the server
+/// has an operator.
+namespace srv.contact
+
+/// Written by a visitor who has not opened the link in the mail yet. Nobody sees it.
+priv const WAITING: i64 = 0
+priv const OPEN: i64 = 1
+priv const DONE: i64 = 2
+
+priv const SENDS: srv.live.Rate = srv.live.Rate { most: 5, per_ms: srv.live.HOUR_MS }
+priv const ANSWERS: srv.live.Rate = srv.live.Rate { most: 30, per_ms: srv.live.HOUR_MS }
+
+priv fn feedback_tables() -> str {
+    """
+    CREATE TABLE feedback(
+        id INTEGER PRIMARY KEY, state INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, user INTEGER REFERENCES people(id) ON DELETE CASCADE,
+        visitor TEXT NOT NULL, about TEXT NOT NULL, picture INTEGER, details INTEGER, token TEXT, made_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL, fresh INTEGER NOT NULL
+    );
+    CREATE INDEX feedback_state ON feedback(state, active_ms);
+    CREATE INDEX feedback_kind ON feedback(state, kind, active_ms);
+    CREATE INDEX feedback_user ON feedback(user, active_ms);
+    CREATE INDEX feedback_token ON feedback(token);
+    CREATE TABLE answers(
+        id INTEGER PRIMARY KEY, feedback INTEGER NOT NULL REFERENCES feedback(id) ON DELETE CASCADE, operator INTEGER NOT NULL, sent_by TEXT NOT NULL,
+        text TEXT NOT NULL, made_ms INTEGER NOT NULL, mail INTEGER NOT NULL
+    );
+    CREATE INDEX answers_feedback ON answers(feedback);
+    """
+}
+
+@derive(sql.Row)
+priv struct Entry {
+    id: model.Id<model.Feedback>
+    state: i64
+    kind: str
+    text: str
+    user: Option<model.Id<model.User>>
+    visitor: str
+    about: str
+    picture: Option<model.Id<model.File>>
+    details: Option<model.Id<model.File>>
+    made_ms: i64
+    active_ms: i64
+    fresh: bool
+}
+
+@derive(sql.Row)
+priv struct AnswerRow { id: model.Id<AnswerRow>, operator: bool, sent_by: str, text: str, made_ms: i64, mail: i64 }
+
+priv fn entry_columns() -> sql.Query { sql"id, state, kind, text, user, visitor, about, picture, details, made_ms, active_ms, fresh" }
+
+/// Whether anybody reads feedback here.
+priv fn need_reader(w: srv.live.World) fails { model.Refusal } { if w.settings.operators.is_empty() { fail .Missing } }
+
+priv fn handle_feedback(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Feedback.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    need_reader(w)?
+    match cmd {
+        .Send { key, kind, text, about, picture, details } => {
+            if store.made_before(who.user, key)? is .Some(_) { return .Done }
+            let clean = model.Feedback.clean(text)?
+            w.limit("feedback", "${who.user.n}", SENDS)?
+            if picture is .Some(p) {
+                let .Some(f) = store.keep_file(p, who.user)? else { fail .Bad { field: .Files, why: .Wrong } }
+                if !["image/png", "image/jpeg", "image/webp"].to_vec().contains(f.mime) || f.width == 0 { fail .Bad { field: .Files, why: .Wrong } }
+                if f.size > model.FEEDBACK_PICTURE_MOST || f.width > model.FEEDBACK_PICTURE_EDGE || f.height > model.FEEDBACK_PICTURE_EDGE { fail .Bad { field: .Files, why: .Long } }
+            }
+            if details is .Some(d) {
+                let .Some(f) = store.keep_file(d, who.user)? else { fail .Bad { field: .Files, why: .Wrong } }
+                if f.size > model.FEEDBACK_DETAILS_MOST || kind != .Problem { fail .Bad { field: .Files, why: .Long } }
+            }
+            let now = srv.live.now_ms()
+            let id: model.Id<model.Feedback> = w.new_id()
+            let _ = sql"INSERT INTO feedback(id, state, kind, text, user, visitor, about, picture, details, made_ms, active_ms, fresh) VALUES($id, $OPEN, ${word_of(kind)}, $clean, ${who.user}, '', ${std.json.encode(about.clean())}, $picture, $details, $now, $now, 0)".exec()?
+            store.remember(who.user, key, id.n, now)?
+            tell_operators(mut w, id, .None)?
+            .Done
+        }
+        .Mine { skip } => {
+            let entries: Vec<model.Feedback> = []
+            for e in sql"SELECT ${entry_columns()} FROM feedback WHERE user = ${who.user} ORDER BY active_ms DESC, id DESC LIMIT ${model.FEEDBACK_PAGE} OFFSET ${std.num.max(skip, 0)}".query_as<Entry>()? { entries.push(shown(w, e, true, false)?) }
+            .Contact(.Feedback(model.Feedback.Page { entries, all: sql"SELECT COUNT(*) FROM feedback WHERE user = ${who.user}".scalar<i64>()? }))
+        }
+        .Answer { id, text } => {
+            let clean = model.Feedback.clean(text)?
+            let e = own(who, id)?
+            check_room(id)?
+            w.limit("feedback_answer", "${who.user.n}", ANSWERS)?
+            let _ = add_answer(mut w, id, clean, .None, 0)?
+            let _ = sql"UPDATE feedback SET state = $OPEN, active_ms = ${srv.live.now_ms()} WHERE id = ${e.id}".exec()?
+            tell_operators(mut w, id, .Some(clean))?
+            tell_unread(mut w, who.user)?
+            .Done
+        }
+        .Seen { id } => {
+            if own(who, id)?.fresh {
+                let _ = sql"UPDATE feedback SET fresh = 0 WHERE id = $id".exec()?
+                tell_unread(mut w, who.user)?
+            }
+            .Done
+        }
+    }
+}
+
+priv fn own(who: srv.live.Actor, id: model.Id<model.Feedback>) -> Entry needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let e = entry(id)?
+    if e.user != .Some(who.user) { fail .Missing }
+    e
+}
+
+priv fn entry(id: model.Id<model.Feedback>) -> Entry needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let got = sql"SELECT ${entry_columns()} FROM feedback WHERE id = $id AND state <> $WAITING".query_opt<Entry>()?
+    let .Some(e) = got else { fail .Missing }
+    e.clone()
+}
+
+priv fn check_room(id: model.Id<model.Feedback>) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    if sql"SELECT COUNT(*) FROM answers WHERE feedback = $id".scalar<i64>()? >= model.FEEDBACK_ANSWERS_MOST { fail .Bad { field: .Text, why: .Taken } }
+}
+
+priv fn add_answer(mut w: srv.live.World, id: model.Id<model.Feedback>, text: str, by: Option<str>, mail: i64) -> model.Id<AnswerRow> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let answer: model.Id<AnswerRow> = w.new_id()
+    let _ = sql"INSERT INTO answers(id, feedback, operator, sent_by, text, made_ms, mail) VALUES($answer, $id, ${by.is_some()}, ${by ?? ""}, $text, ${srv.live.now_ms()}, $mail)".exec()?
+    answer
+}
+
+/// As a person or, with `inside`, as an operator sees it.
+priv fn shown(w: srv.live.World, e: Entry, talk: bool, inside: bool) -> model.Feedback needs { sql.Db } fails { sql.Error } {
+    let answers: Vec<model.Feedback.Line> = []
+    if talk {
+        for a in sql"SELECT id, operator, sent_by, text, made_ms, mail FROM answers WHERE feedback = ${e.id} ORDER BY id".query_as<AnswerRow>()? {
+            let mail: Option<model.Feedback.Mail> = match a.mail { PENDING => .Some(.Pending), SENT => .Some(.Sent), FAILED => .Some(.Failed), _ => .None }
+            answers.push(model.Feedback.Line { text: a.text.clone(), made_ms: a.made_ms, operator: a.operator, by: if inside { a.sent_by.clone() } else { "" }, mail: if inside { mail } else { .None } })
+        }
+    }
+    let about: Option<model.Feedback.About> = try std.json.decode<model.Feedback.About>(e.about)
+    let secret = model.Feedback.Inside {
+        author: if e.user is .Some(u) { w.people.get_cloned(u) } else { .None }
+        email: if e.user is .Some(u) { srv.accounts.email_of(u)? ?? "" } else { e.visitor.clone() }
+        visitor: !e.visitor.is_empty(), about: about ?? model.Feedback.About {}, details: file_of(e.details)?
+    }
+    model.Feedback {
+        id: e.id, kind: kind_of(e.kind), text: e.text.clone(), made_ms: e.made_ms, active_ms: e.active_ms, done: e.state == DONE
+        picture: file_of(e.picture)?, answers, fresh: e.fresh, inside: if inside { .Some(secret) } else { .None }
+    }
+}
+
+priv fn file_of(id: Option<model.Id<model.File>>) -> Option<model.File> needs { sql.Db } fails { sql.Error } {
+    let .Some(i) = id else { return .None }
+    if store.find_file(i)? is .Some(held) { .Some(held.file.clone()) } else { .None }
+}
+
+priv fn word_of(k: model.Feedback.Kind) -> str { match k { .Idea => "idea", .Problem => "problem", .Praise => "praise" } }
+priv fn kind_of(word: str) -> model.Feedback.Kind { match word { "problem" => .Problem, "praise" => .Praise, _ => .Idea } }
+
+/// Entries of this person with an answer they have not read.
+priv fn unread(user: model.Id<model.User>) -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(*) FROM feedback WHERE user = $user AND fresh = 1".scalar<i64>()? }
+
+priv fn tell_unread(mut w: srv.live.World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } { w.tell(.User(user), .Contact(.Feedback { unread: unread(user)? })) }

@@ -70,7 +70,7 @@ priv fn take_in(mut w: srv.live.World, me: srv.live.Actor, r: srv.live.Request) 
 /// Somebody else's unsent file and one that does not exist look the same.
 priv fn visible(w: srv.live.World, me: srv.live.Actor, id: model.Id<model.File>) -> store.Held needs { sql.Db } fails { sql.Error, model.Refusal } {
     let .Some(held) = store.find_file(id)? else { fail .Missing }
-    let sees = held.public || (if held.room is .Some(room) { srv.live.may(w, me.user, .See, .Room(room)) } else { held.owner == me.user })
+    let sees = held.public || (if held.room is .Some(room) { srv.live.may(w, me.user, .See, .Room(room)) } else { held.owner == me.user }) || held.kept && srv.accounts.operators(w)?.contains(me.user)
     if !sees { fail .Missing }
     held
 }

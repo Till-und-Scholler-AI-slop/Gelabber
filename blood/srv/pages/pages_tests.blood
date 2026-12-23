@@ -157,10 +157,14 @@ test "OPS-188 search engines find the pages in both languages, and neither the f
     }
 }
 
-test "the form for visitors needs somebody who reads it and mail to confirm it" {
+test "OPS-185 the form for visitors needs somebody who reads it and mail to confirm it" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let w = world_with(.None)?
         w.set(.PublicPages, "yes")?
         assert sent_to(w, "/de/feedback") == "/" && !body(w, "/de/").contains("/de/feedback")
+        w.settings.mail = .Some(.Folder { path: "/mail" })
+        for (path, words) in [("/de/feedback/gesendet", lang.public.FEEDBACK_SENT_TITLE.de), ("/en/feedback/thanks", lang.public.FEEDBACK_THANKS_TITLE.en), ("/de/feedback/abgelaufen", lang.public.FEEDBACK_EXPIRED_TITLE.de), ("/de/feedback/fehler", lang.public.FEEDBACK_ERROR_TITLE.de)] {
+            assert see(w, path) is .Some(p) && p.status == 200 && p.hidden && p.body.contains(plain(words))
+        }
     }
 }

@@ -23,6 +23,7 @@ pub enum Operator.Command {
     Write { to: Id<User>, text: str }
     /// All official messages that somebody got.
     Written { to: Id<User> }
+    Feedback(Feedback.Work)
 }
 
 @derive(Eq, Show, std.Json)
@@ -30,11 +31,15 @@ pub enum Operator.Reply {
     Overview(Operator.Overview)
     Settings { values: Vec<Setting.Value>, fixed: Vec<Operator.Fixed> }
     Written(Vec<Operator.Written>)
+    Feedback(Feedback.Page)
+    Entry(Feedback)
 }
 
 @derive(Eq, Show, std.Json)
 pub enum Operator.Event {
-    Waiting(Operator.Waiting)
+    /// So many of them wait now.
+    Reports(i64)
+    Feedback(i64)
     /// On another device of the same operator.
     Choices(Operator.Choices)
 }
@@ -97,6 +102,8 @@ pub struct Operator.Files { count: i64 = 0, bytes: i64 = 0, today: i64 = 0 }
 @derive(Copy, Eq, Show, std.Json)
 pub enum Operator.Warning {
     NoMail
+    /// The last backup failed.
+    BackupBroke { ms: i64 }
     /// The proxy does not say who asks, so limits count all people as one.
     ProxySilent
 }
