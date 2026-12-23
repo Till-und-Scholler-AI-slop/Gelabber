@@ -557,7 +557,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions`:
 
 - `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`, `join_requests.json` (v0.30, only if there are any)
-- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25), `dm_list.json` (v0.28, only if there are any)
+- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25), `dm_list.json` (v0.28, only if there are any), `missed_calls.json` (v0.32, only if there are any)
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
 
@@ -1097,6 +1097,8 @@ All three need `manage_server`. Every change sends members `{"k":"a"}` (protocol
 
 v0.29 (GEL-335): `peer` and each member of a group carry `avatar_decoration` and `accent_color`, both nullable, for the frame around their avatar; `accent_color` is `null` where the caller reads the reduced card (§5.7). So does each entry of `friends` in `FriendList` (§5.3), beside `user`.
 
+v0.32 (GEL-322): `callable: bool`, for groups too: whether the caller can call here. `false` for a message request, a deleted account, or a block by the caller. A block by the peer shows only when calling (`call_unavailable`). A server older than v0.32 sends none, and the clients then hide "Anrufen" (`remove in v0.33`).
+
 v0.28 (GEL-282): `pinned_at?: ts` is present while the caller has the DM pinned, `closed_at?: ts` while they have it closed (only `GET /api/dms/{id}` and `POST /api/dms` can show it, the list leaves closed DMs out). Both belong to the caller alone: the peer sees neither. A closed DM keeps its history and comes back into the caller's list with the next message they read there (also their own, a scheduled one or a poll's end; not one the peer keeps for themselves under a block, #619) and when they call `POST /api/dms` with the peer. Closing keeps the pin and the mute. Each change reaches the caller's sockets as `{"op":"dm","c":<id>}`, so the list is read again.
 
 ### 5.1 Who may open a DM (v0.11)
@@ -1123,6 +1125,7 @@ v0.28 (GEL-282): `pinned_at?: ts` is present while the caller has the DM pinned,
 | `POST /api/dms/{id}/accept` | `acceptRequest` | — | `200 DirectMessage` without `request`; both sides get `{"op":"dm","c":<id>}` | `404` not an incoming request of the caller |
 | `POST /api/dms/{id}/decline` | `declineRequest` | — | `204` | `404` as accept |
 | `PUT /api/dms/{id}/pin`, `DELETE /api/dms/{id}/pin` | `pinDm`, `unpinDm` | — | v0.28 (GEL-282): `200 DirectMessage` pinned (a pinned one keeps its `pinned_at`) or not | `404` not a participant, or an incoming request |
+| `POST /api/dms/{id}/call/answer` | `answerCall` | `{accept: bool}` | v0.32 (GEL-322): `204`; the ring stops on all devices of the caller. With `accept: true` the client then joins (protocol-gateway §5.2.6) | `404` no open ring: answered elsewhere, or the call is over |
 | `POST /api/dms/{id}/close` | `closeDm` | — | v0.28 (GEL-282): `204`; the DM leaves the caller's list and is read up to its newest message (`rd`, §7) | `404` as pin; `409 message_request_open` for a message request, which its recipient declines instead |
 
 Messages, reads, notification settings and attachments of a DM use the channel routes below with the DM id as `{id}`; permissions do not apply in DMs (both participants may send/upload, within the request rules above), and only the author may delete (`messages/mod.rs`). The recipient of a request hears of it with its first message: `{"op":"mr"}` (protocol-gateway §3) and a push "X möchte dir schreiben" to `/d/requests`, once per request.
@@ -1388,6 +1391,7 @@ A poll is a message. It is sent with `POST /api/channels/{id}/messages` and `{po
 - Votes end at `ends_at`, whether `ended_at` is set yet or not: a worker sets it within seconds. A client shows a poll as ended from `ends_at` on.
 - With the end the server writes a line: a message by the poll's author with `reply` to the poll and `system: {kind: "poll_ended", params: {question: string, winners: string[]}}`. Several winners are a tie; none means nobody voted. It counts as unread, mentions nobody and is not pushed. Clients announce it nowhere.
 - When someone joins a server (v0.30, GEL-138) by an invite, the directory or an accepted request, the server writes a line into its `system_channel_id`: a message by the person who joined with `system: {kind: "member_joined", params: {}}`. Clients take the name from `author`; `content` is the name at that moment. None is written when the person has one in any channel of the server from the last 24 hours, or when the server got 10 in the last minute. It counts as unread, mentions nobody and is not pushed, nobody can edit it, and it is deleted with the account, also when the account's messages stay.
+- When a call in a DM or group ends (v0.32, GEL-322), the server writes a line: a message by the person who started it with `system: {kind: "call", params: {by: {id, name}, seconds: int|null, missed: string[]}}`. `seconds: null`: nobody took it. `missed`: whom it rang in vain. It counts as unread for those in `missed` only, mentions nobody, is not pushed, and clients announce it nowhere. A call that rang nobody leaves none.
 - Deleting the message deletes the poll and its votes; the line stays. Under a block in a DM (#619) votes and lines of the one blocked are theirs alone, as their reactions and messages are.
 
 ---
@@ -1517,6 +1521,8 @@ A voice message stands alone: `content` is empty and `attachment_ids` names only
 ## 11. Media ticket (REST part only) (`backend/api/src/media.rs:33-90`; web `voice/media.ts:195-199`)
 
 `POST /api/channels/{id}/media-ticket`, no body → `200 {ticket: string (12 chars of the invite alphabet), expires_in: int seconds (default 30, capped by session expiry), media_path: "/media/ws", ice_servers: [{urls: string[], username?: string, credential?: string}]}`.
+
+v0.32 (GEL-322): `{id}` may be a DM or group. Every member gets a ticket that lets them speak, use the camera and go live. Refused: `404` no member, `403 forbidden` a message request, `403 blocked`, `403 call_unavailable`, `409 peer_deleted`.
 Errors, in check order (`media.rs:45-67`): `404` unknown/DM/non-member channel; `401` session gone; `403 forbidden` (`message: "You need the join_voice permission."`) — checked **before** the channel kind, so a text channel without `join_voice` also answers 403; v0.20: `403 timed_out` with `until` instead while the caller has a timeout in the server, `403 waiting_period` with `until` while they wait as a new member (§4.3); v0.30: `403 rules_not_accepted` between the two while they have not accepted the server's rules, but not for the channel they sit in (§4.3); v0.20: `403 forbidden` ("A moderator took you out of this voice channel.") for a channel a moderator disconnected or moved the caller out of, until a gateway `j` for it (protocol-gateway §5.2.1); v0.25: `403 forbidden` with `reason: "channel_full"` for a channel at its `user_limit`, unless the caller is in it or may pass the limit (protocol-gateway §5.2); `400 bad_request` for a text channel; v0.10: `403 server_blocked` for a channel of a blocked server (§4.5). The 400 body's `message` is the generic `Request body could not be read.` — the "Media tickets are for voice channels." text is only logged (`BadRequest(detail)` never reaches the wire, `error.rs:133, 184`). `ice_servers[].username`/`credential` are omitted (not `null`) when absent (`shared/src/ice.rs:16-22`); `expires_in` default from `MEDIA_TICKET_TTL_SECS` = 30 (`config.rs:89`). The ticket is the only credential the media socket uses (web builds `ws(s)://<host>/media/ws`, `voice/media.ts:191-194`). v0.19 (GEL-84): the ticket carries `speak` and `camera` as minted; the media server refuses a microphone producer without `speak` and a camera producer without `camera` (`forbidden`). A grant after the ticket needs a new one: the desktop app builds a new seat when `speak` or `camera` comes back during a call. Losing either cuts the seat as losing `join_voice` does, and the client's next seat goes without that source. v0.19 (GEL-92): the ticket's `a` (speak) also needs the room's "who speaks" list (`send_limited`/`send_role_ids`, §4.1), and a change of that list that takes speaking away from a member with `speak` cuts their seat the same way. v0.25 (GEL-198): in the server's AFK channel `speak` is false for everybody, and `channel_full` is not answered there.
 
 ---
@@ -1693,6 +1699,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/dms/{id}/accept, /api/dms/{id}/decline | yes | 5.2 (v0.11) |
 | PUT, DELETE | /api/dms/{id}/pin | yes | 5.2 (v0.28) |
 | POST | /api/dms/{id}/close | yes | 5.2 (v0.28) |
+| POST | /api/dms/{id}/call/answer | yes | 5.2 (v0.32) |
 | GET | /api/friends | yes | 5.3 (v0.11) |
 | DELETE | /api/friends/{id} | yes | 5.3 (v0.11) |
 | POST | /api/friends/requests | yes | 5.3 (v0.11) |
