@@ -20,6 +20,7 @@ pub fn scenes() -> Vec<str> {
         "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete", "picture", "offline"
         "settings", "settings-list", "members", "lost"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
+        "unread"
     ]
 }
 
@@ -32,6 +33,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
+    if name == "unread" { s.leave_unread() }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)

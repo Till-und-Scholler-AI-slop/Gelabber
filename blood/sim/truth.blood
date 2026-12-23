@@ -143,11 +143,19 @@ fn compare_core(mut t: Town, i: u64, at: u64) {
     let (mine, fresh) = (sorted(a.rooms.clone(), { r => r.id.n }), sorted(b.rooms.clone(), { r => r.id.n }))
     if std.text.show(mine) != std.text.show(fresh) { bad.push("$me has the rooms $mine and would have $fresh") }
     for u in b.people.values_view() { if a.people.lookup(u.id) != .Some(u.clone()) { bad.push("$me knows ${a.people.lookup(u.id)} and would know $u") } }
+    let (left, unread) = (unread_words(a), unread_words(b))
+    if left != unread { bad.push("$me has unread $left and would have $unread") }
+    if std.text.show(a.notice.prefs) != std.text.show(b.notice.prefs) { bad.push("$me has other settings for notifications than a new start") }
     for s in b.servers {
         let (mine, fresh) = (realm_words(a, s.id), realm_words(b, s.id))
         if mine != fresh { bad.push("$me knows of ${s.name}\n    $mine\n  and would know\n    $fresh") }
     }
     for b in bad { t.report.bad.push(b.clone()) }
+}
+
+/// Up to where somebody read is only a guess in a client that counted by itself, and as good as the server's.
+fn unread_words(c: app.base.Core) -> str {
+    std.text.join(["${u.count} (${u.calls} calls) in ${u.room.n} since ${u.since_ms}" for u in sorted(c.unread.values_view().to_vec(), { u => u.room.n })], ", ")
 }
 
 /// Everything a client knows about who may do what on a server.
@@ -176,7 +184,9 @@ fn compare_history(mut t: Town, e: edge.Edge, i: u64, r: model.Room) needs { sql
     if h.newer || h.older != (first > 0) { t.report.bad.push("${who(t, i)} is wrong about what more there is in ${r.name}") }
 }
 
-fn compare_screens(mut t: Town, i: u64, at: u64, room: str) {
+fn compare_screens(mut t: Town, i: u64, at: u64, room: str) needs { Air } {
+    // Where the new messages begin stays as it was when this person came, so a new start has its line elsewhere.
+    t.devices[at].draw_line(srv.live.now_ms(), t.devices[i].app.s.core.line)
     let (mine, fresh) = (Page.of(t.devices[i].app.screen.root), Page.of(t.devices[at].app.screen.root))
     let me = who(t, i)
     if mine.frame != fresh.frame { t.report.bad.push("$me shows in $room\n    ${std.text.join(mine.frame, " | ")}\n  and a new start\n    ${std.text.join(fresh.frame, " | ")}") }

@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 blood check; python3 tools/deps.py
 town="sim"
 calls="sfu call opus dsp media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood"
-server="store jobs edge edge/client srv host/gelabber model rights mark"
+server="store jobs edge edge/client srv host/gelabber model rights mark notice"
 client="lang view kit app host/net host/dbus host/outside host/system host/window host/stage tools/progress tools/shot tools/site tools/ride tools/demo tools/testkit"
 top=$(mktemp -d "${TMPDIR:-/tmp}/gelabber-all-XXXXXX"); trap 'rm -rf "$top"' EXIT
 part() {

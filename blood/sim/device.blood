@@ -358,6 +358,13 @@ pub fn Device.show(mut d: Device, now: i64, room: model.Id<model.Room>) needs { 
     d.carry_out(now)
 }
 
+/// Puts the line above the first new message after another one.
+pub fn Device.draw_line(mut d: Device, now: i64, upto: Option<model.Id<model.Message>>) needs { Air } {
+    d.app.s.core.line = upto
+    d.app.input(now, .Timer { tag: "sim" })
+    d.carry_out(now)
+}
+
 pub fn Device.to_newest(mut d: Device, now: i64) needs { Air } {
     let id = with_look(d.app.screen.root, "to-newest")
     if id != 0 { let _ = d.act(now, id, .Press, "") }
