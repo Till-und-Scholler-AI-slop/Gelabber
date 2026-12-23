@@ -108,6 +108,8 @@ type Preferences = {
   dmPreview: boolean;
   /** ":)" and its like are sent as emoji (GEL-344). */
   emoticons: boolean;
+  /** Pictures and videos shine no brighter than the page (GEL-255). */
+  hdrLimit: boolean;
   messageDisplay: MessageDisplay;
   messageScale: MessageScale;
   motion: MotionChoice;
@@ -127,6 +129,7 @@ const defaults: Preferences = {
   density: "comfortable",
   dmPreview: true,
   emoticons: false,
+  hdrLimit: false,
   messageDisplay: "cozy",
   messageScale: "100",
   motion: "system",
@@ -193,6 +196,7 @@ export function parsePreferences(saved: unknown): Preferences {
     density: savedDensity(saved),
     dmPreview: !("dmPreview" in saved && saved.dmPreview === false),
     emoticons: "emoticons" in saved && saved.emoticons === true,
+    hdrLimit: "hdrLimit" in saved && saved.hdrLimit === true,
     messageDisplay:
       "messageDisplay" in saved && isMessageDisplay(saved.messageDisplay)
         ? saved.messageDisplay
@@ -242,6 +246,7 @@ export const useInterfacePreferences = create<
         density: next.density ?? current.density,
         dmPreview: next.dmPreview ?? current.dmPreview,
         emoticons: next.emoticons ?? current.emoticons,
+        hdrLimit: next.hdrLimit ?? current.hdrLimit,
         messageDisplay: next.messageDisplay ?? current.messageDisplay,
         messageScale: next.messageScale ?? current.messageScale,
         motion: next.motion ?? current.motion,

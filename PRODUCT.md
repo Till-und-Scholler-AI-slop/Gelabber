@@ -75,6 +75,8 @@ Undecided:
 
 ## Accessibility & Inclusion
 
+What Gelabber offers and what is missing is public at `/de/barrierefreiheit` and `/en/accessibility` (`web/src/public/AccessibilityPage.tsx`, texts in `web/src/i18n/catalogs/public.ts`). A change to anything below, or to the keys, text sizes, motion, contrast or alt texts, updates that page in the same pull request.
+
 - Themes are checked for WCAG contrast when they are derived (`web/src/theme/model.ts`); text needs 4.5:1.
 - Motion stops under reduced motion.
 - Touch targets are 44 px under a finger.
