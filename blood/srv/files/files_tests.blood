@@ -12,7 +12,7 @@ priv fn upload(id: i64) -> srv.live.Request {
 
 priv fn load(id: i64) -> srv.live.Request { srv.live.Request { method: .Get, path: "/api/files/$id" } }
 
-test "an upload is looked into first, then only its owner sees it until it is sent" {
+test "MSG-071 OPS-151 an upload is looked into first, then only its owner sees it until it is sent" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([])?
         let rafi = s.rafi.clone()
@@ -20,10 +20,10 @@ test "an upload is looked into first, then only its owner sees it until it is se
         let eva = s.eva.clone()
         let first = ask(mut s, .Some(rafi.clone()), upload(900), .None)
         assert first == .Some(.Later(.Keep { part: "files/900.part", path: "files/900", claimed: "image/png" }))
-        let look = jobs.Done.Kept(jobs.Look { mime: "image/png", width: 2, height: 1 })
+        let look = jobs.Done.Kept(jobs.Kept { look: upload.Look { mime: "image/png", width: 2, height: 1 }, size: 5 })
         let file = model.File { id: model.Id<model.File> { n: 900 }, name: "cat.png", mime: "image/png", size: 5, width: 2, height: 1 }
         assert ask(mut s, .Some(rafi.clone()), upload(900), .Some(look)) == .Some(.Json { status: 201, body: std.json.encode(file) })
-        let found: Option<srv.live.Response> = .Some(.File(file.clone()))
+        let found: Option<srv.live.Response> = .Some(.File { file: file.clone(), path: "files/900" })
         assert ask(mut s, .Some(rafi.clone()), load(900), .None) == found
         assert ask(mut s, .Some(till.clone()), load(900), .None) is .None
         let _ = store.attach(model.Id<model.Message> { n: 1 }, s.text, rafi.user, [file.id])?
@@ -40,15 +40,15 @@ test "an upload is refused before its body when nobody is signed in or it is too
         let rafi = s.rafi.clone()
         let most = s.world.settings.upload_most
         let r = upload(1)
-        assert (try plan(mut s.world, .None, r)) == .Err(.SignedOut)
-        for (length, why) in [(most + 1, model.Why.Long), (0, .Empty)] {
-            assert (try plan(mut s.world, .Some(rafi.clone()), srv.live.Request { length, ..r.clone() })) == .Err(.Bad { field: .Files, why })
+        assert (planned(mut s, .None, r)) == .Err(.SignedOut)
+        for (length, why) in [(most + 1, model.File.Problem.TooLarge { most: most.to_i64() }), (0, .Empty)] {
+            assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { length, ..r.clone() })) == .Err(.File(why))
         }
-        assert (try plan(mut s.world, .Some(rafi), srv.live.Request { length: most, ..r.clone() })) is .Ok(.Some(.Store { .. }))
+        assert (planned(mut s, .Some(rafi), srv.live.Request { length: most, ..r.clone() })) is .Ok(.Some(.Store { .. }))
     }
 }
 
-test "files of deleted messages and unsent ones go away, sent ones stay" {
+test "MSG-067 OPS-154 files of deleted messages and unsent ones go away, sent ones stay" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([])?
         std.sys.Fs.make_dir_all("files")?
@@ -76,17 +76,221 @@ test "a start clears halves of uploads and bytes without an owner" {
         let s = srv.live.Stage.open([])?
         sweep(s.world)?
         store.add_file(model.File { id: model.Id<model.File> { n: 1 }, name: "x", mime: "image/png", size: 1 }, s.rafi.user, 0)?
-        for name in ["1", "2", "3.part"] { std.sys.write_text("files/$name", "x")? }
+        for name in ["1", "1.0", "2", "2.1", "3.part"] { std.sys.write_text("files/$name", "x")? }
         sweep(s.world)?
-        assert std.sys.Fs.exists("files/1")? && !std.sys.Fs.exists("files/2")? && !std.sys.Fs.exists("files/3.part")?
+        assert std.sys.Fs.exists("files/1")? && std.sys.Fs.exists("files/1.0")?
+        assert std.sys.Fs.list("files")?.len() == 2
     }
 }
 
 test "a file keeps a name that is safe to show and to save" {
     assert clean_name("C:\\Users\\me\\Cat photo.png") == "Cat photo.png"
     assert clean_name("../../etc/passwd") == "passwd"
-    assert clean_name("a\r\nb.txt") == "ab.txt"
-    for bad in ["", "  ", "x/", "gpj\u{202E}.exe"] { assert clean_name(bad) == "file" }
+    assert clean_name("a\r\nb.txt") == "ab.txt" && clean_name("gpj\u{202E}.exe") == "gpj.exe"
+    for bad in ["", "  ", "x/", "\u{202E}"] { assert clean_name(bad) == "file" }
     let long = "${"x".repeat(300)}.png"
-    assert clean_name(long).len() == NAME_MOST && clean_name(long).ends_with(".png")
+    assert clean_name(long).len() == model.FILE_NAME_MOST && clean_name(long).ends_with(".png")
+}
+
+/// The plan for a request, or why it is refused.
+priv fn planned(mut s: srv.live.Stage, who: Option<srv.live.Actor>, r: srv.live.Request) -> Result<Option<srv.live.Plan>, model.Refusal> needs { sql.Db, std.sys.Clock } {
+    try {
+        s.world.act<Option<srv.live.Plan>>(.None) { mut w => plan(mut w, who, r)? } catch {
+            sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+            | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+            | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+            no => fail no
+        }
+    }
+}
+
+priv fn sent(room: model.Id<model.Room>, who: model.Id<model.User>) -> bool needs { sql.Db } {
+    let got: Option<Vec<model.File>> = try store.attach(model.Id<model.Message> { n: 7 }, room, who, [number(1)])
+    got is .Some(_)
+}
+
+priv fn tell(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.File.Command) -> Result<model.File.Reply, model.Refusal> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let got: Result<srv.live.Answer, model.Refusal> = try {
+        s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+            sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+            | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+            | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+            no => fail no
+        }
+    }
+    match got { .Ok(.Yes(.File(r))) => .Ok(r.clone()), .Err(e) => .Err(e.clone()), _ => .Err(.Broken) }
+}
+
+priv fn number(n: i64) -> model.Id<model.File> { model.Id<model.File> { n } }
+
+priv fn picture(n: i64) -> model.File { model.File { id: number(n), name: "cat.png", mime: "image/png", size: 5, width: 2, height: 1 } }
+
+test "MSG-062 MSG-063 the author describes and covers a picture before it is sent and later, and all hear of it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (rafi, till, eva) = (s.rafi.clone(), s.till.clone(), s.eva.clone())
+        store.add_file(picture(1), rafi.user, 0)?
+        assert tell(mut s, rafi, .Describe { id: number(1), alt: " A cat " })? == .Ok(.File(model.File { alt: "A cat", ..picture(1) }))
+        assert s.heard(till)?.is_empty()
+        assert tell(mut s, till, .Describe { id: number(1), alt: "x" })? == .Err(.Missing)
+        let message = model.Id<model.Message> { n: 7 }
+        let _ = store.attach(message, s.text, rafi.user, [number(1)])?
+        let covered = model.File { alt: "A cat", spoiler: true, ..picture(1) }
+        assert tell(mut s, rafi, .Cover { id: number(1), spoiler: true })? == .Ok(.File(covered.clone()))
+        assert s.heard(till)? == [.File(.Changed { room: s.text, message, file: covered.clone() })]
+        assert tell(mut s, till, .Cover { id: number(1), spoiler: false })? == .Err(.Forbidden)
+        assert tell(mut s, eva, .Cover { id: number(1), spoiler: false })? == .Err(.Missing)
+        assert tell(mut s, rafi, .Describe { id: number(1), alt: "x".repeat(1001) })? == .Err(.Bad { field: .Alt, why: .Long })
+        assert store.files_between(s.text, message, message)?[0].1 == covered
+    }
+}
+
+test "MSG-061 a file gets a new name before it is sent and keeps its ending" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let rafi = s.rafi.clone()
+        store.add_file(picture(1), rafi.user, 0)?
+        for (typed, kept) in [("Tiger", "Tiger.png"), ("Lion.png", "Lion.png"), ("a.exe", "a.exe.png")] {
+            assert tell(mut s, rafi, .Rename { id: number(1), name: typed.clone() })? == .Ok(.File(model.File { name: kept.clone(), ..picture(1) }))
+        }
+        for empty in ["", "  ", ".png"] { assert tell(mut s, rafi, .Rename { id: number(1), name: empty.clone() })? == .Err(.Bad { field: .Name, why: .Empty }) }
+        let _ = store.attach(model.Id<model.Message> { n: 7 }, s.text, rafi.user, [number(1)])?
+        assert tell(mut s, rafi, .Rename { id: number(1), name: "Late" })? == .Err(.Forbidden)
+    }
+}
+
+test "MSG-083 the files of a conversation come in pages, the newest first, pictures apart from the rest" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (rafi, till, eva) = (s.rafi.clone(), s.till.clone(), s.eva.clone())
+        for i in 1..=35i64 { store.add_file(picture(i), rafi.user, 0)? }
+        store.add_file(model.File { id: number(99), name: "list.pdf", mime: "application/pdf", size: 1 }, rafi.user, 0)?
+        // The first message has five pictures, and every later one has one.
+        let _ = store.attach(model.Id<model.Message> { n: 100 }, s.text, rafi.user, [number(1), number(2), number(3), number(4), number(5)])?
+        for i in 6..=35i64 { let _ = store.attach(model.Id<model.Message> { n: 100 + i }, s.text, rafi.user, [number(i)])? }
+        let _ = store.attach(model.Id<model.Message> { n: 200 }, s.text, rafi.user, [number(99)])?
+        let seen: Vec<i64> = []
+        let before: Option<i64> = .None
+        for more_expected in [true, false] {
+            let got = tell(mut s, till, .Shared { room: s.text, kind: .Pictures, before })?
+            assert got is .Ok(.Shared { files, people, more }) && more == more_expected && people.len() == 1
+            if got is .Ok(.Shared { files, .. }) { for f in files { seen.push(f.file.id.n); before = .Some(f.at) } }
+        }
+        let want: Vec<i64> = []
+        for i in 0..30i64 { want.push(35 - i) }
+        for i in 1..=5i64 { want.push(i) }
+        assert seen == want
+        assert tell(mut s, till, .Shared { room: s.text, kind: .Others, before: .None })? is .Ok(.Shared { files, .. }) && files.len() == 1 && files[0].message.n == 200
+        assert tell(mut s, eva, .Shared { room: s.text, kind: .Others, before: .None })? == .Err(.Missing)
+    }
+}
+
+test "OPS-113 MSG-070 a day holds so many bytes, uploads on their way count, and midnight in UTC starts anew" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        let s = srv.live.Stage.open([])?
+        let rafi = s.rafi.clone()
+        s.world.settings.upload_day_most = 100
+        let now = srv.live.now_ms()
+        let end = (now / 86_400_000 + 1) * 86_400_000
+        let sixty = srv.live.Request { length: 60, stored: .None, ..upload(1) }
+        let .Ok(.Some(.Store { id, .. })) = planned(mut s, .Some(rafi.clone()), sixty) else { fail model.Refusal.Broken }
+        let full: model.Refusal = .File(.UsedUp { until_ms: end })
+        assert (planned(mut s, .Some(rafi.clone()), sixty)) == .Err(full.clone())
+        let kept = jobs.Done.Kept(jobs.Kept { look: upload.Look { mime: "image/png", width: 2, height: 1 }, size: 50 })
+        let _ = ask(mut s, .Some(rafi.clone()), srv.live.Request { stored: .Some(id), ..sixty.clone() }, .Some(kept))
+        let left = tell(mut s, rafi, .Allowance)?
+        assert left == .Ok(.Allowance(model.File.Allowance { file_most: 26_214_400, message_most: 104_857_600, used: 60, most: .Some(100), until_ms: end }))
+        // Deleting gives nothing back.
+        store.drop_file(id)?
+        assert (planned(mut s, .Some(rafi.clone()), sixty)) == .Err(full.clone())
+        // An upload that never arrives gives its part back after an hour.
+        assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { length: 40, ..sixty.clone() })) is .Ok(_)
+        std.sys.Clock.Test.advance(std.time.nanos(3_601_000_000_000))
+        assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { length: 40, ..sixty.clone() })) is .Ok(_)
+        std.sys.Clock.Test.advance(std.time.nanos(86_400_000_000_000))
+        assert (planned(mut s, .Some(rafi.clone()), sixty)) is .Ok(_)
+        s.world.settings.upload_day_most = 0
+        assert (planned(mut s, .Some(rafi.clone()), sixty)) is .Ok(_)
+        assert tell(mut s, rafi, .Allowance)? is .Ok(.Allowance(a)) && a.most is .None
+    }
+}
+
+test "OPS-222 nobody uploads more often in an hour than the operator allows" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        let s = srv.live.Stage.open([])?
+        let (rafi, till) = (s.rafi.clone(), s.till.clone())
+        s.world.settings.uploads_an_hour = 3
+        for i in 0..5 {
+            let got = planned(mut s, .Some(rafi.clone()), upload(1))
+            assert if i < 3 { got is .Ok(_) } else { got is .Err(.TooOften { .. }) }
+        }
+        assert (planned(mut s, .Some(till), upload(1))) is .Ok(_)
+        std.sys.Clock.Test.advance(std.time.nanos(3_601_000_000_000))
+        assert (planned(mut s, .Some(rafi), upload(1))) is .Ok(_)
+    }
+}
+
+test "MSG-085 a voice message is sound with a length and its loudness, and stands alone" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let rafi = s.rafi.clone()
+        let bars = "0f".repeat(50)
+        let r = srv.live.Request { query: "name=v.webm&voice=4200&bars=$bars", kind: "audio/webm", ..upload(5) }
+        let kept = jobs.Kept { look: upload.Look { mime: "audio/webm" }, size: 5 }
+        assert ask(mut s, .Some(rafi.clone()), r, .Some(.Kept(kept.clone()))) is .Some(.Json { status: 201, .. })
+        let .Some(held) = store.find_file(number(5))? else { fail model.Refusal.Broken }
+        assert held.file.voice == .Some(model.Voice { ms: 4200, bars: bars.clone() })
+        // Only sound can be one.
+        let film = jobs.Kept { look: upload.Look { mime: "video/webm" }, ..kept.clone() }
+        assert ask(mut s, .Some(rafi.clone()), srv.live.Request { stored: .Some(number(6)), ..r.clone() }, .Some(.Kept(film))) is .None
+        for (query, why) in [("voice=299&bars=$bars", model.File.Problem.VoiceTooShort), ("voice=600001&bars=$bars", .VoiceTooLong)] {
+            assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { query: query.clone(), ..r.clone() })) == .Err(.File(why))
+        }
+        assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { query: "voice=500&bars=0", ..r.clone() })) is .Err(_)
+        let other = picture(1)
+        assert (try model.File.check_together([held.file.clone()], "", 100)).err() is .None
+        assert (try model.File.check_together([held.file.clone()], "hello", 100)).err() == .Some(.File(.VoiceAlone))
+        assert (try model.File.check_together([held.file.clone(), other], "", 100)).err() == .Some(.File(.VoiceAlone))
+    }
+}
+
+test "a forwarded file keeps its bytes until the last message with them is gone, and a smaller version has its own place" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let rafi = s.rafi.clone()
+        std.sys.Fs.make_dir_all("files")?
+        let large = model.File { small: 1, ..picture(1) }
+        store.add_file(large, rafi.user, 0, "image/jpeg")?
+        for name in ["1", "1.0"] { std.sys.write_text("files/$name", "x")? }
+        let (first, second) = (model.Id<model.Message> { n: 7 }, model.Id<model.Message> { n: 8 })
+        let sent = store.attach(first, s.text, rafi.user, [number(1)])?
+        let again = store.attach_copies(sent, [number(2)], second, s.text, rafi.user, 0)?
+        assert again == [model.File { id: number(2), ..large }]
+        store.drop_files(s.text, first)?
+        tick(mut s.world)?
+        assert ask(mut s, .Some(rafi.clone()), load(1), .None) is .None
+        assert ask(mut s, .Some(rafi.clone()), load(2), .None) == .Some(.File { file: again[0].clone(), path: "files/1" })
+        let small = srv.live.Request { query: "small=0", ..load(2) }
+        assert ask(mut s, .Some(rafi.clone()), small, .None) is .Some(.File { file, path }) && path == "files/1.0" && file.mime == "image/jpeg"
+        assert ask(mut s, .Some(rafi.clone()), srv.live.Request { query: "small=1", ..load(2) }, .None) is .Some(.File { path, .. }) && path == "files/1"
+        assert std.sys.Fs.exists("files/1")?
+        store.drop_files(s.text, second)?
+        tick(mut s.world)?
+        assert std.sys.Fs.list("files")?.is_empty() && store.find_file(number(2))? is .None
+    }
+}
+
+test "a picture of a person is seen by everybody who is signed in, and only its owner can make it one" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
+        store.add_file(picture(1), rafi.user, 0)?
+        assert ask(mut s, .Some(eva.clone()), load(1), .None) is .None
+        assert !store.publish(number(1), eva.user)? && store.publish(number(1), rafi.user)?
+        assert ask(mut s, .Some(eva), load(1), .None) is .Some(_) && ask(mut s, .None, load(1), .None) is .None
+        // It is no attachment any more.
+        assert !sent(s.text, rafi.user)
+    }
 }
