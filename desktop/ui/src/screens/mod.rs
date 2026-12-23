@@ -12,6 +12,7 @@ pub mod server_settings;
 pub mod settings;
 pub mod shell;
 pub mod voice;
+pub mod whiteboard;
 
 use egui::Ui;
 

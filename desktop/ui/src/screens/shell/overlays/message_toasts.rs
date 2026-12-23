@@ -480,13 +480,7 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
             | Notice::Banned { server, text }
             | Notice::Blocked { server, text } => {
                 app.toasts.notify(text);
-                let here = match app.nav.route() {
-                    Route::Server(s) | Route::Channel(s, _) | Route::ServerSettings(s) => {
-                        *s == server
-                    }
-                    _ => false,
-                };
-                if here {
+                if app.nav.route().server() == Some(server) {
                     app.nav.replace("/");
                 }
             }

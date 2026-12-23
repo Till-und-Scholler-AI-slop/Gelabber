@@ -12,6 +12,7 @@ use uuid::Uuid;
 use gelabber_i18n::servers::starter_name;
 
 use crate::Voice;
+use crate::whiteboard::BoardElement;
 
 pub type Timestamp = DateTime<Utc>;
 
@@ -44,7 +45,7 @@ where
 }
 
 /// A list the server always sends, read element by element.
-fn lenient_list<'de, D, T>(de: D) -> Result<Vec<T>, D::Error>
+pub(crate) fn lenient_list<'de, D, T>(de: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: DeserializeOwned,
@@ -973,6 +974,10 @@ pub struct Server {
     /// server, which has none (remove in v0.33).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats_since: Option<Timestamp>,
+    /// The server has a whiteboard (GEL-284). Never from a v0.31 server
+    /// (remove in v0.33).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whiteboard: bool,
 }
 
 /// A folder of servers on the account's rail (GEL-192).
@@ -5696,6 +5701,10 @@ pub const VOICE_STATUS: &str = "voice_status";
 /// the call is not concerned.
 pub const VOICE_SEAT: &str = "voice_seat";
 
+/// The reason (`r`) of an `err` that refuses a [`ClientFrame::Whiteboard`]:
+/// no subscription is concerned.
+pub const WHITEBOARD: &str = "whiteboard";
+
 /// Frames the client sends on `/ws` (`gateway/protocol.rs` `ClientFrame`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op")]
@@ -5773,6 +5782,12 @@ pub enum ClientFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// Opens or closes the server's whiteboard (GEL-284).
+    #[serde(rename = "wb")]
+    Whiteboard { s: Uuid, on: bool },
+    /// The own pointer on the open whiteboard, in board units.
+    #[serde(rename = "wbc")]
+    WhiteboardCursor { s: Uuid, x: i32, y: i32 },
 }
 
 /// Frames the server sends on `/ws`. Unknown ops decode as `Unknown`.
@@ -5818,7 +5833,7 @@ pub enum ServerFrame {
         e: String,
         /// Why, where `e` alone does not say: [`CHANNEL_FULL`],
         /// [`RULES_NOT_ACCEPTED`],
-        /// [`VOICE_STATUS`], [`VOICE_SEAT`].
+        /// [`VOICE_STATUS`], [`VOICE_SEAT`], [`WHITEBOARD`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5843,6 +5858,33 @@ pub enum ServerFrame {
         u: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         n: Option<u64>,
+    },
+    /// The open whiteboard of `s` is at revision `n` (GEL-284): it opened
+    /// (`on`), an element is new, back or changed (`set`), one is gone
+    /// (`del`), or everything is (`reset`).
+    #[serde(rename = "wb")]
+    Whiteboard {
+        s: Uuid,
+        n: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set: Option<BoardElement>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        del: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+    },
+    /// Where the pointer of `u` is on the whiteboard; without a place it
+    /// is gone.
+    #[serde(rename = "wbc")]
+    WhiteboardCursor {
+        s: Uuid,
+        u: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        y: Option<i32>,
     },
     #[serde(rename = "p")]
     Presence {

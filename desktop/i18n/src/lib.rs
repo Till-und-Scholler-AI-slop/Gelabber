@@ -59,6 +59,7 @@ pub mod friends;
 pub mod members;
 pub mod servers;
 pub mod shell;
+pub mod whiteboard;
 
 pub mod call;
 pub mod diagnostics;
@@ -100,6 +101,7 @@ pub const NAMESPACES: &[(&str, Entries)] = &[
     ("emoji", emoji::ALL),
     ("polls", polls::ALL),
     ("shell", shell::ALL),
+    ("whiteboard", whiteboard::ALL),
     ("dms", dms::ALL),
     ("friends", friends::ALL),
     ("blocks", blocks::ALL),

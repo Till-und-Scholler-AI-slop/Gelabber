@@ -874,18 +874,22 @@ fn reveal(harness: &mut App<'_>, height: f32, label: &str, roles: &[egui::access
     harness.run_steps(10);
 }
 
-/// Signed in on a server's page whose presence has not arrived yet.
-fn presence_pending(harness: &mut App<'_>) -> bool {
+/// Signed in on a server's page whose presence, or whose whiteboard, has
+/// not arrived yet.
+fn gateway_pending(harness: &mut App<'_>) -> bool {
     use gelabber_ui::route::Route;
     let Some(app) = harness.state_mut().launcher.app() else {
         return false;
     };
-    let server = match app.nav().route() {
-        Route::Server(s) | Route::Channel(s, _) | Route::ServerSettings(s) => *s,
-        _ => return false,
+    let Some(server) = app.nav().route().server() else {
+        return false;
     };
-    app.client()
-        .with_state(|s| s.me().is_some() && !s.presence.contains_key(&server))
+    let board = matches!(app.nav().route(), Route::Whiteboard(_));
+    app.client().with_state(|s| {
+        s.me().is_some()
+            && (!s.presence.contains_key(&server)
+                || board && !s.whiteboard(server).is_some_and(|b| b.loaded()))
+    })
 }
 
 /// Steps until the app has had nothing in flight for ten frames.
@@ -897,8 +901,8 @@ fn settle(harness: &mut App<'_>) {
         // The gateway's presence snapshot is no request the client counts;
         // without it the member list shows everyone offline. A server that
         // never sends one (not a member) waits 5 s at most.
-        let presence = start.elapsed() < Duration::from_secs(5) && presence_pending(harness);
-        if harness.state().launcher.busy() || presence {
+        let gateway = start.elapsed() < Duration::from_secs(5) && gateway_pending(harness);
+        if harness.state().launcher.busy() || gateway {
             quiet = 0;
             std::thread::sleep(Duration::from_millis(20));
         } else {

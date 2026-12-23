@@ -282,6 +282,17 @@ pub(super) fn header(
     } else {
         rect.right() - 2.0
     };
+    if members && crate::screens::whiteboard::offered(app, server) {
+        let at = Rect::from_min_size(pos2(end - 10.0 - 32.0, mid - 16.0), Vec2::splat(32.0));
+        let label = gelabber_i18n::whiteboard::title();
+        let button = IconButton::new(Icon::Whiteboard, label)
+            .icon_size(18.0)
+            .at(at);
+        if ui.add(button).clicked() {
+            crate::screens::whiteboard::open(app, server);
+        }
+        end = at.left();
+    }
     // A header 640 wide or less, as beside the chat, shows the view and
     // Kino as one menu named after the view (`StageViewMenu`, GEL-512).
     let compact = rect.width() <= COMPACT_HEADER;

@@ -673,6 +673,8 @@ crate::strings! {
         | "{actor} changed the directory listing";
     audit_server_safety = "{actor} hat die Sicherheitseinstellungen geändert"
         | "{actor} changed the safety settings";
+    audit_server_whiteboard_clear = "{actor} hat das Whiteboard geleert"
+        | "{actor} cleared the whiteboard";
     /// A moderator took reactions off a message (GEL-149); `{target}` is
     /// the emoji.
     audit_message_reaction_remove = "{actor} hat die Reaktion {target} von {user} entfernt"

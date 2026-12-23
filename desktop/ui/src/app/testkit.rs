@@ -163,13 +163,16 @@ pub const EPOCH: &str = "00000000-0000-4000-8000-0000000000e0";
 
 /// The `op`s the API's gateway takes from a client (`ClientFrame` in
 /// backend/api/src/gateway/protocol.rs).
-const CLIENT_OPS: [&str; 8] = ["h", "s", "u", "sig", "f", "p", "y", "vst"];
+const CLIENT_OPS: [&str; 10] = ["h", "s", "u", "sig", "f", "p", "y", "vst", "wb", "wbc"];
 
 impl Gateway {
     /// Sends `frame` to the app on every open socket, or on the first one
     /// once it opens.
     pub fn push(&self, frame: Value) {
-        if let (Some(s), Some(n)) = (frame["s"].as_str(), frame["n"].as_u64()) {
+        // A whiteboard counts its changes for itself.
+        if frame["op"] != "wb"
+            && let (Some(s), Some(n)) = (frame["s"].as_str(), frame["n"].as_u64())
+        {
             let topic = (s.to_owned(), frame["c"].as_str().map(str::to_owned));
             self.sequence.lock().insert(topic, n);
         }
@@ -255,6 +258,13 @@ impl Gateway {
                             ok["c"] = frame["c"].clone();
                         }
                         if socket.send(ok.to_string().into()).is_err() {
+                            return;
+                        }
+                    }
+                    // A whiteboard is open, and unchanged since.
+                    if frame["op"] == "wb" && frame["on"] == true {
+                        let open = json!({"op": "wb", "s": frame["s"], "n": 0, "on": true});
+                        if socket.send(open.to_string().into()).is_err() {
                             return;
                         }
                     }

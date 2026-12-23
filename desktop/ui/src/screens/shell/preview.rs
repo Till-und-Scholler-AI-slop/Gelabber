@@ -40,11 +40,7 @@ pub fn start(ctx: &Context, app: &mut AppCtx, server: Uuid, role: Option<Uuid>) 
 /// The previewed role on `route`'s server, by id (`None`: "Alle
 /// Mitglieder") and name; `None` without a preview there.
 fn shown(app: &AppCtx, route: &Route) -> Option<(Uuid, Option<Uuid>, String)> {
-    let (Route::Server(server) | Route::Channel(server, _) | Route::ServerSettings(server)) =
-        *route
-    else {
-        return None;
-    };
+    let server = route.server()?;
     app.client.with_state(|s| {
         let preview = s.preview().filter(|p| p.server == server)?;
         let role = preview.roles.first().copied();

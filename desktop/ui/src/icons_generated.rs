@@ -102,10 +102,19 @@ pub enum Icon {
     Ball,
     Bulb,
     Heart,
+    Whiteboard,
+    Pen,
+    Note,
+    Rectangle,
+    ArrowTool,
+    Eraser,
+    Undo,
+    Minus,
+    Fit,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 98] = [
+    pub const ALL: [Icon; 107] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -204,6 +213,15 @@ impl Icon {
         Icon::Ball,
         Icon::Bulb,
         Icon::Heart,
+        Icon::Whiteboard,
+        Icon::Pen,
+        Icon::Note,
+        Icon::Rectangle,
+        Icon::ArrowTool,
+        Icon::Eraser,
+        Icon::Undo,
+        Icon::Minus,
+        Icon::Fit,
     ];
 
     /// The SVG source, drawn in white so a tint gives it its colour.
@@ -307,6 +325,15 @@ impl Icon {
             Icon::Ball => include_bytes!("../assets/icons/ball.svg"),
             Icon::Bulb => include_bytes!("../assets/icons/bulb.svg"),
             Icon::Heart => include_bytes!("../assets/icons/heart.svg"),
+            Icon::Whiteboard => include_bytes!("../assets/icons/whiteboard.svg"),
+            Icon::Pen => include_bytes!("../assets/icons/pen.svg"),
+            Icon::Note => include_bytes!("../assets/icons/note.svg"),
+            Icon::Rectangle => include_bytes!("../assets/icons/rectangle.svg"),
+            Icon::ArrowTool => include_bytes!("../assets/icons/arrow-tool.svg"),
+            Icon::Eraser => include_bytes!("../assets/icons/eraser.svg"),
+            Icon::Undo => include_bytes!("../assets/icons/undo.svg"),
+            Icon::Minus => include_bytes!("../assets/icons/minus.svg"),
+            Icon::Fit => include_bytes!("../assets/icons/fit.svg"),
         }
     }
 }

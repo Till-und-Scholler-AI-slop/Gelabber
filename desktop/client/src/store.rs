@@ -17,6 +17,7 @@ mod requests;
 mod rings;
 mod shared;
 mod voice;
+mod whiteboard;
 
 pub use active_calls::{ActiveCall, ActiveRow, CallPerson, PersonCall, fresh_rows, held_rows};
 pub use arrivals::Arrivals;
@@ -35,6 +36,8 @@ pub use presence::{MemberGroup, MemberHeading};
 pub use requests::{RequestArrival, RequestKind};
 pub use rings::{CALL_RINGS_FOR, CallAnswers, OpenRing, RING_FOR, Ring, conversation_call};
 pub use shared::{SharedList, SharedRead};
+pub(crate) use whiteboard::{BoardChange, BoardWriteKind};
+pub use whiteboard::{BoardCursor, CURSOR_KEPT, Whiteboard};
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -149,6 +152,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "timeout" => servers::error_member_not_timed_out(),
         "lift_timeout" => servers::error_timeout_not_lifted(),
         "nickname_reset" => servers::error_nickname_not_reset(),
+        "whiteboard_clear" => gelabber_i18n::whiteboard::not_cleared(),
         "pause_joins" => servers::error_joins_not_paused(),
         "resume_joins" => servers::error_joins_not_resumed(),
         "choose_role" => servers::error_member_roles_not_saved(),
@@ -717,6 +721,9 @@ pub struct State {
     /// The answers the reader wants in a poll, by message, until the server
     /// has them all: what the poll shows meanwhile.
     pub(crate) poll_votes: HashMap<Uuid, Vec<usize>>,
+    /// The whiteboard on screen by server (GEL-284), and those that still
+    /// send the account's changes ([`State::whiteboard`]).
+    pub(crate) whiteboards: HashMap<Uuid, Whiteboard>,
 }
 
 impl State {
@@ -1519,6 +1526,7 @@ impl State {
         self.lives_told(server, &began);
         self.watches.remove(&server);
         self.calls.remove(&server);
+        self.whiteboards.remove(&server);
         if self.view.server == Some(server) {
             self.view = View::default();
         }
@@ -1674,3 +1682,5 @@ mod tests;
 mod tests_polls;
 #[cfg(test)]
 mod tests_server_nicknames;
+#[cfg(test)]
+mod tests_whiteboard;

@@ -75,9 +75,7 @@ pub fn link(ui: &mut Ui, detail: &ServerDetail, (left, y): (f32, f32), gap: f32)
 /// "Akzeptiere die Regeln, um mitzumachen." with the way to them, until the
 /// user accepted; a preview of the server as a role (GEL-110) shows none.
 pub fn banner(ctx: &Context, app: &AppCtx, route: &Route) {
-    let (Route::Server(server) | Route::Channel(server, _) | Route::ServerSettings(server)) =
-        *route
-    else {
+    let Some(server) = route.server() else {
         return;
     };
     let asked = app.client.with_state(|s| {

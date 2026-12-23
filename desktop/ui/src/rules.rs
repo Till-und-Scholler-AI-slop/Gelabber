@@ -374,6 +374,7 @@ pub fn error_message(code: &str) -> &'static str {
         "pins_full" => chat::error_pins_full(),
         "bookmarks_full" => chat::error_bookmarks_full(),
         "events_full" => servers::error_events_full(),
+        "whiteboard_full" => gelabber_i18n::whiteboard::full(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
         "update_required" => auth::error_update_required(),

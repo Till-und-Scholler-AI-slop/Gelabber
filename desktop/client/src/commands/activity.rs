@@ -435,6 +435,7 @@ impl Client {
         if self.with_state(|s| s.live_pictures_old(now)) {
             self.write(|s| s.drop_old_live_pictures(now));
         }
+        self.drop_old_board_cursors(now);
         let in_call = self.with_state(State::call_keeps_online);
         let system_input = presence::system_last_input();
         let (refresh, presence, focused) = {

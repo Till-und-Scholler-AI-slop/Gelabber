@@ -93,7 +93,7 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
         return;
     }
     let server = match route {
-        Route::Server(s) | Route::Channel(s, _) => Some(*s),
+        Route::Server(s) | Route::Channel(s, _) | Route::Whiteboard(s) => Some(*s),
         _ => None,
     };
     let dms = matches!(

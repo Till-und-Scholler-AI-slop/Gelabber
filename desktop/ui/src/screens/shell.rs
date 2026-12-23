@@ -93,7 +93,7 @@ use crate::app::AppCtx;
 use crate::route::Route;
 use crate::screens::chat::composer::Tool;
 use crate::screens::layout::{self, Columns, RAIL_WIDTH};
-use crate::screens::{chat, discover, server_settings, settings, voice};
+use crate::screens::{chat, discover, server_settings, settings, voice, whiteboard};
 use crate::theme::{Theme, layout::DOCK_HEIGHT};
 use crate::widgets::hairline_v;
 
@@ -305,9 +305,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
 
     // Drawn in the web's Tab order: rail, sidebar, user panel, then the page.
     let (active_server, dm_active, context) = match route {
-        Route::Server(s) | Route::Channel(s, _) | Route::ServerSettings(s) => {
-            (Some(s), false, Some(s))
-        }
+        Route::Server(s)
+        | Route::Channel(s, _)
+        | Route::ServerSettings(s)
+        | Route::Whiteboard(s) => (Some(s), false, Some(s)),
         Route::Dms | Route::Friends | Route::DmRequests | Route::OperatorMessages => {
             (None, true, None)
         }
@@ -392,6 +393,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             panel(ui, app);
             let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
             server_settings::page(&mut main, app, s);
+        }
+        Route::Whiteboard(s) => {
+            if open {
+                channel_sidebar::show(ui, app, sidebar, s, None, false);
+            }
+            panel(ui, app);
+            let page = layout::page_rect(content, cols, false);
+            whiteboard::show(&mut page_ui(ui, page, cols), app, page, s);
         }
         Route::Settings(area) => {
             if open {
@@ -613,12 +622,7 @@ fn page_ui(ui: &mut Ui, rect: Rect, cols: Columns) -> Ui {
 
 /// The server an operator blocked, on a route into it.
 fn blocked_route(app: &AppCtx, route: &Route) -> Option<gelabber_client::Server> {
-    match route {
-        Route::Server(s) | Route::Channel(s, _) | Route::ServerSettings(s) => {
-            blocked::blocked(app, *s)
-        }
-        _ => None,
-    }
+    blocked::blocked(app, route.server()?)
 }
 
 fn is_voice(app: &AppCtx, channel: Uuid) -> bool {
@@ -735,16 +739,20 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
         layout::close_drawer(ui.ctx());
     }
     let user = app.client.with_state(|s| s.me().map(|m| m.id));
+    let blocked = blocked_route(app, &route).is_some();
+    let board = match route {
+        Route::Whiteboard(s) if !blocked && whiteboard::offered(app, s) => Some(s),
+        _ => None,
+    };
+    whiteboard::keep_open(ui.ctx(), app, board);
     match &route {
         // Blocked: nothing of it loads; the notice needs only the list.
-        Route::Server(s) | Route::Channel(s, _) | Route::ServerSettings(s)
-            if blocked::blocked(app, *s).is_some() =>
-        {
+        _ if blocked => {
             if app.client.with_state(|s| s.view != View::default()) {
                 app.client.close_view();
             }
         }
-        Route::Server(s) => {
+        Route::Server(s) | Route::Whiteboard(s) => {
             app.client.open_server(*s);
             if first {
                 state::remember(ui.ctx(), user, |m| m.place = Some(Place::Server(*s)));
@@ -819,7 +827,7 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
         }
     }
     // SelectedServer: a server that is gone or forbidden leaves for "/".
-    if let Route::Server(s) | Route::Channel(s, _) | Route::ServerSettings(s) = route {
+    if let Some(s) = route.server() {
         let gone = app
             .client
             .with_state(|st| match st.op(&format!("server:{s}")) {
@@ -946,10 +954,7 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
         }
         ShellKey::Tool(tool) => return chat::composer::open_tool(ctx, tool),
     };
-    let server = match route {
-        Route::Server(s) | Route::Channel(s, _) | Route::ServerSettings(s) => Some(*s),
-        _ => None,
-    };
+    let server = route.server();
     let current = match route {
         Route::Channel(_, c) | Route::Dm(c) => Some(*c),
         _ => None,

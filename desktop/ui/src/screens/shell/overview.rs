@@ -38,7 +38,7 @@ use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Button, hairline_h};
+use crate::widgets::{Button, IconButton, hairline_h};
 
 /// `.overview__body`: padding 24px 32px (GEL-75: compact).
 const PAD_Y: f32 = 24.0;
@@ -202,7 +202,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     if detail.is_none() && load_error(ui, app, rect, server) {
         return;
     }
-    bar(ui, &theme, rect);
+    let whiteboard = detail.as_ref().is_some_and(|d| d.server.whiteboard);
+    if bar(ui, &theme, rect, whiteboard) {
+        crate::screens::whiteboard::open(app, server);
+    }
     let Some(detail) = detail else {
         skeleton(ui, rect);
         return;
@@ -344,8 +347,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
 }
 
 /// The bar: the chat icon and "Übersicht", then on the right the search
-/// field look-alike with the quick switcher's shortcut, which opens it.
-fn bar(ui: &mut Ui, theme: &Theme, rect: Rect) {
+/// field look-alike with the quick switcher's shortcut, which opens it, and
+/// the way to the whiteboard. Whether that was pressed.
+fn bar(ui: &mut Ui, theme: &Theme, rect: Rect, whiteboard: bool) -> bool {
     let c = theme.c;
     let painter = ui.painter().clone();
     // `.community-overview__bar`: 52 from the left, after the channel
@@ -378,11 +382,29 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect) {
         Vec2::splat(32.0),
     );
     chat::members_toggle(ui, toggle, Id::unique("overview-members"));
+    let mut right = toggle.left() - 10.0;
+    let start = title_left + title.width() + 16.0;
+    let mut opened = false;
+    if whiteboard {
+        let label = gelabber_i18n::whiteboard::title();
+        let button = || Button::new(label).small().icon(Icon::Whiteboard);
+        let width = button().natural_width(ui);
+        // Its label goes before the search field does.
+        let named = right - width - 10.0 - start >= 140.0;
+        let width = if named { width } else { 32.0 };
+        let at = Rect::from_min_size(pos2(right - width, toggle.top()), vec2(width, 32.0));
+        opened = if named {
+            ui.put(at, button())
+        } else {
+            ui.add(IconButton::new(Icon::Whiteboard, label).secondary().at(at))
+        }
+        .clicked();
+        right = at.left() - 10.0;
+    }
     // `.overview-jump`: 248 × 32, the panel's fill, a hairline.
-    let right = toggle.left() - 10.0;
-    let w = (right - (title_left + title.width() + 16.0)).min(248.0);
+    let w = (right - start).min(248.0);
     if w < 140.0 {
-        return;
+        return opened;
     }
     let field = Rect::from_min_size(pos2(right - w, rect.top() + 25.5 - 16.0), vec2(w, 32.0));
     let response = common::click(ui, field, Id::unique("overview-search"));
@@ -424,6 +446,7 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect) {
     if response.clicked() {
         super::overlays::open_switcher(ui.ctx());
     }
+    opened
 }
 
 /// A `<kbd>`: 500 11px, padding 3 5, a strong hairline, radius 5, its
@@ -2635,7 +2658,7 @@ fn failed_id(server: Uuid) -> Id {
 /// `LoadError` "Der Server konnte nicht geladen werden." with "Erneut
 /// versuchen" ("Wird geladen…" while it runs) at the page's 24px padding;
 /// false while the server just loads.
-fn load_error(ui: &mut Ui, app: &AppCtx, rect: Rect, server: Uuid) -> bool {
+pub(crate) fn load_error(ui: &mut Ui, app: &AppCtx, rect: Rect, server: Uuid) -> bool {
     let op = app
         .client
         .with_state(|s| s.op(&format!("server:{server}")).cloned());

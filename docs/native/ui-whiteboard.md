@@ -73,8 +73,8 @@ channel list and the call bar around it. The member list is not shown.
 - Pan: the move tool, a middle button drag, Space + drag, the wheel (Shift:
   sideways), two fingers. Zoom: Ctrl/⌘ + wheel or pinch around the pointer,
   the zoom buttons, `+` and `-`; 25 to 400 %.
-- The board opens with everything on it in view, at most at 100 %; an empty one
-  with 0, 0 in the middle.
+- The board opens with everything on it in view above the bars, at most at
+  100 %; an empty one with 0, 0 in the middle of the page.
 - Points of a stroke are at least 2 screen px apart.
 - Keyboard: "Notiz" with Enter or Space puts a note into the middle of the
   view and writes it. Every note can be focused with Tab in the order of `z`
