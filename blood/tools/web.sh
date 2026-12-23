@@ -12,6 +12,7 @@ cp ../web/src/fonts/InterVariable-latin.woff2 .out/web/inter.woff2
 cp ../web/src/fonts/InterVariable-latin-ext.woff2 .out/web/inter-ext.woff2
 cp .out/host.web .out/web/app.wasm
 .out/tools.site .out/web
+chmod 644 .out/web/look.css
 if [ "${1:-}" = demo ]; then
   tools/build.sh tools.demo --target wasm32-unknown-unknown --emit cdylib
   cp .out/tools.demo .out/demo.wasm
