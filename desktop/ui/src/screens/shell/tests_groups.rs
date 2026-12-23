@@ -31,7 +31,7 @@ fn member(id: &str, name: &str) -> Value {
 fn group(others: usize) -> Value {
     let mut members = vec![member(LENA, "Lena")];
     members.extend(PEOPLE[..others].iter().map(|(id, name)| member(id, name)));
-    json!({"id": GROUP, "kind": "group", "created_at": "2026-12-01T00:00:00Z", "members": members})
+    json!({"id": GROUP, "kind": "group", "callable": false, "created_at": "2026-12-01T00:00:00Z", "members": members})
 }
 
 /// `group` named "Wanderfreunde".
@@ -80,11 +80,11 @@ fn new_message_api(created: &Arc<Mutex<Option<Value>>>) -> FakeApi {
         }
         ("GET", p) if p == format!("/dms/{GROUP}") => Some(Reply::json(group(2))),
         ("POST", "/dms") => Some(Reply::json(json!({
-            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": PEOPLE[0].0, "name": "Anna", "avatar_url": null}
         }))),
         ("GET", p) if p == format!("/dms/{DM}") => Some(Reply::json(json!({
-            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": PEOPLE[0].0, "name": "Anna", "avatar_url": null}
         }))),
         _ => workspace(method, path),

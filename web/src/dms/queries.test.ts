@@ -27,6 +27,7 @@ const last = (id: string, created_at: string): LastMessage => ({
 const row = (id: string, lastMessage?: LastMessage): DirectMessage => ({
   id,
   kind: "dm",
+  callable: true,
   created_at: "2026-12-01T00:00:00Z",
   peer: { id: `peer-${id}`, name: id, avatar_url: null },
   ...(lastMessage ? { last_message: lastMessage } : {}),

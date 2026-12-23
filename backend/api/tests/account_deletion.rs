@@ -1741,11 +1741,7 @@ async fn an_account_with_everything_new_is_exported_and_purged(pool: PgPool) {
     let code = invite(&mut bob, &server).await;
     join(&mut ada, &code).await;
     let call = async |client: &mut Client, method: Method, path: String, body: Value| {
-        let knows = |request: &mut axum::http::request::Builder| {
-            let known = std::mem::take(request);
-            *request = known.header("x-gelabber-knows", "forums,events");
-        };
-        let res = client.send_with(method, &path, Some(body), knows).await;
+        let res = client.send(method, &path, Some(body)).await;
         assert!(res.status.is_success(), "{path}: {}", res.body);
         res.body
     };
@@ -1854,13 +1850,7 @@ async fn the_posts_without_a_reply_go_with_the_messages(pool: PgPool) {
     let code = invite(&mut bob, &server).await;
     join(&mut ada, &code).await;
     let create = async |client: &mut Client, path: String, body: Value| {
-        let knows = |request: &mut axum::http::request::Builder| {
-            let known = std::mem::take(request);
-            *request = known.header("x-gelabber-knows", "forums");
-        };
-        let res = client
-            .send_with(Method::POST, &path, Some(body), knows)
-            .await;
+        let res = client.send(Method::POST, &path, Some(body)).await;
         assert_eq!(res.status, StatusCode::CREATED, "{path}: {}", res.body);
         id_of(&res.body)
     };

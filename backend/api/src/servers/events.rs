@@ -498,8 +498,7 @@ async fn mark(
     Ok(Json(read(state, id, &member).await?))
 }
 
-/// Every client of the server that shows events reads them again. Only to
-/// sockets that know events (`crate::knows`).
+/// Every client of the server that shows events reads them again.
 async fn publish_list(state: &AppState, server_id: Uuid) {
     let delta = serde_json::json!({ "k": "ev" });
     if let Err(err) = publish_server(state, server_id, EventKind::E, None, Some(delta)).await {

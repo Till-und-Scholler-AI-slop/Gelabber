@@ -243,7 +243,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             live,
                             timeout: crate::timeout::active(ui.ctx(), m.timeout_until, now),
                             deactivated: m.deactivated,
-                            bot: m.is_bot(),
+                            bot: m.bot,
                         }
                     })
                     .collect();
@@ -671,7 +671,7 @@ mod tests {
                     "user_id": "00000000-0000-4000-8000-00000000007d", "name": "Kai", "username": "kai",
                     "avatar_url": null, "joined_at": "2026-01-02T00:00:00Z",
                     "status_text": null, "accent_color": null, "avatar_decoration": null,
-                    "role": "member", "role_ids": [], "deactivated": true
+                    "role": "member", "role_ids": [], "deactivated": true, "bot": false
                 }));
             }
             Some(reply)
@@ -726,7 +726,7 @@ mod tests {
                     "user_id": "00000000-0000-4000-8000-00000000007d", "name": "Kai", "username": "kai",
                     "avatar_url": null, "joined_at": "2026-01-02T00:00:00Z",
                     "status_text": "Urlaub", "status_emoji": "🌴", "accent_color": null,
-                    "avatar_decoration": null, "role": "member", "role_ids": [], "deactivated": false
+                    "avatar_decoration": null, "role": "member", "role_ids": [], "deactivated": false, "bot": false
                 }));
             }
             Some(reply)
@@ -757,7 +757,7 @@ mod tests {
                 // Offline: a plain name, no icon.
                 members.push(serde_json::json!({
                     "user_id": "00000000-0000-4000-8000-000000000038", "name": "Jonas",
-                    "username": "jonas", "deactivated": false, "avatar_url": null,
+                    "username": "jonas", "deactivated": false, "bot": false, "avatar_url": null,
                     "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                     "accent_color": null, "avatar_decoration": null, "role": "member",
                     "role_ids": [MODERATION], "name_font": "italic"
@@ -794,7 +794,7 @@ mod tests {
             if path == format!("/servers/{HOME}") {
                 let member = |id: &str, name: &str, until: chrono::DateTime<chrono::Utc>| {
                     serde_json::json!({
-                        "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+                        "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
                         "avatar_url": null,
                         "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null, "role": "member",
@@ -852,7 +852,7 @@ mod tests {
                     ),
                 ] {
                     members.push(serde_json::json!({
-                        "user_id": user, "name": name, "username": name.to_lowercase(), "deactivated": false,
+                        "user_id": user, "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
                         "avatar_url": null,
                         "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null, "role": "member",
@@ -901,7 +901,7 @@ mod tests {
                 ] {
                     members.push(serde_json::json!({
                         "user_id": user, "name": name, "username": name.to_lowercase(),
-                        "deactivated": false, "avatar_url": null,
+                        "deactivated": false, "bot": false, "avatar_url": null,
                         "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                         "accent_color": "#ff5500", "avatar_decoration": frame, "role": "member",
                         "role_ids": []

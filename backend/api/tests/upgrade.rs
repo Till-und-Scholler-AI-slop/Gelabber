@@ -921,14 +921,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// As a client of the previous release asks: it knows forums.
 async fn get(client: &mut Client, path: &str) -> Value {
-    let res = client
-        .send_with(Method::GET, path, None, |request| {
-            let known = std::mem::take(request);
-            *request = known.header("x-gelabber-knows", "forums");
-        })
-        .await;
+    let res = client.send(Method::GET, path, None).await;
     assert_eq!(res.status, StatusCode::OK, "{path}: {}", res.body);
     res.body
 }
@@ -2022,7 +2016,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         String::from_utf8_lossy(&sent),
         r#"{"note":"a\u0000b","samples":[{"rttMs":1e300}]}"#
     );
-    let theme = get(&mut ada, "/api/me/themes").await;
+    let theme = get(&mut ada, "/api/me/themes/v2").await;
     assert_eq!(
         (theme["active"].clone(), theme["revision"].clone()),
         (json!("light"), json!(3)),

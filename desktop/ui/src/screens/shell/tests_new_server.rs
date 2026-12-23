@@ -261,6 +261,7 @@ fn the_first_channels_are_named_in_the_readers_language() {
     let _config = TempConfig::new("new-server-names");
     let writes = Writes::default();
     let (mut h, _api) = opened(true, &writes);
+    h.set_size(egui::vec2(1280.0, 1200.0));
     for name in ["Text channels", "general", "Living room"] {
         wait_for(&mut h, name, |h| {
             h.query_all_by_label_contains(name).next().is_some()

@@ -70,6 +70,12 @@ const server = (id: string, name: string): Server => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id,
   name,
   owner_id: ME,
@@ -102,6 +108,7 @@ const detail = (
     user_limit: null,
     audio_quality: "standard",
     topic: null,
+    content_warning: null,
   })),
   members: [
     [ME, "Lena"],
@@ -115,6 +122,7 @@ const detail = (
     server_avatar_url: null,
     joined_at: created_at,
     deactivated: false,
+    bot: false,
     role: "member",
     role_ids: [],
     status_text: null,
@@ -125,11 +133,14 @@ const detail = (
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 });
 const boDm: DirectMessage = {
   id: "d-bo",
   kind: "dm",
+  callable: true,
   created_at,
   peer: { id: BO, name: "Bo", avatar_url: null },
 };
@@ -182,6 +193,7 @@ const row = (
   unread_count,
   mention_count: 0,
   suppress_everyone: false,
+  content_hidden: false,
   ...more,
 });
 

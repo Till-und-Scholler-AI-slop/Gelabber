@@ -87,6 +87,7 @@ function renderDm(dm: Partial<DirectMessage> = {}) {
   const shown: DirectMessage = {
     id: "d1",
     kind: "dm",
+    callable: true,
     created_at: "2026-01-01T00:00:00Z",
     peer: { id: bea.id, name: bea.name, avatar_url: null },
     ...dm,

@@ -60,6 +60,12 @@ const server = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
 };
 /** Member `n`, named so that the list's order is theirs. */
 const member = (n) => ({
@@ -69,6 +75,7 @@ const member = (n) => ({
   avatar_url: null,
   joined_at: AT,
   deactivated: false,
+  bot: false,
   role: "member",
   role_ids: [],
   // Some rows are taller than the list's guess.
@@ -94,6 +101,7 @@ function detail(count) {
         user_limit: null,
         audio_quality: "standard",
         topic: null,
+        content_warning: null,
       },
     ],
     members: [
@@ -104,6 +112,7 @@ function detail(count) {
         avatar_url: null,
         joined_at: AT,
         deactivated: false,
+        bot: false,
         role: "owner",
         role_ids: [],
         status_text: null,
@@ -116,6 +125,8 @@ function detail(count) {
     emoji: [],
     welcome: null,
     directory_join_mode: null,
+    channel_notices: [],
+    forums: true,
     rules: null,
   };
 }

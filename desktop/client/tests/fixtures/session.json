@@ -14,7 +14,8 @@
     "banner_color": null,
     "banner_url": null,
     "avatar_decoration": null,
-    "locale": "de"
+    "locale": "de",
+    "time_format": "auto"
   },
   "csrf_token": "c2a0e283f9a6056e57fa36715e94086c528a0ed1108051fddf63c3db0b5439e6",
   "operator": true

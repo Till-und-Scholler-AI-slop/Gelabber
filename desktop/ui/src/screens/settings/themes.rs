@@ -555,7 +555,7 @@ fn apply_op(doc: &ThemeDocument, op: &Op) -> Result<ThemeDocument, String> {
             }
         }
         Op::System(pair) => next.system = pair.clone(),
-        Op::ServerAccents(on) => next.use_server_accents = Some(*on),
+        Op::ServerAccents(on) => next.use_server_accents = *on,
         Op::Apply(id) => next.active = id.clone(),
     }
     let is = |id: &str, mode| find(&next, id).is_some_and(|t| t.mode == mode);
@@ -795,12 +795,12 @@ pub fn over_pages(ctx: &egui::Context, app: &mut AppCtx) {
 /// The accent colour `server` suggests (GEL-232), unless the account
 /// switched those off.
 fn server_accent(client: &Client, doc: &ThemeDocument, server: Uuid) -> Option<Color32> {
-    if !doc.server_accents() {
+    if !doc.use_server_accents {
         return None;
     }
     client.with_state(|st| {
         let server = st.server(server).filter(|s| !s.blocked)?;
-        parse_hex(server.accent.as_ref()?.as_ref()?)
+        parse_hex(server.accent.as_ref()?)
     })
 }
 
@@ -1452,16 +1452,15 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         }
         s.notice.clear();
     }
-    if let Some(mut on) = doc.use_server_accents
-        && controls::switch_row_open(
-            ui,
-            "server-accents",
-            texts::server_accents_label(),
-            Some(texts::server_accents_hint()),
-            &mut on,
-            blocked,
-        )
-    {
+    let mut on = doc.use_server_accents;
+    if controls::switch_row_open(
+        ui,
+        "server-accents",
+        texts::server_accents_label(),
+        Some(texts::server_accents_hint()),
+        &mut on,
+        blocked,
+    ) {
         if change(&ctx, app, Op::ServerAccents(on)) {
             s.keep_after_save = Some(common::saved());
         } else {
@@ -2984,9 +2983,7 @@ mod tests {
 
         go(&mut h, "/settings/themes");
         click_last(&mut h, Role::Switch, texts::server_accents_label());
-        wait_for(&mut h, "the switch", |_| {
-            saved.lock().use_server_accents == Some(false)
-        });
+        wait_for(&mut h, "the switch", |_| !saved.lock().use_server_accents);
         go(&mut h, &channel);
         crate::app::testkit::wait_until_idle(&mut h);
         assert_eq!(Theme::of(&h.ctx).c.accent, own.accent);

@@ -40,6 +40,7 @@ const member = (user_id: string, name: string) => ({
   server_avatar_url: null,
   joined_at: "2026-09-13T00:00:00Z",
   deactivated: false,
+  bot: false,
   role: "member",
   role_ids: [],
 });
@@ -55,6 +56,8 @@ const server = (permissions: Permission[] = ["join_voice"]) =>
     emoji: [],
     welcome: null,
     directory_join_mode: null,
+    channel_notices: [],
+    forums: true,
     rules: null,
     members: [member("lena", "Lena"), member("jonas", "Jonas")],
     channels: [

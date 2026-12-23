@@ -5,11 +5,6 @@
 
 import type { ContentWarning, ServerDetail } from "./types.ts";
 
-/** Whether the server keeps content warnings: a v0.31 one sends none, and
- * would drop what the dialogs send (remove in v0.33). */
-export const knowsWarnings = (server: Pick<ServerDetail, "adult">) =>
-  server.adult !== undefined;
-
 /** A notice the user still has to confirm. */
 export type ContentNotice =
   | { of: "server"; warning: "adult" }

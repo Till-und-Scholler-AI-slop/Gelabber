@@ -30,9 +30,8 @@ export type DirectMessage = {
    *  who blocks the signed-in user is not told (#619): nothing marks it. */
   blocked?: boolean;
   /** The viewer may call here now (GEL-322): no request, no block, a peer
-   *  who can take a call. A v0.31 server sends none, and has no calls
-   *  (remove in v0.33). */
-  callable?: boolean;
+   *  who can take a call. */
+  callable: boolean;
   /** The newest message the viewer can read here (GEL-279), absent when
    *  there is none. The list is ordered by its `created_at`, newest first. */
   last_message?: LastMessage;
@@ -67,7 +66,7 @@ export type Group = {
   /** The current members, the viewer included, by when they joined. */
   members: GroupMember[];
   /** As for a DM. */
-  callable?: boolean;
+  callable: boolean;
   /** As for a DM. */
   last_message?: LastMessage;
   /** As for a DM: a group can be pinned but not closed, only left. */

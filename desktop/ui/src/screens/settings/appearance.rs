@@ -752,9 +752,7 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, cards: Cards) 
     }
     ui.add_space(10.0);
     controls::hint(ui, language::hint());
-    if crate::app::account_time_format(app.session, app.client).is_some() {
-        time_format_row(ui, app.client, s);
-    }
+    time_format_row(ui, app.client, s);
     let w = ui.available_width();
     s.language_status.ui(ui, w);
     ui.add_space(24.0 + 32.0);
@@ -938,18 +936,6 @@ mod tab_tests {
         wait_for_label(&mut harness, "Nicht gespeichert – erneut versuchen");
         assert!(harness.query_by_label(EXAMPLE_24).is_some());
         assert_eq!(intl::time_format(), TimeFormat::Auto);
-    }
-
-    /// A v0.31 server knows no time format (remove in v0.33).
-    #[test]
-    fn a_server_without_time_formats_offers_none() {
-        let _locale = gelabber_i18n::on_this_thread(Locale::De);
-        let _config = TempConfig::new("time-format-unknown");
-        let api = language_api(true);
-        let mut harness = launcher(&api, "/settings/appearance");
-        wait_for_label(&mut harness, "Sprache");
-        wait_until_idle(&mut harness);
-        assert!(harness.query_by_label("Zeitformat").is_none());
     }
 
     /// A failed save goes back to the account's language and says so.
@@ -1221,6 +1207,7 @@ mod tab_tests {
             order,
             [
                 "Deutsch",
+                "Zeitformat",
                 "Dunkel",
                 "Weitere Themes",
                 "Textgröße",

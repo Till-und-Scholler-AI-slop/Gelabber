@@ -30,6 +30,7 @@ const channel = (id: string, created: string): Channel => ({
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
 });
 const NEW: ServerDetail = {
   default_notify_level: "all",
@@ -43,6 +44,12 @@ const NEW: ServerDetail = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   afk_timeout_s: 900,
   id: "s1",
   name: "Werkstatt",
@@ -63,6 +70,8 @@ const NEW: ServerDetail = {
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 };
 const DONE: ServerDetail = {
@@ -96,6 +105,8 @@ async function open(server: ServerDetail) {
 }
 
 it("leads from each step to where it is done", async () => {
+  // Room for the whole channel dialog.
+  await page.viewport(1000, 1600);
   await open(NEW);
   await step("Serverbild festlegen").click();
   expect(navigate).toHaveBeenLastCalledWith({

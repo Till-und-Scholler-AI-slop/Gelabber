@@ -211,8 +211,6 @@ fn missing(s: &State, detail: &ServerDetail, channel: Uuid) -> Missing {
     };
     let op = gelabber_client::post_op(channel);
     match s.op(&op) {
-        // A v0.31 server has no posts (remove in v0.33).
-        _ if !detail.forums => unknown(),
         Some(OpState::Failed(error)) if error.is_gone() => unknown(),
         // It is a post of another server, or of a forum that is gone or no
         // longer visible.

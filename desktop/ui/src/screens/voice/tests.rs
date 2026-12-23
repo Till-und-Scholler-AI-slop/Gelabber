@@ -19,7 +19,7 @@ const MIRA: Uuid = Uuid::from_u128(0xb8);
 
 fn member(id: Uuid, name: &str) -> serde_json::Value {
     json!({
-        "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+        "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
         "avatar_url": null,
         "role_ids": [], "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
         "accent_color": null, "avatar_decoration": null, "role": "member"
@@ -42,6 +42,7 @@ fn state() -> State {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "member_permissions": []
     });
     let mut detail = server.clone();
@@ -60,7 +61,7 @@ fn state() -> State {
         "avatar_url": null,
         "created_at": "2026-01-01T00:00:00Z", "bio": null, "pronouns": null,
         "status_text": null, "accent_color": null, "banner_color": null,
-        "banner_url": null, "avatar_decoration": null, "locale": "de"
+        "banner_url": null, "avatar_decoration": null, "locale": "de", "time_format": "auto"
     }))
     .expect("user");
     let mut s = State::default();

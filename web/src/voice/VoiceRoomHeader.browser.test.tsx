@@ -85,6 +85,8 @@ const server = {
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
   channels: [],
   categories: [],

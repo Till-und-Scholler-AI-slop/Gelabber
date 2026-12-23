@@ -35,6 +35,7 @@ const member = (user_id: string, role_ids: string[] = []): Member => ({
   server_avatar_url: null,
   joined_at: at,
   deactivated: false,
+  bot: false,
   role: "member",
   role_ids,
   status_text: null,
@@ -81,6 +82,8 @@ function server(members: Member[], roles: ServerRole[]): ServerDetail {
     emoji: [],
     welcome: null,
     directory_join_mode: null,
+    channel_notices: [],
+    forums: true,
     rules: null,
   } as unknown as ServerDetail;
 }

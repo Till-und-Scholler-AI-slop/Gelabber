@@ -4924,12 +4924,8 @@ async fn a_push_hides_a_posts_title_behind_its_forums_notice(pool: PgPool) {
         ..
     } = setup(pool.clone()).await;
     let bob = b.user_id().to_owned();
-    let known = |request: &mut axum::http::request::Builder| {
-        let builder = std::mem::take(request);
-        *request = builder.header("x-gelabber-knows", "forums");
-    };
     let mut create = async |path: String, body: Value| {
-        let made = a.send_with(Method::POST, &path, Some(body), known).await;
+        let made = a.send(Method::POST, &path, Some(body)).await;
         assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
         made.body["id"].as_str().expect("an id").to_owned()
     };
@@ -4963,11 +4959,9 @@ async fn a_push_hides_a_posts_title_behind_its_forums_notice(pool: PgPool) {
 
     let warning = json!({"content_warning": "spoiler"});
     let path = format!("/api/channels/{forum}/acknowledge");
-    let confirmed = b.send_with(Method::POST, &path, Some(warning), known).await;
+    let confirmed = b.send(Method::POST, &path, Some(warning)).await;
     assert!(confirmed.status.is_success(), "{}", confirmed.body);
-    let sent = a
-        .send_with(Method::POST, &replies, Some(mention), known)
-        .await;
+    let sent = a.send(Method::POST, &replies, Some(mention)).await;
     assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
     let push = browser.open(&next(&mut hits).await);
     assert_eq!(
@@ -5059,13 +5053,9 @@ async fn a_reply_in_a_post_pushes_to_its_followers(pool: PgPool) {
         service,
         ..
     } = setup(pool).await;
-    let known = |request: &mut axum::http::request::Builder| {
-        let builder = std::mem::take(request);
-        *request = builder.header("x-gelabber-knows", "forums");
-    };
     let forum = json!({"name": "hilfe", "kind": "forum"});
     let path = format!("/api/servers/{server}/channels");
-    let forum = a.send_with(Method::POST, &path, Some(forum), known).await;
+    let forum = a.send(Method::POST, &path, Some(forum)).await;
     let forum = forum.body["id"].as_str().expect("a forum").to_owned();
     // Only what names Ada or Bob pushes.
     level(&mut a, "servers", &server, json!("mentions")).await;
@@ -5077,14 +5067,14 @@ async fn a_reply_in_a_post_pushes_to_its_followers(pool: PgPool) {
 
     let body = json!({"title": "Drucker klemmt", "content": "Papierstau"});
     let path = format!("/api/channels/{forum}/posts");
-    let opened = a.send_with(Method::POST, &path, Some(body), known).await;
+    let opened = a.send(Method::POST, &path, Some(body)).await;
     let opened = opened.body["id"].as_str().expect("a post").to_owned();
     let replies = format!("/api/channels/{opened}/messages");
     settled(&state).await;
     assert!(hits.try_recv().is_err(), "Bob does not follow it");
 
     let body = json!({"content": "Klappe auf"});
-    let sent = b.send_with(Method::POST, &replies, Some(body), known).await;
+    let sent = b.send(Method::POST, &replies, Some(body)).await;
     assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
     let push = ada.open(&next(&mut hits).await);
     assert_eq!(push["title"], "Bob · hilfe › Drucker klemmt · Chat");
@@ -5092,7 +5082,7 @@ async fn a_reply_in_a_post_pushes_to_its_followers(pool: PgPool) {
 
     // Bob follows it by replying.
     let body = json!({"content": "Danke"});
-    let sent = a.send_with(Method::POST, &replies, Some(body), known).await;
+    let sent = a.send(Method::POST, &replies, Some(body)).await;
     assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
     let push = bob.open(&next(&mut hits).await);
     assert_eq!(push["title"], "Ada · hilfe › Drucker klemmt · Chat");

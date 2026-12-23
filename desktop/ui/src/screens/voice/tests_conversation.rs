@@ -28,26 +28,21 @@ const SWITCH: &str = "Anruf wechseln?";
 /// The answers to calls the app sent, as `{"accept": …}`.
 type Answers = Arc<Mutex<Vec<Value>>>;
 
-/// A server with a DM with Jonas and a group with him and Mira, both with
-/// `fields`. A call answered with `answer` is taken.
-fn api(fields: Value, answer: u16) -> (FakeApi, Answers) {
+/// A server with a DM with Jonas and a group with him and Mira, both
+/// `callable` or not. A call answered with `answer` is taken.
+fn api(callable: bool, answer: u16) -> (FakeApi, Answers) {
     let answers = Answers::default();
     let posted = answers.clone();
     let person = |id: &str, name: &str| json!({"id": id, "name": name, "avatar_url": null, "joined_at": "2026-12-01T00:00:00Z"});
-    let mut dm = json!({
-        "id": DM, "kind": "dm", "created_at": "2026-12-01T00:00:00Z",
+    let dm = json!({
+        "id": DM, "kind": "dm", "callable": callable, "created_at": "2026-12-01T00:00:00Z",
         "peer": person(JONAS, "Jonas"),
     });
-    let mut group = json!({
-        "id": GROUP, "kind": "group", "created_at": "2026-12-01T00:00:00Z",
+    let group = json!({
+        "id": GROUP, "kind": "group", "callable": callable, "created_at": "2026-12-01T00:00:00Z",
         "name": "Wanderfreunde",
         "members": [person(LENA, "Lena"), person(JONAS, "Jonas"), person(MIRA, "Mira")],
     });
-    for conversation in [&mut dm, &mut group] {
-        for (key, value) in fields.as_object().expect("fields") {
-            conversation[key] = value.clone();
-        }
-    }
     let api = FakeApi::with_gateway(true, move |method, path, body| match (method, path) {
         ("GET", "/dms") => Some(Reply::json(json!([dm, group]))),
         ("GET", p) if p == format!("/dms/{DM}") => Some(Reply::json(dm.clone())),
@@ -67,10 +62,6 @@ fn api(fields: Value, answer: u16) -> (FakeApi, Answers) {
         _ => workspace(method, path),
     });
     (api, answers)
-}
-
-fn callable() -> Value {
-    json!({"callable": true})
 }
 
 /// The app on `path`, subscribed to both conversations, its call counting
@@ -137,7 +128,7 @@ fn joined(call: &Call) -> Option<(String, bool)> {
 #[test]
 fn a_conversation_is_called_from_its_header_and_a_running_call_joined() {
     let _config = TempConfig::new("call-header");
-    let (api, _) = api(callable(), 204);
+    let (api, _) = api(true, 204);
     let (mut h, call) = start(&api, &format!("/d/{DM}"));
     click_role(&mut h, Role::Button, "Anrufen");
     assert_eq!(joined(&call), Some((DM.to_owned(), true)));
@@ -160,19 +151,16 @@ fn a_conversation_is_called_from_its_header_and_a_running_call_joined() {
     });
 }
 
-/// A v0.31 server sends no `callable`; false says that nobody can be
-/// called there now.
+/// The server says that nobody can be called there now.
 #[test]
-fn a_conversation_without_callable_has_no_call_button() {
+fn a_conversation_that_is_not_callable_has_no_call_button() {
     let _config = TempConfig::new("call-not-callable");
-    for fields in [json!({}), json!({"callable": false})] {
-        let (api, _) = api(fields, 204);
-        let (mut h, _) = start(&api, &format!("/d/{DM}"));
-        wait_until(&mut h, "the header", |h| {
-            has(h, Role::Button, "Angepinnte Nachrichten")
-        });
-        assert!(!has(&h, Role::Button, "Anrufen"));
-    }
+    let (api, _) = api(false, 204);
+    let (mut h, _) = start(&api, &format!("/d/{DM}"));
+    wait_until(&mut h, "the header", |h| {
+        has(h, Role::Button, "Angepinnte Nachrichten")
+    });
+    assert!(!has(&h, Role::Button, "Anrufen"));
 }
 
 /// The card shows anywhere in the app. "Ablehnen" says so and joins
@@ -181,7 +169,7 @@ fn a_conversation_without_callable_has_no_call_button() {
 #[test]
 fn a_call_is_answered_from_its_card() {
     let _config = TempConfig::new("call-card");
-    let (api, answers) = api(callable(), 204);
+    let (api, answers) = api(true, 204);
     let (mut h, call) = start(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
 
     ring(&api, 1);
@@ -213,7 +201,7 @@ fn a_call_is_answered_from_its_card() {
 #[test]
 fn a_call_that_is_over_is_not_joined() {
     let _config = TempConfig::new("call-over");
-    let (api, _) = api(callable(), 404);
+    let (api, _) = api(true, 404);
     let (mut h, call) = start(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     ring(&api, 1);
     wait_for_label(&mut h, CARD);
@@ -230,7 +218,7 @@ fn a_call_that_is_over_is_not_joined() {
 #[test]
 fn switching_between_a_server_and_a_conversation_asks_first() {
     let _config = TempConfig::new("call-switch");
-    let (api, answers) = api(callable(), 204);
+    let (api, answers) = api(true, 204);
     let (mut h, call) = start(&api, &format!("/s/{HOME}/c/{LOUNGE}"));
     sit_down(&call, HOME, LOUNGE);
     ring(&api, 1);
@@ -268,7 +256,7 @@ fn switching_between_a_server_and_a_conversation_asks_first() {
 #[test]
 fn the_caller_sees_how_the_others_answer() {
     let _config = TempConfig::new("call-answers");
-    let (api, _) = api(callable(), 204);
+    let (api, _) = api(true, 204);
     let (mut h, call) = start(&api, &format!("/d/{GROUP}"));
     let group = GROUP.parse().unwrap();
     let client = h.state_mut().app().expect("the app").client().clone();
@@ -297,7 +285,7 @@ fn the_caller_sees_how_the_others_answer() {
 #[test]
 fn a_conversations_call_has_the_stage_and_its_chat() {
     let _config = TempConfig::new("call-stage");
-    let (api, _) = api(callable(), 204);
+    let (api, _) = api(true, 204);
     let (mut h, call) = start(&api, &format!("/d/{DM}"));
     sit_down(&call, DM, DM);
     roster(&api, DM, &[LENA, JONAS]);

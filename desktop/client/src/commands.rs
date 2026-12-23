@@ -282,7 +282,7 @@ impl AccountChoice {
         if let Session::Authenticated(user) = &mut state.session {
             match self {
                 Self::Locale => user.locale = value,
-                Self::TimeFormat => user.time_format = Some(value),
+                Self::TimeFormat => user.time_format = value,
             }
         }
     }

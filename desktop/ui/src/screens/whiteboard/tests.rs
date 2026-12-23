@@ -57,7 +57,6 @@ fn home(permissions: &'static [&str], limit: usize) -> (FakeApi, Writes) {
             _ => &mut reply.body,
         };
         if server["id"] == HOME {
-            server["whiteboard"] = json!(true);
             server["permissions"] = json!(permissions);
         }
         if let Some(members) = server["members"].as_array_mut() {
@@ -292,21 +291,4 @@ fn without_the_right_to_write_only_the_move_tool_shows() {
     drag(&mut h, &[middle, middle + vec2(50.0, 0.0)]);
     wait_until_idle(&mut h);
     assert_eq!(writes.lock().len(), 0);
-}
-
-/// A v0.31 server has no whiteboard (remove in v0.33).
-#[test]
-fn a_server_without_a_whiteboard_offers_none() {
-    let _config = TempConfig::new("whiteboard-v031");
-    let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
-    let mut h = launcher(&api, &path());
-    wait_for_path(&mut h, &format!("/s/{HOME}"));
-    wait_for(&mut h, "the overview's bar", |h| {
-        let search = gelabber_i18n::shell::switcher_open();
-        h.query_all_by_label(search).next().is_some()
-    });
-    wait_until_idle(&mut h);
-    assert!(h.query_by_label("Whiteboard").is_none());
-    let sent = api.gateway.sent_by_app();
-    assert!(sent.iter().all(|frame| frame["op"] != "wb"));
 }

@@ -275,7 +275,7 @@ mod tests {
     /// The DM with Jonas, with the fields of `more`.
     fn dm(more: serde_json::Value) -> DirectMessage {
         let mut dm = serde_json::json!({
-            "id": Uuid::from_u128(0xd1), "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": Uuid::from_u128(0xd1), "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": Uuid::from_u128(0x7c), "name": "Jonas", "avatar_url": null}
         });
         if let (Some(dm), Some(more)) = (dm.as_object_mut(), more.as_object()) {

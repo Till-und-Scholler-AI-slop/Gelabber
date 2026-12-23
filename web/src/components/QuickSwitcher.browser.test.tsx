@@ -125,6 +125,7 @@ it("opens an invite of another instance in a new tab once it is picked", async (
 const dm = (id: string, name: string): DirectMessage => ({
   id,
   kind: "dm",
+  callable: true,
   created_at: "2026-09-13T00:00:00Z",
   peer: { id: `u-${id}`, name, avatar_url: null },
 });

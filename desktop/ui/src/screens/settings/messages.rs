@@ -37,8 +37,7 @@ pub fn shown(ctx: &Context) -> DisplaySettings {
     ctx.data(|d| d.get_temp(shown_id())).unwrap_or_default()
 }
 
-/// The switches; a choice shows at once. A v0.31 server keeps none of it
-/// (remove in v0.33).
+/// The switches, once read; a choice shows at once.
 pub(super) fn group(ui: &mut Ui, app: &AppCtx, s: &mut State) {
     let Some(known) = app.client.with_state(|st| st.display_settings) else {
         return;
@@ -106,7 +105,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, Reply, click_last, launcher, wait_for, wait_for_label, wait_for_text, workspace,
+        FakeApi, Reply, click_last, launcher, wait_for, wait_for_label, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
@@ -161,16 +160,5 @@ mod tests {
         wait_for_label(&mut harness, "Gespeichert.");
         assert_eq!(on(&harness, REACTIONS), Some(false));
         assert_eq!(kept.lock().1, [json!({"reactions": false})]);
-    }
-
-    /// Remove in v0.33.
-    #[test]
-    fn a_v0_31_server_offers_none() {
-        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        let _config = TempConfig::new("display-settings-old");
-        let (_api, mut harness) = appearance(|_, _| Reply::error(404, "not_found"));
-        wait_for_text(&mut harness, "App-Symbol");
-        crate::app::testkit::wait_until_idle(&mut harness);
-        assert_eq!(on(&harness, GIFS), None);
     }
 }

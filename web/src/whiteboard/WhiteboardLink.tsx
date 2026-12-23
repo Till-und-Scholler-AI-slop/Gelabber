@@ -27,8 +27,6 @@ export function WhiteboardLink({
   className?: string;
 }) {
   const t = useT(servers);
-  // A v0.31 server has none (remove in v0.33).
-  if (!server.whiteboard) return null;
   const label = t("whiteboard.title");
   return (
     <Link

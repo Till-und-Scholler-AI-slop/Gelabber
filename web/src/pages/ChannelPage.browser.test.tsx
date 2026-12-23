@@ -137,6 +137,7 @@ const channel = (id: string): Channel => ({
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
 });
 const server = (channels: string[]): ServerDetail => ({
   default_notify_level: "all",
@@ -151,6 +152,12 @@ const server = (channels: string[]): ServerDetail => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Spieleabend",
   owner_id: "jonas",
@@ -169,6 +176,8 @@ const server = (channels: string[]): ServerDetail => ({
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 });
 
@@ -446,6 +455,7 @@ describe("a text channel that lets only some roles write", () => {
     server_avatar_url: null,
     joined_at: created_at,
     deactivated: false,
+    bot: false,
     role: "member" as const,
     role_ids,
   });
@@ -666,6 +676,7 @@ describe("the start of a channel", () => {
     server_avatar_url: null,
     joined_at: created_at,
     deactivated: false,
+    bot: false,
     role: user_id === "jonas" ? ("owner" as const) : ("member" as const),
     role_ids: [],
   });
@@ -782,6 +793,7 @@ describe("a DM peer's new profile (pf)", () => {
           server_avatar_url: null,
           joined_at: created_at,
           deactivated: false,
+          bot: false,
           role: "member",
           role_ids: [],
         },
@@ -878,6 +890,7 @@ describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
           server_avatar_url: null,
           joined_at: created_at,
           deactivated: false,
+          bot: false,
           role: "owner",
           role_ids: [],
         },

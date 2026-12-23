@@ -132,8 +132,7 @@ pub struct DirectMessage {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,
     /// The caller may call here (GEL-322): no request, no deleted peer and
-    /// nobody they block. That the peer blocks them is not said. A v0.31
-    /// server sends none (remove in v0.33).
+    /// nobody they block. That the peer blocks them is not said.
     pub callable: bool,
     /// The newest message the caller can read here (GEL-279), as they read
     /// it: the list orders by it. Absent before the first one.

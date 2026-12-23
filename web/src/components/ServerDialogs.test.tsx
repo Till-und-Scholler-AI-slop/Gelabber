@@ -64,6 +64,7 @@ const channel = (limited: boolean, role_ids: string[] = []): Channel => ({
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
 });
 const server = (roles: ServerRole[]): ServerDetail => ({
   default_notify_level: "all",
@@ -78,6 +79,12 @@ const server = (roles: ServerRole[]): ServerDetail => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -96,6 +103,8 @@ const server = (roles: ServerRole[]): ServerDetail => ({
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 });
 const person = (
@@ -111,6 +120,7 @@ const person = (
   server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
+  bot: false,
   role,
   role_ids,
 });

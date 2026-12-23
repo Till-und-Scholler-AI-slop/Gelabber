@@ -90,7 +90,7 @@ pub fn lena() -> Value {
         "id": LENA, "email": "lena@example.test", "name": "Lena", "avatar_url": null,
         "created_at": "2026-01-01T00:00:00Z", "bio": null, "pronouns": null,
         "status_text": null, "accent_color": null, "banner_color": null,
-        "banner_url": null, "avatar_decoration": null, "locale": "de",
+        "banner_url": null, "avatar_decoration": null, "locale": "de", "time_format": "auto",
         "username": "lena", "username_chosen": true
     })
 }
@@ -720,6 +720,7 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "blocked": false, "member_permissions": ["view_channels", "create_invites"]
     });
     let category = |n: u8, name: &str| {
@@ -754,7 +755,7 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
                 channel(4, 3, "musik", "text")
             ]);
             detail["members"] = json!([{
-                "user_id": LENA, "name": "Lena", "username": "lena", "deactivated": false,
+                "user_id": LENA, "name": "Lena", "username": "lena", "deactivated": false, "bot": false,
                 "avatar_url": null,
                 "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                 "accent_color": null, "avatar_decoration": null, "role": "owner",

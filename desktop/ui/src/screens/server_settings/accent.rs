@@ -31,15 +31,10 @@ impl Accent {
     }
 }
 
-/// `saved`: the server's colour. Without one the field starts at that of
-/// the viewer's theme.
-pub(super) fn show(
-    ui: &mut Ui,
-    app: &AppCtx,
-    s: &mut Accent,
-    server: &Server,
-    saved: Option<&str>,
-) {
+/// Without a colour of the server's the field starts at that of the
+/// viewer's theme.
+pub(super) fn show(ui: &mut Ui, app: &AppCtx, s: &mut Accent, server: &Server) {
+    let saved = server.accent.as_deref();
     if let Some(result) = poll(&mut s.save) {
         match result {
             Ok(server) => {
@@ -119,26 +114,22 @@ mod tests {
 
     type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 
-    /// Allgemein of Wohnzimmer with `accent`, `None` as a v0.31 server
-    /// answers; what a `PATCH` sent, which the server then holds.
-    fn page(accent: Option<Value>) -> (Harness, Arc<Mutex<Vec<Value>>>) {
+    /// Allgemein of Wohnzimmer without a colour; what a `PATCH` sent, which
+    /// the server then holds.
+    fn page() -> (Harness, Arc<Mutex<Vec<Value>>>) {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let kept = sent.clone();
-        let held = Mutex::new(accent);
+        let held = Mutex::new(Value::Null);
         let api = FakeApi::start(true, move |method, path, body| {
             let home = format!("/servers/{HOME}");
-            let fill = |server: &mut Value| {
-                if let Some(accent) = &*held.lock() {
-                    server["accent"] = accent.clone();
-                }
-            };
+            let fill = |server: &mut Value| server["accent"] = held.lock().clone();
             if (method, path) == ("PATCH", home.as_str()) {
                 let patch: Value = serde_json::from_str(body).ok()?;
                 let accent = match patch["accent"].as_str()? {
                     "" => Value::Null,
                     color => color.into(),
                 };
-                *held.lock() = Some(accent);
+                *held.lock() = accent;
                 kept.lock().push(patch);
                 let mut server = workspace("GET", "/servers")?.body[0].clone();
                 fill(&mut server);
@@ -167,7 +158,7 @@ mod tests {
     #[test]
     fn the_owner_sets_and_removes_a_colour() {
         let _config = TempConfig::new("server-accent");
-        let (mut h, sent) = page(Some(Value::Null));
+        let (mut h, sent) = page();
         assert!(h.query_by_label(texts::accent_remove()).is_none());
         let field = hex_label();
         h.get_by_role_and_label(Role::TextInput, &field).focus();
@@ -189,12 +180,5 @@ mod tests {
             h.query_by_label(texts::accent_remove()).is_none()
         });
         assert_eq!(sent.lock().last(), Some(&json!({"accent": ""})));
-    }
-
-    #[test]
-    fn a_server_without_accents_has_no_field() {
-        let _config = TempConfig::new("server-accent-old");
-        let (h, _) = page(None);
-        assert!(h.query_by_label(&hex_label()).is_none());
     }
 }

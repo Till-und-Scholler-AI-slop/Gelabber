@@ -151,15 +151,16 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "member_permissions": ["view_channels", "send_messages", "create_invites"],
             "categories": [category(50, &[]), category(51, &[]), category(52, &[MODS]), category(53, &[])],
             "channels": channels,
             "members": [
-                {"user_id": id(ME), "name": "Lena", "username": "lena", "deactivated": false,
+                {"user_id": id(ME), "name": "Lena", "username": "lena", "deactivated": false, "bot": false,
                  "avatar_url": null,
                  "joined_at": "2026-01-01T00:00:00Z", "status_text": null, "accent_color": null,
                  "avatar_decoration": null, "role": "member", "role_ids": [id(ADMINS)]},
-                {"user_id": id(OWNER), "name": "Kai", "username": "kai", "deactivated": false,
+                {"user_id": id(OWNER), "name": "Kai", "username": "kai", "deactivated": false, "bot": false,
                  "avatar_url": null,
                  "joined_at": "2026-01-01T00:00:00Z", "status_text": null, "accent_color": null,
                  "avatar_decoration": null, "role": "owner", "role_ids": []}
@@ -296,7 +297,7 @@ mod tests {
                 "avatar_url": null,
                 "created_at": "2026-01-01T00:00:00Z", "bio": null, "pronouns": null,
                 "status_text": null, "accent_color": null, "banner_color": null,
-                "banner_url": null, "avatar_decoration": null, "locale": "de"
+                "banner_url": null, "avatar_decoration": null, "locale": "de", "time_format": "auto"
             });
             s.session = Session::Authenticated(Box::new(serde_json::from_value(me).unwrap()));
             let mut other = server();

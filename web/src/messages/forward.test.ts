@@ -17,6 +17,7 @@ const channel = (id: string, more: Partial<Channel> = {}): Channel => ({
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
   ...more,
 });
 const server = (more: Partial<ServerDetail>): ServerDetail => ({
@@ -32,6 +33,12 @@ const server = (more: Partial<ServerDetail>): ServerDetail => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u2",
@@ -50,12 +57,15 @@ const server = (more: Partial<ServerDetail>): ServerDetail => ({
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
   ...more,
 });
 const dm = (id: string, more: Partial<DirectMessage> = {}): DirectMessage => ({
   id,
   kind: "dm",
+  callable: true,
   created_at,
   peer: { id: `peer-${id}`, name: id, avatar_url: null },
   ...more,

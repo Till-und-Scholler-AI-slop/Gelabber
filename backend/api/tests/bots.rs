@@ -870,7 +870,7 @@ async fn a_bot_hears_its_server_on_the_gateway_and_nothing_else(pool: PgPool) {
 }
 
 /// A bot has no route to the events (GEL-280), so it hears nothing of them,
-/// live or on catching up, also when its programme says that it knows them.
+/// live or on catching up.
 #[sqlx::test]
 async fn a_bot_hears_nothing_of_events(pool: PgPool) {
     let state = common::ws_state(pool);
@@ -878,8 +878,7 @@ async fn a_bot_hears_nothing_of_events(pool: PgPool) {
     let mut ada = person(&state, "ada@example.com", "Ada").await;
     let place = place(&mut ada, "Club").await;
     let bot = bot(&state, &mut ada, &place.server, "Wetter").await;
-    let path = "/ws?knows=forums,events";
-    let mut socket = ws::connect_bot(addr, path, &bot.token).await;
+    let mut socket = bot.connect(addr).await;
     ws::send(&mut socket, json!({ "op": "s", "s": place.server })).await;
     let start = until(&mut socket, |f| f["op"] == "ok").await;
 
@@ -902,7 +901,7 @@ async fn a_bot_hears_nothing_of_events(pool: PgPool) {
     let live = ws::server_deltas(&state, &mut socket, server).await;
     assert!(!live.contains(&changed), "{live:?}");
 
-    let mut back = ws::connect_bot(addr, path, &bot.token).await;
+    let mut back = bot.connect(addr).await;
     let again = json!({ "op": "s", "s": place.server, "n": start["n"], "ep": start["ep"] });
     ws::send(&mut back, again).await;
     let missed = frames_until(&mut back, |f| f["op"] == "ok").await;
@@ -918,12 +917,8 @@ async fn a_bot_writes_in_open_posts_it_sees_and_nowhere_else_in_a_forum(pool: Pg
     let mut ada = person(&state, "ada@example.com", "Ada").await;
     let place = place(&mut ada, "Club").await;
     let mut bot = bot(&state, &mut ada, &place.server, "Wetter").await;
-    let knows = |request: &mut axum::http::request::Builder| {
-        let known = std::mem::take(request);
-        *request = known.header("x-gelabber-knows", "forums");
-    };
     let mut create = async |method: Method, path: String, body: Value| {
-        let res = ada.send_with(method, &path, Some(body), knows).await;
+        let res = ada.send(method, &path, Some(body)).await;
         assert!(res.status.is_success(), "{path}: {}", res.body);
         res.body
     };
@@ -948,37 +943,33 @@ async fn a_bot_writes_in_open_posts_it_sees_and_nowhere_else_in_a_forum(pool: Pg
     let close = json!({ "closed": true });
     create(Method::PATCH, format!("/api/posts/{closed}"), close).await;
 
-    let mut write = async |channel: &str, header: Option<&str>| {
-        let token = format!("Bot {}", bot.token);
+    let server = format!("/api/servers/{}", place.server);
+    let detail = bot.expect(StatusCode::OK, Method::GET, &server, None).await;
+    let listed = detail["channels"].as_array().unwrap().iter();
+    let listed: Vec<&str> = listed
+        .filter_map(|channel| channel["id"].as_str())
+        .collect();
+    for (channel, seen) in [(&forum, true), (&media, true), (&hidden, false)] {
+        assert_eq!(listed.contains(&channel.as_str()), seen, "{detail}");
+    }
+
+    let mut write = async |channel: &str| {
         let messages = format!("/api/channels/{channel}/messages");
         let body = Some(json!({ "content": "Klappe auf" }));
-        let send = bot
-            .client
-            .send_with(Method::POST, &messages, body, |request| {
-                let headers = request.headers_mut().unwrap();
-                headers.insert(AUTHORIZATION, token.parse().unwrap());
-                if let Some(known) = header {
-                    headers.insert("x-gelabber-knows", known.parse().unwrap());
-                }
-            });
-        let res = send.await;
+        let res = bot.send(Method::POST, &messages, body).await;
         (res.status, res.body["error"].as_str().map(str::to_owned))
     };
     let refused = |status, error: &str| (status, Some(error.to_owned()));
-    let forums = Some("forums");
-    assert_eq!(write(&post, forums).await, (StatusCode::CREATED, None));
+    assert_eq!(write(&post).await, (StatusCode::CREATED, None));
     for channel in [&forum, &media] {
-        let answer = write(channel, forums).await;
+        let answer = write(channel).await;
         assert_eq!(answer, refused(StatusCode::FORBIDDEN, "forbidden"));
     }
-    let answer = write(&closed, forums).await;
+    let answer = write(&closed).await;
     assert_eq!(answer, refused(StatusCode::CONFLICT, "post_closed"));
-    let not_found = refused(StatusCode::NOT_FOUND, "not_found");
     for channel in [&hidden, &unseen] {
-        assert_eq!(write(channel, forums).await, not_found);
-    }
-    for channel in [&forum, &post] {
-        assert_eq!(write(channel, None).await, not_found, "without the header");
+        let answer = write(channel).await;
+        assert_eq!(answer, refused(StatusCode::NOT_FOUND, "not_found"));
     }
 }
 

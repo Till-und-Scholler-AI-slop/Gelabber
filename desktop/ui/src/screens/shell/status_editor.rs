@@ -512,7 +512,7 @@ mod tests {
     fn saved(until: Option<DateTime<Utc>>) -> User {
         serde_json::from_value(serde_json::json!({
             "id": Uuid::nil(), "email": "lena@example.org", "name": "Lena", "username": "lena",
-            "username_chosen": true, "created_at": "2026-01-01T00:00:00Z", "locale": "de",
+            "username_chosen": true, "created_at": "2026-01-01T00:00:00Z", "locale": "de", "time_format": "auto",
             "status_text": "Im Urlaub", "status_emoji": "🌴", "status_until": until,
         }))
         .unwrap()

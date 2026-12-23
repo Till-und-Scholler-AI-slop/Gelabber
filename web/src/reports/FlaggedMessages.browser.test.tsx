@@ -54,6 +54,12 @@ const server = (permissions: Permission[]): ServerDetail => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Filmclub",
   owner_id: "lena",
@@ -72,6 +78,8 @@ const server = (permissions: Permission[]): ServerDetail => ({
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 });
 
@@ -132,6 +140,26 @@ describe("Gemeldete Nachrichten (GEL-136)", () => {
     await expect
       .element(second.getByRole("link", { name: "Zur Nachricht" }))
       .not.toBeInTheDocument();
+  });
+
+  // GEL-755; a picture's post has no title (GEL-276).
+  it("names the forum and the post a message is from", async () => {
+    const from = (id: string, name: string, forum_name: string) =>
+      flag(id, {
+        snapshot: {
+          ...flag(id).snapshot,
+          channel: { id: "p1", name, forum_name },
+        },
+      });
+    open = {
+      total: 2,
+      flags: [from("f1", "Wer kommt?", "hilfe"), from("f2", "", "fotos")],
+    };
+    await show(["moderate_members"]);
+    const places = page.getByRole("figure").getByText(/^Bea/);
+    await expect
+      .poll(() => places.elements().map((place) => place.textContent))
+      .toEqual(["Bea · hilfe › Wer kommt?", "Bea · fotos"]);
   });
 
   it("Erledigt marks the flag done and takes it off the list", async () => {

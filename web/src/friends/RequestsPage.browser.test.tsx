@@ -36,6 +36,7 @@ function request(more: Partial<MessageRequest> = {}): MessageRequest {
   return {
     id: "d1",
     kind: "dm",
+    callable: true,
     created_at: sent.toISOString(),
     peer: ada,
     request: { incoming: true, remaining: 1 },

@@ -2,7 +2,7 @@
 //! tags.
 
 use egui::accesskit::Role;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{HOME, click, click_role, wait_for, wait_for_label, wait_until_idle};
@@ -68,22 +68,6 @@ fn saved(harness: &mut Harness) {
         h.query_by_label(ADD_TAG).is_none()
     });
     wait_until_idle(harness);
-}
-
-#[test]
-fn a_server_without_forums_offers_none() {
-    let _config = TempConfig::new("forum-kind");
-    let mut board = manager();
-    board.has_forums = false;
-    let (_board, _api, mut harness) = board.open(&format!("/s/{HOME}"));
-    wait_for_label(&mut harness, "allgemein");
-    wait_until_idle(&mut harness);
-    open_new(&mut harness);
-    let offered: Vec<String> = harness
-        .query_all_by_role(Role::RadioButton)
-        .filter_map(|n| n.accesskit_node().label())
-        .collect();
-    assert_eq!(offered, ["Text", "Sprache"]);
 }
 
 #[test]

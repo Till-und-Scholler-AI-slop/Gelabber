@@ -53,13 +53,11 @@ export function ChannelPage() {
   const remember = useLastChannel((s) => s.remember);
   const channel = server?.channels.find((c) => c.id === channelId);
   // An id the server's channels do not have may be a post's (GEL-272), unless
-  // it was a channel until now. A v0.31 server has no posts (remove in v0.33);
-  // what the device kept of a server may be from before it had them.
+  // it was a channel until now.
   const [shown, setShown] = useState<string>();
   if (channel && shown !== channel.id) setShown(channel.id);
   const mayBePost =
     server !== undefined &&
-    (server.forums === true || server.saved === true) &&
     !channel &&
     shown !== channelId &&
     !isPendingId(channelId);

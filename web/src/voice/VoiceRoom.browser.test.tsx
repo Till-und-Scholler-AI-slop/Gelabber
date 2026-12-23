@@ -60,6 +60,8 @@ const server = (permissions: string[]) =>
     emoji: [],
     welcome: null,
     directory_join_mode: null,
+    channel_notices: [],
+    forums: true,
     rules: null,
     channels: [],
     categories: [],
@@ -321,6 +323,7 @@ describe("a moderator's entries in a participant's menu", () => {
     avatar_url: null,
     joined_at: "",
     deactivated: false,
+    bot: false,
     role: "member",
     role_ids,
   });
@@ -438,6 +441,7 @@ describe('"Leute holen" in the call (GEL-202)', () => {
     avatar_url: null,
     joined_at: "",
     deactivated: false,
+    bot: false,
     role: "member",
     role_ids: [],
   });

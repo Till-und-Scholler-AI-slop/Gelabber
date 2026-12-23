@@ -47,6 +47,7 @@ const server = (id: string) => ({ id, name: id }) as Server;
 const dm = (id: string, more: object = {}): Conversation => ({
   id,
   kind: "dm",
+  callable: true,
   created_at: "2026-01-01T00:00:00.000Z",
   peer: { id: `p-${id}`, name: id, avatar_url: null } as never,
   ...more,

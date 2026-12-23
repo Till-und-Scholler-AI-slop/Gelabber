@@ -21,8 +21,7 @@ use super::whiteboard::{WhiteboardChange, WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::{CurrentSession, EndReason};
 use crate::auth::user::{User, whole_cards};
 use crate::error::ApiError;
-use crate::knows::Knows;
-use crate::servers::channel::{self, ChannelKind};
+use crate::servers::channel;
 use crate::servers::membership;
 use crate::state::AppState;
 use crate::typing_style;
@@ -175,23 +174,17 @@ async fn next_inbound(
     }
 }
 
-pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, knows: Knows) {
+pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let user = &session.user;
     // A bot (GEL-292) only reads its server: nobody sees it come online, it
     // is told nothing about an account of its own, and it sends no frame but
     // those `ClientFrame::open_to_bots` names.
     let person = session.bot.is_none();
-    // No events (GEL-280) either, whatever its programme says it knows.
-    let knows = Knows {
-        events: knows.events && person,
-        ..knows
-    };
     let (tx, mut rx) = mpsc::channel(super::hub::OUTBOUND_CAPACITY);
     let (conn, mut revoked) = state
         .gateway
         .attach_session(user.id, session.key(), tx)
         .await;
-    state.gateway.set_knows(conn, knows).await;
     let Some(recheck) = state.gateway.recheck_signal(conn).await else {
         return;
     };
@@ -943,8 +936,7 @@ async fn subscribe(
             Err(err) => return Err(err),
         }
     };
-    let knows = state.gateway.knows(conn).await;
-    match authorize(&mut *db, user.id, server_id, channel_id, knows).await {
+    match authorize(&mut *db, user.id, server_id, channel_id).await {
         Ok(()) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             reply
@@ -1005,20 +997,14 @@ async fn subscribe(
             if !forwards.is_empty() {
                 let origins =
                     crate::messages::forwards::origins(&mut *db, &forwards, user.id).await?;
-                let knows = state.gateway.knows(conn).await;
                 for frame in &mut frames {
-                    if let Some(origin) = frame
-                        .forward()
-                        .and_then(|id| origins.get(&id))
-                        .filter(|origin| origin.told_to(knows))
-                    {
+                    if let Some(origin) = frame.forward().and_then(|id| origins.get(&id)) {
                         frame.set_origin(origin);
                     }
                 }
             }
-            let knows = state.gateway.knows(conn).await;
             for frame in frames {
-                if frame.is_server_events() && !knows.events {
+                if session.bot.is_some() && !frame.open_to_bots() {
                     continue;
                 }
                 let json = to_json(&frame)?;
@@ -1187,8 +1173,7 @@ async fn typing(
             Err(err) => return Err(err),
         }
     };
-    let knows = state.gateway.knows(conn).await;
-    match authorize(&mut *db, user.id, server_id, Some(channel_id), knows).await {
+    match authorize(&mut *db, user.id, server_id, Some(channel_id)).await {
         Ok(_) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             out.push(ServerFrame::error(
@@ -1258,7 +1243,6 @@ async fn authorize(
     user_id: Uuid,
     server_id: Uuid,
     channel_id: Option<Uuid>,
-    knows: Knows,
 ) -> Result<(), ApiError> {
     let Some(channel_id) = channel_id else {
         membership::load(&mut *db, server_id, user_id).await?;
@@ -1267,9 +1251,6 @@ async fn authorize(
     let channel = channel::get(&mut *db, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    if channel.kind.holds_posts() || channel.kind == ChannelKind::Post {
-        knows.require_forums()?;
-    }
     if channel.kind.is_conversation() {
         if server_id != channel.id {
             return Err(ApiError::NotFound);
@@ -1422,7 +1403,6 @@ async fn deliver(
                 && let Some(origin) = crate::messages::forwards::origins(&mut *db, &[id], user_id)
                     .await?
                     .get(&id)
-                && origin.told_to(state.gateway.knows(conn).await)
             {
                 frame.set_origin(origin);
                 json = to_json(&frame)?;
@@ -1587,8 +1567,7 @@ async fn scope_allowed(
             Err(err) => return Err(err),
         }
     }
-    // The subscribe checked what the socket knows.
-    match authorize(db, user_id, sid, cid, Knows::ALL).await {
+    match authorize(db, user_id, sid, cid).await {
         Ok(_) => Ok(true),
         Err(ApiError::NotFound | ApiError::ServerBlocked) => Ok(false),
         Err(err) => Err(err),

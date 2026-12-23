@@ -80,6 +80,7 @@ beforeEach(() => {
           avatar_url: null,
           created_at: "2026-10-01T00:00:00Z",
           deactivated: false,
+          bot: false,
           can_message: true,
           can_friend: false,
           tag: { server_id: "s-film", text: "FILM", emoji: "🎬" },

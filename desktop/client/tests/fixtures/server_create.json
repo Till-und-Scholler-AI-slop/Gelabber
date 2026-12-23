@@ -89,7 +89,8 @@
       "avatar_decoration": null,
       "role_ids": [],
       "role": "owner",
-      "deactivated": false
+      "deactivated": false,
+      "bot": false
     }
   ],
   "roles": [],
@@ -98,5 +99,8 @@
   "role_choice": false,
   "join_approval": false,
   "join_message_required": false,
-  "needs_rules": false
+  "adult": false,
+  "adult_notice": false,
+  "needs_rules": false,
+  "channel_notices": []
 }

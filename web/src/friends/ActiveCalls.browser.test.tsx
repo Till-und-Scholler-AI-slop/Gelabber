@@ -73,6 +73,8 @@ const detail = (serverId: string) => ({
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
   members: PEOPLE.map((name) => ({
     user_id: id(name),
@@ -81,6 +83,7 @@ const detail = (serverId: string) => ({
     avatar_url: null,
     joined_at: "2026-09-13T00:00:00Z",
     deactivated: false,
+    bot: false,
     role: "member",
     role_ids: [],
   })),

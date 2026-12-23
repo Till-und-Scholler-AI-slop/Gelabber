@@ -318,7 +318,7 @@ impl Client {
             if let Ok(shown) = shown
                 && self.newest_display_change(display)
             {
-                s.display_settings = shown;
+                s.display_settings = Some(shown);
             }
             s.bootstrapped = true;
             s.ops.insert(

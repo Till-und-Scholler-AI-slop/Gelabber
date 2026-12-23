@@ -26,6 +26,7 @@ const ME = "00000000-0000-4000-8000-0000000000e1";
 const open: DirectMessage = {
   id: "d-bo",
   kind: "dm",
+  callable: true,
   created_at: "2026-12-01T00:00:00Z",
   peer: { id: "u-bo", name: "Bo", avatar_url: null },
 };

@@ -149,6 +149,12 @@ const server = (id: string, name: string): Server => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id,
   name,
   owner_id: "ada",
@@ -180,6 +186,7 @@ const detail = (
     user_limit: null,
     audio_quality: "standard",
     topic: null,
+    content_warning: null,
   })),
   members: PEOPLE.map((name) => ({
     user_id: name.toLowerCase(),
@@ -190,6 +197,7 @@ const detail = (
     server_avatar_url: null,
     joined_at: created_at,
     deactivated: false,
+    bot: false,
     role: "member",
     role_ids: [],
     status_text: null,
@@ -200,6 +208,8 @@ const detail = (
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 });
 
@@ -1043,7 +1053,7 @@ describe("the rail's DM button with requests waiting", () => {
       outgoing: [],
     });
     client.setQueryData(friendKeys.requests("me", generation), [
-      { id: "r1", kind: "dm", created_at, peer: person("bo") },
+      { id: "r1", kind: "dm", callable: true, created_at, peer: person("bo") },
     ]);
   };
   const pill = () =>
@@ -1085,6 +1095,7 @@ describe("the rail's DM button with requests waiting", () => {
 describe("the direct messages' menu", () => {
   const unread = (count: number): ReadState => ({
     suppress_everyone: false,
+    content_hidden: false,
     channel_id: "d1",
     server_id: null,
     read_message_id: null,
@@ -1136,6 +1147,7 @@ describe("an unread direct message on the rail", () => {
   const dm = {
     id: "d1",
     kind: "dm",
+    callable: true,
     created_at,
     peer: { id: "silas", name: "Silas", avatar_url: null },
   } satisfies DirectMessage;

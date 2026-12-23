@@ -180,13 +180,13 @@ const MESSAGE_SWITCHES = [
   ["reactions", "appearance.showReactions"],
 ] as const satisfies readonly (readonly [keyof DisplaySettings, string])[];
 
-/** What messages show, for the account on every device (GEL-244). A v0.31
- * server keeps none of it (remove in v0.33). */
+/** What messages show, for the account on every device (GEL-244).
+ * Left out while they are not known. */
 function MessageSettings() {
   const t = useT(settings);
   const shown = useDisplaySettings();
   const status = useInlineStatus();
-  if (!shown.supported) return null;
+  if (!shown.known) return null;
   return (
     <SettingsGroup
       section="messages"

@@ -91,6 +91,7 @@ const read: ReadState = {
   unread_count: 0,
   mention_count: 0,
   suppress_everyone: false,
+  content_hidden: false,
 };
 
 /** What the server says of unread messages. */

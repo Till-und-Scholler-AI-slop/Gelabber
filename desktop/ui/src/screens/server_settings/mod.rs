@@ -223,8 +223,7 @@ fn section_of(anchor: &'static str) -> &'static str {
 /// (GEL-136: the owner, `moderate_members` or `manage_messages`) see
 /// Gemeldete Nachrichten, after Verzeichnis. Every member sees the server's
 /// own emoji (GEL-349). The owner alone saves the server as a template link
-/// (GEL-142). `manage_server` reads the statistics (GEL-288; not on a v0.31
-/// server, remove in v0.33).
+/// (GEL-142). `manage_server` reads the statistics (GEL-288).
 fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
@@ -251,7 +250,7 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     if server.moderates_flags() {
         out.push("gemeldet");
     }
-    if manage && server.stats_since.is_some() {
+    if manage {
         out.push("statistik");
     }
     out.push("mitglieder");
@@ -652,12 +651,6 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     // settings, which change nothing: no "Server verlassen".
     if app.client.with_state(|s| s.previewing(server)) {
         shown.retain(|id| *id != "gefahrenzone");
-    }
-    if !bots::known(&detail) {
-        shown.retain(|id| *id != "bots");
-    }
-    if !detail.webhooks {
-        shown.retain(|id| *id != "integrationen");
     }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
@@ -1368,14 +1361,10 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         ui.add_space(crate::theme::space::S5);
         s.welcome_text
             .show(ui, app, detail, &server_text::WELCOME, saved);
-        if let Some(saved) = &detail.server.accent {
-            ui.add_space(crate::theme::space::S5);
-            accent::show(ui, app, &mut s.accent, &detail.server, saved.as_deref());
-        }
-        if let Some(adult) = detail.server.adult {
-            ui.add_space(crate::theme::space::S5);
-            adult_server(ui, app, &detail.server, adult);
-        }
+        ui.add_space(crate::theme::space::S5);
+        accent::show(ui, app, &mut s.accent, &detail.server);
+        ui.add_space(crate::theme::space::S5);
+        adult_server(ui, app, &detail.server);
         ui.add_space(crate::theme::space::S5);
         default_notifications(ui, app, s, &detail.server);
         afk_settings(ui, app, s, detail);
@@ -1385,12 +1374,12 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
 
 /// "18+-Server" (GEL-264), saved as it is switched; shown switched while
 /// that is on its way.
-fn adult_server(ui: &mut Ui, app: &mut AppCtx, server: &Server, saved: bool) {
+fn adult_server(ui: &mut Ui, app: &mut AppCtx, server: &Server) {
     let op = format!("adult:{}", server.id);
     let saving = app
         .client
         .with_state(|st| matches!(st.op(&op), Some(OpState::Pending)));
-    let mut on = saved != saving;
+    let mut on = server.adult != saving;
     let hint = Some(texts::adult_hint());
     let label = texts::adult_label();
     let disabled = saving || !server.can(Permission::ManageServer);
@@ -2364,7 +2353,7 @@ mod tests {
                     }
                     if !is_banned {
                         let jonas = json!({
-                            "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                            "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false, "bot": false,
                             "avatar_url": null,
                             "role_ids": [], "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                             "accent_color": null, "avatar_decoration": null, "role": "member"
@@ -2789,7 +2778,7 @@ mod tests {
     /// Kai's member row, as the join event and the server's detail carry it.
     fn kai_member() -> serde_json::Value {
         serde_json::json!({
-            "user_id": KAI, "name": "Kai", "username": "kai", "deactivated": false,
+            "user_id": KAI, "name": "Kai", "username": "kai", "deactivated": false, "bot": false,
             "avatar_url": null,
             "joined_at": "2026-11-17T10:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null,
@@ -3572,6 +3561,7 @@ mod tests {
         let log = Log::default();
         let api = FakeApi::start(true, with_roles(log.clone()));
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        harness.set_size(egui::vec2(1600.0, 800.0));
         wait_for_label(&mut harness, "Rollen für Jonas");
         click_role(&mut harness, A11y::Link, "Mitglieder");
         harness.run_steps(4);
@@ -3848,6 +3838,7 @@ mod tests {
             }),
         );
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        harness.set_size(egui::vec2(1600.0, 800.0));
         wait_for_label(&mut harness, "Rollen für Jonas");
         click_role(&mut harness, A11y::Link, "Mitglieder");
         harness.run_steps(4);
@@ -4430,6 +4421,7 @@ mod tests {
                 "default_notify_level": "all", "afk_timeout_s": 900,
                 "description": "", "join_approval": false, "join_message_required": false,
                 "role_choice": false, "needs_rules": false,
+                "adult": false, "adult_notice": false, "channel_notices": [],
                 "permissions": perms, "blocked": false, "member_permissions": []
             }))
             .unwrap()
@@ -4447,6 +4439,7 @@ mod tests {
                 "einladungen",
                 "sicherheit",
                 "gemeldet",
+                "statistik",
                 "mitglieder",
                 "sperren",
                 "protokoll",
@@ -4466,6 +4459,7 @@ mod tests {
                 "sicherheit",
                 "verzeichnis",
                 "gemeldet",
+                "statistik",
                 "mitglieder",
                 "sperren",
                 "protokoll",
@@ -4484,6 +4478,7 @@ mod tests {
                 "integrationen",
                 "einladungen",
                 "sicherheit",
+                "statistik",
                 "mitglieder",
                 "protokoll",
                 "gefahrenzone"
@@ -4570,6 +4565,7 @@ mod tests {
                 "default_notify_level": "all", "afk_timeout_s": 900,
                 "description": "", "join_approval": false, "join_message_required": false,
                 "role_choice": false, "needs_rules": false,
+                "adult": false, "adult_notice": false, "channel_notices": [],
                 "permissions": perms, "blocked": false, "member_permissions": []
             }))
             .unwrap()

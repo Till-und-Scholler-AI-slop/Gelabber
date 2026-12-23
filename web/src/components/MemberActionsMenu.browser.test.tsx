@@ -32,6 +32,7 @@ const member = (user_id: string, name: string): Member => ({
   server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
+  bot: false,
   role: user_id === "lena" ? "owner" : "member",
   role_ids: [],
 });
@@ -47,6 +48,7 @@ const channel = (id: string, kind: Channel["kind"]): Channel => ({
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
 });
 const jonas = member("jonas", "Jonas");
 
