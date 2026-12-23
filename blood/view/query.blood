@@ -32,7 +32,7 @@ pub fn Node.find(n: Node, kind: Kind, name: str) -> u32 {
 }
 
 priv fn collect_layers(n: Node, mut out: Vec<u32>) {
-    if n.kind is .Dialog | .Menu { out.push(n.id) }
+    if n.kind.is_layer() { out.push(n.id) }
     for kid in n.kids { collect_layers(kid, mut out) }
 }
 
@@ -40,6 +40,16 @@ priv fn find_in(n: Node, kind: Kind, name: str) -> u32 {
     if n.kind == kind && n.name() == name { return n.id }
     for kid in n.kids {
         let id = find_in(kid, kind, name)
+        if id != 0 { return id }
+    }
+    0
+}
+
+/// The first node with this `More.Mark`, or 0.
+pub fn Node.marked(n: Node, name: str) -> u32 {
+    for m in n.more { if m is .Mark { name: mine } && mine == name { return n.id } }
+    for kid in n.kids {
+        let id = kid.marked(name)
         if id != 0 { return id }
     }
     0
@@ -83,7 +93,7 @@ pub fn Node.unnamed(n: Node) -> Vec<str> {
 }
 
 priv fn gather_unnamed(n: Node, mut out: Vec<str>) {
-    let needs = n.kind is .Button | .Link | .Field | .Area | .Image | .Video | .Dialog | .Menu | .FilePick | .Feed | .Nav | .Form | .Emoji
+    let needs = n.kind is .Switch | .Check | .Radio | .Tab | .Group | .Tabs | .Slider | .Progress | .Grip | .Button | .Link | .Field | .Area | .Image | .Video | .Dialog | .Menu | .Popover | .FilePick | .Feed | .Nav | .Form | .Emoji
     if needs && n.name().trim().is_empty() { out.push("${n.kind} ${n.look}") }
     for kid in n.kids { gather_unnamed(kid, mut out) }
 }
@@ -91,16 +101,93 @@ priv fn gather_unnamed(n: Node, mut out: Vec<str>) {
 /// The names of everything the Tab key visits, in order. An open dialog keeps the focus inside.
 pub fn Node.tabs(n: Node) -> Vec<str> {
     let out: Vec<str> = []
-    let layers: Vec<u32> = []
-    collect_layers(n, mut layers)
-    if layers.try_pop() is .Some(id) && n.at(id) is .Some(layer) { gather_tabs(layer, mut out) } else { gather_tabs(n, mut out) }
+    for id in n.stops() { if n.at(id) is .Some(k) { out.push(k.name()) } }
     out
 }
 
-priv fn gather_tabs(n: Node, mut out: Vec<str>) {
-    if n.kind is .Button | .Link | .Mention | .Field | .Area | .FilePick | .Feed && !n.has(DISABLED) { out.push(n.name()) }
-    if n.kind is .Spoiler && !n.has(SHOWN) { out.push(n.name()) }
-    for kid in n.kids { gather_tabs(kid, mut out) }
+/// The nodes that the Tab key visits, in order.
+pub fn Node.stops(n: Node) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let layer: u32 = 0
+    for k in n.kids { if k.kind.is_layer() && !k.has(ASIDE) { layer = k.id } }
+    if layer != 0 && n.at(layer) is .Some(top) { gather_stops(top, mut out) } else { gather_stops(n, mut out) }
+    out
+}
+
+/// Where Tab goes from the node `from`, or Shift+Tab with `by` below 0. 0 if there is nothing to visit.
+pub fn Node.next_stop(n: Node, from: u32, by: i64) -> u32 {
+    let stops = n.stops()
+    if stops.is_empty() { return 0 }
+    let last = stops.len() - 1
+    // From within a `Nav` or a group the way leads out of it.
+    let around: Vec<u32> = []
+    let _ = gather_trail(n, from, mut around)
+    let group = from
+    for id in around { if n.at(id) is .Some(k) && k.kind is .Nav | .Group | .Tabs { group = id } }
+    let order: Vec<u32> = []
+    gather_ids(n, mut order)
+    let start: Option<u64> = .None
+    for i in 0..order.len() { if order[i] == group { start = .Some(i) } }
+    let .Some(begin) = start else { return if by > 0 { stops[0] } else { stops[last] } }
+    let inside: Vec<u32> = []
+    if n.at(group) is .Some(g) { gather_ids(g, mut inside) }
+    let end = begin + inside.len()
+    let before = stops[last]
+    let after = stops[0]
+    let found = false
+    for i in 0..order.len() {
+        if !stops.contains(order[i]) { continue }
+        if i < begin { before = order[i] }
+        if i >= end && !found {
+            after = order[i]
+            found = true
+        }
+    }
+    if by > 0 { after } else { before }
+}
+
+priv fn gather_ids(n: Node, mut out: Vec<u32>) {
+    out.push(n.id)
+    for k in n.kids { gather_ids(k, mut out) }
+}
+
+priv fn gather_trail(n: Node, id: u32, mut out: Vec<u32>) -> bool {
+    out.push(n.id)
+    if n.id == id { return true }
+    for k in n.kids { if gather_trail(k, id, mut out) { return true } }
+    out.truncate(out.len() - 1)
+    false
+}
+
+/// The arrow keys walk inside of these, so the Tab key stops there once: at the current entry, or at the
+/// first. 0 if there is none.
+priv fn nav_stop(n: Node) -> u32 {
+    let first: u32 = 0
+    for k in n.kids {
+        if k.kind is .Button | .Link && !k.has(DISABLED) {
+            if k.has(SELECTED) { return k.id }
+            if first == 0 { first = k.id }
+            continue
+        }
+        let inner = nav_stop(k)
+        if inner == 0 { continue }
+        if k.at(inner) is .Some(hit) && hit.has(SELECTED) { return inner }
+        if first == 0 { first = inner }
+    }
+    first
+}
+
+priv fn gather_stops(n: Node, mut out: Vec<u32>) {
+    if n.kind is .Nav {
+        let stop = nav_stop(n)
+        if stop != 0 { out.push(stop) }
+        return
+    }
+    if n.kind is .Button | .Link | .Mention | .Field | .Area | .FilePick | .Feed | .Switch | .Check | .Slider | .Grip && !n.has(DISABLED) { out.push(n.id) }
+    // Of a group only the chosen one is a stop.
+    if n.kind is .Radio | .Tab && n.has(CHECKED) { out.push(n.id) }
+    if n.kind is .Spoiler && !n.has(SHOWN) { out.push(n.id) }
+    for kid in n.kids { gather_stops(kid, mut out) }
 }
 
 /// Every look the tree uses, for the test that each one is defined.

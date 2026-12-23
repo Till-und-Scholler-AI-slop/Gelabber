@@ -147,10 +147,7 @@ reduced motion every duration is 0 and nothing rises; a spinner stands still and
 ## 2 Parts
 
 A part is a function in `kit`. If a screen needs something that is not here, it is built in `kit` and added here first.
-The prototype's `view` vocabulary has no words for some of what the parts need; `kit` adds them once, for both back
-ends: slider, switch and checkbox (a button with a checked state), a group of choices, select, progress, tooltip, drag
-to reorder and to resize, swipe on a row, long press, the pointer's place for menus, "focus this part" and "scroll this
-row into sight" as effects, and "announce" for the screen reader.
+All of them stand on the page `/parts` (`app/parts`), and section 9 of the handbook says how to use them.
 
 ### 2.1 States, for every part
 
