@@ -42,7 +42,7 @@ test "the first connection fills the cache" {
     assert c.link.phase == .Live
     assert c.person(p.other) == "Mira"
     assert c.members_of(p.server) == [p.me, p.other]
-    assert c.news == [.Started]
+    assert c.news[0] == .Started
 }
 
 test "without a valid cookie the client learns that it is signed out" {

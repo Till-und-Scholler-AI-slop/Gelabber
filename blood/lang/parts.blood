@@ -1,0 +1,24 @@
+namespace lang.parts
+
+pub const TITLE: lang.Text = lang.Text { de: "Bausteine", en: "Parts" }
+pub const BUTTONS: lang.Text = lang.Text { de: "Knöpfe", en: "Buttons" }
+pub const FIELDS: lang.Text = lang.Text { de: "Felder", en: "Fields" }
+pub const VALUES: lang.Text = lang.Text { de: "Werte", en: "Values" }
+pub const SMALL: lang.Text = lang.Text { de: "Kleines", en: "Small things" }
+pub const ORDER: lang.Text = lang.Text { de: "Reihenfolge", en: "Order" }
+pub const NOTICE: lang.Text = lang.Text { de: "Hinweis", en: "Notice" }
+pub const SOUND: lang.Text = lang.Text { de: "Ton bei Nachrichten", en: "Message sound" }
+pub const SOUND_HINT: lang.Text = lang.Text { de: "Gilt nur für dieses Gerät.", en: "Only for this device." }
+pub const VOLUME: lang.Text = lang.Text { de: "Lautstärke", en: "Volume" }
+pub const COLOUR: lang.Text = lang.Text { de: "Farbe", en: "Colour" }
+pub const COUNTRY: lang.Text = lang.Text { de: "Land", en: "Country" }
+pub const PASSWORD: lang.Text = lang.Text { de: "Passwort", en: "Password" }
+pub const ABOUT: lang.Text = lang.Text { de: "Über dich", en: "About you" }
+pub const FIND: lang.Text = lang.Text { de: "Personen suchen", en: "Find people" }
+pub const SEND_ALL: lang.Text = lang.Text { de: "Alle benachrichtigen", en: "Notify everyone" }
+pub const GONE: lang.Text = lang.Text { de: "Alles löschen", en: "Delete everything" }
+pub const GONE_TEXT: lang.Text = lang.Text { de: "Das lässt sich nicht rückgängig machen.", en: "This cannot be undone." }
+pub const WHY_OFF: lang.Text = lang.Text { de: "Du brauchst das Recht dazu.", en: "You need the permission for this." }
+pub const EVERYTHING: lang.Text = lang.Text { de: "Alles auswählen", en: "Select everything" }
+pub const MORE: lang.Text = lang.Text { de: "Mehr", en: "More" }
+pub const SWIPED: lang.Text = lang.Text { de: "gewischt", en: "swiped" }
