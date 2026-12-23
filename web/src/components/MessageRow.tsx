@@ -112,7 +112,7 @@ import { copyText } from "../servers/clipboard.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
 import { starterName } from "../servers/starterNames.ts";
 import { notify, notifyError } from "./toasts.ts";
-import { AttachmentList } from "./Attachments.tsx";
+import { AttachmentList, type AltTextTarget } from "./Attachments.tsx";
 import { useMentionRenderer } from "./mentionRenderer.tsx";
 import { useMentions, useNamed } from "./mentionContext.ts";
 import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
@@ -138,6 +138,7 @@ import {
   Pinning,
   FlagsToModerators,
   JumpTo,
+  FilesAbove,
 } from "./messagePaneContext.ts";
 import { personName } from "./personName.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
@@ -160,6 +161,7 @@ import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { blocks } from "../i18n/catalogs/blocks.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { forums } from "../i18n/catalogs/forums.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { postName } from "../forums/postName.ts";
 
@@ -1008,10 +1010,7 @@ function MessageRowContent({
           {gif ? (
             <GifMessage gif={gif} canStar={!pending && !readOnly} />
           ) : null}
-          <AttachmentList
-            attachments={message.attachments ?? []}
-            editAlt={editAlt}
-          />
+          <RowFiles message={message} editAlt={editAlt} />
           <LinkPreviews
             messageId={message.id}
             previews={previews}
@@ -1206,12 +1205,7 @@ function MessageRowContent({
         {!editing && gif ? (
           <GifMessage gif={gif} canStar={!pending && !readOnly} />
         ) : null}
-        {!editing ? (
-          <AttachmentList
-            attachments={message.attachments ?? []}
-            editAlt={editAlt}
-          />
-        ) : null}
+        {!editing ? <RowFiles message={message} editAlt={editAlt} /> : null}
         {!editing ? (
           <LinkPreviews
             messageId={message.id}
@@ -1475,6 +1469,23 @@ function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
         ) : null}
       </span>
     </button>
+  );
+}
+
+function RowFiles({
+  message,
+  editAlt,
+}: {
+  message: Message;
+  editAlt?: AltTextTarget;
+}) {
+  const t = useT(forums);
+  const files = message.attachments ?? [];
+  const above = useContext(FilesAbove) === message.id;
+  return above && files.length > 0 ? (
+    <p className="lr-files-above">{t("card.files", { count: files.length })}</p>
+  ) : (
+    <AttachmentList attachments={files} editAlt={editAlt} />
   );
 }
 

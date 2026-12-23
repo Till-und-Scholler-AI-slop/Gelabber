@@ -41,6 +41,7 @@ export type SwitchEntry = {
     | "text"
     | "voice"
     | "forum"
+    | "media"
     /** A forum post the user follows (GEL-272). */
     | "post"
     | "dm"
@@ -352,7 +353,7 @@ export function rankEntries<Entry extends SwitchEntry>(
 
 /** What a query's first character narrows the switcher to. */
 const PREFIXES: ReadonlyMap<string, readonly SwitchEntry["kind"][]> = new Map([
-  ["#", ["text", "forum", "post"]],
+  ["#", ["text", "forum", "media", "post"]],
   ["!", ["voice"]],
   ["*", ["server"]],
   ["@", ["dm", "person"]],

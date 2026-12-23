@@ -71,6 +71,15 @@ describe("an audit entry's text", () => {
     expect(
       auditText(
         entry({
+          action: "channel.post_delete",
+          user: bob,
+          target: { id: "p2", name: "" },
+        }),
+      ).sentence,
+    ).toBe("Ada hat einen Beitrag ohne Titel von Bob gelöscht");
+    expect(
+      auditText(
+        entry({
           target: { id: "c1", name: "hilfe" },
           changes: { tags: { old: ["Technik"], new: ["Technik", "Regeln"] } },
         }),

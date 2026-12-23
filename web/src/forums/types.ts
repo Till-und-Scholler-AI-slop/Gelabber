@@ -1,7 +1,7 @@
 // Forum channels (GEL-272): their tags and posts. A post is a conversation of
 // its own: its messages are read and written with the post's id as channel id.
 
-import type { MessageAuthor } from "../messages/types.ts";
+import type { Attachment, MessageAuthor } from "../messages/types.ts";
 
 export type ForumTag = { id: string; name: string; emoji: string | null };
 
@@ -16,6 +16,7 @@ export type PostCard = {
   id: string;
   server_id: string;
   forum_id: string;
+  /** Empty for a post of a media channel without one. */
   title: string;
   author: MessageAuthor;
   created_at: string;
@@ -35,6 +36,9 @@ export type PostCard = {
   /** The reader follows it: replies count as unread and notify. */
   following: boolean;
   unread_count: number;
+  /** The files of the first message, in a media channel only (GEL-276);
+   * missing without any. */
+  media?: Attachment[];
 };
 
 /** A page of a forum's posts; `pinned` comes with the first one only. */

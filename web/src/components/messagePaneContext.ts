@@ -36,6 +36,10 @@ export const ConversationPath = createContext<string | null>(null);
  * they do not follow (GEL-272). */
 export const CountsUnread = createContext(true);
 
+/** The message whose files stand above the list (GEL-276): its row only says
+ * how many they are. */
+export const FilesAbove = createContext<string | null>(null);
+
 /** The pins of the conversation (GEL-116) and how to change one; none where
  * the user may not, or until they are known. */
 export const Pinning = createContext<{

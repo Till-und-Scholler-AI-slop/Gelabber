@@ -28,7 +28,7 @@ export type Permission =
 
 export type Role = "owner" | "member";
 
-export type ChannelKind = "text" | "voice" | "forum";
+export type ChannelKind = "text" | "voice" | "forum" | "media";
 
 /** What a channel warns of before someone opens it for the first time
  * (GEL-264). */

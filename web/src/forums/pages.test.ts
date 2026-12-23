@@ -48,6 +48,20 @@ const pages = (): LoadedPage[] => [
 ];
 
 describe("a changed post in the loaded list", () => {
+  it("leaves a media channel's grid once it has no file, and comes back with one", () => {
+    const gallery = { ...all, gallery: true };
+    const media = [
+      { id: "f", filename: "f.png", content_type: "image/png", size: 1 },
+    ];
+    const grid = withPost(pages(), post("b", 7, { media }), gallery);
+    expect(ids(grid)).toEqual(ids(withPost(pages(), post("b", 7), all)));
+    const without = withPost(grid, post("b", 7), gallery);
+    expect(ids(without).flat()).not.toContain("b");
+    expect(ids(withPost(without, post("b", 7, { media }), gallery))).toEqual(
+      ids(grid),
+    );
+  });
+
   it("moves to its place, also across pages", () => {
     expect(ids(withPost(pages(), post("d", 8), all))).toEqual([
       ["!p", "a", "d", "b"],

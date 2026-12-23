@@ -26,6 +26,7 @@ import { getGateway, type Gateway } from "./client.ts";
 import { topicKey, type Topic } from "./protocol.ts";
 import { useLiveBridge } from "./useLive.ts";
 import { useRealtimeBridge } from "./useRealtime.ts";
+import { holdsPosts } from "../servers/holdsPosts.ts";
 
 /** Keeps the signed-in session in step with the socket. */
 export function followSession(gateway: Gateway): () => void {
@@ -111,7 +112,7 @@ export function notificationTopics(
   if (server) {
     topics.push({ s: server.id });
     for (const channel of server.channels) {
-      if (channel.kind !== "forum")
+      if (!holdsPosts(channel.kind))
         topics.push({ s: server.id, c: channel.id });
     }
   }

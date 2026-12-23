@@ -50,8 +50,8 @@ export const postKeys = {
   cards: (stamp: ScopeStamp) => [...postKeys.all(stamp), "card"] as const,
   lists: (stamp: ScopeStamp, forumId: string) =>
     [...postKeys.all(stamp), "list", forumId] as const,
-  list: (stamp: ScopeStamp, forumId: string, { sort, tags }: PostView) =>
-    [...postKeys.lists(stamp, forumId), { sort, tags }] as const,
+  list: (stamp: ScopeStamp, forumId: string, view: PostView) =>
+    [...postKeys.lists(stamp, forumId), view] as const,
 };
 
 type Pages = InfiniteData<LoadedPage, string | undefined>;
@@ -224,6 +224,7 @@ export function dropPostAuthor(
         first_message_id: null,
         excerpt: null,
         files: 0,
+        media: undefined,
       });
   }
 }

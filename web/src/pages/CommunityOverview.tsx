@@ -128,6 +128,7 @@ import { Welcome } from "./Welcome.tsx";
 import { WhiteboardLink } from "../whiteboard/WhiteboardLink.tsx";
 import "./overview.css";
 import { memberPicture } from "../people/displayName.ts";
+import { holdsPosts } from "../servers/holdsPosts.ts";
 
 /**
  * The server's front door (GEL-69, GEL-75): the sidebar has the channels,
@@ -709,7 +710,7 @@ function useMissed(server: ServerDetail): MissedState {
     loaded: data !== undefined,
     forums: server.channels.some(
       (channel) =>
-        channel.kind === "forum" && (badges.get(channel.id)?.count ?? 0) > 0,
+        holdsPosts(channel.kind) && (badges.get(channel.id)?.count ?? 0) > 0,
     ),
   };
 }

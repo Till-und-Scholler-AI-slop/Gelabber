@@ -137,6 +137,189 @@
   white-space: nowrap;
 }
 
+/* A media channel's grid (GEL-276) */
+.forum-list.is-gallery .forum-list__column {
+  max-width: 1280px;
+}
+.media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 44%), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+.media-tile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  border-radius: var(--lr-radius-lg);
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.media-tile:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: 2px;
+}
+.media-tile__face {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: var(--lr-radius-lg);
+  background: var(--lr-surface);
+}
+/* Over the picture, which would cover a border of the face. */
+.media-tile__face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--lr-border);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.media-tile:hover > .media-tile__face::after {
+  border-color: var(--lr-border-strong);
+}
+.media-tile__picture,
+.media-tile__picture > :is(img, video) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.media-tile__picture.is-hidden > :is(img, video) {
+  filter: blur(28px) brightness(0.7);
+}
+.media-tile__file,
+.media-tile__note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 12px;
+  text-align: center;
+}
+.media-tile__file > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--lr-text);
+  overflow-wrap: anywhere;
+}
+.media-tile__play,
+.media-tile__spoiler,
+.media-tile__marks,
+.media-tile__more {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--lr-radius-full);
+  background: rgb(14 14 16 / 0.84);
+  color: #f2f2f2;
+}
+.media-tile__play,
+.media-tile__spoiler {
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+}
+.media-tile__play {
+  padding: 10px;
+}
+.media-tile__spoiler {
+  padding: 4px 10px;
+  font-weight: 700;
+}
+.media-tile__picture.is-hidden > .media-tile__play {
+  display: none;
+}
+.media-tile__marks,
+.media-tile__more {
+  padding: 4px 8px;
+}
+.media-tile__marks {
+  top: 8px;
+  left: 8px;
+}
+.media-tile__more {
+  right: 8px;
+  bottom: 8px;
+}
+.media-tile__unread {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.media-tile__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 2px;
+}
+.media-tile__title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lr-text);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-tile.is-unread .media-tile__title {
+  font-weight: 750;
+}
+.media-tile__replies {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* The files of a media channel's post, above its replies */
+.post-media {
+  --lr-large-height: 45dvh;
+  display: grid;
+  flex-shrink: 0;
+  justify-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--lr-border);
+}
+.post-media .lr-attachment-media {
+  max-width: 100%;
+}
+.post-media .lr-attachment-media video {
+  width: auto;
+  max-width: 100%;
+  max-height: var(--lr-large-height);
+}
+.post-media .lr-attachment-text {
+  max-height: var(--lr-large-height);
+  overflow-y: auto;
+}
+/* What a search found takes the whole page. */
+.post-media:has(~ * .lr-search-pane) {
+  display: none;
+}
+.post-media__steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--lr-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-height: 600px) {
+  .post-media {
+    --lr-large-height: 30dvh;
+  }
+}
+
 /* A post's header */
 .post-title {
   flex: 0 1 auto;

@@ -14,7 +14,8 @@ import { plainText } from "../messages/markdown.ts";
 import { readableMentions } from "../messages/mentions.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { TagChips } from "./TagChips.tsx";
-import { REPLY_COUNT_CAP, type ForumTag, type PostCard } from "./types.ts";
+import { repliesOf } from "./repliesOf.ts";
+import type { ForumTag, PostCard } from "./types.ts";
 
 /** A post in its forum's list: one link to it. */
 export function ForumCard({
@@ -85,10 +86,7 @@ export function ForumCard({
           <span>
             {t("card.replies", {
               count: post.reply_count,
-              n:
-                post.reply_count >= REPLY_COUNT_CAP
-                  ? `${REPLY_COUNT_CAP - 1}+`
-                  : String(post.reply_count),
+              n: repliesOf(post),
             })}
           </span>
           <time dateTime={post.last_activity_at}>

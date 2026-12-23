@@ -15,10 +15,12 @@ import { usePreview } from "../servers/preview.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { getGateway } from "../ws/client.ts";
+import { PostMedia } from "./PostMedia.tsx";
 import { PostMenu } from "./PostMenu.tsx";
 import { TagChips } from "./TagChips.tsx";
 import type { PostCard } from "./types.ts";
 import { usePostChange } from "./usePostChange.ts";
+import { usePostTitle } from "./usePostTitle.ts";
 import "./forums.css";
 
 const NO_TAGS = [] as const;
@@ -32,11 +34,12 @@ function useLeaveOnceGone(
 ): () => void {
   const t = useT(forums);
   const navigate = useNavigate();
+  const title = usePostTitle()(post);
   const left = useRef(false);
   const leave = () => {
     if (left.current) return;
     left.current = true;
-    notify(t("post.gone", { title: post.title }));
+    notify(t("post.gone", { title }));
     void navigate({
       to: "/s/$serverId/c/$channelId",
       params: { serverId: server.id, channelId: post.forum_id },
@@ -74,6 +77,7 @@ export function PostPage({
   const { change, follow } = usePostChange(post);
   const preview = usePreview(server.id) !== null;
   const tags = forum.tags ?? NO_TAGS;
+  const name = usePostTitle()(post);
   const title = (
     <>
       <div className="lr-channel-title post-title">
@@ -93,7 +97,7 @@ export function PostPage({
             ›{/* i18n-ok */}
           </span>
           <h1>
-            <DetailsTitle name={post.title} />
+            <DetailsTitle name={name} />
           </h1>
           {post.closed ? <Badge>{t("card.closed")}</Badge> : null}
         </span>
@@ -107,7 +111,12 @@ export function PostPage({
       server={server}
       channel={forum}
       title={title}
-      notice={<LiveHint server={server} />}
+      notice={
+        <>
+          <LiveHint server={server} />
+          <PostMedia post={post} />
+        </>
+      }
       actions={
         <>
           {preview ? null : (
@@ -134,12 +143,13 @@ export function PostPage({
       }
       post={{
         id: post.id,
-        title: post.title,
+        title: name,
+        filesAbove: post.media?.length ? post.first_message_id : null,
         following: post.following,
         searchLabel: t("post.here"),
         begin: (
           <div className="lr-history-start">
-            <h2>{post.title}</h2>
+            <h2>{name}</h2>
             <TagChips tags={tags} ids={post.tag_ids} />
           </div>
         ),

@@ -131,6 +131,7 @@ export function PostMenu({
       />
       <PostTitleDialog
         post={post}
+        forum={forum}
         open={editing === "title"}
         onClose={() => setEditing(null)}
       />

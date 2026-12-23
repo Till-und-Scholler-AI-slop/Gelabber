@@ -1822,6 +1822,18 @@ video.lr-preview-media {
   height: 100%;
   object-fit: cover;
 }
+/* One picture alone above a conversation (LargeAttachment). */
+.lr-attachment-image.is-large {
+  max-width: 100%;
+}
+.lr-attachment-image.is-large.is-unsized {
+  height: var(--lr-large-height);
+}
+/* The files of a message shown above the list (FilesAbove). */
+.lr-files-above {
+  color: var(--lr-muted);
+  font-size: 13px;
+}
 .lr-attachment-badge,
 .lr-attachment-more {
   position: absolute;

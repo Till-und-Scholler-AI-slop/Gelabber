@@ -52,6 +52,8 @@ type Field = {
 type Action = {
   /** `{actor}`, and `{user}` and `{target}` where the action has them. */
   sentence: SentenceKey;
+  /** In its place where what it is about has an empty name. */
+  unnamed?: SentenceKey;
   /** Picks the sentence by the new values of the changes; the fields it
    * reads get no line of their own. */
   pick?: {
@@ -242,7 +244,10 @@ const ACTIONS: Record<string, Action> = {
   },
   "channel.move": { sentence: "audit.action.channel.move" },
   "channel.delete": { sentence: "audit.action.channel.delete" },
-  "channel.post_delete": { sentence: "audit.action.channel.postDelete" },
+  "channel.post_delete": {
+    sentence: "audit.action.channel.postDelete",
+    unnamed: "audit.action.channel.postDeleteUntitled",
+  },
   "invite.create": {
     sentence: "audit.action.invite.create",
     // The roles the link gives (GEL-127).
@@ -405,7 +410,7 @@ export function auditText(entry: AuditEntry): AuditText {
     };
   const sentence = action.pick
     ? action.pick.sentence((field) => own(entry.changes ?? {}, field)?.new)
-    : action.sentence;
+    : (entry.target?.name === "" && action.unnamed) || action.sentence;
   return {
     sentence: t(sentence, {
       actor,

@@ -567,6 +567,8 @@ export const serverSettings = defineCatalog(
     "audit.action.channel.delete": "{actor} hat den Kanal #{target} gelöscht",
     "audit.action.channel.postDelete":
       "{actor} hat den Beitrag „{target}“ von {user} gelöscht",
+    "audit.action.channel.postDeleteUntitled":
+      "{actor} hat einen Beitrag ohne Titel von {user} gelöscht",
     "audit.action.invite.create": "{actor} hat die Einladung {target} erstellt",
     "audit.action.invite.revoke":
       "{actor} hat die Einladung {target} widerrufen",
@@ -1325,6 +1327,8 @@ export const serverSettings = defineCatalog(
     "audit.action.channel.delete": "{actor} deleted the channel #{target}",
     "audit.action.channel.postDelete":
       "{actor} deleted the post “{target}” by {user}",
+    "audit.action.channel.postDeleteUntitled":
+      "{actor} deleted an untitled post by {user}",
     "audit.action.invite.create": "{actor} created the invite {target}",
     "audit.action.invite.revoke": "{actor} revoked the invite {target}",
     "audit.action.server.update": "{actor} changed the server",

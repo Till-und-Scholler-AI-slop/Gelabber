@@ -11,10 +11,13 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { forums } from "../i18n/catalogs/forums.ts";
 import { useReadState } from "../messages/readState.ts";
+import { ModeratesHere } from "../messages/spoilers.ts";
+import { can } from "../servers/permissions.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useWriting } from "../servers/useWriting.ts";
 import { ForumCard } from "./ForumCard.tsx";
 import { NewPostDialog } from "./NewPostDialog.tsx";
+import { MediaGrid } from "./MediaGrid.tsx";
 import { listedPosts } from "./pages.ts";
 import { useForumPosts } from "./queries.ts";
 import {
@@ -46,7 +49,12 @@ export function ForumList({
   const filter = tags
     .filter((tag) => chosen.includes(tag.id))
     .map((tag) => tag.id);
-  const query = useForumPosts(forum.id, { sort, tags: filter });
+  const gallery = forum.kind === "media";
+  const query = useForumPosts(forum.id, {
+    sort,
+    tags: filter,
+    ...(gallery && { gallery }),
+  });
   const { pinned, posts } = listedPosts(query.data?.pages ?? []);
   const listed = [...pinned, ...posts];
   /** Nothing to sort or filter yet: the page only offers the first post. */
@@ -64,6 +72,7 @@ export function ForumList({
     return () => void listPlaces.set(forum.id, list.scrollTop);
   }, [forum.id]);
   const { canWrite, readOnlyNote } = useWriting(server, forum);
+  const mayPost = canWrite && (!gallery || can(server, "send_files"));
   const unread = (post: PostCard) =>
     rows
       ? (rows.find((row) => row.channel_id === post.id)?.mention_count ?? 0)
@@ -72,14 +81,14 @@ export function ForumList({
     <Button
       variant="primary"
       icon={<PlusIcon size={16} />}
-      disabled={!canWrite}
+      disabled={!mayPost}
       onClick={() => setWriting(true)}
     >
       {t("list.new")}
     </Button>
   );
   return (
-    <div ref={scroller} className="forum-list">
+    <div ref={scroller} className={`forum-list${gallery ? " is-gallery" : ""}`}>
       <div className="forum-list__column">
         {empty ? null : (
           <div className="forum-list__tools">
@@ -95,9 +104,11 @@ export function ForumList({
             />
           </div>
         )}
-        {canWrite ? null : (
+        {mayPost ? null : (
           <p className="ui-hint">
-            {readOnlyNote ?? tChat("composer.readOnly")}
+            {canWrite
+              ? t("list.noFiles")
+              : (readOnlyNote ?? tChat("composer.readOnly"))}
           </p>
         )}
         {tags.length > 0 && !empty ? (
@@ -130,6 +141,14 @@ export function ForumList({
               </>
             )}
           </div>
+        ) : gallery ? (
+          <ModeratesHere.Provider value={can(server, "manage_messages")}>
+            <MediaGrid
+              posts={listed}
+              unread={unread}
+              covered={forum.content_warning === "spoiler"}
+            />
+          </ModeratesHere.Provider>
         ) : (
           <ul className="forum-list__posts" aria-label={t("list.posts")}>
             {listed.map((post) => (
