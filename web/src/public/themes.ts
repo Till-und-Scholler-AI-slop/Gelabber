@@ -16,20 +16,22 @@ import { BUILTIN_THEMES, builtinTheme } from "../theme/presets.ts";
  * colours of roles and code, and not the font, which only the landing page's app takes over (`--app-font`). */
 const unused = /^(--color-|--font-|--radius-|--lr-role-|--lr-code-|--lr-font$)/;
 
-/** The parts of the pictured app that a theme's own sidebar text covers. */
-const SIDEBARS = ":is(.ga-rail, .ga-side, .lp-swatch-app i:first-child)";
-
 function variables(theme: ThemeDefinition): string[] {
   return Object.entries(themeVariables(theme))
     .filter(([name]) => !unused.test(name))
     .map(([name, value]) => `${name}:${value}`);
 }
 
+/** A theme's own sidebar text covers the sidebars of the pictured app, which
+ * has the page's theme, and of the theme's own swatch, but no other's. */
 function sidebarRule(theme: ThemeDefinition): string[] {
   const sidebars = sidebarPalette(theme);
   if (!sidebars) return [];
   const body = [...variables(sidebars), "color:var(--lr-text)"].join(";");
-  return [`[data-theme="${theme.id}"] ${SIDEBARS}{${body}}`];
+  const own = `[data-theme="${theme.id}"]`;
+  return [
+    `${own} :is(.ga-rail,.ga-side),.lp-swatch${own} i:first-child{${body}}`,
+  ];
 }
 
 function rules(id: string): string {
