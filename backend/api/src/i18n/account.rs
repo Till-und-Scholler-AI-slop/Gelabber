@@ -345,7 +345,9 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20 operator_messages.json  die offiziellen Nachrichten der Betreiber an dich\n\
                  \x20 join_requests.json      deine offenen Beitrittsanfragen mit ihrem Text und\n\
                  \x20                         die, die in den letzten 30 Tagen beantwortet\n\
-                 \x20                         wurden, wenn es welche gibt\n",
+                 \x20                         wurden, wenn es welche gibt\n\
+                 \x20 events.json             Events, die du erstellt hast oder bei denen du\n\
+                 \x20                         dabei bist, wenn es welche gibt\n",
             ),
             (
                 "Nachrichten",
@@ -391,6 +393,8 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20 operator_messages.json  the official messages the operators sent you\n\
                  \x20 join_requests.json      your open requests to join a server with their text,\n\
                  \x20                         and those answered in the last 30 days, if there\n\
+                 \x20                         are any\n\
+                 \x20 events.json             events you created or are going to, if there\n\
                  \x20                         are any\n",
             ),
             (
@@ -610,6 +614,7 @@ mod tests {
                 "feedback/",
                 "operator_messages.json",
                 "join_requests.json",
+                "events.json",
                 "servers/ ",
                 "RFC 3339",
             ] {
