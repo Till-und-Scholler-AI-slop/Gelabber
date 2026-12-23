@@ -1,0 +1,298 @@
+/// Marks within a run of text: `**`, `*`, `_`, `__`, `~~`, `||`, and what `Lexed` found.
+///
+/// The time grows with the length only. A mark that nothing closes is looked for once in each run
+/// at each depth, and there are `DEPTH_MOST` depths.
+namespace mark
+
+/// Marks inside deeper ones stay text.
+pub const DEPTH_MOST: u64 = 8
+
+/// A message reads everything. A profile's "about me" reads marks and links; blocks, tokens and
+/// `@everyone` stay as typed there.
+@derive(Copy, Eq)
+priv enum Reading { Message, Profile }
+
+/// A stretch of a run and where it is in the source. A quote is read without its line marks, so
+/// its run has one stretch for each line.
+@derive(Copy)
+priv struct Stretch { run: u64, source: u64 }
+
+struct Parser {
+    nodes: Vec<Node>
+    lexed: Lexed
+    /// Empty where the run is the source itself.
+    stretches: Vec<Stretch>
+    reading: Reading
+    /// Inside the text of a link, which shows no marks.
+    bare: bool
+}
+
+fn Parser.new(reading: Reading) -> Parser {
+    Parser { nodes: [], lexed: Lexed.new(), stretches: [], reading, bare: false }
+}
+
+// ---- nodes
+
+priv fn Parser.source(p: Parser, at: u64) -> u64 {
+    if p.stretches.is_empty() { return at }
+    let s = p.stretches[p.stretch(at)]
+    s.source + (at - s.run)
+}
+
+/// The place of the stretch that holds the byte.
+priv fn Parser.stretch(p: Parser, at: u64) -> u64 {
+    let low: u64 = 0
+    let high = p.stretches.len()
+    while low + 1 < high {
+        let mid = (low + high) / 2
+        if p.stretches[mid].run <= at { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// An end belongs to the byte before it, so that it does not run into the next line's mark.
+priv fn Parser.span(p: Parser, from: u64, to: u64) -> Span {
+    let start = p.source(from)
+    if to <= from { Span { from: start, to: start } } else { Span { from: start, to: p.source(to - 1) + 1 } }
+}
+
+/// Adds a node. Its `next` is right until something goes into it; then `close` sets it.
+fn Parser.open(mut p: Parser, kind: Kind, at: Span, inner: Span) -> u64 {
+    let n = p.nodes.len()
+    p.nodes.push(Node { kind, at, inner, next: n + 1 })
+    n
+}
+
+fn Parser.close(mut p: Parser, n: u64) { p.nodes[n].next = p.nodes.len() }
+
+/// Text as it stands, one node for each stretch of the source.
+priv fn Parser.text(mut p: Parser, from: u64, to: u64) {
+    let i = from
+    while i < to {
+        let end = to
+        if !p.stretches.is_empty() {
+            let n = p.stretch(i) + 1
+            if n < p.stretches.len() { end = std.num.min(to, p.stretches[n].run) }
+        }
+        let at = p.span(i, end)
+        let _ = p.open(.Text, at, at)
+        i = end
+    }
+}
+
+// ---- reading
+
+fn Parser.run(mut p: Parser, s: str, from: u64, to: u64) {
+    if from >= to { return }
+    p.lexed.read(s, from, to)
+    p.inline(s, from, to, 0)
+}
+
+@derive(Copy)
+priv struct Mark { kind: Kind, len: u64, bit: u32 }
+
+/// The marks that may open with this byte, the longer one first: `**` is bold before it is two
+/// italics.
+priv fn mark_at(s: str, i: u64, to: u64, short: bool) -> Option<Mark> {
+    let b = s.byte(i)
+    let double = i + 1 < to && s.byte(i + 1) == b
+    match b {
+        '*' => if short { .Some(Mark { kind: .Em, len: 1, bit: 1 }) } else if double { .Some(Mark { kind: .Strong, len: 2, bit: 2 }) } else { .None }
+        '_' => if short { .Some(Mark { kind: .Em, len: 1, bit: 4 }) } else if double { .Some(Mark { kind: .Underline, len: 2, bit: 8 }) } else { .None }
+        '~' => if double && !short { .Some(Mark { kind: .Strike, len: 2, bit: 16 }) } else { .None }
+        '|' => if double && !short { .Some(Mark { kind: .Spoiler, len: 2, bit: 32 }) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn Parser.inline(mut p: Parser, s: str, from: u64, to: u64, depth: u64) {
+    // Marks that nothing closes from here on: none does later either.
+    let open_ended: u32 = 0
+    let text = from
+    let i = from
+    while i < to {
+        let n = p.lexed.start(i)
+        if n > 0 {
+            let piece = p.lexed.pieces[n - 1]
+            if p.stays_text(piece.what) {
+                i = piece.at.to
+                continue
+            }
+            p.text(text, i)
+            p.piece(s, piece, depth)
+            i = piece.at.to
+            text = i
+            continue
+        }
+        let b = s.byte(i)
+        if b == '@' && p.reading == .Message && !p.bare {
+            let end = keyword_end(s, i, from, to)
+            if end > 0 {
+                p.text(text, i)
+                let at = p.span(i, end)
+                let _ = p.open(if end - i == 5 { .Here } else { .Everyone }, at, at)
+                i = end
+                text = i
+                continue
+            }
+        }
+        if depth < DEPTH_MOST && (b == '*' || b == '_' || b == '~' || b == '|') {
+            let end: u64 = 0
+            for short in [false, true] {
+                let .Some(m) = mark_at(s, i, to, short) else { continue }
+                if (open_ended & m.bit) != 0 || !opens(s, i, from, to, m) { continue }
+                let first = i + m.len
+                let close = closer(p.lexed, s, first, to, m)
+                if close == NOWHERE { open_ended |= m.bit }
+                if close == NOWHERE || close <= first { continue }
+                end = close + m.len
+                p.text(text, i)
+                if p.bare {
+                    p.inline(s, first, close, depth + 1)
+                } else {
+                    let node = p.open(m.kind, p.span(i, end), p.span(first, close))
+                    p.inline(s, first, close, depth + 1)
+                    p.close(node)
+                }
+                break
+            }
+            if end > 0 {
+                i = end
+                text = i
+                continue
+            }
+        }
+        i += 1
+    }
+    p.text(text, to)
+}
+
+/// What a profile leaves as typed, and backticks that nothing closes.
+priv fn Parser.stays_text(p: Parser, what: What) -> bool {
+    match what {
+        .Ticks => true
+        .Code { ticks } => p.reading == .Profile && ticks >= 3
+        .Token(_) => p.reading == .Profile
+        .Escape | .Link { .. } => false
+    }
+}
+
+priv fn Parser.piece(mut p: Parser, s: str, piece: Piece, depth: u64) {
+    let at = piece.at
+    match piece.what {
+        .Escape => p.text(at.from + 1, at.to)
+        .Ticks => p.text(at.from, at.to)
+        .Code { ticks } => {
+            let inner = code_inner(s, at.from + ticks, at.to - ticks)
+            if p.bare {
+                p.text(inner.from, inner.to)
+                return
+            }
+            let node = p.open(.Code, p.span(at.from, at.to), p.span(inner.from, inner.to))
+            p.text(inner.from, inner.to)
+            p.close(node)
+        }
+        .Token(kind) => {
+            // Its places are in the run, and the tree's are in the source.
+            let shown: Kind = match kind { .Emoji { id, name } => .Emoji { id, name: p.span(name.from, name.to) }, _ => kind }
+            let _ = p.open(shown, p.span(at.from, at.to), p.span(at.from, at.to))
+        }
+        .Link { to, label, quiet } => {
+            let shown = if label.len() > 0 { label } else { to }
+            if p.bare {
+                p.text(shown.from, shown.to)
+                return
+            }
+            let kind: Kind = .Link { to: p.span(to.from, to.to), quiet }
+            let node = p.open(kind, p.span(at.from, at.to), p.span(shown.from, shown.to))
+            if label.len() > 0 {
+                p.bare = true
+                p.inline(s, label.from, label.to, depth + 1)
+                p.bare = false
+            } else {
+                p.text(to.from, to.to)
+            }
+            p.close(node)
+        }
+    }
+}
+
+/// One space on each side is there to keep a backtick apart from the marks.
+priv fn code_inner(s: str, from: u64, to: u64) -> Span {
+    if to - from > 2 && s.byte(from) == ' ' && s.byte(to - 1) == ' ' && !is_blank(s, from, to) {
+        Span { from: from + 1, to: to - 1 }
+    } else {
+        Span { from, to }
+    }
+}
+
+priv fn is_blank(s: str, from: u64, to: u64) -> bool {
+    let i = from
+    while i < to {
+        let c = std.text.decode_char(s, i)
+        if !std.text.is_whitespace(c.c) { return false }
+        i += c.len
+    }
+    true
+}
+
+/// The end of `@everyone` or `@here` at `i`, or zero. Not inside an address or a longer word.
+priv fn keyword_end(s: str, i: u64, from: u64, to: u64) -> u64 {
+    let end = if stands(s, i + 1, to, "everyone") { i + 9 } else if stands(s, i + 1, to, "here") { i + 5 } else { return 0 }
+    if end < to && (is_word(std.text.decode_char(s, end).c) || s.byte(end) == '@' || s.byte(end) == '-') { return 0 }
+    if i > from {
+        let before = char_before(s, i)
+        if is_word(before) || before == '@' || before == '/' || before == '-' { return 0 }
+    }
+    end
+}
+
+priv fn is_word(c: std.text.Char) -> bool { c == '_' || std.text.is_alphanumeric(c) }
+
+priv fn is_space_at(s: str, i: u64) -> bool { std.text.is_whitespace(std.text.decode_char(s, i).c) }
+
+priv fn opens(s: str, i: u64, from: u64, to: u64, m: Mark) -> bool {
+    let next = i + m.len
+    if next >= to { return false }
+    if m.len == 2 { return true }
+    if is_space_at(s, next) { return false }
+    s.byte(i) == '*' || i == from || !is_word(char_before(s, i))
+}
+
+priv const NOWHERE: u64 = 18446744073709551615
+
+/// Where the mark closes that stands before `from`.
+priv fn closer(l: Lexed, s: str, from: u64, to: u64, m: Mark) -> u64 {
+    let b = s.byte(from - 1)
+    let j = from
+    while j < to {
+        let end = l.end(j)
+        if end > j {
+            j = end
+            continue
+        }
+        if s.byte(j) != b {
+            j += 1
+            continue
+        }
+        let run = j
+        while run < to && s.byte(run) == b { run += 1 }
+        if m.len == 2 {
+            if run - j < 2 {
+                j += 1
+                continue
+            }
+            // `***a***`: the outer bold closes on the last two.
+            return if b == '*' || b == '_' { run - 2 } else { j }
+        }
+        if run - j > 1 {
+            // Two of them inside an italic are a mark of their own.
+            j = run
+            continue
+        }
+        let apart = if b == '*' { j > from && std.text.is_whitespace(char_before(s, j)) } else { j + 1 < to && is_word(std.text.decode_char(s, j + 1).c) }
+        if !apart { return j }
+        j += 1
+    }
+    NOWHERE
+}

@@ -1,0 +1,196 @@
+/// The corners of the syntax, and texts written to break the parser.
+namespace mark
+
+@derive(Eq, Show)
+struct Edge { source: str, tree: str }
+
+priv fn edges() -> Vec<Edge> {
+    [
+        Edge { source: "a **open", tree: "\"a **open\"" }
+        Edge { source: "a * b * c", tree: "\"a * b * c\"" }
+        Edge { source: "a ****", tree: "\"a ****\"" }
+        Edge { source: "_snake_case_ x", tree: "em[\"snake_case\"] \" x\"" }
+        Edge { source: "a_b_", tree: "\"a_b_\"" }
+        Edge { source: "a * a*", tree: "\"a * a*\"" }
+        Edge { source: "C:\\Users\\n", tree: "\"C:\\\\Users\\\\n\"" }
+        Edge { source: "\\*not\\* \\|\\|y||", tree: "\"*not* ||y||\"" }
+        Edge { source: "``a ` b``", tree: "code(\"a ` b\")" }
+        Edge { source: "*a `*` b*", tree: "em[\"a \" code(\"*\") \" b\"]" }
+        Edge { source: "` a `", tree: "code(\"a\")" }
+        Edge { source: "` <b>`", tree: "code(\" <b>\")" }
+        Edge { source: "`   `", tree: "code(\"   \")" }
+        Edge { source: "*a \\`b*", tree: "em[\"a `b\"]" }
+        Edge { source: "~~a~~~", tree: "strike[\"a\"] \"~\"" }
+        Edge { source: "a**b**c a||d||", tree: "\"a\" strong[\"b\"] \"c a\" spoiler[\"d\"]" }
+        Edge { source: "*go https://a.example/x*y now*", tree: "em[\"go \" link(https://a.example/x*y \"https://a.example/x*y\") \" now\"]" }
+        Edge { source: "**https://a.example/**", tree: "strong[link(https://a.example/ \"https://a.example/\")]" }
+        Edge { source: "||https://a.example||", tree: "spoiler[link(https://a.example/ \"https://a.example\")]" }
+        Edge { source: "*https://a.example?*", tree: "em[link(https://a.example/ \"https://a.example\") \"?\"]" }
+        Edge { source: "https://a.example|/x", tree: "\"https://a.example|/x\"" }
+        Edge { source: "(http://a.b/(c)))]", tree: "\"(\" link(http://a.b/(c) \"http://a.b/(c)\") \"))]\"" }
+        Edge { source: "https://a.example/[c]]", tree: "link(https://a.example/[c] \"https://a.example/[c]\") \"]\"" }
+        Edge { source: "https://a.example\u{A0}x", tree: "link(https://a.example/ \"https://a.example\") \"\u{A0}x\"" }
+        Edge { source: "xhttps://a.example", tree: "\"xhttps://a.example\"" }
+        Edge { source: "<https://:80>", tree: "\"<https://:80>\"" }
+        Edge { source: "<https://a.example/*> *b*", tree: "quietlink(https://a.example/* \"https://a.example/*\") \" \" em[\"b\"]" }
+        Edge { source: "<mailto:a@b.example>", tree: "quietlink(mailto:a@b.example \"mailto:a@b.example\")" }
+        Edge { source: "[x](javascript:alert(1)) <javascript:alert(1)>", tree: "\"[x](javascript:alert(1)) <javascript:alert(1)>\"" }
+        Edge { source: "<script>a</script> <data:text/html,hi>", tree: "\"<script>a</script> <data:text/html,hi>\"" }
+        Edge { source: "<@nope> <@!7> <@7", tree: "\"<@nope> <@!7> <@7\"" }
+        Edge { source: "1 < 2 <@7>!", tree: "\"1 < 2 \" mention(7) \"!\"" }
+        Edge { source: "hey @everyone, (@here)", tree: "\"hey \" everyone \", (\" here \")\"" }
+        Edge { source: "**@here**", tree: "strong[here]" }
+    ]
+}
+
+test "marks, links and names read right at their edges" {
+    for e in edges() {
+        let got = tree(parse(e.source), e.source)
+        let want = "paragraph[${e.tree}]"
+        if got != want { dbg("${e.source}\n  got  $got\n  want $want") }
+        assert got == want
+    }
+}
+
+test "@everyone calls nobody inside a word, an address or code" {
+    for src in [
+        "a@everyone", "@@here", "x-@here", "@everyones", "@here_", "@here-now", "`@everyone`", "\\@everyone"
+        "mail@here.example", "mastodon.social/@here", "https://mastodon.social/@here", "https://a.example/?to=@everyone"
+    ] {
+        let m = parse(src).mentions()
+        if m.everyone || m.here { dbg(src.clone()) }
+        assert !m.everyone && !m.here
+    }
+}
+
+test "blocks keep the text around them" {
+    let cases: Vec<Edge> = [
+        Edge { source: "a```b```c", tree: "paragraph[\"a\"] codeblock( \"b\") paragraph[\"c\"]" }
+        Edge { source: "\\```no code```", tree: "paragraph[\"```no code```\"]" }
+        Edge { source: "```ts\nopen", tree: "paragraph[\"```ts\\nopen\"]" }
+        Edge { source: "```\nhttps://a.example <@7> > q\n```", tree: "codeblock( \"https://a.example <@7> > q\")" }
+        Edge { source: "x\n> q\ny", tree: "paragraph[\"x\"] quote[\"q\"] paragraph[\"y\"]" }
+        Edge { source: "x\n>>> all\nof it", tree: "paragraph[\"x\"] quote[\"all\\nof it\"]" }
+        Edge { source: ">no quote", tree: "paragraph[\">no quote\"]" }
+        Edge { source: "a\n\nb", tree: "paragraph[\"a\\n\\nb\"]" }
+    ]
+    for e in cases {
+        let got = tree(parse(e.source), e.source)
+        if got != e.tree { dbg("${e.source}\n  got  $got\n  want ${e.tree}") }
+        assert got == e.tree
+    }
+}
+
+test "spoilers stay hidden in excerpts, copies and lists, and the rest stays" {
+    assert mask_spoilers("**a** ||b|| `||` ||\n```\nc || d\n```\n|| e ||f") == "**a** ▒▒▒ `||` ▒▒▒ e ||f"
+    assert excerpt("sag ||Snape **stirbt**|| nicht, <@7>", REPLY_MOST) == "sag ▒▒▒ nicht, <@7>"
+    assert excerpt("**abc** d||ef||", 4) == "abc…"
+    assert excerpt("ab<@123456>cd", 3) == "ab<@123456>…"
+    assert short_lines("a\n\nb\n- c\n- d", AsTyped {}) == "a\nb\nc…"
+}
+
+/// Pieces that open, close and break marks.
+priv fn pieces() -> Vec<str> {
+    [
+        "*", "**", "_", "__", "~~", "||", "`", "```", "\\", "\n", " ", "a", "ä", "🙂", "<", ">", "[", "](", ")", "(", "> ", ">>> "
+        "- ", "  - ", "1. ", "# ", "-# ", "https://a.b", "http://", "/", "?", "<@7>", "<@&7>", "<#7>", "<:ab:7>", "<t:1:R>"
+        "@here", "@", "|", "mailto:a@b", "\u{A0}", "\u{200B}", "```ts\n", ":ab:", ":)"
+    ]
+}
+
+priv fn random_text(mut t: std.Tape, most: u64) -> str {
+    let src = ""
+    let all = pieces()
+    for _ in 0..t.pick(most) { src.push(all[t.pick(all.len())]) }
+    src
+}
+
+/// What a client relies on when it draws a tree over its source: nodes lie inside each other, texts
+/// come in reading order, nothing cuts a character in two, and the depth has an end.
+priv fn is_sound(d: Doc, src: str) -> bool {
+    let ends: Vec<u64> = []
+    let shown: u64 = 0
+    for i in 0..d.nodes.len() {
+        let n = d.nodes[i]
+        while !ends.is_empty() && ends[ends.len() - 1] <= i { ends.truncate(ends.len() - 1) }
+        let within = ends.is_empty() || n.next <= ends[ends.len() - 1]
+        let nested = n.next > i && n.next <= d.nodes.len() && within && ends.len() <= DEEPEST
+        let ordered = n.at.from <= n.inner.from && n.inner.from <= n.inner.to && n.inner.to <= n.at.to && n.at.to <= src.len()
+        if !nested || !ordered { return false }
+        for at in [n.at.from, n.at.to, n.inner.from, n.inner.to] { if !src.is_char_boundary(at) { return false } }
+        ends.push(n.next)
+        if n.kind is .Text {
+            if n.at.from < shown || n.next != i + 1 { return false }
+            shown = n.at.to
+        }
+        if n.kind is .Link { .. } && d.address(i, src).is_empty() { return false }
+    }
+    true
+}
+
+/// A list in a list in a spoiler, the marks inside it, and the text of a link.
+priv const DEEPEST: u64 = DEPTH_MOST + 6
+
+test "any text gives a sound tree" {
+    verify.property(seed: 1, trials: 20000) { mut t =>
+        let src = random_text(mut t, 40)
+        is_sound(parse(src), src) && is_sound(parse_profile(src), src)
+    }
+}
+
+test "the strokes of a draft lie one after the other and leave nothing out" {
+    verify.property(seed: 2, trials: 10000) { mut t =>
+        let src = random_text(mut t, 40)
+        let at: u64 = 0
+        for s in draft_look(src, [], true).strokes { at = if s.at.from == at && s.at.to > at { s.at.to } else { std.u64.MAX } }
+        at == src.len()
+    }
+}
+
+test "what a spoiler holds is in no excerpt" {
+    verify.property(seed: 3, trials: 10000) { mut t =>
+        let src = "${random_text(mut t, 12)}||SECRET||${random_text(mut t, 12)}"
+        let d = parse(src)
+        let hidden = false
+        let to: u64 = 0
+        for i in 0..d.nodes.len() {
+            let n = d.nodes[i]
+            if n.kind is .Spoiler || n.kind is .SpoilerBlock { to = std.num.max(to, n.next) }
+            if n.kind is .Text && i < to && src[n.at.from..n.at.to].contains("SECRET") { hidden = true }
+        }
+        let all = "${plain_text(src, AsTyped {})} ${mask_spoilers(src)} ${excerpt(src, POST_MOST)}"
+        !hidden || !all.contains("SECRET")
+    }
+}
+
+/// For 8,000 bytes. The slowest text needs some 1,000 steps for each byte, and a parser that read
+/// the rest again for each opening mark would need many times that.
+@budget(max_steps: 12000000)
+priv fn parse_in_budget(src: str) -> u64 { parse(src).nodes.len() }
+
+test "a text written to be slow takes no longer than others of its length" {
+    for unit in [
+        "*a ", "_a ", "**", "*a", "`", "`` ` ", "[", "[a](https://a.b ", "*a [b](https://a.b/) ", "*a _b ~~c ||d **e __f "
+        "https://", "https://a|/", "https://a|?", "https://a.b/(", "http", "<https://", "<@", "<:a", "> ", "> *a\n", "- a\n", "```\n"
+        "||```a", "\\", "\\*", "|| ", "***a** ", "@everyone", "[<", "(", "[a](", "1. a\n  - b\n", "\n"
+    ] {
+        assert parse_in_budget(unit.repeat(8000 / unit.len())) < 9000
+    }
+    let brackets = "||**__~~*_http://a.b/${")".repeat(7900)} _*~~__**||"
+    assert parse_in_budget(brackets) > 1
+}
+
+/// A usual message.
+pub fn bench_parse(mut b: std.perf.Bencher) -> u64 {
+    let src = "Hi <@7>, kommt ihr **heute Abend** um <t:1767200400:t> in <#12>? 🙂 Alles steht in https://a.example/plan?x=1 ||nur *vielleicht*||"
+    let n: u64 = 0
+    while b.step() { n = n.wrapping_add(parse(src).nodes.len()) }
+    n
+}
+
+pub fn bench_excerpt(mut b: std.perf.Bencher) -> u64 {
+    let src = "Hi <@7>, kommt ihr **heute Abend** um <t:1767200400:t> in <#12>? 🙂 Alles steht in https://a.example/plan?x=1 ||nur *vielleicht*||"
+    let n: u64 = 0
+    while b.step() { n = n.wrapping_add(excerpt(src, REPLY_MOST).len()) }
+    n
+}

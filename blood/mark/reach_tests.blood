@@ -1,0 +1,41 @@
+/// Tests of what a text reaches, and of emoji.
+namespace mark
+
+priv fn shown_links(src: str, most: u64) -> str {
+    let out = ""
+    for l in parse(src).links(src, most) { out.push("${l.address}${if l.hidden { " hidden" } else { "" }}${if l.quiet { " quiet" } else { "" }}\n") }
+    out
+}
+
+test "names people and roles once each, and nobody in code, links and escapes" {
+    let src = "<@7> <@&3> <@8> <@7> `<@9>` \\<@10> [<@11>](https://a.example) ||<@12>|| @here\n```\n<@13> @everyone\n```"
+    let m = parse(src).mentions()
+    let ids: Vec<i64> = []
+    for p in m.people { ids.push(p.n) }
+    assert(ids == [7, 8, 11, 12])
+    assert(m.roles == [model.Id<model.Role> { n: 3 }])
+    assert(m.here && !m.everyone && m.named == 5 && !m.left_out)
+}
+
+test "calls at most a hundred people and says that some are left out" {
+    let src = ""
+    for i in 0..130 { src.push("<@${200 - i}><@${200 - i}> ") }
+    let m = parse(src).mentions()
+    assert(m.people.len() == CALLED_MOST && m.people[0].n == 200 && m.people[99].n == 101)
+    assert(m.named == 130 && m.left_out)
+}
+
+test "gives three links a card, and covers one that is only in spoilers" {
+    let src = "https://a.example <https://b.example> ||https://c.example|| `https://d.example` https://a.example https://e.example https://f.example"
+    let all: Vec<str> = []
+    for l in parse(src).previews(src) { all.push(if l.hidden { "hidden ${l.address}" } else { l.address.clone() }) }
+    assert(all == ["https://a.example/", "hidden https://c.example/", "https://e.example/"])
+}
+
+test "links once in the open and once in a spoiler are not hidden" {
+    let src = "||https://a.example https://b.example\n```\nc\n```|| https://a.example <https://b.example> <mailto:mail@b.example>"
+    assert(shown_links(src, 9) == "https://a.example/\nhttps://b.example/\nmailto:mail@b.example quiet\n")
+    assert(shown_links(src, 1) == "https://a.example/\n")
+    let cards = parse(src).previews(src)
+    assert(cards.len() == 2 && !cards[0].hidden && cards[1].hidden)
+}

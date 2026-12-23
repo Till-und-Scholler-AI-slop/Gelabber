@@ -1,0 +1,368 @@
+/// Code blocks, quotes, headings, small text and lists: what a whole line is, or several.
+namespace mark
+
+/// A message as a tree.
+pub fn parse(src: str) -> Doc {
+    let p = Parser.new(.Message)
+    p.parts(src, 0, src.len(), false)
+    Doc { nodes: std.mem.replace(mut p.nodes, []) }
+}
+
+/// The text a person writes about themselves: one paragraph with marks and links.
+pub fn parse_profile(src: str) -> Doc {
+    let p = Parser.new(.Profile)
+    if !src.is_empty() {
+        let all = Span { from: 0, to: src.len() }
+        let node = p.open(.Paragraph, all, all)
+        p.run(src, 0, src.len())
+        p.close(node)
+    }
+    Doc { nodes: std.mem.replace(mut p.nodes, []) }
+}
+
+// ---- code blocks, and spoilers around them
+
+priv const FENCE: str = "```"
+
+@derive(Copy)
+priv struct Fence { lang: Span, code: Span, end: u64 }
+
+/// Finds code blocks. Remembers when no further ``` comes, so that nothing is searched twice.
+@derive(Copy)
+priv struct Fences { over: bool }
+
+/// The code block that begins at `i`.
+priv fn Fences.at(mut f: Fences, s: str, i: u64, to: u64) -> Option<Fence> {
+    if f.over || !stands(s, i, to, FENCE) { return .None }
+    let open = i + 3
+    let close = s.find_from(FENCE, open) catch { NotFound { .. } => to }
+    if close + 3 > to {
+        f.over = true
+        return .None
+    }
+    let lang = Span { from: open, to: lang_end(s, open, close) }
+    let code = Span { from: if lang.len() > 0 { lang.to + 1 } else { open }, to: close }
+    if code.from < code.to && s.byte(code.from) == '\n' { code.from += 1 }
+    if code.from < code.to && s.byte(code.to - 1) == '\n' { code.to -= 1 }
+    if is_blank(s, code.from, code.to) { return .None }
+    .Some(Fence { lang, code, end: close + 3 })
+}
+
+/// The name of a language stands alone on the first line.
+priv fn lang_end(s: str, from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to && i - from < 33 && is_lang(s.byte(i)) { i += 1 }
+    if i - from <= 32 && i < to && s.byte(i) == '\n' { i } else { from }
+}
+
+priv fn is_lang(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '+' || b == '#' || b == '.' || b == '-' }
+
+/// Cuts the source at its code blocks and at the spoilers that hold some.
+priv fn Parser.parts(mut p: Parser, s: str, start: u64, to: u64, hidden: bool) {
+    if !s.contains(FENCE) {
+        p.lines(s, start, to)
+        return
+    }
+    let fences = Fences { over: false }
+    let lexed = Lexed.new()
+    let spoilers = !hidden && s.contains("||")
+    if spoilers { lexed.read(s, start, to) }
+    let from = start
+    let i = start
+    // Where the code or link around `i` ends: no spoiler opens in it.
+    let inside = start
+    while i < to {
+        if s.byte(i) == '\\' && i + 1 < to {
+            i = std.num.max(i + 1 + std.text.decode_char(s, i + 1).len, i)
+            continue
+        }
+        if fences.at(s, i, to) is .Some(f) {
+            p.before(s, from, i)
+            let node = p.open(.CodeBlock { lang: f.lang }, Span { from: i, to: f.end }, f.code)
+            let _ = p.open(.Text, f.code, f.code)
+            p.close(node)
+            i = after_block(s, f.end, to)
+            from = i
+            continue
+        }
+        if spoilers && i >= inside {
+            inside = lexed.end(i)
+            if inside == i && stands(s, i, to, "||") {
+                match spoiler_at(lexed, mut fences, s, i, to) {
+                    .None => spoilers = false
+                    .Some(found) => {
+                        if found.code {
+                            p.before(s, from, i)
+                            let inner = Span { from: i + 2, to: found.end - 2 }
+                            let node = p.open(.SpoilerBlock, Span { from: i, to: found.end }, inner)
+                            p.parts(s, inner.from, inner.to, true)
+                            p.close(node)
+                            i = after_block(s, found.end, to)
+                            from = i
+                            continue
+                        }
+                        if found.end > i + 4 {
+                            // It holds no block. The marks within the line hide it.
+                            i = found.end
+                            continue
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    p.lines(s, from, to)
+}
+
+/// The text before a block, without the line break beside it.
+priv fn Parser.before(mut p: Parser, s: str, from: u64, to: u64) {
+    p.lines(s, from, if to > from && s.byte(to - 1) == '\n' { to - 1 } else { to })
+}
+
+priv fn after_block(s: str, end: u64, to: u64) -> u64 { if end < to && s.byte(end) == '\n' { end + 1 } else { end } }
+
+@derive(Copy)
+priv struct Cover { end: u64, code: bool }
+
+/// Where the spoiler ends that opens at `i`, and whether a code block is in it.
+priv fn spoiler_at(l: Lexed, mut fences: Fences, s: str, i: u64, to: u64) -> Option<Cover> {
+    let code = false
+    let j = i + 2
+    while j < to {
+        if fences.at(s, j, to) is .Some(f) {
+            code = true
+            j = f.end
+        } else if stands(s, j, to, "||") {
+            return .Some(Cover { end: j + 2, code })
+        } else {
+            j = std.num.max(l.end(j), j + 1)
+        }
+    }
+    .None
+}
+
+// ---- lines
+
+@derive(Copy)
+priv enum Line {
+    Plain
+    Quote
+    /// The rest of the text is a quote too.
+    QuoteAll
+    Heading(u64)
+    Small
+    /// `first` is below zero for a dot.
+    Item { nested: bool, first: i64 }
+}
+
+/// A line and where its text begins after the mark.
+@derive(Copy)
+priv struct Row { line: Line, at: Span, text: u64 }
+
+/// What the line is, looking at nothing but the line.
+priv fn row(s: str, from: u64, to: u64) -> Row {
+    let at = Span { from, to }
+    if stands(s, from, to, ">>> ") { return Row { line: .QuoteAll, at, text: from + 4 } }
+    if stands(s, from, to, "> ") { return Row { line: .Quote, at, text: from + 2 } }
+    let plain = Row { line: .Plain, at, text: from }
+    if from >= to { return plain }
+    let i = from
+    if s.byte(i) == '#' {
+        while i < to && s.byte(i) == '#' { i += 1 }
+        let text = after_spaces(s, i, to)
+        return if i - from <= 3 && text > 0 { Row { line: .Heading(i - from), at, text } } else { plain }
+    }
+    if stands(s, from, to, "-# ") {
+        let text = after_spaces(s, from + 2, to)
+        return if text > 0 { Row { line: .Small, at, text } } else { plain }
+    }
+    while i < to && (s.byte(i) == ' ' || s.byte(i) == '\t') { i += 1 }
+    let nested = i > from
+    if i >= to { return plain }
+    if s.byte(i) == '-' || s.byte(i) == '*' {
+        let text = after_spaces(s, i + 1, to)
+        return if text > 0 { Row { line: .Item { nested, first: 0 - 1 }, at, text } } else { plain }
+    }
+    let n = number_at(s, i, to, 9)
+    if n.end == 0 || n.end >= to || s.byte(n.end) != '.' { return plain }
+    let text = after_spaces(s, n.end + 1, to)
+    if text > 0 { Row { line: .Item { nested, first: n.value }, at, text } } else { plain }
+}
+
+/// Where the text begins after at least one space, or zero.
+priv fn after_spaces(s: str, from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to && s.byte(i) == ' ' { i += 1 }
+    if i == from || i >= to { 0 } else { i }
+}
+
+/// The lists that are open while the lines go by.
+@derive(Copy)
+priv struct Lists {
+    list: Option<OpenList> = .None
+    item: u64 = 0
+    sub: Option<OpenList> = .None
+}
+
+@derive(Copy)
+priv struct OpenList { node: u64, dots: bool }
+
+priv fn Parser.lines(mut p: Parser, s: str, from: u64, to: u64) {
+    if from >= to { return }
+    let held = held_lines(s, from, to)
+    let lists = Lists {}
+    // Lines of one paragraph or one quote wait here until another kind of line comes.
+    let wait: Vec<Row> = []
+    let n: u64 = 0
+    let i = from
+    while i <= to {
+        let end = line_end(s, i, to)
+        let r = row(s, i, end)
+        if r.line is .QuoteAll {
+            r.at.to = to
+            end = to
+        }
+        let quote = r.line is .Quote || r.line is .QuoteAll
+        if !quote && n < held.len() && held[n] { r = Row { line: .Plain, at: r.at, text: i } }
+        // An indented item belongs to the one above it, and without one it is text.
+        if r.line is .Item { nested: true, .. } && (lists.list is .None || !wait.is_empty()) { r = Row { line: .Plain, at: r.at, text: i } }
+        if r.line is .Plain || quote {
+            if !wait.is_empty() && (wait[0].line is .Plain) == quote { p.flush(s, mut wait) }
+            p.end_lists(mut lists)
+            wait.push(r)
+        } else {
+            p.flush(s, mut wait)
+            p.marked(s, r, mut lists)
+        }
+        n += 1
+        i = end + 1
+    }
+    p.flush(s, mut wait)
+    p.end_lists(mut lists)
+}
+
+priv fn line_end(s: str, from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to && s.byte(i) != '\n' { i += 1 }
+    i
+}
+
+/// Writes the waiting lines as one paragraph or quote.
+priv fn Parser.flush(mut p: Parser, s: str, mut wait: Vec<Row>) {
+    if wait.is_empty() { return }
+    let at = Span { from: wait[0].at.from, to: wait[wait.len() - 1].at.to }
+    if wait[0].line is .Plain {
+        if at.len() > 0 {
+            let node = p.open(.Paragraph, at, at)
+            p.run(s, at.from, at.to)
+            p.close(node)
+        }
+        wait.clear()
+        return
+    }
+    let text = ""
+    let stretches: Vec<Stretch> = []
+    for r in wait {
+        if !stretches.is_empty() { text.push("\n") }
+        stretches.push(Stretch { run: text.len(), source: r.text })
+        text.push(s[r.text..r.at.to])
+    }
+    let node = p.open(.Quote, at, Span { from: wait[0].text, to: at.to })
+    p.stretches = stretches
+    p.run(text, 0, text.len())
+    p.stretches.clear()
+    p.close(node)
+    wait.clear()
+}
+
+/// A heading, small text or an item of a list.
+priv fn Parser.marked(mut p: Parser, s: str, r: Row, mut lists: Lists) {
+    let inner = Span { from: r.text, to: r.at.to }
+    let .Item { nested, first } = r.line else {
+        p.end_lists(mut lists)
+        let kind: Kind = match r.line { .Heading(level) => .Heading(level), _ => .Small }
+        let node = p.open(kind, r.at, inner)
+        p.run(s, inner.from, inner.to)
+        p.close(node)
+        return
+    }
+    let dots = first < 0
+    if !nested {
+        p.end_sub(mut lists)
+        if lists.list is .Some(open) {
+            p.close(lists.item)
+            if open.dots != dots {
+                p.close(open.node)
+                lists.list = .None
+            }
+        }
+        if lists.list is .None { lists.list = .Some(OpenList { node: p.open(.List { first }, r.at, r.at), dots }) }
+        lists.item = p.open(.Item, r.at, inner)
+        p.run(s, inner.from, inner.to)
+        p.reach(lists.list, r.at.to)
+        return
+    }
+    if lists.sub is .Some(open) { if open.dots != dots { p.end_sub(mut lists) } }
+    if lists.sub is .None { lists.sub = .Some(OpenList { node: p.open(.List { first }, r.at, r.at), dots }) }
+    let node = p.open(.Item, r.at, inner)
+    p.run(s, inner.from, inner.to)
+    p.close(node)
+    p.reach(lists.sub, r.at.to)
+    p.reach(lists.list, r.at.to)
+}
+
+/// The list goes on to here.
+priv fn Parser.reach(mut p: Parser, list: Option<OpenList>, to: u64) {
+    if list is .Some(open) {
+        p.nodes[open.node].at.to = to
+        p.nodes[open.node].inner.to = to
+    }
+}
+
+priv fn Parser.end_sub(mut p: Parser, mut lists: Lists) {
+    if lists.sub is .Some(open) { p.close(open.node) }
+    lists.sub = .None
+}
+
+priv fn Parser.end_lists(mut p: Parser, mut lists: Lists) {
+    p.end_sub(mut lists)
+    if lists.list is .Some(open) {
+        p.close(lists.item)
+        p.close(open.node)
+    }
+    lists.list = .None
+}
+
+/// The lines that share a spoiler or a piece of code with another line. They stay text: cut into a
+/// block of its own, such a line would show what the spoiler hides. Empty where there are none.
+priv fn held_lines(s: str, from: u64, to: u64) -> Vec<bool> {
+    let held: Vec<bool> = []
+    let lines: u64 = 1
+    let hides = false
+    for i in from..to {
+        let b = s.byte(i)
+        if b == '\n' { lines += 1 }
+        if b == '`' || b == '|' { hides = true }
+    }
+    if lines == 1 || !hides { return held }
+    for _ in 0..lines { held.push(false) }
+    let lexed = Lexed.new()
+    lexed.read(s, from, to)
+    let spoilers = true
+    let line: u64 = 0
+    let i = from
+    while i < to {
+        let end = lexed.end(i)
+        if spoilers && end == i && stands(s, i, to, "||") {
+            let close = closer(lexed, s, i + 2, to, Mark { kind: .Spoiler, len: 2, bit: 0 })
+            if close == NOWHERE { spoilers = false } else if close > i + 2 { end = close + 2 }
+        }
+        if end == i { end = i + 1 }
+        let first = line
+        for k in i..end { if s.byte(k) == '\n' { line += 1 } }
+        if line > first && (s.byte(i) == '`' || s.byte(i) == '|') { for n in first..=line { held[n] = true } }
+        i = end
+    }
+    held
+}

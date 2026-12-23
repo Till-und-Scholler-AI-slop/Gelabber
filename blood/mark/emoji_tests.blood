@@ -1,0 +1,94 @@
+/// Tests of emoji, with and without their names.
+namespace mark
+
+priv fn table() -> EmojiTable { EmojiTable.read(EMOJI_DATA) }
+
+priv fn only(src: str) -> bool { is_only_emoji(parse(src), src, [7]) }
+
+priv fn repeated(s: str, n: u64) -> str {
+    let out = ""
+    for _ in 0..n { out.push(s) }
+    out
+}
+
+test "every emoji of the list in every tone is one emoji, and any two are two" {
+    let t = table()
+    assert(t.groups.len() == 9 && t.rows.len() > 1800)
+    let count: u64 = 0
+    let last = "🙂"
+    for r in t.rows {
+        assert(emoji_end(r.emoji, 0) == r.emoji.len())
+        let both = "${last}${r.emoji}"
+        assert(emoji_end(both, 0) == last.len())
+        last = r.emoji.clone()
+        count += 1
+        for v in r.variants(.German) {
+            assert(emoji_end(v.emoji, 0) == v.emoji.len())
+            count += 1
+        }
+    }
+    assert(count > 3700)
+}
+
+test "letters, digits, lone tones and lone flag letters are no emoji" {
+    for s in ["a", "1", "#", "©", "™", "\u{1F3FD}", "\u{1F1E9}", "ä", "\u{200D}", "\u{FE0F}", "", "漢"] {
+        assert(emoji_in(s).is_empty())
+    }
+    assert(emoji_in("a🙂1️⃣ 🇩🇪🇩!") == [Span { from: 1, to: 5 }, Span { from: 5, to: 12 }, Span { from: 13, to: 21 }])
+}
+
+test "one to 27 emoji and nothing else are drawn large" {
+    for s in ["🙂", " 🙂\n👩‍👩‍👧 ", "<:party:7>", "🇩🇪<:party:7>👍🏽", repeated("🙂", 27)] { assert(only(s)) }
+    for s in ["", " ", "a", "🙂!", "**🙂**", "||🙂||", "`🙂`", "# 🙂", "> 🙂", "- 🙂", "<:gone:8>", "<@7>", repeated("🙂", 28)] {
+        assert(!only(s))
+    }
+}
+
+test "the picker finds emoji by words in both languages and by tone" {
+    let t = table()
+    assert(t.find("", .German, 0).len() == t.rows.len())
+    assert(t.find("daumen hoch", .German, 0)[0] == Glyph { emoji: "👍", name: "Daumen hoch" })
+    assert(t.find("thumbs up", .English, 3)[0].emoji == "👍🏽")
+    let dark = t.find("daumen hoch dunkle", .German, 0)
+    assert(dark == [Glyph { emoji: "👍🏿", name: "Daumen hoch: dunkle Hautfarbe" }])
+    assert(t.find("👍🏿", .German, 0)[0].emoji == "👍🏿")
+    assert(t.find("xyzzy", .German, 0).is_empty())
+}
+
+test "suggests used emoji first, then by whole name, start and search word" {
+    let t = table()
+    assert(t.suggest("h", [], 8).is_empty())
+    let plain = t.suggest("heart", [], 8)
+    assert(plain.len() == 8)
+    let last = plain[7]
+    let used = t.suggest("heart", [t.rows[last].emoji.clone()], 8)
+    assert(used[0] == last && used[1] == plain[0])
+    assert(t.rows[t.suggest("thumbs_up", [], 1)[0]].emoji == "👍")
+    assert(t.rows[t.suggest("DAUMEN_H", [], 1)[0]].emoji == "👍")
+}
+
+test "turns names and smileys into emoji, and leaves code, addresses and escapes alone" {
+    let t = table()
+    let own: Vec<OwnEmoji> = [OwnEmoji { id: 7, name: "Party" }]
+    let cases: Vec<(str, str)> = [
+        (":thumbs_up: **:daumen_hoch:**", "👍 **👍**")
+        (":party:!", "<:Party:7>!")
+        ("`:party:` \\:party: https://a.example/:party: <:xy:9>", "`:party:` \\:party: https://a.example/:party: <:xy:9>")
+        ("12:30:45 a:party: ::party: :nothing:", "12:30:45 a:party: ::party: :nothing:")
+        (":) a:) :D, <3 ;)x (:()", "🙂 a:) 😄, ❤️ ;)x (:()")
+        ("[:party:](https://a.example)", "[<:Party:7>](https://a.example)")
+    ]
+    for (src, want) in cases {
+        let got = t.convert(src, .German, own, true)
+        if got != want { dbg(got.clone()) }
+        assert(got == want)
+    }
+    assert(t.convert(":) :party:", .German, own, false) == ":) <:Party:7>")
+    assert(t.convert(":daumen_hoch:", .English, [], false) == ":daumen_hoch:")
+}
+
+test "a reaction is exactly one emoji of the list" {
+    let t = table()
+    for s in ["👍", "👍🏽", "❤️", "👩🏻‍🤝‍👨🏿", "🇩🇪", "1️⃣", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"] { assert(t.has(s)) }
+    for s in ["", "a", "👍👍", "🙂🏽", "🇦🇦", "👍 ", "👩‍🙂", "❤"] { assert(!t.has(s)) }
+}

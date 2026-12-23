@@ -1,6 +1,6 @@
 Workspace {
     members: [
-        "model", "rights", "srv/*", "app/*", "host/*"
+        "model", "rights", "mark", "srv/*", "app/*", "host/*"
         "tools/progress", "tools/testkit"
         "third/quic", "third/h3", "third/abi"
         "third/ui", "third/ui/app", "third/ui/authority", "third/ui/desktop", "third/ui/doc", "third/ui/handoff", "third/ui/render_plan", "third/ui/tokens"

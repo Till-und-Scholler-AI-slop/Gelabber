@@ -1,0 +1,147 @@
+/// A text without its marks: for notifications, replies, pins, lists and screen readers. What a
+/// spoiler hides stays hidden.
+namespace mark
+
+/// Stands for a spoiler.
+pub const HIDDEN: str = "▒▒▒"
+
+pub const REPLY_MOST: u64 = 100
+pub const POST_MOST: u64 = 280
+pub const SHORT_MOST: u64 = 200
+pub const SHORT_LINES: u64 = 3
+
+/// What the reader calls the people, roles and rooms that a text names, and how they read a time.
+pub trait Names {
+    fn person(n: Self, id: model.Id<model.User>) -> str
+    fn role(n: Self, id: model.Id<model.Role>) -> str
+    fn room(n: Self, id: model.Id<model.Room>) -> str
+    fn time(n: Self, at_s: i64, style: TimeStyle) -> str
+    fn emoji(n: Self, id: i64, name: str) -> str
+}
+
+/// Leaves tokens as tokens, for a text that is stored before anybody reads it. `with_names` puts
+/// the names in later.
+@derive(Copy)
+pub struct AsTyped {}
+
+impl Names for AsTyped {
+    fn person(_n: Self, id: model.Id<model.User>) -> str { "<@${id.n}>" }
+    fn role(_n: Self, id: model.Id<model.Role>) -> str { "<@&${id.n}>" }
+    fn room(_n: Self, id: model.Id<model.Room>) -> str { "<#${id.n}>" }
+    fn time(_n: Self, at_s: i64, style: TimeStyle) -> str {
+        match style { .Clock => "<t:$at_s:t>", .DateAndClock => "<t:$at_s:f>", .Relative => "<t:$at_s:R>" }
+    }
+    fn emoji(_n: Self, id: i64, name: str) -> str { "<:$name:$id>" }
+}
+
+/// The name of a token, or nothing for any other node.
+fn named<N: Names>(names: N, kind: Kind, src: str) -> Option<str> {
+    match kind {
+        .Person(n) => .Some(names.person(model.Id<model.User> { n }))
+        .Role(n) => .Some(names.role(model.Id<model.Role> { n }))
+        .Room(n) => .Some(names.room(model.Id<model.Room> { n }))
+        .Time { at_s, style } => .Some(names.time(at_s, style))
+        .Emoji { id, name } => .Some(names.emoji(id, src[name.from..name.to].clone()))
+        .Everyone => .Some("@everyone")
+        .Here => .Some("@here")
+        _ => .None
+    }
+}
+
+/// The lines that show something, each with single spaces.
+pub fn plain_lines<N: Names>(src: str, names: N) -> Vec<str> { lines_of(parse(src), src, names) }
+
+/// All of it on one line.
+pub fn plain_text<N: Names>(src: str, names: N) -> str { std.text.join(plain_lines(src, names), " ") }
+
+fn lines_of<N: Names>(d: Doc, src: str, names: N) -> Vec<str> {
+    let whole = ""
+    let i: u64 = 0
+    while i < d.nodes.len() {
+        let node = d.nodes[i]
+        if node.kind.is_block() && !(node.kind is .List { .. }) { whole.push("\n") }
+        if node.kind is .Spoiler || node.kind is .SpoilerBlock {
+            whole.push(HIDDEN)
+            i = node.next
+            continue
+        }
+        if node.kind is .Text { whole.push(src[node.at.from..node.at.to]) }
+        if named(names, node.kind, src) is .Some(name) { whole.push(name) }
+        i += 1
+    }
+    let out: Vec<str> = []
+    for line in whole.lines() {
+        let words = std.text.split_whitespace(line)
+        if !words.is_empty() { out.push(std.text.join(words, " ")) }
+    }
+    out
+}
+
+/// One line for a reply, a list or a stored notification, with its tokens still in it.
+pub fn excerpt(src: str, most: u64) -> str { cut_line(plain_text(src, AsTyped {}), most) }
+
+/// The first lines, for a question about a message and for the list of pins.
+pub fn short_lines<N: Names>(src: str, names: N) -> str {
+    let lines = plain_lines(src, names)
+    let first: Vec<str> = []
+    for i in 0..std.num.min(lines.len(), SHORT_LINES) { first.push(lines[i].clone()) }
+    let text = std.text.join(first, "\n")
+    let cut = cut_line(text, SHORT_MOST)
+    if lines.len() > SHORT_LINES && !cut.ends_with("…") { cut.push("…") }
+    cut
+}
+
+/// At most so many characters. A token counts as one and is never cut, because half of one is
+/// nothing to anybody.
+fn cut_line(text: str, most: u64) -> str {
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if count == most { return "${text[0..i].trim()}…" }
+        i = if token_at(text, i, text.len()) is .Some(t) { t.end } else { std.text.next_grapheme(text, i) }
+        count += 1
+    }
+    text.clone()
+}
+
+/// A stored excerpt for a reader: its tokens become names. Nothing else is read as a mark.
+pub fn with_names<N: Names>(text: str, names: N) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '<' {
+            if token_at(text, i, text.len()) is .Some(t) {
+                out.push(text[from..i])
+                out.push(named(names, t.kind, text) ?? "")
+                i = t.end
+                from = i
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+/// The source with each spoiler as `HIDDEN`, and everything else as typed.
+pub fn mask_spoilers(src: str) -> str {
+    let d = parse(src)
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < d.nodes.len() {
+        let node = d.nodes[i]
+        if node.kind is .Spoiler || node.kind is .SpoilerBlock {
+            out.push(src[from..node.at.from])
+            out.push(HIDDEN)
+            from = node.at.to
+            i = node.next
+        } else {
+            i += 1
+        }
+    }
+    out.push(src[from..src.len()])
+    out
+}
