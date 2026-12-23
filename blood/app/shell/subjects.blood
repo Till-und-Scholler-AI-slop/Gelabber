@@ -120,7 +120,12 @@ pub fn hear(mut s: State) {
 struct Found { of: By, it: app.base.Section }
 
 @derive(Copy, Eq, Show)
-enum By { Settings, Contact, Operator }
+enum By {
+    Settings
+    Contact
+    Operator
+    Desktop
+}
 
 /// The sections that this person may use, in their order.
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
@@ -128,6 +133,7 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
     for x in app.contact.sections(s.core, of) { out.push(Found { of: .Contact, it: x.clone() }) }
     for x in app.operator.sections(s.core, of) { out.push(Found { of: .Operator, it: x.clone() }) }
+    for x in app.desktop.sections(s.core, of) { out.push(Found { of: .Desktop, it: x.clone() }) }
     out.sort_by { a, b => a.it.rank.cmp(b.it.rank) }
     out
 }
@@ -137,6 +143,7 @@ fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
         .Contact => b.part({ move x => Msg.Contact(move x) }) { mut b => app.contact.draw_feedback(s.contact, s.core, mut b) }
         .Operator => b.part({ move x => Msg.Operator(move x) }) { mut b => app.operator.draw_section(s.operator, s.core, key, mut b) }
+        .Desktop => b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_section(s.desktop, s.core, mut b) }
     }
 }
 
