@@ -25,7 +25,8 @@ pub enum Msg {
     Menu
     Shut
     SignOut
-    Settings
+    /// To a place of the menu.
+    Go(app.base.Place)
     Dark
     Language
 }
@@ -74,9 +75,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.save("language", match c.language { .German => "de", .English => "en" })
             c.look()
         }
-        .Settings => {
+        .Go(to) => {
             s.menu = false
-            c.go(.Settings { of: .You, section: "" })
+            c.go(move to)
         }
     }
 }

@@ -85,6 +85,9 @@ pub fn Client.new(at: host.net.Place, move kept: Kept, token: str, move b: app.b
 pub fn Client.on(mut c: Client, move m: host.desk.Msg, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
     match m {
         .Timer { tag } => {
+            // An alarm that is not wound yet cannot have gone off: this was the one before it, for example
+            // when the person asked for a new connection in the same turn.
+            if c.alarms.any({ a => a.tag == tag && a.at == 0 }) { return }
             c.alarms.retain { a => a.tag != tag }
             if host.desk.own_timer(tag) { c.desk.on(mut c.app, now, .Timer { tag: tag.clone() }) } else { c.app.input(now, .Timer { tag: tag.clone() }) }
         }
@@ -163,7 +166,7 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
             .Files { id } => c.tasks.push(.Choose { id })
             .After { tag, ms } => c.alarm(move tag, ms)
             // Files of our server need the session, which the browser does not have.
-            .Browse { href } => if href.starts_with("/") { c.fetch(move href, .Save) } else { c.tasks.push(.Browse { href: move href }) }
+            .Browse { href } => if app.desktop.at_home(c.app.s.core, href) is .Some(link) { c.app.input(now, .Desk(.Link { href: link })) } else if href.starts_with("/") { c.fetch(move href, .Save) } else { c.tasks.push(.Browse { href: move href }) }
         }
     }
     for n in c.desk.needs(c.app.screen.root) {

@@ -6,7 +6,7 @@ pub fn Fake.sit(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Roo
     for call in f.calls.clone() {
         if call.room != room { continue }
         for s in call.sitters {
-            if s.seat.user == who && !f.is_mine(s.seat) {
+            if s.seat.user == who && !f.is_ours(s.seat) {
                 f.place(s.seat, state)
                 return
             }
@@ -15,7 +15,7 @@ pub fn Fake.sit(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Roo
     f.place(model.Seat { id: model.Id<model.Seat> { n: f.id() }, room, user: who }, state)
 }
 
-fn Fake.is_mine(f: Fake, seat: model.Seat) -> bool { f.seat is .Some(s) && s.id == seat.id }
+fn Fake.is_ours(f: Fake, seat: model.Seat) -> bool { f.seat is .Some(s) && s.id == seat.id }
 
 /// The number that the call engine gives a seat.
 fn number(seat: model.Seat) -> u16 { (seat.id.n % 60_000).to_u16() }
@@ -52,7 +52,7 @@ pub fn Fake.rise(mut f: Fake, seat: model.Seat, why: model.Call.Why) {
     for call in mut f.calls { if call.room == seat.room { call.sitters = without(call, seat) } }
     f.calls.retain { c => !c.sitters.is_empty() }
     f.tell(.Call(.Rose { seat: seat.clone(), why }))
-    if f.is_mine(seat) {
+    if f.is_ours(seat) {
         f.seat = .None
         f.out.push(.Call(.Ended { why }))
     } else if f.seat is .Some(mine) && mine.room == seat.room { f.out.push(.Call(.Gone { seat: number(seat) })) }

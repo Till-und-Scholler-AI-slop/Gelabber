@@ -17,6 +17,7 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn browse(href: str) -> bool { (try std.sys.write_text("$folder/browser", href)).is_ok() }
     fn show(path: str) -> bool { (try std.sys.write_text("$folder/shown", path)).is_ok() }
     fn reveal(path: str) { let _ = try std.sys.write_text("$folder/revealed", path) }
+    fn forget_files() {}
     fn open_logs() {}
     fn log(line: str) {}
     fn start_with(on: bool) -> app.base.AutoStart { if on { .On } else { .Off } }
@@ -49,6 +50,9 @@ enum Do {
 
 const PATIENCE_MS: u64 = 10_000
 
+/// More than one page of a conversation, and with the others fewer than a person may write in a minute.
+const TALK: u64 = 54
+
 fn hello(i: u64) -> str { "Nummer $i" }
 
 const BOX: str = "Nachricht an #neue-fotos"
@@ -69,8 +73,9 @@ fn first_life() -> Vec<Do> {
         .Press { name: "Beitreten" }, .Lists { name: "Till, spricht" }, .Shot { name: "call" }, .Press { name: "Mikrofon ausschalten" }, .Lists { name: "Till, stumm" }
         .Press { name: "Verlassen" }, .Has { name: "Beitreten" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
     ]
-    for i in 1..=120 { out.push(.Write { text: hello(i) }) }
-    out.push(.Says { text: hello(120) })
+    for i in 1..=TALK { out.push(.Write { text: hello(i) }) }
+    out.push(.Says { text: hello(TALK) })
+    out.push(.Silent { text: "Nicht gesendet" })
     for d in [Do.Server { what: "stop" }, .Says { text: "Keine Verbindung." }, .Write { text: "Von unterwegs" }, .Shot { name: "gone" }, .Server { what: "start" }, .Press { name: "Erneut verbinden" }, .Silent { text: "Keine Verbindung." }, .Silent { text: "Wartet auf die Verbindung" }] { out.push(d.clone()) }
     out
 }
@@ -78,7 +83,7 @@ fn first_life() -> Vec<Do> {
 /// The program started again: still signed in, and the old messages come as the list goes up.
 fn second_life() -> Vec<Do> {
     [
-        .Press { name: "neue-fotos" }, .Says { text: "Von unterwegs" }, .Says { text: hello(120) }
+        .Press { name: "neue-fotos" }, .Says { text: "Von unterwegs" }, .Says { text: hello(TALK) }
         .Climb { until: "Mit Bild" }, .Pictures, .Shot { name: "back" }
         .Press { name: "Dein Konto" }, .Press { name: "Abmelden" }, .Has { name: "Anmelden" }
     ]

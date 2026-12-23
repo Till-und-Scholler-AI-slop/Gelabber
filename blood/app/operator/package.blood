@@ -1,0 +1,12 @@
+/// The area of the people who run this instance. For everybody else its sections do not exist.
+Package {
+    name: "app.operator"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.contact", caps: [.Clock] }
+    ]
+}

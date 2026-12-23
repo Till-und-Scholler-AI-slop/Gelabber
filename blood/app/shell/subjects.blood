@@ -12,6 +12,8 @@ pub struct State {
     parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
     settings: app.settings.State = app.settings.State {}
+    contact: app.contact.State = app.contact.State {}
+    operator: app.operator.State = app.operator.State {}
     /// What is typed above the list of sections.
     find: str = ""
 }
@@ -26,6 +28,8 @@ pub enum Msg {
     Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
     Settings(app.settings.Msg)
+    Contact(app.contact.Msg)
+    Operator(app.operator.Msg)
     Go(app.base.Place)
     /// One level up: the arrow at the top left.
     Up
@@ -59,6 +63,8 @@ impl view.Typed for Msg {
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
             .Calls(x) => .Calls(view.Typed.with_text(move x, text))
+            .Contact(x) => .Contact(view.Typed.with_text(move x, text))
+            .Operator(x) => .Operator(view.Typed.with_text(move x, text))
             .Find { .. } => .Find { text: text.clone() }
             other => other
         }
@@ -77,6 +83,8 @@ pub fn update(mut s: State, move m: Msg) {
         .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
         .Settings(x) => app.settings.update(mut s.settings, move x, mut s.core)
+        .Contact(x) => app.contact.update(mut s.contact, move x, mut s.core)
+        .Operator(x) => app.operator.update(mut s.operator, move x, mut s.core)
         .Go(p) => s.core.go(move p)
         .Up => s.core.up()
         .Section(key) => s.core.open_section(key)
@@ -108,6 +116,8 @@ pub fn hear(mut s: State) {
             app.calls.hear(mut s.calls, n, mut s.core)
             app.notify.hear(mut s.notify, n, mut s.core)
             app.desktop.hear(mut s.desktop, n, mut s.core)
+            app.contact.hear(mut s.contact, n, mut s.core)
+            app.operator.hear(mut s.operator, n, mut s.core)
         }
     }
 }
@@ -116,13 +126,22 @@ pub fn hear(mut s: State) {
 struct Found { of: By, it: app.base.Section }
 
 @derive(Copy, Eq, Show)
-enum By { Settings, Calls }
+enum By {
+    Settings
+    Calls
+    Contact
+    Operator
+    Desktop
+}
 
 /// The sections that this person may use, in their order.
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
     for x in app.calls.sections(s.core, of) { out.push(Found { of: .Calls, it: x.clone() }) }
+    for x in app.contact.sections(s.core, of) { out.push(Found { of: .Contact, it: x.clone() }) }
+    for x in app.operator.sections(s.core, of) { out.push(Found { of: .Operator, it: x.clone() }) }
+    for x in app.desktop.sections(s.core, of) { out.push(Found { of: .Desktop, it: x.clone() }) }
     out.sort_by { a, b => a.it.rank.cmp(b.it.rank) }
     out
 }
@@ -131,12 +150,15 @@ fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build
     match by {
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
         .Calls => b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_section(s.calls, s.core, mut b) }
+        .Contact => b.part({ move x => Msg.Contact(move x) }) { mut b => app.contact.draw_feedback(s.contact, s.core, mut b) }
+        .Operator => b.part({ move x => Msg.Operator(move x) }) { mut b => app.operator.draw_section(s.operator, s.core, key, mut b) }
+        .Desktop => b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_section(s.desktop, s.core, mut b) }
     }
 }
 
 /// Whether anybody has something typed that is not stored.
 fn draft(s: State) -> app.base.Draft {
-    let all: Vec<app.base.Draft> = []
+    let all: Vec<app.base.Draft> = [app.operator.draft(s.operator, s.core)]
     for d in all { if !(d is .None) { return d } }
     .None
 }
@@ -167,5 +189,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.calls.looks() { out.push(l.clone()) }
     for l in app.notify.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
+    for l in app.contact.looks() { out.push(l.clone()) }
+    for l in app.operator.looks() { out.push(l.clone()) }
     out
 }

@@ -1,0 +1,170 @@
+namespace srv.pages
+
+bundle Test = { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random, std.sys.Fs }
+
+fn world() -> srv.live.World needs { Test } fails { sql.Error, store.Mismatch } { world_with(.Some(.Folder { path: "/mail" }))? }
+
+fn world_with(office: Option<jobs.Office>) -> srv.live.World needs { Test } fails { sql.Error, store.Mismatch } {
+    store.prepare()?
+    store.bring_up([store.tables(), srv.live.setup_tables(), srv.live.tables()])?
+    srv.live.World.open(srv.live.Settings { public: "https://chat.example.org", legal: "/legal", operators: ["till@example.org"], mail: office.clone() })?
+}
+
+fn get(path: str) -> srv.live.Request { srv.live.Request { method: .Get, path: path.clone() } }
+fn see(w: srv.live.World, path: str) -> Option<srv.live.Page> { answer(w, get(path)) }
+
+fn body(w: srv.live.World, path: str) -> str { match see(w, path) { .Some(p) => p.body.clone(), .None => "" } }
+
+/// Where the page sends the visitor; empty when it is there itself.
+fn sent_to(w: srv.live.World, path: str) -> str { match see(w, path) { .Some(p) => p.location.clone(), .None => "the client" } }
+
+fn choose(mut w: srv.live.World, all: Vec<(model.Setting, str)>) needs { sql.Db } fails { sql.Error } { for (s, value) in all { w.set(s, value)? } }
+
+fn owner() -> Vec<(model.Setting, str)> { [(.PublicPages, "yes"), (.OperatorName, "Till & Rafael"), (.OperatorStreet, "Hauptstraße 1"), (.OperatorCity, "12345 Musterstadt"), (.OperatorEmail, "post@example.org")] }
+
+test "OPS-183 help and accessibility are there in both languages whatever the operator chose" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        for (path, title) in [
+            ("/de/hilfe", "Hilfe"), ("/de/hilfe/mikrofon", "Mikrofon"), ("/de/hilfe/live", "Live gehen"), ("/de/hilfe/einladungen", "Leute einladen")
+            ("/en/help/go-live", "Go Live"), ("/en/accessibility", "Keyboard and accessibility")
+        ] {
+            let page = body(w, path)
+            assert page.contains("<h1>$title</h1>") && page.contains("<title>$title – Gelabber</title>")
+            // The list beside the text marks the page that is open.
+            assert page.split("aria-current").len() == 2
+        }
+        assert body(w, "/de/hilfe").contains("href=\"/de/hilfe/live\"") && body(w, "/de/hilfe").contains("href=\"/en/help\"")
+    }
+}
+
+test "OPS-333 without the operator's word there is no first page, no imprint, no form, and nothing for search engines" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        choose(mut w, owner())?
+        w.set(.PublicPages, "no")?
+        assert see(w, "/") is .None
+        for path in ["/de/", "/de/impressum", "/en/feedback"] { assert sent_to(w, path) == "/" }
+        assert body(w, "/robots.txt") == "User-agent: *\nDisallow: /\n" && see(w, "/sitemap.xml") is .None
+        assert !body(w, "/en/accessibility").contains("/en/imprint")
+        w.set(.PublicPages, "yes")?
+        assert see(w, "/") is .Some(_) && sent_to(w, "/de/impressum").is_empty() && body(w, "/en/accessibility").contains("/en/imprint")
+    }
+}
+
+test "OPS-177 a visitor without a session gets the first page in the browser's language, everybody else the app" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        w.set(.PublicPages, "yes")?
+        for (languages, l) in [("de-DE,de;q=0.9,en;q=0.8", "de"), ("en-US,en;q=0.9,de;q=0.8", "en"), ("fr", "en"), ("", "en")] {
+            assert answer(w, srv.live.Request { languages: languages.clone(), ..get("/") }) is .Some(p) && p.body.contains("<html lang=\"$l\">")
+        }
+        assert answer(w, srv.live.Request { token: "abc", ..get("/") }) is .None && answer(w, srv.live.Request { query: "x=1", ..get("/") }) is .None && see(w, "/login") is .None
+        assert sent_to(w, "/de") == "/de/" && body(w, "/de/").contains("<html lang=\"de\">")
+    }
+}
+
+test "OPS-178 the first page says what there is, where to get it and how to host it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        w.set(.PublicPages, "yes")?
+        let page = body(w, "/en/")
+        for part in ["Download</a>", "Open in browser", "docker compose up -d", "Discord without Nitro", "id=\"note-3\"", "href=\"/de/\"", "class=\"scheme"] { assert page.contains(part) }
+        for (agent, words) in [("Mozilla/5.0 (Windows NT 10.0)", "Download for Windows"), ("Mozilla/5.0 (X11; Linux x86_64)", "Download for Linux"), ("Mozilla/5.0 (Linux; Android 15)", ">Download</a>")] {
+            assert answer(w, srv.live.Request { agent: agent.clone(), ..get("/en/") }) is .Some(p) && p.body.contains(words)
+        }
+        // The client to try is there only where its files are.
+        assert !page.contains("<iframe")
+        w.settings.demo = true
+        assert body(w, "/en/").contains("<iframe src=\"/demo/index.html?language=en\"")
+    }
+}
+
+test "OPS-341 OPS-342 the links to the code and to the guide are the operator's" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        w.set(.PublicPages, "yes")?
+        assert body(w, "/de/").contains("href=\"$SOURCE\"") && body(w, "/de/").contains("href=\"$GUIDE\"")
+        choose(mut w, [(.SourceLink, "https://code.example/a?b=1&c=2"), (.GuideLink, "https://guide.example/")])?
+        let page = body(w, "/de/")
+        assert page.contains("href=\"https://code.example/a?b=1&amp;c=2\"") && page.contains("git clone https://code.example/a?b=1&amp;c=2")
+        assert page.contains("href=\"https://guide.example/\"") && !page.contains(SOURCE)
+    }
+}
+
+test "OPS-180 the imprint names the operator once name, street, town and address are there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        choose(mut w, owner())?
+        let page = body(w, "/de/impressum")
+        assert page.contains("Till &amp; Rafael<br>Hauptstraße 1<br>12345 Musterstadt")
+        // Without a name of their own, both lead to the operator.
+        assert page.contains("<p>Till &amp; Rafael, Hauptstraße 1, 12345 Musterstadt</p>") && page.split("mailto:post@example.org").len() == 3 && !page.contains("Telefon")
+        choose(mut w, [(.OperatorPhone, "+49 1"), (.Responsible, "Till"), (.ReportEmail, "melden@example.org")])?
+        let page = body(w, "/en/imprint")
+        assert page.contains("Phone: +49 1") && page.contains("<p>Till</p>") && page.contains("mailto:melden@example.org")
+        w.set(.OperatorCity, "")?
+        assert sent_to(w, "/de/impressum") == "/"
+    }
+}
+
+test "OPS-181 the operator's own texts appear, in the other language with a word about it, and go with their file" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        w.set(.PublicPages, "yes")?
+        assert sent_to(w, "/de/datenschutz") == "/" && !body(w, "/de/barrierefreiheit").contains("datenschutz")
+        std.sys.Fs.create_dir("/legal")?
+        std.sys.write_text("/legal/privacy.de.html", "<h2>Was wir speichern</h2>")?
+        std.sys.write_text("/legal/terms.en.html", " \n")?
+        load(mut w)
+        assert body(w, "/de/datenschutz").contains("<div lang=\"de\">\n<h2>Was wir speichern</h2>") && !body(w, "/de/datenschutz").contains("class=\"notice\"")
+        assert body(w, "/en/privacy").contains("<div lang=\"de\">") && body(w, "/en/privacy").contains("This text is only available in German.")
+        assert body(w, "/de/barrierefreiheit").contains("/de/datenschutz") && sent_to(w, "/en/terms") == "/"
+        std.sys.Fs.remove("/legal/privacy.de.html")?
+        load(mut w)
+        assert sent_to(w, "/de/datenschutz") == "/"
+    }
+}
+
+test "OPS-187 only the first page has a script, and all of them follow light and dark" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        choose(mut w, owner())?
+        for p in PLACES {
+            if !is_published(w, p) { continue }
+            for l in LANGUAGES {
+                let .Some(page) = see(w, p.path(l)) else { assert false; return }
+                assert page.body.contains("<script") == (p is .Landing) && page.policy.contains("script-src") == (p is .Landing) && page.policy.starts_with("default-src 'none'")
+                assert page.body.contains("content=\"dark light\"") && !page.body.contains("style=")
+            }
+        }
+        assert body(w, "/pages.css").contains("prefers-color-scheme:light")
+    }
+}
+
+test "OPS-188 search engines find the pages in both languages, and neither the form nor the app" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        choose(mut w, owner())?
+        let map = body(w, "/sitemap.xml")
+        for path in ["/de/", "/en/", "/de/impressum", "/en/help/microphone", "/en/accessibility"] { assert map.contains("<loc>https://chat.example.org$path</loc>") }
+        assert !map.contains("feedback") && !map.contains("datenschutz")
+        let rules = body(w, "/robots.txt")
+        for line in ["Allow: /$", "Allow: /de/", "Disallow: /invite/", "Disallow: /\n", "Sitemap: https://chat.example.org/sitemap.xml"] { assert rules.contains(line) }
+        let page = body(w, "/en/help")
+        assert page.contains("rel=\"canonical\" href=\"https://chat.example.org/en/help\"") && page.contains("hreflang=\"de\" href=\"https://chat.example.org/de/hilfe\"")
+        assert see(w, "/de/feedback") is .Some(p) && p.hidden && p.body.contains("action=\"/api/public/feedback\"")
+    }
+}
+
+test "OPS-185 the form for visitors needs somebody who reads it and mail to confirm it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world_with(.None)?
+        w.set(.PublicPages, "yes")?
+        assert sent_to(w, "/de/feedback") == "/" && !body(w, "/de/").contains("/de/feedback")
+        w.settings.mail = .Some(.Folder { path: "/mail" })
+        for (path, words) in [("/de/feedback/gesendet", lang.public.FEEDBACK_SENT_TITLE.de), ("/en/feedback/thanks", lang.public.FEEDBACK_THANKS_TITLE.en), ("/de/feedback/abgelaufen", lang.public.FEEDBACK_EXPIRED_TITLE.de), ("/de/feedback/fehler", lang.public.FEEDBACK_ERROR_TITLE.de)] {
+            assert see(w, path) is .Some(p) && p.status == 200 && p.hidden && p.body.contains(plain(words))
+        }
+    }
+}

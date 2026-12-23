@@ -46,11 +46,14 @@ fn state_text(s: State, c: app.base.Core, n: Newest) -> str {
         .Idle | .Asking => {}
     }
     let first = lang.desktop.here(c.language, n.version)
-    let how: Option<lang.Text> = match c.desk {
-        .Some(d) => match d.setup { .Pacman => .Some(lang.desktop.PACMAN), .Flatpak => .Some(lang.desktop.FLATPAK), _ => if n.installs { .Some(lang.desktop.RESTARTS) } else { .None } }
-        .None => .None
-    }
+    let how = how_text(c, n)
     if how is .Some(h) { "$first ${c.t(h)}" } else { first }
+}
+
+/// What this way of installing does with a new version, if that is worth a word.
+fn how_text(c: app.base.Core, n: Newest) -> Option<lang.Text> {
+    let .Some(d) = c.desk else { return .None }
+    match d.setup { .Pacman => .Some(lang.desktop.PACMAN), .Flatpak => .Some(lang.desktop.FLATPAK), _ => if n.installs { .Some(lang.desktop.RESTARTS) } else { .None } }
 }
 
 fn why_text(why: app.base.NoUpdate) -> lang.Text {

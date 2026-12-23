@@ -1,0 +1,108 @@
+/// Feedback as the operators work through it, and the mails about it.
+namespace srv.contact
+
+/// Where the answer to a visitor is, in the column `mail`.
+priv const PENDING: i64 = 1
+priv const SENT: i64 = 2
+priv const FAILED: i64 = 3
+
+/// So many notices about feedback one operator gets in an hour at most.
+priv const NOTICES: srv.live.Rate = srv.live.Rate { most: 30, per_ms: srv.live.HOUR_MS }
+
+/// Not more than `WAITING_MOST`: a count reads every row that it counts.
+pub fn open_feedback() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(*) FROM (SELECT active_ms FROM feedback WHERE state = $OPEN ORDER BY active_ms DESC LIMIT ${model.WAITING_MOST}) x".scalar<i64>()? }
+
+/// `by` is the address of the operator who asks. Its reply is the page, the entry or nothing.
+pub fn work(mut w: srv.live.World, by: str, cmd: model.Feedback.Work) -> model.Operator.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .List { done, kind, skip } => .Feedback(list(w, done, kind, skip)?)
+        .Open { id } => .Entry(shown(w, entry(id)?, true, true)?)
+        .Answer { id, text } => {
+            let clean = model.Feedback.clean(text)?
+            let e = entry(id)?
+            check_room(id)?
+            if !e.visitor.is_empty() && !w.sends_mail() { fail .Forbidden }
+            let answer = add_answer(mut w, id, clean, .Some(by.clone()), if e.visitor.is_empty() { 0 } else { PENDING })?
+            let _ = sql"UPDATE feedback SET active_ms = ${srv.live.now_ms()}, fresh = 1 WHERE id = $id".exec()?
+            if e.user is .Some(user) {
+                // One mail until they have read it.
+                if !e.fresh { w.mail(.Person(user), lang.mail.feedback_answered(w.settings.public, w.settings.instance()))? }
+                tell_unread(mut w, user)?
+            } else {
+                let about: Option<model.Feedback.About> = try std.json.decode<model.Feedback.About>(e.about)
+                let language = (about ?? model.Feedback.About {}).language
+                w.mail_with(.Address { address: e.visitor.clone(), language }, lang.mail.feedback_reply(w.settings.public, w.settings.instance(), kind_of(e.kind), e.made_ms, clean), "", answer.n)?
+            }
+            .Entry(shown(w, entry(id)?, true, true)?)
+        }
+        .Finish { id, done } => {
+            let _ = entry(id)?
+            let _ = sql"UPDATE feedback SET state = ${if done { DONE } else { OPEN }} WHERE id = $id".exec()?
+            tell_waiting(mut w)?
+            .Entry(shown(w, entry(id)?, true, true)?)
+        }
+        .Delete { id } => {
+            let e = entry(id)?
+            for f in [e.picture, e.details] { if f is .Some(file) { store.drop_file(file)? } }
+            let _ = sql"DELETE FROM feedback WHERE id = $id".exec()?
+            if e.user is .Some(user) { tell_unread(mut w, user)? }
+            tell_waiting(mut w)?
+            .Feedback(list(w, e.state == DONE, .None, 0)?)
+        }
+    }
+}
+
+priv fn list(w: srv.live.World, done: bool, kind: Option<model.Feedback.Kind>, skip: i64) -> model.Feedback.Page needs { sql.Db } fails { sql.Error } {
+    let state = if done { DONE } else { OPEN }
+    let which = if kind is .Some(k) { sql"state = $state AND kind = ${word_of(k)}" } else { sql"state = $state" }
+    let from = std.num.max(skip, 0)
+    let entries: Vec<model.Feedback> = []
+    // One more than a page. A count of all would read all.
+    let more = false
+    for e in sql"SELECT ${entry_columns()} FROM feedback WHERE $which ORDER BY active_ms DESC LIMIT ${model.OPERATOR_PAGE + 1} OFFSET $from".query_as<Entry>()? {
+        if entries.len() == model.OPERATOR_PAGE.to_u64() { more = true } else { entries.push(shown(w, e, false, true)?) }
+    }
+    let all = from + entries.len().to_i64()
+    model.Feedback.Page { entries, all, more }
+}
+
+/// Every operator sees at once how much waits.
+pub fn tell_waiting(mut w: srv.live.World) needs { sql.Db } fails { sql.Error } {
+    let open = open_feedback()?
+    for id in srv.accounts.operators(w)? { w.tell(.User(id), .Operator(.Feedback(open))) }
+}
+
+/// Something new was written: `reply`, or the entry itself.
+priv fn tell_operators(mut w: srv.live.World, id: model.Id<model.Feedback>, reply: Option<str>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    tell_waiting(mut w)?
+    let e = shown(w, entry(id)?, false, true)?
+    let .Some(inside) = e.inside else { return }
+    let sender = if inside.author is .Some(u) { "${u.name} (${inside.email})" } else { inside.email.clone() }
+    let link = "${w.settings.public}/operator/feedback?entry=${id.n}"
+    let letter = lang.mail.feedback_arrived(w.settings.instance(), e.kind, reply.is_some(), sender, excerpt(reply ?? e.text), link)
+    for operator in srv.accounts.operators(w)? {
+        if w.is_limited("feedback_mail", "${operator.n}", NOTICES) { continue }
+        w.mail(.Person(operator), letter)?
+    }
+}
+
+/// The first three lines, 300 characters at most.
+priv fn excerpt(text: str) -> str {
+    let lines = text.lines()
+    let kept: Vec<str> = []
+    for i in 0..std.num.min(lines.len(), 3) { kept.push(lines[i].clone()) }
+    let out = ""
+    let n: u64 = 0
+    for c in std.text.join(kept, "\n").chars() {
+        if n == 300 { return "${out.trim()} …" }
+        std.text.push_char(mut out, c)
+        n += 1
+    }
+    if lines.len() > 3 { "$out …" } else { out }
+}
+
+/// The mail with this answer arrived, or never will.
+pub fn arrived(link: i64, ok: bool) needs { sql.Db } fails { sql.Error } {
+    if link == 0 { return }
+    let _ = sql"UPDATE answers SET mail = ${if ok { SENT } else { FAILED }} WHERE id = $link AND mail = $PENDING".exec()?
+}

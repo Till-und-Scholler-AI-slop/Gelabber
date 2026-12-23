@@ -1,0 +1,12 @@
+/// The operators and the people of a server: the notice over the app, official messages, and feedback.
+Package {
+    name: "app.contact"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.messages", caps: [.Clock] }
+    ]
+}

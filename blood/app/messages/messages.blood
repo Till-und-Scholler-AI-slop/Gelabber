@@ -56,6 +56,8 @@ pub enum Msg {
     KeepIt
     Picture(model.Id<model.Message>, u64)
     ClosePicture
+    /// Only in the desktop program: the file opens in the program that the system has for it.
+    OpenFile(model.Id<model.Message>, u64)
     Retry
 }
 
@@ -139,6 +141,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.deleting = .None
         }
         .KeepIt => s.deleting = .None
+        .OpenFile(id, n) => { if message(c, id) is .Some(m) && n < m.files.len() { c.fx.push(.Desk(.OpenFile { href: address(m.files[n]), name: m.files[n].name.clone() })) } }
         .Picture(id, n) => { if message(c, id) is .Some(m) && n < m.files.len() { s.picture = .Some(m.files[n].clone()) } }
         .ClosePicture => s.picture = .None
         .Retry => {

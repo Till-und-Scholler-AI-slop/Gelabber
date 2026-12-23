@@ -232,8 +232,10 @@ OPS-022	merged	ACC-006
 OPS-030	merged	ACC-029
 OPS-038	merged	SRV-193
 OPS-044	merged	APP-026
+OPS-060	manual	`tools/deploy-test.sh` starts deploy/compose.yaml with one command; there are no passwords left to set
 OPS-061	merged	OPS-093
 OPS-063	obsolete	No database, file store or TURN passwords exist any more, so none can be left at a public default
+OPS-064	manual	`tools/deploy-test.sh`: Caddy waits for a healthy server, and Docker starts a killed one again
 OPS-065	obsolete	No file store: uploads are files in the data folder
 OPS-066	merged	APP-023
 OPS-067	merged	APP-024
@@ -247,9 +249,11 @@ OPS-086	obsolete	No mediasoup workers: one media service inside the one process
 OPS-087	obsolete	No mediasoup workers; calls that survive a restart are VOX-161
 OPS-088	merged	VOX-178
 OPS-090	merged	VOX-018
+OPS-093	manual	`tools/deploy-test.sh` runs the server behind another proxy (deploy/compose.proxy.yaml); our Caddy can fetch certificates now
 OPS-094	merged	VOX-182
 OPS-095	obsolete	No coturn: there are no relay addresses or credentials to hand out; reaching calls from strict networks is VOX-182
 OPS-096	obsolete	No coturn, so no credentials that could differ
+OPS-105	manual	SECURITY.md stays as it is and docs/HOSTING.md names it
 OPS-107	merged	ACC-026
 OPS-108	merged	ACC-025
 OPS-109	merged	ACC-048
@@ -304,6 +308,8 @@ OPS-164	merged	SRV-019
 OPS-165	merged	ACC-172
 OPS-166	merged	SRV-212
 OPS-168	merged	SRV-155
+OPS-170	manual	`tools/deploy-test.sh` makes an encrypted backup with deploy/backup.sh and looks for what it left behind
+OPS-172	manual	`tools/deploy-test.sh` restores both kinds of backup as docs/HOSTING.md says
 OPS-175	obsolete	No Postgres, so no major version to move to
 OPS-176	merged	APP-020
 OPS-182	merged	ACC-010

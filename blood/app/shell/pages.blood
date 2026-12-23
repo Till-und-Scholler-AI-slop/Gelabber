@@ -9,6 +9,7 @@ fn place_page(s: State, mut b: view.Build<Msg>) {
     }
     match c.place {
         .Room { .. } => conversation(s, mut b)
+        .Official => official(s, mut b)
         .Start | .Server(_) => {
             notices(s, mut b)
             b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(c, mut b) }
@@ -50,6 +51,20 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
         b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
         b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
     }
+}
+
+/// What the operators wrote to this person.
+fn official(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
+    b.el(.Row, "bar") { mut b =>
+        if c.shape is .Phone { back(c, mut b) }
+        kit.icon(mut b, "shield", 20)
+        b.words(.Heading, "bar-title", lang.contact.operators_of(c.language, c.contact.instance))
+        kit.chip(mut b, c.t(lang.contact.OFFICIAL))
+    }
+    line(mut b)
+    notices(s, mut b)
+    b.part({ move x => Msg.Contact(move x) }) { mut b => app.contact.draw_official(s.contact, c, mut b) }
 }
 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
