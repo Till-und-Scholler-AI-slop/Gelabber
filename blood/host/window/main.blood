@@ -25,6 +25,7 @@ layer System.Live(window: u64, system: app.base.System, folder: str, program: st
     fn browse(href: str) -> bool { if system is .Linux { host.outside.open_file(href) } else { (try ui.desktop.open_url(href)).is_ok() } }
     fn show(path: str) -> bool { host.outside.open_file(path) }
     fn reveal(path: str) { let _ = try ui.desktop.reveal_file(path) }
+    fn forget_files() { host.system.empty("$folder/private/loaded") }
     fn open_logs() { if system is .Linux { let _ = host.outside.open_file(folder) } else { let _ = try ui.desktop.reveal_file("$folder/gelabber.log") } }
     fn log(line: str) { note(line) }
     fn start_with(on: bool) -> app.base.AutoStart {

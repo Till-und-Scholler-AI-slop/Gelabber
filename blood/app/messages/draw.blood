@@ -70,6 +70,7 @@ fn stamp(s: State, c: app.base.Core, h: app.base.History, i: u64) -> u64 {
     let id = h.rows[i].message.id
     let x = view.mix(view.mix(c.rev, h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
     if s.menu == .Some(id) { x = view.mix(x, 3) }
+    if first_new(c, h, i) { x = view.mix(x, 6) }
     if s.editing is .Some(e) && e.id == id {
         x = view.mix(view.mix(x, view.key_of(e.text)), if e.busy { 4 } else { 5 })
         if e.wrong is .Some(r) { x = view.mix(x, view.key_of("$r")) }
@@ -85,7 +86,7 @@ fn near(c: app.base.Core, who: model.Id<model.User>, ms: i64, next_who: model.Id
 
 /// Whether row `i` stands under the name of the row before it.
 fn follows(c: app.base.Core, h: app.base.History, i: u64) -> bool {
-    if i == 0 { return false }
+    if i == 0 || first_new(c, h, i) { return false }
     near(c, h.rows[i - 1].message.author, h.rows[i - 1].message.made_ms, h.rows[i].message.author, h.rows[i].message.made_ms)
 }
 
@@ -102,6 +103,7 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
     let mine = m.author == c.me
     b.enter(view.Node { kind: .Col, look: "row" })
     if i == 0 && !h.older || i > 0 && day(c, h.rows[i - 1].message.made_ms) != day(c, m.made_ms) { day_line(c, m.made_ms, mut b) }
+    if first_new(c, h, i) { new_line(c, mut b) }
     let joins = follows(c, h, i)
     let context = b.on(.Context, Msg.Menu(m.id))
     b.enter(view.Node { kind: .Article, look: if joins { "message-next" } else { "message" }, on: [context] })
@@ -119,6 +121,21 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
         kit.button(mut b, kit.Button { label: c.t(lang.messages.MORE), tone: .Bare, icon: "more", words: false, small: true, flags: if s.menu == .Some(m.id) { view.EXPANDED } else { 0 } }, Msg.Menu(m.id))
     }
     b.leave()
+    b.leave()
+}
+
+/// Whether the new messages begin with row `i`.
+fn first_new(c: app.base.Core, h: app.base.History, i: u64) -> bool {
+    let .Some(upto) = c.line else { return false }
+    if h.rows[i].message.id.n <= upto.n { return false }
+    if i == 0 { !h.older } else { h.rows[i - 1].message.id.n <= upto.n }
+}
+
+fn new_line(c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Row, look: "day", key: 7 })
+    b.leaf(view.Node { kind: .Col, look: "new-line", flags: view.QUIET })
+    b.words(.Para, "new-name", c.t(lang.notify.NEW))
+    b.leaf(view.Node { kind: .Col, look: "new-line", flags: view.QUIET })
     b.leave()
 }
 
@@ -181,14 +198,30 @@ fn file(c: app.base.Core, m: model.Message, n: u64, mut b: view.Build<Msg>) {
         b.leave()
         return
     }
+    if c.desk.is_some() {
+        b.el(.Row, "file-both") { mut b =>
+            let on = b.on(.Press, Msg.OpenFile(m.id, n))
+            b.enter(view.Node { kind: .Button, look: "file", label: "${f.name}, ${lang.size(c.language, f.size)}", on: [on] })
+            file_words(c, f, mut b)
+            b.leave()
+            b.enter(view.Node { kind: .Link, look: "icon-button", href: address(f), label: "${c.t(lang.messages.DOWNLOAD)}: ${f.name}" })
+            kit.icon(mut b, "download", 20)
+            b.leave()
+        }
+        return
+    }
     b.enter(view.Node { kind: .Link, look: "file", label: "${f.name}, ${lang.size(c.language, f.size)}", href: address(f) })
+    file_words(c, f, mut b)
+    kit.icon(mut b, "download", 20)
+    b.leave()
+}
+
+fn file_words(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
     kit.icon(mut b, "file", 24)
     b.el(.Col, "grow") { mut b =>
         b.words(.Para, "file-name", f.name)
         b.words(.Para, "file-size", lang.size(c.language, f.size))
     }
-    kit.icon(mut b, "download", 20)
-    b.leave()
 }
 
 fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) {
@@ -272,6 +305,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.menu(mut b, c.t(lang.messages.MORE), Msg.CloseMenu) { mut b =>
             if mine { kit.menu_item(mut b, "edit", c.t(lang.messages.EDIT), false, Msg.Edit(id)) }
             if !m.text.is_empty() { kit.menu_item(mut b, "copy", c.t(lang.messages.COPY_TEXT), false, Msg.CopyText(id)) }
+            if !mine { kit.menu_item(mut b, "unread", c.t(lang.notify.MARK_UNREAD), false, Msg.KeepUnread(id)) }
             if mine { kit.menu_item(mut b, "delete", c.t(lang.DELETE), true, Msg.AskDelete(id)) }
         }
     }

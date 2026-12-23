@@ -141,6 +141,8 @@ fn plain() -> Vec<Look> { [
     Look { name: "dot-busy", is: Style { bg: .Busy, ..DOT } }
     Look { name: "dot-offline", is: Style { bg: .Offline, ..DOT } }
     Look { name: "badge", is: BADGE }
+    Look { name: "dot", is: Style { w: .Px(6), h: .Px(6), ..DOT } }
+    Look { name: "dot-on", is: Style { w: .Px(6), h: .Px(6), bg: .Accent, ..DOT } }
     Look { name: "live", is: Style { bg: .Live, ink: .OnLive, ..BADGE } }
     Look { name: "chip", is: Style { row: false, ..CHIP } }
     Look { name: "chip-off", is: Style { pad: Pad { t: 0, r: 2, b: 0, l: 8 }, ..CHIP } }

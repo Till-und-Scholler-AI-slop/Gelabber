@@ -24,6 +24,8 @@ pub enum Input {
     Kept { key: str, value: str }
     /// Caps lock went on or off while a secret was typed.
     Caps { on: bool }
+    /// Whether the open conversation is scrolled to its newest message. Told when it changes.
+    Newest { newest: bool }
     /// The window came to the front, or something else did.
     Front { front: bool }
     /// Only the desktop program says this.
@@ -49,7 +51,7 @@ pub struct Begin {
     path: str = "/"
     /// The address of the server, such as `https://chat.example.org`.
     home: str = ""
-    /// `mac`, `windows`, `linux` or `android`.
+    /// `mac`, `windows`, `linux`, `android`, or `other` for one that our own window does not run on.
     system: str = "linux"
     /// A browser, not our own window.
     browser: bool = false

@@ -15,6 +15,7 @@ layer Files: System {
     fn browse(href: str) -> bool { true }
     fn show(path: str) -> bool { true }
     fn reveal(path: str) {}
+    fn forget_files() {}
     fn open_logs() {}
     fn log(line: str) {}
     fn start_with(on: bool) -> app.base.AutoStart { if on { .On } else { .Off } }
@@ -63,7 +64,7 @@ test "the tray opens and quits the program, and without a tray the program runs 
     }
 }
 
-test "closing keeps the program in the tray only when the person wants it and there is a way back" {
+test "APP-282 closing keeps the program in the tray only when the person wants it and there is a way back" {
     provide { host.system.Outside.Pretend, Files } {
         let a = Around { desk: a_desk() }
         let c = start(wants([app.desktop.TO_TRAY]))
@@ -93,7 +94,7 @@ test "closing keeps the program in the tray only when the person wants it and th
     }
 }
 
-test "a start in the background shows the window for the sign-in and when no tray comes within 5 s" {
+test "APP-284 a start in the background shows the window for the sign-in and when no tray comes within 5 s" {
     let all = wants([app.desktop.HIDDEN, "signed-in"])
     assert stays_away(all, true, "abc")
     assert !stays_away(all, false, "abc")
@@ -121,7 +122,7 @@ test "a start in the background shows the window for the sign-in and when no tra
     }
 }
 
-test "the session lies in the password store, and in our own file only where there is none" {
+test "APP-273 the session lies in the password store, and in our own file only where there is none" {
     provide { host.system.Outside.Pretend } {
         let k = wants([])
         sign_in(mut k, "abc")
@@ -145,7 +146,7 @@ test "the session lies in the password store, and in our own file only where the
     }
 }
 
-test "a second start brings the window forward and hands over its link" {
+test "APP-276 a second start brings the window forward and hands over its link" {
     provide { host.system.Outside.Pretend, Files } {
         let a = Around { desk: a_desk() }
         let c = start(wants([]))
@@ -173,7 +174,7 @@ test "the taskbar flashes only while the window is not in front" {
     }
 }
 
-test "a file that runs something is only saved, never opened, whatever the page called it" {
+test "APP-289 a file that runs something is only saved, never opened, whatever the page called it" {
     let c = start(wants([]))
     c.news(.Downloaded { path: .Some("/loaded/0/photo.png.exe"), goal: .Open })
     assert c.tasks == [.Save { path: "/loaded/0/photo.png.exe" }]
