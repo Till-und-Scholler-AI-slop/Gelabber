@@ -16,7 +16,8 @@ pub enum Decision {
     Manual { why: str }
 }
 
-pub struct Area { pub name: str, pub total: u64 = 0, pub tested: u64 = 0, pub decided: u64 = 0, pub open: Vec<str> = [] }
+/// One work package of `docs/functions/SLICES.md`.
+pub struct Slice { pub name: str, pub total: u64 = 0, pub tested: u64 = 0, pub decided: u64 = 0, pub open: Vec<str> = [] }
 
 /// The rows of one list. The first line is the header.
 pub fn functions(tsv: str) -> Vec<Function> {
@@ -89,17 +90,40 @@ fn is_decided(id: str, tested: Set<str>, decided: Map<str, Decision>) -> bool {
     }
 }
 
-pub fn area(name: str, all: Vec<Function>, tested: Set<str>, decided: Map<str, Decision>) -> Area {
-    let a = Area { name: name.clone() }
+/// `docs/functions/slices.tsv`: which work package builds a function.
+pub fn owners(tsv: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for line in tsv.lines() {
+        let cells = line.split("\t")
+        if cells.len() == 2 && is_id(cells[0]) { out.insert(cells[0].clone(), cells[1].clone()) }
+    }
+    out
+}
+
+/// Sorts functions into their work packages. One without an owner goes to `nobody`.
+pub fn slices(all: Vec<Function>, owner: Map<str, str>, tested: Set<str>, decided: Map<str, Decision>) -> Vec<Slice> {
+    let out: Vec<Slice> = []
+    let place: Map<str, u64> = Map.new()
     for f in all {
-        a.total += 1
+        let name = owner.get(f.id) ?? "nobody"
+        if !place.contains(name) {
+            place.insert(name.clone(), out.len())
+            out.push(Slice { name: name.clone() })
+        }
+        let at = place.get(name) ?? 0
+        out[at].total += 1
         if tested.contains(f.id) {
-            a.tested += 1
+            out[at].tested += 1
         } else if is_decided(f.id, tested, decided) {
-            a.decided += 1
+            out[at].decided += 1
         } else {
-            a.open.push("${f.id}  ${f.text}")
+            let note = match decided.get_view(f.id) {
+                .Some(d) => match d { .Merged(into) => "  (with $into)", .Obsolete(_) => "", .Manual(_) => "" }
+                .None => ""
+            }
+            out[at].open.push("${f.id}  ${f.text}$note")
         }
     }
-    a
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    out
 }

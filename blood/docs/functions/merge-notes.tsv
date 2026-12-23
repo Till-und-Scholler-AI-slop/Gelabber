@@ -1,0 +1,170 @@
+ACC-006	OPS-022	An invite to a blocked server does not count
+ACC-010	OPS-182	Terms are a line with links accepted by registering, only the minimum age is a box to tick
+ACC-025	OPS-108	An address that signed in before stays free for 30 days
+ACC-028	APP-007	Someone signed in who opens sign-in or registration goes on into the app
+ACC-034	OPS-186	The imprint and the account menu link the published legal and help pages too
+ACC-042	OPS-254	The secrets are stored encrypted with a key of the operator that belongs into the backup
+ACC-048	OPS-109	Holds for the codes of a device sign-in too
+ACC-057	OPS-258	Needs client id and secret together and the public address of the app
+ACC-057	OPS-260	Another issuer may use plain http only on this machine
+ACC-080	OPS-200	The idle time cannot exceed the fixed end; its default shrinks to a shorter fixed end
+ACC-085	APP-022	The notice stays until the sign-out worked
+ACC-101	APP-269	Own texts for an offline device and for an address that cannot be reached from here
+ACC-103	APP-270	Each instance keeps its sign-in
+ACC-110	OPS-265	0 days deletes at once
+ACC-116	OPS-159	Messages of others stay
+ACC-119	SRV-039	For each owned server its settings, roles, categories and channels, without data of other members
+ACC-149	APP-087	An existing end can be kept when the text changes
+ACC-162	APP-234	Others still see presence, roles and account age; applies at once
+ACC-165	SRV-124	Also opens with a key, and in the member list, on messages and in voice channels; moderation entries only when the viewer ranks above the person
+ACC-168	OPS-205	Must be above the heartbeat
+ACC-169	APP-230	The switch is off by default and shows only in browsers that can do it (Chromium)
+ACC-170	OPS-204	The operator can change the time
+ACC-172	OPS-165	Ends within 15 s of its time
+ACC-193	MSG-174	No calls between the two
+ACC-193	MSG-174	The blocker cannot write to them either until they unblock
+ACC-193	MSG-174	What a blocked person sends never appears later, also not after unblocking
+APP-014	MSG-232	A conversation that is gone leads back to the list of conversations
+APP-014	SRV-027	A channel deleted while it is open leads back to the server's overview
+APP-014	SRV-074	Never says which of the two, forbidden or unknown, an address is
+APP-018	OPS-201	The operator can change the interval
+APP-018	OPS-202	The operator can change the time; it must be above the heartbeat
+APP-020	ACC-086	Tries again at once when the network comes back
+APP-023	OPS-066	The public health answer does not name the version
+APP-024	ACC-107	The page of the desktop app has a download link
+APP-024	OPS-067	The answer is in the person's language
+APP-026	ACC-217	The title names the kind, maintenance or outage
+APP-026	OPS-044	Appears at once without a reload
+APP-036	APP-105	Not where the list is a drawer or in cinema mode
+APP-051	MSG-176	Falls back to the list of conversations when the last one is gone
+APP-052	MSG-150	The button for direct messages counts those beyond the five
+APP-064	SRV-072	Also marks muted channels, channels with limited access and the seats taken in a limited voice channel
+APP-065	SRV-068	Kept per account and server
+APP-071	VOX-197	The avatars' tooltips and the row's spoken name then name the people
+APP-073	SRV-034	Join requests show their count; the owner has no report entry
+APP-079	SRV-032	Says "All caught up" when nothing is unread
+APP-088	ACC-213	The menu also holds status, presence and the account switch
+APP-088	ACC-214	Reload asks first when something would be lost
+APP-093	ACC-202	With a leading @ up to 50 people are listed instead of 10
+APP-093	ACC-212	Settings are found by everyday words such as dark mode or 2FA
+APP-093	APP-102	The same key closes it
+APP-130	VOX-037	The settings say that in a browser the keys work only while the tab has the focus
+APP-130	VOX-038	Shows the key as the desktop names it
+APP-172	MSG-081	Files named *.gelabber-theme.json up to 64 KiB show as a theme, anything else stays a text file
+APP-251	MSG-218	A text that is too long becomes a file
+APP-276	ACC-106	Separate configuration folders run side by side
+APP-280	VOX-156	Locked controls in the menu say why
+APP-282	VOX-158	A running microphone test ends when the window goes
+APP-316	MSG-233	The history is a log region; who is typing is announced too
+MSG-004	APP-115	Escape cancels a reply or an edit
+MSG-011	APP-072	The open channel is not marked
+MSG-029	SRV-178	Nothing is deleted unless the moderator chooses it
+MSG-040	APP-236	The domain is marked in the address and trusted without a leading www.; mail addresses do not ask
+MSG-055	APP-103	The same key closes it
+MSG-058	APP-288	Where nothing takes a dropped file a notice says so instead of leaving the app
+MSG-071	OPS-151	An upload without progress ends after 60 s
+MSG-072	OPS-153	The server makes the smaller versions within seconds, with 5 tries of 60 s each
+MSG-079	VOX-250	Plays on the speaker chosen for calls
+MSG-083	OPS-120	At most 120 pages a minute per account
+MSG-085	VOX-249	Uses the microphone settings of calls; waveform of 100 bars
+MSG-088	APP-116	Ctrl/Cmd+Alt+G opens the GIF picker
+MSG-091	OPS-115	At most 240 pictures a minute per account and 128 at once
+MSG-101	APP-046	Both taps within 30 px; touch and pen only
+MSG-122	APP-089	Opens with a button in the user panel, which has a dot while a reminder is due
+MSG-124	OPS-163	Announced within about 2 s of its time
+MSG-127	OPS-162	Sent within about a second of its time, tried again after 30 s
+MSG-133	SRV-073	Edit only with the right to manage channels; invite only while the member is alone in the server
+MSG-136	APP-008	The message's id leaves the address after the jump
+MSG-138	APP-118	Escape leaves the list for the message field
+MSG-138	APP-119	Shift+R replies without notifying, Shift+Delete deletes without asking, Backspace works like Delete
+MSG-138	APP-121	Tab enters a message's links and buttons too, left arrow or Escape goes back to the message
+MSG-142	ACC-194	Folds in groups too, but never in a direct message
+MSG-143	APP-235	Also shows them right after a start, before the server answered
+MSG-153	APP-096	Everything can also be marked read from the quick switcher and the inbox
+MSG-157	APP-104	A second Ctrl/Cmd+F leaves the key to the browser's own search
+MSG-163	OPS-206	The operator can change the time
+MSG-164	ACC-207	The setting shows a preview
+MSG-166	ACC-203	The most recent conversation comes first
+MSG-171	ACC-199	The requests page also offers to block the sender
+MSG-196	MSG-216	At most once in 10 minutes per channel; not to people already in a call on that server; taken back when the call ends
+MSG-196	VOX-222	Not to people who are using the app
+MSG-197	APP-227	On by default
+MSG-202	APP-031	A reminder or a changed event shows 12 s, an event that starts 60 s
+MSG-202	APP-217	A setting per device switches it off
+MSG-203	APP-222	A note asks for a click when the browser blocks sound
+MSG-203	APP-266	Once for all open tabs together
+MSG-204	APP-219	On by default in the desktop app; a note says when the system has no notification service
+MSG-210	APP-259	One account per browser
+MSG-210	OPS-143	Browser and installed web app only
+MSG-211	OPS-145	At most 16 direct messages, 16 mentions and 16 other messages are being pushed at once, more are dropped
+MSG-212	APP-260	Shows the sender's picture; several messages of one conversation become one with a count
+MSG-213	APP-261	A running call goes on
+MSG-219	OPS-203	The operator can change the number
+OPS-011	ACC-040	The servers of a disabled account stay as they are
+OPS-031	SRV-192	The server's owner never learns of a report; nobody can report their own server
+OPS-039	ACC-219	A block does not apply to official messages
+OPS-046	APP-307	A countdown shows from 3,600 characters
+OPS-049	APP-308	The page is sent without its query, up to 300 characters
+OPS-050	APP-309	Operators stay unnamed
+OPS-053	OPS-166	An unconfirmed entry is deleted after 24 h
+OPS-070	OPS-071	Also says whether calls can be taken
+OPS-080	OPS-081	Also waiting connections, and refused ones by reason
+OPS-084	OPS-083	Values are kept for 15 days
+OPS-091	OPS-072	A health question gets 2 s to connect and 5 s for the answer
+OPS-093	OPS-061	A ready example for an existing Caddy comes with the app
+OPS-113	ACC-125	Pictures of the profile count too
+OPS-113	ACC-125	Shown in the security settings
+OPS-113	MSG-070	The client knows the limits before it starts an upload
+OPS-126	ACC-022	A mail over the limit is dropped without a word
+OPS-174	OPS-283	The version to run can be pinned by its digest
+OPS-178	APP-310	The logo of the sign-in page leads there
+OPS-180	OPS-339	Responsible for the content is the operator with street and city unless someone else is named
+OPS-180	OPS-340	Reports go to the operator's address unless another one is named
+OPS-181	APP-311	Linked from the sign-in page and from About
+OPS-181	OPS-189	The operator can see which page is not published and why
+OPS-181	OPS-346	The operator can name the folder with the texts
+OPS-183	APP-312	Reached from the account menu
+OPS-190	OPS-279	Reachable only from this machine until the operator changes it
+OPS-220	OPS-110	The same number for bots
+OPS-221	MSG-225	Over the limit the app says how long to wait and keeps the text
+OPS-221	OPS-111	Forum posts and scheduled messages count; the same number for bots
+OPS-222	OPS-112	Counts files, avatars, banners, icons and feedback pictures
+OPS-223	MSG-224	0 means no limit
+OPS-229	MSG-226	Without a key the GIF button is missing, GIFs already sent stay visible
+OPS-232	MSG-217	Without a key the app hides push
+OPS-238	OPS-127	One message is at most 16 KiB
+OPS-246	ACC-021	Clients can ask whether the instance sends mail, so pages can say that there is none
+SRV-012	MSG-199	A change reaches everyone online at once
+SRV-018	VOX-190	Off by default; 15 minutes preselected
+SRV-030	APP-076	The greeting follows the time of day: morning from 5, day from 11, evening from 18 o'clock
+SRV-031	APP-078	A moving picture only where the own call already receives it
+SRV-033	MSG-084	Only files from channels the member may read
+SRV-036	APP-061	Made by dropping one server onto another or from the menu; servers can be added, removed and moved inside
+SRV-049	MSG-191	Deleting a tag takes it off all posts
+SRV-054	MSG-144	Reminders leave the text out too
+SRV-065	VOX-028	Owner and administrators always speak; the locked microphone button names the roles; a change applies during a running call
+SRV-067	VOX-017	Also when the person is kicked, banned, leaves the server or is signed out; if the rights cannot be read the connection ends instead of staying open
+SRV-088	MSG-129	Holds for downloads and replies too; in groups it always holds, from the time of being added
+SRV-122	ACC-152	Written to the audit log only when there was a name to reset
+SRV-129	MSG-177	A retry never sends the invite twice
+SRV-155	ACC-150	The setting shows only when one of the person's servers has a tag
+SRV-155	APP-244	A chosen tag that cannot show any more says so
+SRV-239	MSG-222	No files; not into forums
+VOX-001	APP-067	A single click opens the page without joining
+VOX-003	SRV-050	Whoever a moderator moves gets in too; the owner and administrators as well
+VOX-027	SRV-090	The permission is in the base set of a new server and applies on top of the channel's list of speakers
+VOX-033	SRV-092	The permission is in the base set of a new server
+VOX-034	APP-128	"Clear" removes a key; Escape stops recording
+VOX-053	APP-181	Automatic by default, or a threshold from -80 to 0 dB, -50 at first
+VOX-142	MSG-146	The chat has the same functions as a text channel
+VOX-150	APP-200	Can be copied too; for the last call also after it ended; without device names
+VOX-168	SRV-051	Stereo only from people whose own setting is Original / Music
+VOX-176	APP-214	Offers only codecs this device can send and says so when the call does not allow the chosen one
+VOX-178	OPS-088	At most 16 tries start per second
+VOX-185	SRV-187	Only channels the moderator sees are offered
+VOX-195	APP-066	A full channel shows a lock and its seats; the call's status text stands under the channel
+VOX-224	SRV-243	Bots have no access
+VOX-235	SRV-247	Cannot be undone
+VOX-236	SRV-244	Not in the waiting period of a new member either
+VOX-239	OPS-269	The time starts again after leaving a call
+VOX-239	OPS-273	The time of silence must be above the heartbeat

@@ -72,6 +72,8 @@ screens. Order inside a slice: what people use daily first.
       run, what a test needs to run, flaky tests, defects planted on purpose and how many each suite
       finds, build time, size, memory, start, delay of a message and of a voice, and what was
       unpleasant. Same machine, same load, with the commands
+- [ ] What comes from the language and what from replacing Postgres, Redis, MinIO and mediasoup, told
+      apart: `store` measured on `bsqlite` and on Postgres, both on the same Linux host
 
 ## What could stop us
 

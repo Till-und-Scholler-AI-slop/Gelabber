@@ -1,0 +1,502 @@
+id	decision	detail
+ACC-021	merged	OPS-246
+ACC-022	merged	OPS-126
+ACC-023	merged	OPS-135
+ACC-030	merged	OPS-027
+ACC-037	merged	OPS-097
+ACC-040	merged	OPS-011
+ACC-049	merged	OPS-015
+ACC-086	merged	APP-020
+ACC-104	merged	APP-274
+ACC-105	merged	APP-273
+ACC-106	merged	APP-276
+ACC-107	merged	APP-024
+ACC-108	merged	APP-025
+ACC-109	merged	APP-023
+ACC-125	merged	OPS-113
+ACC-150	merged	SRV-155
+ACC-152	merged	SRV-122
+ACC-157	merged	VOX-200
+ACC-173	merged	MSG-201
+ACC-175	merged	APP-084
+ACC-184	merged	MSG-171
+ACC-189	merged	VOX-199
+ACC-194	merged	MSG-142
+ACC-199	merged	MSG-171
+ACC-201	merged	MSG-143
+ACC-202	merged	APP-093
+ACC-203	merged	MSG-166
+ACC-204	merged	APP-137
+ACC-206	merged	MSG-132
+ACC-207	merged	MSG-164
+ACC-208	merged	APP-164
+ACC-209	merged	MSG-200
+ACC-210	merged	APP-132
+ACC-211	merged	APP-131
+ACC-212	merged	APP-093
+ACC-213	merged	APP-088
+ACC-214	merged	APP-088
+ACC-215	merged	APP-027
+ACC-216	merged	APP-239
+ACC-217	merged	APP-026
+ACC-218	merged	APP-026
+ACC-219	merged	OPS-039
+ACC-220	merged	OPS-040
+ACC-221	merged	SRV-193
+ACC-222	merged	OPS-008
+ACC-223	merged	OPS-181
+ACC-224	merged	APP-021
+ACC-226	merged	OPS-220
+ACC-227	merged	OPS-074
+APP-007	merged	ACC-028
+APP-008	merged	MSG-136
+APP-013	merged	OPS-002
+APP-022	merged	ACC-085
+APP-031	merged	MSG-202
+APP-046	merged	MSG-101
+APP-061	merged	SRV-036
+APP-066	merged	VOX-195
+APP-067	merged	VOX-001
+APP-072	merged	MSG-011
+APP-075	merged	SRV-114
+APP-076	merged	SRV-030
+APP-077	merged	SRV-030
+APP-078	merged	SRV-031
+APP-080	merged	SRV-033
+APP-081	merged	SRV-015
+APP-082	merged	SRV-025
+APP-085	merged	ACC-172
+APP-086	merged	MSG-201
+APP-087	merged	ACC-148
+APP-089	merged	MSG-122
+APP-090	merged	ACC-095
+APP-091	merged	ACC-084
+APP-092	merged	ACC-131
+APP-096	merged	MSG-153
+APP-098	merged	MSG-055
+APP-100	merged	MSG-230
+APP-102	merged	APP-093
+APP-103	merged	MSG-055
+APP-104	merged	MSG-157
+APP-105	merged	APP-036
+APP-106	merged	APP-037
+APP-114	merged	VOX-130
+APP-115	merged	MSG-004
+APP-116	merged	MSG-092
+APP-117	merged	MSG-013
+APP-118	merged	MSG-138
+APP-119	merged	MSG-138
+APP-120	merged	MSG-155
+APP-121	merged	MSG-138
+APP-122	merged	MSG-148
+APP-124	merged	MSG-074
+APP-126	merged	ACC-103
+APP-127	merged	VOX-034
+APP-128	merged	VOX-034
+APP-136	merged	SRV-075
+APP-138	merged	ACC-205
+APP-142	merged	MSG-131
+APP-143	merged	MSG-131
+APP-145	merged	VOX-196
+APP-146	merged	MSG-167
+APP-147	merged	MSG-065
+APP-149	merged	MSG-234
+APP-152	merged	MSG-132
+APP-153	merged	MSG-132
+APP-154	merged	MSG-132
+APP-156	merged	MSG-096
+APP-157	merged	MSG-101
+APP-158	merged	MSG-164
+APP-159	merged	MSG-042
+APP-175	merged	VOX-068
+APP-176	merged	VOX-068
+APP-177	merged	VOX-068
+APP-178	merged	VOX-049
+APP-179	merged	VOX-030
+APP-181	merged	VOX-053
+APP-182	merged	VOX-039
+APP-184	merged	VOX-048
+APP-188	merged	VOX-056
+APP-189	merged	VOX-060
+APP-195	merged	VOX-219
+APP-196	merged	VOX-219
+APP-197	merged	VOX-219
+APP-198	merged	VOX-073
+APP-200	merged	VOX-150
+APP-201	merged	VOX-079
+APP-202	merged	VOX-076
+APP-203	merged	VOX-082
+APP-204	merged	VOX-094
+APP-205	merged	VOX-095
+APP-206	merged	VOX-112
+APP-207	merged	VOX-104
+APP-208	merged	VOX-118
+APP-209	merged	VOX-139
+APP-210	merged	VOX-140
+APP-211	merged	VOX-124
+APP-213	merged	VOX-176
+APP-214	merged	VOX-176
+APP-215	merged	VOX-154
+APP-216	merged	VOX-012
+APP-217	merged	MSG-202
+APP-218	merged	VOX-143
+APP-219	merged	MSG-204
+APP-220	merged	MSG-210
+APP-221	merged	MSG-205
+APP-222	merged	MSG-203
+APP-223	merged	MSG-203
+APP-225	merged	MSG-209
+APP-226	merged	MSG-104
+APP-227	merged	MSG-197
+APP-228	merged	MSG-198
+APP-229	merged	MSG-200
+APP-230	merged	ACC-169
+APP-231	merged	ACC-169
+APP-232	merged	ACC-197
+APP-233	merged	ACC-198
+APP-234	merged	ACC-162
+APP-235	merged	MSG-143
+APP-236	merged	MSG-040
+APP-237	merged	ACC-200
+APP-238	merged	ACC-126
+APP-240	merged	ACC-196
+APP-241	merged	ACC-127
+APP-242	merged	ACC-146
+APP-243	merged	ACC-139
+APP-244	merged	SRV-155
+APP-245	merged	ACC-076
+APP-246	merged	ACC-050
+APP-247	merged	ACC-089
+APP-248	merged	ACC-118
+APP-254	merged	SRV-137
+APP-256	merged	MSG-143
+APP-259	merged	MSG-210
+APP-260	merged	MSG-212
+APP-261	merged	MSG-213
+APP-262	merged	MSG-214
+APP-263	merged	MSG-206
+APP-265	merged	VOX-221
+APP-266	merged	MSG-203
+APP-269	merged	ACC-100
+APP-270	merged	ACC-103
+APP-271	merged	ACC-102
+APP-286	merged	VOX-121
+APP-288	merged	MSG-058
+APP-290	merged	VOX-164
+APP-291	merged	MSG-011
+APP-307	merged	OPS-046
+APP-308	merged	OPS-049
+APP-309	merged	OPS-050
+APP-310	merged	OPS-178
+APP-311	merged	OPS-181
+APP-312	merged	OPS-183
+APP-314	merged	OPS-053
+APP-317	merged	APP-150
+MSG-032	merged	APP-047
+MSG-052	merged	SRV-171
+MSG-070	merged	OPS-113
+MSG-081	merged	APP-172
+MSG-084	merged	SRV-033
+MSG-129	merged	SRV-088
+MSG-144	merged	SRV-053
+MSG-145	merged	SRV-046
+MSG-146	merged	VOX-142
+MSG-150	merged	APP-052
+MSG-151	merged	APP-068
+MSG-152	merged	APP-107
+MSG-156	merged	APP-267
+MSG-172	merged	ACC-197
+MSG-174	merged	ACC-193
+MSG-176	merged	APP-051
+MSG-177	merged	SRV-129
+MSG-180	merged	VOX-209
+MSG-181	merged	OPS-039
+MSG-191	merged	SRV-049
+MSG-199	merged	SRV-012
+MSG-208	merged	APP-258
+MSG-215	merged	ACC-093
+MSG-216	merged	VOX-216
+MSG-217	merged	OPS-232
+MSG-218	merged	APP-251
+MSG-220	merged	APP-017
+MSG-221	merged	APP-019
+MSG-222	merged	SRV-239
+MSG-223	merged	SRV-223
+MSG-224	merged	OPS-224
+MSG-225	merged	OPS-221
+MSG-226	merged	OPS-229
+MSG-227	merged	OPS-235
+MSG-232	merged	APP-014
+MSG-233	merged	APP-316
+OPS-022	merged	ACC-006
+OPS-030	merged	ACC-029
+OPS-038	merged	SRV-193
+OPS-044	merged	APP-026
+OPS-061	merged	OPS-093
+OPS-063	obsolete	No database, file store or TURN passwords exist any more, so none can be left at a public default
+OPS-065	obsolete	No file store: uploads are files in the data folder
+OPS-066	merged	APP-023
+OPS-067	merged	APP-024
+OPS-068	merged	APP-025
+OPS-071	merged	OPS-070
+OPS-072	merged	OPS-091
+OPS-081	merged	OPS-080
+OPS-083	merged	OPS-084
+OPS-085	obsolete	No Postgres, so no read-only database user for monitoring
+OPS-086	obsolete	No mediasoup workers: one media service inside the one process
+OPS-087	obsolete	No mediasoup workers; calls that survive a restart are VOX-161
+OPS-088	merged	VOX-178
+OPS-090	merged	VOX-018
+OPS-094	merged	VOX-182
+OPS-095	obsolete	No coturn: there are no relay addresses or credentials to hand out; reaching calls from strict networks is VOX-182
+OPS-096	obsolete	No coturn, so no credentials that could differ
+OPS-107	merged	ACC-026
+OPS-108	merged	ACC-025
+OPS-109	merged	ACC-048
+OPS-110	merged	OPS-220
+OPS-111	merged	OPS-221
+OPS-112	merged	OPS-222
+OPS-114	merged	VOX-237
+OPS-115	merged	MSG-091
+OPS-116	merged	OPS-237
+OPS-117	merged	SRV-152
+OPS-118	merged	SRV-132
+OPS-119	merged	SRV-241
+OPS-120	merged	MSG-083
+OPS-121	merged	OPS-031
+OPS-122	merged	ACC-177
+OPS-123	merged	MSG-178
+OPS-124	merged	MSG-153
+OPS-125	merged	MSG-050
+OPS-127	merged	OPS-238
+OPS-128	merged	APP-019
+OPS-130	merged	SRV-156
+OPS-131	merged	ACC-177
+OPS-132	merged	VOX-192
+OPS-133	merged	SRV-014
+OPS-134	merged	VOX-104
+OPS-136	merged	ACC-018
+OPS-137	merged	ACC-071
+OPS-138	merged	ACC-076
+OPS-139	merged	ACC-041
+OPS-140	merged	ACC-114
+OPS-142	merged	OPS-020
+OPS-143	merged	MSG-210
+OPS-145	merged	MSG-211
+OPS-146	merged	VOX-221
+OPS-147	merged	MSG-214
+OPS-148	merged	ACC-093
+OPS-150	obsolete	No signed links of a file store: the server checks the session at every upload and download (MSG-067, MSG-071)
+OPS-151	merged	MSG-071
+OPS-152	merged	MSG-069
+OPS-153	merged	MSG-072
+OPS-154	merged	MSG-228
+OPS-155	merged	MSG-068
+OPS-156	merged	MSG-111
+OPS-157	obsolete	One process, so no jobs shared between several
+OPS-158	obsolete	One process, so no events between several; live delivery is MSG-219
+OPS-159	merged	ACC-116
+OPS-160	merged	ACC-118
+OPS-161	merged	ACC-122
+OPS-162	merged	MSG-127
+OPS-163	merged	MSG-118
+OPS-164	merged	SRV-019
+OPS-165	merged	ACC-172
+OPS-166	merged	SRV-212
+OPS-168	merged	SRV-155
+OPS-175	obsolete	No Postgres, so no major version to move to
+OPS-176	merged	APP-020
+OPS-182	merged	ACC-010
+OPS-184	merged	APP-313
+OPS-186	merged	ACC-034
+OPS-189	merged	OPS-181
+OPS-191	obsolete	No Postgres: the database is a file in the data folder
+OPS-192	obsolete	No Redis
+OPS-193	obsolete	No database or Redis over the network to wait for
+OPS-194	obsolete	No Postgres, so no connection pool
+OPS-195	obsolete	No Postgres, so no connection pool
+OPS-197	merged	ACC-036
+OPS-198	obsolete	No file store; tests get a simulated disk
+OPS-199	merged	ACC-080
+OPS-200	merged	ACC-080
+OPS-201	merged	APP-018
+OPS-202	merged	APP-018
+OPS-203	merged	MSG-219
+OPS-204	merged	ACC-170
+OPS-205	merged	ACC-168
+OPS-206	merged	MSG-163
+OPS-207	obsolete	No coturn
+OPS-208	obsolete	No coturn
+OPS-209	obsolete	No coturn
+OPS-210	obsolete	No coturn
+OPS-211	obsolete	No coturn
+OPS-212	merged	VOX-018
+OPS-213	obsolete	No MinIO: uploads are files in the data folder
+OPS-214	obsolete	No MinIO: files come from the app's own address
+OPS-215	obsolete	No MinIO
+OPS-216	obsolete	No MinIO
+OPS-217	obsolete	No MinIO
+OPS-218	obsolete	No MinIO: files always go through the app's own address
+OPS-219	merged	ACC-026
+OPS-254	merged	ACC-042
+OPS-256	merged	ACC-225
+OPS-257	merged	ACC-006
+OPS-258	merged	ACC-057
+OPS-259	merged	ACC-057
+OPS-260	merged	ACC-057
+OPS-261	merged	SRV-143
+OPS-262	merged	ACC-121
+OPS-263	merged	ACC-121
+OPS-264	merged	ACC-122
+OPS-265	merged	ACC-110
+OPS-266	merged	ACC-009
+OPS-267	obsolete	The media service is part of the one process and has no HTTP address of its own
+OPS-268	obsolete	The media service has no database or Redis to wait for
+OPS-269	merged	VOX-239
+OPS-270	merged	VOX-239
+OPS-271	merged	VOX-239
+OPS-272	merged	VOX-239
+OPS-273	merged	VOX-239
+OPS-275	obsolete	Only needed for several mediasoup workers
+OPS-277	obsolete	No mediasoup workers
+OPS-278	merged	VOX-239
+OPS-279	merged	OPS-190
+OPS-280	merged	OPS-190
+OPS-282	obsolete	No separate web container
+OPS-283	merged	OPS-174
+OPS-284	obsolete	No separate media container
+OPS-285	obsolete	No MinIO
+OPS-286	obsolete	No MinIO
+OPS-287	obsolete	No Postgres
+OPS-288	obsolete	No Postgres
+OPS-289	obsolete	No Postgres
+OPS-290	obsolete	No Postgres
+OPS-291	obsolete	No Postgres
+OPS-292	obsolete	No Redis
+OPS-293	obsolete	No Redis
+OPS-294	obsolete	No MinIO
+OPS-295	obsolete	No MinIO
+OPS-296	obsolete	No MinIO
+OPS-297	obsolete	No MinIO
+OPS-298	obsolete	No MinIO
+OPS-299	obsolete	No MinIO
+OPS-300	obsolete	No MinIO
+OPS-301	obsolete	No MinIO
+OPS-302	obsolete	No MinIO
+OPS-303	obsolete	No coturn
+OPS-304	obsolete	No coturn
+OPS-305	obsolete	No coturn; the address clients send media to is OPS-276
+OPS-306	obsolete	No coturn
+OPS-307	obsolete	No coturn; the address clients send media to is OPS-276
+OPS-308	obsolete	No coturn
+OPS-309	obsolete	No coturn
+OPS-310	obsolete	No coturn
+OPS-311	obsolete	One program instead of several Compose files
+OPS-312	obsolete	One program instead of optional containers
+OPS-313	obsolete	One program, so no network between containers
+OPS-314	obsolete	No separate web container
+OPS-315	obsolete	No separate web container
+OPS-316	merged	OPS-190
+OPS-317	merged	OPS-190
+OPS-318	obsolete	No separate media container
+OPS-319	obsolete	No separate media container
+OPS-320	merged	OPS-093
+OPS-321	merged	OPS-093
+OPS-322	obsolete	No separate media container for the proxy to find
+OPS-323	obsolete	No separate web container for the proxy to find
+OPS-324	obsolete	No MinIO
+OPS-325	obsolete	No MinIO
+OPS-326	obsolete	No Prometheus container
+OPS-327	obsolete	No Prometheus container
+OPS-328	obsolete	No Grafana container
+OPS-329	obsolete	No Grafana container
+OPS-330	obsolete	No Grafana container
+OPS-331	obsolete	No Grafana container
+OPS-332	obsolete	No Postgres and no Grafana container
+OPS-334	merged	OPS-180
+OPS-335	merged	OPS-180
+OPS-336	merged	OPS-180
+OPS-337	merged	OPS-180
+OPS-338	merged	OPS-180
+OPS-339	merged	OPS-180
+OPS-340	merged	OPS-180
+OPS-343	merged	APP-021
+OPS-344	obsolete	No separate web container that has to be told; the one process knows its mail settings
+OPS-345	obsolete	No separate web container that has to be told; the one process knows its operators
+OPS-346	merged	OPS-181
+OPS-347	obsolete	No separate web container
+OPS-348	obsolete	No separate web container
+OPS-349	obsolete	No separate web container
+OPS-350	obsolete	No separate web container
+OPS-351	obsolete	No separate web container
+OPS-352	merged	OPS-170
+OPS-353	obsolete	No Postgres
+OPS-354	obsolete	No MinIO
+OPS-355	obsolete	The image is no longer built from Rust crates
+OPS-356	obsolete	No separate web development server
+OPS-357	obsolete	No separate web development server
+OPS-358	obsolete	No separate web development server
+OPS-359	merged	APP-272
+OPS-360	merged	APP-295
+OPS-361	merged	APP-300
+SRV-027	merged	APP-014
+SRV-029	merged	APP-054
+SRV-032	merged	APP-079
+SRV-034	merged	APP-073
+SRV-035	merged	APP-060
+SRV-037	merged	APP-062
+SRV-038	merged	APP-053
+SRV-039	merged	ACC-119
+SRV-050	merged	VOX-003
+SRV-051	merged	VOX-168
+SRV-068	merged	APP-065
+SRV-069	merged	APP-069
+SRV-070	merged	APP-070
+SRV-072	merged	APP-064
+SRV-073	merged	MSG-133
+SRV-074	merged	APP-014
+SRV-090	merged	VOX-027
+SRV-092	merged	VOX-033
+SRV-116	merged	APP-038
+SRV-124	merged	ACC-165
+SRV-136	merged	MSG-047
+SRV-178	merged	MSG-029
+SRV-186	merged	VOX-184
+SRV-187	merged	VOX-185
+SRV-188	merged	VOX-186
+SRV-192	merged	OPS-031
+SRV-243	merged	VOX-224
+SRV-244	merged	VOX-225
+SRV-245	merged	VOX-229
+SRV-246	merged	VOX-231
+SRV-247	merged	VOX-235
+SRV-248	merged	VOX-232
+SRV-249	merged	VOX-233
+SRV-250	merged	VOX-202
+SRV-251	merged	VOX-105
+VOX-017	merged	SRV-067
+VOX-019	merged	OPS-242
+VOX-028	merged	SRV-065
+VOX-035	merged	APP-129
+VOX-036	merged	APP-130
+VOX-037	merged	APP-130
+VOX-038	merged	APP-130
+VOX-156	merged	APP-280
+VOX-158	merged	APP-282
+VOX-189	merged	SRV-196
+VOX-190	merged	SRV-019
+VOX-191	merged	SRV-020
+VOX-197	merged	APP-071
+VOX-198	merged	APP-056
+VOX-201	merged	SRV-030
+VOX-222	merged	MSG-196
+VOX-223	merged	APP-042
+VOX-242	obsolete	No mediasoup workers; calls that survive a restart are VOX-161
+VOX-243	merged	OPS-167
+VOX-244	merged	APP-024
+VOX-245	merged	OPS-080
+VOX-246	obsolete	No coturn; reaching calls from strict networks is VOX-182
+VOX-247	obsolete	No coturn, so no relay credentials
+VOX-248	obsolete	No coturn, so no credentials to check
+VOX-249	merged	MSG-085
+VOX-250	merged	MSG-079

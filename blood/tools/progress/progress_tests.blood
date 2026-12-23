@@ -13,9 +13,16 @@ test "a function is open until a test or a decision covers it" {
     let seen: Set<str> = Set.new()
     tested("test \"ACC-001 someone registers\" {", mut seen)
     let decided = decisions("ACC-002\tmerged\tACC-001\nACC-003\tobsolete\tthere is no cache\nACC-004\tmerged\tACC-009\n")
-    let a = area("accounts", functions(LIST), seen, decided)
-    assert a.total == 4
-    assert a.tested == 1
-    assert a.decided == 2
-    assert a.open == ["ACC-004  Someone signs out."]
+    let owner = owners("id\tslice\nACC-001\taccounts\nACC-002\taccounts\nACC-003\toperator\nACC-004\taccounts\n")
+    let all = slices(functions(LIST), owner, seen, decided)
+    assert all.len() == 2
+    assert all[0].name == "accounts" && all[0].total == 3 && all[0].tested == 1 && all[0].decided == 1
+    assert all[0].open == ["ACC-004  Someone signs out.  (with ACC-009)"]
+    assert all[1].name == "operator" && all[1].open.is_empty()
+}
+
+test "a function without an owner is shown as nobody's" {
+    let all = slices(functions(LIST), Map.new(), Set.new(), Map.new())
+    assert all.len() == 1
+    assert all[0].name == "nobody" && all[0].open.len() == 4
 }

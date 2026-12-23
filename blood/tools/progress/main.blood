@@ -14,30 +14,31 @@ fn collect(dir: str, mut seen: Set<str>) needs { std.sys.Fs } fails { std.sys.Io
     }
 }
 
-/// `progress [AREA]`: a table of all areas, or the open functions of one.
+const AREAS: [str; 6] = ["accounts", "messages", "operations", "servers", "shell", "voice"]
+
+/// `progress`: a table of all work packages. `progress SLICE`: the open functions of one.
 pub fn main() -> u8 fails { std.sys.IoError, Malformed } {
     provide { std.sys.Host } {
         let args = std.os.args()
         let seen: Set<str> = Set.new()
         collect(".", mut seen)?
-        let path = "$LISTS/decisions.tsv"
-        let decided = decisions(if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" })
+        let all: Vec<Function> = []
+        for name in AREAS {
+            for f in functions(std.sys.Fs.read_text("$LISTS/$name.tsv")?) { all.push(f.clone()) }
+        }
+        let owner = owners(std.sys.Fs.read_text("$LISTS/slices.tsv")?)
+        let decided = decisions(std.sys.Fs.read_text("$LISTS/decisions.tsv")?)
         let out = std.bytes.Bytes.new()
-        let total: u64 = 0
         let done: u64 = 0
-        for e in std.sys.Fs.list(LISTS)? {
-            if !e.name.ends_with(".tsv") || e.name == "decisions.tsv" { continue }
-            let name = e.name.replace(".tsv", "")
-            let a = area(name, functions(std.sys.Fs.read_text("$LISTS/${e.name}")?), seen, decided)
-            total += a.total
-            done += a.tested + a.decided
+        for s in slices(all, owner, seen, decided) {
+            done += s.tested + s.decided
             if args.is_empty() {
-                out.push_str("$name: ${a.tested} tested, ${a.decided} decided, ${a.open.len()} open of ${a.total}\n")
-            } else if args[0] == name {
-                for line in a.open { out.push_str("$line\n") }
+                out.push_str("${s.name}: ${s.tested} tested, ${s.decided} decided, ${s.open.len()} open of ${s.total}\n")
+            } else if args[0] == s.name {
+                for line in s.open { out.push_str("$line\n") }
             }
         }
-        if args.is_empty() { out.push_str("all: $done of $total done\n") }
+        if args.is_empty() { out.push_str("all: $done of ${all.len()} done\n") }
         std.sys.Stdio.write_out(out.view_of())?
         0
     }
