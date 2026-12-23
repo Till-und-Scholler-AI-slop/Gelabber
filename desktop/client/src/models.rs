@@ -5032,12 +5032,16 @@ pub struct Named {
     pub name: String,
 }
 
-/// The channel of a message snapshot; a DM's has no name.
+/// The channel of a message snapshot; a DM's has no name. A post's
+/// (GEL-272) is its title, empty without one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotChannel {
     pub id: Uuid,
     #[serde(default)]
     pub name: Option<String>,
+    /// The name of the post's forum. Snapshots from before v0.33 lack it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_name: Option<String>,
 }
 
 /// A reported or flagged message as the reporter read it (GEL-131): it
