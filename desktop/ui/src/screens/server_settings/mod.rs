@@ -2,6 +2,7 @@
 //! and icon, the server's own emoji, roles, invites, safety, members, bans,
 //! the audit log and the danger zone, each for whom [`sections`] shows it.
 
+mod accent;
 mod audit;
 mod bots;
 mod bulk;
@@ -275,6 +276,7 @@ struct State {
     name_status: Status,
     saving_name: bool,
     welcome_text: server_text::Form,
+    accent: accent::Accent,
     /// Regeln: the text, the requirement and "Alle erneut fragen".
     rules: rules::Section,
     /// The default notification level picked, shown while its save runs.
@@ -368,7 +370,8 @@ impl State {
             .description
             .as_ref()
             .is_some_and(|text| text.trim() != detail.server.description);
-        (shows("allgemein") && (name || described || self.welcome_text.unsaved()))
+        (shows("allgemein")
+            && (name || described || self.welcome_text.unsaved() || self.accent.unsaved()))
             || (shows("einladungen") && self.join_approval.unsaved(&detail.server))
             || (shows("regeln") && self.rules.unsaved())
             || (shows("sicherheit") && self.safety.unsaved())
@@ -566,7 +569,7 @@ pub fn sidebar(_ui: &mut Ui, _app: &mut AppCtx, _server: Uuid) {}
 pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let ctx = ui.ctx().clone();
     ensure_workspace(app, &ctx);
-    crate::screens::settings::apply_preferences(&ctx, app.client);
+    crate::screens::settings::apply_preferences(&ctx, app.client, None);
     app.client.open_server(server);
     let rect = ui.max_rect();
     let theme = Theme::of(&ctx);
@@ -1341,6 +1344,10 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         ui.add_space(crate::theme::space::S5);
         s.welcome_text
             .show(ui, app, detail, &server_text::WELCOME, saved);
+        if let Some(saved) = &detail.server.accent {
+            ui.add_space(crate::theme::space::S5);
+            accent::show(ui, app, &mut s.accent, &detail.server, saved.as_deref());
+        }
         if let Some(adult) = detail.server.adult {
             ui.add_space(crate::theme::space::S5);
             adult_server(ui, app, &detail.server, adult);

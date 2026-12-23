@@ -29,6 +29,7 @@ const doc = (active = "dark", revision = 1): ThemeDocument => ({
   revision,
   active,
   system: { light: "light", dark: "dark" },
+  useServerAccents: true,
   customThemes: [],
 });
 function deferred<T>() {
@@ -135,6 +136,19 @@ describe("account theme sync", () => {
       method: "PUT",
       body: doc("dark", 1),
     });
+  });
+  it("switches server accents off for the account, and nothing else", async () => {
+    bindThemeAccount("u1");
+    call.mockResolvedValueOnce(doc("nord"));
+    await syncThemes();
+    const off = { ...doc("nord"), useServerAccents: false };
+    call.mockResolvedValueOnce({ ...off, revision: 2 });
+    await changeTheme({ kind: "serverAccents", on: false });
+    expect(call).toHaveBeenLastCalledWith("/me/themes/v2", {
+      method: "PUT",
+      body: off,
+    });
+    expect(useAccountThemes.getState().doc.useServerAccents).toBe(false);
   });
   it("falls back to the default pair when a theme of System is deleted", async () => {
     const theme = importTheme(JSON.stringify(builtinTheme("nord")));

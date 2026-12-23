@@ -224,6 +224,7 @@ function answer(path, method, unread) {
       revision: 1,
       active: "dark",
       system: { light: "light", dark: "dark" },
+      useServerAccents: true,
       customThemes: [],
     };
   if (path.endsWith("/read") || method !== "GET")

@@ -37,6 +37,7 @@ vi.mock("./account.ts", async (importOriginal) => {
       revision: 1,
       active: account.active,
       system: { light: "light", dark: "dark" },
+      useServerAccents: true,
       customThemes: Array.from({ length: account.customThemes }, () => mine),
     },
     pending: null,
@@ -160,6 +161,19 @@ describe("themes panel", () => {
     expect(account.change).toHaveBeenCalledExactlyOnceWith({
       kind: "system",
       system: { light: "light", dark: mine.id },
+    });
+  });
+
+  it("switches the accent colours of servers off (GEL-232)", async () => {
+    await render(shell(true));
+    const accents = page.getByRole("switch", {
+      name: /^Akzentfarben von Servern/,
+    });
+    await expect.element(accents).toBeChecked();
+    await accents.click();
+    expect(account.change).toHaveBeenCalledExactlyOnceWith({
+      kind: "serverAccents",
+      on: false,
     });
   });
 

@@ -457,7 +457,7 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 45] = [
+const FIELDS: [(&str, Text, Shape); 46] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("avatar", texts::audit_field_picture, Shape::Changed),
@@ -482,6 +482,7 @@ const FIELDS: [(&str, Text, Shape); 45] = [
         Shape::ContentWarning,
     ),
     ("adult", texts::adult_label, Shape::Value),
+    ("accent", texts::accent_label, Shape::Value),
     (
         "permissions",
         texts::audit_field_permissions,

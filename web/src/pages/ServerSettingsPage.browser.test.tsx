@@ -341,6 +341,75 @@ it("saves the default notifications at once, Alle Nachrichten as all (GEL-203)",
   await expect.poll(() => patches).toEqual([{ default_notify_level: "all" }]);
 });
 
+describe("the server's accent colour (GEL-232)", () => {
+  const manager = {
+    ...SERVER,
+    permissions: ["manage_server" as const],
+    accent: null as string | null,
+  };
+  const hex = () =>
+    page.getByRole("textbox", { name: "Server-Akzentfarbe Hexwert" });
+  const remove = () => page.getByRole("button", { name: "Farbe entfernen" });
+
+  /** Each `PATCH` body; the server then holds the colour. */
+  function stubPatches() {
+    const patches: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
+        const path = new URL(String(input), location.href).pathname;
+        let body: unknown = { csrf_token: "csrf" };
+        if (path === "/api/servers/s1/invites") body = [];
+        if (path === "/api/servers/s1/safety")
+          body = {
+            mention_limit: null,
+            blocked_name_words: [],
+            wait_minutes: null,
+            min_account_age_days: null,
+            flagged_members: [],
+          };
+        if (path === "/api/servers/s1" && init.method === "PATCH") {
+          const sent = JSON.parse(String(init.body)) as { accent: string };
+          patches.push(sent);
+          body = { ...manager, accent: sent.accent || null };
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }),
+    );
+    return patches;
+  }
+
+  it("is saved, and removed again", async () => {
+    const patches = stubPatches();
+    await open(manager);
+    await expect.element(remove()).not.toBeInTheDocument();
+    await hex().fill("#3AA89F");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(remove()).toBeVisible();
+    // Left, the field shows the colour as it is saved.
+    await userEvent.tab();
+    expect(patches).toEqual([{ accent: "#3aa89f" }]);
+    await expect.element(hex()).toHaveValue("#3aa89f");
+    await remove().click();
+    await expect.element(remove()).not.toBeInTheDocument();
+    expect(patches.at(-1)).toEqual({ accent: "" });
+  });
+
+  it("has no field on a v0.31 server, which has none", async () => {
+    stubPatches();
+    await open({ ...manager, accent: undefined });
+    await expect
+      .element(page.getByRole("textbox", { name: "Servername" }))
+      .toBeVisible();
+    await expect.element(hex()).not.toBeInTheDocument();
+  });
+});
+
 // GEL-157: new members wait, and young accounts with them.
 it("saves the waiting period and the account age, Aus as null (GEL-157)", async () => {
   const puts = stubSafety((sent) => [

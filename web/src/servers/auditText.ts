@@ -16,6 +16,7 @@ type FieldKey = Extract<
   Key,
   | `audit.field.${string}`
   | "adult.label"
+  | "accent.label"
   | "afk.channelLabel"
   | "afk.timeLabel"
   | "welcome.label"
@@ -158,6 +159,7 @@ const FIELDS: Record<string, Field> = {
     name: contentWarningName,
   },
   adult: { label: "adult.label" },
+  accent: { label: "accent.label" },
   order: { label: "audit.field.order", show: "order" },
   listed: { label: "audit.field.listed" },
   description: {

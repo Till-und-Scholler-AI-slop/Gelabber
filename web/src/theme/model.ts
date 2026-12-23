@@ -38,6 +38,9 @@ export type ThemeDocument = {
   revision: number;
   active: string;
   system: SystemPair;
+  /** Whether a server's accent colour replaces the theme's while the account
+   * is in it (GEL-232). */
+  useServerAccents: boolean;
   customThemes: ThemeDefinition[];
 };
 export const MAX_THEMES = 50;
@@ -47,6 +50,9 @@ const object = (v: unknown): v is Record<string, unknown> =>
 const keysAre = (v: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(v).length === keys.length &&
   Object.keys(v).every((k) => keys.includes(k));
+/** Only `#rrggbb` ever enters CSS. */
+export const isColor = (v: unknown): v is string =>
+  typeof v === "string" && /^#[\da-f]{6}$/i.test(v);
 export function isTheme(v: unknown): v is ThemeDefinition {
   if (
     !object(v) ||
@@ -75,10 +81,7 @@ export function isTheme(v: unknown): v is ThemeDefinition {
     ["clear", "soft", "terminal"].includes(v.style) &&
     object(v.colors) &&
     keysAre(v.colors, colorKeys) &&
-    colorKeys.every((k) => {
-      const value = (v.colors as Record<string, unknown>)[k];
-      return typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
-    })
+    colorKeys.every((k) => isColor((v.colors as Record<string, unknown>)[k]))
   );
 }
 export function isCustomId(id: string): boolean {
@@ -93,15 +96,15 @@ export function modeOf(
 ): ThemeMode | null {
   return themes.find((theme) => theme.id === id)?.mode ?? null;
 }
-/** `v` as a document, or null. One of version 1 (an older cache) has no
- * System pair and gets the default. */
+/** `v` as a document, or null. One of version 1 (an older cache) has neither
+ * a System pair nor a choice about server accents and gets the defaults. */
 export function parseThemeDocument(
   v: unknown,
   builtins: readonly ThemeDefinition[],
 ): ThemeDocument | null {
   if (!object(v)) return null;
   const keys = ["version", "revision", "active", "customThemes"];
-  if (v.version === 2) keys.push("system");
+  if (v.version === 2) keys.push("system", "useServerAccents");
   else if (v.version !== 1) return null;
   if (
     !keysAre(v, keys) ||
@@ -113,6 +116,8 @@ export function parseThemeDocument(
     !v.customThemes.every((t) => isTheme(t) && isCustomId(t.id))
   )
     return null;
+  const useServerAccents = v.version === 1 || v.useServerAccents;
+  if (typeof useServerAccents !== "boolean") return null;
   const customThemes = v.customThemes as ThemeDefinition[];
   const all = [...builtins, ...customThemes];
   if (new Set(all.map((t) => t.id)).size !== all.length) return null;
@@ -132,6 +137,7 @@ export function parseThemeDocument(
     revision: v.revision as number,
     active: v.active,
     system: { light: system.light, dark: system.dark },
+    useServerAccents,
     customThemes,
   };
 }
@@ -565,6 +571,15 @@ export function contrastIssues(theme: ThemeDefinition): string[] {
   )
     issues.push(translate(themes, "issue.border"));
   return issues;
+}
+/** `theme` with a server's accent colour (GEL-232), made readable as
+ * `fixContrast` does; the rest of the theme stays as it is. */
+export function withAccent(
+  theme: ThemeDefinition,
+  accent: string,
+): ThemeDefinition {
+  const readable = readableFill(accent, contrastFloors(theme).text);
+  return { ...theme, colors: { ...theme.colors, accent: readable } };
 }
 /**
  * Raises text and secondary text to `floor`, and in a high-contrast theme the

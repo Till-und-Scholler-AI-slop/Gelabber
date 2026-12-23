@@ -3017,6 +3017,7 @@ mod tests {
             let mut doc = read.clone();
             doc.active = "light-dark-sidebars".into();
             doc.system.dark = "nord".into();
+            doc.use_server_accents = Some(false);
             doc.custom_themes.push(Theme {
                 version: 2,
                 id: "custom-1".into(),
@@ -3041,12 +3042,14 @@ mod tests {
         });
         assert_eq!(read.version, 2);
         assert_eq!(read.system, SystemPair::default());
+        assert_eq!(read.use_server_accents, None);
         let (line, body) = seen.lock().last().cloned().unwrap();
         assert_eq!(line, "PUT /api/me/themes HTTP/1.1");
         let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(sent["version"], 1);
         assert_eq!(sent["active"], "light");
         assert_eq!(sent.get("system"), None);
+        assert_eq!(sent.get("useServerAccents"), None);
         assert_eq!(sent["customThemes"][0]["version"], 1);
         assert_eq!(
             sent["customThemes"][0]["colors"].as_object().unwrap().len(),

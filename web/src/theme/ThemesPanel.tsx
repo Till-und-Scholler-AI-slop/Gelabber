@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckIcon, PipetteIcon, ScreenIcon } from "../components/Icons.tsx";
+import { CheckIcon, ScreenIcon } from "../components/Icons.tsx";
 import { useBlocker } from "@tanstack/react-router";
 import { confirmAction } from "../components/confirm.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
-import { IconButton } from "../components/ui/IconButton.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
@@ -59,6 +58,7 @@ import {
   previewTheme,
   useThemePreview,
 } from "./preview.ts";
+import { ColorField } from "./ColorField.tsx";
 import { SendThemeDialog } from "./SendThemeDialog.tsx";
 import { ThemeFace } from "./ThemeFace.tsx";
 import { themeFile } from "./themeFile.ts";
@@ -72,7 +72,6 @@ const STYLES = ["clear", "soft", "terminal"] as const;
 const FILTERS = ["all", "light", "dark", "own"] as const;
 type Filter = (typeof FILTERS)[number];
 const MODES = ["light", "dark"] as const satisfies readonly ThemeMode[];
-const HEX = /^#[0-9a-f]{6}$/i;
 const systemDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
 function copyTheme(theme: ThemeDefinition): ThemeDefinition {
   return {
@@ -92,77 +91,6 @@ function exportTheme(theme: ThemeDefinition) {
   link.download = file.name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-/** Picks a colour from anywhere on the screen, where the browser can. */
-type EyeDropper = { open: () => Promise<{ sRGBHex: string }> };
-async function pickFromScreen(): Promise<string | null> {
-  const { EyeDropper } = window as unknown as {
-    EyeDropper: new () => EyeDropper;
-  };
-  try {
-    const { sRGBHex } = await new EyeDropper().open();
-    return HEX.test(sRGBHex) ? sRGBHex.toLowerCase() : null;
-  } catch {
-    // Called off with Esc.
-    return null;
-  }
-}
-
-function ColorField({
-  name,
-  value,
-  onChange,
-}: {
-  name: string;
-  value: string;
-  onChange: (color: string) => void;
-}) {
-  const [editing, setEditing] = useState<string | null>(null);
-  const t = useT(themes);
-  return (
-    <label className="theme-color-field">
-      <span>{name}</span>
-      <div>
-        <input
-          type="color"
-          className="ui-color"
-          aria-label={t("color.pickLabel", { name })}
-          value={value}
-          onChange={(e) => {
-            setEditing(null);
-            onChange(e.target.value);
-          }}
-        />
-        <Input
-          aria-label={t("color.hexLabel", { name })}
-          value={editing ?? value}
-          pattern="#[0-9a-fA-F]{6}"
-          required
-          maxLength={7}
-          onChange={(e) => {
-            setEditing(e.target.value);
-            if (HEX.test(e.target.value)) onChange(e.target.value);
-          }}
-          onFocus={(e) => e.target.select()}
-          onBlur={() => setEditing(null)}
-        />
-        {"EyeDropper" in window ? (
-          <IconButton
-            size="sm"
-            label={t("color.dropperLabel", { name })}
-            icon={<PipetteIcon size={16} />}
-            onClick={async () => {
-              const color = await pickFromScreen();
-              if (color === null) return;
-              setEditing(null);
-              onChange(color);
-            }}
-          />
-        ) : null}
-      </div>
-    </label>
-  );
 }
 
 export function ThemesPanel() {
@@ -244,6 +172,14 @@ export function ThemesPanel() {
     const system = { ...state.doc.system, [mode]: id };
     setNotice(
       (await changeTheme({ kind: "system", system }))
+        ? { tone: "success", message: tc("saved") }
+        : { tone: "error", message: tc("notSaved") },
+    );
+  };
+  const chooseServerAccents = async (on: boolean) => {
+    if (state.status === "saving") return;
+    setNotice(
+      (await changeTheme({ kind: "serverAccents", on }))
         ? { tone: "success", message: tc("saved") }
         : { tone: "error", message: tc("notSaved") },
     );
@@ -376,6 +312,14 @@ export function ThemesPanel() {
           if (preview?.kind === "listed") endThemePreview();
           setNotice(null);
         }}
+      />
+      <Switch
+        className="themes-device"
+        label={t("serverAccents.label")}
+        description={t("serverAccents.hint")}
+        checked={state.doc.useServerAccents}
+        disabled={blocked && state.status !== "saving"}
+        onChange={(event) => void chooseServerAccents(event.target.checked)}
       />
       <InlineStatus className="themes-notice" status={notice} />
       <ChipGroup

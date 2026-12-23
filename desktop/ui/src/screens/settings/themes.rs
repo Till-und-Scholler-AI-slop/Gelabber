@@ -10,6 +10,7 @@ use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, po
 use gelabber_client::{ApiError, Client, SystemPair, ThemeColors, ThemeDocument};
 use gelabber_i18n::{Text, common, intl, themes as texts};
 use parking_lot::Mutex;
+use uuid::Uuid;
 
 mod preview;
 mod send;
@@ -18,6 +19,7 @@ use preview::Preview;
 pub(crate) use preview::{escape as escape_preview, keep_file, shows_draft, try_on_file};
 use send::{SendDialog, Sent};
 
+use super::color_field::{self, ColorEdit};
 use super::controls::{self, Confirm, Picked, Status};
 use super::op_pending;
 use crate::app::AppCtx;
@@ -224,11 +226,11 @@ const DESKTOP: &str = "desktop";
 
 // ------------------------------------------------------------ conversion
 
-fn parse_hex(s: &str) -> Option<Color32> {
+pub(crate) fn parse_hex(s: &str) -> Option<Color32> {
     super::card::safe_color(Some(s))
 }
 
-fn hex_of(c: Color32) -> String {
+pub(crate) fn hex_of(c: Color32) -> String {
     super::card::color_hex(c)
 }
 
@@ -453,6 +455,8 @@ pub enum Op {
         keep_active: bool,
     },
     System(SystemPair),
+    /// "Use server accent colours" (GEL-232).
+    ServerAccents(bool),
     Delete(String),
 }
 
@@ -479,6 +483,7 @@ fn apply_op(doc: &ThemeDocument, op: &Op) -> Result<ThemeDocument, String> {
             }
         }
         Op::System(pair) => next.system = pair.clone(),
+        Op::ServerAccents(on) => next.use_server_accents = Some(*on),
         Op::Apply(id) => next.active = id.clone(),
     }
     let is = |id: &str, mode| find(&next, id).is_some_and(|t| t.mode == mode);
@@ -715,9 +720,22 @@ pub fn over_pages(ctx: &egui::Context, app: &mut AppCtx) {
     preview::bar(ctx, app);
 }
 
+/// The accent colour `server` suggests (GEL-232), unless the account
+/// switched those off.
+fn server_accent(client: &Client, doc: &ThemeDocument, server: Uuid) -> Option<Color32> {
+    if !doc.server_accents() {
+        return None;
+    }
+    client.with_state(|st| {
+        let server = st.server(server).filter(|s| !s.blocked)?;
+        parse_hex(server.accent.as_ref()?.as_ref()?)
+    })
+}
+
 /// Puts the account's theme (or the one tried on) on the window; cheap
-/// to call every frame. The shell calls it so every page follows.
-pub fn apply_theme(ctx: &egui::Context, client: &Client) {
+/// to call every frame. The shell calls it so every page follows. `server`:
+/// the one that is open, whose accent colour is drawn over the theme's.
+pub fn apply_theme(ctx: &egui::Context, client: &Client, server: Option<Uuid>) {
     let shared = sync(ctx);
     let mut s = shared.lock();
     poll_sync(client, &mut s);
@@ -729,26 +747,35 @@ pub fn apply_theme(ctx: &egui::Context, client: &Client) {
     if matches!(&s.preview, Some(Preview::Listed(id)) if active.as_ref() == Some(id)) {
         s.preview = None;
     }
+    let mut accent = None;
     let wanted = match (&s.preview, doc.zip(active)) {
         (Some(Preview::File(t) | Preview::Draft(t)), _) => definition_of(t),
         (Some(Preview::Listed(id)), Some((doc, _))) => Some(resolve(ctx, &doc, id)),
-        (None, Some((doc, active))) => Some(resolve(ctx, &doc, &active)),
+        (None, Some((doc, active))) => {
+            accent = server.and_then(|id| server_accent(client, &doc, id));
+            Some(resolve(ctx, &doc, &active))
+        }
         (_, None) => super::prefs::get(ctx)
             .theme
             .as_ref()
             .and_then(definition_of),
     };
     let Some(wanted) = wanted else { return };
-    let shown = (wanted.clone(), super::prefs::saturation(ctx));
+    let mut drawn = wanted.clone();
+    if let Some(accent) = accent {
+        // `Theme::shown` makes it readable (model.ts `withAccent`).
+        drawn.colors.accent = accent;
+    }
+    let shown = (drawn, super::prefs::saturation(ctx));
     if s.shown.as_ref() == Some(&shown) {
         return;
     }
-    let saturation = shown.1;
-    s.shown = Some(shown);
+    s.shown = Some(shown.clone());
     let preview = s.preview.is_some();
     drop(s);
-    theme::set(ctx, Theme::shown(wanted.clone(), saturation));
-    // The first paint of the next start uses it (never a preview).
+    theme::set(ctx, Theme::shown(shown.0, shown.1));
+    // The first paint of the next start uses it (never a preview, nor a
+    // server's accent).
     if !preview {
         let stored = stored_of(&wanted);
         if super::prefs::get(ctx).theme.as_ref() != Some(&stored) {
@@ -994,9 +1021,7 @@ pub struct PanelState {
     filter: Filter,
     draft: Option<gelabber_client::Theme>,
     baseline: Option<gelabber_client::Theme>,
-    /// Hex fields while typed (`editing` of ColorField).
-    editing: [Option<String>; COLOR_LABELS.len()],
-    color_open: Option<usize>,
+    editing: [ColorEdit; COLOR_LABELS.len()],
     notice: Status,
     importing: Option<Picked>,
     keep_after_save: Option<&'static str>,
@@ -1340,6 +1365,22 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
             preview::end(&ctx);
         }
         s.notice.clear();
+    }
+    if let Some(mut on) = doc.use_server_accents
+        && controls::switch_row_open(
+            ui,
+            "server-accents",
+            texts::server_accents_label(),
+            Some(texts::server_accents_hint()),
+            &mut on,
+            blocked,
+        )
+    {
+        if change(&ctx, app, Op::ServerAccents(on)) {
+            s.keep_after_save = Some(common::saved());
+        } else {
+            s.notice.error(ui, common::not_saved());
+        }
     }
     if s.notice.current(ui).is_some() {
         ui.add_space(12.0);
@@ -1932,7 +1973,7 @@ fn system_pair(ui: &mut Ui, app: &AppCtx, s: &mut PanelState, doc: &ThemeDocumen
 }
 
 /// A 40px editor input on the panel colour (`.theme-editor input`).
-fn editor_field(
+pub(super) fn editor_field(
     ui: &mut Ui,
     id: &str,
     value: &mut String,
@@ -1982,15 +2023,12 @@ fn color_grid(
     draft: &mut gelabber_client::Theme,
     shown: std::ops::Range<usize>,
 ) {
-    let ctx = ui.ctx().clone();
-    let theme = Theme::of(&ctx);
-    let c = &theme.c;
     let width = ui.available_width();
     let half = (width - 10.0) / 2.0;
-    let label = TextStyle::new(12.0, 400.0, 1.5);
     let rows = shown.len().div_ceil(2) as f32;
     let grid_top = ui.cursor().min;
-    let cell_h = 18.0 + 6.0 + 40.0;
+    // The label, 6px, the field.
+    let cell_h = 18.0 + 6.0 + color_field::HEIGHT;
     for (at, i) in shown.clone().enumerate() {
         let col = (at % 2) as f32;
         let row = (at / 2) as f32;
@@ -2001,73 +2039,18 @@ fn color_grid(
             ),
             vec2(half, cell_h),
         );
-        let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
-        child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        controls::paint(&child, rect.min, COLOR_LABELS[i](), label, c.text);
-        child.add_space(18.0 + 6.0);
-        let slot = color_slot(&mut draft.colors, i);
-        let current = parse_hex(slot).unwrap_or(Color32::BLACK);
-        // `.ui-color` (#561): a field box the swatch fills, 3px in.
-        let sw = Rect::from_min_size(child.cursor().min + vec2(0.0, 2.0), vec2(36.0, 36.0));
-        let sid = Id::unique(("gelabber-theme-swatch", i));
-        let resp = child.interact(sw, sid, Sense::click());
-        let keyboard = resp.has_focus() && crate::widgets::keyboard_focus(child.ctx());
-        crate::widgets::field_box(child.painter(), sw, &theme, keyboard, false);
-        child.painter().rect_filled(
-            sw.shrink(4.0),
-            corner((theme.field.radius - 3.0).max(0.0)),
-            current,
+        let label = COLOR_LABELS[i]();
+        let style = TextStyle::new(12.0, 400.0, 1.5);
+        controls::paint(ui, rect.min, label, style, Theme::of(ui.ctx()).c.text);
+        let field = rect.with_min_y(rect.bottom() - color_field::HEIGHT);
+        let mut child = ui.new_child(UiBuilder::new().max_rect(field));
+        color_field::show(
+            &mut child,
+            &format!("theme-{i}"),
+            label,
+            color_slot(&mut draft.colors, i),
+            &mut s.editing[i],
         );
-        if resp.hovered() {
-            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if resp.clicked() {
-            s.color_open = if s.color_open == Some(i) {
-                None
-            } else {
-                Some(i)
-            };
-        }
-        let field_rect = Rect::from_min_max(
-            pos2(sw.right() + 5.0, sw.top() - 2.0),
-            pos2(rect.right(), sw.bottom() + 2.0),
-        );
-        let mut fchild = child.new_child(UiBuilder::new().max_rect(field_rect));
-        let mut text_value = s.editing[i].clone().unwrap_or_else(|| slot.clone());
-        let r = editor_field(
-            &mut fchild,
-            &format!("theme-hex-{i}"),
-            &mut text_value,
-            true,
-            7,
-        );
-        if r.changed() {
-            if parse_hex(&text_value).is_some() {
-                *slot = text_value.to_lowercase();
-            }
-            s.editing[i] = Some(text_value);
-        }
-        if r.lost_focus() {
-            s.editing[i] = None;
-        }
-        if s.color_open == Some(i) {
-            let mut col = current;
-            let shown = crate::widgets::Popover::new(("theme-color", i), sw).show(&ctx, |ui| {
-                egui::widgets::color_picker::color_picker_color32(
-                    ui,
-                    &mut col,
-                    egui::widgets::color_picker::Alpha::Opaque,
-                )
-            });
-            match shown {
-                Some(true) => {
-                    *slot = hex_of(col);
-                    s.editing[i] = None;
-                }
-                Some(false) => {}
-                None => s.color_open = None,
-            }
-        }
     }
     ui.advance_cursor_after_rect(Rect::from_min_size(
         grid_top,
@@ -2477,7 +2460,7 @@ mod tests {
                 system_theme: Some(system),
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input, |ui| apply_theme(ui.ctx(), &client));
+            let mut out = ctx.run_ui(input, |ui| apply_theme(ui.ctx(), &client, None));
             out.textures_delta.clear();
             Theme::of(&ctx).is_dark()
         };
@@ -2500,7 +2483,7 @@ mod tests {
         let dark = || {
             for _ in 0..3 {
                 let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    apply_theme(ui.ctx(), &client)
+                    apply_theme(ui.ctx(), &client, None)
                 });
                 out.textures_delta.clear();
             }
@@ -2562,7 +2545,7 @@ mod tests {
         sync(&ctx).lock().local = Some(ThemeDocument::default());
         let accent = || {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                apply_theme(ui.ctx(), &client);
+                apply_theme(ui.ctx(), &client, None);
             });
             out.textures_delta.clear();
             Theme::of(&ctx).c.accent
@@ -2683,7 +2666,7 @@ mod tests {
         sync(&ctx).lock().local = Some(ThemeDocument::default());
         let shown = || {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                apply_theme(ui.ctx(), &client);
+                apply_theme(ui.ctx(), &client, None);
             });
             out.textures_delta.clear();
             Theme::of(&ctx).definition.id.clone()
@@ -2695,6 +2678,97 @@ mod tests {
         assert_eq!(shown(), "dark");
         set_own_theme(&ctx, None);
         assert_eq!(shown(), "dark");
+    }
+
+    /// In a server its accent colour replaces that of the account's theme
+    /// (GEL-232), and nothing else of it: not in direct messages or in the
+    /// server's settings, not once the account switched it off, and the next
+    /// start opens with the account's own.
+    #[test]
+    fn a_servers_accent_shows_in_the_server_alone() {
+        use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for, workspace};
+        use egui::accesskit::Role;
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-server-accent");
+        let saved = Arc::new(Mutex::new(ThemeDocument {
+            revision: 1,
+            active: "nord".into(),
+            ..ThemeDocument::default()
+        }));
+        let store = saved.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if path == "/me/themes/v2" {
+                let mut doc = store.lock();
+                if method == "PUT" {
+                    *doc = serde_json::from_str(body).expect("a document");
+                    doc.revision += 1;
+                }
+                return Some(Reply::json(serde_json::to_value(&*doc).unwrap()));
+            }
+            let mut reply = workspace(method, path)?;
+            if path == "/servers" {
+                reply.body[0]["accent"] = "#3aa89f".into();
+            } else if path == format!("/servers/{HOME}") {
+                reply.body["accent"] = "#3aa89f".into();
+            }
+            Some(reply)
+        });
+        let channel = format!("/s/{HOME}/c/{ALLGEMEIN}");
+        let mut h = launcher(&api, &channel);
+        h.set_size(vec2(1280.0, 1600.0));
+        let go = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, path: &str| {
+            h.state_mut().app().expect("signed in").navigate(path);
+        };
+        let shows = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, wanted: Color32| {
+            wait_for(h, &format!("{wanted:?}"), |h| {
+                Theme::of(&h.ctx).c.accent == wanted
+            });
+        };
+        let own = preset("nord").colors;
+        let teal = Color32::from_rgb(0x3a, 0xa8, 0x9f);
+        shows(&mut h, teal);
+        let drawn = Theme::of(&h.ctx).definition.colors;
+        assert_eq!(
+            drawn,
+            theme::BaseColors {
+                accent: teal,
+                ..own
+            }
+        );
+        let next_start = super::super::prefs::get(&h.ctx).theme;
+        assert_eq!(next_start, Some(stored_of(&preset("nord"))));
+
+        go(&mut h, "/dms");
+        shows(&mut h, own.accent);
+        go(&mut h, &channel);
+        shows(&mut h, teal);
+        go(&mut h, &format!("/s/{HOME}/settings"));
+        shows(&mut h, own.accent);
+
+        go(&mut h, "/settings/themes");
+        click_last(&mut h, Role::Switch, texts::server_accents_label());
+        wait_for(&mut h, "the switch", |_| {
+            saved.lock().use_server_accents == Some(false)
+        });
+        go(&mut h, &channel);
+        crate::app::testkit::wait_until_idle(&mut h);
+        assert_eq!(Theme::of(&h.ctx).c.accent, own.accent);
+    }
+
+    /// Whatever a server suggests, what is written on it reads at 4.5:1, in
+    /// every preset, and so does text in its colour.
+    #[test]
+    fn a_servers_accent_is_made_readable() {
+        for own in presets() {
+            for red in (0..=255).step_by(5) {
+                let mut d = own.clone();
+                d.colors.accent = Color32::from_rgb(red, 119, 119);
+                let c = Theme::from_definition(d).c;
+                let on_accent = theme::contrast(c.accent_ink, c.accent);
+                assert!(on_accent >= 4.5, "{} {red}: {on_accent}", own.id);
+                let as_text = theme::contrast(c.accent_text, c.bg);
+                assert!(as_text >= 4.5, "{} {red}: {as_text}", own.id);
+            }
+        }
     }
 
     /// Another device's change (the client read a newer document) shows at

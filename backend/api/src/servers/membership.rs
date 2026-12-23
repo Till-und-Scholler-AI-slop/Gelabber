@@ -598,6 +598,7 @@ mod tests {
                 join_message_required: false,
                 stats_since: Utc::now(),
                 adult: false,
+                accent: None,
             },
             user,
         )

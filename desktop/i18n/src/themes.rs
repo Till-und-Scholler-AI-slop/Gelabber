@@ -60,6 +60,9 @@ crate::strings! {
         | "Use a different theme on this device";
     device_off = "Dieses Gerät zeigt das Theme deines Kontos."
         | "This device shows your account’s theme.";
+    server_accents_label = "Akzentfarben von Servern verwenden" | "Use server accent colours";
+    server_accents_hint = "Hat ein Server eine eigene Akzentfarbe, ersetzt sie dort die deines Themes."
+        | "If a server has its own accent colour, it replaces the one of your theme there.";
 
     /// The toolbar's and the chosen theme's way to a copy of it.
     action_copy = "Als eigenes Theme kopieren" | "Copy as custom theme";

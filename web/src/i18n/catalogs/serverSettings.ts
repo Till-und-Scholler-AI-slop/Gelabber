@@ -53,6 +53,11 @@ export const serverSettings = defineCatalog(
     "adult.label": "18+-Server",
     "adult.hint":
       "Vor dem ersten Öffnen bestätigt jeder, 18 oder älter zu sein. Der Server steht nicht im Verzeichnis.",
+    "accent.label": "Server-Akzentfarbe",
+    "accent.hint":
+      "Ersetzt auf diesem Server die Akzentfarbe im Theme der Mitglieder. Jeder kann das für sich unter Einstellungen → Themes ausschalten.",
+    "accent.none": "Der Server hat keine eigene Farbe.",
+    "accent.remove": "Farbe entfernen",
     "afk.channelLabel": "AFK-Kanal",
     "afk.channelHint":
       "Wer in einem anderen Sprachkanal so lange nichts eingibt und nicht spricht, wird hierher verschoben. In diesem Kanal kann niemand sprechen.",
@@ -846,6 +851,11 @@ export const serverSettings = defineCatalog(
     "adult.label": "18+ server",
     "adult.hint":
       "Before they open it for the first time, everyone confirms they are 18 or older. The server is not in the directory.",
+    "accent.label": "Server accent colour",
+    "accent.hint":
+      "Replaces the accent colour of members' themes in this server. Everyone can turn that off for themselves under Settings → Themes.",
+    "accent.none": "The server has no colour of its own.",
+    "accent.remove": "Remove colour",
     "afk.channelLabel": "AFK channel",
     "afk.channelHint":
       "Anyone in another voice channel who doesn’t type, click or speak for this long is moved here. Nobody can speak in this channel.",

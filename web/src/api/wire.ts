@@ -165,7 +165,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   ) &&
   absentOr(value.stats_since, text) &&
   absentOr(value.adult, flag) &&
-  absentOr(value.adult_notice, flag);
+  absentOr(value.adult_notice, flag) &&
+  absentOr(value.accent, textOrNull);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&

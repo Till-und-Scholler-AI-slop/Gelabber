@@ -56,6 +56,7 @@ import { JoinsPauseBanner } from "../servers/JoinsPause.tsx";
 import { PreviewBanner } from "../servers/PreviewBanner.tsx";
 import { JoinStepHost } from "../servers/JoinStepHost.tsx";
 import { RulesBanner } from "../servers/Rules.tsx";
+import { useSuggestedAccent } from "../theme/serverAccent.ts";
 import { SettingsSidebar } from "./UserSettingsPage.tsx";
 import { OperatorSidebar } from "../operator/OperatorSidebar.tsx";
 import { DiscoverSidebar } from "./DiscoverPage.tsx";
@@ -350,6 +351,10 @@ function SelectedServer({
   const blockedRead =
     error instanceof ApiError && error.code === "server_blocked";
   const blocked = blockedRead || listed?.blocked === true;
+  useSuggestedAccent(
+    serverId,
+    goneError || blocked ? null : (server ?? listed)?.accent,
+  );
   // Lifted meanwhile: the list (read again) knows first.
   const lifted = blockedRead && listed?.blocked === false;
   useEffect(() => {

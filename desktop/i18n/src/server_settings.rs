@@ -37,6 +37,12 @@ crate::strings! {
     adult_label = "18+-Server" | "18+ server";
     adult_hint = "Vor dem ersten Öffnen bestätigt jeder, 18 oder älter zu sein. Der Server steht nicht im Verzeichnis."
         | "Before they open it for the first time, everyone confirms they are 18 or older. The server is not in the directory.";
+    /// The accent colour the server suggests (GEL-232).
+    accent_label = "Server-Akzentfarbe" | "Server accent colour";
+    accent_hint = "Ersetzt auf diesem Server die Akzentfarbe im Theme der Mitglieder. Jeder kann das für sich unter Einstellungen → Themes ausschalten."
+        | "Replaces the accent colour of members’ themes in this server. Everyone can turn that off for themselves under Settings → Themes.";
+    accent_none = "Der Server hat keine eigene Farbe." | "The server has no colour of its own.";
+    accent_remove = "Farbe entfernen" | "Remove colour";
     afk_channel_label = "AFK-Kanal" | "AFK channel";
     afk_channel_hint = "Wer in einem anderen Sprachkanal so lange nichts eingibt und nicht spricht, wird hierher verschoben. In diesem Kanal kann niemand sprechen."
         | "Anyone in another voice channel who doesn’t type, click or speak for this long is moved here. Nobody can speak in this channel.";

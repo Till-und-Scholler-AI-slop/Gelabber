@@ -24,6 +24,7 @@ import {
   previewOver,
   useThemePreview,
 } from "./preview.ts";
+import { accentShown, useServerAccent } from "./serverAccent.ts";
 
 export function ThemeController() {
   const sessionStatus = useSession((s) => s.status);
@@ -37,6 +38,11 @@ export function ThemeController() {
   const previewing = preview !== null;
   const definition = previewDefinition(preview, draft);
   const shown = preview?.kind === "listed" ? preview.id : active;
+  const accent = accentShown(
+    doc,
+    useServerAccent((s) => s.accent),
+    previewing,
+  );
   const reduced = useReducedMotion();
   const saturation = useInterfacePreferences((s) => s.saturation);
   useContrastHintReset();
@@ -79,7 +85,7 @@ export function ThemeController() {
         applyDefinition(
           theme,
           !definition && shown === "system" && systemThemes(doc),
-          { remember: !previewing, saturation },
+          { remember: !previewing, saturation, accent },
         );
       // A different theme (picked, tried on, the system's turn) crossfades
       // the page where the browser can; the first paint and edits to the
@@ -103,6 +109,7 @@ export function ThemeController() {
     shown,
     definition,
     previewing,
+    accent,
     owner,
     user,
     sessionStatus,

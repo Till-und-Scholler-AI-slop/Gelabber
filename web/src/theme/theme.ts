@@ -5,6 +5,7 @@ import {
   sidebarPalette,
   themeVariables,
   type Saturation,
+  withAccent,
   type ThemeDefinition,
   type ThemeMode,
 } from "./model.ts";
@@ -168,7 +169,8 @@ export function paintTheme(
  * Shows `theme` at the device's `saturation`. A theme tried on in the gallery
  * passes `remember: false`, so a reload never opens with it. `system`: both
  * themes of "System" while it is chosen, so the next first paint can follow
- * the device.
+ * the device. `accent`: that of the open server, drawn in place of the theme's
+ * own and never remembered.
  */
 export function applyDefinition(
   theme: ThemeDefinition,
@@ -176,12 +178,18 @@ export function applyDefinition(
   {
     remember = true,
     saturation = "100",
-  }: { remember?: boolean; saturation?: Saturation } = {},
+    accent = null,
+  }: {
+    remember?: boolean;
+    saturation?: Saturation;
+    accent?: string | null;
+  } = {},
 ): void {
-  const faded = fadeTheme(theme, saturation);
-  paintTheme(faded, saturation);
+  const drawn = accent === null ? theme : withAccent(theme, accent);
+  paintTheme(fadeTheme(drawn, saturation), saturation);
   if (!remember) return;
   try {
+    const faded = fadeTheme(theme, saturation);
     // Faded already: index.html and offline.html paint these colours as they
     // are.
     localStorage.setItem(

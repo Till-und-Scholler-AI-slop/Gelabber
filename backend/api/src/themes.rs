@@ -106,7 +106,8 @@ impl Default for SystemPair {
 }
 
 /// An account's themes. Stored as version 2; a row from before it is
-/// version 1, without `system`, and becomes version 2 with the next save.
+/// version 1, without the two optional fields, and becomes version 2 with the
+/// next save ([`ThemeDocument::fill`]).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ThemeDocument {
@@ -115,6 +116,10 @@ struct ThemeDocument {
     active: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     system: Option<SystemPair>,
+    /// Whether the accent colour of a server replaces the theme's own while
+    /// the account is in it (GEL-232).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    use_server_accents: Option<bool>,
     custom_themes: Vec<Theme>,
 }
 
@@ -125,6 +130,7 @@ impl Default for ThemeDocument {
             revision: 0,
             active: "dark".into(),
             system: Some(SystemPair::default()),
+            use_server_accents: Some(true),
             custom_themes: vec![],
         }
     }
@@ -134,7 +140,7 @@ fn invalid() -> ApiError {
     ApiError::BadRequest("Invalid theme document".into())
 }
 
-fn is_color(value: &str) -> bool {
+pub(crate) fn is_color(value: &str) -> bool {
     value.len() == 7
         && value.starts_with('#')
         && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
@@ -175,6 +181,12 @@ impl Theme {
 }
 
 impl ThemeDocument {
+    /// Gives what version 2 has and `self` leaves out its default.
+    fn fill(&mut self) {
+        self.system.get_or_insert_default();
+        self.use_server_accents.get_or_insert(true);
+    }
+
     fn mode_of(&self, id: &str) -> Option<Mode> {
         builtin_mode(id).or_else(|| {
             self.custom_themes
@@ -225,6 +237,7 @@ mod v1 {
     pub(super) fn view(mut doc: ThemeDocument) -> ThemeDocument {
         doc.version = 1;
         doc.system = None;
+        doc.use_server_accents = None;
         if let Some(mode) = unknown_builtin(&doc.active) {
             doc.active = mode.default_theme().into();
         }
@@ -255,6 +268,7 @@ mod v1 {
             }
         }
         sent.system = Some(pair);
+        sent.use_server_accents = stored.use_server_accents;
         let active = stored.active.clone();
         if sent.active == view(stored).active {
             sent.active = active;
@@ -282,7 +296,7 @@ async fn write(
     CurrentUser(user): CurrentUser,
     Body(mut doc): Body<ThemeDocument>,
 ) -> Result<Json<ThemeDocument>, ApiError> {
-    doc.system.get_or_insert_default();
+    doc.fill();
     doc.validate(2)?;
     Ok(Json(save(&state, user.id, doc).await?))
 }
@@ -299,8 +313,10 @@ async fn write_v1(
     CurrentUser(user): CurrentUser,
     Body(doc): Body<ThemeDocument>,
 ) -> Result<Json<ThemeDocument>, ApiError> {
-    // Version 1 has no pair, no sidebar colours and not the newer built-ins.
+    // Version 1 has no pair, no switch for server accents, no sidebar colours
+    // and not the newer built-ins.
     if doc.system.is_some()
+        || doc.use_server_accents.is_some()
         || v1::unknown_builtin(&doc.active).is_some()
         || doc.custom_themes.iter().any(|t| t.version != 1)
     {
@@ -330,7 +346,7 @@ async fn load(state: &AppState, user_id: Uuid) -> Result<ThemeDocument, ApiError
     // Keep the database revision authoritative.
     doc.revision = revision;
     doc.version = 2;
-    doc.system.get_or_insert_default();
+    doc.fill();
     Ok(doc)
 }
 

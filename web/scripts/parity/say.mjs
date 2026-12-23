@@ -7,6 +7,8 @@
 //   node scripts/parity/say.mjs delete <user> <message-id>
 //   node scripts/parity/say.mjs revoke-unused <user> <server-key>   (invites a dialog made)
 //   node scripts/parity/say.mjs theme <user> <preset-id|theme JSON>  (reset.mjs undoes it)
+//   node scripts/parity/say.mjs accent <user> <server-key> <colour>  (the server's accent colour;
+//                                                  reset.mjs undoes it)
 //   node scripts/parity/say.mjs unmute <user> <channel-key|server-key>  (notification settings)
 //   node scripts/parity/say.mjs invite-code <user> <server-key>  → the seeded invite's code
 //   node scripts/parity/say.mjs oidc-pending   → the token of a first Google sign-in's name step
@@ -206,6 +208,7 @@ const COMMANDS = [
   "delete",
   "revoke-unused",
   "theme",
+  "accent",
   "profile",
   "unmute",
   "invite-code",
@@ -409,6 +412,10 @@ update bot_tokens set last_used_at = '2026-11-02 12:00:00+00' where bot_id = '${
     doc.active = spec;
   }
   await call("PUT", "/me/themes/v2", doc);
+} else if (command === "accent") {
+  const server = fixture.servers[target]?.id;
+  if (!server) throw new Error(`unknown server ${target}`);
+  await call("PATCH", `/servers/${server}`, { accent: words[0] });
 } else if (command === "profile") {
   await call("PATCH", "/me", JSON.parse([target, ...words].join(" ")));
 } else if (command === "folder") {
