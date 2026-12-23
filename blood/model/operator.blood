@@ -1,0 +1,102 @@
+/// The operator area. For everybody else it does not exist: they get `Missing`.
+namespace model
+
+/// Entries on one page of a list.
+pub const OPERATOR_PAGE: i64 = 50
+pub const SEARCH_MOST: u64 = 100
+/// For a reason or a note.
+pub const REASON_MOST: u64 = 500
+
+@derive(Eq, Show, std.Json)
+pub enum Operator.Command {
+    Overview
+    /// What is set, and what was fixed at the start.
+    Settings
+    /// An empty value brings back the usual one, except for a line, where it is the usual one.
+    Set { values: Vec<Setting.Value> }
+    /// Switches of this operator alone.
+    Choose(Operator.Choices)
+    /// Replaces the notice that is there. Its id does not matter.
+    PutNotice(Notice)
+    DropNotice
+    /// An official message to one person.
+    Write { to: Id<User>, text: str }
+    /// All official messages that somebody got.
+    Written { to: Id<User> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Operator.Reply {
+    Overview(Operator.Overview)
+    Settings { values: Vec<Setting.Value>, fixed: Vec<Operator.Fixed> }
+    Written(Vec<Operator.Written>)
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Operator.Event {
+    Waiting(Operator.Waiting)
+    /// On another device of the same operator.
+    Choices(Operator.Choices)
+}
+
+/// Only an operator has this part of the first picture.
+@derive(Eq, Show, std.Json)
+pub struct Operator.Start { waiting: Operator.Waiting, choices: Operator.Choices, mail: bool, invited_only: bool = false }
+
+/// What nobody has dealt with yet.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Operator.Waiting { reports: i64 = 0, feedback: i64 = 0 }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Operator.Choices {
+    /// Mails about new reports.
+    report_mail: bool = true
+    /// A mark on the profile that says "Betreiber".
+    badge: bool = false
+}
+
+/// `hidden` is a secret: it is set, and nobody reads it here.
+@derive(Eq, Show, std.Json)
+pub struct Operator.Fixed { name: str, value: str, given: bool, hidden: bool = false }
+
+@derive(Eq, Show, std.Json)
+pub struct Operator.Written {
+    message: Official
+    /// None: the server wrote it by itself.
+    by: Option<str>
+    seen_ms: Option<i64>
+}
+
+/// How much this server is used right now.
+@derive(Eq, Show, std.Json)
+pub struct Operator.Overview {
+    accounts: Operator.Accounts
+    servers: Operator.Servers
+    messages: Operator.Messages
+    files: Operator.Files
+    /// Open live connections of clients.
+    connections: i64
+    in_voice: i64 = 0
+    live: i64 = 0
+    /// When a mail could not be sent, and none was sent since.
+    mail_broke_ms: Option<i64>
+    warnings: Vec<Operator.Warning>
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Operator.Accounts { all: i64 = 0, pending: i64 = 0, disabled: i64 = 0, week: i64 = 0, month: i64 = 0, signed_in: i64 = 0 }
+@derive(Copy, Eq, Show, std.Json)
+pub struct Operator.Servers { all: i64 = 0, blocked: i64 = 0, unlisted: i64 = 0 }
+/// Written on servers and in direct conversations.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Operator.Messages { day: i64 = 0, week: i64 = 0, direct_week: i64 = 0 }
+@derive(Copy, Eq, Show, std.Json)
+pub struct Operator.Files { count: i64 = 0, bytes: i64 = 0, today: i64 = 0 }
+
+/// Something about the way this server is set up that works, but not well.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Operator.Warning {
+    NoMail
+    /// The proxy does not say who asks, so limits count all people as one.
+    ProxySilent
+}

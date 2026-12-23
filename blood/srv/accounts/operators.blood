@@ -1,0 +1,17 @@
+/// Which accounts belong to the operators. The environment names their addresses.
+namespace srv.accounts
+
+pub fn operators(w: srv.live.World) -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Id<model.User>> = []
+    for email in w.settings.operators {
+        if sql"SELECT user FROM accounts WHERE email = $email".scalar_opt<i64>()? is .Some(n) { out.push(model.Id<model.User> { n }) }
+    }
+    out
+}
+
+/// Accounts that are signed in somewhere.
+pub fn count_signed_in() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(DISTINCT user) FROM sign_ins".scalar<i64>()? }
+
+pub fn email_of(user: model.Id<model.User>) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT email FROM accounts WHERE user = $user".scalar_opt<str>()?
+}

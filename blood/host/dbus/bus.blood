@@ -1,0 +1,146 @@
+/// The connection to the bus of the session. The thread of the window owns it: it writes at once and
+/// takes what has come, and never waits except at the very start.
+namespace host.dbus
+
+pub linear struct Bus {
+    fd: std.os.Fd
+    serial: u32
+    /// Read, but no whole message yet.
+    got: std.bytes.Bytes
+    /// What this program is called on the bus.
+    pub name: str
+}
+
+/// How long the bus may take to let a program in, and to answer when somebody waits.
+const PATIENCE_NS: i64 = 2_000_000_000
+
+/// The path of the socket in `unix:path=/run/user/1000/bus,guid=…`.
+pub fn socket_of(address: str) -> Option<str> {
+    for one in address.split(";") {
+        if !one.starts_with("unix:") { continue }
+        for part in one["unix:".len()..].clone().split(",") {
+            if part.starts_with("path=") {
+                let path = ""
+                std.enc.push_percent_decode_lossy(mut path, part["path=".len()..])
+                return .Some(path)
+            }
+        }
+    }
+    .None
+}
+
+/// Joins the bus of the session. `.None` when there is none, as on a bare window manager.
+pub fn Bus.open(address: str, uid: u32) -> Option<Bus> needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    let .Some(path) = socket_of(address) else { return .None }
+    let dialed = try std.sys.Unix.connect(path)
+    let .Ok(fd) = move dialed else { return .None }
+    let b = Bus { fd: move fd, serial: 0, got: std.bytes.Bytes.new(), name: "" }
+    if (try std.sys.Net.send(b.fd, std.bytes.of_str("\0AUTH EXTERNAL ${std.enc.hex_str(std.bytes.of_str("$uid").view_of())}\r\n").view_of())).is_ok() && b.line().starts_with("OK ") && (try std.sys.Net.send(b.fd, std.bytes.of_str("BEGIN\r\n").view_of())).is_ok() {
+        if b.ask(call(BUS, "/org/freedesktop/DBus", BUS, "Hello", [])) is .Some(m) && m.kind is .Reply && m.body.len() == 1 {
+            b.name = m.body[0].str() ?? ""
+            let _ = try std.sys.Net.set_nonblocking(b.fd, true)
+            return .Some(move b)
+        }
+    }
+    b.close()
+    .None
+}
+
+pub const BUS: str = "org.freedesktop.DBus"
+
+pub fn Bus.close(move b: Bus) needs { std.sys.Net } {
+    let Bus { fd, .. } = move b
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// The descriptor that becomes readable when something comes.
+pub fn Bus.raw(b: Bus) -> i32 { b.fd.borrow().raw_fd() }
+
+/// Sends it and answers the number it got.
+pub fn Bus.send(mut b: Bus, move m: Message) -> u32 needs { std.sys.Net, std.sys.Poll } {
+    b.serial += 1
+    m.serial = b.serial
+    let data = m.write()
+    let at: u64 = 0
+    while at < data.len() {
+        let answered = try std.sys.Net.send_from(b.fd, data, at)
+        match move answered {
+            .Ok(n) => { at += n }
+            // A bus that takes nothing for so long is as good as gone.
+            .Err(why) => if !(why.kind is .WouldBlock) || !b.wait(std.sys.Interest.of(.Writable), PATIENCE_NS) { return 0 }
+        }
+    }
+    b.serial
+}
+
+fn left(start: u64) -> i64 needs { std.sys.Clock } { PATIENCE_NS - (std.sys.Clock.now() - start).to_i64() }
+
+/// Whether something can be read or written before the time is up.
+fn Bus.wait(b: Bus, interest: std.sys.Interest, ns: i64) -> bool needs { std.sys.Poll } {
+    if ns <= 0 { return false }
+    let opened = try std.sys.Poll.open()
+    let .Ok(p) = move opened else { return false }
+    defer { let _ = try std.sys.Poll.close(mut p) }
+    if (try std.sys.Poll.register_fd(mut p, b.fd.borrow(), std.sys.Token { raw: 0 }, interest)) is .Err(_) { return false }
+    let events: Vec<std.sys.PollEvent> = []
+    ((try std.sys.Poll.wait(mut p, mut events, .Some(ns.to_u64()))).ok() ?? 0) > 0
+}
+
+/// A line of the greeting, before messages begin.
+fn Bus.line(mut b: Bus) -> str needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    let line = std.bytes.Bytes.new()
+    let start = std.sys.Clock.now()
+    while line.len() < 1024 && b.wait(std.sys.Interest.of(.Readable), left(start)) {
+        if ((try std.sys.Net.recv_upto(b.fd, mut line, 1)).ok() ?? 0) == 0 { return "" }
+        if line.view_of()[line.len() - 1] == '\n' { return std.text.from_utf8_lossy(line.view_of()) }
+    }
+    ""
+}
+
+/// Asks and waits for the answer. Only for the start, before there is a window. What comes in between is
+/// dropped.
+pub fn Bus.ask(mut b: Bus, move m: Message) -> Option<Message> needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    let number = b.send(move m)
+    if number == 0 { return .None }
+    let start = std.sys.Clock.now()
+    while true {
+        if b.take() is .Some(a) {
+            if a.answers == number { return .Some(a) }
+            continue
+        }
+        if !b.wait(std.sys.Interest.of(.Readable), left(start)) { return .None }
+        if !b.read() { return .None }
+    }
+    .None
+}
+
+/// Takes in what has come. False when the bus is gone.
+pub fn Bus.read(mut b: Bus) -> bool needs { std.sys.Net } {
+    let answered = try std.sys.Net.recv_upto(b.fd, mut b.got, 65536)
+    match move answered {
+        .Ok(n) => n > 0
+        .Err(why) => why.kind is .WouldBlock
+    }
+}
+
+/// The next whole message. One that makes no sense ends the talk, because nobody knows where the next begins.
+pub fn Bus.take(mut b: Bus) -> Option<Message> {
+    let sized = try size_of(b.got.view_of())
+    let .Ok(size) = sized else {
+        b.got.clear()
+        return .None
+    }
+    let .Some(n) = size else { return .None }
+    if b.got.len() < n { return .None }
+    let m: Option<Message> = try Message.read(b.got.view_of()[..n])
+    let rest = copy_of(b.got.view_of()[n..])
+    b.got.clear()
+    b.got.push_bytes(rest)
+    .Some(m ?? Message { kind: .Signal })
+}
+
+test "the socket is found in the address of the bus" {
+    assert socket_of("unix:path=/run/user/1000/bus") == .Some("/run/user/1000/bus")
+    assert socket_of("tcp:host=x;unix:abstract=/a;unix:guid=1,path=/tmp/a%20b") == .Some("/tmp/a b")
+    assert socket_of("") is .None
+}

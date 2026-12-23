@@ -58,6 +58,8 @@ pub enum Msg {
     /// For the program around the window: something came from another thread, or a timer went off.
     Bell
     Timer { tag: str }
+    /// Somebody closes the window.
+    Closing
 }
 
 /// What the window asks of the system around it.
@@ -409,7 +411,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Timer { tag } => {
             if tag == TIP { d.tip = d.rest } else if tag == SEEN { d.seen = 0 } else { return }
         }
-        .Bell => return
+        .Bell | .Closing => return
     }
     d.after(mut a, now)
 }

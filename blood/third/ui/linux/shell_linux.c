@@ -2128,11 +2128,10 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     return 0u;
 #endif
 }
-uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) {
-    (void)host; (void)fd; (void)event_kind; return 0u;
-}
-uint64_t blood_ui_rearm_fd(uint64_t watch) { (void)watch; return 0u; }
-uint64_t blood_ui_unwatch_fd(uint64_t watch) { (void)watch; return 0u; }
+#include "fd_watch_linux.h"
+uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) { return fd_watch_add(host, fd, event_kind); }
+uint64_t blood_ui_rearm_fd(uint64_t watch) { return fd_watch_rearm(watch); }
+uint64_t blood_ui_unwatch_fd(uint64_t watch) { return fd_watch_remove(watch); }
 uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *features, uint64_t features_len) {
     (void)host; (void)face; (void)features; (void)features_len; return 0uLL;
 }

@@ -1,0 +1,11 @@
+/// What operators say to everybody or to one person: the notice above the app and official messages.
+Package {
+    name: "srv.contact"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}

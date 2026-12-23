@@ -59,8 +59,10 @@ test "a name from the server leaves no folder, hides nothing and names no device
 test "opened files make room for new ones, the oldest first" {
     provide { std.sys.MemFs } {
         empty("/o")
-        std.sys.write_text("/o/a", "12345")?
-        std.sys.write_text("/o/b", "12345")?
+        for n in ["/o/a", "/o/b"] {
+            std.sys.Fs.make_dir_all(n)?
+            std.sys.write_text("$n/file", "12345")?
+        }
         make_room("/o", 3, 13)
         assert std.sys.Fs.list("/o")?.len() == 2
         make_room("/o", 4, 13)

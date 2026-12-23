@@ -369,6 +369,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
+        .Contact(_) | .Operator(_) => {}
     }
 }
 

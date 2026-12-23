@@ -9,9 +9,17 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn paste() -> Option<str> { try std.sys.Fs.read_text("$folder/clipboard") }
     fn choose() -> Vec<str> { ["$folder/bild.png"] }
     fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
-    fn browse(href: str) { let _ = try std.sys.write_text("$folder/browser", href) }
+    fn put(path: str) -> host.window.Put {
+        let to = "$folder/${host.system.last_part(path)}"
+        if (try std.sys.Fs.copy_file(path, to)) is .Ok(_) { .At { path: to } } else { .Failed }
+    }
+    fn browse(href: str) -> bool { (try std.sys.write_text("$folder/browser", href)).is_ok() }
+    fn show(path: str) -> bool { (try std.sys.write_text("$folder/shown", path)).is_ok() }
     fn reveal(path: str) { let _ = try std.sys.write_text("$folder/revealed", path) }
-    fn order(o: app.base.DeskOrder) {}
+    fn open_logs() {}
+    fn log(line: str) {}
+    fn start_with(on: bool) -> app.base.AutoStart { if on { .On } else { .Off } }
+    fn install(path: str) -> bool { false }
 }
 
 bundle Needs = { ui.WindowHost, host.window.System, host.net.Pipes, std.sys.Clock, std.sys.Process, std.sys.Stdio }
@@ -129,7 +137,14 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
 fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.net.Reach, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
     let start = std.sys.Clock.now()
     let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: 1280, coarse: false, dark: true, language: "de-DE" }
-    let c = host.window.Client.new(at, host.window.read_kept("$folder/state.json"), move b, 800.0, folder)
+    let kept = host.window.read_kept("$folder/state.json")
+    kept.address = at.address()
+    let _ = try std.sys.Fs.make_dir_all("$folder/loaded")
+    let a = host.window.Around { desk: app.base.Desk { system: .Linux, setup: .Archive, version: model.RELEASE.clone(), address: at.address(), can_hide: true } }
+    // Without a password store the session lies in the state file, where the second life finds it.
+    let token = ""
+    for l in kept.logins { if l.address == kept.address { token = l.token.clone() } }
+    let c = host.window.Client.new(at, move kept, token, move b, 800.0, "$folder/loaded")
     let bells = host.window.Bells.new()?
     let orders: std.sync.Channel<host.net.Order> = std.sync.Channel.new(0)
     let line: std.sync.Channel<host.net.LineOrder> = std.sync.Channel.new(0)
@@ -147,8 +162,9 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
         r.set_idle_wait_ms(5)
         let since = std.sys.Clock.now()
         while next < steps.len() && std.sys.Clock.now() - since < PATIENCE_MS * 1_000_000 {
-            provide { Pretend(folder) } {
-                let _ = host.window.turn(mut r, mut c, orders, line, news, bells)
+            provide { Pretend(folder), host.system.Outside.Pretend } {
+                host.system.Stage.set(true, false)
+                let _ = host.window.turn(mut r, mut c, mut a, orders, line, news, bells)
                 // A window that nobody sees does not wait for a bell.
                 host.window.tell(mut r, mut c, .Bell)
                 if done(mut r, mut c, folder, steps[next]) {

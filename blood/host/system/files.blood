@@ -36,25 +36,32 @@ pub fn safe_name(suggested: str) -> str {
     if DEVICES.contains(" ${std.text.ascii_lower_str(out[..dot].clone())} ") { "_$out" } else { out }
 }
 
-/// What the private folder for opened files keeps.
-pub const OPENED_MOST: u64 = 500 * 1024 * 1024
+/// What the private folder for loaded files keeps.
+pub const LOADED_MOST: u64 = 500 * 1024 * 1024
 
 struct Old { path: str, size: u64, at: i64 }
 
-/// Removes the files that were not used for longest, until `more` fits next to the others.
+/// Every file lies in a folder of its own. Removes those that are there longest, until `more` fits next to
+/// the others.
 pub fn make_room(folder: str, more: u64, most: u64) needs { std.sys.Fs } {
     let all: Vec<Old> = []
     let sum = more
     for e in (try std.sys.Fs.list(folder)).ok() ?? [] {
         let path = "$folder/${e.name}"
-        let .Ok(s) = (try std.sys.Fs.stat(path)) else { continue }
-        sum += s.len
-        all.push(Old { path, size: s.len, at: s.modified.ns })
+        let one = Old { path: path.clone(), size: 0, at: 0 }
+        for f in (try std.sys.Fs.list(path)).ok() ?? [] {
+            if (try std.sys.Fs.stat("$path/${f.name}")) is .Ok(s) {
+                one.size += s.len
+                one.at = std.num.max<i64>(one.at, s.modified.ns)
+            }
+        }
+        sum += one.size
+        all.push(move one)
     }
     all.sort_by { a, b => a.at.cmp(b.at) }
     for o in all {
         if sum <= most { return }
-        if (try std.sys.Fs.remove(o.path)).is_ok() { sum -= o.size }
+        if (try std.sys.Fs.remove_tree(o.path)).is_ok() { sum -= o.size }
     }
 }
 
@@ -70,4 +77,11 @@ pub const LOG_MOST: u64 = 1024 * 1024
 /// Puts a long log aside, over the one before.
 pub fn turn_log(file: str, most: u64) needs { std.sys.Fs } {
     if (try std.sys.Fs.stat(file)) is .Ok(s) && s.len > most { let _ = try std.sys.Fs.rename(file, "$file.1") }
+}
+
+/// The last part of a path, on every system.
+pub fn last_part(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1 } }
+    path[at..].clone()
 }
