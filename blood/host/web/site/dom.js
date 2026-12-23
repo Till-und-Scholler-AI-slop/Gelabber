@@ -256,13 +256,17 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     el._asked = state
     queueMicrotask(() => { if (el.isConnected) act(el, side) })
   }
-  // The rows in sight, so that at least one of them can hold its place after the patch.
+  // The rows in sight, so that at least one of them can hold its place after the patch. The
+  // first one is the last choice: it may be the row at the start of the list, or lose its day line,
+  // when older rows arrive.
   function anchor(el) {
     if (!el || stay === el) return null
     const top = el.getBoundingClientRect().top, rows = el.children, held = []
     let lo = 0, hi = rows.length
     while (lo < hi) { const mid = lo + hi >> 1; if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1; else hi = mid }
+    if (!lo && rows.length > 1) lo = 1
     for (let i = lo; i < rows.length && held.length < 12; i++) held.push([rows[i], rows[i].getBoundingClientRect().top])
+    if (held[1]?.[1] < el.getBoundingClientRect().bottom) held.push(held.shift())
     return held
   }
   function hold(el, held) {

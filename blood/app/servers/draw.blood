@@ -100,6 +100,14 @@ pub fn draw_people_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 
 pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.server else { return }
+    // On a phone the pane is a page with the header of a page.
+    if !(c.shape is .Phone) {
+        b.el(.Row, "head") { mut b =>
+            b.words(.Heading, "head-title", c.t(lang.servers.MEMBERS))
+            kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.People)
+        }
+        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    }
     let people: Vec<model.User> = []
     for u in c.members.lookup(id) ?? [] { if c.people.lookup(u) is .Some(p) { people.push(p) } }
     people.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }

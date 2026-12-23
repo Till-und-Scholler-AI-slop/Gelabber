@@ -7,6 +7,8 @@ pub enum Step {
     Type { into: str, text: str }
     /// The right mouse button on the message with this text.
     Menu { on: str }
+    /// Scrolls the conversation up by about three screens.
+    Up
 }
 
 /// The screens of `tools/shot`. Each starts from the same small world.
@@ -35,6 +37,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "picture" => [.Press { name: "Bild see.png" }]
         "new-server" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }]
         "new-room" => [.Press { name: "Textkanal erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }]
+        "talk-old" => [.Up]
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
@@ -56,6 +59,8 @@ pub fn Play.step(mut p: Play, s: Step) {
         .Press { name } => p.press(name)
         .Type { into, text } => p.type_into(into, text)
         .Menu { on } => p.context(on)
+        // Only a host knows where a list stands.
+        .Up => {}
     }
 }
 

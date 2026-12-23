@@ -113,6 +113,8 @@ for (const name of process.env.BROWSERS?.split(',') ?? Object.keys(engines)) des
 
   it('a new message keeps the reader at the end, or where he reads', {}, async page => {
     await scene(page, 'talk-old')
+    await page.getByText('Zu den neuesten Nachrichten').click()
+    await page.getByText('Zu den neuesten Nachrichten').waitFor({ state: 'hidden' })
     assert.ok((await place(page)).end < 2)
     await other(page, 'Neu am Ende')
     assert.ok((await place(page)).end < 2)
@@ -134,13 +136,13 @@ for (const name of process.env.BROWSERS?.split(',') ?? Object.keys(engines)) des
     let jump = 0, most = 0
     for (let i = 0; i < 80 && !await page.getByText('Hier beginnt #pläne.').isVisible(); i++) {
       // Measures in the page how far a row in sight moves when rows come in above it.
-      jump = Math.max(jump, await list(page).evaluate(async f => {
-        f.scrollTop -= 500
+      jump = Math.max(jump, await list(page).evaluate(async (f, first) => {
+        f.scrollTop = first ? 0 : f.scrollTop - 500
         const mid = f.getBoundingClientRect().top + 300
         const row = [...f.children].find(r => r.getBoundingClientRect().bottom > mid), at = row.getBoundingClientRect().top
         await new Promise(r => setTimeout(r, 30))
         return row.isConnected ? Math.abs(row.getBoundingClientRect().top - at) : 0
-      }))
+      }, i === 0))
       most = Math.max(most, (await place(page)).rows)
     }
     assert.ok(await page.getByText('Nachricht 1', { exact: true }).isVisible())

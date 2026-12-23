@@ -181,7 +181,7 @@ fn file(c: app.base.Core, m: model.Message, n: u64, mut b: view.Build<Msg>) {
         b.leave()
         return
     }
-    b.enter(view.Node { kind: .Link, look: "file", href: address(f) })
+    b.enter(view.Node { kind: .Link, look: "file", label: "${f.name}, ${lang.size(c.language, f.size)}", href: address(f) })
     kit.icon(mut b, "file", 24)
     b.el(.Col, "grow") { mut b =>
         b.words(.Para, "file-name", f.name)
