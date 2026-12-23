@@ -154,7 +154,7 @@ fn a_tag_deleted_meanwhile_is_named_and_left_out_of_the_next_try() {
     click(&mut harness, POST);
     wait_for_label(&mut harness, "Ein gewählter Tag wurde inzwischen gelöscht.");
     wait_for(&mut harness, "the forum's tags as they are", |h| {
-        h.query_by_label("Regeln").is_none()
+        h.query_all_by_label("Regeln").next().is_none()
     });
     board.lock().writes.clear();
 
