@@ -1,0 +1,300 @@
+/// Pictures: which size each viewer gets, when it can start, and what happens when a line is too slow.
+///
+/// Every picture travels on a stream of its own, so pictures can overtake each other on the way here.
+namespace sfu
+
+/// Pictures that wait longer than this for a viewer's line mean that the line is too slow.
+pub const WAITS_MOST: u64 = 300 * MS
+/// A sender is asked for a key frame at most this often per track.
+pub const KEY_GAP: u64 = 300 * MS
+/// Senders show at least one picture a second, so a track without one for this long is not sent.
+priv const SILENT_AFTER: u64 = 2 * SECOND
+/// A smaller size gets this long to help before the next step.
+priv const CALM: u64 = 500 * MS
+
+@derive(Copy, Eq, Hash, Show)
+priv struct Watched { seat: u16, source: media.wire.Source }
+
+@derive(Copy, Eq)
+priv struct Sizes { small: bool = false, large: bool = false }
+
+/// What one viewer has of one picture source.
+@derive(Copy)
+priv struct View {
+    want: media.wire.Size = .Off
+    /// The largest size that the viewer's line carried lately.
+    most: media.wire.Size = .Large
+    /// The track it can decode, because it got everything since frame `key`.
+    given: Option<media.wire.Slot> = .None
+    key: u32 = 0
+    /// The highest frame it was sent.
+    last: u32 = 0
+    /// The highest frame it did not get of each size. An older key frame is of no use.
+    skipped_small: Option<u32> = .None
+    skipped_large: Option<u32> = .None
+}
+
+/// How a member's line copes with the pictures sent to it.
+@derive(Copy)
+priv struct Strain {
+    /// Since when the oldest unsent picture waits.
+    waits_since: Option<u64> = .None
+    calm_until: u64 = 0
+    failures: u64 = 0
+    /// When to try a larger size again, and when that was done last.
+    retry_at: u64 = 0
+    raised_at: u64 = 0
+}
+
+/// A try costs the room a key frame, so they get rarer: after 2, 4, 8 … 64 s.
+priv const RETRY_FIRST: u64 = 2 * SECOND
+priv const RETRY_DOUBLINGS: u64 = 5
+
+fn View.skip(mut v: View, slot: media.wire.Slot, seq: u32) {
+    if slot.is_small() {
+        if !(v.skipped_small is .Some(s) && s > seq) { v.skipped_small = .Some(seq) }
+    } else if !(v.skipped_large is .Some(s) && s > seq) {
+        v.skipped_large = .Some(seq)
+    }
+}
+
+fn View.is_past(v: View, slot: media.wire.Slot, seq: u32) -> bool {
+    let skipped = if slot.is_small() { v.skipped_small } else { v.skipped_large }
+    skipped is .Some(s) && s >= seq
+}
+
+/// The track that fits what the viewer wants and its line carries.
+fn View.target(v: View, source: media.wire.Source) -> Option<media.wire.Slot> {
+    if v.want is .Off || v.most is .Off { return .None }
+    .Some(source.slot(v.want is .Small || v.most is .Small))
+}
+
+/// The track to give: the target, or the other size while the sender does not send the target.
+fn Rooms.aim(r: Rooms, v: View, owner: u64, source: media.wire.Source, now_ns: u64) -> Option<media.wire.Slot> {
+    let .Some(target) = v.target(source) else { return .None }
+    let other = source.slot(!target.is_small())
+    if !r.is_sent(owner, target, now_ns) && r.is_sent(owner, other, now_ns) { .Some(other) } else { .Some(target) }
+}
+
+fn Rooms.is_sent(r: Rooms, owner: u64, slot: media.wire.Slot, now_ns: u64) -> bool {
+    r.members[owner].seen.lookup(slot) is .Some(l) && now_ns < l.at + SILENT_AFTER
+}
+
+/// The newest picture of a track that came from its sender.
+@derive(Copy)
+struct Latest { at: u64, seq: u32 }
+
+/// A view that has nothing yet. What came before it was asked for is of no use to it.
+fn Rooms.fresh(r: Rooms, owner: u64, source: media.wire.Source, want: media.wire.Size, most: media.wire.Size) -> View {
+    let v = View { want, most }
+    for small in [true, false] {
+        let slot = source.slot(small)
+        if r.members[owner].seen.lookup(slot) is .Some(l) { v.skip(slot, l.seq) }
+    }
+    v
+}
+
+fn Rooms.offer(r: Rooms, i: u64, source: media.wire.Source) -> Option<media.wire.Offer> {
+    if source is .Camera { r.members[i].camera } else { r.members[i].live }
+}
+
+/// Starts, changes or ends a picture of member `i`.
+fn Rooms.share(mut r: Rooms, i: u64, source: media.wire.Source, offer: Option<media.wire.Offer>, _now_ns: u64, mut out: Vec<Out>) {
+    if r.offer(i, source) == offer { return }
+    if source is .Camera { r.members[i].camera = offer } else { r.members[i].live = offer }
+    if offer is .None {
+        let w = Watched { seat: r.members[i].seat, source }
+        for m in r.everybody(i) { let _ = r.members[m].views.remove(w) }
+    }
+    r.changed(i, mut out)
+    r.tell_sizes(i, source, mut out)
+}
+
+/// Member `i` shows `w` in another size, or not at all.
+fn Rooms.want(mut r: Rooms, i: u64, w: Watched, size: media.wire.Size, now_ns: u64, mut out: Vec<Out>) {
+    let .Some(owner) = r.find(i, w.seat) else { return }
+    if owner == i || r.offer(owner, w.source) is .None { return }
+    let v = r.members[i].views.lookup(w) ?? r.fresh(owner, w.source, .Off, .Large)
+    if v.want == size { return }
+    v.want = size
+    if size is .Off {
+        r.drop_unfinished(i, w.seat, v.given, mut out)
+        let _ = r.members[i].views.remove(w)
+    } else {
+        r.members[i].views.insert(w, v)
+    }
+    r.tell_sizes(owner, w.source, mut out)
+    if r.aim(v, owner, w.source, now_ns) is .Some(slot) && v.given != .Some(slot) { r.ask_key(owner, slot, now_ns, mut out) }
+}
+
+fn Rooms.drop_unfinished(r: Rooms, i: u64, seat: u16, slot: Option<media.wire.Slot>, mut out: Vec<Out>) {
+    if r.members[i].main is .Some(line) && slot is .Some(s) { out.push(.DropUnfinished { line, track: media.wire.Track { seat, slot: s } }) }
+}
+
+/// Tells member `owner` which sizes anybody looks at, when that changed.
+fn Rooms.tell_sizes(mut r: Rooms, owner: u64, source: media.wire.Source, mut out: Vec<Out>) {
+    let now = Sizes {}
+    let w = Watched { seat: r.members[owner].seat, source }
+    for m in r.everybody(owner) {
+        let .Some(v) = r.members[m].views.lookup(w) else { continue }
+        // What a viewer has goes on until the other size has begun.
+        for slot in [v.target(source), v.given] {
+            if slot is .Some(s) { if s.is_small() { now.small = true } else { now.large = true } }
+        }
+    }
+    if (r.members[owner].told.lookup(source) ?? Sizes {}) == now { return }
+    r.members[owner].told.insert(source, now)
+    r.tell(owner, .Send { source, small: now.small, large: now.large }, mut out)
+}
+
+/// Asks member `owner` for a key frame.
+fn Rooms.ask_key(mut r: Rooms, owner: u64, slot: media.wire.Slot, now_ns: u64, mut out: Vec<Out>) {
+    if r.members[owner].asked.lookup(slot) is .Some(t) && now_ns < t + KEY_GAP { return }
+    let .Some(line) = r.members[owner].main else { return }
+    r.members[owner].asked.insert(slot, now_ns)
+    let h = media.wire.Header { kind: .KeyWanted, track: media.wire.Track { seat: r.members[owner].seat, slot } }
+    out.push(.Send { to: line, object: h.alone() })
+}
+
+/// A viewer cannot decode what it has of a track.
+pub fn Rooms.key_wanted(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64, mut out: Vec<Out>) {
+    let .Some(i) = r.member(line) else { return }
+    let .Some(source) = h.track.slot.source() else { return }
+    let .Some(owner) = r.find(i, h.track.seat) else { return }
+    if r.members[i].views.contains(Watched { seat: h.track.seat, source }) { r.ask_key(owner, h.track.slot, now_ns, mut out) }
+}
+
+/// Decides who gets a picture, as soon as its header is here, and adds them to `to`.
+pub fn Rooms.picture(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64, mut to: Vec<Line>, mut out: Vec<Out>) {
+    let .Some(i) = r.sender(line, h) else { return }
+    let .Some(source) = h.track.slot.source() else { return }
+    if r.offer(i, source) is .None { return }
+    let slot = h.track.slot
+    let is_key = h.has(media.wire.FLAG_KEY)
+    let newest = if r.members[i].seen.lookup(slot) is .Some(l) { std.num.max(l.seq, h.seq) } else { h.seq }
+    r.members[i].seen.insert(slot, Latest { at: now_ns, seq: newest })
+    let w = Watched { seat: h.track.seat, source }
+    let need_key = false
+    let switched = false
+    for m in r.everybody(i) {
+        if m == i || !r.members[m].views.contains(w) { continue }
+        r.relieve(m, now_ns, mut out)
+        let .Some(v) = r.members[m].views.lookup(w) else { continue }
+        let .Some(at) = r.members[m].main else { continue }
+        if v.given == .Some(slot) {
+            if h.seq < v.key {
+                r.left_out += 1
+                continue
+            }
+            if is_key { v.key = h.seq }
+            v.last = std.num.max(v.last, h.seq)
+            to.push(at)
+        } else if r.aim(v, i, source, now_ns) == .Some(slot) && is_key && !v.is_past(slot, h.seq) {
+            r.drop_unfinished(m, h.track.seat, v.given, mut out)
+            if v.given is .Some(old) { v.skip(old, v.last) }
+            v.given = .Some(slot)
+            v.key = h.seq
+            v.last = h.seq
+            switched = true
+            to.push(at)
+        } else {
+            v.skip(slot, h.seq)
+            r.left_out += 1
+            if r.aim(v, i, source, now_ns) == .Some(slot) { need_key = true }
+        }
+        r.members[m].views.insert(w, v)
+    }
+    if need_key { r.ask_key(i, slot, now_ns, mut out) }
+    if switched { r.tell_sizes(i, source, mut out) }
+}
+
+/// A picture of member `line` is here whole: its sender hears how long that took.
+pub fn Rooms.arrived(r: Rooms, line: Line, h: media.wire.Header, mut out: Vec<Out>) {
+    if r.sender(line, h) is .None { return }
+    out.push(.Send { to: line, object: media.wire.Header { kind: .Report, track: h.track, seq: h.seq, time_us: h.time_us }.alone() })
+}
+
+/// Picture `seq` was chosen for `line` but does not get there whole.
+pub fn Rooms.lost(mut r: Rooms, line: Line, track: media.wire.Track, seq: u32) {
+    let .Some(i) = r.member(line) else { return }
+    let .Some(source) = track.slot.source() else { return }
+    let w = Watched { seat: track.seat, source }
+    let .Some(v) = r.members[i].views.lookup(w) else { return }
+    if v.given == .Some(track.slot) && seq >= v.key { v.given = .None }
+    v.skip(track.slot, seq)
+    r.members[i].views.insert(w, v)
+}
+
+/// Since when the oldest unsent picture waits for `line`.
+pub fn Rooms.waits(mut r: Rooms, line: Line, since: Option<u64>) {
+    if r.member(line) is .Some(i) && r.members[i].main == .Some(line) { r.members[i].strain.waits_since = since }
+}
+
+/// After a new connection every view needs a key frame.
+fn Rooms.restart_views(mut r: Rooms, i: u64) {
+    for w in r.members[i].views.keys() {
+        let v = r.members[i].views.lookup(w) ?? continue
+        if r.find(i, w.seat) is .Some(owner) { r.members[i].views.insert(w, r.fresh(owner, w.source, v.want, v.most)) }
+    }
+    r.members[i].strain.waits_since = .None
+}
+
+/// Takes a size from member `i` when its line is behind: from the picture that costs most.
+fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
+    let s = r.members[i].strain
+    if !(s.waits_since is .Some(t) && now_ns > t + WAITS_MOST) || now_ns < s.calm_until { return }
+    let worst: Option<Watched> = .None
+    let cost: u64 = 0
+    for w in r.members[i].views.keys() {
+        let v = r.members[i].views.lookup(w) ?? continue
+        let .Some(owner) = r.find(i, w.seat) else { continue }
+        let .Some(o) = r.offer(owner, w.source) else { continue }
+        let .Some(given) = v.given else { continue }
+        let c = std.num.min(o.width, 16_384).to_u64() * std.num.min(o.height, 16_384).to_u64() / (if given.is_small() { 16 } else { 1 }) + 1
+        if c > cost {
+            cost = c
+            worst = .Some(w)
+        }
+    }
+    let .Some(w) = worst else { return }
+    let v = r.members[i].views.lookup(w) ?? return
+    let .Some(was) = v.given else { return }
+    v.most = if v.most is .Large && !was.is_small() { .Small } else { .Off }
+    v.given = .None
+    // Whatever was sent of it may be dropped now, so only a later key frame helps.
+    v.skip(was, v.last)
+    r.members[i].views.insert(w, v)
+    r.drop_unfinished(i, w.seat, .Some(was), mut out)
+    let doubled = std.num.min(s.failures, RETRY_DOUBLINGS)
+    let wait = RETRY_FIRST << doubled
+    // It worked for a while, so this is a new problem and not the old one.
+    s.failures = if now_ns > s.raised_at + 4 * wait { 1 } else { s.failures + 1 }
+    s.retry_at = now_ns + wait
+    s.calm_until = now_ns + CALM
+    r.members[i].strain = s
+    if r.find(i, w.seat) is .Some(owner) {
+        r.tell_sizes(owner, w.source, mut out)
+        if v.target(w.source) is .Some(slot) { r.ask_key(owner, slot, now_ns, mut out) }
+    }
+}
+
+/// Gives one view the next larger size again when it is time to try, the smallest first.
+fn Rooms.look_after_views(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
+    r.relieve(i, now_ns, mut out)
+    if now_ns < r.members[i].strain.retry_at || r.members[i].strain.waits_since is .Some(t) && now_ns > t + WAITS_MOST { return }
+    let next: Option<Watched> = .None
+    for w in r.members[i].views.keys() {
+        let v = r.members[i].views.lookup(w) ?? continue
+        if v.most is .Off || (v.most is .Small && next is .None) { next = .Some(w) }
+        if v.most is .Off { break }
+    }
+    let .Some(w) = next else { return }
+    let v = r.members[i].views.lookup(w) ?? return
+    v.most = if v.most is .Off { .Small } else { .Large }
+    r.members[i].views.insert(w, v)
+    r.members[i].strain.raised_at = now_ns
+    r.members[i].strain.retry_at = now_ns + RETRY_FIRST
+    let .Some(owner) = r.find(i, w.seat) else { return }
+    r.tell_sizes(owner, w.source, mut out)
+    if r.aim(v, owner, w.source, now_ns) is .Some(slot) && v.given != .Some(slot) { r.ask_key(owner, slot, now_ns, mut out) }
+}

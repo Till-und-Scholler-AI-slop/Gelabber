@@ -17,6 +17,9 @@ pub fn Signer.new() -> Signer needs { std.sys.Random } fails { std.os.Errno } {
     Signer { key: std.sys.Random.bytes(32)? }
 }
 
+/// A signer with a key of the caller's. It has to be random and secret.
+pub fn Signer.with_key(move key: Vec<u8>) -> Signer { Signer { key: move key } }
+
 priv fn Signer.mark(s: Signer, body: str) -> str { std.enc.base64_str(std.crypto.hmac_sha256(s.key, body), std.enc.Base64.UrlNoPad) }
 
 pub fn Signer.sign(s: Signer, t: Ticket) -> str {

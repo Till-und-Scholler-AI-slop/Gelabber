@@ -77,7 +77,7 @@ test "control objects that overtake each other come out in order, each once" (se
     let rng = std.rand.seeded(seed)
     let order: Vec<u32> = [i for i in 0u32..60]
     for i in 0u64..52 { order.swap(i, i + rng.below(8)) }
-    let o = InOrder {}
+    let o = InOrder.new()
     let out: Vec<u64> = []
     for n in order {
         for b in o.put(n, [n.to_u8()]) { out.push(b.view_of()[0].to_u64()) }

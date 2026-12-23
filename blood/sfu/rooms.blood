@@ -1,0 +1,368 @@
+/// The calls: who sits where, what they may do, and the control messages.
+namespace sfu
+
+/// One connection of a client, whatever carries it. The caller gives out the numbers, each once.
+@derive(Copy, Eq, Hash, Show)
+pub struct Line { pub id: u64 }
+
+/// What the caller has to do.
+pub enum Out {
+    /// Sent reliably, as an object of its own.
+    Send { to: Line, object: std.bytes.Bytes }
+    /// Close it once everything sent before has left.
+    Close { line: Line }
+    /// Pictures of `track` that have not left yet are of no use any more.
+    DropUnfinished { line: Line, track: media.wire.Track }
+    News(model.Call.News)
+}
+
+pub const SECOND: u64 = 1_000_000_000
+priv const MS: u64 = 1_000_000
+/// A connection that has not said who it is by then is closed.
+pub const HELLO_WITHIN: u64 = 10 * SECOND
+/// How long a seat waits for its client to come back.
+pub const COMES_BACK_WITHIN: u64 = 5 * SECOND
+/// How often `on_time` looks after the calls.
+priv const TICK: u64 = 100 * MS
+priv const SPEAKS_FOR: u64 = 600 * MS
+
+priv struct Client {
+    lane: media.wire.Lane = .Main
+    member: Option<u64> = .None
+    opened: u64
+    ordered: media.wire.InOrder
+    sent: u32 = 0
+}
+
+priv struct Member {
+    who: model.Seat
+    seat: u16
+    rights: model.Call.Rights
+    main: Option<Line> = .None
+    sound: Option<Line> = .None
+    /// Since when it has no `main`.
+    alone_since: Option<u64> = .None
+    muted: bool = false
+    deafened: bool = false
+    camera: Option<media.wire.Offer> = .None
+    live: Option<media.wire.Offer> = .None
+    speaks: bool = false
+    loud_at: u64 = 0
+    voice: Voice = Voice {}
+    /// What it watches, and how well its line carries that.
+    views: Map<Watched, View> = Map.new()
+    strain: Strain = Strain {}
+    /// About the pictures it sends.
+    seen: Map<media.wire.Slot, Latest> = Map.new()
+    asked: Map<media.wire.Slot, u64> = Map.new()
+    told: Map<media.wire.Source, Sizes> = Map.new()
+}
+
+priv struct Room { members: Vec<u64> = [], last: u16 = 0 }
+
+/// What the main server said about a seat before its client came, or after it left.
+@derive(Copy)
+priv struct Order { rights: Option<model.Call.Rights> = .None, closed: Option<model.Call.Why> = .None, until: u64 }
+
+pub struct Rooms {
+    priv signer: media.wire.Signer
+    /// The index of a member stays the same as long as it is there; `free` lists the empty places.
+    priv members: Vec<Member> = []
+    priv free: Vec<u64> = []
+    priv by_seat: Map<i64, u64> = Map.new()
+    priv rooms: Map<i64, Room> = Map.new()
+    priv lines: Map<Line, Client> = Map.new()
+    priv orders: Map<i64, Order> = Map.new()
+    priv next_tick: u64 = 0
+    /// Pictures that a viewer did not get because its line was behind or it waited for a key frame.
+    pub left_out: u64 = 0
+}
+
+pub fn Rooms.new(move signer: media.wire.Signer) -> Rooms { Rooms { signer: move signer } }
+
+pub fn Rooms.seats(r: Rooms) -> u64 { r.by_seat.len() }
+
+// ---- the main server ----
+
+/// A ticket for a seat, good for one join within `CALL_TICKET_LASTS_MS`.
+pub fn Rooms.ticket(r: Rooms, seat: model.Seat, rights: model.Call.Rights, now_ns: u64) -> str {
+    r.signer.sign(media.wire.Ticket { seat: seat.clone(), rights, until_ns: now_ns + model.CALL_TICKET_LASTS_MS * MS })
+}
+
+/// Changes what a seat may do, also when its client has not come yet.
+pub fn Rooms.change(mut r: Rooms, seat: model.Id<model.Seat>, rights: model.Call.Rights, now_ns: u64, mut out: Vec<Out>) {
+    let .Some(i) = r.by_seat.lookup(seat.n) else {
+        let closed: Option<model.Call.Why> = if r.orders.get_view(seat.n) is .Some(o) { o.closed } else { .None }
+        r.orders.insert(seat.n, Order { rights: .Some(rights), closed, until: now_ns + model.CALL_TICKET_LASTS_MS * MS })
+        return
+    }
+    if r.members[i].rights == rights { return }
+    r.members[i].rights = rights
+    r.tell(i, .Rights(rights), mut out)
+    if !rights.camera { r.share(i, .Camera, .None, now_ns, mut out) }
+    if !rights.live { r.share(i, .Live, .None, now_ns, mut out) }
+    if !rights.speak { r.speaks(i, false, now_ns, mut out) }
+}
+
+/// Takes a seat back. Its ticket opens nothing any more.
+pub fn Rooms.remove(mut r: Rooms, seat: model.Id<model.Seat>, why: model.Call.Why, now_ns: u64, mut out: Vec<Out>) {
+    if r.by_seat.lookup(seat.n) is .Some(i) {
+        r.leave(i, why, now_ns, mut out)
+    } else {
+        r.orders.insert(seat.n, Order { closed: .Some(why), until: now_ns + model.CALL_TICKET_LASTS_MS * MS })
+    }
+}
+
+/// Ends all calls because the server stops.
+pub fn Rooms.close_all(mut r: Rooms, now_ns: u64, mut out: Vec<Out>) {
+    for i in r.by_seat.values() { r.leave(i, .Closing, now_ns, mut out) }
+}
+
+// ---- connections ----
+
+/// A connection is there. Its first object has to be a `Hello`.
+pub fn Rooms.opened(mut r: Rooms, line: Line, now_ns: u64) {
+    if r.lines.is_empty() && r.by_seat.is_empty() { r.next_tick = now_ns + TICK }
+    r.lines.insert(line, Client { opened: now_ns, ordered: media.wire.InOrder.new() })
+}
+
+/// A connection is gone. The seat waits a while for the next one.
+pub fn Rooms.closed(mut r: Rooms, line: Line, now_ns: u64) {
+    let .Some(gone) = r.lines.remove(line) else { return }
+    let .Some(i) = gone.member else { return }
+    if r.members[i].sound == .Some(line) { r.members[i].sound = .None }
+    if r.members[i].main == .Some(line) {
+        r.members[i].main = .None
+        r.members[i].alone_since = .Some(now_ns)
+        r.restart_views(i)
+    }
+}
+
+/// Who sits at the other end of `line`, for the caller's log and limits.
+pub fn Rooms.at(r: Rooms, line: Line) -> Option<model.Seat> {
+    let .Some(i) = r.member(line) else { return .None }
+    .Some(r.members[i].who.clone())
+}
+
+fn Rooms.member(r: Rooms, line: Line) -> Option<u64> {
+    if r.lines.get_view(line) is .Some(c) { c.member } else { .None }
+}
+
+/// A control object. Those that overtook an earlier one wait for it.
+pub fn Rooms.control(mut r: Rooms, line: Line, object: [u8], now_ns: u64, mut out: Vec<Out>) {
+    let .Some(h) = media.wire.Header.read(object) else { return }
+    if !r.lines.contains(line) || h.kind != .Control { return }
+    let ready: Vec<std.bytes.Bytes> = []
+    let _ = r.lines.modify(line) { mut c => ready = c.ordered.put(h.seq, object) }
+    for o in ready {
+        if !r.lines.contains(line) { return }
+        if media.wire.read_control<media.wire.ToServer>(o.view_of()) is .Some(m) { r.heard(line, m, now_ns, mut out) }
+    }
+}
+
+fn Rooms.heard(mut r: Rooms, line: Line, m: media.wire.ToServer, now_ns: u64, mut out: Vec<Out>) {
+    if m is .Hello { version, ticket, lane } {
+        if r.member(line) is .None { r.hello(line, version, ticket, lane, now_ns, mut out) }
+        return
+    }
+    let .Some(i) = r.member(line) else { return }
+    match m {
+        .Hello { .. } => ()
+        .Set { muted, deafened } => {
+            if r.members[i].muted == muted && r.members[i].deafened == deafened { return }
+            r.members[i].muted = muted
+            r.members[i].deafened = deafened
+            if muted { r.speaks(i, false, now_ns, mut out) }
+            r.changed(i, mut out)
+        }
+        .Share { source, offer } => {
+            let may = if source is .Camera { r.members[i].rights.camera } else { r.members[i].rights.live }
+            r.share(i, source, if may { offer } else { .None }, now_ns, mut out)
+        }
+        .Want { seat, source, size } => r.want(i, Watched { seat, source }, size, now_ns, mut out)
+        .Missing { seat, permille } => if r.find(i, seat) is .Some(s) {
+            r.members[s].voice.missing.insert(r.members[i].seat, std.num.min(permille, 1000))
+        }
+        .Leave => r.leave(i, .Left, now_ns, mut out)
+    }
+}
+
+/// The member that has `seat` in the room of member `i`.
+fn Rooms.find(r: Rooms, i: u64, seat: u16) -> Option<u64> {
+    let .Some(room) = r.rooms.get_view(r.members[i].who.room.n) else { return .None }
+    for m in room.members { if r.members[m].seat == seat { return .Some(m) } }
+    .None
+}
+
+/// Everybody in the room of member `i`, itself too.
+fn Rooms.everybody(r: Rooms, i: u64) -> Vec<u64> {
+    if r.rooms.get_view(r.members[i].who.room.n) is .Some(room) { room.members.clone() } else { [] }
+}
+
+fn Rooms.hello(mut r: Rooms, line: Line, version: u32, ticket: str, lane: media.wire.Lane, now_ns: u64, mut out: Vec<Out>) {
+    if version != media.wire.VERSION {
+        r.bye(line, .Outdated, mut out)
+        return
+    }
+    let .Some(t) = r.signer.read(ticket) else {
+        r.bye(line, .Ticket, mut out)
+        return
+    }
+    let known = r.by_seat.lookup(t.seat.id.n)
+    if known is .None && r.refusal(t, now_ns) is .Some(why) {
+        r.bye(line, why, mut out)
+        return
+    }
+    let i = if known is .Some(k) { k } else { r.sit(t, now_ns, mut out) }
+    let old = if lane is .Main { r.members[i].main } else { r.members[i].sound }
+    if old is .Some(o) {
+        out.push(.Close { line: o })
+        let _ = r.lines.remove(o)
+    }
+    let _ = r.lines.modify(line) { mut c =>
+        c.member = .Some(i)
+        c.lane = lane
+    }
+    if lane is .Sound {
+        r.members[i].sound = .Some(line)
+        return
+    }
+    r.members[i].main = .Some(line)
+    r.members[i].alone_since = .None
+    r.restart_views(i)
+    r.members[i].told.clear()
+    let people: Vec<media.wire.Person> = []
+    for m in r.everybody(i) { if m != i { people.push(r.person(m)) } }
+    r.tell(i, .Welcome { seat: r.members[i].seat, rights: r.members[i].rights, people }, mut out)
+    if r.members[i].voice.repeats { r.tell(i, .Repeat { on: true }, mut out) }
+    r.tell_sizes(i, .Camera, mut out)
+    r.tell_sizes(i, .Live, mut out)
+}
+
+/// Why nobody may sit down with ticket `t`.
+fn Rooms.refusal(r: Rooms, t: media.wire.Ticket, now_ns: u64) -> Option<model.Call.Why> {
+    if r.orders.get_view(t.seat.id.n) is .Some(o) && o.closed is .Some(why) { return .Some(if why is .Removed { .Removed } else { .Ticket }) }
+    if t.until_ns < now_ns { return .Some(.Ticket) }
+    if r.rooms.get_view(t.seat.room.n) is .Some(room) && room.members.len() >= model.CALL_SEATS_MOST { return .Some(.Full) }
+    .None
+}
+
+fn Rooms.sit(mut r: Rooms, t: media.wire.Ticket, now_ns: u64, mut out: Vec<Out>) -> u64 {
+    let rights = t.rights
+    if r.orders.remove(t.seat.id.n) is .Some(o) && o.rights is .Some(newer) { rights = newer }
+    let room = r.rooms.remove(t.seat.room.n) ?? Room {}
+    // Not the lowest free number: packets of whoever had it may still be on their way.
+    let seat = room.last
+    loop {
+        seat = if seat >= SEAT_LAST { 1 } else { seat + 1 }
+        if !(room.members.any { m => r.members[m].seat == seat }) { break }
+    }
+    room.last = seat
+    let m = Member { who: t.seat.clone(), seat, rights, alone_since: .Some(now_ns) }
+    let i = if (try r.free.pop()) is .Ok(place) {
+        r.members[place] = move m
+        place
+    } else {
+        r.members.push(move m)
+        r.members.len() - 1
+    }
+    room.members.push(i)
+    r.rooms.insert(t.seat.room.n, move room)
+    r.by_seat.insert(t.seat.id.n, i)
+    r.tell_others(i, .Person(r.person(i)), mut out)
+    out.push(.News(.Joined(t.seat.clone())))
+    i
+}
+
+priv const SEAT_LAST: u16 = 2047
+
+/// Empties the seat of member `i` and tells everybody.
+fn Rooms.leave(mut r: Rooms, i: u64, why: model.Call.Why, now_ns: u64, mut out: Vec<Out>) {
+    let who = r.members[i].who.clone()
+    let seat = r.members[i].seat
+    let watched = r.members[i].views.keys()
+    if r.members[i].sound is .Some(line) { r.bye(line, why, mut out) }
+    if r.members[i].main is .Some(line) { r.bye(line, why, mut out) }
+    r.members[i].views.clear()
+    for w in watched { if r.find(i, w.seat) is .Some(owner) { r.tell_sizes(owner, w.source, mut out) } }
+    r.tell_others(i, .Gone { seat }, mut out)
+    for m in r.everybody(i) {
+        let _ = r.members[m].views.remove(Watched { seat, source: .Camera })
+        let _ = r.members[m].views.remove(Watched { seat, source: .Live })
+        let _ = r.members[m].voice.missing.remove(seat)
+    }
+    if r.rooms.remove(who.room.n) is .Some(room) {
+        room.members.retain() { m => m != i }
+        if !room.members.is_empty() { r.rooms.insert(who.room.n, move room) }
+    }
+    let _ = r.by_seat.remove(who.id.n)
+    r.free.push(i)
+    r.orders.insert(who.id.n, Order { closed: .Some(why), until: now_ns + model.CALL_TICKET_LASTS_MS * MS })
+    out.push(.News(.Left { seat: who, why }))
+}
+
+// ---- messages out ----
+
+fn Rooms.person(r: Rooms, i: u64) -> media.wire.Person {
+    media.wire.Person {
+        seat: r.members[i].seat, user: r.members[i].who.user, muted: r.members[i].muted, deafened: r.members[i].deafened
+        speaks: r.members[i].speaks, camera: r.members[i].camera, live: r.members[i].live
+    }
+}
+
+fn Rooms.say(mut r: Rooms, line: Line, m: media.wire.ToClient, mut out: Vec<Out>) {
+    let seq: u32 = 0
+    let _ = r.lines.modify(line) { mut c =>
+        seq = c.sent
+        c.sent += 1
+    }
+    out.push(.Send { to: line, object: media.wire.write_control(seq, m) })
+}
+
+fn Rooms.tell(mut r: Rooms, i: u64, m: media.wire.ToClient, mut out: Vec<Out>) {
+    if r.members[i].main is .Some(line) { r.say(line, m, mut out) }
+}
+
+fn Rooms.tell_others(mut r: Rooms, i: u64, m: media.wire.ToClient, mut out: Vec<Out>) {
+    for other in r.everybody(i) { if other != i { r.tell(other, m, mut out) } }
+}
+
+fn Rooms.bye(mut r: Rooms, line: Line, why: model.Call.Why, mut out: Vec<Out>) {
+    r.say(line, .Bye { why }, mut out)
+    out.push(.Close { line })
+    let _ = r.lines.remove(line)
+}
+
+/// Tells the room and the main server how member `i` is now.
+fn Rooms.changed(mut r: Rooms, i: u64, mut out: Vec<Out>) {
+    r.tell_others(i, .Person(r.person(i)), mut out)
+    let now = model.Call.State {
+        muted: r.members[i].muted, deafened: r.members[i].deafened, camera: r.members[i].camera.is_some(), live: r.members[i].live.is_some()
+    }
+    out.push(.News(.Changed { seat: r.members[i].who.clone(), now }))
+}
+
+// ---- time ----
+
+/// When `on_time` has to run next, or `.None` while nobody is here.
+pub fn Rooms.next_deadline(r: Rooms) -> Option<u64> {
+    if r.lines.is_empty() && r.by_seat.is_empty() { .None } else { .Some(r.next_tick) }
+}
+
+pub fn Rooms.on_time(mut r: Rooms, now_ns: u64, mut out: Vec<Out>) {
+    if now_ns < r.next_tick { return }
+    r.next_tick = now_ns + TICK
+    r.orders.retain() { _, o => o.until >= now_ns }
+    let late: Vec<Line> = []
+    r.lines.for_each() { line, c => if c.member is .None && now_ns >= c.opened + HELLO_WITHIN { late.push(line) } }
+    for line in late { r.bye(line, .Ticket, mut out) }
+    for i in r.by_seat.values() {
+        if r.members[i].alone_since is .Some(t) && now_ns >= t + COMES_BACK_WITHIN {
+            r.leave(i, .Lost, now_ns, mut out)
+            continue
+        }
+        if r.members[i].speaks && now_ns >= r.members[i].loud_at + SPEAKS_FOR { r.speaks(i, false, now_ns, mut out) }
+        r.look_after_voice(i, now_ns, mut out)
+        r.look_after_views(i, now_ns, mut out)
+    }
+}

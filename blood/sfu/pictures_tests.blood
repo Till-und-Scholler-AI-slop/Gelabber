@@ -1,0 +1,148 @@
+namespace sfu
+
+/// Person 1 shows a camera, 2 and 3 watch it large. The answer is the number of 1.
+fn watched_camera(mut s: Stage) -> u16 {
+    let a = s.joins(1, model.Call.Rights {})
+    for n in 2i64..=3 { let _ = s.joins(n, model.Call.Rights {}) }
+    s.says(main_of(1), .Share { source: .Camera, offer: .Some(HD) })
+    s.out.clear()
+    for n in 2i64..=3 { s.says(main_of(n), .Want { seat: a, source: .Camera, size: .Large }) }
+    a
+}
+
+test "a picture starts for each viewer at a key frame, and the sender is asked for one" {
+    let s = stage()
+    let a = watched_camera(mut s)
+    assert s.hears(main_of(1)) == [.Send { source: .Camera, small: false, large: true }]
+    assert s.asked_for_key(main_of(1))
+    assert s.sends(1, frame(a, .Camera, 1, false)) == []
+    assert s.sends(1, frame(a, .Camera, 2, true)) == [main_of(2), main_of(3)]
+    assert s.sends(1, frame(a, .Camera, 3, false)) == [main_of(2), main_of(3)]
+    let _ = s.joins(4, model.Call.Rights {})
+    s.passes(SECOND)
+    s.out.clear()
+    s.says(main_of(4), .Want { seat: a, source: .Camera, size: .Large })
+    assert s.asked_for_key(main_of(1))
+    assert s.sends(1, frame(a, .Camera, 4, false)) == [main_of(2), main_of(3)]
+    assert s.sends(1, frame(a, .Camera, 5, true)).len() == 3
+}
+
+test "nobody is sent a picture they did not ask for, and a sender stops when nobody looks" {
+    let s = stage()
+    let a = watched_camera(mut s)
+    s.says(main_of(3), .Want { seat: a, source: .Camera, size: .Off })
+    assert s.sends(1, frame(a, .Camera, 1, true)) == [main_of(2)]
+    s.out.clear()
+    s.says(main_of(2), .Leave)
+    assert s.hears(main_of(1)).contains(.Send { source: .Camera, small: false, large: false })
+}
+
+test "a smaller tile gets the small size, and keeps the large one until that has begun" {
+    let s = stage()
+    let a = watched_camera(mut s)
+    let _ = s.sends(1, frame(a, .Camera, 1, true))
+    s.says(main_of(3), .Want { seat: a, source: .Camera, size: .Off })
+    s.out.clear()
+    s.says(main_of(2), .Want { seat: a, source: .Camera, size: .Small })
+    assert s.hears(main_of(1)) == [.Send { source: .Camera, small: true, large: true }]
+    assert s.sends(1, frame(a, .Camera, 2, false)) == [main_of(2)]
+    s.out.clear()
+    assert s.sends(1, frame(a, .CameraSmall, 1, true)) == [main_of(2)]
+    assert s.hears(main_of(1)) == [.Send { source: .Camera, small: true, large: false }]
+    assert s.sends(1, frame(a, .Camera, 3, false)) == []
+    assert s.sends(1, frame(a, .CameraSmall, 2, false)) == [main_of(2)]
+}
+
+test "a sender that sends only one size serves everybody with it" {
+    let s = stage()
+    let a = watched_camera(mut s)
+    s.says(main_of(3), .Want { seat: a, source: .Camera, size: .Small })
+    assert s.sends(1, frame(a, .Camera, 1, true)) == [main_of(2), main_of(3)]
+    s.passes(3 * SECOND)
+    let _ = s.sends(1, frame(a, .CameraSmall, 1, false))
+    assert s.sends(1, frame(a, .CameraSmall, 2, true)) == [main_of(2), main_of(3)]
+}
+
+test "a line that is behind gets the small size, then nothing, and is tried again; nobody else notices" {
+    let s = stage()
+    let a = watched_camera(mut s)
+    let _ = s.sends(1, frame(a, .Camera, 1, true))
+    s.r.waits(main_of(2), .Some(s.now))
+    s.passes(400 * MS)
+    assert s.sends(1, frame(a, .Camera, 2, false)) == [main_of(3)]
+    assert s.out.any { o => o is .DropUnfinished { line, track } && line == main_of(2) && track.slot == .Camera }
+    assert s.hears(main_of(1)).contains(.Send { source: .Camera, small: true, large: true })
+    assert s.sends(1, frame(a, .CameraSmall, 1, true)) == [main_of(2)]
+    s.passes(600 * MS)
+    assert s.sends(1, frame(a, .CameraSmall, 2, true)) == []
+    s.r.waits(main_of(2), .None)
+    s.passes(5 * SECOND)
+    assert s.sends(1, frame(a, .Camera, 9, false)) == [main_of(3)]
+    let _ = s.sends(1, frame(a, .CameraSmall, 3, true))
+    s.passes(5 * SECOND)
+    let _ = s.sends(1, frame(a, .Camera, 10, false))
+    assert s.sends(1, frame(a, .Camera, 11, true)) == [main_of(2), main_of(3)]
+}
+
+test "a Live ends for everybody when the right to it is taken back, and its sound with it" {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    let _ = s.joins(2, model.Call.Rights {})
+    let _ = s.joins(3, model.Call.Rights {})
+    s.says(main_of(1), .Share { source: .Live, offer: .Some(HD) })
+    s.says(main_of(2), .Want { seat: a, source: .Live, size: .Large })
+    let sound = media.wire.Header { kind: .Sound, track: media.wire.Track { seat: a, slot: .LiveSound }, seq: 1 }
+    assert s.sends(1, frame(a, .Live, 1, true)) == [main_of(2)]
+    assert s.sends(1, sound) == [sound_of(2)]
+    s.out.clear()
+    s.r.change(person_seat(1).id, model.Call.Rights { live: false }, s.now, mut s.out)
+    assert s.sends(1, frame(a, .Live, 2, true)) == []
+    assert s.sends(1, sound) == []
+    assert s.hears(main_of(3)) == [.Person(media.wire.Person { seat: a, user: person_seat(1).user })]
+    s.says(main_of(1), .Share { source: .Live, offer: .Some(HD) })
+    assert s.sends(1, frame(a, .Live, 3, true)) == []
+}
+
+test "a viewer is only sent pictures it can decode, whatever overtakes, breaks or changes" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let s = stage()
+    let a = watched_camera(mut s)
+    let next: Map<media.wire.Slot, u32> = Map.new()
+    let sent: Map<(Line, media.wire.Slot, u32), bool> = Map.new()
+    let keys: Map<(Line, media.wire.Slot), u32> = Map.new()
+    // Pictures on their way to the server, which may overtake each other.
+    let air: Vec<media.wire.Header> = []
+    let broken: Vec<str> = []
+    for step in 0..120 {
+        s.now += rng.below(201) * MS
+        s.r.on_time(s.now, mut s.out)
+        let n = 2 + rng.below(2).to_i64()
+        match rng.below(8) {
+            0 => s.says(main_of(n), .Want { seat: a, source: .Camera, size: match rng.below(3) { 0 => .Off, 1 => .Small, _ => .Large } })
+            1 => s.r.waits(main_of(n), if rng.below(2) == 0 { .None } else { .Some(s.now) })
+            _ => {
+                let slot: media.wire.Slot = if rng.below(2) == 0 { .Camera } else { .CameraSmall }
+                let seq = next.lookup(slot) ?? 1
+                next.insert(slot, seq + 1)
+                air.push(frame(a, slot, seq, rng.below(4) == 0))
+            }
+        }
+        if air.is_empty() || (rng.below(3) == 0 && air.len() < 4) { continue }
+        let at = rng.below(air.len())
+        let h = air.swap_remove(at)?
+        for line in s.sends(1, h) {
+            let slot = h.track.slot
+            if h.has(media.wire.FLAG_KEY) {
+                keys.insert((line, slot), h.seq)
+            } else if !(keys.contains((line, slot)) && (keys.lookup((line, slot)) ?? 0) < h.seq) {
+                broken.push("step $step: frame ${h.seq} without its key")
+            }
+            sent.insert((line, slot, h.seq), true)
+            // Everything since the key frame went out before it, or is still in the air.
+            for seq in (keys.lookup((line, slot)) ?? h.seq)..h.seq {
+                if !sent.contains((line, slot, seq)) && !(air.any { a => a.seq == seq && a.track.slot == slot }) { broken.push("step $step: frame $seq is missing") }
+            }
+        }
+    }
+    assert broken == []
+}

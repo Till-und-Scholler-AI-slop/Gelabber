@@ -84,6 +84,8 @@ pub struct InOrder {
     priv early: Map<u32, std.bytes.Bytes> = Map.new()
 }
 
+pub fn InOrder.new() -> InOrder { InOrder {} }
+
 /// Objects that may wait for an earlier one. A sender further ahead is broken.
 priv const EARLY_MOST: u64 = 64
 

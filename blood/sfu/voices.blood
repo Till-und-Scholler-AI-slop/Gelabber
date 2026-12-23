@@ -1,0 +1,81 @@
+/// Voices and the sound of a Live: who hears them, who speaks, and how much gets lost.
+namespace sfu
+
+/// The loss of a voice is judged this often, and reported at the same pace by its listeners.
+priv const VOICE_WINDOW: u64 = 2 * SECOND
+/// Thousandths of lost packets from which each packet carries the one before it again.
+priv const REPEAT_FROM: u64 = 20
+priv const REPEAT_UNTIL: u64 = 5
+priv const REPEAT_LASTS: u64 = 10 * SECOND
+
+priv struct Voice {
+    /// Of the current window: the packet before its first, the highest one, and how many came.
+    before: u32 = 0
+    most: u32 = 0
+    came: u64 = 0
+    judged: u64 = 0
+    /// What the listeners miss, by their seat.
+    missing: Map<u16, u64> = Map.new()
+    repeats: bool = false
+    bad_at: u64 = 0
+}
+
+/// Adds those who get this sound object to `to`. Everybody else in the room who wants to hear it.
+pub fn Rooms.sound(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64, mut to: Vec<Line>, mut out: Vec<Out>) {
+    let .Some(i) = r.sender(line, h) else { return }
+    let live = h.track.slot is .LiveSound
+    if live {
+        if !(r.members[i].live is .Some(o) && o.sound) { return }
+    } else if h.track.slot is .Voice {
+        if !r.members[i].rights.speak { return }
+        r.members[i].voice.came += 1
+        if h.seq > r.members[i].voice.most { r.members[i].voice.most = h.seq }
+        // Its last packets may arrive after the news that it is muted; the mark must get through.
+        if h.has(media.wire.FLAG_END) {
+            r.speaks(i, false, now_ns, mut out)
+        } else if r.members[i].muted {
+            return
+        } else if h.has(media.wire.FLAG_LOUD) {
+            r.members[i].loud_at = now_ns
+            r.speaks(i, true, now_ns, mut out)
+        }
+    } else {
+        return
+    }
+    let watched = Watched { seat: h.track.seat, source: .Live }
+    let .Some(room) = r.rooms.get_view(r.members[i].who.room.n) else { return }
+    for m in room.members {
+        if m == i || !r.members[m].rights.hear || r.members[m].deafened { continue }
+        if live && !r.members[m].views.contains(watched) { continue }
+        if r.members[m].sound is .Some(l) { to.push(l) } else if r.members[m].main is .Some(l) { to.push(l) }
+    }
+}
+
+/// The member that sends on `line`, if the track is its own.
+fn Rooms.sender(r: Rooms, line: Line, h: media.wire.Header) -> Option<u64> {
+    let .Some(i) = r.member(line) else { return .None }
+    if r.members[i].seat == h.track.seat { .Some(i) } else { .None }
+}
+
+fn Rooms.speaks(mut r: Rooms, i: u64, on: bool, _now_ns: u64, mut out: Vec<Out>) {
+    if r.members[i].speaks == on { return }
+    r.members[i].speaks = on
+    r.tell_others(i, .Speaks { seat: r.members[i].seat, on }, mut out)
+    out.push(.News(.Speaks { seat: r.members[i].who.clone(), on }))
+}
+
+fn Rooms.look_after_voice(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
+    if now_ns < r.members[i].voice.judged + VOICE_WINDOW { return }
+    r.members[i].voice.judged = now_ns
+    let sent = (r.members[i].voice.most - r.members[i].voice.before).to_u64()
+    let came = std.num.min(r.members[i].voice.came, sent)
+    r.members[i].voice.before = r.members[i].voice.most
+    r.members[i].voice.came = 0
+    let worst: u64 = if sent >= 10 { (sent - came) * 1000 / sent } else { 0 }
+    for m in r.members[i].voice.missing.values_view() { worst = std.num.max(worst, m) }
+    if worst >= REPEAT_UNTIL { r.members[i].voice.bad_at = now_ns }
+    let on = if r.members[i].voice.repeats { now_ns < r.members[i].voice.bad_at + REPEAT_LASTS } else { worst >= REPEAT_FROM }
+    if on == r.members[i].voice.repeats { return }
+    r.members[i].voice.repeats = on
+    r.tell(i, .Repeat { on }, mut out)
+}

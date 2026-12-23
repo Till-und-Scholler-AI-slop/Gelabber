@@ -1,0 +1,210 @@
+namespace sfu
+
+/// The calls with the messages of the last step, taken apart.
+struct Stage { r: Rooms, now: u64, out: Vec<Out> = [], seq: Map<Line, u32> = Map.new() }
+
+fn stage() -> Stage { Stage { r: Rooms.new(media.wire.Signer.with_key([1, 2, 3])), now: 5 * SECOND } }
+
+fn person_seat(n: i64) -> model.Seat {
+    model.Seat { id: model.Id<model.Seat> { n }, room: model.Id<model.Room> { n: 1 }, user: model.Id<model.User> { n: 100 + n } }
+}
+
+fn main_of(n: i64) -> Line { Line { id: n.to_u64() * 10 } }
+fn sound_of(n: i64) -> Line { Line { id: n.to_u64() * 10 + 1 } }
+
+fn Stage.says(mut s: Stage, line: Line, m: media.wire.ToServer) {
+    let seq = s.seq.lookup(line) ?? 0
+    s.seq.insert(line, seq + 1)
+    s.r.control(line, media.wire.write_control(seq, m).view_of(), s.now, mut s.out)
+}
+
+fn Stage.connects(mut s: Stage, line: Line, lane: media.wire.Lane, ticket: str) {
+    s.r.opened(line, s.now)
+    let _ = s.seq.remove(line)
+    s.says(line, .Hello { version: media.wire.VERSION, ticket: ticket.clone(), lane })
+}
+
+/// Person `n` joins on both connections and has the number it was given.
+fn Stage.joins(mut s: Stage, n: i64, rights: model.Call.Rights) -> u16 {
+    let ticket = s.r.ticket(person_seat(n), rights, s.now)
+    s.connects(main_of(n), .Main, ticket)
+    s.connects(sound_of(n), .Sound, ticket)
+    for m in s.hears(main_of(n)) { if m is .Welcome { seat, .. } { return seat } }
+    0
+}
+
+/// What `line` was told since the last `clear`.
+fn Stage.hears(s: Stage, line: Line) -> Vec<media.wire.ToClient> {
+    let all: Vec<media.wire.ToClient> = []
+    for o in s.out {
+        if o is .Send { to, object } && to == line && media.wire.read_control<media.wire.ToClient>(object.view_of()) is .Some(m) { all.push(m.clone()) }
+    }
+    all
+}
+
+fn Stage.news(s: Stage) -> Vec<model.Call.News> {
+    let all: Vec<model.Call.News> = []
+    for o in s.out { if o is .News(n) { all.push(n.clone()) } }
+    all
+}
+
+fn Stage.asked_for_key(s: Stage, line: Line) -> bool {
+    s.out.any { o => o is .Send { to, object } && to == line && media.wire.Header.read(object.view_of()) is .Some(h) && h.kind == .KeyWanted }
+}
+
+/// Lets `ns` pass in steps of 100 ms.
+fn Stage.passes(mut s: Stage, ns: u64) {
+    let end = s.now + ns
+    while s.now < end {
+        s.now += 100 * MS
+        s.r.on_time(s.now, mut s.out)
+    }
+}
+
+fn Stage.sends(mut s: Stage, n: i64, h: media.wire.Header) -> Vec<Line> {
+    let to: Vec<Line> = []
+    if h.kind == .Sound { s.r.sound(sound_of(n), h, s.now, mut to, mut s.out) } else { s.r.picture(main_of(n), h, s.now, mut to, mut s.out) }
+    to
+}
+
+fn voice(seat: u16, seq: u32, flags: u8) -> media.wire.Header {
+    media.wire.Header { kind: .Sound, flags, track: media.wire.Track { seat, slot: .Voice }, seq }
+}
+
+fn frame(seat: u16, slot: media.wire.Slot, seq: u32, key: bool) -> media.wire.Header {
+    media.wire.Header { kind: .Picture, flags: if key { media.wire.FLAG_KEY } else { 0 }, track: media.wire.Track { seat, slot }, seq }
+}
+
+priv const HD: media.wire.Offer = media.wire.Offer { width: 1920, height: 1080, sound: true }
+
+test "people in a room learn of each other, and the main server hears who joins and leaves" {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    let b = s.joins(2, model.Call.Rights {})
+    assert a != b
+    let one = s.hears(main_of(1))
+    assert one.len() == 2 && one[1] == .Person(media.wire.Person { seat: b, user: person_seat(2).user })
+    assert s.hears(main_of(2))[0] == .Welcome { seat: b, rights: model.Call.Rights {}, people: [media.wire.Person { seat: a, user: person_seat(1).user }] }
+    assert s.news() == [.Joined(person_seat(1)), .Joined(person_seat(2))]
+    s.out.clear()
+    s.says(main_of(2), .Leave)
+    assert s.hears(main_of(1)) == [.Gone { seat: b }]
+    assert s.hears(main_of(2)) == [.Bye { why: .Left }]
+    assert s.news() == [.Left { seat: person_seat(2), why: .Left }]
+    assert s.r.seats() == 1
+}
+
+test "a ticket opens one seat: not twice, not late, not after it was taken back, not in another version" {
+    let s = stage()
+    let ticket = s.r.ticket(person_seat(1), model.Call.Rights {}, s.now)
+    s.connects(main_of(1), .Main, ticket)
+    s.says(main_of(1), .Leave)
+    s.out.clear()
+    s.connects(Line { id: 77 }, .Main, ticket)
+    assert s.hears(Line { id: 77 }) == [.Bye { why: .Ticket }]
+
+    let taken = s.r.ticket(person_seat(2), model.Call.Rights {}, s.now)
+    s.r.remove(person_seat(2).id, .Removed, s.now, mut s.out)
+    s.connects(Line { id: 78 }, .Main, taken)
+    assert s.hears(Line { id: 78 }) == [.Bye { why: .Removed }]
+
+    let old = s.r.ticket(person_seat(3), model.Call.Rights {}, s.now)
+    s.passes(31 * SECOND)
+    s.connects(Line { id: 79 }, .Main, old)
+    assert s.hears(Line { id: 79 }) == [.Bye { why: .Ticket }]
+
+    s.r.opened(Line { id: 80 }, s.now)
+    s.says(Line { id: 80 }, .Hello { version: 99, ticket: "", lane: .Main })
+    assert s.hears(Line { id: 80 }) == [.Bye { why: .Outdated }]
+    s.r.opened(Line { id: 81 }, s.now)
+    s.passes(11 * SECOND)
+    assert s.hears(Line { id: 81 }) == [.Bye { why: .Ticket }]
+    assert s.r.seats() == 0
+}
+
+test "a full room refuses the next one, and a seat that got free takes them" {
+    let s = stage()
+    for n in 1i64..=model.CALL_SEATS_MOST.to_i64() { assert s.joins(n, model.Call.Rights {}) != 0 }
+    s.out.clear()
+    assert s.joins(1000, model.Call.Rights {}) == 0
+    assert s.hears(main_of(1000)) == [.Bye { why: .Full }]
+    s.says(main_of(5), .Leave)
+    assert s.joins(1001, model.Call.Rights {}) != 0
+}
+
+test "a client whose connection breaks comes back to its seat, and loses it after five seconds" {
+    let s = stage()
+    let ticket = s.r.ticket(person_seat(1), model.Call.Rights {}, s.now)
+    s.connects(main_of(1), .Main, ticket)
+    let _ = s.joins(2, model.Call.Rights {})
+    s.r.closed(main_of(1), s.now)
+    s.passes(4 * SECOND)
+    s.out.clear()
+    s.connects(Line { id: 99 }, .Main, ticket)
+    assert s.hears(Line { id: 99 })[0] is .Welcome { seat, people, .. } && seat == 1 && people.len() == 1
+    assert s.news() == []
+    s.r.closed(Line { id: 99 }, s.now)
+    s.passes(6 * SECOND)
+    assert s.news() == [.Left { seat: person_seat(1), why: .Lost }]
+    assert s.hears(main_of(2)) == [.Gone { seat: 1 }]
+}
+
+test "a voice reaches everybody who may and wants to hear, once, on the connection for sound" {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    for n in 2i64..=4 { let _ = s.joins(n, model.Call.Rights { hear: n != 4 }) }
+    assert s.sends(1, voice(a, 1, 0)) == [sound_of(2), sound_of(3)]
+    s.says(main_of(3), .Set { muted: false, deafened: true })
+    assert s.sends(1, voice(a, 2, 0)) == [sound_of(2)]
+    // Without a connection of its own the sound takes the other one.
+    s.r.closed(sound_of(2), s.now)
+    assert s.sends(1, voice(a, 3, 0)) == [main_of(2)]
+    // A track that belongs to somebody else goes nowhere.
+    assert s.sends(1, voice(a + 1, 4, 0)) == []
+    s.r.change(person_seat(1).id, model.Call.Rights { speak: false }, s.now, mut s.out)
+    assert s.sends(1, voice(a, 5, 0)) == []
+    assert s.hears(main_of(1)).contains(.Rights(model.Call.Rights { speak: false }))
+}
+
+test "who speaks is told once, and ends with the mark, with silence and with the right to speak" {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    let _ = s.joins(2, model.Call.Rights {})
+    let on = model.Call.News.Speaks { seat: person_seat(1), on: true }
+    let off = model.Call.News.Speaks { seat: person_seat(1), on: false }
+    s.out.clear()
+    for i in 0u32..5 { let _ = s.sends(1, voice(a, i, media.wire.FLAG_LOUD)) }
+    let _ = s.sends(1, voice(a, 5, media.wire.FLAG_END))
+    assert s.news() == [on.clone(), off.clone()]
+    assert s.hears(main_of(2)) == [.Speaks { seat: a, on: true }, .Speaks { seat: a, on: false }]
+    s.out.clear()
+    let _ = s.sends(1, voice(a, 6, media.wire.FLAG_LOUD))
+    s.passes(SECOND)
+    assert s.news() == [on.clone(), off.clone()]
+    s.out.clear()
+    let _ = s.sends(1, voice(a, 7, media.wire.FLAG_LOUD))
+    s.r.change(person_seat(1).id, model.Call.Rights { speak: false }, s.now, mut s.out)
+    assert s.news() == [on.clone(), off.clone()]
+}
+
+test "a voice that gets lost on the way is sent twice until the line has been good for ten seconds" {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    let _ = s.joins(2, model.Call.Rights {})
+    s.out.clear()
+    for i in 1u32..=200 {
+        if i % 20 != 0 { let _ = s.sends(1, voice(a, i, 0)) }
+        if i % 5 == 0 { s.passes(100 * MS) }
+    }
+    assert s.hears(main_of(1)) == [.Repeat { on: true }]
+    s.out.clear()
+    for i in 201u32..=1000 {
+        let _ = s.sends(1, voice(a, i, 0))
+        if i % 5 == 0 { s.passes(100 * MS) }
+    }
+    assert s.hears(main_of(1)) == [.Repeat { on: false }]
+    s.out.clear()
+    s.says(main_of(2), .Missing { seat: a, permille: 30 })
+    s.passes(3 * SECOND)
+    assert s.hears(main_of(1)) == [.Repeat { on: true }]
+}
