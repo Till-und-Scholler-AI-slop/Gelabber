@@ -1,31 +1,37 @@
 #!/bin/sh
-# usage: tools/all.sh : every test of ours, before a merge. Runs parts at the same time, each in a copy of this
-# folder, because two `blood` commands in one store cancel each other. The copies share their blocks with it.
+# usage: tools/all.sh : every test of ours. Agents do not run it: tools/land.py does, for everybody who waits.
+# Its parts run at the same time on the same files, each with a database of its own, because two `blood` commands in one
+# database cancel each other. The databases stay in .blood/ and keep the next run short. They take about 10 GB.
 # media/mac and host/calls_mac stay out: they reach the system's sound service (see docs/ARCHITECTURE.md).
 set -eu
 cd "$(dirname "$0")/.."
 . tools/env.sh
-blood check; python3 tools/deps.py
-town="sim"
+free=$(df -Pk . | awk 'NR==2 {print int($4/1048576)}')
+[ "$free" -ge 15 ] || { echo "only $free GB free on this disk, tools/all.sh needs 15: tell the lead"; exit 3; }
 calls="sfu call opus dsp media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood"
 server="store jobs edge edge/client srv host/gelabber model rights mark notice"
+town="sim"
 client="lang view kit app host/net host/dbus host/outside host/system host/window host/stage tools/progress tools/shot tools/site tools/ride tools/demo tools/testkit"
-top=$(mktemp -d "${TMPDIR:-/tmp}/gelabber-all-XXXXXX"); trap 'rm -rf "$top"' EXIT
+mkdir -p .out/all; rm -f .out/all/*
+python3 tools/deps.py; tools/native.sh
 part() {
     name=$1; shift
-    if [ "$(uname)" = Darwin ]; then cp -c -R . "$top/$name"; else cp --reflink=auto -R . "$top/$name"; fi
-    ( cd "$top/$name" && blood test "$@" > "$top/$name.log" 2>&1; echo $? > "$top/$name.code" ) &
+    if [ ! -d ".blood/$name" ] && [ -d .blood/store-main ]; then
+        if [ "$(uname)" = Darwin ]; then cp -c -R .blood/store-main ".blood/$name"; else cp --reflink=auto -R .blood/store-main ".blood/$name"; fi
+    fi
+    ( start=$(date +%s); code=0; "$@" > ".out/all/$name.log" 2>&1 || code=$?; echo "$code $(($(date +%s) - start))" > ".out/all/$name.code" ) &
 }
-part calls --timeout 120 $calls
-part town --timeout 120 $town
-part sim-a media/sim/long_tests.blood --seeds 0:4
-part sim-b media/sim/long_tests.blood --seeds 4:4
-part server --timeout 120 $server
-part client --timeout 120 $client
+client_part() { blood --db .blood/client check && blood --db .blood/client test --timeout 120 $client; }
+part calls blood --db .blood/calls test --timeout 120 $calls
+part sim-a blood --db .blood/sim-a test media/sim/long_tests.blood --seeds 0:4
+part sim-b blood --db .blood/sim-b test media/sim/long_tests.blood --seeds 4:4
+part town blood --db .blood/town test --timeout 120 $town
+part server blood --db .blood/server test --timeout 120 $server
+part client client_part
 wait
 bad=0
-for l in "$top"/*.log; do
-    name=$(basename "$l" .log)
-    if [ "$(cat "$top/$name.code")" = 0 ]; then echo "$name: $(tail -1 "$l")"; else bad=1; echo "$name FAILED"; grep -v '^  pass' "$l" | tail -40; fi
+for l in .out/all/*.log; do
+    name=$(basename "$l" .log); read -r code seconds < ".out/all/$name.code"
+    if [ "$code" = 0 ]; then echo "$name: $(tail -1 "$l"), ${seconds} s"; else bad=1; echo "$name FAILED"; grep -v '^  pass' "$l" | tail -40; fi
 done
 exit $bad

@@ -202,10 +202,21 @@ fresh Linux arm64 container (150,000 lines, 4,220 tests: about 1 minute). Build 
 
 ### Landing
 
-`tools/land.py` brings your commits onto the shared branch `experimental/blood-rewrite`: merge, wait for your
-turn, all tests of everybody (`tools/all.sh`, 90 s when the store is warm and the Mac is free), move the branch. Land every finished piece, several times a day of work, never a week at once. Merge the
-shared branch into yours whenever you start a new piece. A test that fails after the merge is yours to put right, whoever wrote it;
-when the other side is wrong, fix it there and say so in the commit.
+`tools/land.py` brings your commits onto the shared branch `experimental/blood-rewrite`. It merges the shared branch into
+yours, queues your commit and waits. One of those who wait tests everybody's commits together in the worktree `blood-land`
+(`tools/all.sh`) and moves the shared branch; when that fails, each is tested alone. So start it in the background, and do
+not run `tools/all.sh` yourself: on 24 December seven full runs at once filled the disk and starved each other for 40 minutes.
+
+Land every finished piece, several times a day, never a week at once. Merge the shared branch into yours whenever you start
+a new piece. A test that fails after the merge is yours to put right, whoever wrote it; when the other side is wrong, fix
+it there and say so in the commit.
+
+### A computer that others use too
+
+- One worktree, one database. A copy of the folder grows to 4 GB as soon as something is built in it.
+- Stop a process only by a PID you started and looked at. No `pkill`, no `killall`: a pattern matches other people's work.
+- Do not clean shared folders (`~/.cache/blood`, Docker). Below 15 GB free, stop and tell the lead.
+- Your own temporary files go under `$TMPDIR/blood-NAME` and away when the piece is done.
 
 ## 7. Worktrees, versions, upgrades
 
