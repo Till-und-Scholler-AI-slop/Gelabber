@@ -11,6 +11,9 @@ pub struct Settings {
     /// The files of the web client contain the demo of the first page.
     demo: bool = false
     upload_most: u64 = 26_214_400
+    /// What one person may upload in a day and how often in an hour. Zero is no limit.
+    upload_day_most: u64 = 1_073_741_824
+    uploads_an_hour: u64 = 60
     /// A sign-in ends after this long without use.
     idle_ms: i64 = 1_209_600_000
     log: Level = .Info
@@ -110,6 +113,9 @@ pub fn World.new_id<K>(mut w: World) -> model.Id<K> needs { std.sys.Clock } {
 
 /// Ids from here on were made at this time or later.
 pub fn first_id(ms: i64) -> i64 { (ms - EPOCH_MS) * 1000 }
+
+/// When something was made, by its id. That is exact to a second, unless the clock was wrong.
+pub fn made_ms<K>(id: model.Id<K>) -> i64 { id.n / 1000 + EPOCH_MS }
 
 /// Tells an event once the command has succeeded.
 pub fn World.tell(mut w: World, move audience: Audience, move event: model.Event) { w.told.push(Told { audience, event }) }
