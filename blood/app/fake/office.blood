@@ -1,0 +1,206 @@
+/// Accounts, servers and invitations as an operator works on them. The lists stand by themselves:
+/// nothing that happens to an account here changes who is signed in.
+namespace app.fake
+
+pub fn Fake.add_account(mut f: Fake, name: str, username: str, standing: model.Operator.Standing) -> model.Id<model.User> {
+    let id = model.Id<model.User> { n: f.id() }
+    let confirmed = !(standing is .Pending)
+    f.accounts = before(model.Operator.Account {
+        user: model.User { id, name: name.clone(), username: username.clone() }, email: "$username@example.test", standing: standing.clone(), confirmed, made_ms: f.now_ms - 86_400_000 * 40, servers: if confirmed { 2 } else { 0 }, sign_ins: if confirmed { 1 } else { 0 }
+    }, f.accounts)
+    id
+}
+
+pub fn Fake.add_installed(mut f: Fake, name: str, owner: model.Id<model.User>, members: i64) -> model.Id<model.Server> {
+    let id = model.Id<model.Server> { n: f.id() }
+    let a = f.accounts[f.account(owner) catch { _ => assert false }]
+    f.installed = before(model.Operator.Server { server: id, name: name.clone(), picture: .None, owner: a.user.clone(), owner_email: a.email.clone(), members, bytes: members * 3_100_000 }, f.installed)
+    id
+}
+
+fn Fake.account(f: Fake, id: model.Id<model.User>) -> u64 fails { model.Refusal } {
+    for i in 0..f.accounts.len() { if f.accounts[i].user.id == id { return i } }
+    fail .Missing
+}
+
+fn Fake.install(f: Fake, id: model.Id<model.Server>) -> u64 fails { model.Refusal } {
+    for i in 0..f.installed.len() { if f.installed[i].server == id { return i } }
+    fail .Missing
+}
+
+/// The newest stands first.
+fn before<T: std.Clone>(move x: T, all: Vec<T>) -> Vec<T> {
+    let out: Vec<T> = [move x]
+    out.append_cloned(all)
+    out
+}
+
+fn cut<T: std.Clone>(all: Vec<T>, skip: i64) -> Vec<T> { all.slice(std.num.min(skip.to_u64(), all.len()), std.num.min((skip + model.OPERATOR_PAGE).to_u64(), all.len())) }
+
+fn named(u: model.User, find: str) -> bool { std.text.lower(u.name).contains(find) || u.username.contains(find) }
+
+fn Fake.account_card(f: Fake, id: model.Id<model.User>) -> model.Reply fails { model.Refusal } {
+    let owns: Vec<model.Operator.Server> = []
+    for s in f.installed { if s.owner.id == id { owns.push(s.clone()) } }
+    .Operator(.Account(model.Operator.AccountCard { account: f.accounts[f.account(id)?].clone(), owns, written: [] }))
+}
+
+fn Fake.server_card(f: Fake, id: model.Id<model.Server>) -> model.Reply fails { model.Refusal } { .Operator(.Server(f.installed[f.install(id)?].clone())) }
+
+fn Fake.office(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Accounts { find, which, skip } => {
+            let text = std.text.lower(find.trim())
+            let all: Vec<model.Operator.Account> = []
+            for a in f.accounts {
+                let fits = match which {
+                    .All => !(a.standing is .Pending)
+                    .Disabled => a.standing is .Disabled { .. }
+                    .Resting => a.standing is .Resting
+                    .Pending => a.standing is .Pending
+                    .Unconfirmed => !a.confirmed
+                    .Leaving => a.standing is .Leaving { .. }
+                }
+                if fits && (named(a.user, text) || a.email.contains(text)) { all.push(a.clone()) }
+            }
+            .Operator(.Accounts { rows: cut(all, skip), all: all.len().to_i64() })
+        }
+        .Account { id } => f.account_card(id)?
+        .Disable { id, bar, .. } => {
+            let i = f.account(id)?
+            if f.accounts[i].operator { fail .Operator(.AnOperator) }
+            let b = bar.clean(f.now_ms)?
+            f.accounts[i].standing = .Disabled { why: b.why, until_ms: b.until_ms }
+            f.accounts[i].sign_ins = 0
+            f.account_card(id)?
+        }
+        .Enable { id } => {
+            let i = f.account(id)?
+            f.accounts[i].standing = .Fine
+            f.account_card(id)?
+        }
+        .MailConfirm { id } => {
+            if f.operator is .Some(o) && !o.mail { fail .Operator(.NoMail) }
+            f.account_card(id)?
+        }
+        .Confirm { id } => {
+            let i = f.account(id)?
+            if f.accounts[i].standing is .Pending { fail .Operator(.Waits) }
+            if f.accounts[i].confirmed { fail .Operator(.Confirmed) }
+            f.accounts[i].confirmed = true
+            f.account_card(id)?
+        }
+        .CodesOff { id } => {
+            let i = f.account(id)?
+            f.accounts[i].codes = false
+            f.account_card(id)?
+        }
+        .Delete { id, email, note, fates } => {
+            let i = f.account(id)?
+            if f.accounts[i].operator { fail .Operator(.AnOperator) }
+            if email != f.accounts[i].email { fail .Bad { field: .Email, why: .Wrong } }
+            let _ = model.Operator.reason(note, true)?
+            for s in f.installed { if s.owner.id == id && !fates.any({ x => x.server == s.server }) { fail .Operator(.Undecided) } }
+            for x in fates {
+                if x.to is .Some(to) { f.installed[f.install(x.server)?].owner = f.user(to) } else { f.installed.retain { s => s.server != x.server } }
+            }
+            f.accounts.retain { a => a.user.id != id }
+            .Done
+        }
+        .Servers { find, which, skip } => {
+            let text = std.text.lower(find.trim())
+            let all: Vec<model.Operator.Server> = []
+            for s in f.installed {
+                let fits = match which {
+                    .All => true
+                    .Listed => s.listed
+                    .Reported => s.reports > 0
+                    .Blocked => s.blocked.is_some()
+                }
+                if fits && (std.text.lower(s.name).contains(text) || named(s.owner, text)) { all.push(s.clone()) }
+            }
+            .Operator(.Servers { rows: cut(all, skip), all: all.len().to_i64() })
+        }
+        .Server { id } => f.server_card(id)?
+        .Heirs { server, find } => {
+            let s = f.installed[f.install(server)?].clone()
+            let text = std.text.lower(find.trim())
+            let people: Vec<model.User> = []
+            for p in f.people { if p.user.id != s.owner.id && named(p.user, text) { people.push(p.user.clone()) } }
+            .Operator(.Heirs { people, all: people.len().to_i64() })
+        }
+        .Delist { server, bar, .. } => {
+            let b = bar.clean(f.now_ms)?
+            let i = f.install(server)?
+            f.installed[i].delisted = .Some(b)
+            f.installed[i].listed = false
+            f.server_card(server)?
+        }
+        .Relist { server } => {
+            let i = f.install(server)?
+            f.installed[i].delisted = .None
+            f.installed[i].listed = true
+            f.server_card(server)?
+        }
+        .Block { server, bar, .. } => {
+            let b = bar.clean(f.now_ms)?
+            let i = f.install(server)?
+            f.installed[i].blocked = .Some(b)
+            f.server_card(server)?
+        }
+        .Unblock { server } => {
+            let i = f.install(server)?
+            f.installed[i].blocked = .None
+            f.server_card(server)?
+        }
+        .HandOver { server, to, note } => {
+            let _ = model.Operator.reason(note, true)?
+            let i = f.install(server)?
+            f.installed[i].owner = f.user(to)
+            f.installed[i].owner_email = f.email_of(to)
+            f.server_card(server)?
+        }
+        .Invitations { which, skip } => {
+            let all: Vec<model.Invitation> = []
+            for i in f.invitations {
+                let fits = match which {
+                    .All => true
+                    .Open => i.state(f.now_ms) is .Open
+                    .Used => i.used.is_some()
+                }
+                if fits { all.push(i.clone()) }
+            }
+            .Operator(.Invitations { rows: cut(all, skip), all: all.len().to_i64() })
+        }
+        .Invite { email, note, days, mail, .. } => {
+            let clean = model.clean_text(note, model.NOTE_MOST) catch { _ => fail .Bad { field: .Note, why: .Long } }
+            if !email.is_empty() || mail { model.Account.check_email(email)? }
+            f.invitations = before(model.Invitation {
+                id: model.Id<model.Invitation> { n: f.id() }, code: "K7QMW2XR9TBH", email: email.clone(), note: clean, by: "rafi@example.test", made_ms: f.now_ms, until_ms: if days is .Some(n) { .Some(f.now_ms + n * 86_400_000) } else { .None }, revoked: false, used: .None
+            }, f.invitations)
+            .Operator(.Invited(f.invitations[0].clone()))
+        }
+        .Revoke { id } => {
+            for i in mut f.invitations { if i.id == id {
+                if i.used.is_some() { fail .Operator(.InvitationUsed) }
+                i.revoked = true
+                return .Operator(.Invited(i.clone()))
+            } }
+            fail .Missing
+        }
+        _ => fail .Missing
+    }
+}
+
+fn Fake.email_of(f: Fake, id: model.Id<model.User>) -> str {
+    for p in f.people { if p.user.id == id { return p.email.clone() } }
+    ""
+}
+
+/// Blocks a server that the client's person is on, or lifts it: its channels go, or come back.
+pub fn Fake.block(mut f: Fake, server: model.Id<model.Server>, bar: Option<model.Bar>) {
+    let rooms: Vec<model.Room> = []
+    for r in f.rooms { if r.server == .Some(server) { rooms.push(r.clone()) } }
+    for r in rooms { f.tell(if bar.is_some() { .Server(.RoomGone(r.id)) } else { .Server(.Room(r.clone())) }) }
+    f.tell(.Server(.Blocked { server, bar: bar.clone() }))
+}

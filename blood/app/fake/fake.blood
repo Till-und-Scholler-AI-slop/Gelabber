@@ -23,6 +23,10 @@ pub struct Fake {
     officials: Vec<model.Official> = []
     feedback: Vec<model.Feedback> = []
     setup: Map<model.Setting, str> = Map.new()
+    /// What operators see of accounts, servers and invitations, the newest first.
+    accounts: Vec<model.Operator.Account> = []
+    installed: Vec<model.Operator.Server> = []
+    invitations: Vec<model.Invitation> = []
     /// Up to where the client's person has read. Rooms without an entry are read.
     reads: Vec<model.Notify.Mark> = []
     notice: notice.Settings = notice.Settings {}

@@ -12,12 +12,16 @@ pub fn Core.level(c: Core) -> Level {
     if c.place.is_list() || c.place is .Settings { section, .. } && section.is_empty() { .Lists } else { .Page }
 }
 
-pub fn Core.address(c: Core) -> str { Address { place: c.place.clone(), side: c.side.clone() }.path() }
+pub fn Core.address(c: Core) -> str { Address { place: c.place.clone(), side: c.side.clone(), find: c.find.clone() }.path() }
 
 /// The address of a place with the pane that belongs beside it.
 fn Core.whole(c: Core, to: Place) -> Address {
-    Address { place: to.clone(), side: if to == c.place { c.side.clone() } else if c.shape is .Wide { c.kept_side(to) } else { .None } }
+    let one = to is .Settings { of, section } && c.place is .Settings { of: was, section: before } && of == was && part_of(section).0 == part_of(before).0
+    Address { place: to.clone(), side: if to == c.place { c.side.clone() } else if c.shape is .Wide { c.kept_side(to) } else { .None }, find: if one { c.find.clone() } else { "" } }
 }
+
+/// Searches the list on this page.
+pub fn Core.search(mut c: Core, find: str) { c.travel(Address { find: find.clone(), ..c.whole(c.place) }, .Turn) }
 
 /// Goes to a place, as a new step in the history.
 pub fn Core.go(mut c: Core, move to: Place) { c.travel(c.whole(to), .Step) }
@@ -116,6 +120,7 @@ fn Core.arrive(mut c: Core, move to: Address) {
     // The pane of the last place does not fit the next one.
     c.place = to.place.clone()
     c.side = to.side
+    c.find = to.find
     if !to.mark.is_empty() { c.sight(to.mark) }
     if !(c.session is .In) { return }
     c.stand()

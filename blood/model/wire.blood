@@ -100,6 +100,9 @@ pub enum Refusal {
     Denied(Denial)
     TooOften { wait_ms: u64 }
     Account(Account.No)
+    Operator(Operator.No)
+    /// An operator blocked the server. Leaving it is all that is left.
+    Blocked(Bar)
     File(File.Problem)
     Bad { field: Field, why: Why }
     /// The server failed. Trying again may help.
@@ -125,6 +128,7 @@ pub enum Field {
     Roles
     Reason
     End
+    Note
     Setting(Setting)
 }
 

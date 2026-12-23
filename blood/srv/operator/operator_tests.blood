@@ -1,7 +1,7 @@
 namespace srv.operator
 
 /// Runs a command as the server does: all of it or nothing.
-priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Operator.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Operator.Command) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
     let got = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
@@ -128,7 +128,7 @@ test "a notice reaches everybody in both languages, a new one replaces it, and i
     }
 }
 
-priv fn set_one(mut s: srv.live.Stage, of: model.Setting, value: str) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+priv fn set_one(mut s: srv.live.Stage, of: model.Setting, value: str) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
     let till = s.till.clone()
     ask(mut s, till, .Set { values: [model.Setting.Value { of, value: value.clone() }] })?
 }

@@ -35,12 +35,25 @@ pub fn bring_up(all: Vec<Tables>) needs { sql.Db } fails { sql.Error, Mismatch }
     }
 }
 
+/// A trigger ends with `END;` and has statements inside. No text in a step contains a semicolon.
+priv fn statements(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let open = ""
+    for part in text.split(";") {
+        if part.trim().is_empty() { continue }
+        open.push(part)
+        if open.trim().starts_with("CREATE TRIGGER") && !part.trim().ends_with("END") {
+            open.push(";")
+            continue
+        }
+        out.push(std.mem.replace(mut open, ""))
+    }
+    out
+}
+
 priv fn run_step(subject: str, step: u64, text: str, sum: str) needs { sql.Db } fails { sql.Error } {
     sql.tx_write<()> { mut tx =>
-        for statement in text.split(";") {
-            if statement.trim().is_empty() { continue }
-            let _ = tx.exec(sql.unsafe_raw(statement))?
-        }
+        for statement in statements(text) { let _ = tx.exec(sql.unsafe_raw(statement))? }
         let _ = tx.exec(sql"INSERT INTO steps(subject, step, sum) VALUES($subject, ${step.to_i64()}, $sum)")?
     }?
 }

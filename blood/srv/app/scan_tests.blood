@@ -1,6 +1,7 @@
 /// Every statement of the server on tables that are too large to read whole. Rule: a command
 /// touches a few pages, however much there is. A new subject adds rows to `fill` and its commands
-/// to the list in the test.
+/// to the list in the test. Three are not in it: the overview of the operators, their list of registrations,
+/// which end after a day, and of invitations, which they make by hand.
 namespace srv.app
 
 /// Pages one statement may read. A path to one row and back out through an index is about ten; a
@@ -159,6 +160,23 @@ test "no command reads a whole table" {
             .Contact(.Feedback(.Mine {}))
             .Operator(.Feedback(.List {}))
             .Operator(.Feedback(.List { done: true, kind: .Some(.Idea) }))
+            .Operator(.Accounts { find: "other7" })
+            .Operator(.Accounts { which: .Disabled })
+            .Operator(.Accounts { which: .Resting })
+            .Operator(.Accounts { which: .Leaving })
+            .Operator(.Account { id: model.Id<model.User> { n: 77 } })
+            .Operator(.Disable { id: model.Id<model.User> { n: 77 }, bar: model.Bar { why: "x" }, tell: true })
+            .Operator(.Enable { id: model.Id<model.User> { n: 77 } })
+            .Operator(.MailConfirm { id: model.Id<model.User> { n: 77 } })
+            .Operator(.CodesOff { id: model.Id<model.User> { n: 77 } })
+            .Operator(.Confirm { id: model.Id<model.User> { n: 77 } })
+            .Operator(.Servers { find: "o" })
+            .Operator(.Server { id: server })
+            .Operator(.Heirs { server })
+            .Operator(.Block { server: model.Id<model.Server> { n: 77 }, bar: model.Bar { why: "x" } })
+            .Operator(.Unblock { server: model.Id<model.Server> { n: 77 } })
+            .Operator(.Invite { key: "n", email: "x@example.org", note: "", mail: true })
+            .Operator(.Revoke { id: model.Id<model.Invitation> { n: 77 } })
             .Operator(.Feedback(.Open { id: model.Id<model.Feedback> { n: 77 } }))
             .Search(.Find(model.Search { place: .Room(room), text: "wort xx" }))
             .Search(.Find(model.Search { place: .Server(server), from: .Some(who.user), oldest_first: true }))
@@ -182,6 +200,7 @@ test "no command reads a whole table" {
             a.receive(1, srv.live.Request { method: .Get, path: path.clone(), token: token.clone() })
         }
         assert a.take_answers().len() == 2
+        srv.operator.tick(mut a.world)?
         let mail = std.mem.replace(mut a.world.settings.mail, .None)
         let _ = register(mut a, "bert")
         assert post(mut a, "/api/sign-in", "", std.json.encode(model.Account.SignIn { email: "bert@example.org", password: "right horse" })).0 == 200

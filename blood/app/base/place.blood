@@ -55,19 +55,21 @@ pub enum Side {
     Chat
 }
 
-/// A whole address. `mark` is what stood behind `#`.
+/// A whole address. `mark` is what stood behind `#`, `find` what a list there is searched for.
 @derive(Eq, Show)
-pub struct Address { place: Place, side: Option<Side> = .None, mark: str = "" }
+pub struct Address { place: Place, side: Option<Side> = .None, mark: str = "", find: str = "" }
 
 pub fn Address.of(path: str) -> Address {
     let (rest, mark) = cut(path, "#")
     let (way, query) = cut(rest, "?")
     let side: Option<Side> = .None
+    let find = ""
     for q in query.split("&") {
         let (key, value) = cut(q, "=")
         if key == "side" { side = Side.of(value) }
+        if key == "find" { std.enc.push_percent_decode_form_lossy(mut find, value) }
     }
-    Address { place: place_of(way), side, mark }
+    Address { place: place_of(way), side, mark, find }
 }
 
 /// What stands before the first `at` in `s`, and after it.
@@ -195,6 +197,10 @@ pub fn Side.of(name: str) -> Option<Side> {
 pub fn Address.path(a: Address) -> str {
     let out = a.place.path()
     if a.side is .Some(s) { out.push("?side=${s.name()}") }
+    if !a.find.is_empty() {
+        out.push(if a.side.is_some() { "&find=" } else { "?find=" })
+        std.enc.push_percent(mut out, a.find, .Component)
+    }
     if !a.mark.is_empty() { out.push("#${a.mark}") }
     out
 }

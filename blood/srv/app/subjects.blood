@@ -8,6 +8,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(store.tables())
     all.push(srv.live.setup_tables())
     all.push(srv.live.tables())
+    all.push(srv.live.blocked_tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
     all.push(srv.notify.tables())
@@ -68,7 +69,7 @@ priv fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Req
 /// None when the path belongs to no subject.
 priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     if srv.contact.request(mut w, r)? is .Some(a) { return .Some(a) }
-    if srv.accounts.request(mut w, who, r, srv.accounts.code_in(r) is .Some(code) && srv.servers.invite_works(code)?)? is .Some(a) { return .Some(a) }
+    if srv.accounts.request(mut w, who, r, srv.accounts.code_in(r) is .Some(code) && srv.servers.invite_works(w, code)?)? is .Some(a) { return .Some(a) }
     if srv.files.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     if srv.servers.request(w, who, r)? is .Some(a) { return .Some(a) }
     .None
@@ -81,5 +82,6 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.search.tick(w)?
     srv.servers.tick()?
     srv.contact.tick(mut w)?
+    srv.operator.tick(mut w)?
     srv.pages.load(mut w)
 }

@@ -154,6 +154,7 @@ fn Fake.operate(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { m
         }
         .Written { .. } => .Operator(.Written([]))
         .Feedback(w) => f.work_off(w)?
+        other => f.office(other)?
     }
 }
 

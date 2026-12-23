@@ -91,6 +91,8 @@ pub struct Core {
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
+    /// Servers that the operators blocked. They have no channels here.
+    blocked: Map<model.Id<model.Server>, model.Bar> = Map.new()
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
@@ -111,6 +113,8 @@ pub struct Core {
     ended: Option<model.Account.End> = .None
     place: Place = .Start
     side: Option<Side> = .None
+    /// What the list on the page is searched for. The entries of the list keep it.
+    find: str = ""
     /// The page under the settings.
     behind: Place = .Start
     /// Set by `app.shell` while something typed is not saved. `leaving` is where the person wants to go
@@ -134,6 +138,7 @@ pub fn Core.new(b: Begin) -> Core {
     let at = Address.of(b.path)
     c.place = at.place.clone()
     c.side = at.side
+    c.find = at.find
     if !at.mark.is_empty() { c.sight(at.mark) }
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
@@ -304,6 +309,7 @@ pub fn Core.forget(mut c: Core) {
     c.servers = []
     c.rooms = []
     c.realms = Map.new()
+    c.blocked = Map.new()
     c.histories = Map.new()
     c.unread = Map.new()
     c.notice = notice.Settings {}
@@ -333,6 +339,8 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.unread = Map.new()
     for u in s.notify.unread { c.note_unread(u) }
     c.notice = notice.Settings { choices: s.notify.choices.clone(), usual: s.notify.usual.clone(), prefs: s.notify.prefs }
+    c.blocked = Map.new()
+    for b in s.servers.blocked { c.blocked.insert(b.server, b.bar.clone()) }
     c.realms = Map.new()
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }
@@ -373,6 +381,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.servers.retain { s => s.id != id }
             c.rooms.retain { r => r.server != .Some(id) }
             let _ = c.realms.remove(id)
+            let _ = c.blocked.remove(id)
             if c.place.server() == .Some(id) || c.server == .Some(id) { c.turn(.Start) }
         }
         .Server(.Room(r)) => c.put_room(r)
@@ -384,6 +393,17 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 if c.place.is_settings() && c.behind is .Room { server, .. } { c.behind = .Server(server) }
                 if c.place.room() == .Some(id) && c.server is .Some(s) { c.turn(.Server(s)) }
             }
+        }
+        .Server(.Blocked { server, bar }) => {
+            match bar {
+                .Some(b) => {
+                    c.blocked.insert(server, b.clone())
+                    // What was open there is shut, so its page says why.
+                    if c.server == .Some(server) && c.place.room() is .Some(_) { c.turn(.Server(server)) }
+                }
+                .None => { let _ = c.blocked.remove(server) }
+            }
+            c.rev += 1
         }
         .Server(.Arrived { server, member, user }) => {
             c.meet(user)

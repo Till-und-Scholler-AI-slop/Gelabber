@@ -24,6 +24,32 @@ pub enum Operator.Command {
     /// All official messages that somebody got.
     Written { to: Id<User> }
     Feedback(Feedback.Work)
+    /// `find` is a part of a name, a username or an address, or a whole id.
+    Accounts { find: str = "", which: Operator.Which = .All, skip: i64 = 0 }
+    /// Also takes the id of a registration.
+    Account { id: Id<User> }
+    /// Again on a disabled account it changes the reason and the end. `tell` also writes it to the person officially.
+    Disable { id: Id<User>, bar: Bar, tell: bool = false }
+    Enable { id: Id<User> }
+    /// Sends the mail with the link that confirms the address once more.
+    MailConfirm { id: Id<User> }
+    Confirm { id: Id<User> }
+    CodesOff { id: Id<User> }
+    /// At once and for good. `email` is typed in full.
+    Delete { id: Id<User>, email: str, note: str, fates: Vec<Operator.Fate> }
+    Servers { find: str = "", which: Operator.WhichServers = .All, skip: i64 = 0 }
+    Server { id: Id<Server> }
+    /// Members who can own the server.
+    Heirs { server: Id<Server>, find: str = "" }
+    Delist { server: Id<Server>, bar: Bar, tell: bool = false }
+    Relist { server: Id<Server> }
+    Block { server: Id<Server>, bar: Bar, tell: bool = false }
+    Unblock { server: Id<Server> }
+    HandOver { server: Id<Server>, to: Id<User>, note: str }
+    Invitations { which: Operator.WhichInvitations = .All, skip: i64 = 0 }
+    /// `days` is absent for one without an end.
+    Invite { key: str, email: str = "", note: str = "", days: Option<i64> = .Some(7), mail: bool = false }
+    Revoke { id: Id<Invitation> }
 }
 
 @derive(Eq, Show, std.Json)
@@ -33,6 +59,13 @@ pub enum Operator.Reply {
     Written(Vec<Operator.Written>)
     Feedback(Feedback.Page)
     Entry(Feedback)
+    Accounts { rows: Vec<Operator.Account>, all: i64 }
+    Account(Operator.AccountCard)
+    Servers { rows: Vec<Operator.Server>, all: i64 }
+    Server(Operator.Server)
+    Heirs { people: Vec<User>, all: i64 }
+    Invitations { rows: Vec<Invitation>, all: i64 }
+    Invited(Invitation)
 }
 
 @derive(Eq, Show, std.Json)

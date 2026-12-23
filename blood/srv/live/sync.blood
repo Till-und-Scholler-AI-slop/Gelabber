@@ -35,6 +35,7 @@ priv fn World.seen_among(w: World, user: model.Id<model.User>, server: model.Id<
     let out: Vec<model.Room> = []
     let .Some(c) = w.servers.get_view(server) else { return out }
     let .Some(s) = c.members.get_view(user) else { return out }
+    if c.blocked is .Some(_) { return out }
     // A category shows when one of its channels does, an empty one by its own list.
     let shown: Set<model.Id<model.Room>> = Set.new()
     let filled: Set<model.Id<model.Room>> = Set.new()
