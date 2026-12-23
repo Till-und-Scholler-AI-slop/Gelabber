@@ -86,7 +86,7 @@ pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
     for x in app.gifs.shortcuts(c) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Gifs(x.msg.clone()) }) }
     if s.viewer is .None || s.edit is .Some(_) { return out }
     for (key, what, msg) in [("ArrowLeft", lang.files.BEFORE, Msg.Step(-1)), ("ArrowRight", lang.files.AFTER, Msg.Step(1)), ("+", lang.files.LARGER, Msg.Zoom(1)), ("-", lang.files.SMALLER, Msg.Zoom(-1)), ("0", lang.files.WHOLE, Msg.Zoom(-9))] {
-        out.push(app.base.Short<Msg> { key: app.base.Key { key: key.clone() }, what: c.t(what), msg: msg.clone(), over: true })
+        out.push(app.base.Short<Msg> { key: app.base.Key { key: key.clone() }, what: c.t(what), msg: msg.clone(), anywhere: true })
     }
     out
 }

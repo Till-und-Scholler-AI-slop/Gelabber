@@ -14,6 +14,10 @@ pub struct Env {
     /// The text stays on one line; `cut` ends it in "…".
     line: bool = false
     cut: bool = false
+    /// In the server rail or a pane beside the page.
+    apart: bool = false
+    /// A colour that somebody chose, in place of `ink`.
+    tint: Option<u32> = .None
 }
 
 const T_LINK: u32 = 1

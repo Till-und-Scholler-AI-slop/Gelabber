@@ -174,7 +174,11 @@ fn Core.stand(mut c: Core) {
             c.show(.None)
         }
     }
-    if !(c.place is .Settings { .. } | .Start | .Lost { .. } | .Parts) { c.save("$LAST.${c.me.n}", c.place.path()) }
+    if !(c.place is .Settings { .. } | .Start | .Lost { .. } | .Parts | .Invite { .. } | .Template { .. } | .Friend { .. } | .Share) {
+        c.save("$LAST.${c.me.n}", c.place.path())
+        if c.place is .Room { .. } | .Talk(_) | .Overview(_) { c.was_here(c.place) }
+    }
+    if c.place is .Settings { of: .You, section } && !section.is_empty() { c.save(SECTION, section) }
 }
 
 /// Leads to where the person was last, or else to the first server.

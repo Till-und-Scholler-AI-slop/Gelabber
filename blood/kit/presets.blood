@@ -1,0 +1,25 @@
+/// The themes that come with Gelabber. `model.BUILT_IN` has their names for the server.
+namespace kit
+
+/// The gallery in its order. Those without a name are ours; `lang.themes.name` has theirs.
+pub fn presets() -> Vec<model.Theme> {
+    [
+        model.Theme { id: "dark", name: "", dark: true, colors: model.Theme.Colors { background: 0x17191a, panel: 0x1d2021, surface: 0x272b2d, rail: 0x131617, text: 0xeef0ee, muted: 0xa4abb1, accent: 0xf3b752, border: 0x2c3032 } }
+        model.Theme { id: "light", name: "", dark: false, colors: model.Theme.Colors { background: 0xf8f5f0, panel: 0xf4f0e9, surface: 0xece7df, rail: 0xeee9e1, text: 0x252829, muted: 0x5c646b, accent: 0xe8a638, border: 0xdcd6cc } }
+        model.Theme { id: "light-dark-sidebars", name: "", dark: false, colors: model.Theme.Colors { background: 0xf8f5f0, panel: 0x1d2021, surface: 0xece7df, rail: 0x131617, text: 0x252829, muted: 0x5c646b, accent: 0xe8a638, border: 0xdcd6cc }, side: .Some(model.Theme.Side { text: 0xeef0ee, muted: 0xa4abb1 }) }
+        model.Theme { id: "high-contrast-light", name: "", dark: false, colors: model.Theme.Colors { background: 0xffffff, panel: 0xf7f7f7, surface: 0xededed, rail: 0xf2f2f2, text: 0x000000, muted: 0x333333, accent: 0x7a4a00, border: 0x595959 } }
+        model.Theme { id: "high-contrast-dark", name: "", dark: true, colors: model.Theme.Colors { background: 0x000000, panel: 0x0a0a0a, surface: 0x1a1a1a, rail: 0x050505, text: 0xffffff, muted: 0xd6d6d6, accent: 0xffc65c, border: 0x999999 } }
+        model.Theme { id: "catppuccin", name: "Catppuccin", dark: true, corners: .Soft, colors: model.Theme.Colors { background: 0x1e1e2e, panel: 0x161622, surface: 0x313244, rail: 0x101019, text: 0xcdd6f4, muted: 0xbac2de, accent: 0x89b4fa, border: 0x45475a } }
+        model.Theme { id: "catppuccin-latte", name: "Catppuccin Latte", dark: false, corners: .Soft, colors: model.Theme.Colors { background: 0xeff1f5, panel: 0xe3e4e8, surface: 0xdce0e8, rail: 0xd7d8dc, text: 0x4c4f69, muted: 0x5b5d75, accent: 0x1e66f5, border: 0xccd0da } }
+        model.Theme { id: "nord", name: "Nord", dark: true, colors: model.Theme.Colors { background: 0x2e3440, panel: 0x222730, surface: 0x3b4252, rail: 0x191c23, text: 0xd8dee9, muted: 0xadb5c4, accent: 0x81a1c1, border: 0x434c5e } }
+        model.Theme { id: "gruvbox", name: "Gruvbox", dark: true, corners: .Terminal, colors: model.Theme.Colors { background: 0x282828, panel: 0x1e1e1e, surface: 0x3c3836, rail: 0x161616, text: 0xd4be98, muted: 0xbdae93, accent: 0x7daea3, border: 0x504945 } }
+        model.Theme { id: "tokyo-night", name: "Tokyo Night", dark: true, colors: model.Theme.Colors { background: 0x1a1b26, panel: 0x13141c, surface: 0x24283b, rail: 0x0e0e14, text: 0xa9b1d6, muted: 0xb4bee6, accent: 0x7aa2f7, border: 0x292e42 } }
+        model.Theme { id: "everforest", name: "Everforest", dark: true, corners: .Soft, colors: model.Theme.Colors { background: 0x2d353b, panel: 0x21272c, surface: 0x343f44, rail: 0x181d20, text: 0xd3c6aa, muted: 0x9faba2, accent: 0x7fbbb3, border: 0x3d484d } }
+        model.Theme { id: "kanagawa", name: "Kanagawa", dark: true, corners: .Terminal, colors: model.Theme.Colors { background: 0x1f1f28, panel: 0x17171e, surface: 0x223249, rail: 0x111116, text: 0xdcd7ba, muted: 0xc8c093, accent: 0xdcd7ba, border: 0x363646 } }
+        model.Theme { id: "rose-pine", name: "Rosé Pine Dawn", dark: false, corners: .Soft, colors: model.Theme.Colors { background: 0xfaf4ed, panel: 0xede7e1, surface: 0xf2e9e1, rail: 0xe1dbd5, text: 0x575279, muted: 0x625e77, accent: 0x56949f, border: 0xdfdad9 } }
+        model.Theme { id: "flexoki-light", name: "Flexoki Light", dark: false, colors: model.Theme.Colors { background: 0xfffcf0, panel: 0xf2efe4, surface: 0xe6e4d9, rail: 0xe5e2d8, text: 0x100f0f, muted: 0x403e3c, accent: 0x205ea6, border: 0xcecdc3 } }
+        model.Theme { id: "osaka-jade", name: "Osaka Jade", dark: true, corners: .Terminal, colors: model.Theme.Colors { background: 0x111c18, panel: 0x0c1512, surface: 0x23372b, rail: 0x090f0d, text: 0xc1c497, muted: 0xd6d5bc, accent: 0x509475, border: 0x32473b } }
+        model.Theme { id: "matte-black", name: "Matte Black", dark: true, colors: model.Theme.Colors { background: 0x121212, panel: 0x0d0d0d, surface: 0x1e1e1e, rail: 0x090909, text: 0xbebebe, muted: 0x8a8a8d, accent: 0xe68e0d, border: 0x2a2a2a } }
+        model.Theme { id: "ristretto", name: "Ristretto", dark: true, corners: .Soft, colors: model.Theme.Colors { background: 0x2c2525, panel: 0x211b1b, surface: 0x3d2f2a, rail: 0x181414, text: 0xe6d9db, muted: 0xc3b7b8, accent: 0xf38d70, border: 0x403e41 } }
+    ]
+}

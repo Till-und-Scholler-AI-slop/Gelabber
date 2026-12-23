@@ -13,6 +13,8 @@ pub enum FromClient {
     /// connection broke.
     Hello { version: u32, after: Option<Seen> }
     Ask { id: u64, command: Command }
+    /// Is anybody there? The server says the same back.
+    Beat
 }
 
 /// Where a client stopped listening.
@@ -34,6 +36,8 @@ pub enum FromServer {
     Event { seq: u64, event: Event }
     /// True only now and never repeated, so it has no number.
     Passing { event: Event }
+    /// The answer to `Beat`.
+    Beat
 }
 
 @derive(Eq, Show, std.Json)
@@ -49,6 +53,7 @@ pub enum Command {
     File(File.Command)
     Gif(Gif.Command)
     Drawing(Drawing.Command)
+    Look(Look.Command)
 }
 
 @derive(Eq, Show, std.Json)
@@ -65,6 +70,7 @@ pub enum Reply {
     File(File.Reply)
     Gif(Gif.Reply)
     Drawing(Drawing.Reply)
+    Look(Look.Reply)
 }
 
 @derive(Eq, Show, std.Json)
@@ -78,6 +84,7 @@ pub enum Event {
     File(File.Event)
     Gif(Gif.Event)
     Drawing(Drawing.Event)
+    Look(Look.Event)
 }
 
 /// What a client needs before it can draw its first screen.
@@ -90,6 +97,7 @@ pub struct Start {
     gifs: Gif.Start = Gif.Start {}
     notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
+    look: Look.Doc = Look.Doc {}
     /// None for everybody who runs nothing here.
     operator: Option<Operator.Start> = .None
 }
@@ -106,6 +114,8 @@ pub enum Refusal {
     /// They see it, but may not do this.
     Denied(Denial)
     TooOften { wait_ms: u64 }
+    /// Another device changed it since this one read it.
+    Stale
     Account(Account.No)
     File(File.Problem)
     Gif(Gif.Problem)
@@ -139,6 +149,7 @@ pub enum Field {
     Search
     Note
     Drawing
+    Theme
 }
 
 @derive(Copy, Eq, Show, std.Json)
