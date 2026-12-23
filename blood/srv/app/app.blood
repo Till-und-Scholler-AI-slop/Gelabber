@@ -82,7 +82,7 @@ priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, afte
         a.world.close(conn)
         return
     }
-    a.conns.insert(conn, Conn { who: who.clone(), greeted: true })
+    let _ = a.conns.modify(conn, { mut c => c.greeted = true })
     if after is .Some(seen) && a.world.come_back(conn, who, seen) {
         a.world.announce(who.user)
         return
