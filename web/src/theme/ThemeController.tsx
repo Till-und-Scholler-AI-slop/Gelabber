@@ -104,9 +104,13 @@ export function ThemeController() {
       appliedId.current = id;
       const busy =
         fromSystem && document.querySelector("dialog:modal") !== null;
-      if (switched && !reduced && !busy && document.startViewTransition)
-        document.startViewTransition(() => paint.current());
-      else paint.current();
+      if (switched && !reduced && !busy && document.startViewTransition) {
+        // The next change cuts one short that has not begun; the page has
+        // the new colours anyway.
+        document
+          .startViewTransition(() => paint.current())
+          .ready.catch(() => {});
+      } else paint.current();
     };
     apply();
     if (definition || shown !== "system") return;

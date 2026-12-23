@@ -24,7 +24,7 @@ beforeEach(() => {
   crossfades = [];
   vi.spyOn(document, "startViewTransition").mockImplementation((update) => {
     crossfades.push(update as ViewTransitionUpdateCallback);
-    return {} as ViewTransition;
+    return { ready: Promise.resolve() } as unknown as ViewTransition;
   });
   useInterfacePreferences.getState().patch({ motion: "full" });
   useSession.setState({ status: "anonymous", user: null });
@@ -62,4 +62,31 @@ it("drops a server's accent that is left while a theme fades in (GEL-232)", asyn
   await expect.poll(() => painted("--lr-accent")).toBe(own);
   await crossfades[0]!();
   expect(painted("--lr-accent")).toBe(own);
+});
+
+it("is no error when the next theme cuts a crossfade short (GEL-758)", async () => {
+  vi.mocked(document.startViewTransition).mockImplementation(() => {
+    crossfades.push(() => {});
+    const ready = Promise.reject(new DOMException("skipped", "AbortError"));
+    return { ready } as unknown as ViewTransition;
+  });
+  const unhandled: unknown[] = [];
+  const note = (event: PromiseRejectionEvent) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    unhandled.push(event.reason);
+  };
+  window.addEventListener("unhandledrejection", note, { capture: true });
+  try {
+    pick("dark");
+    await render(<ThemeController />);
+    pick("nord");
+    await expect.poll(() => crossfades.length).toBe(1);
+    // The browser reports them in order: once this one is in, so is any before.
+    void Promise.reject("the test's own");
+    await expect.poll(() => unhandled).toContain("the test's own");
+    expect(unhandled).toEqual(["the test's own"]);
+  } finally {
+    window.removeEventListener("unhandledrejection", note, { capture: true });
+  }
 });
