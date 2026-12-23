@@ -159,7 +159,7 @@ impl Bot {
     }
 
     async fn connect(&self, addr: std::net::SocketAddr) -> Ws {
-        ws::connect_bot(addr, &self.token).await
+        ws::connect_bot(addr, "/ws", &self.token).await
     }
 }
 
@@ -867,6 +867,119 @@ async fn a_bot_hears_its_server_on_the_gateway_and_nothing_else(pool: PgPool) {
     })
     .await;
     assert_eq!(online, None);
+}
+
+/// A bot has no route to the events (GEL-280), so it hears nothing of them,
+/// live or on catching up, also when its programme says that it knows them.
+#[sqlx::test]
+async fn a_bot_hears_nothing_of_events(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = person(&state, "ada@example.com", "Ada").await;
+    let place = place(&mut ada, "Club").await;
+    let bot = bot(&state, &mut ada, &place.server, "Wetter").await;
+    let path = "/ws?knows=forums,events";
+    let mut socket = ws::connect_bot(addr, path, &bot.token).await;
+    ws::send(&mut socket, json!({ "op": "s", "s": place.server })).await;
+    let start = until(&mut socket, |f| f["op"] == "ok").await;
+
+    let event = json!({
+        "title": "Spieleabend",
+        "channel_id": place.voice,
+        "starts_at": chrono::Utc::now() + chrono::TimeDelta::hours(1),
+    });
+    let events = format!("/api/servers/{}/events", place.server);
+    expect(
+        &mut ada,
+        StatusCode::CREATED,
+        Method::POST,
+        &events,
+        Some(event),
+    )
+    .await;
+    let changed = json!({ "k": "ev" });
+    let server = place.server.parse().unwrap();
+    let live = ws::server_deltas(&state, &mut socket, server).await;
+    assert!(!live.contains(&changed), "{live:?}");
+
+    let mut back = ws::connect_bot(addr, path, &bot.token).await;
+    let again = json!({ "op": "s", "s": place.server, "n": start["n"], "ep": start["ep"] });
+    ws::send(&mut back, again).await;
+    let missed = frames_until(&mut back, |f| f["op"] == "ok").await;
+    assert!(missed.iter().any(|f| f["op"] == "e"), "{missed:?}");
+    assert!(missed.iter().all(|f| f["d"] != changed), "{missed:?}");
+}
+
+/// What `docs/native/bot-api.md` says about writing in a forum (GEL-272), a
+/// media channel (GEL-276), their posts and a channel the bot does not see.
+#[sqlx::test]
+async fn a_bot_writes_in_open_posts_it_sees_and_nowhere_else_in_a_forum(pool: PgPool) {
+    let state = common::state(pool);
+    let mut ada = person(&state, "ada@example.com", "Ada").await;
+    let place = place(&mut ada, "Club").await;
+    let mut bot = bot(&state, &mut ada, &place.server, "Wetter").await;
+    let knows = |request: &mut axum::http::request::Builder| {
+        let known = std::mem::take(request);
+        *request = known.header("x-gelabber-knows", "forums");
+    };
+    let mut create = async |method: Method, path: String, body: Value| {
+        let res = ada.send_with(method, &path, Some(body), knows).await;
+        assert!(res.status.is_success(), "{path}: {}", res.body);
+        res.body
+    };
+    let channels = format!("/api/servers/{}/channels", place.server);
+    let mut made = Vec::new();
+    for body in [
+        json!({ "name": "hilfe", "kind": "forum" }),
+        json!({ "name": "fotos", "kind": "media" }),
+        json!({ "name": "vorstand", "kind": "forum", "limited": true }),
+    ] {
+        made.push(text(
+            &create(Method::POST, channels.clone(), body).await["id"],
+        ));
+    }
+    let [forum, media, hidden] = <[String; 3]>::try_from(made).unwrap();
+    let mut open = async |forum: &str| {
+        let body = json!({ "title": "Drucker klemmt", "content": "Papierstau" });
+        let posts = format!("/api/channels/{forum}/posts");
+        text(&create(Method::POST, posts, body).await["id"])
+    };
+    let [post, closed, unseen] = [open(&forum).await, open(&forum).await, open(&hidden).await];
+    let close = json!({ "closed": true });
+    create(Method::PATCH, format!("/api/posts/{closed}"), close).await;
+
+    let mut write = async |channel: &str, header: Option<&str>| {
+        let token = format!("Bot {}", bot.token);
+        let messages = format!("/api/channels/{channel}/messages");
+        let body = Some(json!({ "content": "Klappe auf" }));
+        let send = bot
+            .client
+            .send_with(Method::POST, &messages, body, |request| {
+                let headers = request.headers_mut().unwrap();
+                headers.insert(AUTHORIZATION, token.parse().unwrap());
+                if let Some(known) = header {
+                    headers.insert("x-gelabber-knows", known.parse().unwrap());
+                }
+            });
+        let res = send.await;
+        (res.status, res.body["error"].as_str().map(str::to_owned))
+    };
+    let refused = |status, error: &str| (status, Some(error.to_owned()));
+    let forums = Some("forums");
+    assert_eq!(write(&post, forums).await, (StatusCode::CREATED, None));
+    for channel in [&forum, &media] {
+        let answer = write(channel, forums).await;
+        assert_eq!(answer, refused(StatusCode::FORBIDDEN, "forbidden"));
+    }
+    let answer = write(&closed, forums).await;
+    assert_eq!(answer, refused(StatusCode::CONFLICT, "post_closed"));
+    let not_found = refused(StatusCode::NOT_FOUND, "not_found");
+    for channel in [&hidden, &unseen] {
+        assert_eq!(write(channel, forums).await, not_found);
+    }
+    for channel in [&forum, &post] {
+        assert_eq!(write(channel, None).await, not_found, "without the header");
+    }
 }
 
 async fn frames_until(ws: &mut Ws, last: impl Fn(&Value) -> bool) -> Vec<Value> {

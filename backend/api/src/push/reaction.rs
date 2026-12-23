@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{
     Extras, Kind, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle,
-    shown_person,
+    shown_author,
 };
 use crate::{error::ApiError, gateway::protocol::ReactionNotice, i18n, state::AppState};
 
@@ -57,14 +57,7 @@ async fn deliver(
         return Ok(());
     }
     let (_, path) = heading(state, notice.channel, notice.server).await?;
-    let shown = shown_person(
-        state,
-        notice.server,
-        notice.from.id,
-        &notice.from.name,
-        notice.from.avatar_url.as_deref(),
-    )
-    .await?;
+    let shown = shown_author(state, notice.server, &notice.from).await?;
     let icon = shown.icon.as_deref();
     let from = shown.name;
     let link = navigate(state, &path);

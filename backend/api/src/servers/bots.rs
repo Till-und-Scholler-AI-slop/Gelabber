@@ -181,7 +181,8 @@ async fn require_may_hold_token(
     }
     actor.require_held(bot.permissions())?;
     let sees_more: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM channels c WHERE c.server_id = $1 \
+        "SELECT EXISTS (SELECT 1 FROM channels c \
+             WHERE c.server_id = $1 AND c.parent_id IS NULL \
              AND channel_visible_to(c.id, $2) AND NOT channel_visible_to(c.id, $3))",
     )
     .bind(actor.server.id)

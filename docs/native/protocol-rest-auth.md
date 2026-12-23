@@ -955,7 +955,7 @@ A channel can warn of `"spoiler"` or `"adult"` content, and a whole server can b
 
 A confirmation is kept per person, once per channel and once per server, holds on every device and goes with the channel, the server or the account. One for `adult` also covers `spoiler`, one for `spoiler` does not cover `adult`: such a channel is in `channel_notices` again. Setting a warning takes `manage_channels`, marking the server `manage_server`; both reach open clients as any other change of a channel or server does. The audit log records `content_warning` and `adult` with their values.
 
-While a channel's notice, or that of its server, is not confirmed, what the server sends about its messages unasked holds neither text nor files: the push (§13) of a new one does not say who wrote and is titled "New message in #channel · Server" with an empty text, and the `excerpt` of `rx` and `bm` (protocol-gateway §3) is empty. `ReadState.content_hidden` (§7) tells clients to do the same with their own notices and previews. The messages themselves are not held back: a v0.31 client knows no notice and shows the channel as before.
+While a channel's notice, or that of its server, is not confirmed, what the server sends about its messages unasked holds neither text nor files: the push (§13) of a new one does not say who wrote and is titled "New message in #channel · Server" with an empty text, for a post only with its forum's name, and the `excerpt` of `rx` and `bm` (protocol-gateway §3) is empty. `ReadState.content_hidden` (§7) tells clients to do the same with their own notices and previews. The messages themselves are not held back: a v0.31 client knows no notice and shows the channel as before.
 
 An `adult` server is never in the directory (§4.7): marking a listed one unlists it, which the audit log records as `listed` in the same entry, and `PUT …/listing` with `listed: true` answers `422 listed: adult`. Its form stays saved. Unmarking does not list it again; the owner does.
 
@@ -1209,7 +1209,7 @@ The three element routes count against the bucket `board` (600 a minute per acco
 
 ### 4.11 Bots (v0.32, GEL-292, `servers/bots.rs`)
 
-A bot is a member with a token instead of a sign-in (`bot-api.md`). `Member` has `bot: bool`, always sent; `Author`, a reply's `author` and `PublicProfile` have `bot: true` for a bot and leave it out otherwise. A v0.31 server sends none of them: the clients then hide the section Bots (remove in v0.33). A v0.31 client shows a bot as an ordinary member.
+A bot is a member with a token instead of a sign-in (`bot-api.md`). `Member` and `PublicProfile` have `bot: bool`, always sent; `Author` and a reply's `author` have `bot: true` for a bot and leave it out otherwise. A v0.31 server sends none of them: the clients then hide the section Bots (remove in v0.33). A v0.31 client shows a bot as an ordinary member.
 
 `Bot`: `{user_id, name, avatar_url: nullable, role_ids: uuid[], created_by: {id, name}|null, created_at: ts, last_used_at: nullable ts}`. `created_by` is `null` once that account is deleted, `last_used_at` is exact to about 5 minutes and `null` until the current token is used.
 
@@ -1578,7 +1578,7 @@ A server detail has `forums: true`; a client offers to create a forum only where
 
 - **Closed:** nobody writes in a closed post, `409 post_closed`. Edits, reactions and deletions still work.
 - **Following:** the author and everyone who replies follow a post; `DELETE …/follow` stops that for good, also for later replies. A reply notifies its followers like a reply to their own message. `GET /api/messages/unread` has a row for each followed post with a message in the last 30 days, at most 200 (the most recently active), where `mention_count` counts every unread reply (not the line under an ended poll), and one for each forum that only carries its notification level. The level of a post is its forum's; a post has none of its own (`404`).
-- **Names:** where another answer names a channel (saved and scheduled messages, the inbox of mentions, a forward's origin), a post has its title (`""` for an untitled one) as `channel_name` and `forum_name` beside it. Saved messages and the inbox also carry `forum_id`: the forum's content warning holds for its posts, and its row in `GET /api/messages/unread` has `content_hidden` for them.
+- **Names:** where another answer names a channel (saved and scheduled messages, the inbox of mentions, a forward's origin), a post has its title (`""` for an untitled one) as `channel_name` and `forum_name` beside it. `forum_id` is beside `forum_name`: the forum's content warning holds for its posts, and its row in `GET /api/messages/unread` has `content_hidden` for them.
 
 ## 7. Read state and unread counts (`messages/workflows.rs:42-436`; web `messages/readState.ts:20-60`)
 
