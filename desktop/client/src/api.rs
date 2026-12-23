@@ -539,12 +539,9 @@ impl Http {
         self.send(Method::PATCH, "/me", patch).await
     }
 
-    /// Saves the account's language, `de` or `en`.
-    pub async fn set_locale(&self, locale: &str) -> Result<LocaleBody> {
-        let body = LocaleBody {
-            locale: locale.to_owned(),
-        };
-        self.send(Method::PUT, "/me/locale", &body).await
+    /// Saves the account's language or time format, whichever `change` has.
+    pub async fn set_locale(&self, change: &LocaleBody) -> Result<LocaleBody> {
+        self.send(Method::PUT, "/me/locale", change).await
     }
 
     /// Raw PNG/JPEG/WebP, at most 256×256 and 512 KiB.

@@ -11,7 +11,7 @@ pub use accounts::{AccountChange, change_account, origin};
 
 pub use navigation::{Location, Nav, Then, is_invite_redirect, safe_redirect, with_query};
 use session::{RETRY, mail_check};
-pub use session::{Session, SessionStatus, account_locale};
+pub use session::{Session, SessionStatus, account_locale, account_time_format};
 
 use std::time::Duration;
 
@@ -432,6 +432,7 @@ impl GelabberApp {
         screens::settings::appearance::settle_language(&ctx, &self.client, || {
             account_locale(&self.session, &self.client).map(|(_, l)| l)
         });
+        screens::settings::appearance::show_time_format(&ctx, &self.client, &self.session);
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
         screens::voice::sync::sync(&ctx, &self.call, &mut self.toasts, signed_in);
         let in_call = call_busy(&self.call);

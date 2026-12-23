@@ -677,6 +677,9 @@ Form: hint "Angemeldet als **{email}**" (email 600 text colour); PasswordField *
 
 ### 6.4 Darstellung (`pages/AppearanceSettings.tsx:16-154`, `settings.css:272-364`)
 
+Group **"Sprache"** [FÜR DEIN KONTO]: the language cards and their hint, then
+- Stacked row **"Zeitformat"** (v0.32, GEL-260): a select with **"Passend zur Sprache"** (default), **"12 Stunden"**, **"24 Stunden"**; the small text shows the effect: "Uhrzeiten sehen so aus: 14:30" / "… 2:30 PM". Stored with the account as `time_format` (`PUT /api/me/locale`), applies at once on every open device (`tf` frame), and goes back when it could not be saved. The status line below is the language's. The desktop app hides the row on a v0.31 server.
+
 Group **"Farbschema"** [FÜR DEIN KONTO]:
 - Three mode cards in a grid of 3 equal columns, gap 12, max-width 640, margin-top 4 → each **205.3px** wide. Card: grid `auto 1fr`, gap 10, padding 10/12/12, border 1 border-strong, radius 7, bg panel; hover bg hover; checked: border accent + inset 1px accent (2px total); keyboard focus outline 2px focus offset 2.
   - Row 1 (spans both columns): swatch 56px tall, border 1 (preset border colour), radius 5, bg preset background; left 30% strip in preset panel; text bar at top 14, left 40%, 40%×6, radius 3, opacity .8 in preset text; accent bar at bottom 12, left 40%, 24%×10, radius 3 in preset accent. Colours come from the built-in presets (dark: bg `#17191a`, panel `#1d2021`, text `#eef0ee`, accent `#f3b752`, border `#2c3032`; light: `#f8f5f0`, `#f4f0e9`, `#252829`, `#e8a638`, `#dcd6cc`). "System" swatch = left half light swatch, right half dark swatch (inner borders removed).

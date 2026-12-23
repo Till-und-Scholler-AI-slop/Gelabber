@@ -1,4 +1,4 @@
-use super::record_locale;
+use super::AccountChoice;
 use crate::Client;
 use crate::api::HistoryQuery;
 use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
@@ -306,7 +306,10 @@ impl Client {
             }
             ServerFrame::Dm { .. } => self.schedule_recovery(false),
             ServerFrame::Group { c } => self.group_changed(c),
-            ServerFrame::Locale { l } => self.write(|s| record_locale(s, l)),
+            ServerFrame::Locale { l } => self.write(|s| AccountChoice::Locale.record(s, l)),
+            ServerFrame::TimeFormat { f } => {
+                self.write(|s| AccountChoice::TimeFormat.record(s, f));
+            }
             ServerFrame::PresenceMode { m, u } => self.write(|s| {
                 s.presence_mode = ModeState { mode: m, until: u };
             }),

@@ -160,7 +160,7 @@ pub fn export_hint_ready(date: &str, size: &str) -> String {
 /// `export.hint.next`: from when on a new export can be requested.
 pub fn export_hint_next(date: &str, time: &str) -> String {
     match get() {
-        Locale::De => format!("Einen neuen Export kannst du ab {date}, {time} Uhr anfordern."),
+        Locale::De => format!("Einen neuen Export kannst du ab {date}, {time} anfordern."),
         Locale::En => format!("You can request a new export from {date}, {time}."),
     }
 }

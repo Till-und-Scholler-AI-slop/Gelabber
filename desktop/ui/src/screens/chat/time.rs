@@ -119,6 +119,11 @@ pub fn format_clock(at: DateTime<Utc>) -> String {
     format_clock_local(local(at))
 }
 
+/// "14:02 Uhr", within a sentence.
+pub fn format_o_clock(at: DateTime<Utc>) -> String {
+    intl::format_o_clock(&fields(local(at)))
+}
+
 /// `formatSendAt`, when something to come happens: "Heute, 14:02",
 /// "Morgen, 09:00", "Mo., 21. Dez., 09:00".
 pub fn format_ahead(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
@@ -263,6 +268,64 @@ mod tests {
             .with_timezone(&Utc);
         assert_eq!(day_label(old, now), "Dienstag, 4. März 2025");
         assert_eq!(format_when(old, now), "04.03.2025, 08:00");
+    }
+
+    /// GEL-260: every form of a time of day is on the account's clock.
+    #[test]
+    fn times_on_a_twelve_hour_clock() {
+        let _clock = intl::clock_on_this_thread(intl::TimeFormat::H12);
+        let at = |d, h, m| {
+            Local
+                .with_ymd_and_hms(2026, 10, d, h, m, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let now = at(21, 18, 0);
+        let (past, soon) = (at(14, 14, 2), at(22, 0, 5));
+        let read = || {
+            [
+                format_when(past, now),
+                format_list_time(at(21, 9, 5), now),
+                format_ahead(soon, now),
+                format_full(past),
+                format_moment(past.timestamp(), TimeStyle::Clock, now),
+                format_moment(past.timestamp(), TimeStyle::Date, now),
+                format_o_clock(past),
+            ]
+        };
+        {
+            let _german = gelabber_i18n::on_this_thread(Locale::De);
+            assert_eq!(
+                read(),
+                [
+                    "14.10., 2:02 PM",
+                    "9:05 AM",
+                    "Morgen, 12:05 AM",
+                    "Mittwoch, 14. Oktober 2026 um 2:02 PM",
+                    "2:02 PM",
+                    "Mi., 14. Okt., 2:02 PM",
+                    "2:02 PM",
+                ]
+            );
+        }
+        let _english = gelabber_i18n::on_this_thread(Locale::En);
+        assert_eq!(
+            read(),
+            [
+                "14/10, 2:02 pm",
+                "9:05 am",
+                "Tomorrow, 12:05 am",
+                "Wednesday, 14 October 2026 at 2:02 pm",
+                "2:02 pm",
+                "Wed 14 Oct, 2:02 pm",
+                "2:02 pm",
+            ]
+        );
+        let full = format_moment_full(past.timestamp());
+        assert!(
+            full.starts_with("Wednesday, 14 October 2026 at 2:02 pm GMT"),
+            "{full}"
+        );
     }
 
     /// GEL-279: a DM row's time is short: the clock today, "Gestern", the

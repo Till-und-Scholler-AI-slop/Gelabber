@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::chat::time::format_o_clock;
 use crate::screens::settings::controls::{self, place, radio_mark};
 use crate::screens::shell::common::paint_mid;
 use crate::text::{self, Block, TextStyle};
@@ -1173,13 +1174,13 @@ pub(crate) fn radio_card(
 }
 
 /// `formatUntil`: "14:30 Uhr" today, else "Mi., 5. Nov., 14:30 Uhr"
-/// ("14:30", "Wed 5 Nov, 14:30" in English).
+/// ("14:30", "Wed 5 Nov, 14:30" in English), on a 12-hour clock "2:30 PM".
 fn format_until(until: DateTime<Utc>) -> String {
     let local = until.with_timezone(&Local);
     let today = Local::now().date_naive();
-    let time = local.format("%H:%M").to_string();
+    let time = format_o_clock(until);
     if local.date_naive() == today {
-        texts::until_today(&time)
+        time
     } else {
         let weekday = intl::weekday_name(local.weekday().num_days_from_monday(), true);
         let month = intl::month_name(local.month(), true);
@@ -1189,7 +1190,7 @@ fn format_until(until: DateTime<Utc>) -> String {
             Locale::De => format!("{weekday}, {day}. {month}"),
             Locale::En => format!("{weekday} {day} {month}"),
         };
-        texts::until_later(&date, &time)
+        format!("{date}, {time}")
     }
 }
 

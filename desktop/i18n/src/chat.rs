@@ -425,7 +425,8 @@ crate::strings! {
         | "Everyone sees the time in their own time zone.";
     time_date = "Datum" | "Date";
     time_clock = "Uhrzeit" | "Time";
-    time_clock_invalid = "Schreib die Uhrzeit wie 20:00." | "Write the time like 20:00.";
+    time_clock_invalid_h23 = "Schreib die Uhrzeit wie 20:00." | "Write the time like 20:00.";
+    time_clock_invalid_h12 = "Schreib die Uhrzeit wie 8:00 PM." | "Write the time like 8:00 pm.";
     time_previous_month = "Vorheriger Monat" | "Previous month";
     time_next_month = "Nächster Monat" | "Next month";
     time_style = "Anzeige" | "Shown as";
@@ -673,6 +674,14 @@ pub fn send_rate_limited_wait(gif: bool, seconds: u64) -> String {
             format!("Too many messages. Try again in {n} second."),
             format!("Too many messages. Try again in {n} seconds."),
         ),
+    }
+}
+
+/// How to write a time of day, on the account's clock (GEL-260).
+pub fn time_clock_invalid() -> &'static str {
+    match crate::intl::time_format() {
+        crate::intl::TimeFormat::H12 => time_clock_invalid_h12(),
+        crate::intl::TimeFormat::Auto | crate::intl::TimeFormat::H23 => time_clock_invalid_h23(),
     }
 }
 

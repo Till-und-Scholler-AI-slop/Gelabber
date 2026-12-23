@@ -333,6 +333,8 @@ Compact, on the web by `data-message-display="compact"` on the list and the same
 
 "today" in `formatWhen` = same local Y/M/D as now. Invalid dates render "".
 
+The clock is the account's (v0.32, GEL-260; `User.time_format`, `i18n/format.ts`, native `gelabber_i18n::intl::format_time`): `auto` and `h23` as above, with `h12` "2:02 PM" in German and "2:02 pm" in English, without a leading zero ("9:05 am", "12:05 am"). German puts "Uhr" only after a 24-hour time (`formatOClock`). It holds for every time of day, in both clients; durations stay as they are. The desktop's time fields then take "8:00 pm" (or "20:00") and ask for am or pm when "8:00" lacks it; the web's native fields follow the browser.
+
 ---
 
 ## 9. Reply header (inside the group head, above the author line)

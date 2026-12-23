@@ -4,8 +4,7 @@
 use std::ops::RangeInclusive;
 
 use chrono::{
-    DateTime, Datelike, Days, Duration, Local, Months, NaiveDate, NaiveDateTime, NaiveTime,
-    TimeZone,
+    DateTime, Datelike, Days, Duration, Local, Months, NaiveDate, NaiveDateTime, TimeZone,
 };
 use egui::{EventFilter, Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_i18n::{chat as texts, intl};
@@ -17,10 +16,11 @@ use crate::widgets::IconButton;
 
 const DAY: f32 = 34.0;
 
-/// The moment of `day` at `clock`, "20:00"; `None` for no time of day.
+/// The moment of `day` at `clock`, "20:00" or "8:00 pm"; `None` for no time
+/// of day.
 pub fn instant(day: NaiveDate, clock: &str) -> Option<DateTime<Local>> {
-    let clock = NaiveTime::parse_from_str(clock.trim(), "%H:%M").ok()?;
-    on_the_clock(day.and_time(clock), &Local)
+    let (hour, minute) = intl::parse_time(clock)?;
+    on_the_clock(day.and_hms_opt(hour, minute, 0)?, &Local)
 }
 
 /// When the clock of `zone` shows `local`: the first of two when the clocks

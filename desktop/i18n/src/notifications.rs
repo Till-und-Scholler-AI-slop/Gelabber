@@ -347,22 +347,6 @@ pub fn done_marked_read(name: &str) -> String {
     }
 }
 
-/// A mute's end today: "{time} Uhr" / "{time}".
-pub fn until_today(time: &str) -> String {
-    match get() {
-        Locale::De => format!("{time} Uhr"),
-        Locale::En => time.to_owned(),
-    }
-}
-
-/// A mute's end on a later day: "{date}, {time} Uhr" / "{date}, {time}".
-pub fn until_later(date: &str, time: &str) -> String {
-    match get() {
-        Locale::De => format!("{date}, {time} Uhr"),
-        Locale::En => format!("{date}, {time}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

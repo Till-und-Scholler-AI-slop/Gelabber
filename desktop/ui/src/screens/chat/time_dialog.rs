@@ -10,7 +10,7 @@ use gelabber_i18n::{chat as texts, common};
 use super::calendar;
 use super::markdown::TimeStyle;
 use super::suggest::Typed;
-use super::time::format_moment;
+use super::time::{format_clock, format_moment};
 use crate::screens::shell::overlays;
 use crate::text;
 use crate::theme::{Theme, space};
@@ -35,10 +35,11 @@ impl TimeDialog {
     /// Starts with the next full hour.
     pub fn new(typed: Typed) -> Self {
         let at = Local::now() + chrono::Duration::hours(1);
+        let at = at.with_minute(0).unwrap_or(at);
         Self {
             typed,
             day: at.date_naive(),
-            clock: format!("{:02}:00", at.hour()),
+            clock: format_clock(at.to_utc()),
             style: TimeStyle::Date,
         }
     }
@@ -62,7 +63,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut TimeDialog) -> TimeOutcome {
                 .label(texts::time_clock())
                 .hint(Some(texts::time_hint()))
                 .error(error)
-                .char_limit(5)
+                .char_limit(8)
                 .autofocus(true)
                 .show(ui);
             insert.set(clock.submitted);
@@ -209,6 +210,34 @@ mod tests {
         assert_eq!(
             harness.state().inserted,
             Some(format!("<t:{}:f>", unix(12, 1, 20)))
+        );
+    }
+
+    /// GEL-260: on a 12-hour clock the field starts with a time it takes,
+    /// and asks for the half of the day when it is missing.
+    #[test]
+    fn a_twelve_hour_clock_needs_am_or_pm() {
+        use gelabber_i18n::intl;
+        let _german = gelabber_i18n::on_this_thread(Locale::De);
+        let _clock = intl::clock_on_this_thread(intl::TimeFormat::H12);
+        let started = TimeDialog::new((0, "zeit".into()));
+        assert!(started.clock.ends_with('M'), "{}", started.clock);
+        assert!(started.at().is_some());
+        let mut harness = harness();
+        harness.state_mut().dialog.clock = "8:00".into();
+        harness.run_steps(2);
+        let clock = harness.get_by_role_and_label(Role::TextInput, "Uhrzeit");
+        assert_eq!(
+            clock.accesskit_node().description().as_deref(),
+            Some("Schreib die Uhrzeit wie 8:00 PM.")
+        );
+        harness.state_mut().dialog.clock = "8:00 PM".into();
+        harness.run_steps(2);
+        harness.get_by_label("Einfügen").click();
+        harness.run_steps(2);
+        assert_eq!(
+            harness.state().inserted,
+            Some(format!("<t:{}:f>", unix(11, 22, 20)))
         );
     }
 

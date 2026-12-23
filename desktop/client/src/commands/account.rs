@@ -1,4 +1,4 @@
-use super::{SettingTarget, record_locale};
+use super::{AccountChoice, SettingTarget};
 use crate::Client;
 use crate::http::{ApiError, Download};
 use crate::models::{
@@ -375,38 +375,58 @@ impl Client {
     }
 
     /// Op key `locale`: saves the account's language, `de` or `en`, which
-    /// the interface shows already. Only the newest change speaks for the
-    /// account: an older answer that arrives late is not taken, and when
-    /// the newest fails the session user keeps what the server confirmed
-    /// last, an older change's or the one before.
+    /// the interface shows already.
     pub fn set_locale(&self, locale: &str) {
+        self.save_choice(AccountChoice::Locale, locale);
+    }
+
+    /// Op key `time-format`: saves the clock the account reads times on,
+    /// `auto`, `h12` or `h23` (GEL-260), which the interface shows already.
+    pub fn set_time_format(&self, format: &str) {
+        self.save_choice(AccountChoice::TimeFormat, format);
+    }
+
+    /// Only the newest change speaks for the account: an older answer that
+    /// arrives late is not taken, and when the newest fails the session user
+    /// keeps what the server confirmed last, an older change's or the one
+    /// before.
+    fn save_choice(&self, choice: AccountChoice, value: &str) {
         let this = self.clone();
-        let locale = locale.to_owned();
-        let change = self.inner.locale_change.fetch_add(1, Ordering::Relaxed) + 1;
+        let body = choice.body(value.to_owned());
+        let change = choice
+            .changes(&self.inner)
+            .newest
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
         let epoch = self.epoch();
         // At once, so the page never reads the last change's answer as this one's.
-        self.write(|s| s.ops.insert("locale".into(), OpState::Pending));
+        self.write(|s| s.ops.insert(choice.op().into(), OpState::Pending));
         self.spawn(async move {
-            let result = this.http().set_locale(&locale).await;
-            let newest = this.inner.locale_change.load(Ordering::Relaxed) == change;
+            let result = this.http().set_locale(&body).await;
+            let changes = choice.changes(&this.inner);
+            let newest = changes.newest.load(Ordering::Relaxed) == change;
             match result {
                 Ok(saved) if newest => {
-                    *this.inner.locale_meanwhile.lock() = None;
+                    *changes.meanwhile.lock() = None;
                     this.write_in(epoch, |s| {
-                        record_locale(s, saved.locale);
-                        s.ops.insert("locale".into(), OpState::Done)
+                        if let Some(saved) = choice.of(saved) {
+                            choice.record(s, saved);
+                        }
+                        s.ops.insert(choice.op().into(), OpState::Done)
                     });
                 }
-                Ok(saved) => *this.inner.locale_meanwhile.lock() = Some((epoch, saved.locale)),
+                Ok(saved) => {
+                    *changes.meanwhile.lock() = choice.of(saved).map(|saved| (epoch, saved));
+                }
                 Err(error) if newest => {
-                    let meanwhile = this.inner.locale_meanwhile.lock().take();
+                    let meanwhile = changes.meanwhile.lock().take();
                     this.write_in(epoch, |s| {
-                        if let Some((at, locale)) = meanwhile
+                        if let Some((at, saved)) = meanwhile
                             && at == epoch
                         {
-                            record_locale(s, locale);
+                            choice.record(s, saved);
                         }
-                        s.ops.insert("locale".into(), OpState::Failed(error))
+                        s.ops.insert(choice.op().into(), OpState::Failed(error))
                     });
                 }
                 Err(_) => {}
