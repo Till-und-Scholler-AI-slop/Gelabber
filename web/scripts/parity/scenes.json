@@ -84,6 +84,18 @@
       ]
     },
     {
+      "name": "server-accent",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "accent lena home #3aa89f"
+    },
+    {
+      "name": "server-accent-settings",
+      "path": "/s/{home}/settings",
+      "user": "lena",
+      "before": "accent lena home #3aa89f"
+    },
+    {
       "name": "server-settings-emoji",
       "path": "/s/{home}/settings",
       "user": "lena",

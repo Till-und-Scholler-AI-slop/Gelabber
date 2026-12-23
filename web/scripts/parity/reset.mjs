@@ -3,7 +3,7 @@
 // musik and the DM stay unread.
 // Opening a channel marks it read, so both shot tools call this before every
 // scene; otherwise each run would change what the next one sees. Themes
-// (say.mjs theme), notification settings, the servers' own emoji (say.mjs
+// (say.mjs theme), servers' accent colours (say.mjs accent), notification settings, the servers' own emoji (say.mjs
 // emoji), its bots (say.mjs bot), the language (a scene's `locale`) and Google sign-in (say.mjs oidc-*)
 // go back to the seeded ones too, Lena's and Kai's signed-in devices to the reference's fixed ones, and no
 // fixture account has a data export (say.mjs export), a friend (say.mjs
@@ -56,7 +56,9 @@ const sql = `
 update account_themes set revision = 1, document = ${seededTheme}, updated_at = now()
 where user_id in (${people})
   and (document->>'active' <> 'dark' or document->'customThemes' <> '[]'::jsonb
-    or coalesce(document->'system' <> '{"light": "light", "dark": "dark"}'::jsonb, false));
+    or coalesce(document->'system' <> '{"light": "light", "dark": "dark"}'::jsonb, false)
+    or document->>'useServerAccents' = 'false');
+update servers set accent = null where accent is not null;
 delete from notification_settings where user_id in (${people});
 update users set notifications_hide_content = false
 where id in (${people}) and notifications_hide_content;
