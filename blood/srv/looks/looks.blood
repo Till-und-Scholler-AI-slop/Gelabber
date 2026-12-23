@@ -1,0 +1,34 @@
+/// The colours that a person chose, the same on all their devices. Only they ever read them, so the
+/// document is one text.
+namespace srv.looks
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "looks"
+        steps: ["CREATE TABLE looks(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, doc TEXT NOT NULL);"]
+    }
+}
+
+pub fn start(who: srv.live.Actor) -> model.Look.Doc needs { sql.Db } fails { sql.Error } {
+    let text = sql"SELECT doc FROM looks WHERE user = ${who.user}".query_opt<Row>()?
+    let .Some(r) = text else { return model.Look.Doc {} }
+    // Whoever cannot read an old document starts with ours.
+    (try std.json.decode<model.Look.Doc>(r.doc)).ok() ?? model.Look.Doc {}
+}
+
+@derive(sql.Row)
+priv struct Row { doc: str }
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Look.Command) -> srv.live.Answer needs { sql.Db } fails { sql.Error, model.Refusal } {
+    match move cmd {
+        .Put { doc } => {
+            doc.check()?
+            if doc.revision != start(who)?.revision { fail .Stale }
+            let next = model.Look.Doc { revision: doc.revision + 1, ..doc }
+            let text = std.json.encode<model.Look.Doc>(next)
+            let _ = sql"INSERT INTO looks(user, doc) VALUES(${who.user}, $text) ON CONFLICT(user) DO UPDATE SET doc = excluded.doc".exec()?
+            w.tell(.User(who.user), .Look(.Changed(next.clone())))
+            .Yes(.Look(.Put(move next)))
+        }
+    }
+}

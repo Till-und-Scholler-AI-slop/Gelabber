@@ -6,7 +6,7 @@ namespace app.messages
 fn text_of(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
 
 /// Adds the blocks of `src`. A single line break stays one, as people expect in a chat.
-pub fn markdown(mut b: view.Build<Msg>, src: str) {
+pub fn markdown<Any: std.Storable>(mut b: view.Build<Any>, src: str) {
     md.parse_events(src, .Gfm) { batch, inl =>
         for e in batch.events {
             match e {
@@ -47,7 +47,7 @@ pub fn markdown(mut b: view.Build<Msg>, src: str) {
     }
 }
 
-fn inline(mut b: view.Build<Msg>, mut inl: md.Inlines, src: [u8]) {
+fn inline<Any: std.Storable>(mut b: view.Build<Any>, mut inl: md.Inlines, src: [u8]) {
     inl.parse(src) { ev =>
         match ev {
             .Text { text } => b.run(text_of(text))

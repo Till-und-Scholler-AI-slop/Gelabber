@@ -27,6 +27,9 @@ pub fn Core.turn(mut c: Core, move to: Place) { c.travel(c.whole(to), .Turn) }
 /// back are the same.
 pub fn Core.back_to(mut c: Core, move to: Place) { c.travel(c.whole(to), .Back) }
 
+/// Goes to an address that came as text, such as that of a link.
+pub fn Core.visit(mut c: Core, path: str) { c.travel(Address.of(path), .Step) }
+
 /// Opens a pane beside the page. On a wide screen it stays open for this kind of place.
 pub fn Core.open_side(mut c: Core, move side: Side) {
     c.keep_side(side.name())
@@ -62,7 +65,10 @@ pub fn Core.up(mut c: Core) {
         return
     }
     match c.place.clone() {
-        .Settings { of, section } => if section.is_empty() || !(c.shape is .Phone) { c.leave_settings() } else { c.back_to(.Settings { of, section: "" }) }
+        .Settings { of, section } => {
+            let (name, entry) = part_of(section)
+            if section.is_empty() || !(c.shape is .Phone) { c.leave_settings() } else { c.back_to(.Settings { of, section: if entry > 0 { name } else { "" } }) }
+        }
         .Room { server, .. } | .Overview(server) | .Board(server) => c.back_to(.Server(server))
         .Talk(_) | .Friends | .Requests | .Official => c.back_to(.Home)
         _ => c.back_to(.Start)
@@ -146,7 +152,11 @@ fn Core.stand(mut c: Core) {
             c.show(.None)
         }
     }
-    if !(c.place is .Settings { .. } | .Start | .Lost { .. } | .Parts) { c.save("$LAST.${c.me.n}", c.place.path()) }
+    if !(c.place is .Settings { .. } | .Start | .Lost { .. } | .Parts | .Invite { .. } | .Template { .. } | .Friend { .. } | .Share) {
+        c.save("$LAST.${c.me.n}", c.place.path())
+        if c.place is .Room { .. } | .Talk(_) | .Overview(_) { c.was_here(c.place) }
+    }
+    if c.place is .Settings { of: .You, section } && !section.is_empty() { c.save(SECTION, section) }
 }
 
 /// Leads to where the person was last, or else to the first server.
@@ -173,9 +183,12 @@ pub fn Core.is_there(c: Core, p: Place) -> bool {
 fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
     if c.room == room { return }
     c.room = room
+    c.held = false
+    c.line = .None
     if room is .Some(id) {
         // Coming back to a server opens a conversation, not the page of a call.
         if c.room_at(id) is .Some(r) && r.server is .Some(s) && r.kind is .Text { c.save("room.${s.n}", "${id.n}") }
+        if c.unread.get_view(id) is .Some(u) { c.line = .Some(u.upto) }
         c.news.push(.Opened(id))
     }
 }

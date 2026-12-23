@@ -78,6 +78,7 @@ pub fn App.hear(mut a: App, conn: u64, text: str) -> u64 needs { sql.Db, jobs.Jo
     match move got {
         .Ok(.Hello { version, after }) if !greeted => a.greet(conn, who, version, after)
         .Ok(.Ask { id, command }) if greeted => a.command(conn, who, id, command.clone(), .None)
+        .Ok(.Beat) if greeted => a.world.send(conn, .Beat)
         _ => a.world.close(conn)
     }
     0
@@ -154,7 +155,9 @@ priv fn App.answer(mut a: App, conn: u64, move r: srv.live.Request, done: Option
 priv fn App.do_command(mut a: App, who: srv.live.Actor, command: model.Command, done: Option<jobs.Done>) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
     a.world.act<srv.live.Answer>(done) { mut w =>
         if !only_reads(command) { w.limit("changes", "${who.user.n}", w.per_minute(.ChangesPerMinute))? }
-        handle(mut w, who, command.clone())?
+        let got = handle(mut w, who, command.clone())?
+        pass_on(mut w)?
+        got
     } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
@@ -167,6 +170,7 @@ priv fn App.do_request(mut a: App, r: srv.live.Request, done: Option<jobs.Done>)
     a.world.act<srv.live.Response>(done) { mut w =>
         let who = srv.accounts.who(w, r.token)?
         let .Some(answer) = request(mut w, who, r)? else { fail model.Refusal.Missing }
+        pass_on(mut w)?
         answer
     } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
@@ -228,10 +232,14 @@ priv fn App.send_mails(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock } {
 priv fn App.mail_went(mut a: App, p: srv.live.Posted, done: jobs.Done) needs { sql.Db, std.sys.Clock } {
     let kept: Option<()> = try a.world.act<()>(.None) { mut w =>
         match done {
-            .Mailed(.Some(no)) => w.mail_failed(p, no.again)?
+            .Mailed(.Some(no)) => {
+                w.mail_failed(p, no.again)?
+                if !no.again { srv.contact.arrived(p.link, false)? }
+            }
             _ => {
                 w.mail_done(p.id)?
                 srv.accounts.arrived(p.link)?
+                srv.contact.arrived(p.link, true)?
             }
         }
     }
@@ -278,5 +286,15 @@ pub fn App.clear_up(mut a: App) needs { sql.Db, std.sys.Clock, std.sys.Fs } {
     let _: Option<()> = try a.world.act<()>(.None) { mut w =>
         store.forget_keys(srv.live.now_ms() - KEYS_KEPT_MS)?
         tick(mut w)?
+        pass_on(mut w)?
+    }
+}
+
+/// Lets every subject hear what this command told, also what they tell while they hear.
+priv fn pass_on(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let i: u64 = 0
+    while w.told_at(i) is .Some((_, event)) {
+        hear(mut w, event)?
+        i += 1
     }
 }

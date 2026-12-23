@@ -42,7 +42,7 @@ fn fresh_roll(n: view.Node) -> Roll { Roll { spot: if n.has(view.STICKY) { .End 
 fn Desk.take_roll(mut d: Desk, n: view.Node) -> Roll { d.rolls.remove(n.key) ?? fresh_roll(n) }
 
 /// Whether a list that stays at its end was left by the reader.
-fn Desk.away(d: Desk, n: view.Node) -> bool {
+pub fn Desk.away(d: Desk, n: view.Node) -> bool {
     if n.kind is .Feed { return n.has(view.STICKY) && (match d.rolls.get_view(n.key) { .Some(r) => r.away, .None => false }) }
     for k in n.kids { if d.away(k) { return true } }
     false

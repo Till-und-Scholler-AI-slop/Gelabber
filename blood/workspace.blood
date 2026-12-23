@@ -1,6 +1,6 @@
 Workspace {
     members: [
-        "model", "rights", "mark", "lang"
+        "model", "rights", "mark", "lang", "notice"
         "store", "upload", "jobs", "outside", "edge", "edge/client", "srv/*"
         "view", "kit", "app/*", "host/*"
         "opus", "dsp", "veil", "sfu", "call", "media/*"

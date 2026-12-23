@@ -12,24 +12,102 @@ pub enum Step {
 }
 
 /// The screens of `tools/shot`. Each starts from the same small world.
-/// One line per subject, so that parallel additions merge.
+/// One per line, so that parallel additions merge.
 pub fn scenes() -> Vec<str> {
     [
-        "sign-in", "sign-in-wrong", "register", "account"
-        "no-server", "new-server", "new-room", "invite", "join", "join-card"
-        "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete", "picture", "offline"
-        "call-empty", "call-before", "call", "call-elsewhere"
+        "sign-in"
+        "sign-in-wrong"
+        "register"
+        "account"
+        "no-server"
+        "new-server"
+        "new-room"
+        "invite"
+        "join"
+        "join-card"
+        "talk"
+        "talk-old"
+        "empty-room"
+        "write"
+        "sending"
+        "edit"
+        "menu"
+        "delete"
+        "picture"
+        "offline"
+        "app"
+        "app-update"
+        "app-offer"
+        "settings"
+        "settings-list"
+        "members"
+        "lost"
+        "themes"
+        "theme-menu"
+        "theme-edit"
+        "theme-color"
+        "theme-try"
+        "finder"
+        "finder-none"
+        "keys"
+        "advanced"
+        "folded"
+        "no-answer"
+        "too-old"
+        "restored"
+        "parts"
+        "parts-menu"
+        "parts-select"
+        "parts-ask"
+        "parts-card"
+        "notice"
+        "official"
+        "feedback"
+        "feedback-thread"
+        "operator"
+        "operator-list"
+        "operator-notice"
+        "operator-feedback"
+        "operator-entry"
+        "operator-config"
+        "unread"
+        "call-empty"
+        "call-before"
+        "call"
+        "call-elsewhere"
         "call-pictures"
         "call-live"
         "call-camera"
-        "settings", "settings-list", "members", "lost"
-        "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
     ]
+}
+
+/// The address at which a scene starts. `entry` is the feedback it opens.
+priv fn address(name: str, entry: i64) -> str {
+    match name {
+        "parts" | "parts-menu" | "parts-select" | "parts-ask" | "parts-card" => "/parts"
+        "settings" => "/settings/appearance"
+        "settings-list" => "/settings"
+        "app" | "app-update" | "app-offer" => "/settings/app"
+        "feedback" | "feedback-thread" => "/settings/feedback"
+        "official" => "/d/operator"
+        "operator" => "/operator/overview"
+        "operator-list" => "/operator"
+        "operator-notice" => "/operator/notice"
+        "operator-feedback" => "/operator/feedback"
+        "operator-entry" => "/operator/feedback-$entry"
+        "operator-config" => "/operator/config"
+        "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
+        "keys" => "/settings/keys"
+        "advanced" => "/settings/advanced"
+        "lost" => "/quatsch"
+        _ => "/"
+    }
 }
 
 /// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
 pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let s = sample()
+    if !b.dark { s.fake.look.active = "light" }
     if name.starts_with("sign-in") || name == "register" { s.fake.me = .None }
     if name == "no-server" {
         let id = s.fake.add_person("Neu Hier", "neu")
@@ -42,10 +120,14 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
         s.fake.sit(s.fake.people[3].user.id, s.lounge, model.Call.State { muted: true })
     }
+    if name == "unread" { s.leave_unread() }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)
     }
+    if name == "notice" || name == "operator-notice" { s.fake.contact.notice = .Some(model.Notice { id: model.Id<model.Notice> { n: 1 }, kind: .Maintenance, german: "Wir spielen ein Update ein. Anrufe brechen kurz ab und verbinden sich wieder.", english: "We are installing an update. Calls drop for a moment and reconnect.", starts_ms: .Some(NOW + 6 * 3_600_000), ends_ms: .Some(NOW + 7 * 3_600_000) }) }
+    if name == "official" { officials(mut s.fake) }
+    if name.starts_with("feedback") || name.starts_with("operator") { busy_office(mut s.fake, name) }
     let code = if name == "join-card" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
     let steps: Vec<Step> = match name {
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
@@ -66,6 +148,14 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "invite" => [.Press { name: "Servermenü" }, .Press { name: "Leute einladen" }]
         "join" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }]
         "join-card" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }, .Type { into: "Einladungslink oder Code", text: code }, .Press { name: "Weiter" }]
+        "theme-menu" => [.Press { name: "Mehr zu Nord" }]
+        "theme-edit" => [.Press { name: "Neues Theme" }]
+        "theme-color" => [.Press { name: "Neues Theme" }, .Press { name: "Akzent: Farbe einstellen" }]
+        "theme-try" => [.Press { name: "Catppuccin Latte" }]
+        "finder" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }, .Type { into: "Wohin?", text: "a" }]
+        "finder-none" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }, .Type { into: "Wohin?", text: "xyz" }]
+        "folded" => if b.width < 720 { [] } else { [.Press { name: "Kanalliste einklappen" }] }
+        "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
         "call-camera" => [.Press { name: "Kamera einschalten" }]
         "call-pictures" => [.Press { name: "Kamera einschalten" }, .Press { name: "Kamera einschalten" }]
@@ -73,9 +163,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
-    let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "no-server", "invite", "join", "join-card"]
+    let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "finder", "finder-none", "no-server", "invite", "join", "join-card"]
     let phone = b.width < 720
-    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: if name.starts_with("parts") { "/parts" } else { match name { "settings" => "/settings/appearance", "settings-list" => "/settings", "lost" => "/quatsch", _ => "/" } }, ..b.clone() })
+    let entry = if s.fake.feedback.len() > 1 { s.fake.feedback[1].id.n } else { 0 }
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: name == "app-offer", path: address(name, entry), ..b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) && !name.starts_with("call") { p.press("allgemein") }
     if name.starts_with("call") {
         p.press("Wohnzimmer")
@@ -95,12 +186,44 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.press("Beitreten")
     }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
-    if name == "offline" {
+    if name == "app" || name == "app-update" {
+        p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))
+        if name == "app-update" { p.tell(.Desk(.Update(.Newest { version: "0.35.0", page: "https://example.org", installs: false }))) }
+    }
+    if name == "no-answer" {
+        let t = sample()
+        t.fake.up = false
+        p = Play.start(move t.fake, app.base.Begin { saved: [app.base.Saved { key: "signed-in", value: "yes" }], ..b.clone() })
+    }
+    if name == "too-old" { p.tell(.Text { text: std.json.encode(model.FromServer.Outdated { version: 2 }) }) }
+    if name == "offline" || name == "restored" {
         p.fake.cut(false)
         p.settle()
         for _ in 0..3 { p.wait(20_000) }
+        if name == "restored" {
+            p.fake.up = true
+            p.wait(2000)
+        }
     }
     (move p, move steps)
+}
+
+/// Two messages of the operators, one with a link and a list.
+fn officials(mut f: app.fake.Fake) {
+    f.contact.reach = "hilfe@example.test"
+    f.write_officially("Dein Server **Sofa** steht wieder im Verzeichnis. Danke, dass du den Namen geändert hast.")
+    f.now_ms += 3_600_000
+    f.write_officially("Bitte sieh dir diese Punkte an:\n\n- Das Bild des Servers zeigt eine Telefonnummer.\n- In #allgemein stehen Adressen anderer Leute.")
+}
+
+/// Feedback in every state, and an instance where not all is well.
+fn busy_office(mut f: app.fake.Fake, name: str) {
+    let _ = f.add_feedback(.Praise, "Die Bildübertragung ist endlich scharf genug, um Code zu lesen.", false, "gast@example.test")
+    let bug = f.add_feedback(.Problem, "Wenn ich das Headset abziehe, höre ich nichts mehr, bis ich den Kanal verlasse und wieder hineingehe.", true, "rafi@example.test")
+    let _ = f.add_feedback(.Idea, "Ich hätte gern Ordner für Server. Mit zwanzig Servern finde ich meinen eigenen nicht mehr.", false, "jemand@example.test")
+    if name == "operator" { f.warnings = [.BackupBroke { ms: f.now_ms - 7_200_000 }, .ProxySilent] }
+    f.run_it()
+    f.answer_feedback(bug, "Danke, das ist ein Fehler. Welches Betriebssystem benutzt du?")
 }
 
 pub fn Play.step(mut p: Play, s: Step) {

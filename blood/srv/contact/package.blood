@@ -3,7 +3,10 @@ Package {
     name: "srv.contact"
     deps: [
         Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "srv.accounts", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.pages", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
     ]

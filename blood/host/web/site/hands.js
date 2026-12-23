@@ -73,7 +73,7 @@ export function hands({ root, act, wants, opened }) {
     const { x, y } = drag
     if (drag.grip) {
       const { most, step } = drag.el._range
-      return act(drag.el, INPUT, String(Math.round(Math.min(most, drag.value + Math.sign(step) * (e.clientX - x)))))
+      return act(drag.el, INPUT, String(Math.round(Math.min(most, drag.value + Math.sign(step) * (e.clientX - x) * 16 / parseFloat(getComputedStyle(document.documentElement).fontSize)))))
     }
     if (!drag.ghost) {
       if (Math.hypot(e.clientX - x, e.clientY - y) < 5) return

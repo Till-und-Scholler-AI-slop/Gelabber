@@ -1,6 +1,7 @@
 #!/bin/sh
 # usage: tools/web.sh [demo] : builds the browser client into .out/web, ready to be served as plain files.
-# With `demo` it also builds .out/demo.wasm, the client with the fake server inside, for host/web/test.
+# With `demo` it also builds .out/demo.wasm, the client with the fake server inside: for host/web/test, and
+# as .out/web/demo for the page that visitors see first.
 set -eu
 cd "$(dirname "$0")/.."
 export BLOOD_WASM_LD="${BLOOD_WASM_LD:-$(brew --prefix lld@22 2>/dev/null)/bin/wasm-ld}"
@@ -19,5 +20,10 @@ chmod 644 .out/web/look.css
 if [ "${1:-}" = demo ]; then
   tools/build.sh tools.demo --target wasm32-unknown-unknown --emit cdylib
   cp .out/tools.demo .out/demo.wasm
+  mkdir -p .out/web/demo
+  cp host/web/demo/* .out/web/demo/
+  cp .out/demo.wasm .out/web/demo/demo.wasm
+  .out/tools.site .out/web/demo
+  rm .out/web/demo/look.css
 fi
 ls -l .out/web

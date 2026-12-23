@@ -16,6 +16,7 @@ pub fn tables() -> store.Tables {
             );
             CREATE INDEX officials_user ON officials(user, seen_ms);
             """
+            feedback_tables()
         ]
     }
 }
@@ -31,6 +32,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Contac
             see(mut w, who.user)?
             .Yes(.Done)
         }
+        .Feedback(c) => .Yes(handle_feedback(mut w, who, c)?)
     }
 }
 
@@ -40,6 +42,7 @@ pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Contact.Start need
         instance: w.settings.instance(), reach: w.line(.Contact), notice: notice()?
         official: if newest is .Some(r) { .Some(message(r)) } else { .None }
         unread: sql"SELECT COUNT(*) FROM officials WHERE user = ${who.user} AND seen_ms IS NULL".scalar<i64>()?
+        feedback: if w.settings.operators.is_empty() { .None } else { .Some(unread(who.user)?) }
     }
 }
 
@@ -50,4 +53,5 @@ pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.E
         let _ = sql"DELETE FROM notices WHERE id = $id".exec()?
         w.tell(.Everyone, .Contact(.Notice(.None)))
     }
+    forget_unconfirmed(now)?
 }

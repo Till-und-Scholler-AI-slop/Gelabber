@@ -1,0 +1,140 @@
+/// The notice that an operator writes for everybody.
+namespace app.operator
+
+@derive(Copy, Eq, Show)
+pub enum Line { German, English, StartDay, StartTime, EndDay, EndTime }
+
+pub struct Notice {
+    kind: model.Notice.Kind = .Maintenance
+    german: str = ""
+    english: str = ""
+    start_day: str = ""
+    start_time: str = ""
+    end_day: str = ""
+    end_time: str = ""
+    /// Somebody pressed the button, so what is missing shows.
+    tried: bool = false
+    wrong: Option<model.Refusal> = .None
+    busy: bool = false
+}
+
+fn Notice.put(mut n: Notice, of: Line, text: str) {
+    n.wrong = .None
+    match of {
+        .German => n.german = text.clone()
+        .English => n.english = text.clone()
+        .StartDay => n.start_day = text.clone()
+        .StartTime => n.start_time = text.clone()
+        .EndDay => n.end_day = text.clone()
+        .EndTime => n.end_time = text.clone()
+    }
+}
+
+/// Day and time together, none if both are empty. A day alone means its beginning.
+fn moment(day: str, time: str, zone_min: i64) -> Option<i64> { lang.Moment.read(day, if time.trim().is_empty() { "0:00" } else { time.clone() }, zone_min) }
+
+fn Notice.whole(n: Notice, c: app.base.Core) -> model.Notice {
+    model.Notice {
+        id: model.Id<model.Notice> { n: 0 }, kind: n.kind, german: n.german.clone(), english: n.english.clone()
+        starts_ms: moment(n.start_day, n.start_time, c.zone_min), ends_ms: moment(n.end_day, n.end_time, c.zone_min)
+    }
+}
+
+fn bad_day(day: str, time: str) -> bool { lang.read_day(day) is .None && !(day.trim().is_empty() && time.trim().is_empty()) }
+fn bad_time(time: str) -> bool { !time.trim().is_empty() && lang.read_clock(time) is .None }
+
+/// What is wrong with a field, once somebody tried to publish.
+fn Notice.error(n: Notice, of: Line, c: app.base.Core) -> Option<str> {
+    if !n.tried { return .None }
+    let ends = n.wrong is .Some(.Bad { field: .End, .. }) || (try n.whole(c).clean(c.now_ms)) is .Err(.Bad { field: .End, .. })
+    let text: Option<lang.Text> = match of {
+        .German => if n.german.trim().is_empty() { .Some(lang.operator.NEEDS_TEXT) } else { .None }
+        .English => if n.english.trim().is_empty() { .Some(lang.operator.NEEDS_TEXT) } else { .None }
+        .StartDay => if bad_day(n.start_day, n.start_time) { .Some(lang.operator.DAY_BAD) } else { .None }
+        .EndDay => if bad_day(n.end_day, n.end_time) { .Some(lang.operator.DAY_BAD) } else if ends { .Some(lang.operator.END_BAD) } else { .None }
+        .StartTime => if bad_time(n.start_time) { .Some(lang.operator.TIME_BAD) } else { .None }
+        .EndTime => if bad_time(n.end_time) { .Some(lang.operator.TIME_BAD) } else { .None }
+    }
+    match text { .Some(t) => .Some(c.t(t)), .None => .None }
+}
+
+fn publish(mut n: Notice, mut c: app.base.Core) {
+    if n.busy { return }
+    n.tried = true
+    for of in [Line.German, .English, .StartDay, .StartTime, .EndDay, .EndTime] { if n.error(of, c).is_some() { return } }
+    let clean = n.whole(c).clean(c.now_ms) catch { no => {
+        n.wrong = .Some(no)
+        return
+    } }
+    n.busy = true
+    n.wrong = .None
+    ask(mut c, .PutNotice(clean))
+}
+
+fn draw_notice(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.operator.NOTICE_NOW) }) { mut b =>
+        let .Some(now) = c.contact.notice.clone() else {
+            b.words(.Para, "field-hint", c.t(lang.operator.NOTICE_NONE))
+            return
+        }
+        both(now, c, mut b)
+        let key = view.key_of("notice.drop")
+        b.el(.Row, "op-row") { mut b =>
+            let open = b.opens(.Press, key)
+            kit.button_on(mut b, kit.Button { label: c.t(lang.operator.DROP) }, [open])
+        }
+        kit.ask(mut b, key, kit.Ask { title: c.t(lang.operator.DROP_ASK), text: c.t(lang.operator.DROP_TEXT), yes: c.t(lang.operator.REMOVE) }, Msg.Drop)
+    }
+    let n: view Notice = s.notice
+    kit.group(mut b, kit.Group { title: c.t(lang.operator.NOTICE_NEW), text: c.t(lang.operator.NOTICE_NEW_TEXT) }) { mut b =>
+        let submit = b.on(.Submit, Msg.Publish)
+        b.enter(view.Node { kind: .Form, look: "op-form", label: c.t(lang.operator.NOTICE_NEW), on: [submit] })
+        let kinds: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.contact.MAINTENANCE) }, kit.Choice { label: c.t(lang.contact.OUTAGE) }]
+        kit.radios(mut b, kit.Radios { label: c.t(lang.operator.KIND), of: move kinds, at: .Some(if n.kind is .Outage { 1 } else { 0 }) }) { i => Msg.Kind(if i == 1 { .Outage } else { .Maintenance }) }
+        kit.field(mut b, kit.Field { label: c.t(lang.operator.GERMAN), value: n.german.clone(), error: n.error(.German, c), limit: model.NOTICE_MOST, lines: true, key: 2 }, Msg.Notice { of: .German, text: "" })
+        kit.field(mut b, kit.Field { label: c.t(lang.operator.ENGLISH), value: n.english.clone(), error: n.error(.English, c), limit: model.NOTICE_MOST, lines: true, key: 3 }, Msg.Notice { of: .English, text: "" })
+        times(n, c, .StartDay, .StartTime, mut b)
+        times(n, c, .EndDay, .EndTime, mut b)
+        b.words(.Para, "field-hint", c.t(lang.operator.OPTIONAL))
+        if !n.german.trim().is_empty() || !n.english.trim().is_empty() {
+            b.enter(view.Node { kind: .Section, look: "op-form", label: c.t(lang.operator.PREVIEW), key: 6 })
+            b.words(.Para, "field-label", c.t(lang.operator.PREVIEW))
+            both(n.whole(c), c, mut b)
+            b.leave()
+        }
+        // The fields say most of what is wrong; this is what the server alone knows.
+        if n.wrong is .Some(no) && !(no is .Bad { .. }) { b.words(.Alert, "field-error", lang.refusal(c.language, no)) }
+        b.el(.Row, "op-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.operator.PUBLISH), tone: .Main, flags: view.SENDS | (if n.busy { view.BUSY } else { 0 }) }, Msg.Publish) }
+        b.leave()
+    }
+}
+
+/// A day and a time beside each other, or under each other where it is narrow.
+fn times(n: Notice, c: app.base.Core, day: Line, time: Line, mut b: view.Build<Msg>) {
+    let start = day is .StartDay
+    b.enter(view.Node { kind: .Row, look: "op-times", key: if start { 4 } else { 5 } })
+    b.el(.Col, "op-time") { mut b =>
+        kit.field(mut b, kit.Field { label: c.t(if start { lang.operator.START_DAY } else { lang.operator.END_DAY }), value: if start { n.start_day.clone() } else { n.end_day.clone() }, hint: c.t(lang.operator.DAY_HINT), error: n.error(day, c), kind: "date" }, Msg.Notice { of: day, text: "" })
+    }
+    b.el(.Col, "op-time") { mut b =>
+        kit.field(mut b, kit.Field { label: c.t(if start { lang.operator.START_TIME } else { lang.operator.END_TIME }), value: if start { n.start_time.clone() } else { n.end_time.clone() }, hint: c.t(lang.operator.TIME_HINT), error: n.error(time, c), kind: "time" }, Msg.Notice { of: time, text: "" })
+    }
+    b.leave()
+}
+
+/// The notice as German and as English readers get it.
+fn both(n: model.Notice, c: app.base.Core, mut b: view.Build<Msg>) {
+    reading(n, .German, n.german, c, mut b)
+    reading(n, .English, n.english, c, mut b)
+}
+
+fn reading(n: model.Notice, l: model.Language, text: str, c: app.base.Core, mut b: view.Build<Msg>) {
+    if text.trim().is_empty() { return }
+    b.enter(view.Node { kind: .Row, look: if n.kind is .Outage { "notice-danger-in" } else { "notice-in" }, key: if l is .German { 1 } else { 2 } })
+    kit.icon(mut b, if n.kind is .Outage { "warning" } else { "clock" }, 16)
+    b.el(.Col, "contact-notice") { mut b =>
+        b.words(.Para, "contact-title", lang.contact.notice_title(l, n.kind, n.starts_ms, n.ends_ms, lang.Moment.at(c.now_ms, c.zone_min), c.zone_min))
+        b.words(.Para, "contact-text", text)
+    }
+    b.leave()
+}

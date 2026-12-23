@@ -69,6 +69,10 @@ pub struct Style {
     pin: Pin = .No
     /// Shows only while the row around it is under the pointer or has the focus; always under a finger.
     reveal: bool = false
+    /// A row of a list. It is lower or higher when the person chose narrow or wide lists.
+    dense: bool = false
+    /// The server rail and the panes beside the page. Some themes have colours of their own for them.
+    apart: bool = false
     hover: Paint = Paint {}
     pressed: Paint = Paint {}
     selected: Paint = Paint {}

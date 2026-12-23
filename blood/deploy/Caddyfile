@@ -1,0 +1,14 @@
+{
+	# Caddy writes the address of every request that fails into its log. Links with a secret stay out of it.
+	log {
+		format filter {
+			wrap json
+			request>uri delete
+		}
+	}
+}
+
+# With https:// in front, Caddy fetches the certificate itself and renews it.
+{$GELABBER_PUBLIC} {
+	reverse_proxy server:8080
+}
