@@ -85,8 +85,12 @@ export const settings = defineCatalog(
     "appearance.messageScaleHint":
       "Gilt nur für den Text der Nachrichten, zusätzlich zur Textgröße der Oberfläche.",
     "appearance.scale.size87": "87,5 %",
-    "appearance.compactRooms": "Kompakte Sprachkanäle",
-    "appearance.compactRoomsHint": "Kleinere Avatare und weniger Abstand.",
+    "appearance.density": "Dichte",
+    "appearance.densityHint":
+      "Zeilenhöhe und Abstände der Server-, Kanal- und Mitgliederliste. „Kompakt“ macht auch Sprachkanäle enger.",
+    "appearance.density.compact": "Kompakt",
+    "appearance.density.comfortable": "Komfortabel",
+    "appearance.density.spacious": "Geräumig",
     "appearance.participantNames": "Teilnehmernamen immer anzeigen",
     "appearance.participantNamesHint":
       "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare.",
@@ -510,8 +514,12 @@ export const settings = defineCatalog(
     "appearance.messageScaleHint":
       "Applies only to the text of messages, on top of the interface’s text size.",
     "appearance.scale.size87": "87.5%",
-    "appearance.compactRooms": "Compact voice channels",
-    "appearance.compactRoomsHint": "Smaller avatars and less spacing.",
+    "appearance.density": "Density",
+    "appearance.densityHint":
+      "Row height and spacing of the server, channel and member lists. “Compact” also tightens voice channels.",
+    "appearance.density.compact": "Compact",
+    "appearance.density.comfortable": "Comfortable",
+    "appearance.density.spacious": "Spacious",
     "appearance.participantNames": "Always show participant names",
     "appearance.participantNamesHint":
       "Otherwise the channel list shows only avatars once a voice channel has 9 people.",

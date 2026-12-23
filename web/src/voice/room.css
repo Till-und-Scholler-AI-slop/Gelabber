@@ -661,8 +661,8 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   background: var(--lr-surface);
 }
 /* A camera keeps its card's shape: everything on it lies over the picture. */
-html[data-compact-rooms="true"] .voice-room-participant:not(.has-video),
-html[data-compact-rooms="true"] .voice-room-seat {
+html[data-density="compact"] .voice-room-participant:not(.has-video),
+html[data-density="compact"] .voice-room-seat {
   aspect-ratio: auto;
 }
 .voice-room-avatar,

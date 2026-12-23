@@ -2,6 +2,7 @@
 // then its members. A virtual list mounts only the rows in view, so a
 // server with thousands of members online keeps a few dozen in the page.
 
+import type { ListSizes } from "../interface/density.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { compareNames } from "../i18n/format.ts";
@@ -118,8 +119,9 @@ export function memberListRows<T extends { user_id: string }>(
  * taller and measured once mounted. */
 export function memberRowEstimate(
   row: MemberListRow<unknown> | undefined,
+  sizes: ListSizes,
 ): number {
   if (!row) return 0;
-  if (row.kind === "heading") return row.first ? 31 : 39;
-  return 44;
+  if (row.kind === "heading") return (row.first ? 8 : sizes.groupGap) + 23;
+  return sizes.member + sizes.rowGap;
 }

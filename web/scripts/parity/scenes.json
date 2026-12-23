@@ -2357,29 +2357,24 @@
     },
     {
       "name": "voice-compact",
-      "path": "/settings/appearance",
+      "path": "/s/{home}/c/{Sofa}",
       "user": "lena",
       "call": "Sofa jonas,mira:muted",
-      "actions": [
-        {
-          "clicktext": "/^Kompakte Sprachkanäle/"
-        },
-        {
-          "key": "Control+k"
-        },
-        {
-          "type": "sofa"
-        },
-        {
-          "wait": 500
-        },
-        {
-          "key": "Enter"
-        },
-        {
-          "wait": 500
-        }
-      ]
+      "prefs": { "density": "compact" }
+    },
+    {
+      "name": "density-compact",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "prefs": { "density": "compact" }
+    },
+    {
+      "name": "density-spacious",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "prefs": { "density": "spacious" }
     },
     {
       "name": "update-notice",

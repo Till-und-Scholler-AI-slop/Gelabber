@@ -12,7 +12,7 @@ import {
 describe("interface preferences", () => {
   it("keeps the compact text size unless another one was chosen", () => {
     expect(parsePreferences(null).uiScale).toBe("compact");
-    expect(parsePreferences({ compactRooms: true }).uiScale).toBe("compact");
+    expect(parsePreferences({ emoticons: false }).uiScale).toBe("compact");
     expect(parsePreferences({ uiScale: "huge" }).uiScale).toBe("compact");
     expect(parsePreferences({ uiScale: 200 }).uiScale).toBe("compact");
     expect(parsePreferences({ uiScale: "large" }).uiScale).toBe("large");
@@ -38,7 +38,7 @@ describe("interface preferences", () => {
 
   it("converts emoticons only once switched on (GEL-344)", () => {
     expect(parsePreferences(null).emoticons).toBe(false);
-    expect(parsePreferences({ compactRooms: true }).emoticons).toBe(false);
+    expect(parsePreferences({ emoticons: false }).emoticons).toBe(false);
     expect(parsePreferences({ emoticons: true }).emoticons).toBe(true);
   });
 
@@ -103,10 +103,25 @@ describe("interface preferences", () => {
     expect(factor(undefined)).toBe(1);
   });
 
-  it("shortens busy voice channels until names are asked for (GEL-165)", () => {
-    expect(parsePreferences({ compactRooms: true }).participantNames).toBe(
-      false,
+  it("draws the lists comfortably until another density is chosen (GEL-236)", () => {
+    expect(parsePreferences(null).density).toBe("comfortable");
+    expect(parsePreferences({ density: "compact" }).density).toBe("compact");
+    expect(parsePreferences({ density: "spacious" }).density).toBe("spacious");
+    expect(parsePreferences({ density: "tiny" }).density).toBe("comfortable");
+  });
+
+  it("takes over the older switch for compact voice channels (GEL-236)", () => {
+    expect(parsePreferences({ compactRooms: true }).density).toBe("compact");
+    expect(parsePreferences({ compactRooms: false }).density).toBe(
+      "comfortable",
     );
+    expect(
+      parsePreferences({ density: "spacious", compactRooms: true }).density,
+    ).toBe("spacious");
+  });
+
+  it("shortens busy voice channels until names are asked for (GEL-165)", () => {
+    expect(parsePreferences({ emoticons: false }).participantNames).toBe(false);
     expect(parsePreferences({ participantNames: true }).participantNames).toBe(
       true,
     );
@@ -114,7 +129,7 @@ describe("interface preferences", () => {
 
   it("shows message previews in the DM list until switched off (GEL-279)", () => {
     expect(parsePreferences(null).dmPreview).toBe(true);
-    expect(parsePreferences({ compactRooms: true }).dmPreview).toBe(true);
+    expect(parsePreferences({ emoticons: false }).dmPreview).toBe(true);
     expect(parsePreferences({ dmPreview: "no" }).dmPreview).toBe(true);
     expect(parsePreferences({ dmPreview: false }).dmPreview).toBe(false);
   });
