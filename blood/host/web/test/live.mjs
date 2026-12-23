@@ -43,7 +43,7 @@ async function person(name, language) {
   await page.addInitScript(how => { globalThis.gelabberSynthetic = how }, { voice: VOICES[name], hears: Object.values(VOICES) })
   page.setDefaultTimeout(8000)
   page.on('pageerror', e => problems.push(`${name}: ${e}`))
-  page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|ERR_QUIC_PROTOCOL_ERROR.*127.0.0.1|WebSocket connection|status of 409/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
+  page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|https:..127.0.0.1:.*ERR_QUIC_PROTOCOL_ERROR|WebSocket connection|status of 409/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
   await page.goto(url)
   return page
 }
@@ -161,12 +161,15 @@ await step('a picture', async () => {
   await till.waitForFunction(() => [...document.querySelectorAll('[role=feed] img')].every(i => i.complete && i.naturalWidth === 1280))
   await picture(till, 'picture')
 })
-await step('150 messages and back up to the first', async () => {
-  for (let i = 1; i <= 150; i++) await write(till, `Nummer ${i}`)
-  await says(till, 'Nummer 150').waitFor()
+// A person may write 60 messages a minute, so both write.
+await step('108 messages and back up to the first', async () => {
+  for (let i = 1; i <= 54; i++) await write(rafi, `Nummer ${i}`)
+  await says(till, 'Nummer 54').waitFor()
+  for (let i = 55; i <= 108; i++) await write(till, `Nummer ${i}`)
+  await says(till, 'Nummer 108').waitFor()
   await till.reload()
   await press(till, 'neue-fotos')
-  await says(till, 'Nummer 150').waitFor()
+  await says(till, 'Nummer 108').waitFor()
   assert.equal(await says(till, 'Nummer 1').count(), 0)
   for (let i = 0; i < 40 && !await says(till, 'Nummer 1').count(); i++) { await till.getByRole('feed').evaluate(f => { f.scrollTop -= 700 }); await till.waitForTimeout(40) }
   await says(till, 'Nummer 1').waitFor()
