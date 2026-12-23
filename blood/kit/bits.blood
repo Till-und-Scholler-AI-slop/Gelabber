@@ -1,0 +1,155 @@
+/// Small marks and what a pane says about itself.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Presence { Online, Away, Busy, Offline }
+
+/// The surface that something stands on, for what has to be cut out of it.
+@derive(Copy, Eq, Show)
+pub enum On { Bg, Panel, Rail, Raised, Field }
+
+fn On.look(o: On) -> str { match o { .Bg => "on-bg", .Panel => "on-panel", .Rail => "on-rail", .Raised => "on-raised", .Field => "on-field" } }
+
+/// The face of a person, or of a server with `square`. `picture` is its address; without one the first
+/// letter stands on the colour that `id` picks. `speaking` draws the ring around it.
+pub struct Face { name: str, id: i64, size: u32 = 32, picture: str = "", presence: Option<Presence> = .None, on: On = .Panel, speaking: bool = false }
+
+/// A person's face without any mark.
+pub fn avatar<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, id: i64, size: u32) { face(mut b, Face { name: name.clone(), id, size }) }
+
+/// Only a picture: whoever draws it says the name, and `presence_word` in words.
+pub fn face<Msg: std.Storable>(mut b: view.Build<Msg>, p: Face) {
+    if p.speaking {
+        b.enter(view.Node { kind: .Col, look: "speaks", w: p.size + 8, h: p.size + 8, flags: view.QUIET })
+        b.enter(view.Node { kind: .Col, look: "${p.on.look()}-in", w: p.size + 4, h: p.size + 4 })
+        bare_face(mut b, p)
+        b.leave()
+        b.leave()
+        return
+    }
+    let .Some(presence) = p.presence else {
+        bare_face(mut b, p)
+        return
+    }
+    b.enter(view.Node { kind: .Col, look: "seat", w: p.size, h: p.size, flags: view.QUIET })
+    bare_face(mut b, p)
+    let dot: u32 = if p.size >= 80 { 16 } else if p.size > 24 { 10 } else { 8 }
+    b.enter(view.Node { kind: .Col, look: "${p.on.look()}-end", w: dot + 4, h: dot + 4, flags: view.QUIET })
+    dot_of(mut b, presence, p.on, dot)
+    b.leave()
+    b.leave()
+}
+
+fn bare_face<Msg: std.Storable>(mut b: view.Build<Msg>, p: Face) {
+    if !p.picture.is_empty() {
+        b.leaf(view.Node { kind: .Image, look: "face", href: p.picture.clone(), w: p.size, h: p.size, flags: view.QUIET })
+        return
+    }
+    let n = (view.mix(p.id.to_u64(), 7) % 8) + 1
+    b.enter(view.Node { kind: .Col, look: if p.size >= 64 { "avatar-large-$n" } else { "avatar-$n" }, w: p.size, h: p.size, flags: view.QUIET })
+    b.run(initial(p.name))
+    b.leave()
+}
+
+/// The shape says as much as the colour: a circle, a crescent, a circle with a bar, a ring.
+pub fn dot_of<Msg: std.Storable>(mut b: view.Build<Msg>, p: Presence, on: On, size: u32) {
+    let look = match p { .Online => "dot-online", .Away => "dot-away", .Busy => "dot-busy", .Offline => "dot-offline" }
+    b.enter(view.Node { kind: .Col, look, w: size, h: size, flags: view.QUIET })
+    let hole = on.look()
+    match p {
+        .Online => {}
+        .Away => b.leaf(view.Node { kind: .Col, look: "$hole-start", w: size * 7 / 10, h: size * 7 / 10 })
+        .Busy => b.leaf(view.Node { kind: .Col, look: hole, w: size * 6 / 10, h: 2 })
+        .Offline => b.leaf(view.Node { kind: .Col, look: hole, w: size - 4, h: size - 4 })
+    }
+    b.leave()
+}
+
+pub fn presence_word<Msg: std.Storable>(b: view.Build<Msg>, p: Presence) -> str {
+    say(b, match p { .Online => lang.kit.ONLINE, .Away => lang.kit.AWAY, .Busy => lang.kit.BUSY, .Offline => lang.kit.OFFLINE })
+}
+
+pub fn initial(name: str) -> str {
+    let s = name.trim()
+    if s.is_empty() { return "?" }
+    std.text.upper(s[0..s.floor_char_boundary(first_len(s))])
+}
+
+fn first_len(s: str) -> u64 { std.text.decode_char(s, 0).len }
+
+/// A number of mentions or direct messages. `what` says what it counts: "3 Erwähnungen".
+pub fn badge<Msg: std.Storable>(mut b: view.Build<Msg>, n: u64, what: str) {
+    if n == 0 { return }
+    b.enter(view.Node { kind: .Para, look: "badge", label: what.clone() })
+    b.run(if n > 99 { "99+" } else { "$n" })
+    b.leave()
+}
+
+pub fn live<Msg: std.Storable>(mut b: view.Build<Msg>) { b.words(.Para, "live", say(b, lang.kit.LIVE)) }
+
+/// A small fact. `Chip.off` is the name of the button that removes it: "Rolle Moderator entfernen".
+pub fn chip<Msg: std.Storable>(mut b: view.Build<Msg>, label: str) { b.words(.Para, "chip", label) }
+
+pub fn chip_off<Msg: std.Storable>(mut b: view.Build<Msg>, label: str, off: str, move msg: Msg) {
+    let on = b.on(.Press, move msg)
+    b.enter(view.Node { kind: .Row, look: "chip-off", key: view.key_of(label) })
+    b.run(label)
+    b.enter(view.Node { kind: .Button, look: "chip-x", label: off.clone(), on: [on] })
+    icon(mut b, "close", 12)
+    b.leave()
+    b.leave()
+}
+
+/// A filter that is on or off.
+pub fn chip_choice<Msg: std.Storable>(mut b: view.Build<Msg>, label: str, picked: bool, move msg: Msg) {
+    let on = b.on(.Press, move msg)
+    b.enter(view.Node { kind: .Check, look: "chip-choice", flags: if picked { view.CHECKED } else { 0 }, on: [on] })
+    if picked { icon(mut b, "check", 14) }
+    b.run(label)
+    b.leave()
+}
+
+/// What a pane says when it has nothing else to show (LOOK.md 2.16). It goes into a `Col` with the
+/// look `state`; a button may follow.
+pub fn message<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, title: str, text: str) {
+    icon(mut b, name, 24)
+    b.words(.Heading, "state-title", title)
+    if !text.is_empty() { b.words(.Para, "state-text", text) }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Mood { Accent, Danger, Live }
+
+/// A state that lasts, above the content of its pane, or in a page with `inside`.
+pub struct Notice { mood: Mood = .Accent, icon: str = "warning", text: str, inside: bool = false, alert: bool = false, key: u64 = 0 }
+
+/// `end` adds at most one button.
+pub fn notice<Msg: std.Storable>(mut b: view.Build<Msg>, p: Notice, end: (mut view.Build<Msg>) -> ()) {
+    let look = match p.mood { .Accent => "notice", .Danger => "notice-danger", .Live => "notice-live" }
+    b.enter(view.Node { kind: .Row, look: if p.inside { "$look-in" } else { look.clone() }, key: p.key })
+    icon(mut b, p.icon, 16)
+    b.words(if p.alert { .Alert } else { .Status }, "grow", p.text)
+    end(mut b)
+    b.leave()
+}
+
+/// Rows in the shape of what still loads. `faces` for people and messages.
+pub fn skeleton<Msg: std.Storable>(mut b: view.Build<Msg>, rows: u64, faces: bool) {
+    b.enter(view.Node { kind: .Col, look: "bones", flags: view.QUIET, key: 77 })
+    for i in 0..rows {
+        b.enter(view.Node { kind: .Row, look: "bone-row" })
+        if faces { b.leaf(view.Node { kind: .Col, look: "bone-face", w: 32, h: 32 }) }
+        b.leaf(view.Node { kind: .Col, look: "bone", w: (90 + view.mix(i, 5) % 100).to_u32(), h: 12 })
+        b.leave()
+    }
+    b.leave()
+}
+
+/// The edge of a pane that somebody can drag. `value` is the width now.
+pub struct Grip { label: str, least: i32, most: i32, value: i32, leftwards: bool = false, key: u64 = 0 }
+
+pub fn grip<Msg: std.Storable>(mut b: view.Build<Msg>, p: Grip, move moved: Msg, move reset: Msg) {
+    let on = b.on(.Input, move moved)
+    let twice = b.on(.Twice, move reset)
+    b.leaf(view.Node { kind: .Grip, look: "grip", key: p.key, label: p.label.clone(), more: [.Range { least: p.least, most: p.most, value: p.value, step: if p.leftwards { -1 } else { 1 } }], on: [on, twice] })
+}

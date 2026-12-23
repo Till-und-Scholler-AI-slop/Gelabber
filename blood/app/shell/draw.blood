@@ -2,6 +2,10 @@
 namespace app.shell
 
 pub fn draw(s: State, mut b: view.Build<Msg>) {
+    if s.core.path == "/parts" {
+        b.part({ move x => Msg.Parts(move x) }) { mut b => app.parts.draw(s.parts, s.core, mut b) }
+        return
+    }
     if s.core.session is .In { draw_in(s, mut b) } else {
         b.el(.Col, "app-out") { mut b =>
             notice(s, mut b)

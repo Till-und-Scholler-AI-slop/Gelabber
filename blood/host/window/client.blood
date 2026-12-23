@@ -58,7 +58,7 @@ pub fn Client.on(mut c: Client, move m: host.desk.Msg, now: i64, mut cmds: ui.Cm
     match m {
         .Timer { tag } => {
             c.alarms.retain { a => a.tag != tag }
-            c.app.input(now, .Timer { tag: tag.clone() })
+            if host.desk.own_timer(tag) { c.desk.on(mut c.app, now, .Timer { tag: tag.clone() }) } else { c.app.input(now, .Timer { tag: tag.clone() }) }
         }
         .Bell => {}
         _ => c.desk.on(mut c.app, now, move m)
@@ -110,6 +110,7 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
             .Copy { text } => c.tasks.push(.Copy { text: move text })
             .Paste { id } => c.tasks.push(.Paste { id })
             .Files { id } => c.tasks.push(.Choose { id })
+            .After { tag, ms } => c.alarm(move tag, ms)
             // Files of our server need the session, which the browser does not have.
             .Browse { href } => if href.starts_with("/") { c.orders.push(.Download { href: move href, token: c.kept.token.clone(), folder: c.downloads.clone() }) } else { c.tasks.push(.Browse { href: move href }) }
         }
@@ -117,6 +118,11 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
     for n in c.desk.needs(c.app.screen.root) {
         if !c.pictures.contains(n.href) && c.asked.insert(n.href.clone()) { c.orders.push(.Picture { href: n.href.clone(), token: c.kept.token.clone() }) }
     }
+}
+
+fn Client.alarm(mut c: Client, move tag: str, ms: i64) {
+    c.alarms.retain { a => a.tag != tag }
+    c.alarms.push(Alarm { tag: move tag, ms })
 }
 
 fn Client.perform(mut c: Client, move f: app.base.Fx) {
@@ -132,8 +138,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         }
         .Http { tag, method, path, body } => c.orders.push(.Ask { tag: move tag, method: move method, path: move path, token: c.kept.token.clone(), body: move body })
         .After { tag, ms } => {
-            c.alarms.retain { a => a.tag != tag }
-            c.alarms.push(Alarm { tag: move tag, ms })
+            c.alarm(move tag, ms)
         }
         .Upload { tag, file, path } => {
             if c.files.lookup(file) is .Some(from) { c.orders.push(.Upload { tag: move tag, from, path: move path, token: c.kept.token.clone() }) }
@@ -148,7 +153,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         // A newer program is on the server's page.
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
         // The window follows the system in this; `Desk` does the others.
-        .Look { .. } | .Newest | .Write | .Copy { .. } => {}
+        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Announce { .. } | .Go { .. } | .Leave => {}
     }
 }
 

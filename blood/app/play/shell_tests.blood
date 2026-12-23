@@ -66,7 +66,7 @@ test "the Tab key goes from the servers over the channels to the messages and th
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())
     let order = p.app.screen.root.tabs()
-    let want = ["Sofa", "Server hinzufügen", "Servermenü", "allgemein", "Dein Konto", "Mitglieder ausblenden", "Nachrichten", "Nachricht an #allgemein"]
+    let want = ["Sofa", "Servermenü", "allgemein", "Dein Konto", "Mitglieder ausblenden", "Nachrichten", "Nachricht an #allgemein"]
     let at: u64 = 0
     for name in order { if at < want.len() && name == want[at] { at += 1 } }
     assert at == want.len()

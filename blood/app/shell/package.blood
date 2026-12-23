@@ -6,10 +6,11 @@ Package {
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "lang", caps: [.Clock] }
         Dep { name: "view" }
-        Dep { name: "kit" }
+        Dep { name: "kit", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "app.accounts", caps: [.Clock] }
         Dep { name: "app.servers", caps: [.Clock] }
         Dep { name: "app.messages", caps: [.Clock] }
+        Dep { name: "app.parts", caps: [.Clock] }
     ]
 }

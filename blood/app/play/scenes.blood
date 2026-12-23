@@ -12,9 +12,10 @@ pub enum Step {
 }
 
 /// The screens of `tools/shot`. Each starts from the same small world.
-pub const SCENES: [str; 17] = [
+pub const SCENES: [str; 22] = [
     "sign-in", "sign-in-wrong", "register", "no-server", "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete"
     "picture", "new-server", "new-room", "account", "offline"
+    "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
 ]
 
 /// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
@@ -38,12 +39,16 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "new-server" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }]
         "new-room" => [.Press { name: "Textkanal erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }]
         "talk-old" => [.Up]
+        "parts-menu" => [.Press { name: "Mehr" }]
+        "parts-select" => [.Press { name: "Land: Auswählen" }]
+        "parts-ask" => [.Press { name: "Mehr" }, .Press { name: "Alles löschen" }]
+        "parts-card" => [.Press { name: "Mira" }]
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
     let on_lists: Vec<str> = ["new-server", "new-room", "account", "no-server"]
     let phone = b.width < 720
-    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), b)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), if name.starts_with("parts") { app.base.Begin { path: "/parts", ..b.clone() } } else { b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
     if name == "offline" {
@@ -70,6 +75,18 @@ test "every scene can be played on a wide screen and on a phone" {
             let (p, steps) = scene(name, app.base.Begin { width, coarse: width == 390, ..begin_wide() })
             for s in steps { p.step(s) }
             assert p.app.screen.root.unnamed() == []
+            assert strange_icons(p.app.screen.root) == []
         }
     }
+}
+
+fn strange_icons(n: view.Node) -> Vec<str> {
+    let out: Vec<str> = []
+    gather_strange(n, mut out)
+    out
+}
+
+fn gather_strange(n: view.Node, mut out: Vec<str>) {
+    if n.kind is .Icon && kit.icon_path(n.text).is_none() { out.push(n.text.clone()) }
+    for k in n.kids { gather_strange(k, mut out) }
 }

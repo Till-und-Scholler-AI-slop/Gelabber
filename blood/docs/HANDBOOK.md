@@ -308,6 +308,28 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {        
 }
 ```
 
+**All parts stand on one page, and `app/parts/draw.blood` is the example for each:** open `/parts` in the demo, or look at
+the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
+
+- **Menus, popovers and questions need no state of yours.** `kit.menu_button(mut b, button, KEY) { mut b => rows }`,
+  `kit.popover_button` and `kit.menu_ask` open, close and give the focus back by themselves. `KEY` is any number that is
+  unique on the screen, for a row best `view.mix(NAME, id)`. A menu can hold `kit.menu_more` (the next level in its place)
+  and `kit.menu_ask` (asks before something is lost). For another control: `let open = b.opens(.Press, KEY)`, then
+  `kit.button_on(mut b, button, [open])` and `kit.ask(mut b, KEY, ...)` beside it. Keep a `Msg` only for a layer that the
+  subject itself has to open or close.
+- **Why something is off** goes into `Button.why`, a shortcut into `Button.keys`; both show as a tooltip. A button with
+  `words: false` shows its label there.
+- **Sliders** tell `Input` at every step and `Settle` when the hand lets go. Send the server only the second.
+- **Dragging:** the row that moves gets `more: [.Drag { name: "room:12" }]`, what takes it `more: [.Takes { kinds: "room" }]`
+  and `.Drop`; `view.Dropped.of(text)` reads what landed where. Give the same row `.Nudge` for the keyboard.
+- **Other gestures** are events too: `.Hold` and `.Free` (as long as pressed), `.SwipeLeft`, `.SwipeRight`, `.Twice`.
+- **After a change:** `c.focus("name")` puts the focus on the node with `more: [.Mark { name: "name" }]`, `c.sight` scrolls it
+  to the top, `c.reveal(list, row)` brings a row of a feed into the middle, `c.announce(text)` tells a screen reader.
+- **Shortcuts:** `pub fn shortcuts(s, c) -> Vec<app.base.Short<Msg>>` in your subject and a line in `app/shell/subjects.blood`.
+  `c.combo("k")` is Ctrl or ⌘ with K. They rest while a layer is open.
+- **What the window cannot do yet:** a screen reader hears nothing from `c.announce` and takes a slider for a button, and
+  there are no swipes. A row needs a menu entry for whatever a swipe does.
+
 - **`Core`** holds what every subject may read: people, servers, rooms, histories. It hears an event before the subjects do.
   Everything for the outside goes through it: `ask` (sent once, also after an interruption), `say`, `save`, `fx`.
 - **Look:** parts from `kit` first, else a `kit.Look` in `look.blood` with sizes and colours of `kit` only. Both hosts read it.

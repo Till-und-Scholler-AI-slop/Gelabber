@@ -42,6 +42,7 @@ fn begin() -> app.base.Begin needs { std.sys.Clock, std.sys.Env, std.sys.Process
         seed, now_ms: now.ns / 1_000_000, zone_min: std.sys.Clock.zone_offset(now)? / 60, width: 1280, coarse: false
         dark: !mac || setting("AppleInterfaceStyle") == "Dark"
         language: language.replace("_", "-")
+        system: if mac { "mac" } else { "linux" }
     }
 }
 

@@ -40,6 +40,15 @@ pub enum News {
     SignedOut
 }
 
+/// Something on the screen that should get the focus or come into sight once it is drawn. `mark` is a
+/// `view.More.Mark`, `list` and `row` are the keys of a feed and of its row.
+@derive(Eq, Show)
+pub enum Want {
+    Focus { mark: str }
+    Sight { mark: str }
+    Row { list: u64, row: u64 }
+}
+
 pub struct Toast { text: str, key: u64 }
 
 pub struct Core {
@@ -69,7 +78,14 @@ pub struct Core {
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
     pane: Pane = .Rooms
+    /// The address the client started at or went to.
+    path: str = "/"
+    /// `mac`, `windows`, `linux` or `android`, and whether this is a browser.
+    system: str = "linux"
+    browser: bool = false
     toast: Option<Toast> = .None
+    /// `App` carries them out after the next frame.
+    wants: Vec<Want> = []
     /// Changes with everything that many rows of a list show: names, language, width, the day.
     rev: u64 = 0
 }
@@ -78,7 +94,7 @@ pub const TOAST: str = "toast"
 const TOAST_MS: i64 = 5000
 
 pub fn Core.new(b: Begin) -> Core {
-    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, coarse: b.coarse, saved: b.saved.clone() }
+    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, coarse: b.coarse, saved: b.saved.clone(), path: b.path.clone(), system: b.system.clone(), browser: b.browser }
     c.shape = shape_of(b.width)
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
@@ -121,6 +137,16 @@ pub fn Core.key(mut c: Core) -> str {
     let n = c.link.draw()
     "${c.now_ms}-$n"
 }
+
+/// Puts the focus on the node with this mark, as soon as it is on the screen.
+pub fn Core.focus(mut c: Core, mark: str) { c.wants.push(.Focus { mark: mark.clone() }) }
+/// Scrolls the node with this mark to the top of its pane.
+pub fn Core.sight(mut c: Core, mark: str) { c.wants.push(.Sight { mark: mark.clone() }) }
+/// Scrolls the row `row` of the feed `list` into the middle, also when it is not mounted yet.
+pub fn Core.reveal(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list, row }) }
+
+/// Tells a screen reader what others see happen.
+pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
 
 /// Says something for a few seconds at the edge of the screen.
 pub fn Core.say(mut c: Core, move text: str) {
@@ -200,6 +226,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
+        .Went { .. } => {}
     }
     for h in heard { c.take(h.clone()) }
 }

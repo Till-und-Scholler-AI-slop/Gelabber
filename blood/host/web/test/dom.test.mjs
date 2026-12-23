@@ -1,23 +1,12 @@
 // What a person does with mouse, keyboard and finger, in all three engines. `BROWSERS=webkit` picks one.
 import assert from 'node:assert/strict'
-import { after, before, describe, test } from 'node:test'
-import { control, engines, launch, open, ORIGIN, scene, serve } from './site.mjs'
+import { control, everywhere, focused, ORIGIN, scene, serve } from './site.mjs'
 
 const list = page => page.locator('[role=feed]')
 const place = page => list(page).evaluate(f => ({ top: f.scrollTop, end: f.scrollHeight - f.scrollTop - f.clientHeight, rows: f.childElementCount }))
-const focused = page => page.evaluate(() => { const e = document.activeElement; return e.getAttribute('aria-label') ?? (e.textContent.trim() || e.tagName) })
 const other = (page, text) => page.evaluate(t => window.demo.write('app_other', t), text)
 
-for (const name of process.env.BROWSERS?.split(',') ?? Object.keys(engines)) describe(name, { concurrency: name === 'webkit' ? 1 : 4 }, () => { // WebKit paints one page at a time
-  let browser
-  before(async () => { browser = await launch(name) })
-  after(() => browser.close())
-  /** One page per test; whatever the browser complains about fails it. */
-  const it = (title, options, run) => test(title, { timeout: 30_000 }, async () => {
-    const page = await open(browser, options)
-    try { await run(page); assert.deepEqual(page.problems, []) } finally { await page.context().close() }
-  })
-
+everywhere(it => {
   it('the real page signs in, talks over its WebSocket, uploads, and comes back after an interruption', {}, async page => {
     const cut = await serve(page)
     await page.goto(ORIGIN)
@@ -33,7 +22,7 @@ for (const name of process.env.BROWSERS?.split(',') ?? Object.keys(engines)) des
     await box.fill('danach')
     await page.keyboard.press('Enter')
     await page.locator('input[type=file]').setInputFiles({ name: 'see bild.png', mimeType: 'image/png', buffer: Buffer.from('x') })
-    await page.locator('button[title=Senden]:not(:disabled)').click()
+    await page.locator('button[aria-label=Senden]:not(:disabled)').click()
     await page.getByRole('button', { name: 'Bild see bild.png' }).waitFor()
     // Nothing waits any more, nothing is there twice.
     await page.waitForFunction(() => !document.querySelector('article[aria-busy]'))
