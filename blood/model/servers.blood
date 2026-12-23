@@ -212,7 +212,8 @@ pub enum Server.Event {
     Board(Board)
     Arrived { server: Id<Server>, member: Member, user: User }
     Member { server: Id<Server>, member: Member }
-    Departed { server: Id<Server>, user: Id<User> }
+    /// Somebody else is no member any more.
+    Gone { server: Id<Server>, user: Id<User> }
     /// All holds this person may know of, in place of the earlier ones.
     Holds { server: Id<Server>, holds: Vec<Hold> }
     /// On another device of this person.

@@ -9,10 +9,7 @@ pub fn clear_graves() needs { sql.Db } fails { sql.Error } {
     let left = BURIED_MOST
     for room in srv.live.buried()? {
         let ids = store.ids<model.Message>(sql"SELECT id FROM messages WHERE room = $room ORDER BY pos LIMIT ${left.to_i64()}")?
-        for id in ids {
-            store.drop_files(room, id)?
-            let _ = sql"DELETE FROM messages WHERE id = $id".exec()?
-        }
+        for id in ids { srv.post.erase(room, id)? }
         left -= ids.len()
         if left == 0 { return }
         srv.live.forget_room(room)?

@@ -54,7 +54,7 @@ test "a member leaves and hears nothing more, the owner cannot leave" {
         assert (try ask(mut s, till, .Server(.Leave { server }))) == .Err(.Denied(.TheOwner))
         let _ = ask(mut s, rafi, .Server(.Leave { server }))?
         assert s.heard(rafi)? == [.Server(.Left(server))]
-        assert s.heard(till)? == [.Server(.Departed { server, user: rafi.user })]
+        assert s.heard(till)? == [.Server(.Gone { server, user: rafi.user })]
         assert start(s.world, rafi)?.servers.is_empty()
         assert (try ask(mut s, rafi, .Server(.Leave { server }))) == .Err(.Missing)
         s.world = srv.live.World.open(srv.live.Settings {})?

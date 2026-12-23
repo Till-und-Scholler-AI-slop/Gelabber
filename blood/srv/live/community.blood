@@ -148,6 +148,7 @@ priv struct Timeout { server: model.Id<model.Server>, user: model.Id<model.User>
 
 /// Reads all of it. This happens at the start and after a command that failed halfway.
 priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
+    load_setup(mut w)?
     w.kept_id = store.last_id()?
     w.last_id = std.num.max(w.last_id, w.kept_id)
     w.people = Map.new()
