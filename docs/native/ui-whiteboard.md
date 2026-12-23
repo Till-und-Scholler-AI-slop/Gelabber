@@ -50,9 +50,7 @@ channel list and the call bar around it. The member list is not shown.
 - **Zoom**, bottom right: −, the value in percent (sets 100 %), +, and "Alles
   zeigen" / "Show all".
 - Entry points: a button "Whiteboard" in the bar of the overview and in the
-  header of a voice channel. A v0.31 server sends no `whiteboard` in its
-  `ServerView`; then neither shows and the route goes to the overview
-  (`remove in v0.33`).
+  header of a voice channel.
 
 ## 3. Tools
 
