@@ -13,6 +13,7 @@ pub(super) fn message(n: u128, secs: i64, revision: i64) -> Message {
             name: "Jonas".into(),
             avatar_url: None,
             deleted: false,
+            bot: false,
         },
         content: format!("m{n}"),
         created_at: chrono::DateTime::from_timestamp(secs, 0).unwrap(),
@@ -72,6 +73,7 @@ fn nonce_confirms_pending_and_delete_marks_replies() {
             id: id(1),
             name: "Jonas".into(),
             deleted: false,
+            bot: false,
         }),
         excerpt: Some("m1".into()),
         has_attachment: false,
@@ -577,6 +579,7 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
         id: id(60),
         name: "Jonas".into(),
         deleted: false,
+        bot: false,
     };
     let row = |n: u128, status: SendStatus| PendingMessage {
         nonce: id(n),
@@ -872,6 +875,7 @@ fn frames_queue_only_new_lives_of_others() {
         name: "Ich".into(),
         avatar_url: None,
         deleted: false,
+        bot: false,
     };
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
@@ -2207,6 +2211,7 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
         id: jonas,
         name: "Jonas".into(),
         deleted: false,
+        bot: false,
     });
     let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
         serde_json::from_value(serde_json::json!({
@@ -2433,6 +2438,8 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
             "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null, "role": "member"})
     };
+    let mut bot = member(6, "Wetter", &[51]);
+    bot["bot"] = true.into();
     let role = |n: u128, name: &str, position: i32, hoist: bool| {
         serde_json::json!({"id": id(n), "server_id": id(1), "name": name,
             "color": "blue", "permissions": [], "position": position, "hoist": hoist,
@@ -2457,6 +2464,8 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
             member(3, "Cy", &[52]),
             member(4, "Dee", &[51]),
             member(5, "Eve", &[]),
+            // GEL-292: a bot's roles do not place it, and it has no presence.
+            bot,
         ], "emoji": [],
     }))
     .unwrap();
@@ -2476,6 +2485,7 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
                 let heading = match g.heading {
                     MemberHeading::Role(r) => r.name.clone(),
                     MemberHeading::Presence(st) => format!("{st:?}"),
+                    MemberHeading::Bots => "Bots".to_owned(),
                 };
                 let members = g
                     .members
@@ -2503,6 +2513,10 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
                     // Do not disturb is listed under Online, with its own dot.
                     ("Eve".to_owned(), PresenceStatus::Dnd)
                 ]
+            ),
+            (
+                "Bots".to_owned(),
+                vec![("Wetter".to_owned(), PresenceStatus::Offline)]
             ),
             (
                 "Offline".to_owned(),
@@ -2639,6 +2653,7 @@ fn a_ring_stays_until_it_is_over_or_the_account_is_there() {
             name: name.into(),
             avatar_url: None,
             deleted: false,
+            bot: false,
         },
         q: false,
     };
@@ -2692,6 +2707,7 @@ fn a_conversations_call_rings_for_thirty_seconds() {
             name: "Ada".into(),
             avatar_url: None,
             deleted: false,
+            bot: false,
         },
         q: false,
     };

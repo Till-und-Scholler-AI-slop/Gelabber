@@ -387,6 +387,7 @@ impl Replying {
                 id: self.author_id,
                 name: self.author_name,
                 deleted: false,
+                bot: false,
             },
         }
     }
@@ -2655,6 +2656,7 @@ mod tests {
                     id: jonas,
                     name: "Jonas".into(),
                     deleted: false,
+                    bot: false,
                 },
             })]
         );

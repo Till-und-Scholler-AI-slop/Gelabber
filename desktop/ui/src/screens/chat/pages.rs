@@ -184,6 +184,7 @@ fn group_conversation(
                 username: None,
                 nickname: None,
                 account: None,
+                bot: false,
             })
         })
         .collect();
@@ -260,6 +261,7 @@ fn conversation(ui: &mut Ui, app: &mut AppCtx, channel: Uuid, voice_chat: Option
             username: None,
             nickname: None,
             account: None,
+            bot: false,
         };
         let mut members = vec![Member::person(dm.peer.id, name.clone()).with_face(face)];
         if let Some(me) = me {
@@ -269,6 +271,7 @@ fn conversation(ui: &mut Ui, app: &mut AppCtx, channel: Uuid, voice_chat: Option
                     username: Some(me.username.clone()),
                     nickname: None,
                     account: None,
+                    bot: false,
                 }),
             );
         }

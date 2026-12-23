@@ -21,6 +21,7 @@ use super::own_emoji::OwnEmoji;
 use super::search_filters::{self as filters, Filter, Key, Search};
 use super::search_suggest::{self, Suggest};
 use super::{calendar, header, pane, time};
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::platform::notify::rules::preview_text;
@@ -632,7 +633,9 @@ pub fn show(
                 c.muted,
             )
             .layout(ui);
-        let room = width - when.width() - 8.0;
+        let bot = BotLabel::of(ui, m.author.bot);
+        let bot_w = bot_label::width(bot.as_ref());
+        let room = width - when.width() - 8.0 - bot_w;
         let name = line(
             ui,
             m.author.shown_name(),
@@ -686,7 +689,7 @@ pub fn show(
             } else {
                 text
             };
-            let author = m.author.shown_name();
+            let author = &bot_label::spoken(m.author.shown_name(), m.author.bot);
             let label = match &conversation {
                 Some(place) => texts::search_hit_label_in(author, place, &text),
                 None => texts::search_hit_label(author, &text),
@@ -703,7 +706,11 @@ pub fn show(
             }
             let x = hit.left() + 12.0;
             name.paint(&clip, pos2(x, y + 10.0));
-            let mut end = x + name.width() + 8.0;
+            if let Some(bot) = &bot {
+                let mid = y + 10.0 + name.height() / 2.0;
+                bot.paint_on(&clip, pos2(x + name.width(), mid));
+            }
+            let mut end = x + name.width() + bot_w + 8.0;
             if let Some(tag) = &tag {
                 tag.paint(&clip, pos2(end, y + 10.0));
                 end += tag.width() + 8.0;

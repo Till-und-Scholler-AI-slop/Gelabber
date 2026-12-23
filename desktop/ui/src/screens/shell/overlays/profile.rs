@@ -133,6 +133,7 @@ fn card_of(
             server_profile: false,
             name_style: NameStyle::personal(&s.my_style().unwrap_or_default()),
             badges,
+            bot: false,
         };
     }
     // The viewer's nickname as the title (GEL-313).
@@ -163,6 +164,7 @@ fn card_of(
         server_profile: false,
         name_style: NameStyle::personal(&p.style),
         badges,
+        bot: p.bot,
     }
 }
 
@@ -741,6 +743,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 status: status_line(m.status_emoji.as_deref(), m.status_text.as_deref()),
                 avatar_decoration: m.avatar_decoration.clone(),
                 deactivated: m.deactivated,
+                bot: m.is_bot(),
                 ..CardPerson::default()
             },
             m.role == Role::Owner,
@@ -787,7 +790,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }),
             dm: s.dm_with(m.user_id).map(|x| x.id),
             // Offered until the profile is read.
-            can_message: card.is_none_or(|p| p.can_message),
+            can_message: !m.is_bot() && card.is_none_or(|p| p.can_message),
         })
     });
     // Gone from the detail (kicked, left): the dialog closes.
@@ -933,9 +936,14 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }
                 if !data.me {
                     let of = (d.member, Some(d.server));
-                    friend_button(ui, app, of, &data.name, height);
+                    let bot = data.person.bot;
+                    if !bot {
+                        friend_button(ui, app, of, &data.name, height);
+                    }
                     block_button(ui, app, d.member, &data.name, height);
-                    report_button(ui, of, &data.name, height);
+                    if !bot {
+                        report_button(ui, of, &data.name, height);
+                    }
                 }
                 let close = close_button(ui, height);
                 if first && data.place.is_none() && primary.is_none() {
@@ -951,6 +959,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     timed_out: data.timed_out,
                     nickname: data.nickname,
                     transfer: data.transfer,
+                    remove: !data.person.bot,
                 };
                 direct = moderation(ui, d, &data.name, offers, &mut ask);
             }
@@ -987,7 +996,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     !(output.close_requested || done)
 }
 
-/// What the moderation offers beside kick and ban.
+/// What the moderation offers.
 struct Offers {
     /// A moderation of the member is on its way: every button waits.
     busy: bool,
@@ -998,6 +1007,8 @@ struct Offers {
     nickname: bool,
     /// The server can go to them (GEL-134): "Besitz übertragen".
     transfer: bool,
+    /// Kick and ban; a bot (GEL-292) is deleted in the server settings.
+    remove: bool,
 }
 
 /// What the moderation leaves to [`member_dialog`]: done at once, or with
@@ -1026,6 +1037,7 @@ fn moderation(
         timed_out,
         nickname,
         transfer,
+        remove,
     } = offers;
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -1076,23 +1088,25 @@ fn moderation(
         let lift = timed_out.then(|| ui.add(small(members::moderation_timeout_lift())));
         let reset = nickname.then(|| ui.add(small(members::moderation_nickname_reset())));
         let hand_on = transfer.then(|| ui.add(small(members::moderation_transfer())));
-        let kick = ui.add(
-            Button::new(members::moderation_kick())
-                .variant(ButtonVariant::DangerOutline)
-                .size(ButtonSize::Sm)
-                .disabled(busy),
-        );
-        let ban = ui.add(
-            Button::new(members::moderation_ban())
-                .danger()
-                .size(ButtonSize::Sm)
-                .disabled(busy),
-        );
-        if kick.clicked() {
-            *ask = Some(Question::kick(d.server, d.member, name));
-        }
-        if ban.clicked() {
-            *ask = Some(Question::ban(d.server, d.member, name));
+        if remove {
+            let kick = ui.add(
+                Button::new(members::moderation_kick())
+                    .variant(ButtonVariant::DangerOutline)
+                    .size(ButtonSize::Sm)
+                    .disabled(busy),
+            );
+            let ban = ui.add(
+                Button::new(members::moderation_ban())
+                    .danger()
+                    .size(ButtonSize::Sm)
+                    .disabled(busy),
+            );
+            if kick.clicked() {
+                *ask = Some(Question::kick(d.server, d.member, name));
+            }
+            if ban.clicked() {
+                *ask = Some(Question::ban(d.server, d.member, name));
+            }
         }
         if give.clicked() {
             *ask = Some(Question::timeout(d.server, d.member, name));
@@ -1279,9 +1293,14 @@ fn user_body(
     actions(ui, 36.0, |ui| {
         // My own card has nothing to do to myself.
         if !body.own {
-            friend_button(ui, app, (user, None), &body.person.name, 36.0);
+            let bot = body.person.bot;
+            if !bot {
+                friend_button(ui, app, (user, None), &body.person.name, 36.0);
+            }
             block_button(ui, app, user, &body.person.name, 36.0);
-            report_button(ui, (user, None), &body.person.name, 36.0);
+            if !bot {
+                report_button(ui, (user, None), &body.person.name, 36.0);
+            }
         }
         if close {
             let button = close_button(ui, 36.0);

@@ -184,6 +184,7 @@ fn place(s: &State, m: &Scheduled) -> Place {
                     username: None,
                     nickname: None,
                     account: None,
+                    bot: false,
                 })
             });
             let me = me.map(|me| Member::person(me.id, &me.name));

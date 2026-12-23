@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 49] = [
+const PHRASES: [(&str, Text, Option<Text>); 53] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -366,6 +366,14 @@ const PHRASES: [(&str, Text, Option<Text>); 49] = [
         texts::audit_server_emoji_delete,
         None,
     ),
+    ("server.bot_create", texts::audit_server_bot_create, None),
+    (
+        "server.bot_update",
+        texts::audit_server_bot_update,
+        Some(texts::audit_server_bot_rename),
+    ),
+    ("server.bot_token", texts::audit_server_bot_token, None),
+    ("server.bot_delete", texts::audit_server_bot_delete, None),
     ("server.transfer", texts::audit_server_transfer, None),
     (
         "server.template_create",
@@ -437,9 +445,10 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 40] = [
+const FIELDS: [(&str, Text, Shape); 41] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
+    ("avatar", texts::audit_field_picture, Shape::Changed),
     ("color", texts::audit_field_color, Shape::Value),
     ("color2", texts::audit_field_color2, Shape::Value),
     ("icon", texts::audit_field_icon, Shape::Value),

@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod app_icon;
+mod bot_label;
 pub mod drops;
 pub mod fonts;
 pub mod icons;

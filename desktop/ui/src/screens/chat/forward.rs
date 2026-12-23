@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::{clipboard, composer, mentions, poll};
 use crate::app::AppCtx;
+use crate::bot_label::{self, BotLabel};
 use crate::icons::Icon;
 use crate::images::Images;
 use crate::rules;
@@ -40,6 +41,7 @@ pub struct ForwardDialog {
     /// The message's own address.
     path: String,
     author: String,
+    bot: bool,
     excerpt: String,
     /// It has files: a target has to take them.
     files: bool,
@@ -136,6 +138,7 @@ impl ForwardDialog {
             message: message.id,
             path,
             author: message.author.shown_name().to_owned(),
+            bot: message.author.bot,
             excerpt,
             files,
             text_only: !files && message.gif.is_none(),
@@ -281,12 +284,18 @@ impl ForwardDialog {
 
         let width = ui.available_width();
         let who = line(ui, &self.author, text::UI.weight(600.0), c.text, width);
-        let room = (width - who.width() - 6.0).max(0.0);
+        let bot = BotLabel::of(ui, self.bot);
+        let end = who.width() + bot_label::width(bot.as_ref());
+        let room = (width - end - 6.0).max(0.0);
         let what = line(ui, &self.excerpt, text::UI, c.muted, room);
         let (quote, response) = ui.allocate_exact_size(vec2(width, who.height()), Sense::hover());
         who.paint(ui.painter(), quote.min);
-        what.paint(ui.painter(), quote.min + vec2(who.width() + 6.0, 0.0));
-        let said = format!("{} {}", self.author, self.excerpt);
+        if let Some(bot) = &bot {
+            bot.paint(ui, quote.min + vec2(who.width(), who.height() / 2.0));
+        }
+        what.paint(ui.painter(), quote.min + vec2(end + 6.0, 0.0));
+        let author = bot_label::spoken(&self.author, self.bot);
+        let said = format!("{author} {}", self.excerpt);
         announce(&response, egui::Role::Label, &said);
 
         ui.add_space(GAP);

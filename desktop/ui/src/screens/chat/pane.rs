@@ -630,6 +630,7 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
             name: me.map(|u| u.name.clone()).unwrap_or_default(),
             avatar_url: me.and_then(|u| u.avatar_url.clone()),
             deleted: false,
+            bot: false,
         },
         content: p.content.clone(),
         created_at: p.created_at,
