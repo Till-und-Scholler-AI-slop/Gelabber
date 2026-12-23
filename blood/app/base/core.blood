@@ -36,6 +36,8 @@ pub enum News {
     Desk(DeskNews)
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
+    /// `Core.newest` changed.
+    Newest
     /// `Core.place` or `Core.side` is another one.
     Went
     /// The person pressed the button of a notice. `tag` is the one given to `Core.offer`.
@@ -78,6 +80,8 @@ pub struct Core {
 
     /// The person looks at the window.
     front: bool = true
+    /// The version of the program that waits to be installed, empty when there is none. `app.desktop` sets it.
+    newer: str = ""
     /// The program and system around the client. In a browser there is none.
     desk: Option<Desk> = .None
 
@@ -95,6 +99,16 @@ pub struct Core {
     /// How many messages wait for the moderators of a server, where this person is one.
     flags: Map<model.Id<model.Server>, i64> = Map.new()
 
+    /// Only rooms with something new. `badge` says what a list shows.
+    unread: Map<model.Id<model.Room>, model.Unread> = Map.new()
+    notice: notice.Settings = notice.Settings {}
+    /// The open conversation is scrolled to its newest message.
+    newest: bool = true
+    /// The open conversation stays unread, because the person wants it.
+    held: bool = false
+    /// The new messages of the open room began behind this one, when it was opened.
+    line: Option<model.Id<model.Message>> = .None
+
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
     /// Why the last session is over, if somebody or something else ended it.
@@ -107,7 +121,7 @@ pub struct Core {
     /// all the same.
     guard: bool = false
     leaving: Option<str> = .None
-    /// `mac`, `windows`, `linux` or `android`, and whether this is a browser.
+    /// As in `Begin`, and whether this is a browser.
     system: str = "linux"
     browser: bool = false
     toasts: Vec<Toast> = []
@@ -273,6 +287,10 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
+        .Newest { newest } => {
+            c.newest = newest
+            c.news.push(.Newest)
+        }
         .Went { path } => {
             let to = Address.of(path)
             // Back from an open pane closes it for good, also where it would stand by itself.
@@ -285,7 +303,11 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.news.push(.Front)
         }
         .Desk(n) => {
-            if n is .Is(d) { c.desk = .Some(d.clone()) }
+            if n is .Is(d) {
+                // Rows that stand already show a file differently inside the program.
+                if c.desk.is_none() { c.rev += 1 }
+                c.desk = .Some(d.clone())
+            }
             c.news.push(.Desk(move n))
         }
     }
@@ -309,7 +331,10 @@ fn Core.take(mut c: Core, move h: Heard) {
             c.apply(e)
             c.news.push(.Event(move e))
         }
-        .Yes { command, reply } => c.news.push(.Yes { command: move command, reply: move reply })
+        .Yes { command, reply } => {
+            if reply is .Notify(.Counted(u)) { c.note_unread(u) }
+            c.news.push(.Yes { command: move command, reply: move reply })
+        }
         .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
         .SignedOut { why } => {
             c.forget()
@@ -329,6 +354,8 @@ pub fn Core.forget(mut c: Core) {
     c.histories = Map.new()
     c.viewed_as = .None
     c.flags = Map.new()
+    c.unread = Map.new()
+    c.notice = notice.Settings {}
     c.server = .None
     c.room = .None
     c.guard = false
@@ -350,6 +377,9 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
+    c.unread = Map.new()
+    for u in s.notify.unread { c.note_unread(u) }
+    c.notice = notice.Settings { choices: s.notify.choices.clone(), usual: s.notify.usual.clone(), prefs: s.notify.prefs }
     c.realms = Map.new()
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }
@@ -366,6 +396,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
 
 /// What an event changes for all subjects.
 fn Core.apply(mut c: Core, e: model.Event) {
+    c.count(e)
     match e {
         .Account(.Changed(u)) => c.meet(u)
         .Account(.Security) => {}
@@ -416,7 +447,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
-        .Report(_) | .Contact(_) | .Operator(_) => {}
+        .Report(_) | .Notify(_) | .Contact(_) | .Operator(_) => {}
     }
 }
 

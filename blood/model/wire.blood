@@ -47,6 +47,8 @@ pub enum Command {
     Safety(Safety.Command)
     Report(Report.Command)
     Audit(Audit.Command)
+    Notify(Notify.Command)
+    Search(Search.Command)
     Contact(Contact.Command)
     Operator(Operator.Command)
     File(File.Command)
@@ -64,6 +66,8 @@ pub enum Reply {
     Safety(Safety.Reply)
     Report(Report.Reply)
     Audit(Audit.Reply)
+    Notify(Notify.Reply)
+    Search(Search.Reply)
     Contact(Contact.Reply)
     Operator(Operator.Reply)
     File(File.Reply)
@@ -75,6 +79,7 @@ pub enum Event {
     Server(Server.Event)
     Message(Message.Event)
     Report(Report.Event)
+    Notify(Notify.Event)
     Contact(Contact.Event)
     Operator(Operator.Event)
     File(File.Event)
@@ -87,6 +92,7 @@ pub struct Start {
     public: str = ""
     accounts: Account.Start
     servers: Server.Start
+    notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
     /// None for everybody who runs nothing here.
     operator: Option<Operator.Start> = .None

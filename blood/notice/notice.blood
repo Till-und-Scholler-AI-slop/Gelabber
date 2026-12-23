@@ -1,0 +1,121 @@
+/// The settings of one person, and what follows from them for a room.
+namespace notice
+
+@derive(Eq, Show)
+pub struct Settings {
+    choices: Vec<model.Notify.Choice> = []
+    usual: Vec<model.Notify.Usual> = []
+    prefs: model.Notify.Prefs = model.Notify.Prefs {}
+}
+
+/// What holds for a person in one room.
+@derive(Copy, Eq, Show)
+pub struct Rule {
+    level: model.Notify.Level = .All
+    /// Muted until then. Zero when it is not.
+    muted_ms: i64 = 0
+    no_everyone: bool = false
+    /// A direct conversation or a group: every message is for them.
+    direct: bool = false
+}
+
+/// What an entry of a list shows.
+@derive(Copy, Eq, Show)
+pub struct Badge {
+    /// Mentions, and in a direct conversation all messages.
+    count: i64 = 0
+    dot: bool = false
+    /// The dot counts in the title of the window too.
+    outside: bool = false
+}
+
+pub fn Settings.of(s: Settings, place: model.Notify.Place) -> model.Notify.Choice {
+    for c in s.choices { if c.place == place { return c.clone() } }
+    model.Notify.Choice { place: place.clone() }
+}
+
+/// Keeps the setting of a place, or drops one that says nothing.
+pub fn Settings.put(mut s: Settings, choice: model.Notify.Choice) {
+    s.choices.retain { c => c.place != choice.place }
+    if !choice.is_empty() { s.choices.push(choice.clone()) }
+}
+
+pub fn Settings.usual_of(s: Settings, server: model.Id<model.Server>) -> model.Notify.Level {
+    for u in s.usual { if u.server == server { return u.level } }
+    .All
+}
+
+pub fn Settings.put_usual(mut s: Settings, u: model.Notify.Usual) {
+    s.usual.retain { x => x.server != u.server }
+    if u.level != .All { s.usual.push(u.clone()) }
+}
+
+/// The settings that count for a room, the nearest first: its own, its category's, its server's.
+priv fn chain(s: Settings, room: model.Room) -> Vec<model.Notify.Choice> {
+    let out = [s.of(.Room(room.id))].to_vec()
+    if room.parent is .Some(p) { out.push(s.of(.Room(p))) }
+    if room.server is .Some(id) { out.push(s.of(.Server(id))) }
+    out
+}
+
+/// What holds in a room. The nearest level counts. A mute of any place around the room holds, and
+/// the longest of them says until when.
+pub fn Settings.rule(s: Settings, room: model.Room, now_ms: i64) -> Rule {
+    let r = Rule { direct: room.server.is_none() }
+    let level: Option<model.Notify.Level> = .None
+    for c in chain(s, room) {
+        if level.is_none() { level = c.level }
+        if c.muted_ms is .Some(until) && until > now_ms { r.muted_ms = std.num.max(r.muted_ms, until) }
+        if c.no_everyone { r.no_everyone = true }
+    }
+    r.level = level ?? (if room.server is .Some(id) { s.usual_of(id) } else { .All })
+    r
+}
+
+/// The same for a server as a whole.
+pub fn Settings.server_rule(s: Settings, server: model.Id<model.Server>, now_ms: i64) -> Rule {
+    let c = s.of(.Server(server))
+    let until = c.muted_ms ?? 0
+    Rule { level: c.level ?? s.usual_of(server), muted_ms: if until > now_ms { until } else { 0 }, no_everyone: c.no_everyone }
+}
+
+/// Whether somebody going live on this server is told.
+pub fn Settings.wants_lives(s: Settings, server: model.Id<model.Server>, now_ms: i64) -> bool {
+    let r = s.server_rule(server, now_ms)
+    r.muted_ms == 0 && r.level != .Nothing && (s.of(.Server(server)).lives ?? s.prefs.lives)
+}
+
+/// Whether a call that begins in this voice channel is told.
+pub fn Settings.wants_calls(s: Settings, room: model.Room, now_ms: i64) -> bool {
+    let .Some(server) = room.server else { return false }
+    s.of(.Server(server)).calls && s.rule(room, now_ms).muted_ms == 0
+}
+
+/// Whether the message calls this person. `roles` are the ones they have on its server.
+pub fn calls_them(c: model.Message.Calls, who: model.Id<model.User>, roles: Vec<model.Id<model.Role>>, no_everyone: bool) -> bool {
+    if c.people.contains(who) || (!no_everyone && (c.everyone || c.here.contains(who))) { return true }
+    for r in c.roles { if roles.contains(r) { return true } }
+    false
+}
+
+/// What a list shows for a room with something unread.
+pub fn Rule.badge(r: Rule, u: model.Unread) -> Badge {
+    if r.level is .Nothing { return Badge {} }
+    let dot = r.muted_ms == 0 && u.count > 0
+    let count = if r.direct && r.muted_ms == 0 { u.count } else { u.calls }
+    Badge { count, dot, outside: dot && r.level is .All }
+}
+
+/// Whether a new message is announced: popup, sound, system notification, push.
+pub fn Rule.announces(r: Rule, called: bool) -> bool {
+    if r.muted_ms > 0 { return false }
+    match r.level {
+        .All => true
+        .Mentions => called || r.direct
+        .Nothing => false
+    }
+}
+
+pub fn Badge.plus(a: Badge, b: Badge) -> Badge { Badge { count: a.count + b.count, dot: a.dot || b.dot, outside: a.outside || b.outside } }
+
+pub fn Badge.is_empty(b: Badge) -> bool { b.count == 0 && !b.dot }

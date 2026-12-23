@@ -47,9 +47,18 @@ pub enum Msg {
     Flash
     OpenLogs
     Verbose
+    /// In a browser: takes the server's address or a command to the clipboard.
+    Copy { text: str }
 }
 
 impl view.Typed for Msg { fn with_text(move m: Msg, text: str) -> Msg { m } }
+
+const OFFER: str = "desktop.offer"
+/// Once in the life of a browser.
+const OFFERED: str = "desktop.offered"
+const OFFER_MS: i64 = 3_000
+
+const REVEAL: str = "desktop.reveal "
 
 const SEARCH: str = "desktop.search"
 /// After the start there is more urgent work than a search.
@@ -93,6 +102,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .WithSystem => if c.desk is .Some(d) { c.fx.push(.Desk(.AutoStart { on: !(d.auto_start is .On) })) }
         .OpenLogs => c.fx.push(.Desk(.OpenLogs))
         .Verbose => if c.desk is .Some(d) { c.fx.push(.Desk(.VerboseLog { on: !d.log_verbose })) }
+        .Copy { text } => {
+            c.fx.push(.Copy { text: move text })
+            c.say(c.t(lang.COPIED))
+        }
     }
 }
 
@@ -108,20 +121,33 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             // Said again whenever something changes; the first time starts the clock.
             if s.shown is .None && c.chose(AUTO_CHECK, true) { c.fx.push(.After { tag: SEARCH.clone(), ms: FIRST_MS }) }
         }
-        .Timer { tag } => if tag == SEARCH && c.chose(AUTO_CHECK, true) {
-            s.by_hand = false
-            search(mut s, mut c)
+        .Started => if offers(c) && c.kept(OFFERED).is_none() { c.fx.push(.After { tag: OFFER.clone(), ms: OFFER_MS }) }
+        .Timer { tag } => {
+            if tag == SEARCH && c.chose(AUTO_CHECK, true) {
+                s.by_hand = false
+                search(mut s, mut c)
+            }
+            if tag == OFFER && c.session is .In && c.kept(OFFERED).is_none() {
+                c.save(OFFERED, "yes")
+                c.offer(lang.desktop.also(c.language, system_name(c.system)), c.t(lang.desktop.LOOK), OFFER.clone())
+            }
         }
+        .Chosen { tag } => {
+            if tag == OFFER { c.go(.Settings { of: .You, section: SECTION.clone() }) }
+            if tag.starts_with(REVEAL) { c.fx.push(.Desk(.Reveal { path: tag[REVEAL.len()..].clone() })) }
+        }
+        .Event(.Message(.New { message: m, .. })) => if c.desk.is_some() && !c.front && m.author != c.me && c.chose(FLASH, true) && is_direct(c, m.room) { c.fx.push(.Desk(.Flash)) }
         .Desk(.Update(u)) => updated(mut s, u, mut c)
         .Desk(.Link { href }) => follow(mut s, href, mut c)
         .Desk(.Tray(.Quit)) => c.fx.push(.Desk(.Quit))
         .Desk(.Tray(.Open)) => c.fx.push(.Desk(.Raise))
         .Desk(.NotOpened { href }) => c.say(c.t(if href.starts_with("mailto:") { lang.desktop.MAIL_FAILED } else { lang.desktop.BROWSER_FAILED }))
-        .Desk(.Saved { path }) => c.say(lang.desktop.saved(c.language, name_of(path)))
+        .Desk(.Saved { path }) => c.offer(lang.desktop.saved(c.language, name_of(path)), c.t(lang.desktop.IN_FOLDER), "$REVEAL$path")
         .Desk(.NotSaved) => c.say(c.t(lang.desktop.NOT_SAVED))
         .Desk(.NoChooser) => c.say(c.t(lang.desktop.NO_CHOOSER))
         _ => {}
     }
+    c.newer = match waiting(s, c) { .Some(n) => n.version.clone(), .None => "" }
     show(mut s, mut c)
 }
 
@@ -214,7 +240,25 @@ fn follow(mut s: State, href: str, mut c: app.base.Core) {
         return
     }
     s.asks = .None
-    if t.path != "/" { c.say(c.t(lang.desktop.LINK_REFUSED)) }
+    if !opens(t.path) { c.say(c.t(lang.desktop.LINK_REFUSED)) } else if t.path != "/" { c.visit(t.path) }
+}
+
+/// Whether this path is a page that the program has. What runs the instance belongs into the browser.
+pub fn opens(path: str) -> bool {
+    match app.base.Address.of(path).place { .Lost { .. } | .Parts | .Settings { of: .Operator, .. } => false, _ => true }
+}
+
+/// A web address of this server as a link that the program opens by itself.
+pub fn at_home(c: app.base.Core, href: str) -> Option<str> {
+    let .Some(d) = c.desk else { return .None }
+    if !(href.starts_with("https://") || href.starts_with("http://")) || href.len() > LONGEST || host_of(href) != host_of(d.address) { return .None }
+    let rest = href[(href.find("://") catch { NotFound => return .None }) + 3..].clone()
+    let path = rest[(rest.find("/") catch { NotFound => rest.len() })..].clone()
+    if path.starts_with("/api/") || !opens(path) { .None } else { .Some("gelabber://${host_of(href)}$path") }
+}
+
+fn is_direct(c: app.base.Core, room: model.Id<model.Room>) -> bool {
+    match c.room_at(room) { .Some(r) => r.kind is .Direct | .Group, .None => false }
 }
 
 /// Tells the program what tray and taskbar show, if that changed.
