@@ -256,25 +256,25 @@ describe("saving data on uploads", () => {
   it("makes pictures from the photo picker and the camera smaller, not those from Datei", async () => {
     useInterfacePreferences.getState().patch({ uploadSaver: true });
     await renderComposer();
-    const large = await noisePicture(2100, 700);
+    const large = await noisePicture(2100, 70);
     await pick("photos", large);
     await expect.element(page.getByText("foto.jpg")).toBeVisible();
-    await pick("camera", await noisePicture(700, 2100, { name: "kamera.png" }));
+    await pick("camera", await noisePicture(70, 2100, { name: "kamera.png" }));
     await expect.element(page.getByText("kamera.jpg")).toBeVisible();
     await pick("file", large);
     await expect.element(page.getByText("foto.png")).toBeVisible();
     const files = await send();
     expect(await Promise.all(files.map(sizeOf))).toEqual([
-      [2048, 683],
-      [683, 2048],
-      [2100, 700],
+      [2048, 68],
+      [68, 2048],
+      [2100, 70],
     ]);
     expect(files[2]!.size).toBe(large.size);
   });
 
   it("changes nothing until it is switched on", async () => {
     await renderComposer();
-    const large = await noisePicture(2100, 700);
+    const large = await noisePicture(2100, 70);
     await pick("photos", large);
     await expect.element(page.getByText("foto.png")).toBeVisible();
     const [file] = await send();
@@ -293,7 +293,7 @@ describe("saving data on uploads", () => {
         return real(...(args as [Blob]));
       },
     );
-    await pick("photos", await noisePicture(2100, 700));
+    await pick("photos", await noisePicture(2100, 70));
     await expect
       .element(page.getByText("Bilder werden verkleinert …"))
       .toBeVisible();
