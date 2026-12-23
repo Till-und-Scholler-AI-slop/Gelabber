@@ -17,7 +17,9 @@
 //!    on them and their previews cascade). With `deletion_keep_messages`
 //!    only those nobody else reads (`sender_only`) and the lines that they
 //!    joined a server (GEL-138), which hold their name: the rest stays for
-//!    the others, under the tombstone of step 4;
+//!    the others, under the tombstone of step 4. A forum post it opened
+//!    (GEL-272) goes once no message is left in it; with replies of others
+//!    it stays with its title;
 //! 2. its DM channels whose other side is gone or under deletion too, and
 //!    message requests, with both sides' messages; the peer is told the way
 //!    a new DM is announced (`op: "dm"`), so its list reloads without it. A
@@ -558,6 +560,13 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
         }
     }
 
+    let Some((mut tx, _)) = begin(state, user_id).await? else {
+        return Ok(false);
+    };
+    let posts = crate::forums::posts::remove_empty(&mut tx, user_id, None).await?;
+    tx.commit().await?;
+    crate::forums::posts::announce_removed(state, &posts).await;
+
     // 2. DM channels nobody stays in, and message requests, one per
     // transaction.
     loop {
@@ -597,7 +606,7 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
             delivery::enqueue_dm(&mut tx, peer, channel_id).await?;
         }
         tx.commit().await?;
-        state.gateway.drop_channel_log(channel_id).await;
+        state.gateway.drop_channel_logs(&[channel_id]).await;
         state
             .gateway
             .announce_recheck(Recheck::Channel(channel_id))
@@ -773,11 +782,12 @@ const TOMBSTONE_KEEPS: &[&str] = &[
 ];
 
 /// The references to `users` that stay on a tombstone, as
-/// `(table, column)`: kept messages and their files, the memberships of
+/// `(table, column)`: kept messages, posts and their files, the memberships of
 /// kept DMs, and the owner of a server, which an account under deletion
 /// never is ([`mark_deleted`]).
 pub const KEPT_REFERENCES: &[(&str, &str)] = &[
     ("messages", "author_id"),
+    ("posts", "author_id"),
     ("attachments", "uploader_id"),
     ("channel_members", "user_id"),
     ("servers", "owner_id"),

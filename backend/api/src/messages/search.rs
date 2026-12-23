@@ -1,6 +1,8 @@
 //! PostgreSQL full-text search in one conversation, and in all of a server
 //! or all of the caller's DMs (GEL-137), by words and by filters (GEL-141).
+//! A forum (GEL-272) is searched through its posts, their titles included.
 
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use axum::{
@@ -11,11 +13,11 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Postgres, QueryBuilder};
+use sqlx::{FromRow, PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use super::{
-    Bound, Message, MessagePage, MessageRow, messaging_channel,
+    Bound, Message, MessagePage, MessageRow, MessagingChannel, forwards, messaging_channel,
     replies::{self, Reader},
     resolve_bound,
     search_words::Words,
@@ -25,9 +27,11 @@ use crate::{
     attachments,
     auth::session::CurrentUser,
     error::{ApiError, FieldErrors},
+    forums::posts,
+    knows::Knows,
     path::Id,
     previews,
-    servers::membership,
+    servers::{channel::ChannelKind, membership},
     state::AppState,
 };
 
@@ -43,6 +47,8 @@ const COUNTED: usize = 1001;
 /// How many messages at the end the page starts from are looked through when
 /// there are more hits than are counted.
 const WINDOW: i64 = 5000;
+/// The most posts a search finds by their title.
+const TITLES: i64 = 25;
 
 #[derive(Deserialize)]
 struct SearchParams {
@@ -195,32 +201,142 @@ struct SearchPage {
     /// for more than 1000.
     #[serde(skip_serializing_if = "Option::is_none")]
     total: Option<usize>,
-    /// The words of these messages that the search matched, in lower case.
+    /// The words of these messages and titles that the search matched, in
+    /// lower case.
     matched: Vec<String>,
+    /// The posts whose title has the words, the last active first, on the
+    /// first page of a search whose filters a title can meet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    posts: Vec<posts::Card>,
+    /// The posts that hold some of `messages`, by channel id.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    places: HashMap<Uuid, Place>,
+}
+
+#[derive(Serialize, FromRow)]
+struct Place {
+    #[serde(skip)]
+    id: Uuid,
+    forum_id: Uuid,
+    title: String,
 }
 
 async fn in_channel(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
+    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let reader = access.reader(user.id);
-    across(&state.db, &[channel_id], &[], params.checked()?, reader).await
+    let search = params.checked()?;
+    if let MessagingChannel::Server { channel, .. } = &access
+        && channel.kind == ChannelKind::Forum
+    {
+        knows.require_forums()?;
+        let page = in_forums(&state.db, Vec::new(), &[channel_id], &search, reader).await?;
+        return Ok(told(page, knows));
+    }
+    let page = across(&state.db, &[channel_id], &[], &search, reader).await?;
+    Ok(told(page, knows))
+}
+
+/// The hits in `channels` and in the posts of `forums`, all of which
+/// `reader` reads, and the posts whose title is one.
+async fn in_forums(
+    db: &PgPool,
+    mut channels: Vec<Uuid>,
+    forums: &[Uuid],
+    search: &Search,
+    reader: Reader,
+) -> Result<Json<SearchPage>, ApiError> {
+    if !forums.is_empty() {
+        let posts: Vec<Uuid> =
+            sqlx::query_scalar("SELECT channel_id FROM posts WHERE forum_id = ANY($1)")
+                .bind(forums)
+                .fetch_all(db)
+                .await?;
+        channels.extend(posts);
+    }
+    let mut found = across(db, &channels, &[], search, reader).await?;
+    if forums.is_empty() {
+        return Ok(found);
+    }
+    let within: Vec<Uuid> = found.page.messages.iter().map(|m| m.channel_id).collect();
+    let places: Vec<Place> = sqlx::query_as(
+        "SELECT id, parent_id AS forum_id, name AS title FROM channels \
+         WHERE id = ANY($1) AND parent_id IS NOT NULL",
+    )
+    .bind(&within)
+    .fetch_all(db)
+    .await?;
+    found.places = places.into_iter().map(|place| (place.id, place)).collect();
+    titled(db, forums, search, reader, &mut found).await?;
+    Ok(found)
+}
+
+/// Puts the posts of `forums` whose title has the words on the first page of
+/// a search that asks for nothing only a message has.
+async fn titled(
+    db: &PgPool,
+    forums: &[Uuid],
+    search: &Search,
+    reader: Reader,
+    found: &mut SearchPage,
+) -> Result<(), ApiError> {
+    let Some(q) = &search.q else {
+        return Ok(());
+    };
+    if search.cursor.is_some() || search.mentions.is_some() || !search.has.is_empty() {
+        return Ok(());
+    }
+    let words = Words::read(db, q).await?;
+    let mut sql = QueryBuilder::new(
+        "SELECT p.channel_id FROM channels c JOIN posts p ON p.channel_id = c.id \
+         WHERE c.kind = 'post' AND p.forum_id = ANY(",
+    );
+    sql.push_bind(forums).push(") AND ");
+    words.push(&mut sql, "c.name");
+    for (condition, at) in [
+        (" AND p.created_at >= ", reader.from),
+        (" AND p.created_at >= ", search.since),
+        (" AND p.created_at < ", search.until),
+    ] {
+        if let Some(at) = at {
+            sql.push(condition).push_bind(at);
+        }
+    }
+    if let Some(author) = search.author {
+        sql.push(" AND p.author_id = ").push_bind(author);
+    }
+    sql.push(" ORDER BY p.last_activity_at DESC, p.channel_id LIMIT ")
+        .push_bind(TITLES);
+    let ids: Vec<Uuid> = sql.build_query_scalar().fetch_all(db).await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    found.posts = posts::cards(db, reader, &ids).await?;
+    let titles = found.posts.iter().map(posts::Card::title);
+    let mut matched = words.matched_in(db, titles).await?;
+    matched.retain(|word| !found.matched.contains(word));
+    found.matched.append(&mut matched);
+    Ok(())
 }
 
 /// Every channel of the server the caller sees, the chats of its voice
-/// channels included.
+/// channels and the posts of its forums included.
 async fn in_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
-    let channels: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM channels WHERE server_id=$1 AND channel_visible_to(id,$2)",
+    let visible: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT id, kind='forum' FROM channels
+         WHERE server_id=$1 AND parent_id IS NULL AND channel_visible_to(id,$2)",
     )
     .bind(server_id)
     .bind(user.id)
@@ -230,7 +346,18 @@ async fn in_server(
         id: user.id,
         from: member.history_from(),
     };
-    across(&state.db, &channels, &[], params.checked()?, reader).await
+    let of_kind = |forum: bool| {
+        let of_kind = visible.iter().filter(move |(_, is)| *is == forum);
+        of_kind.map(|(id, _)| *id).collect::<Vec<Uuid>>()
+    };
+    let forums = if knows.forums {
+        of_kind(true)
+    } else {
+        Vec::new()
+    };
+    let search = params.checked()?;
+    let page = in_forums(&state.db, of_kind(false), &forums, &search, reader).await?;
+    Ok(told(page, knows))
 }
 
 /// The caller's DMs as their list shows them: a request someone sent them is
@@ -239,6 +366,7 @@ async fn in_server(
 async fn in_dms(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let rows: Vec<(Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(
@@ -260,7 +388,14 @@ async fn in_dms(
         id: user.id,
         from: None,
     };
-    across(&state.db, &channels, &joined, params.checked()?, reader).await
+    let page = across(&state.db, &channels, &joined, &params.checked()?, reader).await?;
+    Ok(told(page, knows))
+}
+
+/// The hits as the caller's client is told them ([`forwards::tell`]).
+fn told(mut page: Json<SearchPage>, knows: Knows) -> Json<SearchPage> {
+    forwards::tell(&mut page.page.messages, knows);
+    page
 }
 
 /// The newest messages of `channel` before `before` with a link in the text
@@ -283,7 +418,7 @@ pub(super) async fn with_link(
         cursor: before,
         limit,
     };
-    Ok(across(db, &[channel], &[], search, reader).await?.0.page)
+    Ok(across(db, &[channel], &[], &search, reader).await?.0.page)
 }
 
 /// The condition that `reader` reads the words in message `m`: an author who
@@ -400,7 +535,7 @@ async fn across(
     db: &PgPool,
     channels: &[Uuid],
     joined: &Joined,
-    search: Search,
+    search: &Search,
     reader: Reader,
 ) -> Result<Json<SearchPage>, ApiError> {
     let words = match &search.q {
@@ -417,7 +552,7 @@ async fn across(
     let query = HitQuery {
         channels,
         joined,
-        search: &search,
+        search,
         words: words.as_ref(),
         reader,
         cursor,
@@ -455,6 +590,8 @@ async fn across(
         page: MessagePage { messages, has_more },
         total,
         matched,
+        posts: Vec::new(),
+        places: HashMap::new(),
     }))
 }
 

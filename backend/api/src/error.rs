@@ -202,6 +202,10 @@ pub enum ApiError {
     /// 409: the channel pins as many messages as allowed
     /// (`messages::pins::MAX`).
     PinsFull,
+    /// 409: a moderator closed the post (GEL-272), it takes no replies.
+    PostClosed,
+    /// 409: the forum has as many tags as allowed (`forums::tags::MAX`).
+    ForumTagsFull,
     /// 409: this browser has as many accounts signed in as allowed
     /// (`auth::accounts::MAX_ACCOUNTS`, GEL-281).
     AccountsFull,
@@ -377,6 +381,8 @@ impl ApiError {
             Self::GifFavouritesFull => "gif_favourites_full",
             Self::ScheduledFull => "scheduled_full",
             Self::PinsFull => "pins_full",
+            Self::PostClosed => "post_closed",
+            Self::ForumTagsFull => "forum_tags_full",
             Self::BookmarksFull => "bookmarks_full",
             Self::EventsFull => "events_full",
             Self::AccountsFull => "accounts_full",
@@ -454,6 +460,8 @@ impl ApiError {
             | Self::GifFavouritesFull
             | Self::ScheduledFull
             | Self::PinsFull
+            | Self::PostClosed
+            | Self::ForumTagsFull
             | Self::BookmarksFull
             | Self::EventsFull => StatusCode::CONFLICT,
             Self::AccountsFull => StatusCode::CONFLICT,
@@ -568,6 +576,8 @@ impl ApiError {
                 "You already have 25 scheduled messages. Send or delete one first."
             }
             Self::PinsFull => "This channel already has 50 pinned messages. Unpin one first.",
+            Self::PostClosed => "This post is closed and takes no replies.",
+            Self::ForumTagsFull => "This forum already has 20 tags. Delete one first.",
             Self::BookmarksFull => "You can save up to 500 messages. Remove some first.",
             Self::EventsFull => "This server already plans 100 events. Cancel one first.",
             Self::AccountsFull => "As many accounts as allowed are signed in here.",
@@ -876,6 +886,8 @@ mod tests {
             ApiError::GifFavouritesFull,
             ApiError::ScheduledFull,
             ApiError::PinsFull,
+            ApiError::PostClosed,
+            ApiError::ForumTagsFull,
             ApiError::BookmarksFull,
             ApiError::EventsFull,
         ] {

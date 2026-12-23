@@ -524,7 +524,8 @@ pub async fn gate(
         )
     } else {
         let upload = is_upload(request.method(), path);
-        let message = request.method() == Method::POST && path.ends_with("/messages");
+        let message = request.method() == Method::POST
+            && (path.ends_with("/messages") || path.ends_with("/posts"));
         let raw = cookies::get(request.headers(), SESSION_COOKIE)
             .filter(|raw| crate::token::is_valid(raw));
         let mut resolved = None;

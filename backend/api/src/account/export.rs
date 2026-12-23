@@ -44,10 +44,12 @@
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
 //!   `reactions.json`, `poll_votes.json`, which messages they saved in
 //!   `bookmarks.json` (GEL-120), and which they pinned and when they last
-//!   opened a pin list in `pins.json` (GEL-673), and the DMs they pinned
-//!   or closed in their list in `dm_list.json` (GEL-282). A call they
-//!   started is a message of theirs (GEL-322); the calls of others that
-//!   they missed are in `missed_calls.json`;
+//!   opened a pin list in `pins.json` (GEL-673), the forum posts they
+//!   follow in `followed_posts.json` (GEL-272), and the DMs they pinned
+//!   or closed in their list in `dm_list.json` (GEL-282). A post they opened
+//!   is a channel there, with its title. A call they started is a message of
+//!   theirs (GEL-322); the calls of others that they missed are in
+//!   `missed_calls.json`;
 //! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
@@ -687,6 +689,11 @@ struct ChannelRow {
     server_name: Option<String>,
     peer_id: Option<Uuid>,
     peer_name: Option<String>,
+    /// A post's forum.
+    forum_id: Option<Uuid>,
+    forum_name: Option<String>,
+    /// When the person opened the post; none for someone else's.
+    opened_at: Option<DateTime<Utc>>,
     /// A group's members while the person is one of them (GEL-311).
     members: Option<sqlx::types::Json<serde_json::Value>>,
 }
@@ -827,6 +834,7 @@ impl Archive {
             self.poll_votes()?;
             self.bookmarks()?;
             self.pins()?;
+            self.followed_posts()?;
             self.dm_list()?;
             self.missed_calls()?;
         }
@@ -1140,8 +1148,8 @@ impl Archive {
         self.bytes(&format!("{name}.{extension}"), &bytes)
     }
 
-    /// Every channel the person wrote in, and every group they are a member
-    /// of (GEL-707): the files they sent there and one entry with their
+    /// Every channel the person wrote in, every post they opened (GEL-272),
+    /// and every group they are a member of (GEL-707): the files they sent there and one entry with their
     /// messages, each if the request chose it.
     fn channels(&mut self) -> Result<(), ApiError> {
         let user_id = self.user_id;
@@ -1149,6 +1157,8 @@ impl Archive {
         let channels: Vec<Uuid> = self.wait(
             sqlx::query_scalar(
                 "SELECT channel_id FROM messages WHERE author_id = $1 \
+                 UNION \
+                 SELECT channel_id FROM posts WHERE author_id = $1 \
                  UNION \
                  SELECT m.channel_id FROM channel_members m \
                  JOIN channels c ON c.id = m.channel_id AND c.kind = 'group' \
@@ -1172,6 +1182,9 @@ impl Archive {
                 sqlx::query_as(
                     "SELECT c.id, c.name, c.kind, s.id AS server_id, s.name AS server_name, \
                             peer.id AS peer_id, peer.name AS peer_name, \
+                            f.id AS forum_id, f.name AS forum_name, \
+                            (SELECT p.created_at FROM posts p \
+                              WHERE p.channel_id = c.id AND p.author_id = $2) AS opened_at, \
                             CASE WHEN c.kind = 'group' AND EXISTS ( \
                                      SELECT 1 FROM channel_members me \
                                      WHERE me.channel_id = c.id AND me.user_id = $2) \
@@ -1183,6 +1196,7 @@ impl Archive {
                                        WHERE g.channel_id = c.id) END AS members \
                      FROM channels c \
                      LEFT JOIN servers s ON s.id = c.server_id \
+                     LEFT JOIN channels f ON f.id = c.parent_id \
                      LEFT JOIN LATERAL ( \
                          SELECT u.id, u.name FROM channel_members p JOIN users u ON u.id = p.user_id \
                          WHERE c.kind = 'dm' AND p.channel_id = c.id AND p.user_id <> $2 \
@@ -1216,6 +1230,14 @@ impl Archive {
                 "server": server,
                 "peer": peer,
             });
+            // A post's name is its title; `opened_at` says that the person
+            // gave it.
+            if let Some((id, name)) = channel.forum_id.zip(channel.forum_name) {
+                about["forum"] = json!({ "id": id, "name": name });
+                if let Some(at) = channel.opened_at {
+                    about["opened_at"] = json!(at);
+                }
+            }
             // A group names its members (GEL-311), and only to a member:
             // who left it learns neither its name nor its members now.
             if channel.kind == "group" {
@@ -1290,9 +1312,12 @@ impl Archive {
     /// it.
     fn scheduled_messages(&mut self) -> Result<(), ApiError> {
         let db = self.db.clone();
-        let scheduled =
-            self.handle
-                .block_on(crate::messages::scheduled::load(&db, self.user_id, None))?;
+        let scheduled = self.handle.block_on(crate::messages::scheduled::load(
+            &db,
+            self.user_id,
+            None,
+            true,
+        ))?;
         let mut copied = HashSet::new();
         if self.options.files {
             let files: Vec<StoredFile> = self.wait(
@@ -1406,6 +1431,25 @@ impl Archive {
             .fetch_all(&db),
         )?;
         self.json("pins.json", &json!({ "pins": pins, "views": views }))
+    }
+
+    /// `followed_posts.json`, only if there is any: the posts the person
+    /// follows, by id, or stopped following (GEL-272).
+    fn followed_posts(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let posts: Vec<FollowedPostRow> = self.wait(
+            sqlx::query_as(
+                "SELECT f.post_id, p.forum_id, f.server_id, f.following \
+                 FROM post_follows f JOIN posts p ON p.channel_id = f.post_id \
+                 WHERE f.user_id = $1 ORDER BY f.server_id, p.forum_id, f.post_id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        if posts.is_empty() {
+            return Ok(());
+        }
+        self.json("followed_posts.json", &posts)
     }
 
     /// `dm_list.json`, only if there is any: the DMs and groups the person
@@ -1593,6 +1637,15 @@ struct BookmarkRow {
     channel_id: Option<Uuid>,
     remind_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
+}
+
+/// One entry of `followed_posts.json`.
+#[derive(Serialize, FromRow)]
+struct FollowedPostRow {
+    post_id: Uuid,
+    forum_id: Uuid,
+    server_id: Uuid,
+    following: bool,
 }
 
 /// One entry of `pins` in `pins.json`.

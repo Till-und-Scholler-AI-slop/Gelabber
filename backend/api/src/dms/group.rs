@@ -394,7 +394,7 @@ pub(crate) async fn leave_in(
 /// group, and a group that is gone loses its event log.
 pub(crate) async fn after_leaving(state: &AppState, left: Left) {
     if left.deleted {
-        state.gateway.drop_channel_log(left.channel).await;
+        state.gateway.drop_channel_logs(&[left.channel]).await;
         state
             .gateway
             .announce_recheck(Recheck::Channel(left.channel))

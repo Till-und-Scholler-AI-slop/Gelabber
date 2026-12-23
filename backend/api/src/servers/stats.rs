@@ -25,6 +25,7 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::directory::{self, validate::JoinMode};
 use crate::error::ApiError;
+use crate::knows::Knows;
 use crate::path::Id;
 use crate::servers::channel::{self, Channel, ChannelKind};
 use crate::servers::membership;
@@ -189,7 +190,8 @@ struct Week {
 #[derive(Debug, Serialize)]
 struct Busy {
     channel_id: Uuid,
-    /// Messages of a text channel, minutes of a voice channel.
+    /// Messages of a text channel or of a forum's posts, minutes of a voice
+    /// channel.
     count: Count,
 }
 
@@ -201,6 +203,7 @@ struct Stats {
     weeks: Vec<Week>,
     /// The server takes requests to join, or got some in these weeks.
     takes_requests: bool,
+    /// Forums (GEL-272) among them.
     text_channels: Vec<Busy>,
     voice_channels: Vec<Busy>,
 }
@@ -216,6 +219,7 @@ async fn stats(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    knows: Knows,
 ) -> Result<Json<Stats>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
     member.require(Permission::ManageServer)?;
@@ -239,12 +243,13 @@ async fn stats(
     .fetch_all(&state.db)
     .await?;
     let sums: HashMap<Uuid, ChannelSums> = sqlx::query_as::<_, ChannelSums>(concat!(
-        "SELECT w.channel_id, SUM(w.messages)::bigint AS messages, \
+        "SELECT COALESCE(c.parent_id, c.id) AS channel_id, \
+                SUM(w.messages)::bigint AS messages, \
                 SUM(w.voice_ms)::bigint AS voice_ms \
          FROM channels c JOIN channel_stats_weekly w ON w.channel_id = c.id \
          WHERE c.server_id = $1 AND w.week > ",
         this_week!(),
-        " - 7 * $2 GROUP BY w.channel_id"
+        " - 7 * $2 GROUP BY COALESCE(c.parent_id, c.id)"
     ))
     .bind(server_id)
     .bind(CHANNEL_WEEKS)
@@ -256,6 +261,8 @@ async fn stats(
     let mut channels = channel::list_channels(&state.db, server_id).await?;
     // Idle members are moved to the AFK channel: time there is no activity.
     channels.retain(|channel| member.sees(channel) && !member.is_afk_channel(channel.id));
+    // remove in v0.33 (`crate::knows`).
+    channels.retain(|channel| knows.forums || channel.kind != ChannelKind::Forum);
     let takes_requests = member.server.join_approval
         || weeks.iter().any(|week| week.requests > Count(0))
         || directory::shown_join_mode(&state, server_id).await? == Some(JoinMode::Request);
@@ -263,24 +270,24 @@ async fn stats(
         since,
         weeks,
         takes_requests,
-        text_channels: busiest(&channels, ChannelKind::Text, |id| {
+        text_channels: busiest(&channels, &[ChannelKind::Text, ChannelKind::Forum], |id| {
             sums.get(&id).map_or(0, |sums| sums.messages)
         }),
         // A started minute counts, as a short call would else be none.
-        voice_channels: busiest(&channels, ChannelKind::Voice, |id| {
+        voice_channels: busiest(&channels, &[ChannelKind::Voice], |id| {
             sums.get(&id)
                 .map_or(0, |sums| (sums.voice_ms + MINUTE_MS - 1) / MINUTE_MS)
         }),
     }))
 }
 
-/// The [`TOP`] channels of `kind` by `count`, without unused ones. Those
+/// The [`TOP`] channels of `kinds` by `count`, without unused ones. Those
 /// with a number that is not told keep the channel list's order, which
 /// tells nothing about them.
-fn busiest(channels: &[Channel], kind: ChannelKind, count: impl Fn(Uuid) -> i64) -> Vec<Busy> {
+fn busiest(channels: &[Channel], kinds: &[ChannelKind], count: impl Fn(Uuid) -> i64) -> Vec<Busy> {
     let mut busy: Vec<Busy> = channels
         .iter()
-        .filter(|channel| channel.kind == kind)
+        .filter(|channel| kinds.contains(&channel.kind))
         .map(|channel| Busy {
             channel_id: channel.id,
             count: Count(count(channel.id)),

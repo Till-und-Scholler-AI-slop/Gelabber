@@ -611,6 +611,9 @@ mod tests {
             user_limit: None,
             audio_quality: Default::default(),
             topic: None,
+            parent_id: None,
+            require_tag: false,
+            tags: Default::default(),
         }
     }
 

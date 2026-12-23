@@ -36,6 +36,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{ReminderNotice, UserFrame};
 use crate::i18n::{Locale, Starter};
 use crate::json::Body;
+use crate::knows::Knows;
 use crate::path::Id;
 use crate::previews;
 use crate::push;
@@ -79,6 +80,16 @@ macro_rules! mark_columns {
     };
 }
 
+/// SQL condition on bookmark `bookmarks`: a client that does not know
+/// forums (`$2` false) hears of no bookmark of a post's message (GEL-272;
+/// remove in v0.33).
+macro_rules! listed_for {
+    () => {
+        "($2 OR NOT EXISTS (SELECT 1 FROM messages lm JOIN channels lc ON lc.id = lm.channel_id \
+                            WHERE lm.id = bookmarks.message_id AND lc.kind = 'post'))"
+    };
+}
+
 #[derive(Serialize)]
 struct Marks {
     marks: Vec<Mark>,
@@ -87,13 +98,17 @@ struct Marks {
 async fn marks(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
 ) -> Result<Json<Marks>, ApiError> {
     let marks = sqlx::query_as(concat!(
         "SELECT ",
         mark_columns!(),
-        " FROM bookmarks WHERE user_id = $1 ORDER BY created_at DESC, message_id"
+        " FROM bookmarks WHERE user_id = $1 AND ",
+        listed_for!(),
+        " ORDER BY created_at DESC, message_id"
     ))
     .bind(user.id)
+    .bind(knows.forums)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(Marks { marks }))
@@ -141,6 +156,9 @@ struct Place {
     channel_starter_key: Option<Starter>,
     #[sqlx(try_from = "String")]
     channel_kind: ChannelKind,
+    /// Of a post (GEL-272), whose title is `channel_name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forum_name: Option<String>,
     /// When the caller joined the group (GEL-311): they read from then on.
     /// None elsewhere.
     #[serde(skip)]
@@ -162,16 +180,21 @@ struct SavedRow {
 async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
 ) -> Result<Json<Bookmarks>, ApiError> {
     let rows: Vec<BookmarkRow> = sqlx::query_as(concat!(
         "SELECT ",
         mark_columns!(),
-        ", created_at FROM bookmarks WHERE user_id = $1 ORDER BY created_at DESC, message_id"
+        ", created_at FROM bookmarks WHERE user_id = $1 AND ",
+        listed_for!(),
+        " ORDER BY created_at DESC, message_id"
     ))
     .bind(user.id)
+    .bind(knows.forums)
     .fetch_all(&state.db)
     .await?;
     let mut saved = readable(&state, user.id).await?;
+    super::forwards::tell(saved.values_mut().map(|saved| &mut saved.message), knows);
     let bookmarks = rows
         .into_iter()
         .map(|row| Bookmark {
@@ -191,6 +214,7 @@ async fn readable(state: &AppState, user: Uuid) -> Result<HashMap<Uuid, Saved>, 
         message_columns!("1"),
         ", c.server_id, s.name AS server_name, c.name AS channel_name, \
            c.starter_key AS channel_starter_key, c.kind AS channel_kind, \
+           (SELECT f.name FROM channels f WHERE f.id = c.parent_id) AS forum_name, \
            peer.id AS peer_id, peer.name AS peer_name, peer.avatar_url AS peer_avatar_url, \
            peer.deleted_at IS NOT NULL AS peer_deleted, \
            (SELECT g.joined_at FROM channel_members g \
@@ -401,6 +425,16 @@ async fn changed(state: &AppState, user: Uuid, reminder: Option<ReminderNotice>)
     crate::dms::publish(state, user, UserFrame::Bookmarks { n: reminder }).await;
 }
 
+/// [`changed`] for a reminder of a post's message: a client that does not
+/// know forums does not list it, so it hears nothing (remove in v0.33,
+/// `crate::knows`).
+async fn reminded_in_post(state: &AppState, user: Uuid, reminder: ReminderNotice) {
+    let frame = UserFrame::Bookmarks { n: Some(reminder) };
+    if let Err(error) = state.gateway.publish_post_user(user, &frame).await {
+        tracing::debug!(error = error.code(), "user frame not published");
+    }
+}
+
 pub fn start(state: AppState) {
     let Some(every) = state.workers.reminders else {
         return;
@@ -468,14 +502,19 @@ impl Due {
         if !claimed {
             return Ok(());
         }
-        changed(state, self.user_id, notice.clone()).await;
-        if let Some(notice) = notice {
+        match &notice {
+            Some((notice, true)) => reminded_in_post(state, self.user_id, notice.clone()).await,
+            Some((notice, false)) => changed(state, self.user_id, Some(notice.clone())).await,
+            None => changed(state, self.user_id, None).await,
+        }
+        if let Some((notice, _)) = notice {
             push::reminder::announce(state, self.user_id, notice);
         }
         Ok(())
     }
 
-    async fn notice(&self, state: &AppState) -> Result<Option<ReminderNotice>, ApiError> {
+    /// The notice, and whether its message is in a post.
+    async fn notice(&self, state: &AppState) -> Result<Option<(ReminderNotice, bool)>, ApiError> {
         let (access, message) = match message_for(&state.db, self.message_id, self.user_id).await {
             Ok(read) => read,
             Err(err @ ApiError::Internal(_)) => return Err(err),
@@ -487,7 +526,8 @@ impl Due {
             }
             MessagingChannel::Dm { .. } | MessagingChannel::Group { .. } => (None, false),
         };
-        Ok(Some(ReminderNotice {
+        let in_post = access.post().is_some();
+        let notice = ReminderNotice {
             id: Uuid::new_v4(),
             message: message.id,
             channel: message.channel_id,
@@ -496,7 +536,8 @@ impl Due {
             excerpt: push::excerpt(state, &message, server, self.locale).await?,
             from: message.author,
             at: Utc::now(),
-        }))
+        };
+        Ok(Some((notice, in_post)))
     }
 }
 

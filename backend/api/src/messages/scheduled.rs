@@ -35,8 +35,8 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{
-    Author, CreateBody, MessagingChannel, Written, check_draft, messaging_channel, send_message,
-    validate, voice_stands_alone,
+    Author, CreateBody, MessagingChannel, Sending, Written, check_draft, messaging_channel,
+    send_message, validate, voice_stands_alone,
 };
 use crate::attachments::{self, Attachment};
 use crate::auth::session::CurrentUser;
@@ -45,6 +45,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::UserFrame;
 use crate::i18n::Starter;
 use crate::json::Body;
+use crate::knows::Knows;
 use crate::limits;
 use crate::path::Id;
 use crate::state::{AppState, Worker};
@@ -126,6 +127,7 @@ fn verdict(err: &ApiError) -> Verdict {
         ApiError::Forbidden(_)
         | ApiError::TimedOut { .. }
         | ApiError::RulesNotAccepted
+        | ApiError::PostClosed
         | ApiError::WaitingPeriod { .. } => Failure::NoPermission,
         ApiError::Blocked => Failure::Blocked,
         ApiError::PeerDeleted => Failure::PeerDeleted,
@@ -160,6 +162,10 @@ pub enum Target {
         /// Only while the author sees the channel, as `Channel::starter_key`.
         #[serde(skip_serializing_if = "Option::is_none")]
         channel_starter_key: Option<Starter>,
+        /// Of a post (GEL-272), whose title is `channel_name`; only while
+        /// the author sees it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        forum_name: Option<String>,
     },
     /// `peer` is `None` once the direct message is gone.
     Dm { peer: Option<Author> },
@@ -191,6 +197,7 @@ struct Row {
     server_name: Option<String>,
     channel_name: Option<String>,
     channel_starter_key: Option<Starter>,
+    forum_name: Option<String>,
     peer_id: Option<Uuid>,
     peer_name: Option<String>,
     peer_avatar_url: Option<String>,
@@ -215,6 +222,7 @@ impl Row {
                 server_name,
                 channel_name,
                 channel_starter_key: self.channel_starter_key,
+                forum_name: self.forum_name,
             },
             _ => Target::Dm {
                 peer: self.peer_id.map(|id| Author {
@@ -240,16 +248,19 @@ impl Row {
 }
 
 /// The scheduled messages of `author_id`, or only `id`, by their time.
+/// Without `forums` (a client that does not know them, `crate::knows`;
+/// remove in v0.33) none for a post.
 pub(crate) async fn load(
     db: &PgPool,
     author_id: Uuid,
     id: Option<Uuid>,
+    forums: bool,
 ) -> Result<Vec<Scheduled>, ApiError> {
     let rows = sqlx::query_as::<_, Row>(
         "SELECT s.id, s.channel_id, seen.server_id, \
                 COALESCE(seen.server_name, s.server_name) AS server_name, \
                 COALESCE(seen.channel_name, s.channel_name) AS channel_name, \
-                seen.starter_key AS channel_starter_key, \
+                seen.starter_key AS channel_starter_key, seen.forum_name, \
                 peer.id AS peer_id, peer.name AS peer_name, peer.avatar_url AS peer_avatar_url, \
                 peer.deleted_at IS NOT NULL AS peer_deleted, \
                 g.id IS NOT NULL AS in_group, \
@@ -260,8 +271,9 @@ pub(crate) async fn load(
          FROM scheduled_messages s \
          LEFT JOIN LATERAL ( \
              SELECT v.id AS server_id, v.name AS server_name, c.name AS channel_name, \
-                    c.starter_key \
-             FROM channels c JOIN servers v ON v.id = c.server_id \
+                    c.starter_key, f.name AS forum_name \
+             FROM channels c LEFT JOIN channels f ON f.id = c.parent_id \
+             JOIN servers v ON v.id = c.server_id \
              JOIN server_members me ON me.server_id = v.id AND me.user_id = s.author_id \
              WHERE c.id = s.channel_id AND channel_visible_to(c.id, s.author_id) \
          ) seen ON true \
@@ -271,10 +283,12 @@ pub(crate) async fn load(
              AND m.channel_id = s.channel_id AND m.user_id <> s.author_id \
          LEFT JOIN users peer ON peer.id = m.user_id \
          WHERE s.author_id = $1 AND ($2::uuid IS NULL OR s.id = $2) \
+           AND ($3 OR seen.forum_name IS NULL) \
          ORDER BY s.send_at, s.created_at, s.id",
     )
     .bind(author_id)
     .bind(id)
+    .bind(forums)
     .fetch_all(db)
     .await?;
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
@@ -289,7 +303,7 @@ pub(crate) async fn load(
 }
 
 async fn load_one(db: &PgPool, author_id: Uuid, id: Uuid) -> Result<Scheduled, ApiError> {
-    load(db, author_id, Some(id))
+    load(db, author_id, Some(id), true)
         .await?
         .pop()
         .ok_or(ApiError::NotFound)
@@ -304,9 +318,10 @@ struct ScheduledList {
 async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
 ) -> Result<Json<ScheduledList>, ApiError> {
     Ok(Json(ScheduledList {
-        messages: load(&state.db, user.id, None).await?,
+        messages: load(&state.db, user.id, None, knows.forums).await?,
         max: MAX,
     }))
 }
@@ -537,7 +552,7 @@ async fn changed(state: &AppState, author_id: Uuid) {
 
 /// A scheduled message on its way out, as it was read.
 #[derive(Debug, FromRow)]
-pub(super) struct Due {
+pub(crate) struct Due {
     pub(super) id: Uuid,
     author_id: Uuid,
     channel_id: Option<Uuid>,
@@ -603,7 +618,7 @@ impl Due {
             access,
             own_host,
             body,
-            Some(self),
+            Sending::Scheduled(self),
         )
         .await?;
         info!(scheduled_id = %self.id, message_id = %written.message.id, "scheduled message sent");

@@ -159,6 +159,8 @@ impl StarterLayout {
                             user_limit: None,
                             audio_quality: AudioQuality::default(),
                             topic: None,
+                            require_tag: false,
+                            tags: Vec::new(),
                             access: Access::default(),
                         }
                     })

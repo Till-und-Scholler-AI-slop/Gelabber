@@ -2020,3 +2020,51 @@ async fn the_archive_holds_the_events(pool: PgPool) {
     assert_eq!(built(&state, uuid(lena.user_id())).await, "ready");
     assert!(!download(&mut lena).await.contains_key("events.json"));
 }
+
+/// GEL-272: a post's title is what its author wrote, so it is there also
+/// when they deleted the post's first message.
+#[sqlx::test]
+async fn the_archive_holds_the_opened_and_the_followed_posts(pool: PgPool) {
+    let state = without_worker(pool);
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Team" })),
+        )
+        .await;
+    let server = id_of(&res.body);
+    let mut create = async |path: String, body: Value| {
+        let knows = |request: &mut axum::http::request::Builder| {
+            let known = std::mem::take(request);
+            *request = known.header("x-gelabber-knows", "forums");
+        };
+        let res = ada.send_with(Method::POST, &path, Some(body), knows).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{path}: {}", res.body);
+        res.body
+    };
+    let forum = json!({ "name": "hilfe", "kind": "forum" });
+    let forum = id_of(&create(format!("/api/servers/{server}/channels"), forum).await);
+    let body = json!({ "title": "Drucker klemmt", "content": "Papierstau" });
+    let post = create(format!("/api/channels/{forum}/posts"), body).await;
+    let first = post["first_message_id"].as_str().unwrap();
+    let post = id_of(&post);
+    let res = ada
+        .send(Method::DELETE, &format!("/api/messages/{first}"), None)
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+
+    assert_eq!(request(&mut ada).await.status, StatusCode::ACCEPTED);
+    assert_eq!(built(&state, uuid(ada.user_id())).await, "ready");
+    let entries = download(&mut ada).await;
+    let file = json_entry(&entries, &format!("messages/servers/{server}/{post}.json"));
+    let about = &file["channel"];
+    assert_eq!(about["name"], "Drucker klemmt", "{file}");
+    assert_eq!(about["forum"], json!({ "id": forum, "name": "hilfe" }));
+    assert!(about["opened_at"].is_string(), "{file}");
+    assert_eq!(
+        json_entry(&entries, "followed_posts.json"),
+        json!([{ "post_id": post, "forum_id": forum, "server_id": server, "following": true }])
+    );
+}

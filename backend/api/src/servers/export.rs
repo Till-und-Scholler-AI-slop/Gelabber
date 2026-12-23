@@ -17,6 +17,7 @@ use super::template::{self, Template};
 use super::welcome::{self, Welcome};
 use super::{DefaultLevel, ServerRow, server_columns};
 use crate::error::ApiError;
+use crate::forums::tags::Tag;
 use crate::messages::tokens::{self, Token};
 
 /// One `servers/{id}.json` of the archive.
@@ -84,6 +85,15 @@ struct OwnedChannel {
     audio_quality: AudioQuality,
     /// Whom it mentions stands as "@…".
     topic: Option<String>,
+    /// A forum's (GEL-272); absent elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forum: Option<OwnedForum>,
+}
+
+#[derive(Debug, Serialize)]
+struct OwnedForum {
+    require_tag: bool,
+    tags: Vec<Tag>,
 }
 
 fn without_members(topic: &str) -> String {
@@ -108,6 +118,10 @@ impl From<Channel> for OwnedChannel {
             user_limit: channel.user_limit,
             audio_quality: channel.audio_quality,
             topic: channel.topic.as_deref().map(without_members),
+            forum: (channel.kind == ChannelKind::Forum).then_some(OwnedForum {
+                require_tag: channel.require_tag,
+                tags: channel.tags.0,
+            }),
         }
     }
 }

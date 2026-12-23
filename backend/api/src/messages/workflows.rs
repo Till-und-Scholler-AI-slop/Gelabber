@@ -1,5 +1,7 @@
 //! Private account read positions and the context around a message.
 
+use std::collections::HashMap;
+
 use axum::{
     Router,
     extract::State,
@@ -16,14 +18,19 @@ use crate::{
     attachments,
     auth::session::{CurrentSession, CurrentUser},
     error::{ApiError, FieldErrors},
+    forums::posts::QUIET_DAYS,
     gateway::{
         delivery,
         protocol::{ReadSync, UserFrame},
     },
     json::Body,
+    knows::Knows,
     path::{Id, Ids},
     push,
-    servers::{channel, membership},
+    servers::{
+        channel::{self, ChannelKind},
+        membership,
+    },
     state::AppState,
 };
 
@@ -33,6 +40,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/api/channels/{id}/read", put(mark_read))
         .route("/api/servers/{id}/read", put(mark_server_read))
         .route("/api/categories/{id}/read", put(mark_category_read))
+        .route("/api/forums/{id}/read", put(mark_forum_read))
         .route("/api/messages/read-all", put(mark_all_read))
         .route("/api/channels/{id}/unread", put(mark_unread))
         .route("/api/messages/read-restore", put(restore_read))
@@ -74,6 +82,15 @@ pub(crate) struct ReadState {
     /// message counts as a mention only by `<@id>`, a role the user holds or
     /// a reply to them (`names_personally`). False for a DM.
     pub(crate) suppress_everyone: bool,
+    /// The forum of a post (GEL-272); level and mute are the forum's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) forum_id: Option<Uuid>,
+    /// A post's title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<String>,
+    /// The user follows this post: every unread reply counts as a mention.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) following: bool,
 }
 
 /// Whether message `m` counts as unread for `$1` besides who wrote it: a
@@ -84,23 +101,47 @@ macro_rules! counts_for {
     };
 }
 
+/// Followed posts among an account's conversations: the ones with the latest
+/// activity.
+const FOLLOWED_MAX: i64 = 200;
+
 // One statement takes a consistent snapshot of membership, cursors and rows.
-// The chats of voice channels count like text channels (GEL-211).
+// The chats of voice channels count like text channels (GEL-211). With `$4`,
+// a client that knows forums (GEL-272), also the forums, for their settings,
+// and the posts: those the account follows ([`FOLLOWED_MAX`], `$5`) and any
+// asked for by its id (`$2`, `$3`).
 pub(crate) const UNREAD: &str = concat!(
     "WITH visible AS (
-    SELECT c.id AS channel_id, c.server_id, c.category_id, sm.joined_at
+    SELECT c.id AS channel_id, c.id AS settings_id, c.server_id, c.category_id, sm.joined_at,
+      NULL::uuid AS forum_id, NULL::text AS title, false AS following
     FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
     -- A blocked server's channels count as gone.
     JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
-    WHERE c.kind IN ('text','voice') AND channel_visible_to(c.id, $1)
+    WHERE c.parent_id IS NULL AND (c.kind IN ('text','voice') OR (c.kind='forum' AND $4))
+      AND ($2::uuid IS NULL OR c.id=$2) AND ($3::uuid[] IS NULL OR c.id=ANY($3))
+      AND channel_visible_to(c.id, $1)
     UNION ALL
-    SELECT c.id, c.server_id, c.category_id, cm.joined_at
+    SELECT c.id, f.id, c.server_id, f.category_id, sm.joined_at, f.id, c.name, pf.following IS TRUE
+    FROM (SELECT $2::uuid AS id UNION SELECT unnest($3::uuid[]) UNION
+          (SELECT p.channel_id FROM post_follows pf JOIN posts p ON p.channel_id=pf.post_id
+           WHERE $2::uuid IS NULL AND $3::uuid[] IS NULL
+             AND pf.user_id=$1 AND pf.following AND p.last_activity_at>now()-make_interval(days=>$6)
+           ORDER BY p.last_activity_at DESC LIMIT $5)) asked
+    JOIN channels c ON c.id=asked.id AND c.kind='post' AND $4
+    JOIN channels f ON f.id=c.parent_id
+    JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
+    JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
+    LEFT JOIN post_follows pf ON pf.post_id=c.id AND pf.user_id=$1
+    WHERE channel_visible_to(c.id, $1)
+    UNION ALL
+    SELECT c.id, c.id, c.server_id, c.category_id, cm.joined_at, NULL, NULL, false
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
     -- A message request to the caller is counted in its own tab (#563),
     -- but its read position is kept like any other (GEL-318): asked for
     -- by its id ($2), it is there.
-    WHERE (c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1 OR c.id=$2))
-       OR c.kind='group'
+    WHERE ((c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1 OR c.id=$2))
+       OR c.kind='group')
+      AND ($2::uuid IS NULL OR c.id=$2) AND ($3::uuid[] IS NULL OR c.id=ANY($3))
 ), mutes AS (
     SELECT v.channel_id,
       cs.level AS channel_level, gs.level AS category_level, ss.level AS server_level,
@@ -114,7 +155,7 @@ pub(crate) const UNREAD: &str = concat!(
       ss.suppress_everyone IS TRUE AS suppress_everyone
     FROM visible v
     LEFT JOIN servers sd ON sd.id=v.server_id
-    LEFT JOIN notification_settings cs ON cs.user_id=$1 AND cs.scope_kind='channel' AND cs.scope_id=v.channel_id
+    LEFT JOIN notification_settings cs ON cs.user_id=$1 AND cs.scope_kind='channel' AND cs.scope_id=v.settings_id
     LEFT JOIN notification_settings gs ON gs.user_id=$1 AND gs.scope_kind='category' AND gs.scope_id=v.category_id
     LEFT JOIN notification_settings ss ON ss.user_id=$1 AND ss.scope_kind='server' AND ss.scope_id=v.server_id
 ) SELECT v.channel_id, v.server_id, r.message_id AS read_message_id, r.message_at AS read_at,
@@ -139,9 +180,17 @@ pub(crate) const UNREAD: &str = concat!(
     " AND m.created_at>=v.joined_at AND m.created_order>r.created_order
         ORDER BY m.created_order DESC LIMIT 100) bounded)
     END AS unread_count,
-    -- Under a server setting that ignores crowds (GEL-207) the same bounded
-    -- scan finds the rows; only those that name the user personally count.
-    CASE WHEN r.created_order IS NULL OR r.message_at<v.joined_at THEN
+    -- In a followed post every message of a person counts as an answer to the
+    -- user would,
+    -- up to the same bound as above. Elsewhere, under a server setting that
+    -- ignores crowds (GEL-207), the same bounded scan finds the rows; only
+    -- those that name the user personally count.
+    CASE WHEN v.following THEN
+      (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=v.channel_id AND m.author_id<>$1 AND m.system IS NULL
+        AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id=$1 AND b.blocked_id=m.author_id)
+        AND m.created_at>=v.joined_at AND (r.created_order IS NULL OR m.created_order>r.created_order)
+        ORDER BY m.created_order DESC LIMIT 100) bounded)
+    WHEN r.created_order IS NULL OR r.message_at<v.joined_at THEN
       (SELECT count(*) FROM (SELECT m.mentions, m.mentions_everyone, m.content, m.mention_roles, m.reply_to FROM messages m
         WHERE m.channel_id=v.channel_id AND (m.mentions_everyone OR m.mentions<>'{}') AND m.author_id<>$1
         AND NOT m.sender_only
@@ -169,25 +218,56 @@ pub(crate) const UNREAD: &str = concat!(
                     CASE WHEN n.category_muted THEN n.category_until END,
                     CASE WHEN n.server_muted THEN n.server_until END)
     END AS muted_until,
-    n.suppress_everyone
+    n.suppress_everyone, v.forum_id, v.title, v.following
   FROM visible v JOIN mutes n ON n.channel_id=v.channel_id
   LEFT JOIN channel_read_state r ON r.user_id=$1 AND r.channel_id=v.channel_id
-    AND r.membership_at=v.joined_at
-  WHERE ($2::uuid IS NULL OR v.channel_id=$2) AND ($3::uuid[] IS NULL OR v.channel_id=ANY($3))"
+    AND r.membership_at=v.joined_at"
 );
+
+/// Whose [`UNREAD`] rows, of which conversations, as a client that `knows`
+/// what it does reads them.
+fn read_states<'q>(
+    user: Uuid,
+    channel: Option<Uuid>,
+    channels: Option<&'q [Uuid]>,
+    knows: Knows,
+) -> sqlx::query::QueryAs<'q, sqlx::Postgres, ReadState, sqlx::postgres::PgArguments> {
+    sqlx::query_as(UNREAD)
+        .bind(user)
+        .bind(channel)
+        .bind(channels)
+        .bind(knows.forums)
+        .bind(FOLLOWED_MAX)
+        .bind(QUIET_DAYS as i32)
+}
 
 async fn unread(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
     Ok(Json(
-        sqlx::query_as(UNREAD)
-            .bind(user.id)
-            .bind(None::<Uuid>)
-            .bind(None::<Vec<Uuid>>)
+        read_states(user.id, None, None, knows)
             .fetch_all(&state.db)
             .await?,
     ))
+}
+
+/// The unread messages of `user` in each of `channels`.
+pub(crate) async fn unread_counts(
+    db: &sqlx::PgPool,
+    user: Uuid,
+    channels: &[Uuid],
+) -> Result<HashMap<Uuid, i64>, ApiError> {
+    if channels.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(read_states(user, None, Some(channels), Knows::ALL)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|row| (row.channel_id, row.unread_count))
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -287,10 +367,7 @@ async fn read(
     };
     // Nothing to read in an empty conversation.
     let Some((message_id, at, created_order)) = newest else {
-        let row: ReadState = sqlx::query_as(UNREAD)
-            .bind(user.id)
-            .bind(channel_id)
-            .bind(None::<Vec<Uuid>>)
+        let row = read_states(user.id, Some(channel_id), None, Knows::ALL)
             .fetch_one(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -303,10 +380,7 @@ async fn read(
            OR channel_read_state.created_order<EXCLUDED.created_order")
         .bind(user.id).bind(channel_id).bind(joined_at).bind(at).bind(message_id).bind(created_order).execute(&mut *tx).await?
         .rows_affected() > 0;
-    let row: ReadState = sqlx::query_as(UNREAD)
-        .bind(user.id)
-        .bind(channel_id)
-        .bind(None::<Vec<Uuid>>)
+    let row = read_states(user.id, Some(channel_id), None, Knows::ALL)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -358,35 +432,96 @@ async fn announce_read(
         mention_count: row.mention_count,
         rewound,
     };
-    let frame = UserFrame::Read {
-        d: rows.iter().map(sync).collect(),
-    };
-    if let Err(error) = state.gateway.publish_user(user, &frame).await {
+    // Clients count only the posts the account follows (GEL-272).
+    let posts: Vec<ReadSync> = rows.iter().filter(|r| r.following).map(sync).collect();
+    let others: Vec<ReadSync> = rows
+        .iter()
+        .filter(|r| r.forum_id.is_none())
+        .map(sync)
+        .collect();
+    let gateway = &state.gateway;
+    let mut sent = Ok(());
+    if !others.is_empty() {
+        sent = gateway
+            .publish_user(user, &UserFrame::Read { d: others })
+            .await;
+    }
+    if !posts.is_empty() {
+        sent = sent.and(
+            gateway
+                .publish_post_user(user, &UserFrame::Read { d: posts })
+                .await,
+        );
+    }
+    if let Err(error) = sent {
         tracing::debug!(error = error.code(), "read position not announced");
     }
 }
 
+/// The conversations a bulk read covers.
+#[derive(Clone, Copy)]
+enum Scope {
+    /// Every one, or only the DMs and groups.
+    All {
+        servers: bool,
+    },
+    Server(Uuid),
+    Category {
+        server: Uuid,
+        category: Uuid,
+    },
+    /// The followed posts of one forum (GEL-272).
+    Forum {
+        server: Uuid,
+        forum: Uuid,
+    },
+}
+
+impl Scope {
+    /// The one server it is in.
+    fn server(self) -> Option<Uuid> {
+        match self {
+            Self::All { .. } => None,
+            Self::Server(server) | Self::Category { server, .. } | Self::Forum { server, .. } => {
+                Some(server)
+            }
+        }
+    }
+}
+
 /// Every visible conversation of `scope` read up to its newest message, in
-/// one statement. Forward only, like `mark_read`: a cursor that is already
-/// further (a newer mark that won the race) stays. `category`, with its
-/// `server`, narrows it to the channels in it. Returns the conversations
+/// one statement; of a forum's posts the followed ones, as only those count
+/// as unread. Forward only, like `mark_read`: a cursor that is already
+/// further (a newer mark that won the race) stays. Returns the conversations
 /// whose cursor moved.
 async fn read_up_to_latest(
     tx: &mut sqlx::PgConnection,
     user: Uuid,
-    server: Option<Uuid>,
-    category: Option<Uuid>,
-    dms: bool,
-    servers: bool,
+    scope: Scope,
 ) -> sqlx::Result<Vec<Uuid>> {
+    let (server, category, forum, dms, servers) = match scope {
+        Scope::All { servers } => (None, None, None, true, servers),
+        Scope::Server(server) => (Some(server), None, None, false, true),
+        Scope::Category { server, category } => (Some(server), Some(category), None, false, true),
+        Scope::Forum { server, forum } => (Some(server), None, Some(forum), false, true),
+    };
     lock_memberships(tx, user, server, dms, servers).await?;
     sqlx::query_scalar(
         "WITH visible AS (
             SELECT c.id AS channel_id, sm.joined_at
             FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
             JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
-            WHERE c.kind IN ('text','voice') AND $4 AND ($2::uuid IS NULL OR c.server_id=$2)
+            WHERE c.parent_id IS NULL AND c.kind IN ('text','voice') AND $4 AND $6::uuid IS NULL
+              AND ($2::uuid IS NULL OR c.server_id=$2)
               AND ($5::uuid IS NULL OR c.category_id=$5) AND channel_visible_to(c.id, $1)
+            UNION ALL
+            SELECT c.id, sm.joined_at
+            FROM post_follows pf JOIN channels c ON c.id=pf.post_id JOIN channels f ON f.id=c.parent_id
+            JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
+            JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
+            WHERE pf.user_id=$1 AND pf.following AND $4 AND ($6 IS NULL OR f.id=$6)
+              AND ($2 IS NULL OR c.server_id=$2)
+              AND ($5 IS NULL OR f.category_id=$5) AND channel_visible_to(c.id, $1)
             UNION ALL
             SELECT c.id, cm.joined_at
             FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
@@ -416,6 +551,7 @@ async fn read_up_to_latest(
     .bind(dms)
     .bind(servers)
     .bind(category)
+    .bind(forum)
     .fetch_all(&mut *tx)
     .await
 }
@@ -474,7 +610,7 @@ async fn set_positions(
             SELECT c.id AS channel_id, sm.joined_at
             FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
             JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
-            WHERE c.kind IN ('text','voice') AND c.id=ANY($2) AND channel_visible_to(c.id, $1)
+            WHERE c.kind IN ('text','voice','post') AND c.id=ANY($2) AND channel_visible_to(c.id, $1)
             UNION ALL
             SELECT c.id, cm.joined_at
             FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
@@ -521,22 +657,21 @@ async fn finish_bulk_read(
     session: &CurrentSession,
     moved: Vec<Uuid>,
     rewound: bool,
+    knows: Knows,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
     let user = session.user.id;
     // Only the conversations that moved: the counts of the others did not.
-    let changed: Vec<ReadState> = if moved.is_empty() {
+    let mut changed: Vec<ReadState> = if moved.is_empty() {
         Vec::new()
     } else {
         // `moved` holds a group only where the client may hear of it.
-        sqlx::query_as(UNREAD)
-            .bind(user)
-            .bind(None::<Uuid>)
-            .bind(&moved)
+        read_states(user, None, Some(&moved), Knows::ALL)
             .fetch_all(&mut *tx)
             .await?
     };
     tx.commit().await?;
     announce_read(state, session, &changed, rewound).await;
+    changed.retain(|row| knows.forums || row.forum_id.is_none());
     Ok(Json(changed))
 }
 
@@ -558,20 +693,36 @@ fn bulk_read_limit(state: &AppState, user: Uuid) -> Result<(), ApiError> {
         })
 }
 
-/// "Als gelesen markieren" on a server (issue #245): its text channels and
-/// the chats of its voice channels.
+/// "Als gelesen markieren" on a server (issue #245): its text channels, the
+/// chats of its voice channels and the posts the member follows.
 async fn mark_server_read(
     State(state): State<AppState>,
     session: CurrentSession,
     Id(server_id): Id,
+    knows: Knows,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
     let user = &session.user;
     membership::load(&state.db, server_id, user.id).await?;
     bulk_read_limit(&state, user.id)?;
-    let mut tx = state.db.begin().await?;
-    membership::lock_server_conn(&mut tx, server_id, false).await?;
-    let moved = read_up_to_latest(&mut tx, user.id, Some(server_id), None, false, true).await?;
-    finish_bulk_read(&state, tx, &session, moved, false).await
+    read_scope(&state, &session, Scope::Server(server_id), knows).await
+}
+
+/// "Als gelesen markieren" on a forum: the posts the member follows.
+async fn mark_forum_read(
+    State(state): State<AppState>,
+    session: CurrentSession,
+    Id(forum): Id,
+    knows: Knows,
+) -> Result<Json<Vec<ReadState>>, ApiError> {
+    knows.require_forums()?;
+    let user = &session.user;
+    let (member, channel) = channel::channel_for(&state.db, forum, user.id).await?;
+    if channel.kind != ChannelKind::Forum {
+        return Err(ApiError::NotFound);
+    }
+    bulk_read_limit(&state, user.id)?;
+    let server = member.server.id;
+    read_scope(&state, &session, Scope::Forum { server, forum }, knows).await
 }
 
 /// "Als gelesen markieren" on a category (GEL-171): its channels the member
@@ -580,23 +731,17 @@ async fn mark_category_read(
     State(state): State<AppState>,
     session: CurrentSession,
     Id(category_id): Id,
+    knows: Knows,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
     let user = &session.user;
     let (member, _) = channel::visible_category(&state.db, category_id, user.id).await?;
     bulk_read_limit(&state, user.id)?;
     let server = member.server.id;
-    let mut tx = state.db.begin().await?;
-    membership::lock_server_conn(&mut tx, server, false).await?;
-    let moved = read_up_to_latest(
-        &mut tx,
-        user.id,
-        Some(server),
-        Some(category_id),
-        false,
-        true,
-    )
-    .await?;
-    finish_bulk_read(&state, tx, &session, moved, false).await
+    let scope = Scope::Category {
+        server,
+        category: category_id,
+    };
+    read_scope(&state, &session, scope, knows).await
 }
 
 #[derive(Deserialize, Default, PartialEq)]
@@ -617,18 +762,34 @@ struct ReadAllBody {
 async fn mark_all_read(
     State(state): State<AppState>,
     session: CurrentSession,
+    knows: Knows,
     Body(body): Body<ReadAllBody>,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
     let user = &session.user;
     bulk_read_limit(&state, user.id)?;
-    let all = body.scope == ReadScope::All;
+    let scope = Scope::All {
+        servers: body.scope == ReadScope::All,
+    };
+    read_scope(&state, &session, scope, knows).await
+}
+
+/// Reads everything in `scope`, again when it met a delete.
+async fn read_scope(
+    state: &AppState,
+    session: &CurrentSession,
+    scope: Scope,
+    knows: Knows,
+) -> Result<Json<Vec<ReadState>>, ApiError> {
     let mut attempt = 1;
     loop {
         let mut tx = state.db.begin().await?;
-        match read_up_to_latest(&mut tx, user.id, None, None, true, all).await {
-            Ok(moved) => return finish_bulk_read(&state, tx, &session, moved, false).await,
-            Err(err) if attempt < READ_ALL_ATTEMPTS && raced(&err) => {
-                tracing::debug!(attempt, error = %err, "read-all raced a delete, again");
+        if let Some(server) = scope.server() {
+            membership::lock_server_conn(&mut tx, server, false).await?;
+        }
+        match read_up_to_latest(&mut tx, session.user.id, scope).await {
+            Ok(moved) => return finish_bulk_read(state, tx, session, moved, false, knows).await,
+            Err(err) if attempt < READ_ATTEMPTS && raced(&err) => {
+                tracing::debug!(attempt, error = %err, "bulk read raced a delete, again");
                 attempt += 1;
             }
             Err(err) => return Err(err.into()),
@@ -668,11 +829,13 @@ async fn mark_unread(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
-    let moved = set_positions(&mut tx, user.id, &[channel_id], &[Some(order - 1)]).await?;
-    let row: ReadState = sqlx::query_as(UNREAD)
-        .bind(user.id)
-        .bind(channel_id)
-        .bind(None::<Vec<Uuid>>)
+    let moved = set_positions(&mut tx, user.id, &[channel_id], &[Some(order - 1)])
+        .await
+        .map_err(|err| match raced(&err) {
+            true => ApiError::NotFound,
+            false => err.into(),
+        })?;
+    let row = read_states(user.id, Some(channel_id), None, Knows::ALL)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -704,6 +867,7 @@ struct RestorePosition {
 async fn restore_read(
     State(state): State<AppState>,
     session: CurrentSession,
+    knows: Knows,
     Body(body): Body<RestoreBody>,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
     let user = &session.user;
@@ -730,8 +894,8 @@ async fn restore_read(
         }
         .await;
         match set {
-            Ok(moved) => return finish_bulk_read(&state, tx, &session, moved, true).await,
-            Err(err) if attempt < READ_ALL_ATTEMPTS && raced(&err) => {
+            Ok(moved) => return finish_bulk_read(&state, tx, &session, moved, true, knows).await,
+            Err(err) if attempt < READ_ATTEMPTS && raced(&err) => {
                 tracing::debug!(attempt, error = %err, "read restore raced a delete, again");
                 attempt += 1;
             }
@@ -740,10 +904,11 @@ async fn restore_read(
     }
 }
 
-/// Unlike a single server, everything read holds no server row: a channel
-/// or server deleted while the upsert runs fails its foreign key (or meets
-/// the delete's cascade in a deadlock). A fresh attempt no longer sees it.
-const READ_ALL_ATTEMPTS: u32 = 3;
+/// A post is deleted without the server's row, and reading everything does
+/// not hold that row either: a channel deleted while the upsert runs fails
+/// its foreign key (or meets the delete's cascade in a deadlock). A fresh
+/// attempt no longer sees it.
+const READ_ATTEMPTS: u32 = 3;
 
 fn raced(err: &sqlx::Error) -> bool {
     // 23503 foreign_key_violation, 40P01 deadlock_detected.
@@ -764,6 +929,7 @@ async fn context(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Ids(channel_id, message_id): Ids,
+    knows: Knows,
 ) -> Result<Json<MessageContext>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     // Without `read_history` the target and what is around it start at the
@@ -801,6 +967,7 @@ async fn context(
     let last = messages.last().expect("nonempty snapshot");
     let after = format!("{}|{}", last.created_at.to_rfc3339(), last.id);
     attachments::for_messages(&state.db, &mut messages).await?;
+    super::forwards::tell(&mut messages, knows);
     super::replies::for_messages(&state.db, &mut messages, Some(access.reader(user.id))).await?;
     crate::previews::for_messages(&state.db, &mut messages).await?;
     Ok(Json(MessageContext {

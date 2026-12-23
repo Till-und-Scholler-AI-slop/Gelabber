@@ -20,7 +20,8 @@ use super::protocol::{
 use crate::auth::session::{CurrentSession, EndReason};
 use crate::auth::user::{User, whole_cards};
 use crate::error::ApiError;
-use crate::servers::channel;
+use crate::knows::Knows;
+use crate::servers::channel::{self, ChannelKind};
 use crate::servers::membership;
 use crate::state::AppState;
 use crate::typing_style;
@@ -167,12 +168,7 @@ async fn next_inbound(
     }
 }
 
-pub async fn run(
-    socket: WebSocket,
-    state: AppState,
-    session: CurrentSession,
-    knows: crate::knows::Knows,
-) {
+pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, knows: Knows) {
     let user = &session.user;
     let (tx, mut rx) = mpsc::channel(super::hub::OUTBOUND_CAPACITY);
     let (conn, mut revoked) = state
@@ -868,7 +864,8 @@ async fn subscribe(
             Err(err) => return Err(err),
         }
     };
-    match authorize(&mut *db, user.id, server_id, channel_id).await {
+    let knows = state.gateway.knows(conn).await;
+    match authorize(&mut *db, user.id, server_id, channel_id, knows).await {
         Ok(()) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             reply
@@ -929,8 +926,13 @@ async fn subscribe(
             if !forwards.is_empty() {
                 let origins =
                     crate::messages::forwards::origins(&mut *db, &forwards, user.id).await?;
+                let knows = state.gateway.knows(conn).await;
                 for frame in &mut frames {
-                    if let Some(origin) = frame.forward().and_then(|id| origins.get(&id)) {
+                    if let Some(origin) = frame
+                        .forward()
+                        .and_then(|id| origins.get(&id))
+                        .filter(|origin| origin.told_to(knows))
+                    {
                         frame.set_origin(origin);
                     }
                 }
@@ -1051,7 +1053,8 @@ async fn hidden_rooms(
     user_id: Uuid,
 ) -> Result<HashSet<Uuid>, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM channels WHERE server_id = $1 AND NOT channel_visible_to(id, $2)",
+        "SELECT id FROM channels \
+         WHERE server_id = $1 AND parent_id IS NULL AND NOT channel_visible_to(id, $2)",
     )
     .bind(server_id)
     .bind(user_id)
@@ -1093,7 +1096,8 @@ async fn typing(
             Err(err) => return Err(err),
         }
     };
-    match authorize(&mut *db, user.id, server_id, Some(channel_id)).await {
+    let knows = state.gateway.knows(conn).await;
+    match authorize(&mut *db, user.id, server_id, Some(channel_id), knows).await {
         Ok(_) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             out.push(ServerFrame::error(
@@ -1163,6 +1167,7 @@ async fn authorize(
     user_id: Uuid,
     server_id: Uuid,
     channel_id: Option<Uuid>,
+    knows: Knows,
 ) -> Result<(), ApiError> {
     let Some(channel_id) = channel_id else {
         membership::load(&mut *db, server_id, user_id).await?;
@@ -1171,6 +1176,9 @@ async fn authorize(
     let channel = channel::get(&mut *db, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    if matches!(channel.kind, ChannelKind::Forum | ChannelKind::Post) {
+        knows.require_forums()?;
+    }
     if channel.kind.is_conversation() {
         if server_id != channel.id {
             return Err(ApiError::NotFound);
@@ -1323,6 +1331,7 @@ async fn deliver(
                 && let Some(origin) = crate::messages::forwards::origins(&mut *db, &[id], user_id)
                     .await?
                     .get(&id)
+                && origin.told_to(state.gateway.knows(conn).await)
             {
                 frame.set_origin(origin);
                 json = to_json(&frame)?;
@@ -1419,6 +1428,7 @@ fn frame_scope(frame: &ServerFrame) -> Option<Scope> {
         ServerFrame::Presence { s, .. } => Some((*s, None)),
         ServerFrame::Typing { s, c, .. }
         | ServerFrame::Pin { s, c, .. }
+        | ServerFrame::Post { s, c, .. }
         | ServerFrame::VoiceStatus { s, c, .. }
         | ServerFrame::LivePreview { s, c, .. } => Some((*s, Some(*c))),
         _ => None,
@@ -1463,7 +1473,8 @@ async fn scope_allowed(
             Err(err) => return Err(err),
         }
     }
-    match authorize(db, user_id, sid, cid).await {
+    // The subscribe checked what the socket knows.
+    match authorize(db, user_id, sid, cid, Knows::ALL).await {
         Ok(_) => Ok(true),
         Err(ApiError::NotFound | ApiError::ServerBlocked) => Ok(false),
         Err(err) => Err(err),
