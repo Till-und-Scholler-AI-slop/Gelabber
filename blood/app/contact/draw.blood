@@ -28,10 +28,11 @@ pub fn draw_official(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         .None => if s.official_wrong is .Some(why) { failed(c, why, mut b) } else { kit.skeleton(mut b, 3, true) }
         .Some(all) => {
             if all.is_empty() { b.el(.Col, "state") { mut b => kit.message(mut b, "shield", c.t(lang.contact.OFFICIAL_NONE), c.t(lang.contact.OFFICIAL_NONE_TEXT)) } }
-            b.enter(view.Node { kind: .List, look: "contact-list" })
+            b.enter(view.Node { kind: .Col, look: "contact-list" })
             for o in all {
-                b.enter(view.Node { kind: .Item, look: "contact-said", key: o.id.n.to_u64() })
-                b.words(.Para, "contact-when", lang.Moment.at(o.made_ms, c.zone_min).full(c.language))
+                let when = lang.Moment.at(o.made_ms, c.zone_min).full(c.language)
+                b.enter(view.Node { kind: .Article, look: "contact-said", label: "${c.t(lang.contact.OPERATORS)}, $when", key: o.id.n.to_u64() })
+                b.words(.Para, "contact-when", when)
                 app.messages.markdown(mut b, o.text)
                 b.leave()
             }
@@ -55,7 +56,7 @@ pub fn reach<Any: std.Storable>(c: app.base.Core, mut b: view.Build<Any>) {
     b.leave()
 }
 
-fn kind_name(k: model.Feedback.Kind) -> lang.Text { match k { .Idea => lang.contact.IDEA, .Problem => lang.contact.PROBLEM, .Praise => lang.contact.PRAISE } }
+pub fn kind_name(k: model.Feedback.Kind) -> lang.Text { match k { .Idea => lang.contact.IDEA, .Problem => lang.contact.PROBLEM, .Praise => lang.contact.PRAISE } }
 
 pub fn draw_feedback(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.contact.GIVE), text: c.t(lang.contact.GIVE_TEXT) }) { mut b => draw_new(s.new, c, mut b) }
@@ -173,6 +174,7 @@ pub fn draw_lines<Any: std.Storable>(all: Vec<model.Feedback.Line>, c: app.base.
             b.words(.Para, "contact-when", lang.Moment.at(x.made_ms, c.zone_min).full(c.language))
         }
         b.words(.Para, "contact-text", x.text)
+        if x.mail is .Some(m) { b.words(.Para, if m is .Failed { "field-error" } else { "field-hint" }, c.t(match m { .Pending => lang.operator.MAIL_PENDING, .Sent => lang.operator.MAIL_SENT, .Failed => lang.operator.MAIL_FAILED })) }
         b.leave()
     }
     b.leave()

@@ -4,8 +4,11 @@ namespace app.fake
 /// The area is there for whoever is signed in, once a test calls this.
 pub fn Fake.run_it(mut f: Fake) {
     f.contact.feedback = .Some(0)
-    f.operator = .Some(model.Operator.Start { waiting: model.Operator.Waiting { feedback: f.open() }, choices: model.Operator.Choices {}, mail: true })
+    f.operator = .Some(model.Operator.Start { waiting: model.Operator.Waiting { feedback: f.open() }, choices: model.Operator.Choices {}, mail: true, warnings: f.warnings.clone() })
 }
+
+/// Tells the operator how much waits, as the server does after each entry.
+pub fn Fake.recount(mut f: Fake) { f.tell(.Operator(.Feedback(f.open()))) }
 
 pub fn Fake.notify(mut f: Fake, n: Option<model.Notice>) {
     f.contact.notice = n.clone()
@@ -122,7 +125,7 @@ fn Fake.operate(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { m
             messages: model.Operator.Messages { day: 5310, week: 38_204, direct_week: 9120 }
             files: model.Operator.Files { count: 20_418, bytes: 48_300_000_000, today: 212_000_000 }
             connections: 143, in_voice: 12, live: 2, mail_broke_ms: .Some(f.now_ms - 3_600_000)
-            warnings: [.BackupBroke { ms: f.now_ms - 7_200_000 }, .ProxySilent]
+            warnings: f.warnings.clone()
         }))
         .Settings => .Operator(f.settings())
         .Set { values } => {
@@ -186,14 +189,14 @@ fn Fake.work_off(mut f: Fake, w: model.Feedback.Work) -> model.Reply fails { mod
         .Finish { id, done } => {
             let i = f.find_feedback(id)?
             f.feedback[i].done = done
-            f.tell(.Operator(.Feedback(f.open())))
+            f.recount()
             .Operator(.Entry(f.feedback[i].clone()))
         }
         .Delete { id } => {
             let i = f.find_feedback(id)?
             let done = f.feedback[i].done
             f.feedback.retain { e => e.id != id }
-            f.tell(.Operator(.Feedback(f.open())))
+            f.recount()
             f.work_off(.List { done })?
         }
     }

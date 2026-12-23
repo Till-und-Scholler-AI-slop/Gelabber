@@ -17,6 +17,8 @@ pub struct Fake {
     files: Vec<model.File> = []
     contact: model.Contact.Start = model.Contact.Start { instance: "chat.example.test" }
     operator: Option<model.Operator.Start> = .None
+    /// What is wrong with the installation.
+    warnings: Vec<model.Operator.Warning> = []
     officials: Vec<model.Official> = []
     feedback: Vec<model.Feedback> = []
     setup: Map<model.Setting, str> = Map.new()

@@ -13,6 +13,8 @@ pub struct Text { de: str, en: str }
 pub fn Text.to(t: Text, l: model.Language) -> str { match l { .German => t.de.clone(), .English => t.en.clone() } }
 
 pub const APP: str = "Gelabber"
+/// The instructions for whoever runs an instance.
+pub const GUIDE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/blob/experimental/blood-rewrite/blood/docs/HOSTING.md"
 pub const CANCEL: Text = Text { de: "Abbrechen", en: "Cancel" }
 pub const CREATE: Text = Text { de: "Erstellen", en: "Create" }
 pub const SAVE: Text = Text { de: "Speichern", en: "Save" }

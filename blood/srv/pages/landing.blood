@@ -5,7 +5,7 @@ namespace srv.pages
 const LANDING_POLICY: str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 const SOURCE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber"
-const GUIDE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/blob/experimental/blood-rewrite/blood/docs/HOSTING.md"
+const GUIDE: str = lang.GUIDE
 
 fn source(w: srv.live.World) -> str { chosen(w, .SourceLink, SOURCE) }
 fn chosen(w: srv.live.World, s: model.Setting, usual: str) -> str { if w.line(s).is_empty() { usual.clone() } else { w.line(s) } }

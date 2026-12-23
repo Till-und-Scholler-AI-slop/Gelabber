@@ -10,7 +10,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "contact-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 16, scroll: true } }
     kit.Look { name: "contact-list", is: kit.Style { w: .Fill, gap: 12 } }
     kit.Look { name: "contact-said", is: kit.Style { w: .Fill, max_w: 720, gap: 4 } }
-    kit.Look { name: "contact-foot", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.sides(16, 12), gap: 8, align: .Center, text: .Body, ink: .Muted } }
+    kit.Look { name: "contact-foot", is: kit.Style { row: true, w: .Fill, pad: kit.sides(16, 12), gap: 8, align: .Center, text: .Body, ink: .Muted } }
     kit.Look { name: "contact-form", is: kit.Style { w: .Fill, gap: 16 } }
     kit.Look { name: "contact-end", is: kit.Style { row: true, w: .Fill, gap: 8, justify: .End } }
     kit.Look { name: "contact-picture", is: kit.Style { row: true, w: .Fill, gap: 12, pad: kit.all(8), align: .Center, radius: .Md, bg: .Field, text: .Body } }

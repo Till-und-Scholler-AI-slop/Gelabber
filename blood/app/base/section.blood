@@ -15,9 +15,20 @@ pub struct Section {
     rank: i64
     /// The names of the settings in it, for the search.
     holds: Vec<lang.Text> = []
+    /// How many things wait there.
+    count: i64 = 0
 }
 
 /// Whether a subject has something typed that is not stored. While it is `Changed` a bar offers to store it
 /// (`News.Store`) or to forget it (`News.Discard`), and leaving the page asks first.
 @derive(Copy, Eq, Show)
 pub enum Draft { None, Changed, Storing }
+
+/// What a section names in the address: `feedback-12` is the entry 12 of `feedback`. Otherwise 0.
+pub fn part_of(section: str) -> (str, i64) {
+    let parts = section.split("-")
+    let last = parts[parts.len() - 1].clone()
+    let n = number(last)
+    if parts.len() < 2 || n <= 0 { return (section.clone(), 0) }
+    (section[0..section.len() - last.len() - 1].clone(), n)
+}

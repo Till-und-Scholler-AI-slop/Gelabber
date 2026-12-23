@@ -1,0 +1,84 @@
+namespace app.operator
+
+pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+    draw_warnings(s, c, mut b)
+    if s.wrong is .Some(why) {
+        kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.refusal(c.language, why), inside: true, alert: true }) { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true }, Msg.Again)
+        }
+    }
+    let failed = s.wrong.is_some()
+    match key {
+        "notice" => draw_notice(s, c, mut b)
+        "config" => draw_config(s, c, mut b)
+        "feedback" => if at(c).1 > 0 { draw_entry(s.work, failed, c, mut b) } else { draw_list(s.work, failed, c, mut b) }
+        _ => draw_overview(s, failed, c, mut b)
+    }
+}
+
+/// What works, but not well. It stands over every section, so that nobody can overlook it.
+fn draw_warnings(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(o) = c.operator else { return }
+    let warnings = if s.overview is .Some(v) { v.warnings.clone() } else { o.warnings.clone() }
+    if warnings.is_empty() { return }
+    b.enter(view.Node { kind: .Col, look: "op-warnings", key: 9 })
+    for w in warnings {
+        let (text, key) = match w {
+            .NoMail => (c.t(lang.operator.NO_MAIL), "settings")
+            .BackupBroke { ms } => (lang.operator.backup_broke(c.language, when(ms, c)), "backups")
+            .ProxySilent => (c.t(lang.operator.PROXY_SILENT), "your-own-proxy")
+        }
+        kit.notice(mut b, kit.Notice { mood: .Danger, text, inside: true, key: view.key_of(key) }) { mut b =>
+            b.enter(view.Node { kind: .Link, look: "quiet-sm", href: "${lang.GUIDE}#$key" })
+            b.run(c.t(lang.operator.WHAT_TO_DO))
+            b.leave()
+        }
+    }
+    b.leave()
+}
+
+fn when(ms: i64, c: app.base.Core) -> str { lang.Moment.at(ms, c.zone_min).full(c.language) }
+
+fn draw_overview(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(o) = s.overview else {
+        if !failed { kit.skeleton(mut b, 6, false) }
+        choices(c, mut b)
+        return
+    }
+    if o.mail_broke_ms is .Some(ms) { kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.operator.mail_broke(c.language, when(ms, c)), inside: true, key: 3 }) { mut b => {} } }
+    b.el(.Row, "op-end") { mut b =>
+        b.words(.Status, "grow", when(s.seen_ms, c))
+        kit.button(mut b, kit.Button { label: c.t(lang.operator.REFRESH), icon: "retry", small: true }, Msg.Again)
+    }
+    numbers(lang.operator.NOW, [(lang.operator.CONNECTIONS, o.connections), (lang.operator.IN_VOICE, o.in_voice), (lang.operator.LIVE, o.live)], .None, c, mut b)
+    numbers(lang.operator.ACCOUNTS, [(lang.operator.ALL, o.accounts.all), (lang.operator.SIGNED_IN, o.accounts.signed_in), (lang.operator.NEW_WEEK, o.accounts.week), (lang.operator.NEW_MONTH, o.accounts.month), (lang.operator.PENDING, o.accounts.pending), (lang.operator.DISABLED, o.accounts.disabled)], .None, c, mut b)
+    numbers(lang.operator.SERVERS, [(lang.operator.ALL, o.servers.all), (lang.operator.BLOCKED, o.servers.blocked), (lang.operator.UNLISTED, o.servers.unlisted)], .None, c, mut b)
+    numbers(lang.operator.MESSAGES, [(lang.operator.DAY, o.messages.day), (lang.operator.WEEK, o.messages.week), (lang.operator.DIRECT_WEEK, o.messages.direct_week)], .None, c, mut b)
+    numbers(lang.operator.FILES, [(lang.operator.COUNT, o.files.count)], .Some([(lang.operator.BYTES, o.files.bytes), (lang.operator.TODAY, o.files.today)]), c, mut b)
+    choices(c, mut b)
+}
+
+fn numbers(title: lang.Text, counts: Vec<(lang.Text, i64)>, sizes: Option<Vec<(lang.Text, i64)>>, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(title) }) { mut b =>
+        b.enter(view.Node { kind: .List, look: "op-facts" })
+        for (what, n) in counts { number(c.t(what), lang.number(c.language, n), mut b) }
+        for (what, n) in sizes ?? [] { number(c.t(what), lang.size(c.language, n), mut b) }
+        b.leave()
+    }
+}
+
+fn number(what: str, value: str, mut b: view.Build<Msg>) {
+    b.el(.Item, "op-fact") { mut b =>
+        b.words(.Para, "grow", what)
+        b.words(.Para, "op-number", value)
+    }
+}
+
+fn choices(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(o) = c.operator else { return }
+    kit.group(mut b, kit.Group { title: c.t(lang.operator.FOR_YOU) }) { mut b =>
+        let why = if o.mail { "" } else { c.t(lang.operator.NEEDS_MAIL) }
+        kit.switch(mut b, kit.Switch { label: c.t(lang.operator.REPORT_MAIL), hint: if o.mail { c.t(lang.operator.REPORT_MAIL_HINT) } else { why.clone() }, on: o.mail && o.choices.report_mail, flags: if o.mail { 0 } else { view.DISABLED }, why, saved: c.is_done(REPORT_MAIL) }, Msg.ReportMail)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.operator.BADGE), hint: c.t(lang.operator.BADGE_HINT), on: o.choices.badge, saved: c.is_done(BADGE) }, Msg.Badge)
+    }
+}

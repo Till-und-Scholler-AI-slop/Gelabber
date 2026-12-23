@@ -28,6 +28,7 @@ pub fn notice_title(l: model.Language, kind: model.Notice.Kind, starts_ms: Optio
 pub const OFFICIAL: lang.Text = lang.Text { de: "Offiziell", en: "Official" }
 pub const OFFICIAL_NONE: lang.Text = lang.Text { de: "Keine Nachrichten", en: "No messages" }
 pub const OFFICIAL_NONE_TEXT: lang.Text = lang.Text { de: "Hier schreiben dir die Betreiber, wenn es etwas zu deinem Konto oder deinem Server gibt.", en: "The operators write to you here when there is something about your account or your server." }
+pub const FROM_OPERATORS: lang.Text = lang.Text { de: "Nachrichten der Betreiber", en: "Messages from the operators" }
 pub const NO_REPLY: lang.Text = lang.Text { de: "Hier kannst du nicht antworten.", en: "You cannot reply here." }
 pub const REACH: lang.Text = lang.Text { de: "Betreiber kontaktieren", en: "Contact the operators" }
 pub fn operators_of(l: model.Language, instance: str) -> str { match l { .German => "Betreiber von $instance", .English => "Operators of $instance" } }

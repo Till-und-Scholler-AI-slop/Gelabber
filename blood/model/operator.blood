@@ -46,7 +46,7 @@ pub enum Operator.Event {
 
 /// Only an operator has this part of the first picture.
 @derive(Eq, Show, std.Json)
-pub struct Operator.Start { waiting: Operator.Waiting, choices: Operator.Choices, mail: bool, invited_only: bool = false }
+pub struct Operator.Start { waiting: Operator.Waiting, choices: Operator.Choices, mail: bool, invited_only: bool = false, warnings: Vec<Operator.Warning> = [] }
 
 /// What waits is counted up to here; the client says "99+".
 pub const WAITING_MOST: i64 = 100

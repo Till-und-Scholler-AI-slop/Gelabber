@@ -78,7 +78,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operat
 /// None for everybody who is no operator.
 pub fn start(w: srv.live.World, who: srv.live.Actor) -> Option<model.Operator.Start> needs { sql.Db } fails { sql.Error } {
     if operator(w, who)? is .None { return .None }
-    .Some(model.Operator.Start { waiting: model.Operator.Waiting { feedback: srv.contact.open_feedback()? }, choices: choices(who.user)?, mail: w.sends_mail() })
+    .Some(model.Operator.Start { waiting: model.Operator.Waiting { feedback: srv.contact.open_feedback()? }, choices: choices(who.user)?, mail: w.sends_mail(), warnings: warnings(w) })
 }
 
 @derive(sql.Row)
