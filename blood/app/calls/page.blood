@@ -1,0 +1,119 @@
+/// The page of a voice channel: the stage while we are in its call, and before that who is there.
+namespace app.calls
+
+/// Why the person cannot join here, or `.None`.
+fn gate(c: app.base.Core, room: model.Room) -> Option<model.Refusal> {
+    let people = c.present(room.id)
+    c.why_not(room.id, .Join { inside: people.len(), moved: false, back: people.any { p => p.user == c.me } })
+}
+
+fn status_of(c: app.base.Core, room: model.Id<model.Room>) -> str { if c.calls.at(room) is .Some(x) { x.status.clone() } else { "" } }
+
+/// Whether the person sits there on any device.
+fn is_seated(c: app.base.Core, room: model.Id<model.Room>) -> bool { c.calls.sitting(c.me).any { x => x.seat.room == room } }
+
+/// Places on the stage that nobody has taken.
+fn free(room: model.Room, people: u64) -> u64 {
+    let some: u64 = if people == 0 { 3 } else { 1 }
+    if room.most <= 0 { return some }
+    let most = room.most.to_u64()
+    if people >= most { 0 } else { std.num.min(some, most - people) }
+}
+
+pub fn draw_page(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+    let people = c.present(room.id)
+    let inside = c.calls.place() == .Some(room.id)
+    let no = gate(c, room)
+    let phone = c.shape is .Phone
+    if inside && phone { notes(s, c, mut b) }
+    b.el(.Col, "call-page") { mut b =>
+        status_line(s, c, room, mut b)
+        if !inside { b.words(.Para, "call-hint", if people.is_empty() { c.t(lang.calls.EMPTY) } else { "${lang.calls.summary(c.language, [c.person(p.user) for p in people])} · ${time(c, room.id)}" }) }
+        if phone { if people.is_empty() { b.el(.Col, "grow") { mut _ => } } else { rows(c, room, people, mut b) } } else {
+            tiles(c, room, people, if inside || no.is_some() { 0 } else { free(room, people.len()) }, mut b)
+        }
+        if !inside { enter(s, c, room, no, mut b) }
+    }
+    if inside && phone { sheet(c, mut b) }
+}
+
+/// What the people in the channel write about it.
+fn status_line(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+    let now = status_of(c, room.id)
+    let seated = is_seated(c, room.id)
+    if s.writes is .Some(text) && seated {
+        let send = b.on(.Submit, Msg.StoreStatus(room.id))
+        b.enter(view.Node { kind: .Form, look: "call-status-form", label: c.t(lang.calls.STATUS), key: 31, on: [send] })
+        kit.field(mut b, kit.Field { label: c.t(lang.calls.STATUS), value: text.clone(), limit: model.CALL_STATUS_MOST, mark: STATUS.clone(), key: 32 }, .WriteStatus { text: "" })
+        b.el(.Row, "call-controls") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, small: true, flags: view.SENDS }, .StoreStatus(room.id))
+            kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), small: true, tone: .Bare }, .StopStatus)
+        }
+        b.leave()
+        return
+    }
+    let may = c.may(room.id, .SetStatus { seated })
+    if now.is_empty() && !(seated && may) { return }
+    b.enter(view.Node { kind: .Row, look: "call-status", key: 33 })
+    if !now.is_empty() { b.words(.Para, "call-status-text", now) }
+    if seated && may { kit.button(mut b, kit.Button { label: c.t(if now.is_empty() { lang.calls.STATUS_SET } else { lang.calls.STATUS_EDIT }), tone: .Bare, icon: "edit", words: now.is_empty(), small: true }, .WriteStatus { text: now.clone() }) }
+    if may && !now.is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.calls.STATUS_CLEAR), tone: .Bare, icon: "close", words: false, small: true }, .ClearStatus(room.id)) }
+    b.leave()
+}
+
+/// The button that joins, or why there is none, and what can be set before.
+fn enter(s: State, c: app.base.Core, room: model.Room, no: Option<model.Refusal>, mut b: view.Build<Msg>) {
+    b.el(.Col, "call-enter") { mut b =>
+        if no is .Some(r) {
+            b.words(.Para, "call-hint", refused(c, r))
+            return
+        }
+        let again = s.over is .Some(o) && o.room == room.id
+        if again && s.over is .Some(o) { b.words(.Alert, "error", o.text) }
+        b.el(.Row, if c.shape is .Phone { "call-enter-phone" } else { "call-controls" }) { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(if again { lang.calls.JOIN_AGAIN } else { lang.calls.JOIN }), tone: .Main, icon: "voice-room", key: 7 }, Msg.Join(room.id))
+            // Whoever sits in another call has these buttons in the bar.
+            if c.calls.place().is_none() {
+                mic(c, false, mut b)
+                ears(c, false, mut b)
+                kit.popover_button(mut b, kit.Button { label: c.t(lang.sound.HERE), tone: .Bare, icon: "settings", words: false }, BEFORE_PANE) { mut b =>
+                    mic_pane(s, c, mut b)
+                    kit.line(mut b)
+                    ears_pane(c, mut b)
+                }
+            }
+        }
+        if c.calls.place() is .Some(old) && c.room_at(old) is .Some(r) { b.words(.Para, "call-hint", lang.calls.moves_from(c.language, r.name)) }
+    }
+}
+
+/// The controls of the call on a phone, large enough for a thumb.
+fn sheet(c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Section, look: "call-sheet", label: c.t(lang.calls.CALL) })
+    if holds(c) { push_button(c, true, mut b) }
+    b.el(.Row, "call-sheet-row") { mut b =>
+        let own = c.own_mic()
+        let off = !(own is .Open | .Key)
+        let locked = lock_of(c, own)
+        round(mut b, Round { icon: if off { "mic-off" } else { "mic" }, word: c.t(lang.calls.MIC), label: c.t(if off { lang.calls.UNMUTE } else { lang.calls.MUTE }), look: if off { "call-round-off" } else { "call-round" }, why: locked }, Msg.Mute)
+        round(mut b, Round { icon: if c.calls.deafened { "ears-off" } else { "ears" }, word: c.t(lang.calls.SOUND), label: c.t(if c.calls.deafened { lang.calls.UNDEAFEN } else { lang.calls.DEAFEN }), look: if c.calls.deafened { "call-round-off" } else { "call-round" } }, Msg.Deafen)
+        round(mut b, Round { icon: "settings", word: c.t(lang.sound.AUDIO), label: c.t(lang.sound.ALL), look: "call-round" }, Msg.Settings)
+        round(mut b, Round { icon: "hang-up", word: c.t(lang.calls.LEAVE), label: c.t(lang.calls.LEAVE), look: "call-round-end" }, Msg.Leave)
+    }
+    b.leave()
+}
+
+struct Round { icon: str, word: str, label: str, look: str, why: str = "" }
+
+fn round(mut b: view.Build<Msg>, r: Round, move msg: Msg) {
+    let on = b.on(.Press, move msg)
+    b.enter(view.Node { kind: .Col, look: "call-key" })
+    b.enter(view.Node { kind: .Button, look: r.look.clone(), label: r.label.clone(), flags: if r.why.is_empty() { 0 } else { view.DISABLED }, more: kit.extras(r.why, "", ""), on: [on] })
+    kit.icon(mut b, r.icon, 24)
+    b.leave()
+    // The button says it already.
+    b.enter(view.Node { kind: .Para, flags: view.QUIET })
+    b.run(r.word)
+    b.leave()
+    b.leave()
+}

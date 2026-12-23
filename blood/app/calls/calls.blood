@@ -4,6 +4,13 @@ const AGAIN: str = "call-again"
 const CLOCK: str = "call-clock"
 /// So often a call that broke off is tried again before the person is asked.
 const TRIES_MOST: u32 = 6
+/// The server is told no more often than this that somebody sits here.
+const AWAKE_EVERY_MS: i64 = 60_000
+const WORKS_MS: i64 = 4_000
+/// The field for the status of a channel.
+const STATUS: str = "call-status"
+/// The section of the settings with everything about sound.
+pub const AUDIO: str = "audio"
 
 pub struct State {
     /// The account sits in a call on another device, and the person has to say what they want.
@@ -15,6 +22,24 @@ pub struct State {
     /// Where the call that broke off was.
     lost: Option<model.Id<model.Room>> = .None
     ticking: bool = false
+    heard: Option<Heard> = .None
+    viewed_ms: i64 = 0
+    /// When we last told the server that somebody sits at this device.
+    awake_ms: i64 = 0
+    /// What a moderator took from us on the server of our call: the voice, the hearing.
+    barred: model.Call.State = model.Call.State {}
+    /// The dialog that tests the microphone is open.
+    testing: bool = false
+    /// The devices were asked for a moment ago.
+    reading: bool = false
+    /// When the microphone that is looked at was last heard.
+    heard_ms: i64 = 0
+    /// What is typed as the status of the channel, while the field is open.
+    writes: Option<str> = .None
+    /// The person has put the word about a silent microphone away.
+    unheard_shut: bool = false
+    /// Until when the bar says that the microphone is heard again.
+    works_ms: i64 = 0
 }
 
 @derive(Eq, Show)
@@ -29,8 +54,38 @@ pub enum Msg {
     Leave
     Mute
     Deafen
+    /// The key or the button of push-to-talk.
+    Talk { down: bool }
+    /// Opens the microphone or the speaker once more.
+    Again
+    StartSound
     /// The page of our call.
     Show
+    Set(Change)
+    /// The page with everything about sound.
+    Settings
+    ShutUnheard
+    /// The status of the channel: the field opens, takes text, stores it or closes.
+    WriteStatus { text: str }
+    /// Opens that field on the page of the channel.
+    EditStatus(model.Id<model.Room>)
+    StoreStatus(model.Id<model.Room>)
+    ClearStatus(model.Id<model.Room>)
+    StopStatus
+    /// A moderator's word about somebody.
+    Silence { server: model.Id<model.Server>, user: model.Id<model.User>, muted: bool, deafened: bool }
+    Remove { server: model.Id<model.Server>, user: model.Id<model.User> }
+    Fetch { user: model.Id<model.User>, room: model.Id<model.Room> }
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match move m {
+            .Set(.Slide { knob, .. }) => .Set(.Slide { knob, at: text.clone() })
+            .WriteStatus { .. } => .WriteStatus { text: text.clone() }
+            other => other
+        }
+    }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -43,25 +98,74 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Shut => s.asks = .None
         .Leave => leave(mut s, mut c)
         .Mute => {
+            if c.own_mic() is .Locked { why } {
+                c.say(locked(c, why))
+                return
+            }
             // Who wants to be heard wants to hear, too.
-            if c.calls.silent() {
+            if c.calls.silent() || c.calls.held {
                 c.calls.muted = false
                 c.calls.deafened = false
+                c.calls.held = false
             } else { c.calls.muted = true }
-            set(mut c)
+            keep(mut c)
         }
         .Deafen => {
             c.calls.deafened = !c.calls.deafened
-            set(mut c)
+            keep(mut c)
         }
+        .Talk { down } => talk(down, mut c)
+        .Again => push(true, mut c)
+        .StartSound => c.fx.push(.Call(.StartSound))
         .Show => { if c.calls.place() is .Some(room) { c.open_room(room) } }
+        .Set(x) => on_change(mut s, x, mut c)
+        .Settings => c.go(.Settings { of: .You, section: AUDIO.clone() })
+        .ShutUnheard => s.unheard_shut = true
+        .WriteStatus { text } => {
+            if s.writes is .None { c.focus(STATUS) }
+            s.writes = .Some(text.clone())
+        }
+        .EditStatus(room) => {
+            c.open_room(room)
+            c.focus(STATUS)
+            s.writes = .Some(status_of(c, room))
+        }
+        .StoreStatus(room) => { if std.mem.replace(mut s.writes, .None) is .Some(text) { c.ask(.Call(.SetStatus { room, text: move text })) } }
+        .ClearStatus(room) => {
+            s.writes = .None
+            c.ask(.Call(.SetStatus { room, text: "" }))
+        }
+        .StopStatus => s.writes = .None
+        .Silence { server, user, muted, deafened } => c.ask(.Call(.Silence { server, user, muted, deafened }))
+        .Remove { server, user } => c.ask(.Call(.Remove { server, user }))
+        .Fetch { user, room } => c.ask(.Call(.Fetch { user, room }))
     }
+    listen(mut s, mut c)
 }
 
-fn set(mut c: app.base.Core) {
+fn keep(mut c: app.base.Core) {
     c.save("muted", if c.calls.muted { "yes" } else { "no" })
     c.save("deafened", if c.calls.deafened { "yes" } else { "no" })
-    if c.calls.here.is_some() { c.fx.push(.Call(.Set { muted: c.calls.silent(), deafened: c.calls.deafened })) }
+    set(mut c)
+}
+
+fn set(mut c: app.base.Core) { if c.calls.here.is_some() { c.fx.push(.Call(.Set { muted: c.is_quiet(), deafened: c.calls.deafened })) } }
+
+fn talk(down: bool, mut c: app.base.Core) {
+    if down == c.calls.talks || down && !(c.own_mic() is .Key) { return }
+    c.calls.talks = down
+    if c.calls.here.is_none() { return }
+    c.fx.push(.Call(.Talk { down }))
+    c.ring(if down { .KeyDown } else { .KeyUp })
+}
+
+/// Why nobody hears us here, for the button of the microphone.
+pub fn locked(c: app.base.Core, why: model.Refusal) -> str {
+    match why {
+        .Denied(.Muted) => c.t(lang.calls.MUTED_BY)
+        .Denied(.Lacks(.Speak)) => c.t(lang.calls.NO_SPEAKING)
+        _ => lang.refusal(c.language, why)
+    }
 }
 
 /// Goes into the call of a room, or asks first what the other devices should do.
@@ -94,6 +198,7 @@ fn leave(mut s: State, mut c: app.base.Core) {
     s.lost = .None
     c.calls.going = .None
     let .Some(h) = std.mem.replace(mut c.calls.here, .None) else { return }
+    c.ring(.Left)
     c.fx.push(.Call(.Leave))
     // The engine says goodbye itself. This is for the case that it cannot reach the server.
     c.ask(.Call(.Leave { seat: h.seat.id }))
@@ -120,6 +225,8 @@ fn end(mut s: State, why: model.Call.Why, mut c: app.base.Core) {
 fn stop(mut s: State, room: model.Id<model.Room>, move text: str, mut c: app.base.Core) {
     s.lost = .None
     c.calls.going = .None
+    c.calls.talks = false
+    c.ring(.Left)
     s.over = .Some(Over { room, text: text.clone() })
     if c.room != .Some(room) { c.say(move text) }
 }
@@ -127,8 +234,7 @@ fn stop(mut s: State, room: model.Id<model.Room>, move text: str, mut c: app.bas
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Started => {
-            c.calls.muted = c.kept("muted") == .Some("yes")
-            c.calls.deafened = c.kept("deafened") == .Some("yes")
+            if c.calls.here.is_none() { remember(mut c) }
         }
         .Yes { command: .Call(.Join { room, .. }), reply: .Call(.Seat { seat, rights, join }) } => {
             if c.calls.going != .Some(room) {
@@ -138,14 +244,30 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             }
             c.calls.going = .None
             c.calls.here = .Some(app.base.Here { seat: seat.clone(), rights })
-            c.fx.push(.Call(.Join { join: join.clone(), muted: c.calls.silent(), deafened: c.calls.deafened }))
+            c.calls.held = false
+            c.calls.talks = false
+            s.barred = barred(c)
+            c.fx.push(.Call(.Join { join: join.clone(), muted: c.is_quiet(), deafened: c.calls.deafened, setup: c.calls.setup.sent() }))
         }
+        .No { command: .Call(.SetStatus { .. } | .Silence { .. } | .Remove { .. } | .Fetch { .. }), refusal } => c.fault(refused(c, refusal))
         .No { command: .Call(.Join { room, .. }), refusal } => { if c.calls.going == .Some(room) { stop(mut s, room, refused(c, refusal), mut c) } }
         .Call(.Joined { .. }) => {
             s.tries = 0
             s.lost = .None
         }
         .Call(.Ended { why }) => end(mut s, why, mut c)
+        // The others see on our seat whether anybody can hear us.
+        .Call(.Rights { .. }) => set(mut c)
+        .Call(.Unheard { on }) => {
+            s.unheard_shut = false
+            if !on && !c.is_quiet() {
+                s.works_ms = c.now_ms + WORKS_MS
+                c.announce(c.t(lang.calls.WORKS_AGAIN))
+            }
+        }
+        .Call(.Gauge { gauge }) => { if gauge.raw >= NOTHING_DB { s.heard_ms = c.now_ms } }
+        .Event(.Call(.Go { seat, room, why })) => { if c.calls.here is .Some(h) && h.seat.id == seat { follow(mut s, room, why, mut c) } }
+        .Event(.Server(.Member { .. })) => tell_bars(mut s, mut c)
         // The engine may be cut off and not hear that somebody took our seat.
         .Event(.Call(.Rose { seat, why })) => {
             if c.calls.here is .Some(h) && h.seat.id == seat.id && why is .Elsewhere | .Moderator | .Removed { end(mut s, why, mut c) }
@@ -153,9 +275,13 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Event(.Server(.RoomGone(room))) => { if c.calls.going == .Some(room) { c.calls.going = .None } }
         .Timer { tag } => {
             if tag == CLOCK { s.ticking = false }
+            if tag == DEVICES { s.reading = false }
+            if tag == LEVEL && !s.testing { watch(false, mut s, mut c) }
             if tag == AGAIN && s.lost is .Some(room) && c.calls.going == .Some(room) { ask(room, false, mut c) }
         }
         .SignedOut => {
+            if c.calls.trial.is_some() { watch(false, mut s, mut c) }
+            c.calls.tested = false
             s = State {}
             c.fx.push(.Call(.Leave))
         }
@@ -165,6 +291,40 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     if !s.ticking && c.calls.place().is_some() {
         s.ticking = true
         c.fx.push(.After { tag: CLOCK.clone(), ms: 1000 - c.now_ms % 1000 })
+    }
+    read_devices(mut s, mut c)
+    listen(mut s, mut c)
+}
+
+/// The server sends this device to another channel.
+fn follow(mut s: State, room: model.Id<model.Room>, why: model.Call.Sent, mut c: app.base.Core) {
+    let name = if c.room_at(room) is .Some(r) { r.name.clone() } else { "" }
+    c.say(lang.calls.sent(c.language, why, name))
+    go(mut s, room, false, mut c)
+}
+
+fn barred(c: app.base.Core) -> model.Call.State {
+    if c.calls.here is .Some(h) && c.room_at(h.seat.room) is .Some(r) && r.server is .Some(server) && c.member(server, c.me) is .Some(m) { model.Call.State { muted: m.muted, deafened: m.deafened } } else { model.Call.State {} }
+}
+
+/// Says what a moderator took from us or gave back during the call.
+fn tell_bars(mut s: State, mut c: app.base.Core) {
+    if c.calls.here.is_none() { return }
+    let now = barred(c)
+    if now == s.barred { return }
+    let text = if now.deafened != s.barred.deafened { if now.deafened { lang.calls.TOLD_DEAFENED } else { lang.calls.TOLD_HEARS } } else if now.muted { lang.calls.TOLD_MUTED } else { lang.calls.TOLD_SPEAKS }
+    s.barred = now
+    c.say(c.t(text))
+}
+
+/// The person did something at this device. A server that moves people who are away wants to know.
+pub fn awake(mut s: State, mut c: app.base.Core) {
+    let .Some(h) = c.calls.here else { return }
+    if c.now_ms < s.awake_ms + AWAKE_EVERY_MS { return }
+    let .Some(r) = c.room_at(h.seat.room) else { return }
+    if r.server is .Some(server) && c.realms.get_view(server) is .Some(x) && x.board.away.is_some() {
+        s.awake_ms = c.now_ms
+        c.ask(.Call(.Awake))
     }
 }
 

@@ -83,13 +83,16 @@ fn Fake.enter(mut f: Fake, seat: model.Seat, state: model.Call.State) {
 
 fn Fake.engine(mut f: Fake, o: app.base.CallOrder) {
     match o {
-        .Join { join, muted, deafened } => {
+        .Join { join, muted, deafened, .. } => {
             f.quit()
             let .Ok(seat) = try std.json.decode<model.Seat>(join.ticket) else { return }
             f.seat = .Some(seat.clone())
             if !f.hold_calls { f.enter(seat, model.Call.State { muted, deafened }) }
         }
         .Leave => f.quit()
+        .Devices { .. } => f.out.push(.Call(.Devices { devices: f.plugged.clone() }))
+        // What only sounds is read from `done`.
+        .Tune { .. } | .Talk { .. } | .Chime { .. } | .RetryFilter | .StartSound | .Test { .. } | .Record { .. } | .Replay { .. } | .ForgetTape => {}
         .Set { muted, deafened } => {
             let .Some(mine) = f.seat.clone() else { return }
             for call in f.calls.clone() { for s in call.sitters { if s.seat.id == mine.id { f.place(mine, model.Call.State { muted, deafened, ..s.state }) } } }

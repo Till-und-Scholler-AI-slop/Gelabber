@@ -18,6 +18,7 @@ pub const CREATE: Text = Text { de: "Erstellen", en: "Create" }
 pub const SAVE: Text = Text { de: "Speichern", en: "Save" }
 pub const DELETE: Text = Text { de: "Löschen", en: "Delete" }
 pub const BACK: Text = Text { de: "Zurück", en: "Back" }
+pub const RETRY: Text = Text { de: "Erneut versuchen", en: "Try again" }
 pub const CLOSE: Text = Text { de: "Schließen", en: "Close" }
 pub const COPIED: Text = Text { de: "Kopiert.", en: "Copied." }
 pub const LOADING: Text = Text { de: "Wird geladen …", en: "Loading…" }

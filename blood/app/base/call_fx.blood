@@ -2,14 +2,60 @@
 /// devices belong to the host; the client says what the person wants and hears what happened.
 namespace app.base
 
+/// What the person set on this device, for the call and for a test of the microphone.
+@derive(Eq, Show, std.Json)
+pub struct CallSetup {
+    settings: model.Voice.Settings = model.Voice.Settings {}
+    /// `CallDevice.key`, empty for the one the system prefers.
+    microphone: str = ""
+    speaker: str = ""
+    /// How loud single people are. Whoever is missing is at 100.
+    voices: Vec<CallVolume> = []
+    lives: Vec<CallVolume> = []
+    /// No Live is heard at all.
+    lives_off: bool = false
+}
+
+/// `off` is silent and keeps the volume for later.
+@derive(Eq, Show, std.Json)
+pub struct CallVolume { user: model.Id<model.User>, percent: u32 = 100, off: bool = false }
+
+/// For the host, which knows only volumes: what is off is at 0.
+pub fn CallSetup.sent(s: CallSetup) -> CallSetup {
+    let out = s.clone()
+    for v in mut out.voices { if v.off { v.percent = 0 } }
+    if s.lives_off { out.settings.lives = 0 }
+    out
+}
+
 /// Something the host should do with its call. There is at most one, and without one the host skips
-/// all but `Join`.
+/// what is about it.
 @derive(Eq, Show, std.Json)
 pub enum CallOrder {
     /// Opens the devices and joins, after ending the call before.
-    Join { join: model.Call.Join, muted: bool, deafened: bool }
+    Join { join: model.Call.Join, muted: bool, deafened: bool, setup: CallSetup }
+    /// A sound of the program that began just before is still played to its end.
     Leave
     Set { muted: bool, deafened: bool }
+    /// Settings, devices or volumes are others now. The same devices again are opened anew, and a new
+    /// one that does not open leaves the old one in place.
+    Tune { setup: CallSetup, reopen: bool }
+    /// The key of push-to-talk.
+    Talk { down: bool }
+    /// Plays a sound of the program and cuts the one before. It is heard without a call, too.
+    Chime { cue: model.Voice.Cue, percent: u32 }
+    /// Loads the noise filter again, or tries the one again that was too slow.
+    RetryFilter
+    /// The browser lets the sound start now, because somebody pressed something.
+    StartSound
+    /// Tells `Devices` as they are now. `ask`: the browser may ask for the microphone, to learn the names.
+    Devices { ask: bool }
+    /// Opens the microphone without a call, or watches that of the call, and tells `Gauge`.
+    Test { on: bool, setup: CallSetup }
+    /// The recording of a test.
+    Record { on: bool }
+    Replay { clean: bool }
+    ForgetTape
 }
 
 /// What the host tells of its call. After `Leave`, or a new `Join`, it tells nothing more of the
@@ -28,8 +74,51 @@ pub enum CallTold {
     /// The connection broke. The engine tries to get it back.
     Broken
     Ended { why: model.Call.Why }
-    Trouble { what: CallPart, why: str }
+    Trouble { what: CallPart, how: CallFault, why: str }
+    /// What was in trouble is fine again.
+    Works { what: CallPart }
+    /// The microphone is open and gives no sound at all, or does so again.
+    Unheard { on: bool }
+    /// The browser holds the sound back until somebody presses something.
+    Blocked { on: bool }
+    Devices { devices: CallDevices }
+    Gauge { gauge: CallGauge }
 }
+
+/// What is plugged in.
+@derive(Eq, Show, std.Json)
+pub struct CallDevices {
+    list: Vec<CallDevice> = []
+    /// The browser tells no names before it was allowed the microphone.
+    named: bool = true
+    /// Somebody else, the browser or the phone, decides where the sound comes out.
+    speakers: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CallDevice { kind: CallKind, key: str, name: str, preferred: bool = false }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallKind { Microphone, Speaker, Camera }
+
+/// The microphone a few times a second, in dB of full scale from -100 to 0.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallGauge {
+    raw: i32 = -100
+    /// As others hear it.
+    clean: i32 = -100
+    /// What the threshold of the gate is compared with.
+    before_gate: i32 = -100
+    open: bool = false
+    records: bool = false
+    taped_ms: i64 = 0
+    /// The recording, or a sound of the program, is playing.
+    plays: bool = false
+}
+
+/// Why a part of the call does not work.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallFault { Denied, Missing, Broken }
 
 /// What cleans the microphone right now.
 @derive(Copy, Eq, Show, std.Json)

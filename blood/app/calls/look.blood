@@ -34,7 +34,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "call-people", is: kit.Style { w: .Fill, h: .Fill, gap: 4, scroll: true } }
     kit.Look { name: "call-person", is: kit.Style { row: true, w: .Fill, h: .Px(56), pad: kit.sides(8, 0), gap: 12, align: .Center, radius: .Md } }
     kit.Look { name: "call-person-loud", is: kit.Style { row: true, w: .Fill, h: .Px(56), pad: kit.sides(8, 0), gap: 12, align: .Center, radius: .Md, bg: .Field } }
-    kit.Look { name: "call-sheet", is: kit.Style { row: true, w: .Fill, pad: kit.all(16), gap: 24, align: .Start, justify: .Center, bg: .Raised, radius: .Xl } }
+    kit.Look { name: "call-sheet", is: kit.Style { row: true, w: .Fill, pad: kit.all(16), gap: 12, bg: .Raised, radius: .Xl } }
     kit.Look { name: "call-key", is: kit.Style { w: .Px(76), gap: 4, align: .Center, text: .Small, center: true } }
     kit.Look { name: "call-round", is: ROUND }
     kit.Look { name: "call-round-off", is: kit.Style { bg: .TintDanger, line: .TintDanger, ink: .DangerText, ..ROUND } }
@@ -43,9 +43,30 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "call-enter", is: kit.Style { w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "call-hint", is: kit.Style { text: .Body, ink: .Muted, center: true } }
 
+    kit.Look { name: "call-pair", is: kit.Style { row: true, align: .Center } }
+    kit.Look { name: "call-note", is: kit.Style { row: true, w: .Fill, pad: kit.sides(12, 6), gap: 8, align: .Center, bg: .TintAccent, ink: .Text, text: .Body } }
+    kit.Look { name: "call-faces", is: kit.Style { row: true, h: .Px(44), pad: kit.sides(8, 0), gap: 4, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "call-face", is: kit.Style { row: true, align: .Center, justify: .Center } }
+    kit.Look { name: "call-loudness", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "call-who", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "call-caps", is: kit.Style { w: .Fill, text: .Caps, ink: .Muted } }
+    kit.Look { name: "call-item", is: kit.Style { w: .Fill } }
+    kit.Look { name: "call-free", is: kit.Style { line: .Outline, gap: 8, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, ..TILE } }
+    kit.Look { name: "call-status", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center, justify: .Center } }
+    kit.Look { name: "call-status-text", is: kit.Style { text: .Body, ink: .Text, cut: true } }
+    kit.Look { name: "call-status-form", is: kit.Style { w: .Fill, max_w: 440, gap: 8 } }
+    kit.Look { name: "call-enter-phone", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center, justify: .Center } }
+    kit.Look { name: "call-sheet-row", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Start, justify: .Center } }
+    kit.Look { name: "cue-row", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "room-more", is: kit.Style { row: true, pin: .TopEnd, reveal: true } }
+    kit.Look { name: "room-seats", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "room-status", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 8, b: 4, l: 32 }, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "sitters-crowd", is: kit.Style { row: true, w: .Fill, h: .Px(28), pad: kit.Pad { t: 0, r: 8, b: 0, l: 32 }, gap: 2, align: .Center, radius: .Md, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "sitters-rest", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
+    kit.Look { name: "sitter-live", is: kit.Style { text: .Small, strong: true, ink: .LiveText } }
     kit.Look { name: "sitters", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 8, b: 4, l: 32 } } }
-    kit.Look { name: "sitter", is: kit.Style { row: true, w: .Fill, h: .Px(28), gap: 8, align: .Center, ink: .Muted } }
-    kit.Look { name: "sitter-loud", is: kit.Style { row: true, w: .Fill, h: .Px(28), gap: 8, align: .Center, ink: .SuccessText } }
+    kit.Look { name: "sitter", is: kit.Style { row: true, w: .Fill, h: .Px(28), gap: 8, align: .Center, radius: .Md, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "sitter-loud", is: kit.Style { row: true, w: .Fill, h: .Px(28), gap: 8, align: .Center, radius: .Md, ink: .SuccessText, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "sitter-name", is: kit.Style { w: .Fill, text: .Label, cut: true } }
 ] }
 

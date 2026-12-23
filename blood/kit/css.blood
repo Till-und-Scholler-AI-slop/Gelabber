@@ -76,6 +76,8 @@ fn state(name: str, on: str, p: Paint, s: Style, mut out: str) {
 pub fn Style.css(s: Style, name: str, mut out: str) {
     out.push(".$name{")
     if s.row { out.push("display:flex;flex-direction:row;") }
+    // Boxes are columns already, buttons are not.
+    else if !s.tiles && (s.gap > 0 || !(s.align is .Stretch) || !(s.justify is .Start)) { out.push("display:flex;flex-direction:column;") }
     if s.wrap { out.push("flex-wrap:wrap;") }
     if s.tiles { out.push("display:flex;flex-direction:row;flex-wrap:wrap;align-content:center;") }
     size_css("width", s.w, mut out)

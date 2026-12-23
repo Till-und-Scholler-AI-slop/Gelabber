@@ -202,7 +202,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         }
         .Title { text } => c.title = move text
         .Call(o) => {
-            if !(o is .Set { .. }) { c.called += 1 }
+            if o is .Join { .. } | .Leave { c.called += 1 }
             c.call.push(host.call.Order.Do { turn: c.called, what: move o })
         }
         // A newer program is on the server's page.

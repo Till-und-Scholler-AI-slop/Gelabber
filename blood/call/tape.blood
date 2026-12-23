@@ -1,0 +1,53 @@
+/// The microphone test: an engine without a call, and a short recording of the own voice.
+namespace call
+
+/// No recording is longer than 8 s.
+priv const TAPE_BLOCKS: u64 = 800
+
+/// The same voice twice: as the microphone gave it, and as others would hear it.
+struct Tape { raw: Vec<f32> = [], clean: Vec<f32> = [], runs: bool = false }
+
+/// An engine that never connects: for a test of the microphone, and for a sound of the program
+/// while there is no call.
+pub fn Engine.alone(now_us: i64) -> Engine needs { opus.Native } fails { opus.Error } {
+    let e = Engine.open("", now_us)?
+    e.main.link = .Off
+    e.sound.link = .Off
+    e.todo.clear()
+    e
+}
+
+/// Starts a new recording, or ends it. Nothing of it leaves the memory.
+pub fn Engine.record(mut e: Engine, on: bool) {
+    if on {
+        e.chime([])
+        e.tape = Tape { runs: true }
+    } else { e.tape.runs = false }
+}
+
+pub fn Engine.records(e: Engine) -> bool { e.tape.runs }
+
+/// How much is recorded, in milliseconds.
+pub fn Engine.recorded_ms(e: Engine) -> u64 { e.tape.raw.len() / (dsp.BLOCK / 10) }
+
+/// Plays the recording, as it came in or as others would hear it.
+pub fn Engine.replay(mut e: Engine, clean: bool) {
+    e.tape.runs = false
+    e.chime(if clean { e.tape.clean.clone() } else { e.tape.raw.clone() })
+}
+
+pub fn Engine.forget_tape(mut e: Engine) {
+    e.chime([])
+    e.tape = Tape {}
+}
+
+/// Keeps the 10 ms that the microphone just gave.
+fn Engine.keep(mut e: Engine, pcm: [f32]) {
+    if !e.tape.runs { return }
+    let two = pcm.len() == 2 * dsp.BLOCK
+    for i in 0..dsp.BLOCK {
+        e.tape.raw.push(if two { (pcm[2 * i] + pcm[2 * i + 1]) * 0.5 } else { pcm[i] })
+        e.tape.clean.push(if e.settings.filter is .Original { if two { (pcm[2 * i] + pcm[2 * i + 1]) * 0.5 } else { pcm[i] } } else { e.mic.mono[i] })
+    }
+    if e.tape.raw.len() >= TAPE_BLOCKS * dsp.BLOCK { e.tape.runs = false }
+}

@@ -1,48 +1,114 @@
 // The call of the page: carries out what `app/base/call_fx.blood` asks for with the engine in
-// calls/calls.js, which is only fetched for the first call.
+// calls/calls.js, which is only fetched when somebody needs it.
 
 // A test sets `gelabberSynthetic` before the page loads. Voice and pictures then come out of numbers,
 // and no device of the machine is opened.
 const synthetic = globalThis.gelabberSynthetic
+// The parts of the engine may be slow to load, but a person does not wait for ever.
+const LOADS_WITHIN = 60_000
+const KINDS = { audioinput: 'Microphone', audiooutput: 'Speaker', videoinput: 'Camera' }
+// Names for "whatever the system prefers" that some browsers put into the list.
+const PREFERRED = new Set(['default', 'communications'])
+
+const within = (promise, ms, why) => {
+  let timer
+  return Promise.race([promise, new Promise((_, no) => { timer = setTimeout(() => no(new Error(why)), ms) })]).finally(() => clearTimeout(timer))
+}
+const engine = () => within(import('/calls/calls.js'), LOADS_WITHIN, `the call engine did not load within ${LOADS_WITHIN} ms`)
+
+async function plugged(ask) {
+  if (synthetic) return { list: [{ kind: 'Microphone', key: 'synthetic', name: 'Synthetic', preferred: true }], named: true, speakers: false }
+  const media = navigator.mediaDevices
+  if (!media) return { list: [], named: true, speakers: false }
+  if (ask) await media.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop())).catch(() => {})
+  const all = await media.enumerateDevices()
+  // "Default - Headset": the browser says behind the dash which one the system prefers.
+  const favourites = all.filter((d) => d.deviceId === 'default').map((d) => ({ kind: d.kind, group: d.groupId }))
+  const list = all.filter((d) => KINDS[d.kind] && !PREFERRED.has(d.deviceId)).map((d) => ({
+    kind: KINDS[d.kind], key: d.deviceId, name: d.label, preferred: favourites.some((f) => f.kind === d.kind && f.group === d.groupId),
+  }))
+  return { list, named: list.every((d) => d.name), speakers: 'setSinkId' in AudioContext.prototype }
+}
 
 /** `tell` takes what the client should hear. */
 export function calls(tell) {
   // `turn` counts the calls, so that nothing is heard of an old one.
-  let call = null, turn = 0, wants = {}
+  let call = null, turn = 0, wants = {}, setup = null, gauges = false
+  // The engine without a call, for a test or a sound of the program.
+  let lone = null, test = false
   const PARTS = { microphone: 'Microphone', sound: 'Sound', encoder: 'Pictures', decoder: 'Pictures' }
+  const say = (name, fields = {}) => tell({ Call: { 0: { [name]: fields } } })
   const told = {
     Joined: ({ seat }) => ({ seat }), Changed: ({ person }) => ({ person }), Gone: ({ seat }) => ({ seat }), Speaks: ({ seat, on }) => ({ seat, on }),
-    Rights: rights => ({ rights }), Cleaning: cleaning => ({ cleaning }), Broken: () => ({}), Ended: ({ why }) => ({ why }), Trouble: ({ what, why }) => ({ what: PARTS[what] ?? 'Engine', why: String(why) }),
+    Rights: rights => ({ rights }), Cleaning: cleaning => ({ cleaning }), Broken: () => ({}), Ended: ({ why }) => ({ why }), Unheard: ({ on }) => ({ on }),
+    Trouble: ({ what, how, why }) => ({ what: PARTS[what] ?? 'Engine', how: how ?? 'Broken', why: String(why) }),
+    Works: ({ what }) => ({ what: PARTS[what] }), Blocked: ({ blocked }) => ({ on: blocked }),
+    Gauge: ({ gauge, records, taped_ms, plays }) => ({ gauge: { ...gauge, records, taped_ms, plays } }),
   }
+
+  function follow(c, { settings, voices, lives }) {
+    c.wish({ Volumes: { voices, lives } })
+    // A steady tone is what every filter takes away.
+    c.tune(synthetic ? { ...settings, filter: 'System', system_filter: false, gate: 'Always', even_out: false } : settings)
+  }
+  const devices = ({ microphone, speaker }) => ({ microphone: { device: microphone }, speaker })
 
   async function leave() {
     const old = call
     turn++
     call = null
+    // Its last sound ends first.
+    if (old?.chimes) await within(new Promise((r) => { old.quiet = r }), 2000, '').catch(() => {})
     await old?.leave()
   }
 
+  function shut() {
+    const old = lone
+    lone = null
+    test = false
+    old?.then((c) => c.leave()).catch(() => {})
+  }
+
+  // Opens the engine without a call once, whoever needs it.
+  function alone() {
+    return (lone ??= (async () => {
+      const { Call } = await engine()
+      let mine
+      const c = await Call.join({ synthetic, onEvent: (name, fields) => {
+        if (lone !== mine) return
+        if (name === 'Quiet' && !test) return shut()
+        if (told[name] && test) say(name, told[name](fields ?? {}))
+      } })
+      mine = lone
+      return c
+    })())
+  }
+
   const orders = {
-    async Join({ join, muted, deafened }) {
+    async Join({ join, muted, deafened, setup: how }) {
+      shut()
       leave()
       const mine = turn
       wants = { muted, deafened }
-      const hear = (name, fields) => { if (mine === turn && told[name]) tell({ Call: { 0: { [name]: told[name](fields ?? {}) } } }) }
+      setup = how
+      let fresh
+      const hear = (name, fields) => {
+        if (name === 'Quiet' && fresh) { fresh.chimes = false; fresh.quiet?.() }
+        if (mine === turn && told[name]) say(name, told[name](fields ?? {}))
+      }
       try {
-        const { Call } = await import('/calls/calls.js')
+        const { Call } = await engine()
         // `localhost` is ::1 first for WebTransport, which tries no second address, and the server listens on 127.0.0.1.
         const host = location.hostname === 'localhost' ? '127.0.0.1' : location.hostname
-        const fresh = await Call.join({ join, host, onEvent: hear, synthetic })
+        fresh = await Call.join({ join, host, onEvent: hear, synthetic })
         // The person may have left while the engine was loading.
         if (mine !== turn) return void fresh.leave()
         call = fresh
-        if (synthetic) {
-          globalThis.gelabberCall = fresh
-          // A steady tone is what every filter takes away.
-          call.tune({ filter: 'System', system_filter: false, gate: 'Always', even_out: false })
-        }
+        if (synthetic) globalThis.gelabberCall = fresh
         call.set(wants)
-        if (!synthetic) call.openSound({ microphone: {}, speaker: '' })
+        follow(call, setup)
+        call.gauge(gauges)
+        if (!synthetic) call.openSound(devices(setup))
       } catch (e) {
         hear('Trouble', { what: 'engine', why: e.message })
         hear('Ended', { why: 'Lost' })
@@ -50,6 +116,43 @@ export function calls(tell) {
     },
     Leave: leave,
     Set(now) { wants = now; call?.set(now) },
+    async Tune({ setup: how, reopen }) {
+      setup = how
+      const c = call ?? (test ? await lone : null)
+      if (!c) return
+      follow(c, how)
+      if (reopen && !synthetic) c.openSound(devices(how))
+    },
+    Talk: ({ down }) => call?.talk(down),
+    async Chime({ cue, percent }) {
+      let c = call
+      if (!c) {
+        c = await alone()
+        if (!test && !c.sound && !synthetic) await c.openSound({ microphone: null, speaker: setup?.speaker ?? '' })
+      }
+      c.chimes = true
+      c.chime(cue, percent)
+    },
+    RetryFilter: () => (call ?? null)?.retryFilter(),
+    StartSound: () => call?.startSound(),
+    Devices: async ({ ask }) => say('Devices', { devices: await plugged(ask) }),
+    async Test({ on, setup: how }) {
+      setup = how
+      gauges = on
+      if (call) return call.gauge(on)
+      if (!on) return shut()
+      test = true
+      try {
+        const c = await alone()
+        if (!test) return
+        follow(c, how)
+        c.gauge(true)
+        if (!synthetic) await c.openSound(devices(how))
+      } catch (e) { say('Trouble', { what: 'Engine', how: 'Broken', why: e.message }) }
+    },
+    Record: async ({ on }) => (call ?? await lone)?.record(on),
+    Replay: async ({ clean }) => (call ?? await lone)?.replay(clean),
+    ForgetTape: async () => (call ?? await lone)?.forgetTape(),
   }
   // Blood names a field without a name by its place.
   return ({ 0: order }) => {

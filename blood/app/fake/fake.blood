@@ -27,6 +27,8 @@ pub struct Fake {
     /// The client was there once.
     priv met: bool = false
     priv called: Option<model.Message.Calls> = .None
+    /// The devices of the machine.
+    plugged: app.base.CallDevices = app.base.CallDevices {}
     /// Who put which emoji under which message, in the order in which they did.
     reactions: Vec<(model.Id<model.Message>, str, model.Id<model.User>)> = []
     /// How many people `@everyone` would call.

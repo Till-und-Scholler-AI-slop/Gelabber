@@ -18,7 +18,7 @@ pub fn scenes() -> Vec<str> {
         "sign-in", "sign-in-wrong", "register", "account"
         "no-server", "new-server", "new-room", "invite", "join", "join-card"
         "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete", "picture", "offline"
-        "call-empty", "call-before", "call", "call-elsewhere"
+        "call-empty", "call-before", "call", "call-elsewhere", "call-person", "call-pane", "call-many", "call-test", "audio"
         "settings", "settings-list", "members", "lost"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
         "unread"
@@ -34,12 +34,21 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
-    if name.starts_with("call") && name != "call-empty" {
+    if name.starts_with("call") && name != "call-empty" && name != "call-test" {
         s.fake.sit(s.mira, s.lounge, model.Call.State {})
         s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
         s.fake.sit(s.fake.people[3].user.id, s.lounge, model.Call.State { muted: true })
     }
     if name == "unread" { s.leave_unread() }
+    if name == "call-many" {
+        for i in 0..7 {
+            let id = s.fake.add_person("Gast ${i + 1}", "gast$i")
+            for m in mut s.fake.members { if m.server == s.sofa { m.members.push(model.Member { user: id, joined_ms: NOW }) } }
+            s.fake.sit(id, s.lounge, model.Call.State { live: i == 5 })
+        }
+        s.fake.write_status(s.lounge, "Wir planen den Samstag")
+        for x in s.fake.rooms.clone() { if x.id == s.lounge { s.fake.put_room(model.Room { most: 12, ..x.clone() }) } }
+    }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)
@@ -65,19 +74,20 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "join" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }]
         "join-card" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }, .Type { into: "Einladungslink oder Code", text: code }, .Press { name: "Weiter" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
+        "call-person" => [.Press { name: "Mira Lang: Lautstärke und mehr" }]
+        "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
+        "call-test" => [.Press { name: "Mikrofon testen" }]
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
     let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "no-server", "invite", "join", "join-card"]
     let phone = b.width < 720
-    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: if name.starts_with("parts") { "/parts" } else { match name { "settings" => "/settings/appearance", "settings-list" => "/settings", "lost" => "/quatsch", _ => "/" } }, ..b.clone() })
-    if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
-    if name.starts_with("call") {
-        // The phone has opened a text channel above.
-        if phone { p.press("Zurück") }
-        p.press("Wohnzimmer")
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: if name.starts_with("parts") { "/parts" } else { match name { "settings" => "/settings/appearance", "audio" | "call-test" => "/settings/audio", "settings-list" => "/settings", "lost" => "/quatsch", _ => "/" } }, ..b.clone() })
+    if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && !name.starts_with("call") && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
+    if name.starts_with("call") && name != "call-test" {
+        p.press(if name == "call-many" { "Wohnzimmer, 10/12" } else { "Wohnzimmer" })
     }
-    if name == "call" || name == "call-elsewhere" {
+    if name == "call-person" || name == "call-pane" || name == "call" || name == "call-elsewhere" {
         p.press("Beitreten")
         p.press("Mikrofon ausschalten")
         p.fake.speaks(s.mira, true)

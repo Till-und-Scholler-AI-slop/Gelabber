@@ -83,6 +83,7 @@ priv fn close_screen(s: Screen) needs { media.host.Devices } {
 
 /// Opens the sound, or another device for it.
 fn Desk.open_sound(mut d: Desk, config: media.host.SoundConfig, now_us: i64) needs { media.host.Devices } {
+    let old: Option<media.host.SoundConfig> = if d.sound.is_some() { .Some(d.config) } else { .None }
     if d.sound is .Some(s) { media.host.Devices.sound_close(s) }
     d.sound = .None
     d.config = config
@@ -93,7 +94,16 @@ fn Desk.open_sound(mut d: Desk, config: media.host.SoundConfig, now_us: i64) nee
             d.sound = .Some(id)
             d.trouble = .None
         }
-        .Err(t) => d.lost_sound(t, now_us)
+        .Err(t) => {
+            // The device that worked goes on.
+            if old is .Some(o) && (try media.host.Devices.sound_open(o)) is .Ok(id) {
+                d.sound = .Some(id)
+                d.config = o
+                d.trouble = .Some(t)
+                return
+            }
+            d.lost_sound(t, now_us)
+        }
     }
 }
 

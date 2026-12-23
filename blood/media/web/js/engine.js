@@ -60,7 +60,8 @@ export class Engine {
     for (let i = 0; i < length; ) {
       const json = view.getUint32(i, true), data = view.getUint32(i + 4, true);
       const act = JSON.parse(text.decode(all.subarray(i + 8, i + 8 + json)));
-      const [name, fields] = Object.entries(act)[0];
+      // One without fields is only its name.
+      const [name, fields] = typeof act === "string" ? [act, {}] : Object.entries(act)[0];
       acts.push([name, fields, all.subarray(i + 8 + json, i + 8 + json + data)]);
       i += 8 + json + data;
     }
@@ -70,6 +71,13 @@ export class Engine {
   open(ticket) {
     const t = utf8.encode(ticket);
     this.call = this.wasm.call_open(this.bytes(t), t.length, now());
+    if (!this.call) throw new Error("the call engine did not start");
+    return this.acts(this.wasm.call_on_time(this.call, now()));
+  }
+
+  // Without a call: a test of the microphone, or a sound of the program.
+  alone() {
+    this.call = this.wasm.call_alone(now());
     if (!this.call) throw new Error("the call engine did not start");
     return this.acts(this.wasm.call_on_time(this.call, now()));
   }
