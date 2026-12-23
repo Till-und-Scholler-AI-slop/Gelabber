@@ -49,6 +49,7 @@ export const settingsSearch = defineCatalog(
     privacy: "Privatsphäre, Sichtbarkeit",
     "privacy.requests":
       "Nachrichtenanfragen, Freundschaftsanfragen, Profilkarte",
+    "privacy.savedConversations": "Offline, Speicher, Verlauf",
     "privacy.trustedDomains": "Links, Webseiten",
     advanced: "Konto-ID, Support",
     app: "Installieren, Herunterladen, Desktop-App, Web-App",
@@ -94,6 +95,7 @@ export const settingsSearch = defineCatalog(
     "notifications.lockScreen": "Hide content, preview",
     privacy: "Visibility",
     "privacy.requests": "Message requests, friend requests, profile card",
+    "privacy.savedConversations": "Offline, storage, history",
     "privacy.trustedDomains": "Links, websites",
     advanced: "Account ID, support",
     app: "Install, download, desktop app, web app",

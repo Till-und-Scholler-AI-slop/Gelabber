@@ -400,6 +400,11 @@ export const settings = defineCatalog(
     "privacy.requests.failed":
       "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
 
+    "privacy.saved.title": "Gespeicherte Unterhaltungen",
+    "privacy.saved.switch": "Letzte Unterhaltungen auf diesem Gerät speichern",
+    "privacy.saved.hint":
+      "Die letzten 50 Nachrichten der 20 zuletzt geöffneten Unterhaltungen erscheinen beim Start sofort und bleiben ohne Verbindung lesbar, Bilder und Dateien nicht. Beim Abmelden oder Ausschalten wird alles gelöscht.",
+
     "privacy.trusted.title": "Vertrauenswürdige Domains",
     "privacy.trusted.hint":
       "Links zu diesen Domains öffnen sich ohne Rückfrage.",
@@ -786,6 +791,11 @@ export const settings = defineCatalog(
     "privacy.card.friendsOnlyHint":
       "Everyone else still sees your name, your picture, whether you are online, your roles and when your account was created. They do not see your status, pronouns, “About me”, banner, accent colour or the servers and friends you share.",
     "privacy.requests.failed": "The setting could not be saved. Try again.",
+
+    "privacy.saved.title": "Saved conversations",
+    "privacy.saved.switch": "Save recent conversations on this device",
+    "privacy.saved.hint":
+      "The last 50 messages of the 20 conversations you opened last appear at once when you start the app and stay readable without a connection, pictures and files do not. Signing out or turning this off deletes everything.",
 
     "privacy.trusted.title": "Trusted domains",
     "privacy.trusted.hint": "Links to these domains open without asking.",

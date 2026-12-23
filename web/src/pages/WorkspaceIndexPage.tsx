@@ -16,6 +16,7 @@ import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { useDms } from "../dms/queries.ts";
 import { InstallDisclosure } from "../pwa/InstallApp.tsx";
 import { installHintUseful, useInstallation } from "../pwa/install.ts";
+import { listSettled } from "../saved/copy.ts";
 import { startPlace, useLastPlace } from "../servers/lastPlace.ts";
 import { useServers } from "../servers/queries.ts";
 import "./welcome.css";
@@ -29,22 +30,16 @@ export function WorkspaceIndexPage() {
   const user = useSession((state) => state.user);
   const userId = useUserId();
   const remembered = useLastPlace((state) => state.byUser[userId]);
-  const {
-    data: servers,
-    isPending,
-    isError,
-    isFetching,
-    refetch,
-  } = useServers();
+  const servers = useServers();
+  const { isPending, isError, isFetching, refetch } = servers;
   const dms = useDms();
   const [creating, setCreating] = useState(false);
   const installHint = useInstallation(installHintUseful);
 
   const place = startPlace(
     remembered,
-    servers,
-    dms.data,
-    !dms.isPending || dms.isError,
+    { rows: servers.data, settled: listSettled(servers) },
+    { rows: dms.data, settled: listSettled(dms) },
   );
   // A server being created enters the list before its form's success
   // handler runs; that handler navigates and opens the invite dialog, so a

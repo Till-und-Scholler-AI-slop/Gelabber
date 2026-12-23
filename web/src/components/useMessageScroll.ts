@@ -45,6 +45,7 @@ export function useMessageScroll({
   reading,
   onLoadOlder,
   ready,
+  saved = false,
   loadError,
   onAtLatest,
   latestRequest,
@@ -68,6 +69,9 @@ export function useMessageScroll({
   reading: boolean;
   onLoadOlder: () => void;
   ready: boolean;
+  /** The rows are what this device kept (GEL-339). Where the list opens is
+   * decided when the server's replace them. */
+  saved?: boolean;
   loadError: "history" | "paging" | null;
   onAtLatest: (value: boolean) => void;
   latestRequest: number;
@@ -130,6 +134,7 @@ export function useMessageScroll({
   const opening = useRef<"pending" | "seek" | "done">("pending");
   const seekPages = useRef(0);
   const seekBudget = useRef(UNREAD_SEEK_PAGES);
+  const wasSaved = useRef(saved);
   const lastJump = useRef(unreadJump);
   const handledRestore = useRef(restoreRequest?.n);
 
@@ -299,7 +304,24 @@ export function useMessageScroll({
         seekBudget.current = seekPages.current + UNREAD_SEEK_PAGES;
       }
     }
-    if (opening.current === "pending" && ready && newAfter !== undefined)
+    const confirmed = wasSaved.current && !saved;
+    // So much was written since the copy was kept that the row on top is not
+    // loaded: the list opens as it does without a copy.
+    if (
+      confirmed &&
+      !stickToBottom.current &&
+      !items.some((message) => message.id === pin.current?.id)
+    ) {
+      stickToBottom.current = true;
+      opening.current = "pending";
+    }
+    wasSaved.current = saved;
+    if (
+      opening.current === "pending" &&
+      ready &&
+      !saved &&
+      newAfter !== undefined
+    )
       opening.current = newAfter ? "seek" : "done";
     if (opening.current === "seek" && loadError) opening.current = "done";
     // Where the first unread row goes, once it is loaded (or the pages to
@@ -368,7 +390,7 @@ export function useMessageScroll({
       hold.current = null;
       heldTop.current = null;
     } else if (
-      (items.length < lastCount.current || firstChanged) &&
+      (items.length < lastCount.current || firstChanged || confirmed) &&
       pin.current
     ) {
       // A row vanished (own delete or WS), or the oldest rows moved out of
@@ -431,6 +453,7 @@ export function useMessageScroll({
     restoreRequest,
     newAfter,
     ready,
+    saved,
     hasOlder,
     loadError,
     onOpened,

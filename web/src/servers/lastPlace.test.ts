@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import { placeFromPath, startPlace, useLastPlace } from "./lastPlace.ts";
 
 const servers = [{ id: "s1" }, { id: "s2" }];
+const read = (rows: { id: string }[]) => ({ rows, settled: true });
+const loading = { rows: undefined, settled: false };
+const failed = { rows: undefined, settled: true };
 
 describe("last place", () => {
   it("reads the place from workspace paths only", () => {
@@ -16,38 +19,35 @@ describe("last place", () => {
   });
 
   it("reopens the remembered server while it is still listed", () => {
-    expect(startPlace({ kind: "server", id: "s2" }, servers, [], true)).toEqual(
-      {
-        kind: "server",
-        id: "s2",
-      },
-    );
-    expect(
-      startPlace({ kind: "server", id: "gone" }, servers, [], true),
-    ).toEqual({
-      kind: "server",
-      id: "s1",
-    });
-    expect(startPlace(undefined, servers, undefined, false)).toEqual({
-      kind: "server",
-      id: "s1",
-    });
+    const at = (id: string) => ({ kind: "server", id }) as const;
+    expect(startPlace(at("s2"), read(servers), read([]))).toEqual(at("s2"));
+    expect(startPlace(at("gone"), read(servers), read([]))).toEqual(at("s1"));
+    expect(startPlace(undefined, read(servers), loading)).toEqual(at("s1"));
   });
 
   it("waits for the DM list before giving up on a remembered DM", () => {
     const dm = { kind: "dm", id: "d1" } as const;
-    expect(startPlace(dm, servers, undefined, false)).toBeUndefined();
-    expect(startPlace(dm, servers, [{ id: "d1" }], true)).toEqual(dm);
-    expect(startPlace(dm, servers, [], true)).toEqual({
-      kind: "server",
-      id: "s1",
-    });
-    expect(startPlace(dm, [], undefined, true)).toBeNull();
+    const first = { kind: "server", id: "s1" };
+    expect(startPlace(dm, read(servers), loading)).toBeUndefined();
+    expect(startPlace(dm, read(servers), read([{ id: "d1" }]))).toEqual(dm);
+    expect(startPlace(dm, read(servers), read([]))).toEqual(first);
+    expect(startPlace(dm, read([]), failed)).toBeNull();
   });
 
   it("waits for the servers and has nowhere to go without any", () => {
-    expect(startPlace(undefined, undefined, [], true)).toBeUndefined();
-    expect(startPlace(undefined, [], [], true)).toBeNull();
+    expect(startPlace(undefined, loading, read([]))).toBeUndefined();
+    expect(startPlace(undefined, read([]), read([]))).toBeNull();
+  });
+
+  // GEL-339: what the device kept leaves rows out.
+  it("gives up on no place because a saved list lacks it", () => {
+    const saved = (rows: { id: string }[]) => ({ rows, settled: false });
+    const dm = { kind: "dm", id: "d1" } as const;
+    const server = { kind: "server", id: "s3" } as const;
+    expect(startPlace(dm, saved(servers), saved([]))).toBeUndefined();
+    expect(startPlace(dm, saved(servers), saved([{ id: "d1" }]))).toEqual(dm);
+    expect(startPlace(server, saved(servers), read([]))).toBeUndefined();
+    expect(startPlace(undefined, saved([]), read([]))).toBeUndefined();
   });
 
   it("keeps one place per account", () => {

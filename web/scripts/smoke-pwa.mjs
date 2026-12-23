@@ -5,7 +5,7 @@
 // notifications remain device checks).
 /* global process, URL, window, navigator, caches, document, console, Event,
    fetch, localStorage, getComputedStyle, self, NotificationEvent, setTimeout,
-   ServiceWorkerRegistration */
+   ServiceWorkerRegistration, indexedDB */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -76,9 +76,44 @@ const LINUS = dm(
   "Linus",
 );
 
+const said = (conversation, content) => ({
+  id: `${conversation.id.slice(0, -1)}f`,
+  channel_id: conversation.id,
+  author: conversation.peer,
+  content,
+  created_at: "2026-01-02T00:00:00Z",
+  created_order: 1,
+  edited_at: null,
+  attachments: [],
+  reactions: [],
+  mentions: [],
+  mention_everyone: false,
+  revision: 1,
+});
+const readState = (id) => ({
+  channel_id: id,
+  server_id: null,
+  read_message_id: null,
+  read_at: "2026-01-03T00:00:00Z",
+  read_order: 1,
+  membership_at: "2026-01-01T00:00:00Z",
+  latest_order: 1,
+  unread_count: 0,
+  mention_count: 0,
+  suppress_everyone: false,
+});
+
 async function contextFor(
   device,
-  { standalone = false, authenticated = false, themes = {}, dms = [] } = {},
+  {
+    standalone = false,
+    authenticated = false,
+    themes = {},
+    dms = [],
+    // The histories' messages by conversation, and what they wait for.
+    messages = {},
+    server = { answers: Promise.resolve() },
+  } = {},
 ) {
   const context = await browser.newContext({
     ...device,
@@ -120,35 +155,45 @@ async function contextFor(
           locale: "de",
         }
       : null;
+    const history = /^\/api\/channels\/([^/]+)\/messages$/.exec(path);
+    if (history) await server.answers;
     const json =
       path === "/api/auth/session"
         ? { user, csrf_token: "a".repeat(64), operator: false }
         : path === "/api/dms"
           ? dms
-          : path === "/api/servers" ||
-              path === "/api/messages/unread" ||
-              path === "/api/dms/requests" ||
-              path === "/api/notification-settings" ||
-              path === "/api/category-notification-settings" ||
-              path === "/api/users/me/blocks"
-            ? []
-            : path === "/api/friends"
-              ? { friends: [], incoming: [], outgoing: [] }
-              : path === "/api/notification-privacy"
-                ? { hide_content: false, reactions: "dms", live_notices: true }
-                : path === "/api/me/themes"
-                  ? themes
-                  : path === "/api/me/operator-messages"
-                    ? {
-                        instance: origin.host,
-                        contact: null,
-                        unread: 0,
-                        messages: [],
-                      }
-                    : /^\/api\/channels\/[^/]+\/messages$/.test(path)
-                      ? { messages: [], has_more: false }
-                      : (dms.find((row) => path === `/api/dms/${row.id}`) ??
-                        {});
+          : path === "/api/messages/unread"
+            ? Object.keys(messages).map(readState)
+            : path === "/api/servers" ||
+                path === "/api/dms/requests" ||
+                path === "/api/notification-settings" ||
+                path === "/api/category-notification-settings" ||
+                path === "/api/users/me/blocks"
+              ? []
+              : path === "/api/friends"
+                ? { friends: [], incoming: [], outgoing: [] }
+                : path === "/api/notification-privacy"
+                  ? {
+                      hide_content: false,
+                      reactions: "dms",
+                      live_notices: true,
+                    }
+                  : path === "/api/me/themes"
+                    ? themes
+                    : path === "/api/me/operator-messages"
+                      ? {
+                          instance: origin.host,
+                          contact: null,
+                          unread: 0,
+                          messages: [],
+                        }
+                      : history
+                        ? {
+                            messages: messages[history[1]] ?? [],
+                            has_more: false,
+                          }
+                        : (dms.find((row) => path === `/api/dms/${row.id}`) ??
+                          {});
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -570,6 +615,112 @@ async function manifestBehindAccessProxy() {
   }
   console.log(
     "PASS: manifest and installability behind an access proxy that requires its cookie on every path",
+  );
+}
+
+// The installed app keeps the conversations opened last on the device
+// (GEL-339): there after a start before the server answered, readable while
+// the network is off, and gone with the sign-out.
+async function savedConversations() {
+  const server = { answers: Promise.resolve() };
+  const app = await contextFor(devices["Desktop Chrome"], {
+    standalone: true,
+    authenticated: true,
+    dms: [ADA, GRACE],
+    messages: {
+      [ADA.id]: [said(ADA, "Hallo von Ada")],
+      [GRACE.id]: [said(GRACE, "Hallo von Grace")],
+    },
+    server,
+  });
+  const page = await app.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const field = page.getByRole("combobox", { name: /^Nachricht an/ });
+  const text = (content) =>
+    page.getByRole("log").getByText(content, { exact: true });
+  const stored = () =>
+    page.evaluate(async () => {
+      const answer = (request) =>
+        new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      const db = await answer(indexedDB.open("gelabber-saved"));
+      const keys = await answer(
+        db.transaction("records").objectStore("records").getAllKeys(),
+      );
+      db.close();
+      return keys.filter(([, kind]) => kind === "messages").length;
+    });
+
+  await page.goto(url(`/d/${GRACE.id}`));
+  await text("Hallo von Grace").waitFor();
+  await until(
+    async () => (await stored()) === 1,
+    "the opened conversation must be stored",
+  );
+  await page.goto(url(`/d/${ADA.id}`));
+  await text("Hallo von Ada").waitFor();
+  await until(
+    async () => (await stored()) === 2,
+    "both opened conversations must be stored",
+  );
+  await controlled(page);
+
+  // The app starts again, and the server takes its time.
+  let answer;
+  server.answers = new Promise((resolve) => (answer = resolve));
+  await page.reload();
+  await text("Hallo von Ada").waitFor();
+  await page.getByText("Gespeicherte Nachrichten.", { exact: false }).waitFor();
+  assert.equal(await field.count(), 0, "no writing before the server answered");
+  answer();
+  await field.waitFor();
+
+  // The network goes away: the other conversation, not opened since the start.
+  const cdp = await app.newCDPSession(page);
+  const connection = async (offline) => {
+    await app.setOffline(offline);
+    await cdp.send("Network.overrideNetworkState", {
+      offline,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+  };
+  await connection(true);
+  await page.locator(`a[href$="/d/${GRACE.id}"]`).first().click();
+  await text("Hallo von Grace").waitFor();
+  await page
+    .getByText("Offline – gespeicherte Nachrichten.", { exact: false })
+    .waitFor();
+  assert.equal(await field.count(), 0, "no writing without a connection");
+  // The app itself is not stored: a start without the network is the offline
+  // page.
+  await page.reload();
+  await page
+    .getByRole("heading", { name: "Gerade keine Verbindung" })
+    .waitFor();
+  await connection(true);
+  await connection(false);
+  await field.waitFor();
+
+  await page.locator(".user-panel-profile").first().click();
+  await page.getByRole("menuitem", { name: "Abmelden", exact: true }).click();
+  await page
+    .getByRole("alertdialog", { name: "Von Gelabber abmelden?" })
+    .getByRole("button", { name: "Abmelden", exact: true })
+    .click();
+  await page.getByRole("heading", { name: "Anmelden", exact: true }).waitFor();
+  await until(
+    async () => (await stored()) === 0,
+    "signing out must delete the stored conversations",
+  );
+  assert.deepEqual(errors, []);
+  await app.close();
+  console.log(
+    "PASS: opened conversations shown before the server answers and with the network off, app itself not cached, deleted on sign-out",
   );
 }
 
@@ -1274,6 +1425,7 @@ try {
   await themeColour();
   await messageNotifications();
   await notificationTap();
+  await savedConversations();
   await secondDeployment();
 } finally {
   await browser.close();

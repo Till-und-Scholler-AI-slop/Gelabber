@@ -92,7 +92,8 @@ export function ChannelPage() {
     if (channel && userId) remember(userId, serverId, channel.id);
   }, [channel, serverId, remember, userId]);
 
-  if (error && !server)
+  // It may be newer than what this device kept of the server.
+  if (error && (!server || (server.saved && !channel)))
     return (
       <div className="p-6">
         <LoadError
@@ -104,6 +105,7 @@ export function ChannelPage() {
     );
   if (!server) return <MainSkeleton kind="chat" />;
   if (!channel) {
+    if (server.saved) return <MainSkeleton kind="chat" />;
     // Opened from a link to one of its messages: a channel this member does
     // not see, said so instead of moving on.
     if (peekMessageJump(channelId) !== null) return <NoAccess />;
