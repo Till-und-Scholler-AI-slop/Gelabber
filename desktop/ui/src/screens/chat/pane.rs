@@ -28,7 +28,7 @@ use super::suggest::{Source, Suggestions};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::Images;
-use crate::screens::settings::prefs;
+use crate::screens::settings::prefs::{self, MessageDisplay};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{Button, ButtonVariant};
@@ -670,6 +670,8 @@ struct Snap {
     revealed: HashMap<Uuid, HashSet<usize>>,
     /// [`RowCx::spoilers_shown`].
     spoilers_shown: bool,
+    display: MessageDisplay,
+    text_scale: f32,
     editing: Option<(Uuid, String)>,
     /// Who was picked for the names of the draft being edited.
     edit_picked: HashMap<String, Uuid>,
@@ -762,6 +764,8 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         actions: input.actions,
         quick: input.quick,
         shift: input.shift,
+        display: snap.display,
+        text_scale: snap.text_scale,
         pad_x: input.pad_x,
         // Not for a message still on its way, nor for plain text.
         invites: if item.send.is_none() && !m.is_plain() {
@@ -791,6 +795,8 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     width.to_bits().hash(&mut h);
     cx.pad_x.to_bits().hash(&mut h);
+    cx.display.hash(&mut h);
+    cx.text_scale.to_bits().hash(&mut h);
     item.continued.hash(&mut h);
     item.day.hash(&mut h);
     item.new_divider.hash(&mut h);
@@ -972,6 +978,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         intents: pane.intents.clone(),
         revealed: pane.revealed.clone(),
         spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(input.can_moderate),
+        display: prefs::get(ui.ctx()).message_display,
+        text_scale: prefs::get(ui.ctx()).message_scale.factor(),
         editing: pane.editing.clone(),
         edit_picked: pane.edit_ui.picked.clone(),
         edit_files: pane.edit_ui.files.clone(),
@@ -2138,6 +2146,9 @@ pub fn context_rows(
         intents: HashMap::new(),
         revealed: revealed.clone(),
         spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(input.can_moderate),
+        // These rows have no day lines, which "Kompakt" leaves the date to.
+        display: MessageDisplay::Cozy,
+        text_scale: prefs::get(ui.ctx()).message_scale.factor(),
         editing: None,
         edit_picked: HashMap::new(),
         edit_files: FileEdit::default(),
