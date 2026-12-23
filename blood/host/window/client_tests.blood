@@ -63,6 +63,10 @@ test "a link to a file of our server is downloaded with the session, any other o
     let c = start(Kept { token: "abc" })
     c.step(.Open { href: "/api/files/7" })
     assert c.orders.len() == 1 && c.orders[0] is .Download { href, token, folder } && href == "/api/files/7" && token == "abc" && folder == "/tmp/downloads"
+    c.news(.Downloaded { path: .None })
+    assert c.app.screen.root.words().contains("Die Datei wurde nicht heruntergeladen")
+    c.news(.Downloaded { path: .Some("/tmp/downloads/a.txt") })
+    assert c.tasks.contains(.Reveal { path: "/tmp/downloads/a.txt" })
     c.step(.Open { href: "https://example.org/x" })
     assert c.orders.len() == 1 && c.tasks.contains(.Browse { href: "https://example.org/x" })
 }

@@ -17,6 +17,7 @@ pub const NOT_SENT: lang.Text = lang.Text { de: "Nicht gesendet", en: "Not sent"
 pub const SEND_AGAIN: lang.Text = lang.Text { de: "Erneut senden", en: "Send again" }
 pub const NOT_LOADED: lang.Text = lang.Text { de: "Die Nachrichten wurden nicht geladen", en: "The messages did not load" }
 pub const DOWNLOAD: lang.Text = lang.Text { de: "Herunterladen", en: "Download" }
+pub const NOT_DOWNLOADED: lang.Text = lang.Text { de: "Die Datei wurde nicht heruntergeladen", en: "The file did not download" }
 pub const DISCARD: lang.Text = lang.Text { de: "Verwerfen", en: "Discard" }
 pub const SPOILER: lang.Text = lang.Text { de: "Spoiler anzeigen", en: "Show spoiler" }
 pub const TO_NEWEST: lang.Text = lang.Text { de: "Zu den neuesten Nachrichten", en: "Go to the newest messages" }

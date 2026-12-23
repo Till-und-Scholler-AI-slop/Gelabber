@@ -3,7 +3,7 @@
 namespace view
 
 /// What a node is, never how it is laid out. A new kind needs a line in `code`, in the table `TAGS`
-/// of `host/web/site/dom.js` and in `host/desk/lower.blood`.
+/// of `host/web/site/dom.js` and in `host/desk/paint.blood`.
 @derive(Copy, Eq, Show)
 pub enum Kind {
     /// Stands for the subtree of the last frame; only `memo` and `feed` make it.

@@ -44,6 +44,12 @@ pub fn App.input(mut a: App, now: i64, move i: app.base.Input) {
     a.show()
 }
 
+/// The host itself has something to say for a few seconds.
+pub fn App.say(mut a: App, text: lang.Text) {
+    a.s.core.say(a.s.core.t(text))
+    a.show()
+}
+
 /// A person does something to the node `id`. False if nothing there reacts to it.
 pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool {
     a.s.core.clock(now)

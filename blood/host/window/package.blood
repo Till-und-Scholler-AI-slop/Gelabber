@@ -5,6 +5,7 @@ Package {
     entry: "host.window.main"
     deps: [
         Dep { name: "view" }
+        Dep { name: "lang", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "app.shell", caps: [.Clock] }
         Dep { name: "host.desk", caps: [.Clock], allow_ffi: true }

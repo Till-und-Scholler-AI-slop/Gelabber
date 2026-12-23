@@ -90,7 +90,7 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
                 c.pictures.insert(move href, move p)
             }
         }
-        .Downloaded { path } => if move path is .Some(p) { c.tasks.push(.Reveal { path: move p }) }
+        .Downloaded { path } => if move path is .Some(p) { c.tasks.push(.Reveal { path: move p }) } else { c.app.say(lang.messages.NOT_DOWNLOADED) }
     }
 }
 

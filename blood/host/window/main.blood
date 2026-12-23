@@ -14,7 +14,7 @@ layer System.Live(window: u64, file: str): System needs { ui.WindowHost, ui.desk
 
 /// The folder that only this person can read, because the session lies in it.
 fn home() -> str needs { std.sys.Env } {
-    if std.sys.Env.var("GELABBER_HOME") is .Some(h) { return h }
+    if std.sys.Env.var("GELABBER_CONFIG_DIR") is .Some(h) { return h }
     let own = std.sys.Env.var("HOME") ?? "."
     if std.os.target() is .MacOs { "$own/Library/Application Support/gelabber-blood" } else { "${std.sys.Env.var("XDG_CONFIG_HOME") ?? "$own/.config"}/gelabber-blood" }
 }

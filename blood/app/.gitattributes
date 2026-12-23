@@ -1,0 +1,4 @@
+# Lists where every subject has its own lines. Two branches that add some each merge without a conflict.
+shell/subjects.blood merge=union
+shell/package.blood merge=union
+play/package.blood merge=union
