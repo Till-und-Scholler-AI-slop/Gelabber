@@ -9,6 +9,7 @@ import { useSession } from "../auth/session.ts";
 import { conversationName } from "../dms/group.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
+import { contentNotice } from "../servers/contentWarning.ts";
 import { knownChannels } from "../servers/knownChannels.ts";
 import { readPlace, serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail, ServerEmoji } from "../servers/types.ts";
@@ -230,6 +231,20 @@ export function eventLooks(
   return members ? serverLooks(members) : null;
 }
 
+/** Whether the user still has to confirm the content warning of the event's
+ * channel or server (GEL-264), as cached. */
+function contentHidden(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  event: ChatEvent,
+): boolean {
+  const server = client.getQueryData<ServerDetail>(
+    serverKeys.detail(userId, generation, event.s),
+  );
+  return server !== undefined && contentNotice(server, event.c) !== null;
+}
+
 /** The server's name, for a notification's title; none while its detail is
  * not cached. */
 export function serverName(
@@ -348,10 +363,11 @@ export function createMessageNotices(
     // Level and mute of the conversation (#242), from the unread rows.
     // A conversation too new for a row yet follows its own setting, its
     // category's and its server's, as the row would (#276).
+    const unread = client
+      .getQueryData<ReadState[]>(readKey({ userId, generation }))
+      ?.find((current) => current.channel_id === event.c);
     const row =
-      client
-        .getQueryData<ReadState[]>(readKey({ userId, generation }))
-        ?.find((current) => current.channel_id === event.c) ??
+      unread ??
       conversationSetting(
         client.getQueryData<NotificationSetting[]>(
           settingsKey({ userId, generation }),
@@ -446,6 +462,10 @@ export function createMessageNotices(
       !dm && channelOf(client, userId, generation, event)?.kind === "voice";
     const looks = eventLooks(client, userId, generation, event, dm);
     const author = shownPerson(message.author, nicknamesOf(userId), looks);
+    const unconfirmed =
+      !dm &&
+      (Boolean(unread?.content_hidden) ||
+        contentHidden(client, userId, generation, event));
     if (decision.toast)
       deps.toast({
         // On its stage, with the chat closed: the preview there.
@@ -457,11 +477,19 @@ export function createMessageNotices(
         channelLabel: label,
         // As the viewer sees the author: their nickname for them (GEL-313),
         // else, in a server, the author's there (GEL-91).
-        author: author.name,
-        authorId: message.author.id,
-        authorAvatar: author.avatarUrl,
-        mentioned,
-        preview,
+        ...(unconfirmed
+          ? {
+              author: translate(chat, "notify.newMessage"),
+              hidden: true,
+              preview: "",
+            }
+          : {
+              author: author.name,
+              authorId: message.author.id,
+              authorAvatar: author.avatarUrl,
+              mentioned,
+              preview,
+            }),
       });
     const now = deps.now();
     const pacing = memory.pacing;
@@ -497,6 +525,7 @@ export function createMessageNotices(
               mentioned,
               label,
               preview,
+              unconfirmed,
             },
           ),
           channelId,
@@ -504,7 +533,7 @@ export function createMessageNotices(
           createdAt: announced.at,
           path: conversationPath(dm, event.s, channelId, voiceChat),
           user: userId,
-          icon: author.avatarUrl,
+          icon: unconfirmed ? null : author.avatarUrl,
           counted: true,
           missed,
         },

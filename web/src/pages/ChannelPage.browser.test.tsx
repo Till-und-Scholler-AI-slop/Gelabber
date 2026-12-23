@@ -321,6 +321,76 @@ describe("a channel that goes away while it is open", () => {
   });
 });
 
+describe("a content warning (GEL-264)", () => {
+  const marked = (
+    content_warning: Channel["content_warning"],
+    rest: Partial<ServerDetail> = {},
+  ): ServerDetail => {
+    const base = server(["allgemein", "zweiter"]);
+    base.channels[1]!.content_warning = content_warning;
+    return { ...base, channel_notices: ["zweiter"], ...rest };
+  };
+  const reload = () =>
+    socket.frame({ op: "e", t: "e", s: "s1", n: 1, d: { k: "a" } });
+  const posted = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => init?.method === "POST")
+      .map(([path, init]) => [
+        new URL(String(path), location.href).pathname,
+        init?.body,
+      ]);
+
+  it("stands before a channel marked while it is open, until it is confirmed", async () => {
+    await mount("zweiter");
+    served = marked("spoiler");
+    reload();
+    const show = page.getByRole("button", { name: "Kanal anzeigen" });
+    await expect.element(show).toBeVisible();
+    await expect
+      .element(page.getByRole("heading", { name: /Spoiler/ }))
+      .toBeVisible();
+    expect(page.getByText("Kanal zweiter").query()).toBeNull();
+
+    served = marked("spoiler", { channel_notices: [] });
+    await show.click();
+    await expect.element(page.getByText("Kanal zweiter")).toBeVisible();
+    expect(posted()).toEqual([
+      [
+        "/api/channels/zweiter/acknowledge",
+        JSON.stringify({ content_warning: "spoiler" }),
+      ],
+    ]);
+  });
+
+  it("asks for the age before an 18+ channel, and leads back to the server", async () => {
+    const { router } = await mount("zweiter");
+    served = marked("adult");
+    reload();
+    await expect
+      .element(page.getByRole("button", { name: "Ich bin 18 oder älter" }))
+      .toBeVisible();
+    await page.getByRole("link", { name: "Zurück" }).click();
+    await expect.element(page.getByText("Übersicht")).toBeVisible();
+    expect(router.state.location.pathname).toBe("/s/s1");
+    expect(posted()).toEqual([]);
+  });
+
+  it("asks once for an 18+ server, before any of its channels", async () => {
+    await mount("allgemein");
+    served = marked(null, { adult: true, adult_notice: true });
+    reload();
+    const confirm = page.getByRole("button", { name: "Ich bin 18 oder älter" });
+    await expect.element(confirm).toBeVisible();
+    served = marked(null, { adult: true, adult_notice: false });
+    await confirm.click();
+    await expect.element(page.getByText("Kanal allgemein")).toBeVisible();
+    expect(posted().map(([path]) => path)).toEqual([
+      "/api/servers/s1/acknowledge",
+    ]);
+  });
+});
+
 describe("a channel's topic (GEL-186)", () => {
   const line = () => page.getByTitle("Ganzes Thema anzeigen");
 

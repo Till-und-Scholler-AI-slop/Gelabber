@@ -40,6 +40,7 @@ import { GifMessageButton } from "../components/GifPicker.tsx";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { servers } from "../i18n/catalogs/servers.ts";
 import { personName } from "../components/personName.ts";
 
 /** What a conversation's search covers beyond it (GEL-137). */
@@ -47,6 +48,9 @@ export type WideSearch = {
   scope: Exclude<SearchScope, { in: "channel" }>;
   /** Names the conversation a hit is in. */
   place: (message: Message) => string;
+  /** A hit in a channel whose content warning the user has not confirmed
+   * (GEL-264) shows only where it is. */
+  hidden?: (message: Message) => boolean;
   /** Opens another conversation at this message. */
   open: (message: Message) => void;
   /** Who the hits can mention, when not the open conversation's members. */
@@ -94,6 +98,7 @@ export function MessageSearch({
   onJoin?: (anchor: Anchor) => void;
 }) {
   const t = useT(chat);
+  const ts = useT(servers);
   const userId = useUserId();
   const mentionable = useMentions();
   const { roles, me } = mentionable;
@@ -254,6 +259,24 @@ export function MessageSearch({
               />
             ) : null;
           const place = wide?.place(message);
+          if (wide?.hidden?.(message))
+            return (
+              <article key={message.id}>
+                <button
+                  type="button"
+                  className="lr-search-hit"
+                  onClick={() => wide.open(message)}
+                >
+                  <p>
+                    <strong>{place}</strong>
+                    <time dateTime={message.created_at}>
+                      {formatWhen(message.created_at)}
+                    </time>
+                  </p>
+                  <p>{ts("contentNotice.hidden")}</p>
+                </button>
+              </article>
+            );
           const name = personName(message.author);
           const gif = asGif(message.gif);
           const line =

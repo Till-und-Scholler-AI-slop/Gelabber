@@ -32,6 +32,7 @@ import {
   mergeServer,
   rememberJoinedServer,
   serverKeys,
+  contentAcknowledged,
   rulesAccepted,
 } from "../servers/queries.ts";
 import type { InvitePreview, Server } from "../servers/types.ts";
@@ -444,7 +445,7 @@ export function useDirectoryBridge(): void {
   }, [client, userId, generation]);
 }
 
-/** What `jn`, `ra`, `jd` and `jq` change in the cache; other frames pass
+/** What `jn`, `ra`, `ca`, `jd` and `jq` change in the cache; other frames pass
  * by. */
 export async function applyDirectoryFrame(
   client: QueryClient,
@@ -457,6 +458,10 @@ export async function applyDirectoryFrame(
   }
   if (frame.op === "ra" && typeof frame.s === "string") {
     rulesAccepted(client, stamp, frame.s);
+    return;
+  }
+  if (frame.op === "ca" && typeof frame.s === "string") {
+    contentAcknowledged(client, stamp, frame.s, frame.c);
     return;
   }
   if (frame.op === "jd") {

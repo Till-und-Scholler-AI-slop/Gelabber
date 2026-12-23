@@ -134,6 +134,7 @@ import {
 } from "./Icons.tsx";
 import { ListedNotice } from "./ListedNotice.tsx";
 import { UserPanel } from "./UserPanel.tsx";
+import { servers as serversCatalog } from "../i18n/catalogs/servers.ts";
 import { Badge } from "./ui/Badge.tsx";
 import { Button } from "./ui/Button.tsx";
 import { useTip } from "./ui/Tooltip.tsx";
@@ -1740,6 +1741,7 @@ export function ChannelRow({
 }) {
   const t = useT(shell);
   const tr = useT(rolesCatalog);
+  const ts = useT(serversCatalog);
   const tv = useT(voiceCatalog);
   // The title says how long the call runs, and counts while it is read.
   const [pointed, setPointed] = useState(false);
@@ -1763,6 +1765,7 @@ export function ChannelRow({
     mention: badge.count > 0,
     live: live.length > 0,
     seats: occupancy !== null,
+    warning: Boolean(channel.content_warning),
     draft,
     // One lock a row: that of a full channel goes before.
     lock: Boolean(channel.limited) && !occupancy?.full,
@@ -1771,6 +1774,11 @@ export function ChannelRow({
     <>
       <Icon size={25} className="channel-row-icon" />
       <span className="channel-row-name">{channel.name}</span>
+      {channel.content_warning ? (
+        <Badge className="channel-row-warning">
+          {ts(`channel.warning.${channel.content_warning}`)}
+        </Badge>
+      ) : null}
       {draft ? (
         marks.draft ? (
           <span className="channel-row-draft" title={t("channel.draft")}>

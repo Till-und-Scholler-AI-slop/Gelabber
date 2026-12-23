@@ -131,6 +131,18 @@
       "actions": [{ "click": "Regeln" }, { "wait": 300 }]
     },
     {
+      "name": "content-notice-spoiler",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "/^krimi/" }, { "wait": 300 }]
+    },
+    {
+      "name": "content-notice-adult",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "/^nachtschicht/" }, { "wait": 300 }]
+    },
+    {
       "name": "channel-polls",
       "path": "/s/{evening}",
       "user": "lena",

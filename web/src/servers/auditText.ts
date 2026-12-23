@@ -15,6 +15,7 @@ type Key = keyof typeof serverSettings.de & string;
 type FieldKey = Extract<
   Key,
   | `audit.field.${string}`
+  | "adult.label"
   | "afk.channelLabel"
   | "afk.timeLabel"
   | "welcome.label"
@@ -114,6 +115,12 @@ const audioQualityName = (quality: string) =>
     ? translate(servers, `channel.quality.${quality}`)
     : quality;
 
+/** "Spoiler" for a channel's content warning (GEL-264), else the value. */
+const contentWarningName = (warning: string) =>
+  warning === "spoiler" || warning === "adult"
+    ? translate(servers, `channel.warning.${warning}`)
+    : warning;
+
 /** "5 Minuten" for a choice the Safety section offers, else the number. */
 const choiceName = (prefix: "safety.wait" | "safety.age") => (n: number) => {
   const key = `${prefix}${n}`;
@@ -143,6 +150,11 @@ const FIELDS: Record<string, Field> = {
   category: { label: "audit.field.category" },
   user_limit: { label: "audit.field.userLimit" },
   audio_quality: { label: "audit.field.audioQuality", name: audioQualityName },
+  content_warning: {
+    label: "audit.field.contentWarning",
+    name: contentWarningName,
+  },
+  adult: { label: "adult.label" },
   order: { label: "audit.field.order", show: "order" },
   listed: { label: "audit.field.listed" },
   description: {

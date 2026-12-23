@@ -29,6 +29,10 @@ export type Role = "owner" | "member";
 
 export type ChannelKind = "text" | "voice";
 
+/** What a channel warns of before someone opens it for the first time
+ * (GEL-264). */
+export type ContentWarning = "spoiler" | "adult";
+
 /** The microphone bitrate people in a voice channel send with (GEL-158). */
 export type ChannelAudioQuality = "standard" | "high" | "music";
 
@@ -102,6 +106,13 @@ export type Server = {
   /** Since when the statistics count (GEL-288). Absent from a v0.31 server,
    * which has none (remove in v0.33). */
   stats_since?: string;
+  /** An 18+ server (GEL-264): each member confirms once that they are 18 or
+   * older, and strangers never find it in the directory. Absent from a v0.31
+   * server, which knows no content warnings (remove in v0.33). */
+  adult?: boolean;
+  /** The caller has not confirmed that yet. Absent likewise (remove in
+   * v0.33). */
+  adult_notice?: boolean;
 };
 
 /** A folder of servers on the account's rail. */
@@ -174,6 +185,9 @@ export type Channel = {
   /** What the channel is for (GEL-186), in a message's wire form; `null` for
    * none. Absent from a v0.30 server, which knows none (remove in v0.32). */
   topic?: string | null;
+  /** `null` for none. Absent from a v0.31 server, which knows none (remove
+   * in v0.33). */
+  content_warning?: ContentWarning | null;
 };
 
 export type Member = Pick<
@@ -298,6 +312,9 @@ export type ServerDetail = Server & {
   /** Client-only: this is what the device kept (saved/sync.ts), with only a
    * few of `members`; the server has not answered yet. */
   saved?: true;
+  /** The channels whose content warning the caller has not confirmed yet
+   * (GEL-264). Absent from a v0.31 server: none (remove in v0.33). */
+  channel_notices?: string[];
 };
 
 export type Rules = {
@@ -394,6 +411,8 @@ export type CreateChannelInput = {
   audio_quality?: ChannelAudioQuality;
   /** Empty for none. */
   topic?: string;
+  /** Empty for none. */
+  content_warning?: ContentWarning | "";
 };
 
 export type CreateCategoryInput = {
@@ -439,6 +458,8 @@ export type UpdateChannelInput = {
   audio_quality?: ChannelAudioQuality;
   /** Empty for none. */
   topic?: string;
+  /** Empty for none. */
+  content_warning?: ContentWarning | "";
 };
 
 export type UpdateServerInput = {
@@ -462,6 +483,8 @@ export type UpdateServerInput = {
   /** The text of `rules`; empty for none. */
   rules_text?: string;
   rules_required?: boolean;
+  /** Turned on, it takes the server out of the directory (GEL-264). */
+  adult?: boolean;
 };
 
 export type CreateInviteInput = {

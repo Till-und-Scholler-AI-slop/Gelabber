@@ -50,6 +50,9 @@ export const serverSettings = defineCatalog(
     "general.notifyLabel": "Standard-Benachrichtigungen",
     "general.notifyHint":
       "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
+    "adult.label": "18+-Server",
+    "adult.hint":
+      "Vor dem ersten Öffnen bestätigt jeder, 18 oder älter zu sein. Der Server steht nicht im Verzeichnis.",
     "afk.channelLabel": "AFK-Kanal",
     "afk.channelHint":
       "Wer in einem anderen Sprachkanal so lange nichts eingibt und nicht spricht, wird hierher verschoben. In diesem Kanal kann niemand sprechen.",
@@ -590,6 +593,7 @@ export const serverSettings = defineCatalog(
     "audit.field.category": "Kategorie",
     "audit.field.userLimit": "Benutzerlimit",
     "audit.field.audioQuality": "Audioqualität",
+    "audit.field.contentWarning": "Inhaltswarnung",
     "audit.field.order": "Reihenfolge",
     "audit.field.listed": "Im Verzeichnis",
     "audit.field.description": "Beschreibung",
@@ -630,6 +634,8 @@ export const serverSettings = defineCatalog(
     "directory.loadFailed": "Der Eintrag konnte nicht geladen werden.",
     "directory.delisted":
       "Der Betreiber hat diesen Server aus dem Verzeichnis genommen.",
+    "directory.adult":
+      "Ein 18+-Server steht nicht im Verzeichnis. Schalte zuerst unter Allgemein „18+-Server“ aus.",
     "directory.listed": "Im Verzeichnis zeigen",
     "directory.description": "Beschreibung",
     "directory.descriptionHint": "Dieselbe wie unter Allgemein.",
@@ -787,6 +793,9 @@ export const serverSettings = defineCatalog(
     "general.notifyLabel": "Default notifications",
     "general.notifyHint":
       "For members without their own setting for this server: push, badges and pop-ups follow this level.",
+    "adult.label": "18+ server",
+    "adult.hint":
+      "Before they open it for the first time, everyone confirms they are 18 or older. The server is not in the directory.",
     "afk.channelLabel": "AFK channel",
     "afk.channelHint":
       "Anyone in another voice channel who doesn’t type, click or speak for this long is moved here. Nobody can speak in this channel.",
@@ -1281,6 +1290,7 @@ export const serverSettings = defineCatalog(
     "audit.field.category": "Category",
     "audit.field.userLimit": "User limit",
     "audit.field.audioQuality": "Audio quality",
+    "audit.field.contentWarning": "Content warning",
     "audit.field.order": "Order",
     "audit.field.listed": "In the directory",
     "audit.field.description": "Description",
@@ -1319,6 +1329,8 @@ export const serverSettings = defineCatalog(
     "directory.loadFailed": "The listing couldn’t be loaded.",
     "directory.delisted":
       "The operator has removed this server from the directory.",
+    "directory.adult":
+      "An 18+ server is not in the directory. Turn off “18+ server” under General first.",
     "directory.listed": "Show in the directory",
     "directory.description": "Description",
     "directory.descriptionHint": "The same as under General.",

@@ -81,6 +81,21 @@ export const servers = defineCatalog(
     "channel.topicHint":
       "Steht oben im Chat des Kanals. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten, benachrichtigt wird niemand.",
     "channel.topicOpen": "Ganzes Thema anzeigen",
+    // GEL-264: what a channel warns of, and the notice before a marked
+    // channel or an 18+ server. "18 oder älter" is said by the user, never
+    // checked.
+    "channel.warningLabel": "Inhaltswarnung",
+    "channel.warningHint":
+      "Bevor jemand den Kanal zum ersten Mal öffnet, erscheint ein Hinweis.",
+    "channel.warning.none": "Keine",
+    "channel.warning.spoiler": "Spoiler",
+    "channel.warning.adult": "18+",
+    "contentNotice.spoiler": "Dieser Kanal enthält Spoiler",
+    "contentNotice.spoilerConfirm": "Kanal anzeigen",
+    "contentNotice.adult": "Diese Inhalte sind nur für Erwachsene",
+    "contentNotice.adultConfirm": "Ich bin 18 oder älter",
+    "contentNotice.hidden": "Wird erst angezeigt, wenn du den Kanal öffnest.",
+    "error.contentNotConfirmed": "Bestätigung nicht gespeichert.",
     "channel.categoryLabel": "Kategorie",
     "channel.noCategory": "Ohne Kategorie",
     // GEL-158: what a voice channel allows.
@@ -433,6 +448,18 @@ export const servers = defineCatalog(
     "channel.topicHint":
       "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.",
     "channel.topicOpen": "Show the whole topic",
+    "channel.warningLabel": "Content warning",
+    "channel.warningHint":
+      "People see a notice before they open the channel for the first time.",
+    "channel.warning.none": "None",
+    "channel.warning.spoiler": "Spoiler",
+    "channel.warning.adult": "18+",
+    "contentNotice.spoiler": "This channel contains spoilers",
+    "contentNotice.spoilerConfirm": "Show channel",
+    "contentNotice.adult": "This content is for adults only",
+    "contentNotice.adultConfirm": "I am 18 or older",
+    "contentNotice.hidden": "Shown once you open the channel.",
+    "error.contentNotConfirmed": "Confirmation not saved.",
     "channel.categoryLabel": "Category",
     "channel.noCategory": "No category",
     "channel.userLimitLabel": "User limit",

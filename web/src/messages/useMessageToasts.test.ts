@@ -240,6 +240,49 @@ describe("a new message", () => {
     expect(w.sound).toHaveBeenCalledOnce();
   });
 
+  // GEL-264
+  it.each([
+    ["the unread row", { content_hidden: true }, {}],
+    ["the server, for a channel", undefined, { channel_notices: ["spiele"] }],
+    ["the 18+ server", undefined, { adult: true, adult_notice: true }],
+  ])(
+    "names neither author nor text before a content warning is confirmed, as %s says",
+    async (_from, row, notices) => {
+      const w = world({ desktop: true, focused: false });
+      const key = serverKeys.detail("me", 0, "srv");
+      w.client.setQueryData(key, (detail: ServerDetail | undefined) => ({
+        ...detail!,
+        ...notices,
+        channels: detail!.channels.map((channel) => ({
+          ...channel,
+          content_warning: "spoiler" as const,
+        })),
+      }));
+      if (row)
+        w.client.setQueryData(readKey({ userId: "me", generation: 0 }), [
+          { channel_id: "spiele", ...row },
+        ]);
+      await w.hear(
+        created("srv", "spiele", { content: "Er stirbt", mentions: ["me"] }),
+      );
+      const [popup] = w.toast.mock.calls[0]!;
+      expect(popup).toMatchObject({
+        channelLabel: "#spiele · Runde",
+        author: "Neue Nachricht",
+        hidden: true,
+        preview: "",
+      });
+      expect(w.notified).toEqual([
+        expect.objectContaining({
+          title: "Neue Nachricht in #spiele · Runde",
+          body: "",
+          icon: null,
+        }),
+      ]);
+      expect(JSON.stringify([popup, w.notified])).not.toMatch(/Er stirbt|Ada/);
+    },
+  );
+
   // GEL-90
   it("names a poll by its plain question and never announces a line the server wrote", async () => {
     const w = world({ desktop: true, hidden: true, focused: false });

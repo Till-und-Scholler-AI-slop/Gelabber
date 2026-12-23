@@ -319,6 +319,22 @@ describe("the inbox's mentions", () => {
     };
   });
 
+  // GEL-264
+  it("say only where before the channel's content warning is confirmed", async () => {
+    client.setQueryData(
+      readKey({ userId: ME, generation: scopeGeneration() }),
+      [row("allgemein", wohnzimmer.id, 1, { content_hidden: true })],
+    );
+    await mount();
+    showInbox({ tab: "mentions" });
+    await expect.poll(mentionLinks).toHaveLength(4);
+    const [hidden, voice] = mentionLinks();
+    expect(hidden).toBe(
+      "allgemeinWohnzimmerWird erst angezeigt, wenn du den Kanal öffnest.",
+    );
+    expect(voice).toContain("Film läuft");
+  });
+
   it("lists them newest first without blocked people, and asks for the next page below the last one", async () => {
     await mount();
     showInbox({ tab: "mentions" });

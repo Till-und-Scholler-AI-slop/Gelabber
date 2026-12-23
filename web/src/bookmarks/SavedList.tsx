@@ -20,9 +20,11 @@ import { useDms } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { servers as serverTexts } from "../i18n/catalogs/servers.ts";
 import { useLocalDay } from "../lib/localDay.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
 import { messageExcerpt, type Names } from "../messages/excerpt.ts";
+import { useContentHidden } from "../messages/hiddenContent.ts";
 import { mentionRoles } from "../messages/mentions.ts";
 import { useOpenMessage } from "../messages/messageNotices.ts";
 import { attachmentLabel } from "../messages/voiceMessage.ts";
@@ -235,8 +237,11 @@ function SavedMessage({
   detail: ServerDetail | undefined;
 }) {
   const t = useT(chat);
+  const ts = useT(serverTexts);
   const names = useNames(saved, detail);
   const { message } = saved;
+  const hidden = useContentHidden(saved.server_id && message.channel_id);
+  if (hidden) return <p className="saved-text">{ts("contentNotice.hidden")}</p>;
   const text = messageExcerpt(message, names);
   // A voice message is named by its excerpt already.
   const files = message.attachments.filter((file) => !file.voice);

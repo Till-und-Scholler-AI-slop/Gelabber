@@ -39,6 +39,8 @@ import * as remote from "./api.ts";
 import { withChannelLast, withMove, type ListMove } from "./channelMoves.ts";
 import { isPendingId, pendingId } from "./pendingId.ts";
 import { endPreview, usePreviewLens } from "./preview.ts";
+import { refreshReadState } from "../messages/readState.ts";
+import type { ContentNotice } from "./contentWarning.ts";
 import { effectivePermissions } from "./roles.ts";
 import { storedName } from "./rules.ts";
 import type {
@@ -425,6 +427,8 @@ function toListItem(detail: ServerDetail): Server {
     join_message_required,
     needs_rules,
     rail_folder,
+    adult,
+    adult_notice,
   } = detail;
   return {
     id,
@@ -451,6 +455,8 @@ function toListItem(detail: ServerDetail): Server {
     join_message_required,
     needs_rules,
     rail_folder,
+    adult,
+    adult_notice,
   };
 }
 
@@ -899,6 +905,7 @@ export function useUpdateServer(serverId: string) {
           next.join_request_prompt = patch.join_request_prompt.trim() || null;
         if (patch.join_message_required !== undefined)
           next.join_message_required = patch.join_message_required;
+        if (patch.adult !== undefined) next.adult = patch.adult;
         if (patch.member_permissions !== undefined) {
           next.member_permissions = patch.member_permissions;
           if (server.role === "member")
@@ -1443,6 +1450,7 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
         user_limit: input.user_limit ?? null,
         audio_quality: input.audio_quality ?? "standard",
         topic: input.topic || null,
+        content_warning: input.content_warning || null,
         member_ids: [],
         send_limited: false,
         send_role_ids: [],
@@ -1499,6 +1507,8 @@ function patchChannel(ch: Channel, patch: UpdateChannelInput): Channel {
   if (patch.audio_quality !== undefined)
     next.audio_quality = patch.audio_quality;
   if (patch.topic !== undefined) next.topic = patch.topic || null;
+  if (patch.content_warning !== undefined)
+    next.content_warning = patch.content_warning || null;
   return { ...next, ...patchAccess(ch, ch, patch) };
 }
 
@@ -1558,6 +1568,11 @@ function unpatchChannel(
     next.audio_quality = was.audio_quality;
   if (patch.topic !== undefined && ch.topic === ours.topic)
     next.topic = was.topic;
+  if (
+    patch.content_warning !== undefined &&
+    ch.content_warning === ours.content_warning
+  )
+    next.content_warning = was.content_warning;
   if (
     (patch.limited !== undefined ||
       patch.role_ids !== undefined ||
@@ -1636,7 +1651,7 @@ export function updateChannelOptions(client: QueryClient, serverId: string) {
         refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.channelNotSaved"));
     },
-    onSuccess: (channel, _vars, ctx) => {
+    onSuccess: (channel, { patch }, ctx) => {
       if (!stampHolds(ctx)) return;
       patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
         ...detail,
@@ -1644,6 +1659,10 @@ export function updateChannelOptions(client: QueryClient, serverId: string) {
           ch.id === channel.id ? channel : ch,
         ),
       }));
+      // Whether its notice stands before the user again comes with the
+      // server.
+      if (patch.content_warning !== undefined)
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
     },
   });
 }
@@ -3094,6 +3113,64 @@ export function useAcceptRules(serverId: string) {
       notifyError(error, translate(servers, "error.rulesNotAccepted"));
     },
   });
+}
+
+/** The user confirmed a content warning, here or on another device
+ * (GEL-264): the channel's, or without `channelId` the 18+ server's own. A
+ * read that left before would ask them again: it is made again. */
+export function contentAcknowledged(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+  serverId: string,
+  channelId?: string,
+): void {
+  if (channelId === undefined)
+    patchList(client, stamp.userId, stamp.generation, (servers) =>
+      servers.map((s) =>
+        s.id === serverId ? { ...s, adult_notice: false } : s,
+      ),
+    );
+  settleDeleted(client, stamp, serverId, (detail) =>
+    channelId === undefined
+      ? { ...detail, adult_notice: false }
+      : {
+          ...detail,
+          channel_notices: detail.channel_notices?.filter(
+            (id) => id !== channelId,
+          ),
+        },
+  );
+  void refreshReadState(client, stamp);
+}
+
+/** Confirms what a content notice asks (GEL-264). `false` when it did not
+ * go through, which is said. */
+export async function acknowledgeContent(
+  client: QueryClient,
+  serverId: string,
+  notice: ContentNotice,
+): Promise<boolean> {
+  const stamp = takeStamp();
+  if (!stamp) return false;
+  try {
+    if (notice.of === "server") await remote.acknowledgeServer(serverId);
+    else await remote.acknowledgeChannel(notice.channelId, notice.warning);
+  } catch (error) {
+    if (!stampHolds(stamp)) return false;
+    // The warning is another one since: the notice to read is, too.
+    if (error instanceof ApiError && error.fields.content_warning)
+      refetchServer(client, stamp.userId, stamp.generation, serverId);
+    notifyError(error, translate(servers, "error.contentNotConfirmed"));
+    return false;
+  }
+  if (!stampHolds(stamp)) return false;
+  contentAcknowledged(
+    client,
+    stamp,
+    serverId,
+    notice.of === "channel" ? notice.channelId : undefined,
+  );
+  return true;
 }
 
 /** Has every member but the owner accept the rules again (GEL-160). */

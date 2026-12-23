@@ -86,7 +86,8 @@ type Form = {
 /** The description is the server's own, which "Allgemein" edits too, and so
  * is what a request is asked, which "Einladungen" does (GEL-153). */
 const formOf = (settings: ListingSettings, server: ServerDetail): Form => ({
-  listed: settings.listed,
+  // An 18+ server is never listed (GEL-264).
+  listed: settings.listed && !server.adult,
   description: server.description,
   language: settings.language ?? "",
   topic: settings.topic ?? "",
@@ -233,9 +234,11 @@ function ListingForm({
           ) : null}
         </div>
       ) : null}
+      {server.adult ? <p className="ui-hint">{t("directory.adult")}</p> : null}
       <Switch
         label={t("directory.listed")}
         checked={form.listed}
+        disabled={server.adult}
         onChange={(event) => edit("listed", event.target.checked)}
       />
       <ServerDescriptionField

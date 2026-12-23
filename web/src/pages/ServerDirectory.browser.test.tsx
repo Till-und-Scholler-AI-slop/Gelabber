@@ -97,6 +97,16 @@ const tag = () => page.getByRole("textbox", { name: "Server-Tag" });
 const listed = () => page.getByRole("switch", { name: /Im Verzeichnis/ });
 const save = () => page.getByRole("button", { name: "Speichern" });
 
+// GEL-264
+it("says why an 18+ server cannot be listed", async () => {
+  await show({ adult: true });
+  await expect.element(listed()).toBeDisabled();
+  await expect.element(listed()).not.toBeChecked();
+  await expect
+    .element(page.getByText(/Ein 18\+-Server steht nicht im Verzeichnis/))
+    .toBeVisible();
+});
+
 it("saves the tag with its emoji", async () => {
   await show();
   await userEvent.fill(tag(), "Kinos");

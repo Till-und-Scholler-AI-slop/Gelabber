@@ -1594,6 +1594,10 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-shrink: 0;
   color: var(--lr-muted);
 }
+/* What a marked channel warns of (GEL-264). */
+.channel-row-warning {
+  flex-shrink: 0;
+}
 /* A channel limited to roles (v0.10). */
 .channel-row-lock {
   display: inline-flex;

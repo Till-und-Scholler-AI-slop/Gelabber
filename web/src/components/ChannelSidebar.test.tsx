@@ -208,6 +208,22 @@ function row({
   );
 }
 
+// GEL-264
+it("labels the rows of marked channels", () => {
+  const html = list({
+    of: {
+      ...server,
+      channels: [
+        channel("offen", null),
+        { ...channel("serien", null), content_warning: "spoiler" },
+        { ...channel("spaet", null, "voice"), content_warning: "adult" },
+      ],
+    },
+  });
+  const labels = [...html.matchAll(/channel-row-warning">([^<]*)</g)];
+  expect(labels.map(([, label]) => label)).toEqual(["Spoiler", "18+"]);
+});
+
 describe("channel list", () => {
   it("is a list whose items know their place in it", () => {
     const html = list();

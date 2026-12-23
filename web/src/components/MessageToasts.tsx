@@ -88,12 +88,14 @@ export function MessageToasts() {
                 release(toast.id, "focus");
             }}
           >
-            <Avatar
-              id={toast.authorId ?? null}
-              name={toast.about?.by ?? toast.author}
-              url={toast.authorAvatar ?? null}
-              decorative
-            />
+            {toast.hidden ? null : (
+              <Avatar
+                id={toast.authorId ?? null}
+                name={toast.about?.by ?? toast.author}
+                url={toast.authorAvatar ?? null}
+                decorative
+              />
+            )}
             {toast.request ? (
               <RequestToastBody
                 id={toast.id}

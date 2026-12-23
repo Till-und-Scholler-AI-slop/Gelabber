@@ -28,6 +28,7 @@ import type {
   Ban,
   Category,
   Channel,
+  ContentWarning,
   CreateCategoryInput,
   CreateChannelInput,
   CreateInviteInput,
@@ -220,6 +221,9 @@ export const createChannel = (serverId: string, input: CreateChannelInput) =>
       kind: input.kind,
       category_id: input.category_id ?? "",
       ...(input.topic ? { topic: input.topic } : {}),
+      ...(input.content_warning
+        ? { content_warning: input.content_warning }
+        : {}),
       ...accessFields(input),
     },
   }).then(wholeChannel);
@@ -242,6 +246,9 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
         ? { audio_quality: patch.audio_quality }
         : {}),
       ...(patch.topic !== undefined ? { topic: patch.topic } : {}),
+      ...(patch.content_warning !== undefined
+        ? { content_warning: patch.content_warning }
+        : {}),
       ...accessFields(patch),
     },
   }).then(wholeChannel);
@@ -671,6 +678,21 @@ export const acceptRules = (serverId: string, version: number) =>
     method: "POST",
     body: { version },
   });
+
+/** The caller wants to see the channel despite the warning they read
+ * (GEL-264). */
+export const acknowledgeChannel = (
+  channelId: string,
+  content_warning: ContentWarning,
+) =>
+  api<null>(`/channels/${channelId}/acknowledge`, {
+    method: "POST",
+    body: { content_warning },
+  });
+
+/** The caller says that they are old enough for the 18+ server (GEL-264). */
+export const acknowledgeServer = (serverId: string) =>
+  api<null>(`/servers/${serverId}/acknowledge`, { method: "POST" });
 
 /** Every member but the owner has to accept the rules again (GEL-160). */
 export const askRulesAgain = (serverId: string) =>
