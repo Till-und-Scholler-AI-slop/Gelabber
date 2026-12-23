@@ -25,6 +25,7 @@ use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, Images, MAX_PIXELS, cover_uv};
 use crate::text::{Block, TextStyle};
@@ -244,6 +245,7 @@ pub struct Sender {
     pub message: Uuid,
     pub author: Uuid,
     pub name: String,
+    pub bot: bool,
     pub avatar: Option<String>,
     pub at: Timestamp,
 }
@@ -255,6 +257,7 @@ impl Sender {
             message,
             author: author.id,
             name: author.shown_name().to_owned(),
+            bot: author.bot,
             avatar: author.avatar_url.clone(),
             at,
         }
@@ -2267,12 +2270,19 @@ fn lightbox(
             let when = super::time::format_when(from.at, chrono::Utc::now());
             let when = Block::single(ui, &when, small, quiet);
             let name_style = TextStyle::new(14.0, 700.0, 1.35);
-            let name = line(&from.name, name_style, white, width - when.width() - 8.0);
+            let bot = BotLabel::of(ui, from.bot);
+            let bot_w = bot_label::width(bot.as_ref());
+            let room = width - when.width() - 8.0 - bot_w;
+            let name = line(&from.name, name_style, white, room);
             let file = line(&item.name, small, white, width);
             let top = bar.center().y - (name.height() + file.height()) / 2.0;
             name.paint(ui.painter(), pos2(left_edge, top));
+            if let Some(bot) = &bot {
+                let mid = top + name.height() / 2.0;
+                bot.paint(ui, pos2(left_edge + name.width(), mid));
+            }
             let beside = pos2(
-                left_edge + name.width() + 8.0,
+                left_edge + name.width() + bot_w + 8.0,
                 top + name.height() - when.height() - 1.0,
             );
             when.paint(ui.painter(), beside);
@@ -2280,7 +2290,8 @@ fn lightbox(
             let text = Rect::from_min_size(pos2(left_edge, top), vec2(width.max(10.0), 36.0));
             let sender = egui::Id::unique("gelabber-lightbox-sender");
             let response = ui.interact(text, sender, Sense::hover());
-            let said = format!("{}, {}", from.name, super::time::format_full(from.at));
+            let who = bot_label::spoken(&from.name, from.bot);
+            let said = format!("{who}, {}", super::time::format_full(from.at));
             crate::widgets::announce(&response, egui::Role::Label, &said);
         } else {
             let name = line(&item.name, style, white, title_right - left_edge);

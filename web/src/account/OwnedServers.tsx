@@ -16,6 +16,7 @@ import { transferCandidates } from "../pages/serverSettingsSections.ts";
 import { DeleteServerDialog } from "../servers/DeleteServerDialog.tsx";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { useDeleteServer, useServer } from "../servers/queries.ts";
+import { peopleCount } from "../servers/roles.ts";
 import { TransferDialog } from "../servers/TransferDialog.tsx";
 import type { OwnedServer } from "./deletion.ts";
 
@@ -77,7 +78,7 @@ function OwnedServerRow({
   const remove = useDeleteServer();
   // The members to hand it to; the server list has no member count either.
   const detail = useServer(server.id).data;
-  const count = server.member_count ?? detail?.members.length;
+  const count = server.member_count ?? (detail && peopleCount(detail));
   const nobody = detail ? transferCandidates(detail).length === 0 : true;
   return (
     <ActionRow

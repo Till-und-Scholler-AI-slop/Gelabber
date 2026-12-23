@@ -79,7 +79,7 @@ pub async fn patch(client: &mut Client, server: Uuid, body: Value) -> common::Re
         .await
 }
 
-async fn list(client: &mut Client, server: Uuid, language: &str, description: &str) {
+pub async fn list(client: &mut Client, server: Uuid, language: &str, description: &str) {
     let res = put_listing(
         client,
         server,
@@ -549,7 +549,7 @@ async fn list_with(client: &mut Client, server: Uuid, language: &str, join_mode:
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-async fn search(client: &mut Client, query: &str) -> common::Response {
+pub async fn search(client: &mut Client, query: &str) -> common::Response {
     client
         .send(
             Method::GET,

@@ -14,4 +14,5 @@ wins. The parity check in `desktop/parity` decides whether a screen matches.
 | `ui-auth-settings-dialogs.md` | sign-in pages, overview, DMs, settings, dialogs, menus |
 | `protocol-rest-auth.md` | REST endpoints, cookies, CSRF, errors, native cookie mode |
 | `protocol-gateway.md` | `/ws` and `/media/ws` frames, timers, resume |
+| `bot-api.md` | the bot API, version 1: what programs with a bot's token can rely on (not a native client) |
 | `platform.md` | config files, kept sign-in, notifications, tray, single instance, push-to-talk, screen kept on while watching, updates |

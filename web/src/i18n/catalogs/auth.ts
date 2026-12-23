@@ -115,6 +115,8 @@ export const auth = defineCatalog(
       "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
     "error.permissionNotHeld":
       "Du kannst nur Rechte vergeben, die du selbst hast.",
+    "error.botsFull":
+      "Dieser Server hat schon {max} Bots. Lösche zuerst einen.",
     "error.ownManageServer":
       "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
     "error.administratorOwnerOnly":
@@ -682,6 +684,7 @@ export const auth = defineCatalog(
       "You can only do this for roles and members ranked below your highest role.",
     "error.permissionNotHeld":
       "You can only grant permissions you hold yourself.",
+    "error.botsFull": "This server already has {max} bots. Delete one first.",
     "error.ownManageServer":
       "You cannot take “Manage server” away from yourself.",
     "error.administratorOwnerOnly":

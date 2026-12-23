@@ -463,7 +463,7 @@ fn listing(
         description: form.description.trim().to_owned(),
         language: form.language.clone(),
         topic: form.topic.clone(),
-        member_count: detail.members.len() as i64,
+        member_count: detail.people() as i64,
         join_mode: if approval {
             JoinMode::Request
         } else {

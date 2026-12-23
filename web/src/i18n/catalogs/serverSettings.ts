@@ -291,6 +291,44 @@ export const serverSettings = defineCatalog(
     "approval.admitsDirectly": "Direkter Beitritt",
 
     // Vorlagen: the server's structure as a link (GEL-142).
+    "section.bots": "Bots",
+    "bots.hint":
+      "Ein Bot ist ein Konto für ein Programm. Es liest und schreibt auf diesem Server, soweit seine Rollen es erlauben.",
+    "bots.docs": "Anleitung für Programme",
+    "bots.loading": "Bots werden geladen…",
+    "bots.loadFailed": "Bots nicht geladen.",
+    "bots.empty": "Dieser Server hat noch keine Bots.",
+    "bots.count": "{count} von {max}",
+    "bots.create": "Bot erstellen",
+    "bots.creating": "Wird erstellt…",
+    "bots.nameLabel": "Name",
+    "bots.createdBy": "Erstellt von {name} am {date}",
+    "bots.created": "Erstellt am {date}",
+    "bots.used": "Token zuletzt benutzt: {date}",
+    "bots.unused": "Token noch nicht benutzt",
+    "bots.edit": "Bot bearbeiten",
+    "bots.editLabel": "{name} bearbeiten",
+    "bots.pictureUpload": "Bild hochladen",
+    "bots.picturePick": "Bild für den Bot auswählen",
+    "bots.tokenLabel": "Neues Token für {name}",
+    "bots.tokenTitle": "Neues Token für {name}?",
+    "bots.tokenMessage":
+      "Das bisherige Token gilt sofort nicht mehr. Das Programm verbindet sich erst wieder mit dem neuen.",
+    "bots.tokenConfirm": "Neues Token",
+    "bots.tokenRefused":
+      "Dieser Bot darf mehr als du oder sieht Kanäle, die du nicht siehst. Ein neues Token bekommt nur, wer mindestens so viel darf.",
+    "bots.secretTitle": "Token von {name}",
+    "bots.secretLead":
+      "Kopiere das Token jetzt: Es wird nur dieses eine Mal angezeigt. Wer es hat, kann als dieser Bot lesen und schreiben.",
+    "bots.secretField": "Token",
+    "bots.secretCopy": "Token kopieren",
+    "bots.secretCopyFailed":
+      "Nicht kopiert. Markiere das Token und kopiere es.",
+    "bots.secretDone": "Fertig",
+    "bots.deleteLabel": "{name} löschen",
+    "bots.deleteTitle": "{name} löschen?",
+    "bots.deleteMessage":
+      "Das Token gilt sofort nicht mehr. Die Nachrichten des Bots bleiben stehen.",
     "section.template": "Vorlagen",
     "template.hint":
       "Speichere Kanäle und Rollen dieses Servers als Link. Wer ihn öffnet, kann daraus einen eigenen Server erstellen.",
@@ -565,6 +603,13 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsResume": "{actor} hat Beitritte fortgesetzt",
     "audit.action.server.rulesAskAgain":
       "{actor} hat alle Mitglieder die Regeln erneut akzeptieren lassen",
+    "audit.action.server.botCreate": "{actor} hat den Bot {user} erstellt",
+    "audit.action.server.botUpdate": "{actor} hat den Bot {user} bearbeitet",
+    "audit.action.server.botToken":
+      "{actor} hat dem Bot {user} ein neues Token gegeben",
+    "audit.action.server.botDelete": "{actor} hat den Bot {user} gelöscht",
+    "audit.renamed.bot": "{actor} hat den Bot {old} in {new} umbenannt",
+    "audit.field.picture": "Bild",
     "audit.action.server.templateCreate":
       "{actor} hat einen Vorlagenlink erstellt",
     "audit.action.server.templateSync":
@@ -1031,6 +1076,43 @@ export const serverSettings = defineCatalog(
       "Anyone who opens a link requests to join first. Only links from you and from members who may moderate members let people join straight away.",
     "approval.admitsDirectly": "Joins directly",
 
+    "section.bots": "Bots",
+    "bots.hint":
+      "A bot is an account for a program. It reads and writes on this server as far as its roles allow.",
+    "bots.docs": "Guide for programs",
+    "bots.loading": "Loading bots…",
+    "bots.loadFailed": "Bots not loaded.",
+    "bots.empty": "This server has no bots yet.",
+    "bots.count": "{count} of {max}",
+    "bots.create": "Create bot",
+    "bots.creating": "Creating…",
+    "bots.nameLabel": "Name",
+    "bots.createdBy": "Created by {name} on {date}",
+    "bots.created": "Created on {date}",
+    "bots.used": "Token last used: {date}",
+    "bots.unused": "Token not used yet",
+    "bots.edit": "Edit bot",
+    "bots.editLabel": "Edit {name}",
+    "bots.pictureUpload": "Upload picture",
+    "bots.picturePick": "Choose a picture for the bot",
+    "bots.tokenLabel": "New token for {name}",
+    "bots.tokenTitle": "New token for {name}?",
+    "bots.tokenMessage":
+      "The current token stops working at once. The program connects again only with the new one.",
+    "bots.tokenConfirm": "New token",
+    "bots.tokenRefused":
+      "This bot may do more than you, or sees channels you do not see. Only someone with at least its permissions gets a new token.",
+    "bots.secretTitle": "Token of {name}",
+    "bots.secretLead":
+      "Copy the token now: it is shown only this once. Whoever has it can read and write as this bot.",
+    "bots.secretField": "Token",
+    "bots.secretCopy": "Copy token",
+    "bots.secretCopyFailed": "Not copied. Select the token and copy it.",
+    "bots.secretDone": "Done",
+    "bots.deleteLabel": "Delete {name}",
+    "bots.deleteTitle": "Delete {name}?",
+    "bots.deleteMessage":
+      "The token stops working at once. The bot's messages stay.",
     "section.template": "Templates",
     "template.hint":
       "Save this server’s channels and roles as a link. Whoever opens it can create a server of their own from it.",
@@ -1271,6 +1353,12 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsResume": "{actor} resumed joins",
     "audit.action.server.rulesAskAgain":
       "{actor} asked every member to accept the rules again",
+    "audit.action.server.botCreate": "{actor} created the bot {user}",
+    "audit.action.server.botUpdate": "{actor} edited the bot {user}",
+    "audit.action.server.botToken": "{actor} gave the bot {user} a new token",
+    "audit.action.server.botDelete": "{actor} deleted the bot {user}",
+    "audit.renamed.bot": "{actor} renamed the bot {old} to {new}",
+    "audit.field.picture": "Picture",
     "audit.action.server.templateCreate": "{actor} created a template link",
     "audit.action.server.templateSync": "{actor} synced the template link",
     "audit.action.server.templateDelete": "{actor} deleted the template link",

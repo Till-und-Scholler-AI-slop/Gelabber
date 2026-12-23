@@ -34,6 +34,9 @@ pub struct ReplyAuthor {
     /// The author deleted their account (GEL-291): `name` is empty.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// The author is a bot (GEL-292).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
 }
 
 /// The answered message as the reply header shows it. A deleted original
@@ -97,6 +100,7 @@ struct ReplyRow {
     author_id: Option<Uuid>,
     author_name: Option<String>,
     author_deleted: Option<bool>,
+    author_bot: Option<bool>,
     content: Option<String>,
     own_content: Option<String>,
     has_attachment: bool,
@@ -123,6 +127,7 @@ impl From<ReplyRow> for Reply {
                 id,
                 name,
                 deleted: row.author_deleted.unwrap_or(false),
+                bot: row.author_bot.unwrap_or(false),
             }),
             excerpt: Some(if row.has_poll || row.is_system {
                 plain_excerpt(&content)
@@ -225,7 +230,7 @@ fn cut(line: &str, max: usize) -> String {
 // author's own text (GEL-21) comes along for [`Reply::read_by`].
 const REPLIES_SQL: &str = "SELECT m.id AS message_id, m.reply_to, o.id AS original_id, \
         o.created_at AS original_created_at, o.author_id, u.name AS author_name, \
-        u.deleted_at IS NOT NULL AS author_deleted, o.content, \
+        u.deleted_at IS NOT NULL AS author_deleted, u.kind = 'bot' AS author_bot, o.content, \
         o.sender_only_content AS own_content, \
         EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = o.id) AS has_attachment, \
         (SELECT a.duration_ms FROM attachments a WHERE a.message_id = o.id AND a.voice LIMIT 1) \

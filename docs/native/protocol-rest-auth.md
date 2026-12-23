@@ -41,6 +41,7 @@ Conventions in this file
 | `metrics::track`, `TraceLayer` | everything | logging only |
 | `limits::gate` | `/api/*`, non-safe methods only | rate limits (§1.6), runs **before** CSRF |
 | `csrf::require` | `/api/*`, non-safe methods only | CSRF check (§1.4) |
+| `bots::authenticate` (v0.32, GEL-292) | everything, first of all | `Authorization: Bot <token>` opens the routes of `bot-api.md` to a bot and answers `403 forbidden` on every other; no CSRF token. Requests without such a header pass unchanged |
 | handlers | `/api/*` | — |
 | outside `/api` | `/health`, `/ready`, `/metrics`, `/ws` | no CSRF, no rate gate. `/ws` = GET upgrade with session cookie (`gateway/mod.rs:43-73`) |
 
@@ -186,6 +187,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
 | `permission_not_held` | 403 | You can only grant permissions you hold. | v0.19 (GEL-317, §4.2a): `auth` `error.permissionNotHeld` |
+| `bots_full` | 409 | This server already has 10 bots. Delete one first. | v0.32 (GEL-292, §4.11): `auth` `error.botsFull` |
 | `own_manage_server` | 403 | You cannot take manage_server away from yourself. | v0.19 (GEL-317, §4.2a): `auth` `error.ownManageServer` |
 | `timed_out` | 403 | You have a timeout in this server. (also `until`: when it ends, RFC 3339) | v0.20 (GEL-113, §4.3): sending, editing, uploading, reacting and the media ticket in a server where the caller has a timeout. Clients show "Du hast eine Auszeit bis {Zeit}." |
 | `waiting_period` | 403 | You can write in this server soon. (also `until`: when it ends, RFC 3339) | v0.20 (GEL-157, §4.3): sending, editing, uploading, reacting and the media ticket in a server where the caller waits as a new member. `timed_out` wins while a timeout runs too |
@@ -239,6 +241,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `api` | `u:{user_id}` if cookie is a live session, else IP | 180 / min | every other mutation |
 | `msg` | same | 60 / min (plus `api`) | `POST …/messages`; a scheduled message as it goes out (§6.3a) |
 | `board` (v0.32) | same | 600 / min, instead of `api` | writing one element of a whiteboard (§4.10) |
+| `bot_api`, `bot_msg` (v0.32, GEL-292) | bot | the numbers of `api` and `msg` | every mutation with a bot's token, and its `POST …/messages` |
 | `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10), `PUT /api/servers/{id}/members/me/avatar` and `…/banner` (v0.29), `PUT /api/servers/{id}/banner` (v0.30) |
 | upload bytes | user, Postgres | 1 GiB / day → `429 quota_exceeded` | presign, avatar, banner, icon, feedback images (v0.10), a server profile's avatar and banner (v0.29), a server's banner (v0.30) |
 | `read_bulk` | user | 20 / min | `PUT /api/servers/{id}/read`, `PUT /api/categories/{id}/read` (v0.31), `PUT /api/messages/read-all` (`messages/workflows.rs:363-378`) |
@@ -608,9 +611,12 @@ account.json                                { id, email, name, username (v0.22),
                                               friend_requests_from: "everyone" | "servers" | "code" | "none",   v0.28 (GEL-320), §5.6
                                               gif_favourites: [ {gif, created_at} ],                     v0.23
                                               content_acknowledgements: [ {server_id | null, channel_id | null,
-                                                          content_warning: "spoiler" | "adult" | null, created_at} ] }
+                                                          content_warning: "spoiler" | "adult" | null, created_at} ],
                                                                  v0.32 (GEL-264), §4.3a: the confirmed notices, oldest first;
                                                                  of a channel with its warning, or of an 18+ server
+                                              bots: [ {id, name, server_id, created_at, token_last_used_at} ] }
+                                                                 v0.32 (GEL-292): the bots the person created that still exist;
+                                                                 token_last_used_at to about 5 minutes, or null
 profile/avatar.<ext>, profile/banner.<ext>  uploaded images only; ext png | jpg | webp | gif | bin from the stored type
 profile/avatar-animated.<ext>               v0.29 (GEL-330): the animation of an animated avatar, next to its still
 profile/recent-avatars/<file>.<ext>         v0.29 (GEL-332): the recent avatars, an animated one also as <file>-animated.<ext>; account.json lists them as recent_avatars: [ {file, replaced_at, animated} ]
@@ -1187,6 +1193,23 @@ One board per server. `ServerView` says `whiteboard: true`; a v0.31 server sends
 | `DELETE /api/servers/{id}/whiteboard` | — | `204`: the board is empty | `403 forbidden` without `manage_server` |
 
 The three element routes count against the bucket `board` (600 a minute per account) instead of `api`: a fast hand draws several strokes a second. Clearing writes `server.whiteboard_clear` to the server's audit log. Every change reaches the sockets that have the board open (protocol-gateway §6.7). The data export has the person's own elements in `whiteboard.json` (§3.4), and deleting an account deletes them.
+
+### 4.11 Bots (v0.32, GEL-292, `servers/bots.rs`)
+
+A bot is a member with a token instead of a sign-in (`bot-api.md`). `Member` has `bot: bool`, always sent; `Author`, a reply's `author` and `PublicProfile` have `bot: true` for a bot and leave it out otherwise. A v0.31 server sends none of them: the clients then hide the section Bots (remove in v0.33). A v0.31 client shows a bot as an ordinary member.
+
+`Bot`: `{user_id, name, avatar_url: nullable, role_ids: uuid[], created_by: {id, name}|null, created_at: ts, last_used_at: nullable ts}`. `created_by` is `null` once that account is deleted, `last_used_at` is exact to about 5 minutes and `null` until the current token is used.
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/servers/{id}/bots` | — | `200 Bot[]`, oldest first | — |
+| `POST /api/servers/{id}/bots` | `{name}` | `201 Bot` with `token`, sent this once | `409 bots_full` (10 per server); `422 name` as an account's |
+| `PATCH /api/servers/{id}/bots/{bot_id}` | `{name}` | `200 Bot` | `422 name` |
+| `POST /api/servers/{id}/bots/{bot_id}/token` | — | `200 {token}`; the old token and its sockets end | `403 permission_not_held`: the bot may do or see something the caller may not |
+| `PUT`, `DELETE /api/servers/{id}/bots/{bot_id}/avatar` | raw image as `PUT /api/me/avatar` | `200 Bot` | as `PUT /api/me/avatar` |
+| `DELETE /api/servers/{id}/bots/{bot_id}` | — | `204`; the token and its sockets end, the messages stay under the bot's name | — |
+
+All need `manage_server`, and a bot that holds roles only answers to who outranks it (`403 role_hierarchy`). Roles are set as a member's (§4.2a). A bot cannot be kicked or banned; delete it. A timeout, a nickname and a block work as on a member. A DM, a friend request and a report to or about a bot are refused, and nobody transfers a server to one. Members and people counts elsewhere (directory, invite, operator area) leave bots out. Audit: `server.bot_create`, `server.bot_update` (changes `name` or `picture`), `server.bot_token`, `server.bot_delete`; the target is the bot.
 
 ---
 
@@ -1919,6 +1942,10 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/me/scheduled/{id}/send | yes (v0.23) | 6.3a |
 | GET | /api/me/export/download | link (v0.10) | 3.4 |
 | POST | /api/servers/{id}/transfer | yes (v0.10) | 4.2 |
+| GET, POST | /api/servers/{id}/bots | yes (v0.32) | 4.11 |
+| PATCH, DELETE | /api/servers/{id}/bots/{bot_id} | yes (v0.32) | 4.11 |
+| POST | /api/servers/{id}/bots/{bot_id}/token | yes (v0.32) | 4.11 |
+| PUT, DELETE | /api/servers/{id}/bots/{bot_id}/avatar | yes (v0.32) | 4.11 |
 | GET | /api/feedback/status | yes (v0.10) | 3.5 |
 | GET, POST | /api/feedback | yes (v0.10) | 3.5 |
 | POST | /api/feedback/images | yes (v0.10) | 3.5 |

@@ -1766,6 +1766,7 @@ mod tests {
                     name: "Ada".into(),
                     avatar_url: None,
                     deleted: false,
+                    bot: false,
                 },
                 others,
                 excerpt: "hallo zusammen".into(),

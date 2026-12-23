@@ -200,7 +200,8 @@ async fn publish_detail(state: &AppState, server_id: Uuid, delta: serde_json::Va
 
 /// Everyone in the server who holds one of the flags in `any`: the owner,
 /// plus every member whose base role or custom roles grant one. By join
-/// order. Nobody in a blocked server.
+/// order. Nobody in a blocked server, and no bot (GEL-292): it is told
+/// nothing beside its server's events.
 pub async fn holders<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     db: E,
     server_id: Uuid,
@@ -208,6 +209,7 @@ pub async fn holders<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
 ) -> Result<Vec<Uuid>, ApiError> {
     Ok(sqlx::query_scalar(
         "SELECT m.user_id FROM server_members m JOIN servers s ON s.id = m.server_id \
+         JOIN users u ON u.id = m.user_id AND u.kind = 'person' \
          WHERE m.server_id = $1 AND s.blocked_at IS NULL \
            AND (m.user_id = s.owner_id OR server_member_bits(m.server_id, m.user_id) & $2 <> 0) \
          ORDER BY m.joined_at, m.user_id",

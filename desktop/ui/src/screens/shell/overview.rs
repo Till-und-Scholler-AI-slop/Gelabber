@@ -25,6 +25,7 @@ use super::first_steps::FirstSteps;
 use super::state::{self, Missed, SharedFiles};
 use super::welcome;
 use crate::app::AppCtx;
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, cover_uv};
 use crate::platform::notify::rules as notify_rules;
@@ -280,7 +281,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             }
             if all_read
                 && steps.leave_the_hint()
-                && detail.members.len() == 1
+                && detail.people() == 1
                 && detail.server.may_invite()
             {
                 y = alone(ui, &theme, &detail, left, y + 10.0, left_w);
@@ -2059,19 +2060,30 @@ fn missed_line(
         let words = line(ui, hidden, style, c.muted, preview_w);
         paint_mid(ui.painter(), &words, x, cy);
     }
-    if let Some(last) = messages.and_then(<[Message]>::last)
-        && preview_w > 40.0
+    let last = messages.and_then(<[Message]>::last);
+    let bot = last.and_then(|last| BotLabel::of(ui, last.author.bot));
+    let bot_w = bot_label::width(bot.as_ref());
+    if let Some(last) = last
+        && preview_w > 40.0 + bot_w
     {
         let text = poll::one_line(last, names, channels);
         let preview = notify_rules::preview_text(&text, &last.attachments, last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
-        let author = format!("{}:", author_shown(app, last.channel_id, &last.author).0);
-        let who = line(ui, &author, style.weight(500.0), c.text, preview_w);
+        let (author, _) = author_shown(app, last.channel_id, &last.author);
+        let bold = style.weight(500.0);
+        let colon = Block::single(ui, ":", bold, c.text);
+        let after = bot_w + colon.width();
+        let who = line(ui, &author, bold, c.text, preview_w - after);
         paint_mid(ui.painter(), &who, x, cy);
-        let rest = preview_w - who.width() - 4.0;
+        if let Some(bot) = &bot {
+            bot.paint(ui, pos2(x + who.width(), cy));
+        }
+        let who = who.width() + after;
+        paint_mid(ui.painter(), &colon, x + who - colon.width(), cy);
+        let rest = preview_w - who - 4.0;
         if rest > 16.0 {
             let words = line(ui, &preview, style, c.muted, rest);
-            paint_mid(ui.painter(), &words, x + who.width() + 4.0, cy);
+            paint_mid(ui.painter(), &words, x + who + 4.0, cy);
         }
     }
     rect.bottom()
@@ -2111,12 +2123,18 @@ fn message_row(
     );
     let when = time::format_when(m.created_at, Utc::now());
     let stamp = Block::single(ui, &when, TextStyle::new(12.0, 400.0, 1.3), c.muted);
-    let name = line(ui, &author, NAME, c.text, col_w - stamp.width() - 8.0);
+    let bot = BotLabel::of(ui, m.author.bot);
+    let bot_w = bot_label::width(bot.as_ref());
+    let room = col_w - stamp.width() - 8.0 - bot_w;
+    let name = line(ui, &author, NAME, c.text, room);
     name.paint(ui.painter(), pos2(col_left, y));
+    if let Some(bot) = &bot {
+        bot.paint(ui, pos2(col_left + name.width(), y + name.height() / 2.0));
+    }
     stamp.paint(
         ui.painter(),
         pos2(
-            col_left + name.width() + 8.0,
+            col_left + name.width() + bot_w + 8.0,
             common::baseline_top(NAME, y, TextStyle::new(12.0, 400.0, 1.3)),
         ),
     );
@@ -2629,15 +2647,21 @@ fn shared_column(
         let style = TextStyle::new(12.0, 400.0, 1.0);
         let when = format!("· {}", time::format_when(f.created_at, now));
         let stamp = Block::single(ui, &when, style, c.muted);
+        let bot = BotLabel::of(ui, f.author.bot);
+        let bot_w = bot_label::width(bot.as_ref());
         let name = line(
             ui,
             &author,
             style.weight(600.0),
             c.text,
-            (TILE.x - 24.0 - 6.0 - stamp.width()).max(16.0),
+            (TILE.x - 24.0 - 6.0 - stamp.width() - bot_w).max(16.0),
         );
         paint_mid(ui.painter(), &name, at.x + 24.0, cy);
-        paint_mid(ui.painter(), &stamp, at.x + 24.0 + name.width() + 6.0, cy);
+        let end = at.x + 24.0 + name.width();
+        if let Some(bot) = &bot {
+            bot.paint(ui, pos2(end, cy));
+        }
+        paint_mid(ui.painter(), &stamp, end + bot_w + 6.0, cy);
         common::focus_visible(ui, &response, tile, radius);
         if response.clicked() {
             open_message(ui, app, server, f.channel_id, f.message_id);

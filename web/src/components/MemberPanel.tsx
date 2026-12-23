@@ -36,6 +36,8 @@ import { useVoice } from "../voice/session.ts";
 import { showsMuted } from "../voice/voiceStore.ts";
 import { statusLine } from "../profile/status.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
+import { Avatar } from "./Avatar.tsx";
+import { BotLabel } from "./BotLabel.tsx";
 import { ClockIcon, CrownIcon, LiveIcon, UsersIcon } from "./Icons.tsx";
 import {
   groupMembers,
@@ -473,10 +475,18 @@ function MemberRow({
   const profileLabel = t(owner ? "row.ownerProfileLabel" : "row.profileLabel", {
     name,
   });
-  const style = nameStyle(member, server, { offline: status === "x" });
+  const style = nameStyle(member, server, {
+    offline: status === "x" && !listed.bot,
+  });
   const deactivated = listed.deactivated ? t("deactivated") : null;
   const tagLabel = style.tag ? t("tag.label", { tag: style.tag.text }) : null;
-  const label = [profileLabel, tagLabel, deactivated, timeoutMark]
+  const label = [
+    profileLabel,
+    listed.bot ? t("bot.label") : null,
+    tagLabel,
+    deactivated,
+    timeoutMark,
+  ]
     .filter(Boolean)
     .join(", ");
   const flags = flagsFor(roster, serverId, member.user_id, me, session);
@@ -496,19 +506,30 @@ function MemberRow({
         {...ROW_ITEM}
         {...menu.trigger}
       >
-        <PresenceAvatar
-          id={member.user_id}
-          name={member.name}
-          url={memberPicture(member)}
-          status={status}
-          size="md"
-          className="member-presence-avatar"
-          decoration={member.avatar_decoration}
-          accent={member.accent_color}
-        />
+        {listed.bot ? (
+          <Avatar
+            id={member.user_id}
+            name={member.name}
+            url={memberPicture(member)}
+            size="md"
+            className="member-presence-avatar"
+          />
+        ) : (
+          <PresenceAvatar
+            id={member.user_id}
+            name={member.name}
+            url={memberPicture(member)}
+            status={status}
+            size="md"
+            className="member-presence-avatar"
+            decoration={member.avatar_decoration}
+            accent={member.accent_color}
+          />
+        )}
         <span className="member-description">
           <strong>
             <StyledName style={style}>{name}</StyledName>
+            <BotLabel of={member} />
             {style.tag ? <ServerTagChip tag={style.tag} inside /> : null}
             {owner && (
               <span className="member-owner" title={tr("owner")}>

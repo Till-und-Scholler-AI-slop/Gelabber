@@ -391,6 +391,8 @@ async fn voters(
                 name,
                 avatar_url,
                 deleted,
+                // Bots do not vote (`bots::ROUTES`).
+                bot: false,
             })
             .collect(),
     }))

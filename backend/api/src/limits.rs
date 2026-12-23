@@ -509,6 +509,8 @@ impl Default for Limiter {
 /// comes from a lookup at most [`SESSION_MEMO_TTL`] old, so a refused
 /// request with a cookie seen recently costs no query; one let through
 /// always gets a current lookup.
+///
+/// A bot (`bots`) brings its session along and counts in buckets of its own.
 pub async fn gate(
     State(state): State<AppState>,
     mut request: Request,
@@ -525,7 +527,11 @@ pub async fn gate(
     let ip = client_ip(request.headers(), peer);
     let path = request.uri().path();
 
-    let outcome = if is_auth_path(path) {
+    let message = request.method() == Method::POST
+        && (path.ends_with("/messages") || path.ends_with("/posts"));
+    let outcome = if let Some(bot) = crate::bots::session(&request) {
+        bot_buckets(&state, bot.user.id, message)
+    } else if is_auth_path(path) {
         check(
             &state.limiter,
             "auth",
@@ -535,8 +541,6 @@ pub async fn gate(
         )
     } else {
         let upload = is_upload(request.method(), path);
-        let message = request.method() == Method::POST
-            && (path.ends_with("/messages") || path.ends_with("/posts"));
         let raw = cookies::get(request.headers(), SESSION_COOKIE)
             .filter(|raw| crate::token::is_valid(raw));
         let mut resolved = None;
@@ -631,6 +635,29 @@ fn session_buckets(
     )
 }
 
+/// A bot's `bot_msg` for a message, then `bot_api`: the numbers of a person's
+/// `msg` and `api` (`docs/native/bot-api.md` names them).
+fn bot_buckets(state: &AppState, bot: Uuid, message: bool) -> Result<(), (&'static str, u64)> {
+    let actor = bot.to_string();
+    let limits = &state.limits;
+    if message {
+        check(
+            &state.limiter,
+            "bot_msg",
+            &actor,
+            limits.msg_per_min,
+            MINUTE,
+        )?;
+    }
+    check(
+        &state.limiter,
+        "bot_api",
+        &actor,
+        limits.api_per_min,
+        MINUTE,
+    )
+}
+
 /// Counts one message of `user_id` that [`gate`] did not see as one: a
 /// scheduled one (`messages::scheduled`).
 pub fn message(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
@@ -672,9 +699,10 @@ fn is_upload(method: &Method, path: &str) -> bool {
         || (*method == Method::PUT
             && (matches!(path, "/api/me/avatar" | "/api/me/banner")
                 || (path.starts_with("/api/servers/")
-                    && ["/icon", "/banner", "/members/me/avatar"]
+                    && (["/icon", "/banner", "/members/me/avatar"]
                         .iter()
-                        .any(|end| path.ends_with(end)))))
+                        .any(|end| path.ends_with(end))
+                        || (path.contains("/bots/") && path.ends_with("/avatar"))))))
         || (*method == Method::POST && path == "/api/feedback/images")
 }
 

@@ -96,6 +96,8 @@ export const serverKeys = {
       "safety",
       ...(id === undefined ? [] : [id]),
     ] as const,
+  bots: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "bots", id] as const,
   prunable: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "prunable", id] as const,
   /** Every filter of a server's audit log; the filter follows. */
@@ -989,6 +991,40 @@ export function useServerPicture(serverId: string, part: ServerPicturePart) {
     onSuccess: ({ server, stamp }) => {
       if (stamp && stampHolds(stamp))
         mergeServer(client, stamp.userId, stamp.generation, server);
+    },
+  });
+}
+
+/** The server's bots (GEL-292). Read again each time the section shows them:
+ * the gateway tells of their member rows, not of a token's use. */
+export function useBots(serverId: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.bots(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.listBots(serverId, signal),
+    enabled: userId.length > 0,
+    staleTime: STALE_MS,
+    refetchOnMount: "always",
+  });
+}
+
+/** One change of the server's bots. The list is read again after it; the
+ * member list follows by the server's event. */
+export function useBotChange<Input, Answer>(
+  serverId: string,
+  change: (input: Input) => Promise<Answer>,
+) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: change,
+    onMutate: () => takeStamp(),
+    onSettled: (_answer, _error, _input, stamp) => {
+      if (!stamp || !stampHolds(stamp)) return;
+      refreshAudit(client, stamp, serverId);
+      void client.invalidateQueries({
+        queryKey: serverKeys.bots(stamp.userId, stamp.generation, serverId),
+      });
     },
   });
 }

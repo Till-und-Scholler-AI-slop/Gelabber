@@ -16,6 +16,7 @@ import { statusLine } from "../profile/status.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { useShownTheme } from "../theme/theme.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
+import { BotLabel } from "./BotLabel.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarFrame } from "./AvatarFrame.tsx";
 import { CardEffect } from "./CardEffect.tsx";
@@ -35,6 +36,8 @@ export type CardPerson = CardFields & {
   /** Absent until the card of a DM peer has loaded. */
   username?: string;
   avatar_url: string | null;
+  /** A bot (GEL-292). */
+  bot?: boolean;
   /** Deactivated by its owner (GEL-287): said in place of the presence. */
   deactivated?: boolean;
 };
@@ -108,31 +111,33 @@ export function ProfileCardView({
       : null;
   // Up to 512 pixels, as uploaded: the viewer measures it once loaded.
   const animation = opens && !reducedMotion ? animatedAvatarUrl(opens) : null;
-  const avatar = presence ? (
-    <PresenceAvatar
-      id={id}
-      name={person.name}
-      url={person.avatar_url}
-      status={presence}
-      size="lg"
-      decoration={person.avatar_decoration}
-      accent={person.accent_color}
-      animate="always"
-    />
-  ) : (
-    <AvatarFrame
-      decoration={person.avatar_decoration}
-      accent={person.accent_color}
-    >
-      <Avatar
+  // A bot has no presence.
+  const avatar =
+    presence && !person.bot ? (
+      <PresenceAvatar
         id={id}
         name={person.name}
         url={person.avatar_url}
+        status={presence}
         size="lg"
+        decoration={person.avatar_decoration}
+        accent={person.accent_color}
         animate="always"
       />
-    </AvatarFrame>
-  );
+    ) : (
+      <AvatarFrame
+        decoration={person.avatar_decoration}
+        accent={person.accent_color}
+      >
+        <Avatar
+          id={id}
+          name={person.name}
+          url={person.avatar_url}
+          size="lg"
+          animate="always"
+        />
+      </AvatarFrame>
+    );
 
   const theme = useShownTheme((state) => state.theme);
   const tint = person.card_tinted
@@ -201,6 +206,7 @@ export function ProfileCardView({
         <div className="profile-card__identity">
           <h3>
             <StyledName style={style}>{shownName ?? person.name}</StyledName>
+            <BotLabel of={person} />
             {style.tag ? (
               <ServerTagChip tag={style.tag} onOpen={onLeave} />
             ) : null}
@@ -219,7 +225,7 @@ export function ProfileCardView({
           ) : null}
           {person.deactivated ? (
             <p className="profile-card__presence">{t("deactivated")}</p>
-          ) : presence ? (
+          ) : presence && !person.bot ? (
             <p className="profile-card__presence">{presenceLabel[presence]}</p>
           ) : null}
           <ProfileBadges badges={badges} />

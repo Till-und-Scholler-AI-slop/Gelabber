@@ -153,6 +153,8 @@ export type ApiErrorCode =
   | "accounts_full"
   | "role_hierarchy"
   | "permission_not_held"
+  /** The server has as many bots as it may (GEL-292). */
+  | "bots_full"
   | "own_manage_server"
   | "administrator_owner_only"
   /** More distinct mentions than the server allows; the body's `limit`
@@ -638,6 +640,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "accounts_full",
   "role_hierarchy",
   "permission_not_held",
+  "bots_full",
   "own_manage_server",
   "administrator_owner_only",
   "too_many_mentions",

@@ -16,7 +16,6 @@ import {
   useId,
   useRef,
   useState,
-  type ChangeEvent,
   type CSSProperties,
   type FormEvent,
   type ReactNode,
@@ -26,16 +25,8 @@ import {
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { ApiError } from "../api/client.ts";
-import {
-  AvatarImageError,
-  BANNER_TARGET,
-  SERVER_ICON_TARGET,
-  avatarImageMessage,
-  loadImage,
-  renderCrop,
-  type CropRect,
-} from "../auth/avatarImage.ts";
-import { apiErrorMessage, fieldMessage, fieldMessages } from "../auth/rules.ts";
+import { BANNER_TARGET, SERVER_ICON_TARGET } from "../auth/avatarImage.ts";
+import { fieldMessage, fieldMessages } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -43,10 +34,11 @@ import { reports } from "../i18n/catalogs/reports.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { formatDate } from "../i18n/format.ts";
 import { Avatar } from "../components/Avatar.tsx";
+import { BotLabel } from "../components/BotLabel.tsx";
+import { PictureActions } from "../components/PictureActions.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { ActionRow } from "../components/ActionRow.tsx";
 import { Field } from "../components/Field.tsx";
-import { ImageCropDialog } from "../components/ImageCropDialog.tsx";
 import {
   ServerBannerImage,
   ServerIconFace,
@@ -150,6 +142,7 @@ import { JoinRequestQueue } from "./JoinRequests.tsx";
 import { ListingSettingsPanel } from "./ServerDirectory.tsx";
 import { MemberSelectionBar } from "./MemberSelection.tsx";
 import { PruneMembersButton } from "./PruneMembers.tsx";
+import { BotList } from "./ServerBots.tsx";
 import { ServerEmojiList } from "./ServerEmoji.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { StatsPanel } from "./ServerStats.tsx";
@@ -192,6 +185,7 @@ const SECTION_LABEL = {
   regeln: "rules.label",
   emojis: "section.emoji",
   rollen: "section.roles",
+  bots: "section.bots",
   einladungen: "section.invites",
   sicherheit: "section.safety",
   vorlagen: "section.template",
@@ -455,6 +449,11 @@ function Settings({ server }: { server: ServerDetail }) {
               </Section>
             ) : null}
             {shows("rollen") ? <RolesSection server={server} /> : null}
+            {shows("bots") ? (
+              <Section id="bots" hint={t("bots.hint")}>
+                <BotList server={server} onManageRoles={() => jump("rollen")} />
+              </Section>
+            ) : null}
             {shows("einladungen") ? <InvitesSection server={server} /> : null}
             {shows("sicherheit") ? <SafetySection server={server} /> : null}
             {shows("vorlagen") ? (
@@ -790,8 +789,7 @@ const PICTURE = {
   },
 } as const;
 
-/** Upload and removal of a picture apply at once, like the profile avatar. */
-function PictureActions({
+function ServerPicture({
   server,
   part,
 }: {
@@ -799,101 +797,15 @@ function PictureActions({
   part: ServerPicturePart;
 }) {
   const t = useT(serverSettings);
-  const tc = useT(common);
   const { target, upload, pickLabel } = PICTURE[part];
-  const picker = useRef<HTMLInputElement>(null);
-  const picture = useServerPicture(server.id, part);
-  const status = useInlineStatus();
-  const [removing, setRemoving] = useState(false);
-  // A picked picture waits in the crop dialog; only "Anwenden" uploads it.
-  const [picked, setPicked] = useState<ImageBitmap | null>(null);
-  const save = (image: Blob | null) => {
-    status.clear();
-    setRemoving(image === null);
-    picture.mutate(image, {
-      onSuccess: () => status.show({ tone: "success", message: tc("saved") }),
-      onError: (error) =>
-        status.show({
-          tone: "error",
-          message:
-            error instanceof AvatarImageError
-              ? avatarImageMessage(error)
-              : error instanceof ApiError
-                ? apiErrorMessage(error)
-                : tc("notSaved"),
-        }),
-    });
-  };
-  const failed = (error: unknown) => {
-    if (!(error instanceof AvatarImageError)) throw error;
-    status.show({ tone: "error", message: avatarImageMessage(error) });
-  };
-  const onPick = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || picture.isPending) return;
-    try {
-      setPicked(await loadImage(file));
-    } catch (error) {
-      failed(error);
-    }
-  };
-  const onApply = async (crop: CropRect) => {
-    if (!picked || picture.isPending) return;
-    setPicked(null);
-    try {
-      save(await renderCrop(picked, crop, target));
-    } catch (error) {
-      failed(error);
-    } finally {
-      picked.close();
-    }
-  };
-  const onCancel = () => {
-    picked?.close();
-    setPicked(null);
-  };
   return (
-    <>
-      <div className="settings-actions">
-        <Button
-          size="sm"
-          onClick={() => picker.current?.click()}
-          disabled={picture.isPending}
-          pending={picture.isPending && !removing}
-          pendingLabel={t("icon.uploading")}
-        >
-          {t(upload)}
-        </Button>
-        {server[`${part}_url`] ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => save(null)}
-            disabled={picture.isPending}
-            pending={picture.isPending && removing}
-            pendingLabel={t("icon.removing")}
-          >
-            {tc("remove")}
-          </Button>
-        ) : null}
-        <InlineStatus status={status.status} />
-      </div>
-      <input
-        ref={picker}
-        type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif"
-        hidden
-        aria-label={t(pickLabel)}
-        onChange={(event) => void onPick(event)}
-      />
-      <ImageCropDialog
-        image={picked}
-        target={target}
-        onApply={(crop) => void onApply(crop)}
-        onCancel={onCancel}
-      />
-    </>
+    <PictureActions
+      picture={useServerPicture(server.id, part)}
+      shown={Boolean(server[`${part}_url`])}
+      target={target}
+      upload={t(upload)}
+      pickLabel={t(pickLabel)}
+    />
   );
 }
 
@@ -911,7 +823,7 @@ function IconRow({ server }: { server: ServerDetail }) {
         />
       </span>
       <div className="settings-avatar-actions">
-        <PictureActions server={server} part="icon" />
+        <ServerPicture server={server} part="icon" />
       </div>
     </div>
   );
@@ -929,7 +841,7 @@ function BannerRow({ server }: { server: ServerDetail }) {
         url={server.banner_url}
         className="server-settings-banner"
       />
-      <PictureActions server={server} part="banner" />
+      <ServerPicture server={server} part="banner" />
       <p className="ui-hint">{t("banner.hint")}</p>
     </div>
   );
@@ -1522,19 +1434,32 @@ function MembersSection({
                   ) : null}
                 </span>
               ) : null}
-              <PresenceAvatar
-                id={member.user_id}
-                name={member.name}
-                url={memberPicture(member)}
-                status={presenceOf(byServer, server.id, member.user_id)}
-              />
+              {member.bot ? (
+                <Avatar
+                  id={member.user_id}
+                  name={member.name}
+                  url={memberPicture(member)}
+                />
+              ) : (
+                <PresenceAvatar
+                  id={member.user_id}
+                  name={member.name}
+                  url={memberPicture(member)}
+                  status={presenceOf(byServer, server.id, member.user_id)}
+                />
+              )}
               <div className="server-settings-row__main">
-                <span className="server-settings-row__name">{member.name}</span>
+                <span className="server-settings-row__name">
+                  {member.name}
+                  <BotLabel of={member} />
+                </span>
                 <JoinedLine
                   member={member}
                   // Without the list (no right, loading, failed): no source.
                   join={
-                    joins ? (joinOf.get(member.user_id) ?? null) : undefined
+                    joins && !member.bot
+                      ? (joinOf.get(member.user_id) ?? null)
+                      : undefined
                   }
                 />
               </div>

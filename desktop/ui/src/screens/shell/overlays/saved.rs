@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::reminder::{self, ReminderDialog};
 use super::scheduled::{TEXT_ROWS, muted, rule, say, with_icon};
 use crate::app::AppCtx;
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::platform::notify::rules;
 use crate::screens::chat::mentions::{self, Channels, Member};
@@ -48,6 +49,7 @@ struct Shown {
     /// Opens the conversation at the message.
     path: String,
     author: String,
+    bot: bool,
     written: String,
     text: String,
     files: Vec<String>,
@@ -104,6 +106,7 @@ impl Shown {
                 saved.channel_kind == ChannelKind::Voice,
             ),
             author: message.author.shown_name().to_owned(),
+            bot: message.author.bot,
             written: time::format_when(message.created_at, now),
             text: delete_question::excerpt(message, &mentions::names(&members), channels),
             files: files
@@ -324,15 +327,21 @@ fn author(ui: &mut Ui, shown: &Shown) {
     let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
     let written = common::line(ui, &shown.written, text::META, c.muted, width * 0.4);
-    let room = width - written.width() - 8.0;
+    let bot = BotLabel::of(ui, shown.bot);
+    let bot_w = bot_label::width(bot.as_ref());
+    let room = width - written.width() - 8.0 - bot_w;
     let name = common::line(ui, &shown.author, text::UI.weight(700.0), c.text, room);
     let (rect, response) = ui.allocate_exact_size(vec2(width, name.height()), Sense::hover());
     name.paint(ui.painter(), rect.min);
+    if let Some(bot) = &bot {
+        bot.paint(ui, pos2(rect.left() + name.width(), rect.center().y));
+    }
     let at = pos2(
-        rect.left() + name.width() + 8.0,
+        rect.left() + name.width() + bot_w + 8.0,
         rect.center().y - written.height() / 2.0,
     );
     written.paint(ui.painter(), at);
-    let words = format!("{}, {}", shown.author, shown.written);
+    let who = bot_label::spoken(&shown.author, shown.bot);
+    let words = format!("{who}, {}", shown.written);
     crate::widgets::announce(&response, egui::Role::Label, &words);
 }

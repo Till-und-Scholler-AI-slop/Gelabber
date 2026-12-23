@@ -167,6 +167,55 @@ fn a_right_click_on_the_author_opens_the_person_menu() {
     assert_eq!(menu_items(&harness), ["Profil"]);
 }
 
+/// GEL-292: a bot's messages say what it is, and neither its menu nor its
+/// profile offers a message, a friend request or a report.
+#[test]
+fn a_bot_is_labelled_and_takes_no_messages() {
+    let _config = TempConfig::new("people-bot");
+    let sent: Sent = Arc::default();
+    let api = FakeApi::start(true, move |method, path, body| {
+        let world = World {
+            friends: false,
+            nicknames: json!([]),
+        };
+        if (method, path) == ("GET", format!("/users/{JONAS}").as_str()) {
+            let mut profile = jonas();
+            profile["bot"] = true.into();
+            return Some(Reply::json(profile));
+        }
+        let mut reply = api_route(&sent, &world, method, path, body)?;
+        if path == format!("/servers/{HOME}") {
+            reply.body["members"][1]["bot"] = true.into();
+        } else if path == format!("/channels/{ALLGEMEIN}/messages") {
+            reply.body["messages"][0]["author"]["bot"] = true.into();
+        }
+        Some(reply)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Kauft billige Uhren!");
+    wait_until_idle(&mut harness);
+
+    harness
+        .get_by_role_and_label(Role::Link, "Jonas, Bot")
+        .click_secondary();
+    wait_for_label(&mut harness, "Erwähnen");
+    assert_eq!(menu_items(&harness), ["Profil", "Erwähnen", "Blockieren"]);
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "the menu to close", |h| {
+        h.query_by_label("Erwähnen").is_none()
+    });
+
+    harness
+        .get_by_role_and_label(Role::Link, "Jonas, Bot")
+        .click();
+    wait_for(&mut harness, "the profile", |h| {
+        h.query_by_label("Blockieren").is_some()
+    });
+    for action in ["Nachricht senden", "Freund hinzufügen", "Melden"] {
+        assert!(harness.query_by_label(action).is_none(), "{action}");
+    }
+}
+
 /// A click on Jonas's name opens his member profile.
 #[test]
 fn a_click_on_the_author_opens_the_profile() {

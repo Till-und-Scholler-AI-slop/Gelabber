@@ -692,6 +692,17 @@ struct InviteRow {
     roles: sqlx::types::Json<Value>,
 }
 
+/// A bot the person created, with when its token was last used, to within
+/// minutes.
+#[derive(Serialize, FromRow)]
+struct BotRow {
+    id: Uuid,
+    name: String,
+    server_id: Uuid,
+    created_at: DateTime<Utc>,
+    token_last_used_at: Option<DateTime<Utc>>,
+}
+
 #[derive(FromRow)]
 struct ChannelRow {
     id: Uuid,
@@ -1007,6 +1018,17 @@ impl Archive {
             .bind(user_id)
             .fetch_all(&db),
         )?;
+        // The bots the person created (GEL-292) that still exist.
+        let bots: Vec<BotRow> = self.wait(
+            sqlx::query_as(
+                "SELECT u.id, u.name, u.bot_server_id AS server_id, u.created_at, \
+                        t.last_used_at AS token_last_used_at \
+                 FROM bot_tokens t JOIN users u ON u.id = t.bot_id \
+                 WHERE t.created_by = $1 ORDER BY u.created_at, u.id",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
         // Whom the person blocks (#565).
         let blocks = self
             .handle
@@ -1122,6 +1144,7 @@ impl Archive {
                 "active_weeks": active_weeks,
                 "content_acknowledgements": acknowledgements,
                 "invites": invites,
+                "bots": bots,
                 "blocks": blocks,
                 "friend_code": friend_code,
                 "friends": friends,

@@ -11,6 +11,7 @@ import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { formatSize } from "../messages/rules.ts";
 import type { Message } from "../messages/types.ts";
+import { BotLabel } from "./BotLabel.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { useDownload } from "./download.ts";
 import {
@@ -560,7 +561,10 @@ export function ImageLightbox({
         <div className="lr-lightbox-about">
           {from ? (
             <p>
-              <strong>{personName(from.author)}</strong>{" "}
+              <strong>
+                {personName(from.author)}
+                <BotLabel of={from.author} />
+              </strong>{" "}
               <time
                 dateTime={from.created_at}
                 title={formatFull(from.created_at)}

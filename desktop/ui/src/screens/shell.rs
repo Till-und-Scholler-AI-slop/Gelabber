@@ -74,6 +74,8 @@ mod tests_new_channel;
 #[cfg(test)]
 mod tests_new_server;
 #[cfg(test)]
+mod tests_overview;
+#[cfg(test)]
 mod tests_role_choice;
 #[cfg(test)]
 mod tests_rules;

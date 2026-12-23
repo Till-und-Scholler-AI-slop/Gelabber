@@ -63,7 +63,7 @@ pub fn reach(
     let online = online.filter(|_| !everyone);
     let count = audience
         .iter()
-        .filter(|m| m.is_person() && Some(m.id) != me)
+        .filter(|m| m.is_person() && !m.is_bot() && Some(m.id) != me)
         .filter(|m| online.is_none_or(|online| online.contains(&m.id)))
         .count();
     (count > 0).then_some(Reach {

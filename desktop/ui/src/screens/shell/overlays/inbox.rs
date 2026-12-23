@@ -11,6 +11,7 @@ use gelabber_i18n::{common as common_texts, forums, notifications, shell};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::screens::chat::{mentions, poll, time};
 use crate::screens::shell::{channel_sidebar, common};
@@ -200,6 +201,7 @@ pub(crate) fn mention_path(m: &InboxMention) -> String {
 struct Writer {
     id: Uuid,
     name: String,
+    bot: bool,
     avatar: Option<String>,
 }
 
@@ -280,6 +282,7 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
                 author: Some(Writer {
                     id: message.author.id,
                     name: message.author.name.clone(),
+                    bot: message.author.bot,
                     avatar: message.author.avatar_url.clone(),
                 }),
                 place,
@@ -462,13 +465,9 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
     let inner = width - left - 12.0;
     let head = writer.map_or(&row.place, |writer| &writer.name);
     let author = common::line(ui, head, text::UI.weight(700.0), c.text, inner * 0.6);
-    let when = common::line(
-        ui,
-        &row.when,
-        META_STYLE,
-        c.muted,
-        inner - author.width() - 8.0,
-    );
+    let bot = BotLabel::of(ui, writer.is_some_and(|writer| writer.bot));
+    let author_w = author.width() + bot_label::width(bot.as_ref());
+    let when = common::line(ui, &row.when, META_STYLE, c.muted, inner - author_w - 8.0);
     let place = writer.map(|_| common::line(ui, &row.place, META_STYLE, c.muted, inner));
     let place_h = place.as_ref().map_or(0.0, |place| 2.0 + place.height());
     let mut job = text::job(&row.text, text::BODY, c.text, Some(inner));
@@ -477,7 +476,10 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
     let h = 10.0 + author.height() + place_h + 4.0 + body.height() + 10.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, h), Sense::click());
     let label = match writer {
-        Some(writer) => format!("{}, {}, {}: {}", writer.name, row.when, row.place, row.text),
+        Some(writer) => {
+            let who = bot_label::spoken(&writer.name, writer.bot);
+            format!("{who}, {}, {}: {}", row.when, row.place, row.text)
+        }
         None => format!("{}, {}: {}", row.place, row.when, row.text),
     };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
@@ -500,12 +502,12 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
         let x = rect.left() + left;
         let mut y = rect.top() + 10.0;
         author.paint(painter, pos2(x, y));
+        if let Some(bot) = &bot {
+            bot.paint(ui, pos2(x + author.width(), y + author.height() / 2.0));
+        }
         when.paint(
             painter,
-            pos2(
-                x + author.width() + 8.0,
-                y + author.height() - when.height(),
-            ),
+            pos2(x + author_w + 8.0, y + author.height() - when.height()),
         );
         y += author.height();
         if let Some(place) = &place {

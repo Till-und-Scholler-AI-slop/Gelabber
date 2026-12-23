@@ -51,7 +51,8 @@ macro_rules! shared_columns {
               ELSE a.description END AS description, \
          a.spoiler, a.duration_ms, a.waveform, m.channel_id, m.author_id, \
          u.name AS author_name, u.avatar_url AS author_avatar_url, \
-         u.deleted_at IS NOT NULL AS author_deleted, m.created_at AS sent_at"
+         u.deleted_at IS NOT NULL AS author_deleted, u.kind = 'bot' AS author_bot, \
+         m.created_at AS sent_at"
     };
 }
 
@@ -64,6 +65,7 @@ struct SharedRow {
     author_name: String,
     author_avatar_url: Option<String>,
     author_deleted: bool,
+    author_bot: bool,
     sent_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -77,6 +79,7 @@ fn shared(row: SharedRow) -> Option<SharedFile> {
             name: row.author_name,
             avatar_url: row.author_avatar_url,
             deleted: row.author_deleted,
+            bot: row.author_bot,
         },
         created_at: row.sent_at,
         attachment: row.file.into(),

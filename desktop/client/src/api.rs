@@ -911,6 +911,65 @@ impl Http {
             .await
     }
 
+    /// The server's bots (GEL-292); this and the next calls need
+    /// `manage_server`.
+    pub async fn bots(&self, server: Uuid) -> Result<Vec<Bot>> {
+        self.get(&format!("/servers/{server}/bots")).await
+    }
+
+    pub async fn create_bot(&self, server: Uuid, name: &str) -> Result<BotToken> {
+        self.send(
+            Method::POST,
+            &format!("/servers/{server}/bots"),
+            &json!({"name": name}),
+        )
+        .await
+    }
+
+    pub async fn rename_bot(&self, server: Uuid, bot: Uuid, name: &str) -> Result<Bot> {
+        self.send(
+            Method::PATCH,
+            &format!("/servers/{server}/bots/{bot}"),
+            &json!({"name": name}),
+        )
+        .await
+    }
+
+    /// Ends the bot's token and answers its new one.
+    pub async fn new_bot_token(&self, server: Uuid, bot: Uuid) -> Result<BotToken> {
+        self.send_empty(Method::POST, &format!("/servers/{server}/bots/{bot}/token"))
+            .await
+    }
+
+    pub async fn upload_bot_picture(
+        &self,
+        server: Uuid,
+        bot: Uuid,
+        content_type: &str,
+        data: Vec<u8>,
+    ) -> Result<Bot> {
+        self.send_bytes(
+            Method::PUT,
+            &format!("/servers/{server}/bots/{bot}/avatar"),
+            content_type,
+            data,
+        )
+        .await
+    }
+
+    pub async fn remove_bot_picture(&self, server: Uuid, bot: Uuid) -> Result<Bot> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/servers/{server}/bots/{bot}/avatar"),
+        )
+        .await
+    }
+
+    pub async fn delete_bot(&self, server: Uuid, bot: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/servers/{server}/bots/{bot}"))
+            .await
+    }
+
     /// `reason` goes to the audit log (GEL-140); blank is none and is
     /// left out.
     pub async fn kick(&self, server: Uuid, user: Uuid, reason: Option<&str>) -> Result<()> {

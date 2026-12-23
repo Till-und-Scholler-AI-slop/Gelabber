@@ -778,6 +778,17 @@ pub enum ClientFrame {
 }
 
 impl ClientFrame {
+    /// Whether a bot may send the frame (GEL-292); the others answer
+    /// `forbidden`.
+    pub fn open_to_bots(&self) -> bool {
+        matches!(
+            self,
+            Self::Heartbeat | Self::Subscribe { .. } | Self::Unsubscribe { .. }
+        )
+    }
+}
+
+impl ClientFrame {
     pub fn is_heartbeat(&self) -> bool {
         matches!(self, Self::Heartbeat)
     }
@@ -1556,6 +1567,22 @@ impl ServerFrame {
             *d = Arc::new(cut);
         }
         HistoryCut::Quoted(Box::new(frame))
+    }
+
+    /// Whether a bot's socket gets the frame (GEL-292): what happens in its
+    /// server, and the answers to its own frames. No presence, no typing, no
+    /// voice, and nothing an account's devices tell each other.
+    pub fn open_to_bots(&self) -> bool {
+        matches!(
+            self,
+            Self::Resync
+                | Self::Heartbeat
+                | Self::Ok { .. }
+                | Self::Event { .. }
+                | Self::Gap { .. }
+                | Self::Err { .. }
+                | Self::Pin { .. }
+        )
     }
 
     /// The frame as `user` may read it, whom `blockers` block (GEL-316):
@@ -2972,6 +2999,7 @@ mod tests {
                             name: "Tom".into(),
                             avatar_url: None,
                             deleted: false,
+                            bot: false,
                         },
                         excerpt: "the plan".into(),
                         at: "2026-12-19T09:00:00Z".parse().unwrap(),
@@ -3019,6 +3047,7 @@ mod tests {
                 name: "Ada".into(),
                 avatar_url: None,
                 deleted: false,
+                bot: false,
             },
             others: 3,
             excerpt: "hallo zusammen".into(),
@@ -3240,6 +3269,7 @@ mod tests {
                     name: "Tom".into(),
                     avatar_url: None,
                     deleted: false,
+                    bot: false,
                 },
                 q,
             }),

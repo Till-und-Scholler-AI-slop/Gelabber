@@ -28,6 +28,7 @@ export type MentionMember = {
   /** For the suggestions: what tells two people of one name apart. */
   username?: string;
   avatar_url?: string | null;
+  bot?: boolean;
   /** The name the viewer sees for them where it is not `name`: their
    * nickname for them (GEL-313) or, in a server, theirs there (GEL-91).
    * The suggestions find them by it too, and still insert `name`. */
@@ -54,6 +55,7 @@ export const mentionMembers = (members: readonly Member[]): MentionMember[] =>
     name: member.name,
     username: member.username,
     avatar_url: memberPicture(member),
+    bot: member.bot,
   }));
 
 /** The server's roles for mentions. */
@@ -485,6 +487,7 @@ export type Suggestion =
       username?: string;
       /** The name the viewer sees for them, where it is not `name`. */
       nickname?: string;
+      bot?: boolean;
     }
   | { kind: "role"; id: string; name: string; color: RoleColor }
   | { kind: "everyone" | "here" };
@@ -540,6 +543,7 @@ export function mentionSuggestions(
       avatar_url: m.avatar_url ?? null,
       username: shared(m) ? m.username : undefined,
       nickname: m.nickname,
+      bot: m.bot,
     }));
   const roles: Suggestion[] = matching(
     query,

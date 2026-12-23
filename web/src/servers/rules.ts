@@ -25,6 +25,9 @@ export function namesServer(typed: string, name: string): boolean {
 }
 
 export const EMOJI_NAME_MAX = 32;
+
+/** Most bots of one server (GEL-292). */
+export const BOTS_MAX = 10;
 /** How many emoji of its own a server holds (GEL-349). */
 export const SERVER_EMOJI_MAX = 50;
 

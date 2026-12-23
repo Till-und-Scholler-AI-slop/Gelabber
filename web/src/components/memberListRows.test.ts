@@ -65,6 +65,25 @@ describe("member groups", () => {
     ]);
   });
 
+  it("lists bots apart, whatever role they hold, before who is offline (GEL-292)", () => {
+    const groups = groupMembers(
+      [
+        member("a", "Ada"),
+        { ...member("w", "Wetter", ["mods"]), bot: true },
+        member("c", "Cy"),
+      ],
+      status({ a: "o" }),
+      { roles: [role("mods", 0, true)] },
+    );
+    expect(shape(groups)).toEqual([
+      ["Online", ["Ada"]],
+      ["Bots", ["Wetter"]],
+      ["Offline", ["Cy"]],
+    ]);
+    // Not dimmed like someone offline.
+    expect(groups[1]!.members[0]!.presence).toBe("o");
+  });
+
   it("lists do not disturb with the online members (#590)", () => {
     const groups = groupMembers(
       [member("a", "Ada"), member("b", "Bob")],

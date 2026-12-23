@@ -4,7 +4,7 @@
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { can } from "./permissions.ts";
-import { accessNames } from "./roles.ts";
+import { accessNames, peopleCount } from "./roles.ts";
 import type { Channel, ServerDetail } from "./types.ts";
 
 export type ChannelStart = {
@@ -28,7 +28,7 @@ export function channelStart(
     audience: audienceOf(server, channel),
     edit: can(server, "manage_channels"),
     invite:
-      empty && server.members.length === 1 && can(server, "create_invites"),
+      empty && peopleCount(server) === 1 && can(server, "create_invites"),
   };
 }
 

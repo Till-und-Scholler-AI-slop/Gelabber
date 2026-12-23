@@ -100,8 +100,9 @@ pub async fn owned_servers(
     user_id: Uuid,
 ) -> Result<Vec<OwnedServer>, ApiError> {
     Ok(sqlx::query_as::<_, OwnedServer>(
-        "SELECT s.id, s.name, count(m.user_id) AS member_count \
+        "SELECT s.id, s.name, count(u.id) AS member_count \
          FROM servers s LEFT JOIN server_members m ON m.server_id = s.id \
+         LEFT JOIN users u ON u.id = m.user_id AND u.kind = 'person' \
          WHERE s.owner_id = $1 GROUP BY s.id, s.name ORDER BY s.created_at, s.id",
     )
     .bind(user_id)

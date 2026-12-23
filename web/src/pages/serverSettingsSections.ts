@@ -11,6 +11,7 @@ export type SectionId =
   | "regeln"
   | "emojis"
   | "rollen"
+  | "bots"
   | "einladungen"
   | "sicherheit"
   | "vorlagen"
@@ -34,11 +35,16 @@ export type SectionId =
  * directory: switched off, the section says so (GEL-219) and keeps the
  * requests. `directory` is that answer, `undefined` while unknown or after a
  * failed check. Flag moderators (`moderate_members` or `manage_messages`) see
- * the flagged messages after it (GEL-136). `manage_server` reads the
- * statistics (GEL-288; not on a v0.31 server, remove in v0.33).
+ * the flagged messages after it (GEL-136). `manage_server` also sees the
+ * bots (GEL-292), after the roles they get, and the statistics (GEL-288). A
+ * v0.31 server has neither: its members do not say whether they are a bot,
+ * and it names no start of its statistics (remove in v0.33).
  */
 export function serverSettingsSections(
-  server: Pick<ServerDetail, "role" | "permissions" | "stats_since">,
+  server: Pick<
+    ServerDetail,
+    "role" | "permissions" | "members" | "stats_since"
+  >,
   directory: boolean | undefined,
 ): SectionId[] {
   const manage = can(server, "manage_server");
@@ -46,7 +52,11 @@ export function serverSettingsSections(
   return [
     ...(manage ? (["allgemein", "regeln"] as const) : []),
     "emojis",
-    ...(manage ? (["rollen", "einladungen", "sicherheit"] as const) : []),
+    ...(manage ? (["rollen"] as const) : []),
+    ...(manage && server.members.some((member) => member.bot !== undefined)
+      ? (["bots"] as const)
+      : []),
+    ...(manage ? (["einladungen", "sicherheit"] as const) : []),
     ...(server.role === "owner" ? (["vorlagen"] as const) : []),
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
     ...(isFlagModerator(server) ? (["gemeldet"] as const) : []),
@@ -70,12 +80,14 @@ export function dangerRows(server: Pick<Server, "role">): DangerRow[] {
 }
 
 /** Whether the server can be handed to `member`: not to its owner, nor to a
- * deactivated account, which the API refuses. */
+ * deactivated account or a bot, which the API refuses. */
 export function canReceive(
   server: Pick<ServerDetail, "owner_id">,
-  member: Pick<Member, "user_id" | "deactivated">,
+  member: Pick<Member, "user_id" | "deactivated" | "bot">,
 ): boolean {
-  return member.user_id !== server.owner_id && !member.deactivated;
+  return (
+    member.user_id !== server.owner_id && !member.deactivated && !member.bot
+  );
 }
 
 /** Who the server can be handed to. */

@@ -28,6 +28,7 @@ import {
   statusPatch,
   type StatusDraft,
 } from "../profile/status.ts";
+import { BOTS_MAX } from "../servers/rules.ts";
 import { holdSentence } from "../servers/timeout.ts";
 import { PasskeyPromptError } from "./passkeys.ts";
 import { normaliseUsername, validateUsername } from "./username.ts";
@@ -898,6 +899,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.roleHierarchy");
     case "permission_not_held":
       return translate(auth, "error.permissionNotHeld");
+    case "bots_full":
+      return translate(auth, "error.botsFull", { max: BOTS_MAX });
     case "own_manage_server":
       return translate(auth, "error.ownManageServer");
     case "administrator_owner_only":

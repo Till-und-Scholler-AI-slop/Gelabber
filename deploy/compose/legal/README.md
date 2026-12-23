@@ -256,6 +256,14 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   addresses and no device names. This is off until they tick it, and the
   dialog shows the content. Operators can download it. It stays until the
   feedback entry or the account is deleted.
+- **Bots:** who may manage a server can create bots for it, accounts that a
+  program uses with a token. The server stores who created a bot and when its
+  token was last used, to about 5 minutes. Everyone who may manage the server
+  sees both. They stay until the bot or the server is deleted; deleting the
+  creator's account leaves the bot without their name. The creator's data
+  export contains their bots with these times. A bot's program reads the
+  messages of the channels its roles open to it, with their authors, and may
+  store them outside the server. Your privacy text should say so.
 - **The Impressum itself** comes from the `GELABBER_OPERATOR_*` values in
   `.env`, not from a file. Without name, street, city and email it is not
   published.

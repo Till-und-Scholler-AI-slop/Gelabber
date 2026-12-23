@@ -36,6 +36,7 @@ import type {
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { peopleCount } from "../servers/roles.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { DiscoverRow } from "./DiscoverPage.tsx";
 import { descriptionMessage } from "./descriptionMessage.ts";
@@ -212,7 +213,7 @@ function ListingForm({
     description: form.description.trim(),
     language: form.language,
     topic: form.topic,
-    member_count: server.members.length,
+    member_count: peopleCount(server),
     join_mode: approval ? "request" : form.join_mode,
     request_prompt: null,
     message_required: false,

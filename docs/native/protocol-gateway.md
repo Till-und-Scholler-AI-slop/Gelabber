@@ -47,6 +47,7 @@ Signaling split (by design, `backend/api/src/gateway/mod.rs:15-17`,
 | `knows` query | Comma-separated tokens; the web client and the app send both of v0.32. `events` (v0.32, GEL-280): only sockets opened with it get the event `{"k":"ev"}` (§4.2) and the frame `ev` (§3), also in a replay (remove in v0.33). `forums` (v0.32, GEL-272): this socket hears about forums and posts; without it the server sends it none of `po`, `fp`, `mp`, no other frame about a post, and refuses their topics with `not_found` (remove in v0.33). REST: the header `X-Gelabber-Knows: forums` (protocol-rest-auth §6.6). `groups` (GEL-311): a v0.28 server sends `group` frames, and frames about a group, only to sockets opened with it, and leaves groups out of REST answers without the header `X-Gelabber-Knows: groups`. From v0.29 the server reads neither and every client gets groups. The clients sent both for v0.28 servers until v0.29 | `backend/api/src/gateway/mod.rs` (`upgrade`) |
 | Method | HTTP GET upgrade | `backend/api/src/gateway/mod.rs:44-46` |
 | Auth | Cookie `gelabber_session=<raw token>` (the raw token from the login/register `Set-Cookie`) | `backend/api/src/cookies.rs:8`, `backend/api/src/auth/session.rs:282` |
+| Auth of a bot | v0.32 (GEL-292): `Authorization: Bot <token>` instead of the cookie. Its socket may send `h`, `s` and `u` and gets `h`, `ok`, `e`, `pin`, `gap`, `resync` and `err` of its one server; every other frame it sends answers `forbidden`. It has no presence. See `bot-api.md` | `backend/api/src/bots.rs`, `gateway/protocol.rs` (`open_to_bots`) |
 | CSRF | Not needed for `/ws` (GET) | `backend/api/src/auth/session.rs:270-272` |
 | `Origin` header | Optional. If **absent** the upgrade passes (non-browser clients: "future native apps"). If present it must equal `Host` (scheme default ports ignored); `null` or non-ASCII is refused. Behind TLS (`API_COOKIE_SECURE=true`) an `http://` origin is refused unless loopback. **Native client: send no `Origin`.** | `backend/api/src/gateway/mod.rs:75-117` |
 | Failure: no/expired session | HTTP 401 (`CurrentSession` extractor), no upgrade | `backend/api/src/gateway/mod.rs:48-53` |
@@ -168,10 +169,10 @@ socket whose session ended sends code **`4401`** with the reason why:
 | Reason | Cause |
 |---|---|
 | `expired` | the idle window or the absolute TTL ran out, or no other reason is known (a lost Redis note, see below) |
-| `signed_out` | a logout, the signed-in devices list (`DELETE /api/auth/sessions/{id}`, v0.15: `POST /api/auth/sessions/revoke-others`), a new sign-in in the same browser, or a provider sign-in that took over an unconfirmed account |
+| `signed_out` | a logout, the signed-in devices list (`DELETE /api/auth/sessions/{id}`, v0.15: `POST /api/auth/sessions/revoke-others`), a new sign-in in the same browser, or a provider sign-in that took over an unconfirmed account; v0.32: a bot got a new token |
 | `password_changed` | `POST /api/auth/password` or a password reset (`/password-reset/confirm`) |
 | `disabled` | an operator disabled the account |
-| `deleted` | the account was deleted |
+| `deleted` | the account was deleted, or the bot (v0.32) |
 
 The API process that revokes a session closes its own sockets at once and
 stores the reason in Redis (`gb:session:end:<session fingerprint>`, 10 min);

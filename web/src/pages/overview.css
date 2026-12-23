@@ -702,6 +702,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Outside the name, which a narrow card cuts short: 6px after it. */
+.overview-message__top .bot-label {
+  margin-inline-start: -2px;
+}
 .overview-message__top time {
   flex-shrink: 0;
   color: var(--lr-muted);
@@ -859,6 +863,9 @@
 .overview-shared__name {
   color: var(--lr-text);
   font-weight: 600;
+}
+.overview-shared__by .bot-label {
+  margin-inline-start: 0;
 }
 .overview-shared__by time {
   flex-shrink: 0;

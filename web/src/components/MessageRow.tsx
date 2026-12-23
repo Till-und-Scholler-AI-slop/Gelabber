@@ -25,6 +25,7 @@ import { MessageContent } from "../messages/MessageContent.tsx";
 import { useMarkUnread } from "../messages/readState.ts";
 import { quickReactionsFor } from "../messages/quickReactions.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
+import { BotLabel } from "./BotLabel.tsx";
 import {
   hasText,
   setEditDraft,
@@ -978,7 +979,8 @@ function MessageRowContent({
         </span>
         <div className="min-w-0 flex-1">
           <span id={whoId} className="sr-only">
-            {shownAuthor}, {when}
+            {shownAuthor}
+            <BotLabel of={message.author} />, {when}
           </span>
           {poll ??
             (message.content && !linkOnly ? (
@@ -1064,6 +1066,7 @@ function MessageRowContent({
               <PersonButton person={message.author} known={message.author}>
                 <StyledName style={authorStyle}>{shownAuthor}</StyledName>
               </PersonButton>
+              <BotLabel of={message.author} />
             </span>
             {authorStyle.tag ? (
               <ServerTagChip tag={authorStyle.tag} tabIndex={-1} />
@@ -1450,7 +1453,10 @@ function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
       })}
     >
       <ReplyIcon size={13} />
-      <span className="lr-reply-author">{personName(reply.author)}</span>
+      <span className="lr-reply-author">
+        {personName(reply.author)}
+        <BotLabel of={reply.author} />
+      </span>
       <span className="lr-reply-excerpt">
         {summary}
         {reply.excerpt && (reply.has_attachment || reply.has_gif) ? (

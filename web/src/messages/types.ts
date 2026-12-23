@@ -9,6 +9,8 @@ export type MessageAuthor = {
   avatar_url: string | null;
   /** The account was deleted (GEL-291); absent otherwise. */
   deleted?: boolean;
+  /** A bot (GEL-292); absent for a person. */
+  bot?: boolean;
 };
 
 /** What the sender's client says of a voice message (GEL-309). */
@@ -169,7 +171,7 @@ export type Reply = {
    *  older history (GEL-607). The server also says `deleted`. */
   unavailable?: boolean;
   /** `deleted`: the author's account was deleted (GEL-291). */
-  author?: { id: string; name: string; deleted?: boolean };
+  author?: { id: string; name: string; deleted?: boolean; bot?: boolean };
   excerpt?: string;
   has_attachment?: boolean;
   /** The original is a voice message of this length. */

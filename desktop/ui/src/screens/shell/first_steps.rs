@@ -87,7 +87,7 @@ fn steps(detail: &ServerDetail, kept: Kept, now: DateTime<Utc>) -> Option<Vec<(S
         .iter()
         .any(|c| c.created_at - server.created_at > FIRST_CHANNELS);
     let steps = vec![
-        (Step::Invite, detail.members.len() > 1),
+        (Step::Invite, detail.people() > 1),
         (Step::Picture, server.icon_url.is_some()),
         (Step::Welcome, detail.welcome.is_some()),
         (Step::Channel, created),

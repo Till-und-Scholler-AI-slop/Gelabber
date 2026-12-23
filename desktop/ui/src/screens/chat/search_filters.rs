@@ -466,6 +466,7 @@ mod tests {
                 avatar: None,
                 nickname: None,
                 account: None,
+                bot: false,
             })
         });
         (people.collect(), cases)

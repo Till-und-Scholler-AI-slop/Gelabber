@@ -230,6 +230,7 @@ impl Row {
                     name: self.peer_name.unwrap_or_default(),
                     avatar_url: self.peer_avatar_url,
                     deleted: self.peer_deleted.unwrap_or_default(),
+                    bot: false,
                 }),
             },
         };
