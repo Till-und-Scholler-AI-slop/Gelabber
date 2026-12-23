@@ -23,8 +23,10 @@ pub const COPIED: Text = Text { de: "Kopiert.", en: "Copied." }
 pub const LOADING: Text = Text { de: "Wird geladen …", en: "Loading…" }
 pub const TRY_AGAIN: Text = Text { de: "Erneut versuchen", en: "Try again" }
 
-pub const CONNECTING: Text = Text { de: "Verbindung wird hergestellt …", en: "Connecting…" }
-pub const RECONNECTING: Text = Text { de: "Verbindung unterbrochen. Neuer Versuch läuft …", en: "Connection lost. Trying again…" }
+/// For a person whose name we do not have.
+pub const SOMEBODY: Text = Text { de: "Unbekannt", en: "Unknown" }
+pub const RECONNECTING: Text = Text { de: "Keine Verbindung. Gelabber versucht es weiter.", en: "No connection. Gelabber keeps trying." }
+pub const CONNECT_NOW: Text = Text { de: "Erneut verbinden", en: "Reconnect" }
 pub const OUTDATED: Text = Text { de: "Es gibt eine neue Version. Lade Gelabber neu.", en: "There is a new version. Reload Gelabber." }
 pub const RELOAD: Text = Text { de: "Neu laden", en: "Reload" }
 

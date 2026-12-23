@@ -1,0 +1,76 @@
+namespace app.accounts
+
+/// The page of somebody who is not signed in.
+pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Main, look: "enter" })
+    b.el(.Col, "enter-card") { mut b =>
+        b.words(.Heading, "enter-title", lang.APP)
+        let on = b.on(.Submit, Msg.Enter)
+        b.enter(view.Node { kind: .Form, look: "form", key: if s.register { 2 } else { 1 }, label: c.t(if s.register { lang.accounts.REGISTER } else { lang.accounts.SIGN_IN }), on: [on] })
+        fields(s, c, mut b)
+        if note(s, c) is .Some(text) {
+            b.enter(view.Node { kind: .Alert, look: "error" })
+            kit.icon(mut b, "warning", 16)
+            b.words(.Para, "grow", text)
+            b.leave()
+        }
+        let label = c.t(if s.register { lang.accounts.REGISTER } else { lang.accounts.SIGN_IN })
+        kit.button(mut b, kit.Button { label, tone: .Main, wide: true, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Enter)
+        b.leave()
+        b.el(.Row, "enter-other") { mut b =>
+            b.words(.Para, "", c.t(if s.register { lang.accounts.HAVE_ACCOUNT } else { lang.accounts.NO_ACCOUNT }))
+            kit.button(mut b, kit.Button { label: c.t(if s.register { lang.accounts.SIGN_IN } else { lang.accounts.REGISTER }), tone: .Bare, small: true }, Msg.Switch)
+        }
+    }
+    b.el(.Row, "enter-end") { mut b =>
+        kit.button(mut b, kit.Button { label: other_language(c), tone: .Bare, small: true, icon: "language" }, Msg.Language)
+        kit.button(mut b, kit.Button { label: other_mode(c), tone: .Bare, small: true, icon: if c.is_dark() { "light" } else { "dark" } }, Msg.Dark)
+    }
+    b.leave()
+}
+
+fn fields(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.field(mut b, kit.Field { label: c.t(lang.accounts.EMAIL), value: s.email.clone(), fill: "email", error: wrong(s, c, .Email), flags: view.AUTOFOCUS }, Msg.Email { text: "" })
+    if s.register {
+        kit.field(mut b, kit.Field { label: c.t(lang.accounts.NAME), value: s.name.clone(), fill: "name", hint: c.t(lang.accounts.NAME_HINT), error: wrong(s, c, .Name), key: 11 }, Msg.Name { text: "" })
+        kit.field(mut b, kit.Field { label: c.t(lang.accounts.USERNAME), value: s.username.clone(), fill: "nickname", hint: c.t(lang.accounts.USERNAME_HINT), error: wrong(s, c, .Username), key: 12 }, Msg.Username { text: "" })
+    }
+    let fill = if s.register { "new-password" } else { "current-password" }
+    kit.field(mut b, kit.Field { label: c.t(lang.accounts.PASSWORD), value: s.password.clone(), fill, hint: if s.register { c.t(lang.accounts.PASSWORD_HINT) } else { "" }, error: wrong(s, c, .Password), flags: view.SECRET, key: 13 }, Msg.Password { text: "" })
+}
+
+/// The sentence under `field`, if it is the one that is wrong.
+fn wrong(s: State, c: app.base.Core, field: model.Field) -> Option<str> {
+    if s.wrong is .Some(r) && r is .Bad { field: f, .. } && f == field { .Some(lang.refusal(c.language, r)) } else { .None }
+}
+
+/// What is wrong with no single field.
+fn note(s: State, c: app.base.Core) -> Option<str> {
+    if s.offline { return .Some(c.t(lang.OFFLINE)) }
+    match s.wrong { .None | .Some(.Bad { field: .Email | .Password | .Name | .Username, .. }) => .None, .Some(r) => .Some(lang.refusal(c.language, r)) }
+}
+
+fn other_language(c: app.base.Core) -> str { match c.language { .German => lang.accounts.ENGLISH.clone(), .English => lang.accounts.GERMAN.clone() } }
+fn other_mode(c: app.base.Core) -> str { c.t(if c.is_dark() { lang.accounts.LIGHT } else { lang.accounts.DARK }) }
+
+/// The person's own row under the channels.
+pub fn draw_me(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let me = c.people.lookup(c.me) ?? model.User { id: c.me, name: "", username: "" }
+    b.el(.Row, "me") { mut b =>
+        kit.avatar(mut b, me.name, me.id.n, 32)
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Para, "me-name", me.name)
+            b.words(.Para, "me-user", "@${me.username}")
+        }
+        kit.button(mut b, kit.Button { label: c.t(lang.accounts.MINE), tone: .Bare, icon: "more", words: false, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
+    }
+}
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if !s.menu { return }
+    kit.menu(mut b, c.t(lang.accounts.MINE), Msg.Shut) { mut b =>
+        kit.menu_item(mut b, if c.is_dark() { "light" } else { "dark" }, other_mode(c), false, Msg.Dark)
+        kit.menu_item(mut b, "language", other_language(c), false, Msg.Language)
+        kit.menu_item(mut b, "sign-out", c.t(lang.accounts.SIGN_OUT), true, Msg.SignOut)
+    }
+}

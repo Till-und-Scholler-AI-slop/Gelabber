@@ -1,0 +1,69 @@
+namespace app.play
+
+/// The same small world for every test and picture.
+pub struct Sample {
+    fake: app.fake.Fake
+    rafi: model.Id<model.User>
+    mira: model.Id<model.User>
+    till: model.Id<model.User>
+    sofa: model.Id<model.Server>
+    general: model.Id<model.Room>
+    plans: model.Id<model.Room>
+}
+
+const MINUTE: i64 = 60_000
+const DAY: i64 = 24 * 60 * MINUTE
+
+/// Rafi is signed in and owns the server "Sofa".
+pub fn sample() -> Sample {
+    let f = app.fake.Fake.new(NOW - 2 * DAY)
+    let rafi = f.add_person("Rafi", "rafi")
+    let mira = f.add_person("Mira Lang", "mira")
+    let till = f.add_person("Till", "till")
+    let ada = f.add_person("Ada", "ada.b")
+    let jo = f.add_person("Jo mit einem ziemlich langen Anzeigenamen", "jo")
+    let sofa = f.add_server("Sofa", [rafi, mira, till, ada, jo])
+    let _ = f.add_server("Klettergruppe Nord", [mira, rafi])
+    let general = f.add_room(sofa, .Text, "allgemein")
+    let plans = f.add_room(sofa, .Text, "pläne")
+    let _ = f.add_room(sofa, .Text, "fotos-vom-letzten-ausflug-ans-meer")
+    let _ = f.add_room(sofa, .Voice, "Wohnzimmer")
+    let _ = f.add_room(sofa, .Voice, "Küche")
+    f.me = .Some(rafi)
+    talk(mut f, general, rafi, mira, till, ada)
+    f.now_ms = NOW
+    Sample { fake: move f, rafi, mira, till, sofa, general, plans }
+}
+
+fn talk(mut f: app.fake.Fake, room: model.Id<model.Room>, rafi: model.Id<model.User>, mira: model.Id<model.User>, till: model.Id<model.User>, ada: model.Id<model.User>) {
+    let _ = f.write(mira, room, "Wer kommt am Samstag mit an den See?")
+    f.now_ms += 2 * MINUTE
+    let _ = f.write(mira, room, "Ich habe Platz für **drei Leute** im Auto.")
+    f.now_ms += 14 * MINUTE
+    let _ = f.write(till, room, "Ich bin dabei, wenn wir vor zehn losfahren.")
+    f.now_ms = NOW - DAY
+    let edited = f.write(ada, room, "Zug ab Hauptbahnhof: 9:42 Uhr, Gleis 7. Verbindung: https://bahn.example/see")
+    f.edit(edited, "Zug ab Hauptbahnhof: 9:48 Uhr, Gleis 7. Verbindung: https://bahn.example/see")
+    f.now_ms += 40 * MINUTE
+    let _ = f.write(rafi, room, "Einkaufsliste:\n\n- Brot und Käse\n- Wasser, *viel* Wasser\n- Sonnencreme")
+    f.now_ms = NOW - 95 * MINUTE
+    let _ = f.write(till, room, "Das Skript für die Wetterabfrage:\n\n```\ncurl -s https://wetter.example/see | jq .morgen\n```\nLäuft bei mir mit `jq 1.7`.")
+    f.now_ms = NOW - 30 * MINUTE
+    let picture = f.write(mira, room, "So sah es dort letztes Jahr aus:")
+    let file = model.File { id: model.Id<model.File> { n: 9001 }, name: "see.png", mime: "image/png", size: 812_400, width: 960, height: 600 }
+    let list = model.File { id: model.Id<model.File> { n: 9002 }, name: "Packliste für das Wochenende.pdf", mime: "application/pdf", size: 48_200 }
+    for m in mut f.messages { if m.id == picture { m.files = [file.clone(), list.clone()] } }
+    f.files.push(move file)
+    f.files.push(move list)
+    f.now_ms = NOW - 4 * MINUTE
+    let _ = f.write(rafi, room, "> vor zehn losfahren\n\nPasst mir auch. Dann um halb zehn bei Mira.")
+}
+
+/// Fills a room with `n` messages of two people, one per minute, that end now.
+pub fn Sample.fill(mut s: Sample, n: u64) {
+    s.fake.now_ms = NOW - n.to_i64() * MINUTE
+    for i in 1..=n {
+        let _ = s.fake.write(if i / 5 % 2 == 0 { s.mira } else { s.till }, s.plans, "Nachricht $i")
+        s.fake.now_ms += MINUTE
+    }
+}

@@ -1,0 +1,53 @@
+namespace app.messages
+
+const MESSAGE: kit.Style = kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 8, r: 16, b: 1, l: 16 }, gap: 12, align: .Start, hover: kit.OVER }
+const VIEWER_BUTTON: kit.Style = kit.Style { row: true, w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Md, ink: .OnMedia, hover: kit.Paint { toward: 16, bg: .Media } }
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "talk", is: kit.Style { w: .Fill, h: .Fill } }
+    kit.Look { name: "feed", is: kit.Style { w: .Fill, h: .Fill, pad: kit.Pad { b: 12 }, scroll: true } }
+    kit.Look { name: "feed-top", is: kit.Style { w: .Fill, pad: kit.Pad { t: 32, r: 16, b: 8, l: 16 }, gap: 8, align: .Start, ink: .Muted } }
+    kit.Look { name: "feed-start", is: kit.Style { text: .Title, ink: .Text } }
+    kit.Look { name: "row", is: kit.Style { w: .Fill } }
+    kit.Look { name: "day", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 16, r: 16, b: 4, l: 16 }, gap: 12, align: .Center } }
+    kit.Look { name: "day-line", is: kit.Style { w: .Fill, h: .Px(1), bg: .Line } }
+    kit.Look { name: "day-name", is: kit.Style { text: .Small, ink: .Muted, strong: true } }
+    kit.Look { name: "message", is: MESSAGE }
+    kit.Look { name: "message-next", is: kit.Style { pad: kit.sides(16, 1), ..MESSAGE } }
+    kit.Look { name: "message-side", is: kit.Style { w: .Px(40), align: .Center } }
+    kit.Look { name: "message-late", is: kit.Style { h: .Px(22), pad: kit.Pad { t: 4 }, text: .Small, ink: .Muted, reveal: true } }
+    kit.Look { name: "message-body", is: kit.Style { w: .Fill, gap: 4, align: .Start } }
+    kit.Look { name: "message-head", is: kit.Style { row: true, gap: 8, align: .Baseline } }
+    kit.Look { name: "message-name", is: kit.Style { text: .Body, strong: true, ink: .Text } }
+    kit.Look { name: "message-time", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "message-mark", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "message-waits", is: kit.Style { gap: 4, align: .Start, ink: .Muted } }
+    kit.Look { name: "message-again", is: kit.Style { row: true, gap: 8, align: .Center } }
+    kit.Look { name: "message-tools", is: kit.Style { row: true, pad: kit.all(2), gap: 2, bg: .Raised, line: .Line, radius: .Md, pin: .TopEnd, reveal: true } }
+    kit.Look { name: "text", is: kit.Style { max_w: 720, text: .Read } }
+    kit.Look { name: "code", is: kit.Style { max_w: 720, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Label } }
+    kit.Look { name: "quote", is: kit.Style { max_w: 720, pad: kit.Pad { l: 12 }, gap: 4, ink: .Muted, text: .Read } }
+    kit.Look { name: "bullets", is: kit.Style { max_w: 720, pad: kit.Pad { l: 20 }, text: .Read } }
+    kit.Look { name: "bullet", is: kit.Style {} }
+    kit.Look { name: "picture", is: kit.Style { radius: .Lg, bg: .Field } }
+    kit.Look { name: "picture-image", is: kit.Style { radius: .Lg } }
+    kit.Look { name: "file", is: kit.Style { row: true, w: .Px(320), pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line, ink: .Text, hover: kit.OVER } }
+    kit.Look { name: "file-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
+    kit.Look { name: "file-size", is: kit.Style { text: .Small, ink: .Muted } }
+
+    kit.Look { name: "editor", is: kit.Style { w: .Fill, gap: 8, pad: kit.sides(0, 4) } }
+    kit.Look { name: "editor-text", is: kit.Style { w: .Fill, min_h: 44, max_h: 320, pad: kit.sides(12, 10), radius: .Md, bg: .Field, line: .Outline, text: .Read, ink: .Text } }
+    kit.Look { name: "composer", is: kit.Style { w: .Fill, bg: .Field, line: .Outline, radius: .Lg } }
+    kit.Look { name: "composer-row", is: kit.Style { row: true, w: .Fill, pad: kit.all(4), gap: 4, align: .End } }
+    kit.Look { name: "composer-text", is: kit.Style { w: .Fill, min_h: 36, max_h: 240, pad: kit.sides(4, 7), text: .Read, ink: .Text } }
+    kit.Look { name: "composer-files", is: kit.Style { row: true, w: .Fill, pad: kit.all(8), gap: 8, wrap: true } }
+    kit.Look { name: "attached", is: kit.Style { row: true, w: .Px(280), h: .Px(64), pad: kit.all(8), gap: 8, align: .Center, radius: .Md, bg: .Panel, line: .Line } }
+    kit.Look { name: "attached-picture", is: kit.Style { radius: .Sm } }
+
+    kit.Look { name: "dialog-quote", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, max_h: 120, scroll: true } }
+    kit.Look { name: "viewer", is: kit.Style { w: .Fill, h: .Fill, bg: .Media, ink: .OnMedia, align: .Center } }
+    kit.Look { name: "viewer-head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center } }
+    kit.Look { name: "viewer-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
+    kit.Look { name: "viewer-button", is: VIEWER_BUTTON }
+    kit.Look { name: "viewer-image", is: kit.Style { w: .Fill, h: .Fill } }
+] }

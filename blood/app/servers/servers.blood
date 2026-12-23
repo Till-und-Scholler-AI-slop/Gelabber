@@ -1,0 +1,179 @@
+namespace app.servers
+
+@derive(Copy, Eq, Show)
+pub enum Form {
+    None
+    NewServer
+    Join
+    NewRoom { kind: model.RoomKind }
+}
+
+pub struct State {
+    form: Form = .None
+    /// What is typed into the form.
+    name: str = ""
+    /// Made when the form opens, so that pressing twice creates one thing.
+    key: str = ""
+    busy: bool = false
+    wrong: Option<model.Refusal> = .None
+    /// The list of people beside the conversation, where there is room for it.
+    hidden: bool = false
+    /// The same list over the conversation, where there is not.
+    over: bool = false
+    menu: bool = false
+    /// Just made or joined, and shown as soon as it arrives.
+    coming: Option<model.Id<model.Server>> = .None
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Open(model.Id<model.Server>)
+    Room(model.Id<model.Room>)
+    Voice
+    People
+    New(Form)
+    Kind(model.RoomKind)
+    Name { text: str }
+    Create
+    Shut
+    Menu
+    CopyNumber
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg { match m { .Name { .. } => .Name { text: text.clone() }, _ => m } }
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Open(id) => {
+            s.over = false
+            c.open_server(id)
+        }
+        .Room(id) => c.open_room(id)
+        .Voice => c.say(c.t(lang.servers.VOICE_LATER))
+        .People => {
+            match c.shape {
+                .Phone => c.pane = .People
+                .Narrow => s.over = !s.over
+                .Wide => {
+                    s.hidden = !s.hidden
+                    c.save("people", if s.hidden { "hidden" } else { "shown" })
+                }
+            }
+        }
+        .New(form) => {
+            s.menu = false
+            s.form = form
+            s.name = ""
+            s.wrong = .None
+            s.busy = false
+            s.key = c.key()
+        }
+        .Kind(kind) => { if s.form is .NewRoom { .. } { s.form = .NewRoom { kind } } }
+        .Name { text } => s.name = move text
+        .Create => create(mut s, mut c)
+        .Shut => {
+            s.form = .None
+            s.menu = false
+        }
+        .Menu => s.menu = !s.menu
+        .CopyNumber => {
+            s.menu = false
+            if c.server is .Some(id) {
+                c.fx.push(.Copy { text: "${id.n}" })
+                c.say(c.t(lang.COPIED))
+            }
+        }
+    }
+}
+
+fn create(mut s: State, mut c: app.base.Core) {
+    if s.busy { return }
+    s.wrong = .None
+    let made: Result<model.Server.Command, model.Refusal> = try command(s, c)
+    match move made {
+        .Err(r) => s.wrong = .Some(move r)
+        .Ok(x) => {
+            s.busy = true
+            c.ask(.Server(move x))
+        }
+    }
+}
+
+fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Refusal } {
+    match s.form {
+        .NewServer | .None => {
+            model.check_line(.Name, s.name, model.SERVER_NAME_MOST)?
+            .Create { key: s.key.clone(), name: s.name.trim().clone() }
+        }
+        .Join => {
+            let n = std.num.parse_i64(s.name.trim()) catch { _ => fail .Bad { field: .Name, why: .Wrong } }
+            .Join { server: model.Id<model.Server> { n } }
+        }
+        .NewRoom { kind } => {
+            let name = model.Room.clean_name(kind, s.name)?
+            .AddRoom { key: s.key.clone(), server: c.server ?? model.Id<model.Server> { n: 0 }, kind, name, parent: .None }
+        }
+    }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started => started(mut s, mut c)
+        .Yes { command: .Server(cmd), reply } => {
+            match reply {
+                .Server(.Created(id)) => arrive(mut s, id, mut c)
+                .Server(.Added(id)) => {
+                    done(mut s)
+                    if c.room_at(id) is .Some(r) && r.kind is .Text { c.open_room(id) }
+                }
+                _ => { if cmd is .Join { server } { arrive(mut s, server, mut c) } }
+            }
+        }
+        .No { command: .Server(_), refusal } => {
+            s.busy = false
+            s.wrong = .Some(refusal.clone())
+        }
+        .Event(.Server(.Joined { server, .. })) => {
+            if s.coming == .Some(server.id) { arrive(mut s, server.id, mut c) }
+            else if c.server.is_none() { c.open_server(server.id) }
+        }
+        .Opened(_) => s.over = false
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+fn done(mut s: State) {
+    s.form = .None
+    s.busy = false
+    s.name = ""
+}
+
+/// The answer and the event come in either order. Whichever is second finds the server there.
+fn arrive(mut s: State, id: model.Id<model.Server>, mut c: app.base.Core) {
+    done(mut s)
+    if c.server_at(id).is_none() {
+        s.coming = .Some(id)
+        return
+    }
+    s.coming = .None
+    c.open_server(id)
+}
+
+/// After a fresh start: stay where we were, or go where the person was the last time.
+fn started(mut s: State, mut c: app.base.Core) {
+    s.hidden = c.kept("people") == .Some("hidden")
+    let there = match c.room { .Some(r) => c.room_at(r).is_some(), .None => false }
+    if there { return }
+    c.room = .None
+    let last = c.kept("server") ?? ""
+    let pick = c.server
+    if pick is .Some(id) && c.server_at(id).is_none() { pick = .None }
+    if pick.is_none() {
+        for x in c.servers { if pick.is_none() || "${x.id.n}" == last { pick = .Some(x.id) } }
+    }
+    c.server = .None
+    if pick is .Some(id) { c.open_server(id) }
+}

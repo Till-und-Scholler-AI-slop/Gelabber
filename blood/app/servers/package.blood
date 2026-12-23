@@ -1,0 +1,11 @@
+/// The rail of servers, their channels and members, and the forms that make them.
+Package {
+    name: "app.servers"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit" }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

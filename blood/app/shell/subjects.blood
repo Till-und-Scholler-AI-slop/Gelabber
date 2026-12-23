@@ -1,0 +1,73 @@
+/// The list of subjects. A new one adds one line to each block of this file, and its panes to
+/// `draw.blood`. Everything else of it lives in its own folder.
+namespace app.shell
+
+pub struct State {
+    core: app.base.Core
+    accounts: app.accounts.State = app.accounts.State {}
+    servers: app.servers.State = app.servers.State {}
+    messages: app.messages.State = app.messages.State {}
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Accounts(app.accounts.Msg)
+    Servers(app.servers.Msg)
+    Messages(app.messages.Msg)
+    /// A phone goes back to an earlier pane.
+    Pane(app.base.Pane)
+    /// Try to connect now instead of waiting.
+    Hurry
+    Reload
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match move m {
+            .Accounts(x) => .Accounts(view.Typed.with_text(move x, text))
+            .Servers(x) => .Servers(view.Typed.with_text(move x, text))
+            .Messages(x) => .Messages(view.Typed.with_text(move x, text))
+            other => other
+        }
+    }
+}
+
+pub fn update(mut s: State, move m: Msg) {
+    match move m {
+        .Accounts(x) => app.accounts.update(mut s.accounts, move x, mut s.core)
+        .Servers(x) => app.servers.update(mut s.servers, move x, mut s.core)
+        .Messages(x) => app.messages.update(mut s.messages, move x, mut s.core)
+        .Pane(p) => s.core.pane = p
+        .Hurry => s.core.link.hurry(s.core.now_ms, mut s.core.fx)
+        .Reload => s.core.fx.push(.Reload)
+    }
+    hear(mut s)
+}
+
+/// Every subject hears every piece of news, in the order of this list, until nobody has more to say.
+pub fn hear(mut s: State) {
+    while !s.core.news.is_empty() {
+        for n in std.mem.replace(mut s.core.news, []) {
+            app.accounts.hear(mut s.accounts, n, mut s.core)
+            app.servers.hear(mut s.servers, n, mut s.core)
+            app.messages.hear(mut s.messages, n, mut s.core)
+        }
+    }
+}
+
+/// Menus and dialogs, over everything else.
+fn draw_layers(s: State, mut b: view.Build<Msg>) {
+    b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_layers(s.accounts, s.core, mut b) }
+    b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_layers(s.servers, s.core, mut b) }
+    b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_layers(s.messages, s.core, mut b) }
+}
+
+/// All looks, for the style sheet and for the desktop.
+pub fn looks() -> Vec<kit.Look> {
+    let out = kit.looks()
+    for l in app.shell.own_looks() { out.push(l.clone()) }
+    for l in app.accounts.looks() { out.push(l.clone()) }
+    for l in app.servers.looks() { out.push(l.clone()) }
+    for l in app.messages.looks() { out.push(l.clone()) }
+    out
+}

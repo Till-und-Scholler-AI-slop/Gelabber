@@ -1,0 +1,347 @@
+/// What every subject reads and may change. A subject keeps in its own `State` what only it needs.
+namespace app.base
+
+@derive(Copy, Eq, Show)
+pub enum Shape {
+    /// One pane at a time.
+    Phone
+    /// The list of people opens over the conversation.
+    Narrow
+    Wide
+}
+
+/// Which pane a phone shows.
+@derive(Copy, Eq, Show)
+pub enum Pane { Rooms, Talk, People }
+
+@derive(Copy, Eq, Show)
+pub enum Session {
+    /// We do not know yet whether the browser holds a valid cookie.
+    Unknown
+    Out
+    In
+}
+
+/// What happened, for every subject to `hear`. A subject takes what it knows and skips the rest.
+@derive(Eq, Show)
+pub enum News {
+    /// The server gave a fresh start. What a subject remembers of the server is old.
+    Started
+    /// Applied to `Core` already.
+    Event(model.Event)
+    /// The answer to a command of any subject. The command itself says whose it was.
+    Yes { command: model.Command, reply: model.Reply }
+    No { command: model.Command, refusal: model.Refusal }
+    Http { tag: str, status: i64, body: str }
+    Timer { tag: str }
+    Progress { tag: str, sent: i64 }
+    /// Another room is on the screen.
+    Opened(model.Id<model.Room>)
+    SignedOut
+}
+
+pub struct Toast { text: str, key: u64 }
+
+pub struct Core {
+    link: Link = Link {}
+    fx: Vec<Fx> = []
+    /// Not heard yet. `app.shell` hands them to every subject after each update.
+    news: Vec<News> = []
+    now_ms: i64 = 0
+    zone_min: i64 = 0
+    saved: Vec<Saved> = []
+
+    language: model.Language = .German
+    /// What the person chose; without a choice the system decides.
+    dark: Option<bool> = .None
+    system_dark: bool = true
+    shape: Shape = .Wide
+    coarse: bool = false
+
+    session: Session = .Unknown
+    me: model.Id<model.User> = model.Id<model.User> { n: 0 }
+    people: Map<model.Id<model.User>, model.User> = Map.new()
+    servers: Vec<model.Server> = []
+    rooms: Vec<model.Room> = []
+    members: Map<model.Id<model.Server>, Vec<model.Id<model.User>>> = Map.new()
+    histories: Map<model.Id<model.Room>, History> = Map.new()
+
+    server: Option<model.Id<model.Server>> = .None
+    room: Option<model.Id<model.Room>> = .None
+    pane: Pane = .Rooms
+    toast: Option<Toast> = .None
+    /// Changes with everything that many rows of a list show: names, language, width, the day.
+    rev: u64 = 0
+}
+
+pub const TOAST: str = "toast"
+const TOAST_MS: i64 = 5000
+
+pub fn Core.new(b: Begin) -> Core {
+    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, coarse: b.coarse, saved: b.saved.clone() }
+    c.shape = shape_of(b.width)
+    c.language = if b.language.starts_with("de") { .German } else { .English }
+    if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
+    if c.kept("dark") is .Some(d) { c.dark = .Some(d == "yes") }
+    c
+}
+
+fn shape_of(width: i64) -> Shape { if width < 720 { .Phone } else if width < 1100 { .Narrow } else { .Wide } }
+
+/// What `save` kept under `key`, also in an earlier run.
+pub fn Core.kept(c: Core, key: str) -> Option<str> {
+    for s in c.saved { if s.key == key { return .Some(s.value.clone()) } }
+    .None
+}
+
+pub fn Core.save(mut c: Core, key: str, value: str) {
+    if c.kept(key) == .Some(value.clone()) { return }
+    let rest: Vec<Saved> = []
+    for s in c.saved { if s.key != key { rest.push(s.clone()) } }
+    rest.push(Saved { key: key.clone(), value: value.clone() })
+    c.saved = move rest
+    c.fx.push(.Save { key: key.clone(), value: value.clone() })
+}
+
+/// Whether the screen is dark.
+pub fn Core.is_dark(c: Core) -> bool { c.dark ?? c.system_dark }
+
+pub fn Core.look(mut c: Core) {
+    c.rev += 1
+    c.fx.push(.Look { dark: c.dark, language: match c.language { .German => "de", .English => "en" } })
+}
+
+pub fn Core.t(c: Core, text: lang.Text) -> str { text.to(c.language) }
+
+/// Sends a command. The answer comes as `News.Yes` or `News.No`; without a connection it waits.
+pub fn Core.ask(mut c: Core, move command: model.Command) { c.link.ask(c.now_ms, move command, mut c.fx) }
+
+/// A new key for a command that creates something.
+pub fn Core.key(mut c: Core) -> str {
+    let n = c.link.draw()
+    "${c.now_ms}-$n"
+}
+
+/// Says something for a few seconds at the edge of the screen.
+pub fn Core.say(mut c: Core, move text: str) {
+    c.toast = .Some(Toast { text: move text, key: c.link.draw() | 1 })
+    c.fx.push(.After { tag: TOAST.clone(), ms: TOAST_MS })
+}
+
+pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
+    match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+}
+
+pub fn Core.server_at(c: Core, id: model.Id<model.Server>) -> Option<model.Server> {
+    for s in c.servers { if s.id == id { return .Some(s.clone()) } }
+    .None
+}
+
+pub fn Core.room_at(c: Core, id: model.Id<model.Room>) -> Option<model.Room> {
+    for r in c.rooms { if r.id == id { return .Some(r.clone()) } }
+    .None
+}
+
+/// The channels of a server in the order of its owner.
+pub fn Core.rooms_of(c: Core, server: model.Id<model.Server>, kind: model.RoomKind) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    for r in c.rooms { if r.server == .Some(server) && r.kind == kind { out.push(r.clone()) } }
+    out.sort_by { a, b => if a.place == b.place { a.id.n.cmp(b.id.n) } else { a.place.cmp(b.place) } }
+    out
+}
+
+/// Shows a server and, if it has one, the text channel that was open there before.
+pub fn Core.open_server(mut c: Core, id: model.Id<model.Server>) {
+    c.server = .Some(id)
+    let rooms = c.rooms_of(id, .Text)
+    let last = c.kept("room.${id.n}") ?? ""
+    let pick: Option<model.Id<model.Room>> = if rooms.is_empty() { .None } else { .Some(rooms[0].id) }
+    for r in rooms { if "${r.id.n}" == last { pick = .Some(r.id) } }
+    c.save("server", "${id.n}")
+    if pick is .Some(room) { c.show(room) } else { c.room = .None }
+}
+
+/// Shows a room, and on a phone its pane.
+pub fn Core.open_room(mut c: Core, id: model.Id<model.Room>) {
+    c.pane = .Talk
+    c.show(id)
+}
+
+fn Core.show(mut c: Core, id: model.Id<model.Room>) {
+    if c.room_at(id) is .Some(r) && r.server is .Some(s) {
+        c.server = .Some(s)
+        c.save("server", "${s.n}")
+        c.save("room.${s.n}", "${id.n}")
+    }
+    if c.room == .Some(id) { return }
+    c.room = .Some(id)
+    c.news.push(.Opened(id))
+}
+
+/// Takes the news from the host. Subjects hear of it through `Core.news`.
+pub fn Core.input(mut c: Core, now: i64, move i: Input) {
+    c.clock(now)
+    let heard: Vec<Heard> = []
+    match move i {
+        .Opened => c.link.opened(mut c.fx)
+        .Text { text } => c.link.text(now, text, mut c.fx, mut heard)
+        .Closed => c.link.closed(now, mut c.fx)
+        .Http { tag, status, body } => {
+            if tag == PROBE { c.link.probed(status, mut c.fx, mut heard) } else { c.news.push(.Http { tag: move tag, status, body: move body }) }
+        }
+        .Timer { tag } => {
+            if tag == TIMER { c.link.timer(now, mut c.fx) } else if tag == TOAST { c.toast = .None } else { c.news.push(.Timer { tag: move tag }) }
+        }
+        .Sized { width, coarse } => {
+            if shape_of(width) != c.shape || coarse != c.coarse { c.rev += 1 }
+            c.shape = shape_of(width)
+            c.coarse = coarse
+        }
+        .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
+        .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
+    }
+    for h in heard { c.take(h.clone()) }
+}
+
+/// Sets the time. A new day changes what the rows of a conversation say.
+pub fn Core.clock(mut c: Core, now: i64) {
+    if lang.Moment.at(now, c.zone_min).day_number != lang.Moment.at(c.now_ms, c.zone_min).day_number { c.rev += 1 }
+    c.now_ms = now
+}
+
+fn Core.take(mut c: Core, move h: Heard) {
+    match move h {
+        .Start(s) => {
+            c.begin(move s)
+            c.news.push(.Started)
+        }
+        .Event(e) => {
+            c.apply(e)
+            c.news.push(.Event(move e))
+        }
+        .Yes { command, reply } => c.news.push(.Yes { command: move command, reply: move reply })
+        .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
+        .SignedOut => c.forget()
+    }
+}
+
+/// Forgets everything about the account, when it signs out or its session has ended.
+pub fn Core.forget(mut c: Core) {
+    c.session = .Out
+    c.people = Map.new()
+    c.servers = []
+    c.rooms = []
+    c.members = Map.new()
+    c.histories = Map.new()
+    c.server = .None
+    c.room = .None
+    c.pane = .Rooms
+    c.save("signed-in", "no")
+    c.news.push(.SignedOut)
+}
+
+fn Core.begin(mut c: Core, move s: model.Start) {
+    c.session = .In
+    c.save("signed-in", "yes")
+    c.rev += 1
+    c.me = s.accounts.me
+    c.people = Map.new()
+    for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
+    c.servers = s.servers.servers.clone()
+    c.rooms = s.servers.rooms.clone()
+    c.members = Map.new()
+    for m in s.servers.members { c.members.insert(m.server, m.people.clone()) }
+    // The open conversation stays readable until its newest page is here; the others load anew.
+    let open = Map.new<model.Id<model.Room>, History>()
+    if c.room is .Some(r) && c.histories.remove(r) is .Some(h) {
+        open.insert(r, History { fresh: false, rows: std.mem.replace(mut h.rows, []) })
+    }
+    c.histories = move open
+}
+
+/// What an event changes for all subjects.
+fn Core.apply(mut c: Core, e: model.Event) {
+    match e {
+        .Account(.Changed(u)) => c.meet(u)
+        .Server(.Joined { server, rooms, people }) => {
+            c.put_server(server)
+            for r in rooms { c.put_room(r) }
+            let ids: Vec<model.Id<model.User>> = []
+            for u in people {
+                ids.push(u.id)
+                c.meet(u)
+            }
+            c.members.insert(server.id, move ids)
+        }
+        .Server(.Changed(server)) => c.put_server(server)
+        .Server(.Left(id)) => {
+            c.servers.retain { s => s.id != id }
+            c.rooms.retain { r => r.server != .Some(id) }
+            let _ = c.members.remove(id)
+            if c.server == .Some(id) { c.leave_place() }
+        }
+        .Server(.Room(r)) => c.put_room(r)
+        .Server(.RoomGone(id)) => {
+            c.rooms.retain { r => r.id != id }
+            let _ = c.histories.remove(id)
+            if c.room == .Some(id) {
+                c.room = .None
+                if c.server is .Some(s) { c.open_server(s) }
+            }
+        }
+        .Server(.Arrived { server, user }) => {
+            c.meet(user)
+            let ids = c.members.remove(server) ?? []
+            if !ids.contains(user.id) { ids.push(user.id) }
+            c.members.insert(server, move ids)
+        }
+        .Message(.New { message, .. } | .Edited(message)) => {
+            let isnew = e is .Message(.New { .. })
+            if c.histories.remove(message.room) is .Some(h) {
+                // With newer messages still on the server this one would stand beside a hole.
+                if h.find(message.id).is_some() || isnew && !h.newer { h.put(message.clone()) }
+                c.histories.insert(message.room, move h)
+            }
+        }
+        .Message(.Deleted { room, id }) => {
+            if c.histories.remove(room) is .Some(h) {
+                h.drop(id)
+                c.histories.insert(room, move h)
+            }
+        }
+    }
+}
+
+fn Core.leave_place(mut c: Core) {
+    c.server = .None
+    c.room = .None
+    c.pane = .Rooms
+    if !c.servers.is_empty() { c.open_server(c.servers[0].id) }
+}
+
+/// Learns or updates a person.
+pub fn Core.meet(mut c: Core, u: model.User) {
+    if c.people.lookup(u.id) == .Some(u.clone()) { return }
+    c.people.insert(u.id, u.clone())
+    c.rev += 1
+}
+
+fn Core.put_server(mut c: Core, server: model.Server) {
+    for s in mut c.servers {
+        if s.id == server.id {
+            s = server.clone()
+            return
+        }
+    }
+    c.servers.push(server.clone())
+}
+
+fn Core.put_room(mut c: Core, room: model.Room) {
+    for r in mut c.rooms {
+        if r.id == room.id {
+            r = room.clone()
+            return
+        }
+    }
+    c.rooms.push(room.clone())
+}

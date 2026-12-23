@@ -84,4 +84,8 @@ pub enum Server.Event {
 }
 
 @derive(Eq, Show, std.Json)
-pub struct Server.Start { servers: Vec<Server>, rooms: Vec<Room> }
+pub struct Server.Start { servers: Vec<Server>, rooms: Vec<Room>, members: Vec<Server.Members> = [] }
+
+/// Who is on a server. The people themselves are in `Account.Start`.
+@derive(Eq, Show, std.Json)
+pub struct Server.Members { server: Id<Server>, people: Vec<Id<User>> }

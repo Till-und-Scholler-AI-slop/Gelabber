@@ -1,0 +1,15 @@
+/// Puts the subjects together into one client: who draws where, and who hears what. The hosts, the
+/// tests and the pictures all drive the client through `App`.
+Package {
+    name: "app.shell"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit" }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.accounts", caps: [.Clock] }
+        Dep { name: "app.servers", caps: [.Clock] }
+        Dep { name: "app.messages", caps: [.Clock] }
+    ]
+}

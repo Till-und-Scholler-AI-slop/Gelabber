@@ -38,6 +38,8 @@ pub fn sides(x: u16, y: u16) -> Pad { Pad { t: y, r: x, b: y, l: x } }
 pub struct Style {
     /// Children stand side by side. Without it they stand below each other.
     row: bool = false
+    /// Children that do not fit go to the next line.
+    wrap: bool = false
     w: Size = .Auto
     h: Size = .Auto
     max_w: u16 = 0

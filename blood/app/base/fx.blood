@@ -1,0 +1,69 @@
+/// What goes between the client and its host, as plain values: `Input` comes in, `Fx` goes out.
+/// Both travel as JSON to the browser's script.
+namespace app.base
+
+/// Something the host tells. After `Hang` or a new `Open` it reports nothing more about the old
+/// connection.
+@derive(Eq, Show, std.Json)
+pub enum Input {
+    Opened
+    Text { text: str }
+    Closed
+    /// The answer to `Fx.Http` with the same tag. `status` is 0 when none came.
+    Http { tag: str, status: i64, body: str }
+    Timer { tag: str }
+    /// `coarse` is true when a finger is the main pointer.
+    Sized { width: i64, coarse: bool }
+    /// The computer found or lost its network.
+    Network { up: bool }
+    /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
+    Progress { tag: str, sent: i64 }
+}
+
+/// Everything a host knows when the client starts.
+@derive(Eq, Show, std.Json)
+pub struct Begin {
+    /// Random, for the keys of commands and the pauses between attempts.
+    seed: i64
+    now_ms: i64
+    zone_min: i64
+    width: i64
+    coarse: bool
+    /// The system asks for dark colours.
+    dark: bool
+    /// The language of the system, such as `de-AT`.
+    language: str
+    /// What `Fx.Save` kept.
+    saved: Vec<Saved> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Saved { key: str, value: str }
+
+/// Something the host should do.
+@derive(Eq, Show, std.Json)
+pub enum Fx {
+    /// Opens the connection to `/api/socket`, after closing the one before.
+    Open
+    Say { text: str }
+    Hang
+    /// `tag` comes back with the answer.
+    Http { tag: str, method: str, path: str, body: str }
+    /// A timer. A second one with the same tag replaces the first.
+    After { tag: str, ms: i64 }
+    /// Sends the file that the host keeps under `file` to `path`; answers as `Input.Http`.
+    Upload { tag: str, file: str, path: str }
+    /// Forgets the file, and stops its upload.
+    Forget { file: str }
+    Save { key: str, value: str }
+    Copy { text: str }
+    Title { text: str }
+    /// `dark` absent: as the system wants.
+    Look { dark: Option<bool>, language: str }
+    /// Scrolls the feed on the screen to its newest row, or to the row with this key.
+    Newest
+    Row { key: str }
+    /// Puts the cursor into the first text field of several lines.
+    Write
+    Reload
+}

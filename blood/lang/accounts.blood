@@ -12,6 +12,10 @@ pub const USERNAME_HINT: lang.Text = lang.Text { de: "Kleine Buchstaben, Ziffern
 pub const NO_ACCOUNT: lang.Text = lang.Text { de: "Noch kein Konto?", en: "No account yet?" }
 pub const HAVE_ACCOUNT: lang.Text = lang.Text { de: "Schon ein Konto?", en: "Already have an account?" }
 pub const SIGN_OUT: lang.Text = lang.Text { de: "Abmelden", en: "Sign out" }
+pub const MINE: lang.Text = lang.Text { de: "Dein Konto", en: "Your account" }
+/// What the button changes the screen to.
+pub const DARK: lang.Text = lang.Text { de: "Dunkel", en: "Dark" }
+pub const LIGHT: lang.Text = lang.Text { de: "Hell", en: "Light" }
 /// Each language names itself, whatever the page speaks.
 pub const GERMAN: str = "Deutsch"
 pub const ENGLISH: str = "English"

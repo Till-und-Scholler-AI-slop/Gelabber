@@ -1,0 +1,15 @@
+/// Plays a person in front of the client: presses and types by the names a screen reader says, with
+/// the fake server behind it. For tests of whole subjects and for the pictures of `tools/shot`.
+Package {
+    name: "app.play"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit" }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.shell", caps: [.Clock] }
+        Dep { name: "app.messages", caps: [.Clock] }
+        Dep { name: "app.fake", caps: [.Clock] }
+    ]
+}

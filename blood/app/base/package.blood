@@ -1,0 +1,11 @@
+/// What all subjects of the client share: the connection, what the server told us, and the values in
+/// which a subject says what the host should do. Nothing here touches the outside.
+Package {
+    name: "app.base"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit" }
+    ]
+}

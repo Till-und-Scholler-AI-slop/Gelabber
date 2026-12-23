@@ -1,0 +1,12 @@
+/// The conversation of a room: its messages, writing, editing, deleting and pictures.
+Package {
+    name: "app.messages"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit" }
+        Dep { name: "md", source: .Blood }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

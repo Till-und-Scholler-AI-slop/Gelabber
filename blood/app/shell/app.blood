@@ -1,0 +1,53 @@
+namespace app.shell
+
+/// The running client. A host calls `begin` once, then `input` and `act`, and after each call paints
+/// `screen.out` and carries out `effects`.
+pub struct App {
+    s: State
+    priv build: view.Build<Msg>
+    pub screen: view.Screen<Msg>
+}
+
+pub fn App.begin(b: app.base.Begin) -> App {
+    let a = App { s: State { core: app.base.Core.new(b) }, build: view.Build.new<Msg>(), screen: view.Screen.new<Msg>() }
+    let c = a.s.core.kept("signed-in")
+    // Whoever was never signed in here sees the form at once and does not wait for the server's answer.
+    if c != .Some("yes") { a.s.core.session = .Out }
+    a.s.core.look()
+    a.s.core.link.open(b.now_ms, mut a.s.core.fx)
+    a.show()
+    a
+}
+
+fn App.show(mut a: App) {
+    a.build.begin()
+    draw(a.s, mut a.build)
+    a.screen.show(mut a.build)
+}
+
+/// The host tells something.
+pub fn App.input(mut a: App, now: i64, move i: app.base.Input) {
+    a.s.core.input(now, move i)
+    hear(mut a.s)
+    a.show()
+}
+
+/// A person does something to the node `id`. False if nothing there reacts to it.
+pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool {
+    a.s.core.clock(now)
+    if e is .Older | .Newer {
+        // Rows that we have come first; only then does the subject ask the server.
+        if a.build.tree.feeds.slide(0, e is .Older) {
+            a.show()
+            return true
+        }
+    }
+    let .Some(m) = a.screen.message(id, e, text) else { return false }
+    if m is .Messages(.ToNewest | .Send) { a.build.tree.feeds.to_end(0) }
+    update(mut a.s, move m)
+    a.show()
+    true
+}
+
+/// What the host has to do now. Every value is given once.
+pub fn App.effects(mut a: App) -> Vec<app.base.Fx> { std.mem.replace(mut a.s.core.fx, []) }

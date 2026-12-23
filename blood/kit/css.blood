@@ -74,6 +74,7 @@ fn state(name: str, on: str, p: Paint, s: Style, mut out: str) {
 pub fn Style.css(s: Style, name: str, mut out: str) {
     out.push(".$name{")
     if s.row { out.push("display:flex;flex-direction:row;") }
+    if s.wrap { out.push("flex-wrap:wrap;") }
     size_css("width", s.w, mut out)
     size_css("height", s.h, mut out)
     if s.max_w > 0 { out.push("max-width:${px(s.max_w)};") }
