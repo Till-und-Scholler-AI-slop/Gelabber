@@ -1,0 +1,150 @@
+/// What an operator sees of the server from outside.
+namespace edge
+
+priv fn ip(text: str) -> std.sys.IpAddr { std.sys.IpAddr.parse(text) ?? NOWHERE }
+
+test "OPS-092 limits use the client's own address behind a listed proxy and nobody can make one up" {
+    let p = Proxies.private()
+    let seen: Vec<(str, str, str)> = [
+        ("172.18.0.2", "203.0.113.9", "203.0.113.9"), ("172.18.0.2", "6.6.6.6, 203.0.113.9", "203.0.113.9"), ("203.0.113.9", "6.6.6.6", "203.0.113.9")
+        ("172.18.0.2", "", "172.18.0.2"), ("::ffff:172.18.0.2", "203.0.113.9", "203.0.113.9"), ("172.18.0.2", "nonsense", "172.18.0.2")
+        ("172.18.0.2", "6.6.6.6, 192.168.1.5", "192.168.1.5")
+        ("10.0.0.1", "2001:db8:1:2:3:4:5:6", "2001:db8:1:2:"), ("2001:db8:1:2:9::1", "", "2001:db8:1:2:")
+    ]
+    for (peer, said, group) in seen { assert srv.live.network_of(p.client(ip(peer), said).text()) == group }
+    // Two listed proxies in a row.
+    let two = Proxies.read("10.0.0.0/8, 203.0.113.1")?
+    assert srv.live.network_of(two.client(ip("10.0.0.1"), "6.6.6.6, 198.51.100.7, 203.0.113.1").text()) == "198.51.100.7"
+}
+
+test "a range holds the addresses that begin like it" {
+    let p = Proxies.read("172.16.0.0/12, ::1, fd00::/9")?
+    for inside in ["172.16.0.1", "172.31.255.255", "::1", "fd00::1", "fd7f::1"] { assert p.has(ip(inside)) }
+    for outside in ["172.32.0.1", "172.15.0.1", "::2", "fd80::1", "2001:db8::1"] { assert !p.has(ip(outside)) }
+    assert Proxies.read("0.0.0.0/0")?.has(ip("9.9.9.9")) && !Proxies.read("")?.has(ip("127.0.0.1"))
+}
+
+test "OPS-069 OPS-070 the server says that it runs, and whether the database and the files work" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let up = ask(mut e, mut w, "GET", "/health", "", "", [])?
+            assert up.status == 200 && up.text() == "{\"status\":\"ok\"}"
+            // The folder of the uploads is there from the first start on.
+            let ready = ask(mut e, mut w, "GET", "/ready", "", "", [])?
+            assert ready.status == 200 && ready.text() == "{\"status\":\"ready\",\"database\":\"ok\",\"files\":\"ok\"}"
+            std.sys.Fs.rename("/data/files", "/data/gone")?
+            assert ask(mut e, mut w, "GET", "/ready", "", "", [])?.status == 200
+            for _ in 0..300 { e.turn(5)? }
+            let broken = ask(mut e, mut w, "GET", "/ready", "", "", [])?
+            assert broken.status == 503 && broken.text() == "{\"status\":\"not_ready\",\"database\":\"ok\",\"files\":\"unavailable\"}"
+            assert ask(mut e, mut w, "GET", "/health", "", "", [])?.status == 200
+            let told = e.app.world.take_notes().any({ line => line.contains("not ready") && line.contains("\"files\":\"unavailable\"") })
+            assert told
+        }
+    }
+}
+
+test "OPS-073 OPS-074 every request has a line in the log under the number the client got, and no secret in it" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let _ = e.app.world.take_notes()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let a = ask(mut e, mut w, "GET", "/api/webhooks/123456789012345678/c2VjcmV0LXRva2Vu?key=hidden", "", "X-Request-Id: mine\r\n", [])?
+            let id = a.field("X-Request-Id")
+            assert id.len() == 16 && id != "mine"
+            let lines = e.app.world.take_notes()
+            assert lines.len() == 1 && lines[0].contains("\"level\":\"info\",\"what\":\"request\",\"id\":\"$id\",\"method\":\"GET\",\"path\":\"/api/webhooks/123456789012345678/…\",\"status\":\"404\",\"ms\":\"")
+            let b = ask(mut e, mut w, "GET", "/health", "", "", [])?
+            // Whoever watches does not fill the log.
+            assert b.field("X-Request-Id") != id && e.app.world.take_notes().is_empty()
+        }
+    }
+}
+
+test "OPS-076 the numbers count requests, for programs inside the network only" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let app = srv.app.App.open(srv.live.Settings { public: "https://chat.example.org", files: "/data/files" })?
+            let e = Edge.open(move app, Assets.none(), options())?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            for _ in 0..3 { let _ = ask(mut e, mut w, "GET", "/api/gone", "", "", [])? }
+            let seen = ask(mut e, mut w, "GET", "/metrics", "", "", [])?
+            assert seen.status == 200
+            for line in ["gelabber_http_requests_total{method=\"GET\",status=\"404\"} 3", "gelabber_http_request_duration_seconds_count 3", "gelabber_http_request_duration_seconds_bucket{le=\"+Inf\"} 3", "gelabber_live_connections 0"] {
+                assert seen.text().lines().contains(line)
+            }
+            // A proxy names whom it speaks for, or asks under the public name.
+            assert ask(mut e, mut w, "GET", "/metrics", "", "X-Forwarded-For: 203.0.113.9\r\n", [])?.status == 404
+            w.talk.write(std.bytes.of_str("GET /metrics HTTP/1.1\r\nHost: chat.example.org\r\n\r\n"))
+            assert answer(mut e, mut w)?.status == 404
+        }
+        provide { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, Callers.Are(ip("203.0.113.9")), sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            assert ask(mut e, mut w, "GET", "/metrics", "", "", [])?.status == 404
+        }
+    }
+}
+
+test "OPS-100 OPS-101 OPS-102 answers forbid what the app never needs, and HTTPS stays HTTPS" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = with_web(srv.live.Settings { public: "https://chat.example.org", files: "/data/files" })?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            for path in ["/", "/icon.png", "/api/gone", "/health"] {
+                let a = ask(mut e, mut w, "GET", path, "", "", [])?
+                assert a.field("X-Content-Type-Options") == "nosniff" && a.field("X-Frame-Options") == "DENY" && a.field("Referrer-Policy") == "same-origin"
+                assert a.field("Permissions-Policy").contains("geolocation=()") && a.field("Strict-Transport-Security") == "max-age=31536000"
+            }
+            let rules = ask(mut e, mut w, "GET", "/", "", "", [])?.field("Content-Security-Policy")
+            for rule in ["script-src 'self' 'wasm-unsafe-eval'", "frame-src https://www.youtube-nocookie.com", "object-src 'none'", "frame-ancestors 'none'", "connect-src 'self' https://chat.example.org:* wss://chat.example.org:*"] {
+                assert rules.split("; ").contains(rule)
+            }
+        }
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            assert ask(mut e, mut w, "GET", "/health", "", "", [])?.field("Strict-Transport-Security") == ""
+        }
+    }
+}
+
+test "OPS-089 a proxy that hides its clients is named in the log, not again and again" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let app = srv.app.App.open(srv.live.Settings { public: "https://chat.example.org", files: "/data/files" })?
+            let e = Edge.open(move app, Assets.none(), options())?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let _ = ask(mut e, mut w, "GET", "/api/gone", "", "X-Forwarded-For: 203.0.113.9\r\n", [])?
+            assert !warned(mut e)
+            let _ = ask(mut e, mut w, "GET", "/api/gone", "", "", [])?
+            assert warned(mut e)
+            let _ = ask(mut e, mut w, "GET", "/api/gone", "", "", [])?
+            assert !warned(mut e)
+        }
+    }
+}
+
+priv fn warned(mut e: Edge) -> bool { e.app.world.take_notes().any({ line => line.contains("X-Forwarded-For") }) }

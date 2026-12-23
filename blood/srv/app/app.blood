@@ -6,6 +6,7 @@ namespace srv.app
 pub const JOBS_MOST: u64 = 64
 /// How long a key protects against acting twice.
 pub const KEYS_KEPT_MS: i64 = 604_800_000
+priv const MAILS_AT_ONCE: i64 = 4
 
 /// `who` is there from the greeting on.
 priv struct Conn { who: srv.live.Actor, greeted: bool }
@@ -14,6 +15,7 @@ priv struct Conn { who: srv.live.Actor, greeted: bool }
 priv enum Waiting {
     Command { conn: u64, who: srv.live.Actor, id: u64, command: model.Command }
     Request { conn: u64, request: srv.live.Request }
+    Mail(srv.live.Posted)
 }
 
 pub struct App {
@@ -27,7 +29,7 @@ pub struct App {
 }
 
 /// Brings the database up to date and reads what is needed all the time.
-pub fn App.open(move settings: srv.live.Settings) -> App needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Fs } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+pub fn App.open(move settings: srv.live.Settings) -> App needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { sql.Error, store.Mismatch, std.sys.IoError } {
     store.prepare()?
     store.bring_up(tables())?
     let w = srv.live.World.open(move settings)?
@@ -89,8 +91,19 @@ priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move co
             let waits = Waiting.Command { conn, who: who.clone(), id, command }
             if !a.submit(job, waits) { a.world.send(conn, .No { id, refusal: busy() }) }
         }
-        .Err(no) => a.world.send(conn, .No { id, refusal: no.clone() })
+        .Err(no) => {
+            let reference = if no is .Broken { srv.live.reference() } else { "" }
+            if no is .Broken { a.world.note(.Error, "a command failed", [("id", reference.clone()), ("command", kind_of(command))].to_vec()) }
+            a.world.send(conn, .No { id, refusal: no.clone(), reference })
+        }
     }
+}
+
+/// Which command it was, without anything a person typed.
+priv fn kind_of(c: model.Command) -> str {
+    let parts = std.json.encode(c).split("\"")
+    // `{"Message":{"0":{"Edit":{`: the subject, then the command.
+    if parts.len() > 5 { "${parts[1]}.${parts[5]}" } else { parts[1].clone() }
 }
 
 /// What to do with the body of a request whose head has arrived.
@@ -141,7 +154,10 @@ priv fn App.do_request(mut a: App, r: srv.live.Request, done: Option<jobs.Done>)
 }
 
 /// The answer to a request that is not done.
-pub fn refused(no: model.Refusal) -> srv.live.Response { .Json { status: srv.live.status_of(no), body: std.json.encode(no) } }
+pub fn refused(no: model.Refusal) -> srv.live.Response {
+    let wait_ms = if no is .TooOften { wait_ms } { wait_ms } else { 0 }
+    .Json { status: srv.live.status_of(no), body: std.json.encode(no), wait_ms }
+}
 
 priv fn busy() -> model.Refusal { .TooOften { wait_ms: 1000 } }
 
@@ -154,6 +170,8 @@ priv fn App.submit(mut a: App, job: jobs.Job, move who: Waiting) -> bool needs {
     true
 }
 
+pub fn App.jobs_waiting(a: App) -> u64 { a.waiting.len() }
+
 /// Goes on with everything whose job is finished.
 pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
     while jobs.Jobs.finished() is .Some((ticket, done)) {
@@ -161,14 +179,48 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
         match move waits {
             .Command { conn, who, id, command } => { if a.conns.contains(conn) { a.command(conn, who, id, command.clone(), .Some(done)) } }
             .Request { conn, request } => a.answer(conn, request.clone(), .Some(done))
+            .Mail(p) => a.mail_went(p, done)
         }
     }
+    a.send_mails()
+}
+
+/// Gives the mails that have to go out to the threads, a few at a time.
+priv fn App.send_mails(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock } {
+    let due: Option<Vec<srv.live.Posted>> = try a.world.act<Vec<srv.live.Posted>>(.None) { mut w => w.mails_due(MAILS_AT_ONCE)? }
+    for p in due ?? [] {
+        // Somebody whose account is gone meanwhile gets none.
+        let letter: Option<Option<jobs.Letter>> = try a.world.act<Option<jobs.Letter>>(.None) { mut w =>
+            let l = srv.accounts.address(w, p)?
+            if l is .None { w.mail_done(p.id)? }
+            l
+        }
+        let .Some(.Some(l)) = letter else { continue }
+        let .Some(by) = a.world.settings.mail.clone() else { return }
+        if !a.submit(.Mail { by, letter: l }, .Mail(p.clone())) { return }
+        a.world.mail_taken(p.id)
+    }
+}
+
+priv fn App.mail_went(mut a: App, p: srv.live.Posted, done: jobs.Done) needs { sql.Db, std.sys.Clock } {
+    let kept: Option<()> = try a.world.act<()>(.None) { mut w =>
+        match done {
+            .Mailed(.Some(no)) => w.mail_failed(p, no.again)?
+            _ => {
+                w.mail_done(p.id)?
+                srv.accounts.arrived(p.link)?
+            }
+        }
+    }
+    // The database did not take it. The mail goes out once more rather than never.
+    if kept is .None { a.world.mail_left(p.id) }
 }
 
 /// Clears up. The edge calls it once a minute.
 pub fn App.clear_up(mut a: App) needs { sql.Db, std.sys.Clock, std.sys.Fs } {
     if a.backing_up { return }
     a.world.forget_sessions()
+    a.world.forget_limits()
     // The next minute tries again; `store.Reported` says what was wrong.
     let _: Option<()> = try a.world.act<()>(.None) { mut w =>
         store.forget_keys(srv.live.now_ms() - KEYS_KEPT_MS)?

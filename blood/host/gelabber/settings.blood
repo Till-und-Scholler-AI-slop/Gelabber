@@ -1,28 +1,91 @@
-/// What an operator sets in the environment. Everything else has a page in the operator area.
+/// What an operator sets in the environment: addresses, folders and secrets. Everything else has a page
+/// in the operator area.
 namespace gelabber
+
+/// Every variable the program reads. `main` fetches them, so that this file needs no environment.
+pub const NAMES: [str; 9] = [
+    "GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_PROXIES", "GELABBER_LOG", "GELABBER_OPERATORS"
+    "GELABBER_MAIL", "GELABBER_MAIL_FROM"
+]
 
 pub struct Settings {
     address: std.sys.SocketAddr
     data: str
-    public: str
     /// Empty: no web client, only the desktop client can connect.
     web: str
+    proxies: edge.Proxies
+    live: srv.live.Settings
 }
 
 /// A setting that cannot work, with what to do about it.
 @derive(Eq, Show)
 pub struct Wrong { name: str, advice: str }
 
-/// `var` looks a name up in the environment.
-pub fn read(address: Option<str>, data: Option<str>, public: Option<str>, web: Option<str>) -> Settings fails { Wrong } {
-    let text = address ?? "127.0.0.1:8080"
-    let at = std.sys.SocketAddr.parse(text) catch { std.Malformed { .. } => fail Wrong { name: "GELABBER_ADDRESS", advice: "write an IP address and a port, such as 0.0.0.0:8080" } }
-    let url = (public ?? "http://localhost:${at.port()}").clone()
+/// The value of a variable. An empty one counts as not set, because that is how people switch a line of
+/// a Compose file off.
+priv fn of(vars: Map<str, str>, name: str) -> Option<str> {
+    let value = (vars.lookup(name) ?? "").trim()
+    if value.is_empty() { .None } else { .Some(value) }
+}
+
+pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
+    let at = std.sys.SocketAddr.parse(of(vars, "GELABBER_ADDRESS") ?? "127.0.0.1:8080") catch {
+        std.Malformed { .. } => fail Wrong { name: "GELABBER_ADDRESS", advice: "write an IP address and a port, such as 0.0.0.0:8080" }
+    }
+    let data = of(vars, "GELABBER_DATA") ?? "data"
+    let url = of(vars, "GELABBER_PUBLIC") ?? "http://localhost:${at.port()}"
     if url.ends_with("/") { url = url[..url.len() - 1].clone() }
     // Browsers send the cookie of a session only over HTTPS, except to one's own computer.
-    let s = srv.live.Settings { public: url.clone() }
-    if !s.is_local() && !(url.starts_with("https://") && !url[8..].contains("/") && url.len() > 8) {
+    let live = srv.live.Settings { public: url.clone(), files: "$data/files" }
+    if !live.is_local() && !(url.starts_with("https://") && is_host(url[8..])) {
         fail Wrong { name: "GELABBER_PUBLIC", advice: "write the address people type, such as https://chat.example.org; plain http works only for localhost" }
     }
-    Settings { address: at, data: data.clone() ?? "data", public: url, web: web.clone() ?? "" }
+    // `none` and not an empty value, which counts as not set.
+    let listed = of(vars, "GELABBER_PROXIES")
+    let proxies = match listed {
+        .None => edge.Proxies.private()
+        .Some("none") => edge.Proxies { ranges: [] }
+        .Some(text) => edge.Proxies.read(text) catch {
+            std.Malformed { .. } => fail Wrong { name: "GELABBER_PROXIES", advice: "list the addresses of your proxies with commas, such as 10.0.0.2, 172.16.0.0/12, or write none" }
+        }
+    }
+    let log = srv.live.Level.read(of(vars, "GELABBER_LOG") ?? "info") ?? fail Wrong { name: "GELABBER_LOG", advice: "write error, warn, info or debug" }
+    let operators: Vec<str> = []
+    for part in (of(vars, "GELABBER_OPERATORS") ?? "").split(",") {
+        let one = model.Account.plain_email(part)
+        if one.is_empty() { continue }
+        model.Account.check_email(one) catch { _ => fail Wrong { name: "GELABBER_OPERATORS", advice: "list the addresses of the operators' accounts with commas; ${std.json.encode(one)} is none" } }
+        operators.push(one)
+    }
+    let host = url.replace("https://", "").replace("http://", "").split(":")[0].clone()
+    let mail: Option<jobs.Office> = match of(vars, "GELABBER_MAIL") { .Some(m) => .Some(office(m, host)?), .None => .None }
+    let mail_from = of(vars, "GELABBER_MAIL_FROM") ?? "Gelabber <noreply@$host>"
+    model.Account.check_email(jobs.bare(mail_from)) catch { _ => fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
+    Settings { address: at, data, web: of(vars, "GELABBER_WEB") ?? "", proxies, live: srv.live.Settings { log, operators, mail, mail_from, ..live } }
+}
+
+/// A name with or without a port, and nothing after it.
+priv fn is_host(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c <= 32 || c >= 127 || c == '/' || c == '?' || c == '#' || c == '@' || c == '"' || c == ';' || c == ',' { return false }
+    }
+    !s.is_empty()
+}
+
+/// `smtps://name:password@host` encrypts from the start, `smtp://` before the password is sent,
+/// `smtp+plain://` never, and `folder:/path` writes files instead of sending.
+priv fn office(text: str, hello: str) -> jobs.Office fails { Wrong } {
+    let wrong = Wrong { name: "GELABBER_MAIL", advice: "write smtps://name:password@host:465, smtp://name:password@host:587, or folder:/path to try things out" }
+    if text.starts_with("folder:") && text.len() > 7 { return .Folder { path: text[7..].clone() } }
+    let u = std.url.parse(text) catch { std.Malformed { .. } => fail wrong }
+    let (safety, usual): (jobs.Safety, u16) = match u.scheme { "smtps" => (.Tls, 465), "smtp" => (.StartTls, 587), "smtp+plain" => (.Plain, 25), _ => fail wrong }
+    if u.host.is_empty() { fail wrong }
+    let user = ""
+    std.enc.push_percent_decode_lossy(mut user, u.username())
+    let password = ""
+    std.enc.push_percent_decode_lossy(mut password, u.password())
+    if user.is_empty() != password.is_empty() { fail Wrong { name: "GELABBER_MAIL", advice: "write both a name and a password, or neither; write @ in a name as %40" } }
+    if safety is .Plain && !password.is_empty() { fail Wrong { name: "GELABBER_MAIL", advice: "smtp+plain sends the password readable for everybody on the way; use smtp or smtps" } }
+    .Smtp(jobs.Smtp { host: u.host.clone(), port: u.port ?? usual, safety, user, password, hello: hello.clone() })
 }
