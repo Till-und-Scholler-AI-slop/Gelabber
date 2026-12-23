@@ -13,7 +13,7 @@ use gelabber_client::{BoardColor, BoardShape, RoleColor};
 
 use super::view::View;
 use crate::text::TextStyle;
-use crate::theme::{Theme, corner, role_color};
+use crate::theme::{Theme, corner};
 use crate::widgets::snap;
 
 /// A note's box (§1.1).
@@ -27,7 +27,7 @@ pub const NOTE_FONT: TextStyle = TextStyle::new(14.0, 400.0, 20.0 / 14.0);
 const DRAWN_GAP: f32 = 0.75;
 
 pub fn color(theme: &Theme, color: BoardColor) -> Color32 {
-    let role = |color| role_color(color).unwrap_or(theme.c.text);
+    let role = |color| theme.role_color(color).unwrap_or(theme.c.text);
     match color {
         BoardColor::Text => theme.c.text,
         BoardColor::Accent => theme.c.accent,

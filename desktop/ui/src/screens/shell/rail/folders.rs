@@ -14,7 +14,7 @@ use crate::initials::tile_initials;
 use crate::screens::shell::common;
 use crate::screens::shell::row_menu::{self, Owner};
 use crate::text::TextStyle;
-use crate::theme::{Theme, corner, mix, role_color};
+use crate::theme::{Theme, corner, mix};
 use crate::widgets::count_badge;
 use crate::widgets::tooltip::{Side, Tooltip};
 
@@ -115,7 +115,10 @@ pub(super) fn panel(ui: &Ui, theme: &Theme, look: &RailFolder, x: Rangef, y: Ran
     let c = theme.c;
     // Up to the rail's border.
     let rect = Rect::from_x_y_ranges(x.min + 6.0..=x.max - 1.0 - 6.0, y);
-    let color = look.role_color().and_then(role_color).unwrap_or(c.muted);
+    let color = look
+        .role_color()
+        .and_then(|color| theme.role_color(color))
+        .unwrap_or(c.muted);
     ui.painter().rect_filled(
         rect,
         corner(theme.radius.lg + 4.0),
@@ -168,7 +171,10 @@ impl<'a> Folder<'a> {
     /// colour; open, a folder in it.
     pub fn face(&self, ui: &Ui, app: &AppCtx, theme: &Theme, tile: Rect) {
         let c = theme.c;
-        let color = self.look.role_color().and_then(role_color);
+        let color = self
+            .look
+            .role_color()
+            .and_then(|color| theme.role_color(color));
         if self.open {
             let ink = mix(c.text, color.unwrap_or(c.muted), 0.7);
             icons::paint_centered(ui.painter(), Icon::Folder, tile, 22.0, ink);

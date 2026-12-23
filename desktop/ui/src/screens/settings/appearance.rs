@@ -1,6 +1,6 @@
 //! "Darstellung" (pages/AppearanceSettings.tsx): the account's language and
 //! time format, light, dark or system, text size, how messages stand and
-//! their own text size, density, reduced motion, the DM list's message
+//! their own text size, density, colour saturation, reduced motion, the DM list's message
 //! preview and the app icon.
 
 use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -15,7 +15,7 @@ use super::themes::{self, preset};
 use crate::app::AppCtx;
 use crate::app_icon::{self, AppIcon};
 use crate::text::{self, Block};
-use crate::theme::{BaseColors, Theme, corner};
+use crate::theme::{BaseColors, Definition, Saturation, Theme, corner};
 use crate::widgets::{Link, eased, focus_ring, keyboard_focus, link};
 
 /// Each mode: id, label, hint. Light and dark name their Gelabber preset.
@@ -198,6 +198,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let card_h = 126.3;
     let mut arrowed = None;
     let [light, dark] = themes::system_themes(&sync.doc);
+    let saturation = prefs::saturation(ui.ctx());
+    let faded = |theme: Definition| theme.faded(saturation).colors;
     for (i, (id, label, hint)) in MODES.iter().enumerate() {
         let (label, hint) = (label(), hint());
         let rect = cards.rect(top, i, card_h);
@@ -278,7 +280,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             swatch(
                 ui,
                 left,
-                &light.colors,
+                &faded(light.clone()),
                 egui::CornerRadius {
                     nw: r,
                     sw: r,
@@ -290,7 +292,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             swatch(
                 ui,
                 right,
-                &dark.colors,
+                &faded(dark.clone()),
                 egui::CornerRadius {
                     nw: 0,
                     sw: 0,
@@ -303,7 +305,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             swatch(
                 ui,
                 sw,
-                &preset(id).colors,
+                &faded(preset(id)),
                 corner(theme.radius.sm),
                 [true; 4],
             );
@@ -462,6 +464,15 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         &mut p.participant_names,
         false,
     );
+    let name = texts::appearance_saturation();
+    let hint = texts::appearance_saturation_hint();
+    stacked_row(ui, "saturation-hint", name, hint, |ui| {
+        let options = Saturation::ALL.map(|s| (s.key().to_owned(), s.label().to_owned()));
+        let mut key = p.saturation.key().to_owned();
+        if stacked_select(ui, "saturation", name, &options, &mut key) {
+            p.saturation = Saturation::from_key(&key).unwrap_or_default();
+        }
+    });
     let name = texts::appearance_reduced_motion();
     let hint = p.motion.hint(ui.ctx());
     stacked_row(ui, "reduced-motion-hint", name, hint, |ui| {
@@ -818,6 +829,7 @@ mod tab_tests {
     use crate::app_icon::AppIcon;
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::settings::prefs::{self, MessageDisplay, MessageScale, Motion};
+    use crate::theme::{Saturation, Theme};
 
     /// Lena, German; `PUT /me/locale` saves or fails.
     fn language_api(saves: bool) -> FakeApi {
@@ -1132,6 +1144,28 @@ mod tab_tests {
         }
     }
 
+    /// GEL-248: the choice shows at once and is kept on this device.
+    #[test]
+    fn the_colour_saturation_is_chosen_here() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("appearance-saturation");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, texts::appearance_saturation_hint());
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Farbsättigung")
+            .scroll_to_me();
+        wait_until_idle(&mut harness);
+        let grey = |color: egui::Color32| color.r() == color.g() && color.g() == color.b();
+        assert!(!grey(Theme::of(&harness.ctx).c.accent));
+        click_role(&mut harness, Role::ComboBox, "Farbsättigung");
+        click_role(&mut harness, Role::ListBoxOption, "0 % (Graustufen)");
+        wait_for(&mut harness, "the grey theme", |h| {
+            grey(Theme::of(&h.ctx).c.accent)
+        });
+        assert_eq!(prefs::saturation(&harness.ctx), Saturation::None);
+    }
+
     /// GEL-240: both are kept, and the hint says what the display does.
     #[test]
     fn the_message_display_and_text_size_are_chosen_here() {
@@ -1140,7 +1174,7 @@ mod tab_tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, "/settings/appearance");
         wait_for_label(&mut harness, "Mit Avatar, Name und Zeit über dem Text.");
-        let below = harness.query_all_by_label("Nachrichtenvorschau in der DM-Liste");
+        let below = harness.query_all_by_label("Textgröße der Nachrichten");
         below.last().expect("the row below").scroll_to_me();
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::ComboBox, "Nachrichtenanzeige");
@@ -1194,6 +1228,7 @@ mod tab_tests {
                 "Textgröße der Nachrichten",
                 "Komfortabel",
                 "Teilnehmernamen immer anzeigen",
+                "Farbsättigung",
                 "Bewegung reduzieren",
                 "Nachrichtenvorschau in der DM-Liste",
                 "App-Symbol"

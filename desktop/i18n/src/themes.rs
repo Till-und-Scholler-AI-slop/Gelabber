@@ -32,6 +32,13 @@ crate::strings! {
     preset_light = "Gelabber Hell" | "Gelabber Light";
     preset_light_dark_sidebars = "Gelabber Hell mit dunklen Seitenleisten"
         | "Gelabber Light with dark sidebars";
+    preset_high_contrast_light = "Hoher Kontrast hell" | "High contrast light";
+    preset_high_contrast_dark = "Hoher Kontrast dunkel" | "High contrast dark";
+
+    // The system asks for more contrast (GEL-248).
+    contrast_hint_text = "Dein Gerät ist auf mehr Kontrast eingestellt."
+        | "Your device is set to more contrast.";
+    contrast_hint_dismiss = "Nicht jetzt" | "Not now";
 
     gallery_label = "Themes" | "Themes";
     gallery_empty = "Keine eigenen Themes." | "No custom themes.";
@@ -165,6 +172,14 @@ pub fn color_hex_label(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} Hexwert"),
         Locale::En => format!("{name} hex value"),
+    }
+}
+
+/// The button of the contrast hint: "„{name}“ verwenden".
+pub fn contrast_hint_use(name: &str) -> String {
+    match get() {
+        Locale::De => format!("„{name}“ verwenden"),
+        Locale::En => format!("Use “{name}”"),
     }
 }
 

@@ -20,7 +20,7 @@ use crate::icons::{self, Icon};
 use crate::screens::server_settings::roles::{dot, matches, removable_row};
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner, role_color};
+use crate::theme::{Theme, corner};
 use crate::widgets::{Avatar, AvatarSize, Checkbox, Link, Popover, TextField};
 
 /// Whom one of a channel's lists is limited to: its roles and, for who
@@ -571,7 +571,7 @@ fn checklist(
         (
             Row::Role(r.id),
             r.name.as_str(),
-            role_color(r.color),
+            theme.role_color(r.color),
             value.as_ref().is_some_and(|v| v.roles.contains(&r.id)),
             r.self_assignable,
         )

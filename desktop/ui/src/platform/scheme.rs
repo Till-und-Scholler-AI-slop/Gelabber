@@ -1,8 +1,8 @@
 //! Linux: the desktop's light or dark preference, which Chromium reads for
 //! `prefers-color-scheme` and winit does not report there, its accent
 //! colour for "System", and whether it asks for less motion
-//! (platform/motion.rs). The Settings portal's `org.freedesktop.appearance`
-//! `color-scheme` and `accent-color` and the settings of [`MOTION`], read
+//! (platform/motion.rs) or more contrast (platform/contrast.rs). The Settings portal's `org.freedesktop.appearance`
+//! `color-scheme`, `accent-color` and `contrast` and the settings of [`MOTION`], read
 //! once and then followed through `SettingChanged`.
 
 use egui::Color32;
@@ -15,6 +15,7 @@ const SETTINGS: &str = "org.freedesktop.portal.Settings";
 const NAMESPACE: &str = "org.freedesktop.appearance";
 const KEY: &str = "color-scheme";
 const ACCENT: &str = "accent-color";
+const CONTRAST: &str = "contrast";
 /// Where desktops say that animations are off (GEL-252): the portal's own
 /// setting (since 1.21; KDE's follows its animation speed), GNOME's
 /// switch, and the animation speed itself from an older KDE portal, which
@@ -34,6 +35,8 @@ pub enum Change {
     Accent(Option<Color32>),
     /// Whether animations are to stand still.
     ReducedMotion(bool),
+    /// Whether it asks for more contrast.
+    MoreContrast(bool),
 }
 
 /// Calls `change` with each setting on a thread of its own: at once, then
@@ -88,7 +91,7 @@ fn follow(bus: Option<&str>, change: &dyn Fn(Change)) -> zbus::Result<()> {
     }
     match read(NAMESPACE, KEY) {
         Ok(value) => {
-            if let Some(value) = scheme(&value) {
+            if let Some(value) = number(&value) {
                 change(Change::Dark(value == 1));
             }
         }
@@ -98,6 +101,11 @@ fn follow(bus: Option<&str>, change: &dyn Fn(Change)) -> zbus::Result<()> {
     // Portals before version 2 (and desktops without one) have no accent.
     if let Ok(value) = read(NAMESPACE, ACCENT) {
         change(Change::Accent(accent(&value)));
+    }
+    if let Ok(value) = read(NAMESPACE, CONTRAST)
+        && let Some(value) = number(&value)
+    {
+        change(Change::MoreContrast(value == 1));
     }
     for message in changes {
         let message = message?;
@@ -115,11 +123,15 @@ fn follow(bus: Option<&str>, change: &dyn Fn(Change)) -> zbus::Result<()> {
             continue;
         }
         if key == KEY
-            && let Some(value) = scheme(&value)
+            && let Some(value) = number(&value)
         {
             change(Change::Dark(value == 1));
         } else if key == ACCENT {
             change(Change::Accent(accent(&value)));
+        } else if key == CONTRAST
+            && let Some(value) = number(&value)
+        {
+            change(Change::MoreContrast(value == 1));
         }
     }
     Ok(())
@@ -163,11 +175,12 @@ fn asked(motion: &[Option<bool>]) -> Option<bool> {
     motion.iter().copied().flatten().reduce(|a, b| a || b)
 }
 
-/// 0 no preference, 1 dark, 2 light; unwraps Read's extra variant.
-fn scheme(value: &Value<'_>) -> Option<u32> {
+/// `color-scheme`: 0 no preference, 1 dark, 2 light; `contrast`: 1 more.
+/// Unwraps Read's extra variant.
+fn number(value: &Value<'_>) -> Option<u32> {
     match value {
         Value::U32(n) => Some(*n),
-        Value::Value(inner) => scheme(inner),
+        Value::Value(inner) => number(inner),
         _ => None,
     }
 }
@@ -192,6 +205,7 @@ mod tests {
             let value = match (namespace.as_str(), key.as_str()) {
                 (NAMESPACE, KEY) => Value::from(1u32),
                 (NAMESPACE, ACCENT) => rgb(0.2, 0.4, 1.0),
+                (NAMESPACE, CONTRAST) => Value::from(1u32),
                 ("org.gnome.desktop.interface", "enable-animations") => Value::from(false),
                 _ => return Err(zbus::fdo::Error::Failed(key)),
             };
@@ -213,9 +227,9 @@ mod tests {
         assert_eq!(asked(&[None, Some(false)]), Some(false));
     }
 
-    /// The portal's motion, dark preference and accent arrive, then a new accent,
-    /// one out of range (none), and a switch to light; another setting's
-    /// change is none of these.
+    /// The portal's motion, dark preference, accent and contrast arrive, then a
+    /// new accent, one out of range (none), a switch to light, and the normal
+    /// contrast; another setting's change is none of these.
     #[test]
     fn the_desktop_preference_is_followed() {
         let Some((_daemon, address)) = private_bus("scheme") else {
@@ -237,6 +251,7 @@ mod tests {
             rx.recv().unwrap(),
             Change::Accent(Some(Color32::from_rgb(51, 102, 255)))
         );
+        assert_eq!(rx.recv().unwrap(), Change::MoreContrast(true));
         let changed_in = |namespace: &str, key: &str, value: Value<'_>| {
             portal
                 .emit_signal(
@@ -249,7 +264,6 @@ mod tests {
                 .unwrap();
         };
         let changed = |key: &str, value: Value<'_>| changed_in(NAMESPACE, key, value);
-        changed("contrast", Value::from(1u32));
         changed_in("org.gnome.desktop.interface", "clock-format", "24h".into());
         changed(ACCENT, rgb(1.0, 0.0, 0.0));
         assert_eq!(
@@ -260,6 +274,8 @@ mod tests {
         assert_eq!(rx.recv().unwrap(), Change::Accent(None));
         changed(KEY, Value::from(2u32));
         assert_eq!(rx.recv().unwrap(), Change::Dark(false));
+        changed(CONTRAST, Value::from(0u32));
+        assert_eq!(rx.recv().unwrap(), Change::MoreContrast(false));
         // Animations on again; then the portal's own setting asks alone.
         let gnome = ("org.gnome.desktop.interface", "enable-animations");
         changed_in(gnome.0, gnome.1, Value::from(true));
