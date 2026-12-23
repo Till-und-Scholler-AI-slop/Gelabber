@@ -601,6 +601,11 @@ describe("gradients", () => {
       paint("accent", "#101010"),
       paint("sidebar", "#ffffff", paint("background", "#ffffff")),
       paint("sidebar", "#ffffff", sidebars),
+      // No ink reads on this accent, so it moves too.
+      paint("accent", "#303030", {
+        ...flat,
+        colors: { ...flat.colors, accent: "#7a7a7a" },
+      }),
     ]) {
       expect(canSave(theme)).toBe(false);
       const fixed = fixContrast(theme);
