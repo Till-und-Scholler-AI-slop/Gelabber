@@ -15,6 +15,7 @@ pub(crate) mod channel_sidebar;
 mod collapsed;
 pub(crate) mod common;
 pub mod connection;
+pub(crate) mod content_notice;
 pub mod dialogs;
 mod dm_index;
 mod dm_sidebar;
@@ -47,6 +48,8 @@ mod rules;
 pub(crate) mod server_profile;
 mod state;
 pub(crate) mod status_editor;
+#[cfg(test)]
+mod tests_content_notice;
 #[cfg(test)]
 mod tests_density;
 #[cfg(test)]
@@ -169,7 +172,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         && !dialog_open(ui.ctx())
         && !overlays::is_open(ui.ctx());
     overlays::keys(ui, dialog_open(ui.ctx()) || other_modal);
-    let stage = stage_of(app, &route);
+    // Until its content notice is confirmed, nothing of a page is there.
+    let notice = content_notice::of(app, &route);
+    let stage = stage_of(app, &route).filter(|_| notice.is_none());
     let kino = stage.is_some_and(|(s, c)| voice::page::kino(ui.ctx(), app, s, c));
     // The chat beside a stage belongs to its page.
     if stage.is_none() || blocked_route(app, &route).is_some() {
@@ -192,7 +197,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // review F1): `fold` is the page's width without the list.
     let fold = match route {
         Route::Channel(s, c)
-            if is_voice(app, c) && !kino && blocked_route(app, &route).is_none() =>
+            if is_voice(app, c)
+                && !kino
+                && blocked_route(app, &route).is_none()
+                && notice.is_none() =>
         {
             let page = |members| {
                 layout::page_rect(screen, layout::columns(ui.ctx(), screen, members), members)
@@ -221,7 +229,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Route::Server(_) | Route::Channel(..) => layout::members_visible(ui.ctx()),
         Route::Dm(_) => profile.is_some(),
         _ => false,
-    } && blocked_route(app, &route).is_none();
+    } && blocked_route(app, &route).is_none()
+        && notice.is_none();
     // A narrow window shows the list over the page instead (GEL-259).
     let beside = members_shown && layout::members_beside(screen.width());
     let over = members_shown && !beside;
@@ -341,6 +350,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 let page = layout::page_rect(content, cols, false);
                 blocked::show(&mut page_ui(ui, page, cols), app, page, server);
             }
+        }
+        Route::Server(s) | Route::Channel(s, _) if let Some(notice) = notice => {
+            if open {
+                let channel = match route {
+                    Route::Channel(_, c) => Some(c),
+                    _ => None,
+                };
+                channel_sidebar::show(ui, app, sidebar, s, channel, channel.is_none());
+            }
+            panel(ui, app);
+            let page = layout::page_rect(content, cols, false);
+            content_notice::show(&mut page_ui(ui, page, cols), app, page, notice);
         }
         Route::Server(s) => {
             if open {
@@ -757,6 +778,8 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
                 voice::chat::ask(ui.ctx(), *c);
             }
             match kind {
+                // Neither loaded nor read before the notice is confirmed.
+                _ if content_notice::of(app, &route).is_some() => app.client.open_server(*s),
                 // A voice room's chat is its conversation while it shows
                 // (GEL-211); else the server's view keeps its topics (the
                 // call subscribes the room) and reads nothing.
@@ -1022,7 +1045,9 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
 /// (`toggleSidePanel`).
 fn toggle_side_panel(ctx: &egui::Context, app: &AppCtx, route: &Route) {
     match route {
-        Route::Server(_) | Route::Channel(..) if blocked_route(app, route).is_none() => {
+        Route::Server(_) | Route::Channel(..)
+            if blocked_route(app, route).is_none() && content_notice::of(app, route).is_none() =>
+        {
             layout::toggle_members(ctx);
         }
         Route::Dm(c) if profile_peer(app, *c).is_some() => layout::toggle_profile(ctx),

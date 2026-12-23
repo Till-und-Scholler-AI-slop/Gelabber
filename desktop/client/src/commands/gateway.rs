@@ -317,6 +317,10 @@ impl Client {
             ServerFrame::RulesAccepted { s } => {
                 self.write(|st| super::servers::rules_accepted(st, s));
             }
+            ServerFrame::ContentAcknowledged { s, c } => {
+                self.write(|st| super::servers::content_acknowledged(st, s, c));
+                self.refresh_unread();
+            }
             ServerFrame::JoinDeclined { s, n, i, u } => self.write(|st| {
                 st.joins_declined.push(crate::JoinDecline {
                     server: s,

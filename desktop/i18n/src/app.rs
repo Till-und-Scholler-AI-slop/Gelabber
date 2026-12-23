@@ -436,6 +436,24 @@ pub fn notify_new_messages_from(author: &str) -> String {
     }
 }
 
+/// `notify.newMessageIn`: the title behind a content notice the reader has
+/// not confirmed (GEL-264).
+pub fn notify_new_message_in(place: &str) -> String {
+    match get() {
+        Locale::De => format!("Neue Nachricht in {place}"),
+        Locale::En => format!("New message in {place}"),
+    }
+}
+
+/// `notify.newMessagesIn`: that title once the notification stands for
+/// several messages.
+pub fn notify_new_messages_in(place: &str) -> String {
+    match get() {
+        Locale::De => format!("Neue Nachrichten in {place}"),
+        Locale::En => format!("New messages in {place}"),
+    }
+}
+
 /// `notify.newCount`: what a notification that replaced older ones of its
 /// conversation ends with (GEL-514).
 pub fn notify_new_count(count: u32) -> String {

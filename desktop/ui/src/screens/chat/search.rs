@@ -624,7 +624,26 @@ pub fn show(
             Some(pane::Fold::Hidden) => continue,
             None => {}
         }
+        let conversation = all.and_then(|_| place_name(client, channels, m.channel_id));
+        // Behind a content notice not confirmed yet (GEL-264): only where
+        // it is.
+        let hidden = matches!(all, Some(SearchScope::Server(server))
+            if client.with_state(|s| s.content_hidden(server, m.channel_id)));
         let style = TextStyle::new(13.0, 400.0, 1.5);
+        if hidden {
+            let place = conversation.unwrap_or_default();
+            let at = pos2(body.left(), y);
+            let when = time::format_when(m.created_at, now);
+            let (height, open) = hidden_hit(ui, body, at, m.id, (&place, &when));
+            if open {
+                action = Some(SearchAction::Open {
+                    channel: m.channel_id,
+                    message: m.id,
+                });
+            }
+            y += height;
+            continue;
+        }
         let when = Rich::new(style)
             .push(
                 &time::format_when(m.created_at, now),
@@ -640,7 +659,6 @@ pub fn show(
             c.text,
             if all.is_some() { room * 0.6 } else { room },
         );
-        let conversation = all.and_then(|_| place_name(client, channels, m.channel_id));
         let tag = conversation
             .as_deref()
             .map(|place| line(ui, place, style, c.muted, room - name.width() - 8.0));
@@ -781,6 +799,41 @@ pub fn show(
         ui.ctx().request_repaint();
     }
     action
+}
+
+/// A hit that says only where it is, `(place, when)`, at `at` in `body`;
+/// its height, and whether it was pressed.
+fn hidden_hit(
+    ui: &mut Ui,
+    body: Rect,
+    at: egui::Pos2,
+    message: Uuid,
+    (place, when): (&str, &str),
+) -> (f32, bool) {
+    let c = Theme::of(ui.ctx()).c;
+    let width = body.width() - 24.0;
+    let style = TextStyle::new(13.0, 400.0, 1.5);
+    let stamp = Block::single(ui, when, TextStyle::new(11.0, 400.0, 1.5), c.muted);
+    let room = width - stamp.width() - 8.0;
+    let name = line(ui, place, style.weight(700.0), c.text, room);
+    let hidden = gelabber_i18n::servers::content_notice_hidden();
+    let words = Block::wrapped(ui, hidden, style, c.muted, width);
+    let height = 10.0 + name.height() + 4.0 + words.height() + 10.0;
+    let rect = Rect::from_min_size(at, vec2(body.width(), height)).intersect(body);
+    let id = egui::Id::unique(("gelabber-search-hit", message));
+    let response = ui.interact(rect, id, Sense::click());
+    let label = format!("{place}, {when}: {hidden}");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let clip = ui.painter().with_clip_rect(body.intersect(ui.clip_rect()));
+    if response.hovered() {
+        clip.rect_filled(rect, corner(7.0), c.hover);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let x = at.x + 12.0;
+    name.paint(&clip, pos2(x, at.y + 10.0));
+    stamp.paint(&clip, pos2(x + name.width() + 8.0, at.y + 10.0));
+    words.paint(&clip, pos2(x, at.y + 10.0 + name.height() + 4.0));
+    (height, response.clicked())
 }
 
 /// How many hits there are and the switch of their order, in the line from

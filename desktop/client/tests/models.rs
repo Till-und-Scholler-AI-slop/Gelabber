@@ -163,6 +163,24 @@ fn servers_channels_members_invites() {
     detail["channels"][0]["topic"] = "Was **ansteht**".into();
     let kept = Some(Some("Was **ansteht**".to_owned()));
     assert_eq!(topic(&detail), (true, kept));
+    // What it warns of (GEL-264): a v0.31 server's channels have no such
+    // key (remove in v0.33), and one a newer server knows reads as none.
+    let warning = |detail: &serde_json::Value| {
+        let read: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+        (read.knows_warnings(), read.channels[0].content_warning)
+    };
+    for channel in detail["channels"].as_array_mut().unwrap() {
+        channel.as_object_mut().unwrap().remove("content_warning");
+    }
+    for field in ["adult", "adult_notice", "channel_notices"] {
+        detail.as_object_mut().unwrap().remove(field);
+    }
+    assert_eq!(warning(&detail), (false, None));
+    detail["adult"] = false.into();
+    detail["channels"][0]["content_warning"] = "adult".into();
+    assert_eq!(warning(&detail), (true, Some(ContentWarning::Adult)));
+    detail["channels"][0]["content_warning"] = "gore".into();
+    assert_eq!(warning(&detail), (true, None));
     // Likewise its rules (GEL-160).
     let rules = |detail: &serde_json::Value| -> Option<Rules> {
         let read: ServerDetail = serde_json::from_value(detail.clone()).unwrap();

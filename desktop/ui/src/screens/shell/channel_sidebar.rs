@@ -16,6 +16,7 @@ use super::call_status;
 use super::channel_moves;
 use super::collapsed;
 use super::common::{self, line, paint_mid};
+use super::content_notice;
 use super::new_channel;
 use super::overlays::notify;
 use super::personal_list::{self, Personal};
@@ -1036,7 +1037,7 @@ fn category_link_id(category: Uuid) -> Id {
 }
 
 /// The link of `channel`'s row.
-fn row_link_id(channel: Uuid) -> Id {
+pub(super) fn row_link_id(channel: Uuid) -> Id {
     Id::unique(("channel-row", channel))
 }
 
@@ -1096,6 +1097,8 @@ struct Marks {
     live: bool,
     /// How full a voice channel with a user limit is (GEL-158).
     seats: bool,
+    /// What the channel warns of (GEL-264).
+    warning: bool,
     draft: bool,
     lock: bool,
 }
@@ -1103,7 +1106,8 @@ struct Marks {
 /// `trailingMarks` (channelRowMarks.ts): two marks at most, in this order
 /// (design review F25, GEL-512). The unread "@" and the Live say what
 /// happens now, a draft is the user's own, the lock never changes. How full
-/// a voice channel is always shows and takes the room of one.
+/// a voice channel is and what a channel warns of always show and take the
+/// room of one each.
 fn trailing_marks(has: Marks) -> Marks {
     let mut room = 2;
     let mut take = |wanted: bool| {
@@ -1116,11 +1120,13 @@ fn trailing_marks(has: Marks) -> Marks {
     let mention = take(has.mention);
     let live = take(has.live);
     take(has.seats);
+    take(has.warning);
     let draft = take(has.draft);
     Marks {
         mention,
         live,
         seats: has.seats,
+        warning: has.warning,
         draft,
         lock: take(has.lock),
     }
@@ -1254,6 +1260,7 @@ fn channel_row(
         mention: badge.count > 0,
         live: live && voice,
         seats: occupancy.is_some(),
+        warning: ch.content_warning.is_some(),
         draft,
         // One lock a row: that of a full channel goes before.
         lock: ch.limited && !full,
@@ -1362,6 +1369,20 @@ fn channel_row(
         crate::widgets::announce(&mark, egui::Role::Label, shell::channel_draft());
         mark.on_hover_text(shell::channel_draft());
         name_right = pencil.left() - 10.0;
+    }
+    if let Some(warning) = ch.content_warning {
+        // `.channel-row-warning`, a neutral `.ui-badge`.
+        let label = content_notice::label(warning);
+        let words = Block::single(ui, &label.to_uppercase(), text::CAPS, c.muted);
+        let badge = Rect::from_min_max(
+            pos2(name_right - words.width() - 12.0, row.center().y - 10.0),
+            pos2(name_right, row.center().y + 10.0),
+        );
+        painter.rect_filled(badge, corner(theme.radius.xs), c.surface);
+        paint_mid(&painter, &words, badge.left() + 6.0, badge.center().y);
+        let mark = ui.interact(badge, link_id.with("warning"), egui::Sense::hover());
+        crate::widgets::announce(&mark, egui::Role::Label, label);
+        name_right = badge.left() - 10.0;
     }
     let name = line(ui, ch.name(), style, name_color, name_right - name_left);
     paint_mid(&painter, &name, name_left, row.center().y);
@@ -2177,6 +2198,7 @@ mod tests {
             mention: true,
             live: true,
             seats: false,
+            warning: false,
             draft: true,
             lock: true,
         };
@@ -2219,6 +2241,19 @@ mod tests {
             Marks {
                 lock: false,
                 ..limited
+            }
+        );
+        // What the channel warns of likewise (GEL-264).
+        let marked = Marks {
+            warning: true,
+            ..limited
+        };
+        assert_eq!(
+            trailing_marks(marked),
+            Marks {
+                seats: true,
+                warning: true,
+                ..Marks::default()
             }
         );
     }

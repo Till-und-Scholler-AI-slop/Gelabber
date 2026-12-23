@@ -1250,7 +1250,9 @@ impl Http {
 
     /// `kind` is text or voice; text names are normalised by the server.
     /// `lists` limits who sees it and who writes or speaks in it; a list
-    /// left out is open. `topic` is left out for none.
+    /// left out is open. `topic` and `content_warning` are left out for
+    /// none.
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_channel(
         &self,
         server: Uuid,
@@ -1259,6 +1261,7 @@ impl Http {
         category: Option<Uuid>,
         lists: &ChannelLists,
         topic: Option<&str>,
+        content_warning: Option<ContentWarning>,
     ) -> Result<Channel> {
         let kind = match kind {
             ChannelKind::Voice => "voice",
@@ -1271,6 +1274,7 @@ impl Http {
         {
             body.extend(lists);
             body.extend(topic.map(|topic| ("topic".to_owned(), json!(topic))));
+            body.extend(content_warning.map(|w| ("content_warning".to_owned(), json!(w))));
         }
         self.send(Method::POST, &format!("/servers/{server}/channels"), &body)
             .await
@@ -2216,6 +2220,21 @@ impl Http {
                 &json!({"version": version}),
             )
             .await?;
+        Ok(())
+    }
+
+    /// Confirms the notice before the server or one of its channels
+    /// (GEL-264); a 422 with `content_warning: outdated` when the channel
+    /// warns of something else by now.
+    pub async fn acknowledge_content(&self, server: Uuid, notice: ContentNotice) -> Result<()> {
+        let (path, body) = match notice {
+            ContentNotice::Server => (format!("/servers/{server}/acknowledge"), json!({})),
+            ContentNotice::Channel(channel, warning) => (
+                format!("/channels/{channel}/acknowledge"),
+                json!({"content_warning": warning}),
+            ),
+        };
+        let _: serde_json::Value = self.send(Method::POST, &path, &body).await?;
         Ok(())
     }
 

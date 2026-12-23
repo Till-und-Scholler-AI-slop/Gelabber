@@ -1,9 +1,9 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    AudioQuality, CategoryPatch, Channel, ChannelPatch, DeleteMessages, ListingSettings,
-    NewChannel, NewRole, NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch,
-    ServerPicture, ServerProfile, ServerProfilePatch, UpdatedServer,
+    AudioQuality, CategoryPatch, Channel, ChannelPatch, ContentNotice, DeleteMessages,
+    ListingSettings, NewChannel, NewRole, NotificationLevel, PauseJoins, Permission, RolePatch,
+    Server, ServerPatch, ServerPicture, ServerProfile, ServerProfilePatch, UpdatedServer,
 };
 use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
@@ -156,6 +156,46 @@ impl Client {
             } else {
                 let _ = this.reload_server(server).await;
             }
+        });
+    }
+
+    /// Whether the server is an 18+ one (GEL-264). Op key `adult:<id>`.
+    pub fn set_adult(&self, id: Uuid, adult: bool) {
+        let patch = ServerPatch {
+            adult: Some(adult),
+            ..Default::default()
+        };
+        self.server_update(format!("adult:{id}"), id, patch);
+    }
+
+    /// Confirms a content notice of `server` (GEL-264). When the channel
+    /// warns of something else by now, the server is read again and so
+    /// shows the newer notice. Op key `acknowledge:<server>`.
+    pub fn acknowledge_content(&self, server: Uuid, notice: ContentNotice) {
+        let op = self.begin(format!("acknowledge:{server}"));
+        let this = self.clone();
+        self.spawn(async move {
+            if this.epoch() != op.epoch {
+                return;
+            }
+            let http = this.http().clone();
+            if let Err(error) = http.acknowledge_content(server, notice).await {
+                if this.epoch() == op.epoch {
+                    let _ = this.reload_server(server).await;
+                    this.fail_op(&op.key, error);
+                }
+                return;
+            }
+            let channel = match notice {
+                ContentNotice::Server => None,
+                ContentNotice::Channel(channel, _) => Some(channel),
+            };
+            // In one write: whoever waits for the operation finds no notice.
+            this.write_in(op.epoch, |s| {
+                content_acknowledged(s, server, channel);
+                s.ops.insert(op.key, OpState::Done);
+            });
+            this.refresh_unread();
         });
     }
 
@@ -352,6 +392,7 @@ impl Client {
             new.category,
             &new.lists,
             new.topic.as_deref(),
+            new.content_warning,
         );
         let created = self.op_in(epoch, "create_channel", create).await;
         if let Some(channel) = &created
@@ -917,6 +958,23 @@ fn apply_update(s: &mut State, id: Uuid, answer: UpdatedServer) {
     if let Some(detail) = s.server_details.get_mut(&id) {
         detail.welcome = answer.welcome;
         detail.rules = answer.rules;
+    }
+}
+
+/// The user confirmed the content notice of `channel`, or without one that
+/// of `server` itself, here or on another device (GEL-264).
+pub(super) fn content_acknowledged(s: &mut State, server: Uuid, channel: Option<Uuid>) {
+    if let Some(channel) = channel {
+        if let Some(detail) = s.server_details.get_mut(&server) {
+            detail.channel_notices.retain(|c| *c != channel);
+        }
+        return;
+    }
+    if let Some(entry) = s.servers.iter_mut().find(|v| v.id == server) {
+        entry.adult_notice = false;
+    }
+    if let Some(detail) = s.server_details.get_mut(&server) {
+        detail.server.adult_notice = false;
     }
 }
 

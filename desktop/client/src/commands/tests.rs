@@ -2611,6 +2611,7 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
                     topic: None,
                     user_limit: None,
                     audio_quality: AudioQuality::Standard,
+                    content_warning: None,
                 };
                 c.spawn(async move {
                     client.create_channel(server, new).await;

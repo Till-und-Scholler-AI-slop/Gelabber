@@ -1271,6 +1271,7 @@ impl Notifier {
             .then(|| state.server_details.get(&event.s))
             .flatten()
             .and_then(|d| d.members.iter().find(|m| m.user_id == message.author.id));
+        let unconfirmed = !dm && state.content_hidden(event.s, channel);
         let text = rules::notification_text(
             hides_content(state),
             member.map_or(&message.author.name, |m| m.server_name()),
@@ -1278,6 +1279,7 @@ impl Notifier {
             mentioned,
             &label,
             &preview,
+            unconfirmed,
         );
         let path = if !dm && voice_channel(state, event.s, channel).is_some() {
             // The voice channel's page, with its chat open (GEL-211).
@@ -1295,7 +1297,8 @@ impl Notifier {
             path,
             avatar: member
                 .and_then(|m| m.server_avatar_url.clone())
-                .or_else(|| message.author.avatar_url.clone()),
+                .or_else(|| message.author.avatar_url.clone())
+                .filter(|_| !unconfirmed),
             addressed: dm || mentioned,
             missed,
         })
@@ -1491,6 +1494,18 @@ mod tests {
             hide_content: false,
             ..NotificationPrivacy::default()
         });
+        // The unread rows are there: no content notice is in the way.
+        let elsewhere = Uuid::new_v4();
+        state.read.insert(
+            elsewhere,
+            serde_json::from_value(json!({
+                "channel_id": elsewhere, "server_id": Uuid::new_v4(), "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+                "unread_count": 0, "mention_count": 0, "suppress_everyone": false,
+            }))
+            .unwrap(),
+        );
         state
     }
 
@@ -3098,6 +3113,46 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].title, "Anna");
         assert_eq!(shown[0].body, "Film oder ▒▒▒?");
+    }
+
+    /// Behind a content notice not confirmed yet a notification says only
+    /// where, without who and what (GEL-264).
+    #[test]
+    fn a_marked_channels_notification_says_only_where() {
+        let (mut notifier, fake) = notifier();
+        let [me, anna, server, channel] = [(); 4].map(|()| Uuid::new_v4());
+        let mut st = state(me);
+        let mut marked = detail(server, channel);
+        marked.channels[0].content_warning = Some(gelabber_client::ContentWarning::Spoiler);
+        marked.channel_notices = vec![channel];
+        st.server_details.insert(server, marked);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let says = pictured(
+            created(server, channel, anna, "geheim", &[me]),
+            "/uploads/a.webp",
+        );
+        tap(&says);
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().last().cloned().expect("a notification");
+        assert_eq!(shown.title, "Neue Nachricht in #allgemein · Runde");
+        assert_eq!(shown.body, "");
+        assert!(shown.picture.is_none());
+    }
+
+    /// Before the unread rows are loaded nobody knows whether a notice is in
+    /// front of the channel (GEL-264).
+    #[test]
+    fn a_message_before_the_unread_rows_says_only_where() {
+        let (mut notifier, fake) = notifier();
+        let [me, anna, server, channel] = [(); 4].map(|()| Uuid::new_v4());
+        let mut st = state(me);
+        st.read.clear();
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, channel, anna, "geheim", &[me]));
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().last().cloned().expect("a notification");
+        assert_eq!(shown.body, "");
+        assert!(!shown.title.contains("Anna"), "{}", shown.title);
     }
 
     /// Several servers have a "#allgemein": the title says which (GEL-201).

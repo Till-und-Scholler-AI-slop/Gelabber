@@ -130,8 +130,10 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         | "system_channel"
         | "welcome_text"
         | "rules_text"
-        | "rules_required" => servers::error_server_not_saved(),
+        | "rules_required"
+        | "adult" => servers::error_server_not_saved(),
         "accept_rules" => servers::error_rules_not_accepted(),
+        "acknowledge" => servers::error_content_not_confirmed(),
         "ask_rules_again" => servers::error_rules_not_asked_again(),
         "server_picture" => servers::error_picture_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
@@ -837,6 +839,40 @@ impl State {
     /// The server's detail as the API sent it (see [`Self::raw_server`]).
     pub fn raw_detail(&self, id: Uuid) -> Option<&ServerDetail> {
         self.server_details.get(&id)
+    }
+
+    /// The notice the user still has to confirm before what is in `server`,
+    /// or in `channel` of it (GEL-264); the server's own comes first. Their
+    /// own, whatever a preview shows.
+    pub fn content_notice(&self, server: Uuid, channel: Option<Uuid>) -> Option<ContentNotice> {
+        let detail = self.raw_detail(server);
+        let entry = detail
+            .map(|d| &d.server)
+            .or_else(|| self.raw_server(server))?;
+        if entry.adult == Some(true) && entry.adult_notice {
+            return Some(ContentNotice::Server);
+        }
+        let (detail, channel) = (detail?, channel?);
+        if !detail.channel_notices.contains(&channel) {
+            return None;
+        }
+        let marked = detail.channels.iter().find(|c| c.id == channel)?;
+        Some(ContentNotice::Channel(channel, marked.content_warning?))
+    }
+
+    /// Whether previews leave out what is written in `channel` of `server`:
+    /// the user has not confirmed its notice or the server's (GEL-264). By
+    /// the unread rows while the server's detail is not loaded; before those
+    /// too, it is hidden.
+    pub fn content_hidden(&self, server: Uuid, channel: Uuid) -> bool {
+        if self.content_notice(server, Some(channel)).is_some() {
+            return true;
+        }
+        self.raw_detail(server).is_none()
+            && self
+                .read
+                .get(&channel)
+                .map_or(self.read.is_empty(), |row| row.content_hidden)
     }
 
     /// The category `channel` of `server` is in, as far as the server's

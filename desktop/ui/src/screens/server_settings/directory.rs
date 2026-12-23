@@ -64,7 +64,8 @@ impl Form {
     /// does (GEL-153).
     pub fn of(settings: &ListingSettings, server: &Server) -> Self {
         Self {
-            listed: settings.listed,
+            // An 18+ server is never listed (GEL-264).
+            listed: settings.listed && server.adult != Some(true),
             description: server.description.clone(),
             language: settings.language.clone().unwrap_or_default(),
             topic: settings.topic.clone().unwrap_or_default(),
@@ -305,12 +306,24 @@ fn listing(
         ui.add_space(space::S5);
     }
 
-    if switch(
-        ui,
-        "directory-listed",
-        texts::directory_listed(),
-        &mut form.listed,
-    ) {
+    let adult = detail.server.adult == Some(true);
+    if adult {
+        let (id, role) = ("directory-adult", egui::Role::Label);
+        let note = texts::directory_adult();
+        controls::read_paragraph(ui, id, role, note, text::META, c.muted, width);
+        ui.add_space(space::S5);
+    }
+    let listed = ui
+        .add_enabled_ui(!adult, |ui| {
+            switch(
+                ui,
+                "directory-listed",
+                texts::directory_listed(),
+                &mut form.listed,
+            )
+        })
+        .inner;
+    if listed {
         edited = true;
         // Only a listed server needs the last two.
         for field in ["listed", "description", "topic"] {
@@ -597,7 +610,8 @@ pub(super) fn switch(ui: &mut Ui, id: &str, label: &str, on: &mut bool) -> bool 
     let theme = Theme::of(ui.ctx());
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, label));
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, *on, label));
     let block = Block::single(ui, label, text::UI, theme.c.text);
     block.paint(
         ui.painter(),
@@ -858,6 +872,23 @@ mod tests {
             .iter()
             .find(|(l, _)| l == line)
             .map(|(_, b)| b.clone())
+    }
+
+    /// An 18+ server cannot be listed, and the page says why (GEL-264).
+    #[test]
+    fn an_18_server_is_not_listed() {
+        let _config = TempConfig::new("directory-adult");
+        let sent = Sent::default();
+        let mut stand = owner(settings(false, "Gemütlich.", json!("de"), false));
+        stand.approval = json!({"adult": true, "adult_notice": false});
+        let api = api(stand, Arc::clone(&sent));
+        let mut harness = launcher(&api, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        open_section(&mut harness);
+        let note = "Ein 18+-Server steht nicht im Verzeichnis. Schalte zuerst unter Allgemein „18+-Server“ aus.";
+        harness.get_by_label(note);
+        let listed = harness.get_by_role_and_label(Role::Switch, "Im Verzeichnis zeigen");
+        assert!(listed.accesskit_node().is_disabled());
     }
 
     /// The owner lists the server: the switch, then Speichern sends all

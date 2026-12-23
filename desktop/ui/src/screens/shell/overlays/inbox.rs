@@ -182,11 +182,16 @@ pub(crate) fn mention_path(m: &InboxMention) -> String {
     }
 }
 
+struct Writer {
+    id: Uuid,
+    name: String,
+    avatar: Option<String>,
+}
+
 struct MentionRow {
     path: String,
-    author_id: Uuid,
-    author: String,
-    avatar: Option<String>,
+    /// None before a content notice not confirmed yet (GEL-264).
+    author: Option<Writer>,
     place: String,
     when: String,
     text: String,
@@ -232,6 +237,20 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
             {
                 names.insert(id.to_string(), name);
             }
+            // Behind a content notice not confirmed yet (GEL-264): only
+            // where it is.
+            let hidden = m
+                .server_id
+                .is_some_and(|server| s.content_hidden(server, message.channel_id));
+            if hidden {
+                return MentionRow {
+                    path: mention_path(m),
+                    author: None,
+                    place,
+                    when: time::format_when(message.created_at, now),
+                    text: gelabber_i18n::servers::content_notice_hidden().to_owned(),
+                };
+            }
             let readable = poll::one_line(message, &names, &channels);
             let text = super::message_toasts::preview_text(
                 &readable,
@@ -240,9 +259,11 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
             );
             MentionRow {
                 path: mention_path(m),
-                author_id: message.author.id,
-                author: message.author.name.clone(),
-                avatar: message.author.avatar_url.clone(),
+                author: Some(Writer {
+                    id: message.author.id,
+                    name: message.author.name.clone(),
+                    avatar: message.author.avatar_url.clone(),
+                }),
                 place,
                 when: time::format_when(message.created_at, now),
                 text,
@@ -418,9 +439,11 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
-    let left = 12.0 + 36.0 + 12.0;
+    let writer = row.author.as_ref();
+    let left = 12.0 + writer.map_or(0.0, |_| 36.0 + 12.0);
     let inner = width - left - 12.0;
-    let author = common::line(ui, &row.author, text::UI.weight(700.0), c.text, inner * 0.6);
+    let head = writer.map_or(&row.place, |writer| &writer.name);
+    let author = common::line(ui, head, text::UI.weight(700.0), c.text, inner * 0.6);
     let when = common::line(
         ui,
         &row.when,
@@ -428,13 +451,17 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
         c.muted,
         inner - author.width() - 8.0,
     );
-    let place = common::line(ui, &row.place, META_STYLE, c.muted, inner);
+    let place = writer.map(|_| common::line(ui, &row.place, META_STYLE, c.muted, inner));
+    let place_h = place.as_ref().map_or(0.0, |place| 2.0 + place.height());
     let mut job = text::job(&row.text, text::BODY, c.text, Some(inner));
     job.wrap.max_rows = TEXT_ROWS;
     let body = Block::new(ui, job, text::BODY);
-    let h = 10.0 + author.height() + 2.0 + place.height() + 4.0 + body.height() + 10.0;
+    let h = 10.0 + author.height() + place_h + 4.0 + body.height() + 10.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, h), Sense::click());
-    let label = format!("{}, {}, {}: {}", row.author, row.when, row.place, row.text);
+    let label = match writer {
+        Some(writer) => format!("{}, {}, {}: {}", writer.name, row.when, row.place, row.text),
+        None => format!("{}, {}: {}", row.place, row.when, row.text),
+    };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
@@ -443,13 +470,15 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         common::focus_visible(ui, &response, rect, theme.radius.md);
-        Avatar::new(Some(row.author_id), &row.author)
-            .image(row.avatar.as_deref(), app.images)
-            .size(AvatarSize::Md)
-            .paint(
-                ui,
-                Rect::from_min_size(rect.min + vec2(12.0, 10.0), Vec2::splat(36.0)),
-            );
+        if let Some(writer) = writer {
+            Avatar::new(Some(writer.id), &writer.name)
+                .image(writer.avatar.as_deref(), app.images)
+                .size(AvatarSize::Md)
+                .paint(
+                    ui,
+                    Rect::from_min_size(rect.min + vec2(12.0, 10.0), Vec2::splat(36.0)),
+                );
+        }
         let x = rect.left() + left;
         let mut y = rect.top() + 10.0;
         author.paint(painter, pos2(x, y));
@@ -460,9 +489,11 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
                 y + author.height() - when.height(),
             ),
         );
-        y += author.height() + 2.0;
-        place.paint(painter, pos2(x, y));
-        y += place.height() + 4.0;
+        y += author.height();
+        if let Some(place) = &place {
+            place.paint(painter, pos2(x, y + 2.0));
+        }
+        y += place_h + 4.0;
         body.paint(painter, pos2(x, y));
     }
     if response.clicked() {

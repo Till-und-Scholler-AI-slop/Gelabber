@@ -153,11 +153,12 @@ impl Join {
 }
 
 /// Every join the person asks for goes through here (`joinCall`). It asks
-/// first when someone the person blocks is in the channel (GEL-155), then
-/// before it leaves this device's call when either is a conversation's
-/// (GEL-322), then while the account sits in a call on another device
-/// (GEL-304): to move that call here, to join as well or not at all;
-/// otherwise the join starts. A rejoin nobody asked for (a start's, a new socket's) never
+/// first for a content notice not confirmed yet (GEL-264), then when someone
+/// the person blocks is in the channel (GEL-155), then before it leaves this
+/// device's call when either is a conversation's (GEL-322), then while the
+/// account sits in a call on another device (GEL-304): to move that call
+/// here, to join as well or not at all; otherwise the join starts. A rejoin
+/// nobody asked for (a start's, a new socket's) never
 /// asks. Whether the join goes on.
 pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     !app.client.with_state(|s| s.previewing(join.server)) && offer(ctx, app, join)
@@ -176,6 +177,15 @@ pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     if let Some(hold) = hold {
         app.toasts.error(crate::timeout::sentence(hold, now));
         return false;
+    }
+    // The notice before the page of a marked channel or an 18+ server
+    // (GEL-264) comes before the call too, wherever it is joined from.
+    if let Some(notice) = app
+        .client
+        .with_state(|s| s.content_notice(join.server, Some(join.channel)))
+    {
+        super::dialogs::ask_content(ctx, join, notice);
+        return true;
     }
     // A full channel (GEL-158) says so; a running call stays where it is.
     if app

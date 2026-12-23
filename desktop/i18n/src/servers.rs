@@ -81,6 +81,19 @@ crate::strings! {
     channel_topic_hint = "Steht oben im Chat des Kanals. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten, benachrichtigt wird niemand."
         | "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.";
     channel_topic_open = "Ganzes Thema anzeigen" | "Show the whole topic";
+    channel_warning_label = "Inhaltswarnung" | "Content warning";
+    channel_warning_hint = "Bevor jemand den Kanal zum ersten Mal öffnet, erscheint ein Hinweis."
+        | "People see a notice before they open the channel for the first time.";
+    channel_warning_none = "Keine" | "None";
+    channel_warning_spoiler = "Spoiler" | "Spoiler";
+    channel_warning_adult = "18+" | "18+";
+    content_notice_spoiler = "Dieser Kanal enthält Spoiler" | "This channel contains spoilers";
+    content_notice_spoiler_confirm = "Kanal anzeigen" | "Show channel";
+    content_notice_adult = "Diese Inhalte sind nur für Erwachsene" | "This content is for adults only";
+    content_notice_adult_confirm = "Ich bin 18 oder älter" | "I am 18 or older";
+    content_notice_hidden = "Wird erst angezeigt, wenn du den Kanal öffnest."
+        | "Shown once you open the channel.";
+    error_content_not_confirmed = "Bestätigung nicht gespeichert." | "Confirmation not saved.";
     channel_category_label = "Kategorie" | "Category";
     channel_no_category = "Ohne Kategorie" | "No category";
     channel_user_limit_label = "Benutzerlimit" | "User limit";

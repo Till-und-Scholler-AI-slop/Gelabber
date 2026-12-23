@@ -41,6 +41,9 @@ struct Row {
 }
 
 struct Shown {
+    /// Behind a content notice not confirmed yet (GEL-264): only where it
+    /// is.
+    hidden: bool,
     place: String,
     /// Opens the conversation at the message.
     path: String,
@@ -90,6 +93,9 @@ impl Shown {
         };
         let files = message.attachments.iter().filter(|f| f.voice.is_none());
         Self {
+            hidden: saved
+                .server_id
+                .is_some_and(|server| s.content_hidden(server, message.channel_id)),
             place: place(s, saved),
             path: rules::message_path(
                 saved.server_id,
@@ -214,7 +220,12 @@ fn show_row(ui: &mut Ui, row: &Row, act: &mut Option<Act>) {
     let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
     head(ui, row);
-    if let Some(shown) = &row.shown {
+    if row.shown.as_ref().is_some_and(|shown| shown.hidden) {
+        ui.add_space(space::S1);
+        let hidden = gelabber_i18n::servers::content_notice_hidden();
+        let block = Block::wrapped(ui, hidden, text::BODY, c.text, width);
+        say(ui, &block, hidden);
+    } else if let Some(shown) = &row.shown {
         ui.add_space(space::S1);
         author(ui, shown);
         if !shown.text.is_empty() {

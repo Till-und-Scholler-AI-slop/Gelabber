@@ -1098,6 +1098,18 @@ mod tests {
         let f: ServerFrame = serde_json::from_str(ra).unwrap();
         assert_eq!(f, ServerFrame::RulesAccepted { s: id(1) });
         assert_eq!(serde_json::to_string(&f).unwrap(), ra);
+        // A confirmed content notice (GEL-264), of a channel or the server.
+        for channel in [None, Some(id(2))] {
+            let c = channel.map_or(String::new(), |c| format!(r#","c":"{c}""#));
+            let ca = format!(r#"{{"op":"ca","s":"00000000-0000-0000-0000-000000000001"{c}}}"#);
+            let f: ServerFrame = serde_json::from_str(&ca).unwrap();
+            let said = ServerFrame::ContentAcknowledged {
+                s: id(1),
+                c: channel,
+            };
+            assert_eq!(f, said);
+            assert_eq!(serde_json::to_string(&f).unwrap(), ca);
+        }
         for picture in ["", r#""i":"/uploads/a.png","#] {
             let jd = format!(
                 r#"{{"op":"jd","s":"00000000-0000-0000-0000-000000000001","n":"Keller",{picture}"u":"2026-12-29T10:00:00Z"}}"#

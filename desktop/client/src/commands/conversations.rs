@@ -1,7 +1,7 @@
 use crate::Client;
 use crate::api::HistoryQuery;
 use crate::models::Conversation;
-use crate::store::{PAGE_SIZE, View};
+use crate::store::{PAGE_SIZE, State, View};
 use uuid::Uuid;
 
 impl Client {
@@ -108,11 +108,15 @@ impl Client {
             server,
             channel: Some(channel),
         };
+        // Behind a content notice not confirmed yet the history is not read
+        // (GEL-264).
+        let hidden = move |s: &State| server.is_some_and(|id| s.content_hidden(id, channel));
         // Errors are not retried every frame; `reload_channel` does.
         let needed = self.with_state(|s| {
             let history = s.channels.get(&channel);
-            let history_ok =
-                history.is_some_and(|h| (h.loaded && !h.stale) || h.loading || h.error.is_some());
+            let history_ok = hidden(s)
+                || history
+                    .is_some_and(|h| (h.loaded && !h.stale) || h.loading || h.error.is_some());
             let detail_ok = server.is_none_or(|id| {
                 s.server_details.contains_key(&id) || s.op(&format!("server:{id}")).is_some()
             });
@@ -139,9 +143,10 @@ impl Client {
                 this.op_in(epoch, &key, work).await;
             }
             let fetch = this.with_state(|s| {
-                s.channels
-                    .get(&channel)
-                    .is_none_or(|h| !h.loading && h.error.is_none() && (!h.loaded || h.stale))
+                !hidden(s)
+                    && s.channels
+                        .get(&channel)
+                        .is_none_or(|h| !h.loading && h.error.is_none() && (!h.loaded || h.stale))
             });
             if fetch {
                 this.load_latest(channel, epoch).await;
