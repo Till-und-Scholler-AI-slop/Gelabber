@@ -2137,7 +2137,12 @@ fn label(locale: Locale, place: &Place) -> Option<String> {
         None => i18n::unnamed_channel(locale),
     };
     let channel = if let Some(forum) = forum {
-        format!("{} › {}", title_part(forum), title_part(channel))
+        // A media channel's post may have no title (GEL-276).
+        if channel.is_empty() {
+            title_part(forum)
+        } else {
+            format!("{} › {}", title_part(forum), title_part(channel))
+        }
     } else if *voice {
         title_part(&i18n::voice_chat(locale, channel))
     } else {
@@ -2526,6 +2531,13 @@ mod tests {
             title(Locale::De, "Ada", &place),
             "Ada · hilfe › Wie richte ich mein… · Runde"
         );
+        let untitled = Place::Channel {
+            channel: channel(""),
+            voice: false,
+            forum: Some("fotos".into()),
+            server: Some("Runde".into()),
+        };
+        assert_eq!(title(Locale::De, "Ada", &untitled), "Ada · fotos · Runde");
     }
 
     /// GEL-514, Rafi's decisions: a mention's title is the person, the

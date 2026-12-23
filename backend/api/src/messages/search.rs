@@ -31,7 +31,7 @@ use crate::{
     knows::Knows,
     path::Id,
     previews,
-    servers::{channel::ChannelKind, membership},
+    servers::membership,
     state::AppState,
 };
 
@@ -232,7 +232,7 @@ async fn in_channel(
     let reader = access.reader(user.id);
     let search = params.checked()?;
     if let MessagingChannel::Server { channel, .. } = &access
-        && channel.kind == ChannelKind::Forum
+        && channel.kind.holds_posts()
     {
         knows.require_forums()?;
         let page = in_forums(&state.db, Vec::new(), &[channel_id], &search, reader).await?;
@@ -335,7 +335,7 @@ async fn in_server(
 ) -> Result<Json<SearchPage>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
     let visible: Vec<(Uuid, bool)> = sqlx::query_as(
-        "SELECT id, kind='forum' FROM channels
+        "SELECT id, kind IN ('forum','media') FROM channels
          WHERE server_id=$1 AND parent_id IS NULL AND channel_visible_to(id,$2)",
     )
     .bind(server_id)

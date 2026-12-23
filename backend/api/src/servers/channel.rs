@@ -76,8 +76,11 @@ pub enum ChannelKind {
     Group,
     /// Holds posts instead of messages (GEL-272, [`crate::forums`]).
     Forum,
-    /// A post under a forum (`Channel::parent_id`), its title the channel's
-    /// name. Never in a server's channel list.
+    /// A forum shown as a gallery (GEL-276): each post starts with a file, and
+    /// its title may be empty.
+    Media,
+    /// A post under a forum or a media channel (`Channel::parent_id`), its
+    /// title the channel's name. Never in a server's channel list.
     Post,
 }
 
@@ -89,6 +92,7 @@ impl ChannelKind {
             Self::Dm => "dm",
             Self::Group => "group",
             Self::Forum => "forum",
+            Self::Media => "media",
             Self::Post => "post",
         }
     }
@@ -100,9 +104,16 @@ impl ChannelKind {
             "dm" => Some(Self::Dm),
             "group" => Some(Self::Group),
             "forum" => Some(Self::Forum),
+            "media" => Some(Self::Media),
             "post" => Some(Self::Post),
             _ => None,
         }
+    }
+
+    /// Its messages are in posts under it: a forum or a media channel. In SQL
+    /// `kind IN ('forum','media')`.
+    pub fn holds_posts(self) -> bool {
+        matches!(self, Self::Forum | Self::Media)
     }
 
     /// A conversation of its `channel_members` outside any server: a DM or
@@ -1183,7 +1194,7 @@ async fn update_channel(
         validate::audio_quality(body.audio_quality.as_deref(), current.kind, &mut errors);
     let topic = validate::topic(body.topic.as_deref(), &mut errors);
     let warning = validate::content_warning(body.content_warning.as_deref(), &mut errors);
-    if body.require_tag.is_some() && current.kind != ChannelKind::Forum {
+    if body.require_tag.is_some() && !current.kind.holds_posts() {
         errors.insert("require_tag", "invalid");
     }
     let touched = Touched::parse(body.lists, body.member_ids, &mut errors);

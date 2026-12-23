@@ -104,7 +104,7 @@ pub fn nickname(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option<St
     value.map(Some)
 }
 
-/// Channel names. Those of text channels and forums are normalised the way
+/// Channel names. Those of text channels, forums and media channels are normalised the way
 /// people expect from `#channel` mentions: lower-cased, whitespace and
 /// underscores become `-`, runs of `-` collapse, no leading/trailing `-`.
 /// Voice channels keep their display name as typed.
@@ -144,9 +144,12 @@ pub fn kind(raw: Option<&str>, errors: &mut FieldErrors) -> Option<ChannelKind> 
     match raw {
         None => Some(ChannelKind::Text),
         Some(raw) => match ChannelKind::from_name(raw) {
-            Some(kind @ (ChannelKind::Text | ChannelKind::Voice | ChannelKind::Forum)) => {
-                Some(kind)
-            }
+            Some(
+                kind @ (ChannelKind::Text
+                | ChannelKind::Voice
+                | ChannelKind::Forum
+                | ChannelKind::Media),
+            ) => Some(kind),
             // DMs and groups are opened via `/api/dms`, a post in its forum.
             Some(ChannelKind::Dm | ChannelKind::Group | ChannelKind::Post) | None => {
                 errors.insert("kind", "invalid");

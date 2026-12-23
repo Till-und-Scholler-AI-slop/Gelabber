@@ -111,6 +111,29 @@ async fn make_forum(owner: &mut Client, server: &str, mut body: Value) -> String
     id(&made)
 }
 
+/// The media channel "fotos" of `w`'s server (GEL-276).
+async fn make_gallery(w: &mut World) -> String {
+    let body = json!({"name": "Fotos", "kind": "media", "topic": "Eigene Bilder"});
+    let path = format!("/api/servers/{}/channels", w.server);
+    let made = fine(call(&mut w.ada, Method::POST, &path, Some(body)).await);
+    assert_eq!(made["kind"], "media", "{made}");
+    id(&made)
+}
+
+/// The file `name` of `client`, uploaded to `channel` and not sent yet.
+async fn upload(client: &mut Client, channel: &str, name: &str, kind: &str, of: &[u8]) -> String {
+    let path = format!("/api/channels/{channel}/attachments");
+    let body = json!({"filename": name, "content_type": kind, "size": of.len()});
+    let file = id(&fine(call(client, Method::POST, &path, Some(body)).await));
+    let object = format!("att/{file}");
+    client.store.put(&object, kind, of.to_vec()).await.unwrap();
+    file
+}
+
+async fn upload_text(client: &mut Client, channel: &str, name: &str) -> String {
+    upload(client, channel, name, "text/plain", b"hallo").await
+}
+
 async fn tag(owner: &mut Client, forum: &str, name: &str) -> String {
     let path = format!("/api/channels/{forum}/tags");
     let body = json!({"name": name});
@@ -279,17 +302,14 @@ async fn a_repeated_create_answers_with_the_same_post(pool: PgPool) {
 #[sqlx::test]
 async fn a_post_takes_the_files_uploaded_to_its_forum(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
-    let path = format!("/api/channels/{}/attachments", w.forum);
-    let body = json!({"filename": "log.txt", "content_type": "text/plain", "size": 5});
-    let file = id(&fine(
-        call(&mut w.bob, Method::POST, &path, Some(body)).await,
-    ));
-    let object = format!("att/{file}");
-    let bytes = b"hallo".to_vec();
-    w.bob.store.put(&object, "text/plain", bytes).await.unwrap();
+    let file = upload_text(&mut w.bob, &w.forum, "log.txt").await;
     let body = json!({"title": "Protokoll", "attachment_ids": [file]});
     let made = fine(open(&mut w.bob, &w.forum, body).await);
     assert_eq!(made["files"], 1, "{made}");
+    assert!(
+        made.get("media").is_none(),
+        "a forum shows no tiles: {made}"
+    );
     let post = id(&made);
     let history = get(&mut w.cem, &format!("/api/channels/{post}/messages")).await;
     assert_eq!(
@@ -618,11 +638,106 @@ async fn the_search_finds_a_post_by_title_and_by_text(pool: PgPool) {
     }
 }
 
+#[sqlx::test]
+async fn a_media_post_needs_a_file_but_no_title(pool: PgPool) {
+    let w = &mut world(&common::state(pool)).await;
+    let gallery = make_gallery(w).await;
+    let words = json!({"title": "Urlaub", "content": "Bilder folgen"});
+    let res = open(&mut w.bob, &gallery, words).await;
+    field_error(&res, "attachment_ids", "required");
+    assert_eq!(listed(&mut w.bob, &gallery, "").await["posts"], json!([]));
+
+    let file = upload_text(&mut w.bob, &gallery, "strand.txt").await;
+    let made = fine(open(&mut w.bob, &gallery, json!({"attachment_ids": [file]})).await);
+    assert_eq!(made["title"], "");
+    assert_eq!(made["media"][0]["id"], file.as_str());
+
+    // Its author names it later, and takes the name away again.
+    let path = format!("/api/posts/{}", id(&made));
+    for title in ["Strand", ""] {
+        let named = fine(patch(&mut w.bob, &path, json!({"title": title})).await);
+        assert_eq!(named["title"], title);
+    }
+    // A forum's post keeps one.
+    let post = opened(&mut w.bob, &w.forum, "eins").await;
+    let res = patch(
+        &mut w.bob,
+        &format!("/api/posts/{post}"),
+        json!({"title": ""}),
+    )
+    .await;
+    field_error(&res, "title", "required");
+}
+
+#[sqlx::test]
+async fn a_media_channel_lists_the_posts_that_still_have_a_file(pool: PgPool) {
+    let w = &mut world(&common::state(pool)).await;
+    let gallery = make_gallery(w).await;
+    let sea = tag(&mut w.ada, &gallery, "Meer").await;
+    let first = upload_text(&mut w.bob, &gallery, "eins.txt").await;
+    let second = upload_text(&mut w.bob, &gallery, "zwei.txt").await;
+    let body = json!({
+        "title": "Strand", "content": "Sommer", "tag_ids": [sea],
+        "attachment_ids": [first, second], "attachment_spoilers": {&first: true},
+    });
+    let post = id(&fine(open(&mut w.bob, &gallery, body).await));
+    let query = format!("?tags={sea}&limit=50&sort=newest");
+    let tile = &listed(&mut w.cem, &gallery, &query).await["posts"][0];
+    assert_eq!(each(&tile["media"], "filename"), ["eins.txt", "zwei.txt"]);
+    assert_eq!(tile["media"][0]["spoiler"], true);
+
+    let message = format!(
+        "/api/messages/{}",
+        tile["first_message_id"].as_str().unwrap()
+    );
+    let without = |file: &str| json!({"remove_attachment_ids": [file]});
+    fine(patch(&mut w.bob, &message, without(&first)).await);
+    let tile = &listed(&mut w.cem, &gallery, "").await["posts"][0];
+    assert_eq!(each(&tile["media"], "filename"), ["zwei.txt"]);
+    fine(patch(&mut w.bob, &message, without(&second)).await);
+
+    // Out of the grid, pinned or not, but not deleted.
+    let path = format!("/api/posts/{post}");
+    for pinned in [true, false] {
+        fine(patch(&mut w.ada, &path, json!({"pinned": pinned})).await);
+        let page = listed(&mut w.cem, &gallery, "").await;
+        assert_eq!(page, json!({"pinned": [], "posts": []}));
+    }
+    assert!(get(&mut w.cem, &path).await.get("media").is_none());
+    let search = format!("/api/channels/{gallery}/messages/search?q=Strand");
+    assert_eq!(titles(&get(&mut w.cem, &search).await["posts"]), ["Strand"]);
+}
+
+/// A post is behind the notice of its channel (GEL-264).
+#[sqlx::test]
+async fn a_media_channels_content_warning_holds_for_its_posts(pool: PgPool) {
+    let w = &mut world(&common::state(pool)).await;
+    let gallery = make_gallery(w).await;
+    let file = upload_text(&mut w.bob, &gallery, "eins.txt").await;
+    let post = id(&fine(
+        open(&mut w.bob, &gallery, json!({"attachment_ids": [file]})).await,
+    ));
+    let warning = json!({"content_warning": "adult"});
+    let path = format!("/api/channels/{gallery}");
+    fine(patch(&mut w.ada, &path, warning.clone()).await);
+    for (confirmed, hidden) in [(false, true), (true, false)] {
+        if confirmed {
+            let path = format!("{path}/acknowledge");
+            fine(call(&mut w.bob, Method::POST, &path, Some(warning.clone())).await);
+        }
+        for channel in [&gallery, &post] {
+            let row = unread_of(&mut w.bob, channel).await.expect("a row");
+            assert_eq!(row["content_hidden"], hidden, "{row}");
+        }
+    }
+}
+
 /// A v0.31 desktop app fails to read a channel kind it does not know, and
 /// with it the whole server. remove in v0.33
 #[sqlx::test]
 async fn a_client_that_does_not_know_forums_gets_none(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
+    let gallery = make_gallery(w).await;
     let body = json!({"title": "eins", "content": format!("<@{}> rot", w.ada.user_id())});
     let post = id(&fine(open(&mut w.bob, &w.forum, body).await));
     let follow = format!("/api/posts/{post}/follow");
@@ -636,7 +751,7 @@ async fn a_client_that_does_not_know_forums_gets_none(pool: PgPool) {
     let detail = old(&mut w.ada, &server).await;
     assert!(detail.get("forums").is_none());
     let kinds = each(&detail["channels"], "kind");
-    assert!(!kinds.contains(&"forum"), "{kinds:?}");
+    assert!(kinds.iter().all(|kind| !["forum", "media"].contains(kind)));
     let rows = old(&mut w.ada, "/api/messages/unread").await;
     for row in rows.as_array().unwrap() {
         assert!(row["channel_id"] != post.as_str() && row["channel_id"] != w.forum.as_str());
@@ -648,7 +763,11 @@ async fn a_client_that_does_not_know_forums_gets_none(pool: PgPool) {
     assert_eq!(mentions["mentions"], json!([]));
     let template = old(&mut w.ada, &format!("{server}/template")).await;
     let channels = template["layout"]["channels"].as_array().unwrap();
-    assert!(channels.iter().all(|c| c["kind"] != "forum"));
+    assert!(
+        channels
+            .iter()
+            .all(|c| c["kind"] != "forum" && c["kind"] != "media")
+    );
     let messages = get(&mut w.ada, &format!("/api/channels/{post}/messages")).await;
     let flagged = messages["messages"][1]["id"].as_str().unwrap();
     let flag = format!("/api/messages/{flagged}/flags");
@@ -659,6 +778,7 @@ async fn a_client_that_does_not_know_forums_gets_none(pool: PgPool) {
     // Not by their ids either, say from a link someone sent.
     for path in [
         format!("/api/channels/{}/posts", w.forum),
+        format!("/api/channels/{gallery}/posts"),
         format!("/api/channels/{}/notification-settings", w.forum),
         format!("/api/channels/{post}/messages"),
         format!("/api/channels/{post}/pins"),
@@ -743,6 +863,33 @@ async fn whoever_has_the_forum_open_hears_of_its_posts(pool: PgPool) {
     until(&mut ada, gone).await;
     until(&mut cem, gone).await;
     until(&mut cem, |f| f["op"] == "fp").await;
+}
+
+/// The grid shows a picture's thumbnail once it is there, without the post
+/// open (GEL-276).
+#[sqlx::test]
+async fn a_media_channel_hears_of_a_finished_thumbnail(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let w = &mut world(&state).await;
+    let gallery = make_gallery(w).await;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(900, 600)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let file = upload(&mut w.bob, &gallery, "a.png", "image/png", png.get_ref()).await;
+    let made = fine(open(&mut w.bob, &gallery, json!({"attachment_ids": [file]})).await);
+    assert!(made["media"][0].get("thumbnail").is_none(), "{made}");
+
+    let mut cem = socket(addr, &w.cem, NEW).await;
+    subscribe(&mut cem, &w.server, &gallery).await;
+    while gelabber_api::attachments::media::run_once(&state)
+        .await
+        .unwrap()
+    {}
+    let post = id(&made);
+    until(&mut cem, |f| f["op"] == "po" && f["p"] == post.as_str()).await;
+    let card = get(&mut w.cem, &format!("/api/posts/{post}")).await;
+    assert_eq!(card["media"][0]["thumbnail"], true, "{card}");
 }
 
 /// A mention reaches someone who does not follow the post, whose clients do
