@@ -330,6 +330,23 @@ pub fn title_part(text: &str) -> String {
     }
 }
 
+/// Where a post is, for a title: "hilfe › Mein Mikrofon knackt", each part
+/// cut on its own; `None` for what is no post.
+pub fn post_label(state: &State, channel: Uuid) -> Option<String> {
+    let post = state.post_place(channel)?;
+    let title = title_part(&post.title);
+    Some(match state.forum(post.forum) {
+        Some(forum) => gelabber_i18n::forums::place(&title_part(forum.name()), &title),
+        None => title,
+    })
+}
+
+/// A new message in a post the account follows counts like a reply to one
+/// of its own (GEL-272).
+pub fn followed_post(state: &State, channel: Uuid) -> bool {
+    state.follows(channel)
+}
+
 /// What a message's notification says.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NotificationText {

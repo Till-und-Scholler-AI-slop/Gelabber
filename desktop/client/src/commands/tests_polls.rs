@@ -99,6 +99,7 @@ fn a_line_of_the_server_raises_no_notice() {
         i: None,
         d: Some(line),
         r: None,
+        personal: false,
     }));
     assert!(client.with_state(|s| s.find_message(Uuid::from_u128(10)).is_some()));
     assert!(client.take_notices().is_empty());

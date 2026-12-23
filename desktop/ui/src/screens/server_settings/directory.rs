@@ -17,7 +17,7 @@ use crate::rules::{Failure, FormErrors};
 use crate::screens::auth::form_error;
 use crate::screens::measure;
 use crate::screens::settings::controls::{self, Status};
-use crate::screens::shell::status_editor;
+use crate::screens::shell::status_editor::{self, EmojiButton};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix, space};
@@ -556,9 +556,9 @@ fn tag_field(ui: &mut Ui, app: &AppCtx, d: &mut Directory, form: &mut Form) -> b
     let mut edited = field.response.changed();
     let button = Rect::from_min_size(row, vec2(37.0, 37.0));
     if let Some(me) = app.client.with_state(|s| s.me().map(|me| me.id)) {
-        let title = texts::directory_tag_emoji();
+        let looks = EmojiButton::status(FIELD, texts::directory_tag_emoji());
         let emoji = &mut form.tag_emoji;
-        edited |= status_editor::emoji_field(ui, FIELD, title, button, me, app.images, emoji);
+        edited |= status_editor::emoji_field(ui, &looks, button, me, app.images, emoji);
     }
     ui.advance_cursor_after_rect(button);
     let hint = texts::directory_tag_hint();

@@ -87,6 +87,7 @@ impl Form {
             label: (of.label)(),
             hint: (of.hint)(),
             max: of.max,
+            gap: space::S1_5,
             min_height: MIN_HEIGHT,
             list_below: false,
         };

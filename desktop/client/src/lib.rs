@@ -8,6 +8,7 @@ pub mod badges;
 mod blocks;
 mod commands;
 pub mod device_sign_in;
+pub mod forums;
 mod friends;
 pub mod gateway;
 pub mod http;
@@ -43,6 +44,11 @@ pub use commands::{
 pub use device_sign_in::{
     DeviceSignInCode, DeviceSignInLookup, DeviceSignInPoll, approve_device_url, format_device_code,
     normalize_device_code,
+};
+pub use forums::{
+    FORUM_TAG_NAME_MAX, FORUM_TAGS_MAX, ForumTag, ForumTagChanges, ForumTagPatch, HitPlace,
+    NewPost, POST_TITLE_MAX, PostCard, PostList, PostPatch, PostPlace, PostQuery, PostSort,
+    post_op,
 };
 pub use friends::FriendAction;
 pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
@@ -138,6 +144,8 @@ struct Inner {
     opening: Mutex<std::collections::HashSet<View>>,
     /// Debounce generation for unread refreshes.
     unread_generation: AtomicU64,
+    /// Posts whose `po` came, until they are read again together (GEL-272).
+    changed_posts: Mutex<std::collections::HashSet<uuid::Uuid>>,
     /// The newest "server detail changed" event per server whose refetch
     /// waits for the burst to end, numbered across servers.
     detail_refresh: Mutex<(u64, std::collections::HashMap<uuid::Uuid, u64>)>,
@@ -218,6 +226,7 @@ impl Client {
                 notices: Mutex::new(Vec::new()),
                 opening: Mutex::new(Default::default()),
                 unread_generation: AtomicU64::new(0),
+                changed_posts: Mutex::default(),
                 detail_refresh: Mutex::new(Default::default()),
                 gateway_generation: AtomicU64::new(0),
                 event_tap: RwLock::new(None),
@@ -888,6 +897,7 @@ mod tests {
             i: Some(uuid::Uuid::from_u128(9)),
             d: Some(message),
             r: None,
+            personal: false,
         }));
         // Longer than the old 750 ms debounce.
         std::thread::sleep(std::time::Duration::from_millis(1_200));
@@ -939,6 +949,7 @@ mod tests {
             i: None,
             d: Some(serde_json::json!({"k": k})),
             r: None,
+            personal: false,
         };
         let fetches = || {
             let seen = seen.lock();
@@ -993,6 +1004,7 @@ mod tests {
                 i: None,
                 d: Some(serde_json::json!({"k": "a"})),
                 r: None,
+                personal: false,
             }));
         }
         settle(&client);
@@ -1032,6 +1044,7 @@ mod tests {
                 i: None,
                 d: Some(d),
                 r: None,
+                personal: false,
             })
         };
         let listed = |channel: uuid::Uuid| {

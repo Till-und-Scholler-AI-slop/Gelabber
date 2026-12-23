@@ -512,6 +512,10 @@ pub struct Prefs {
     /// server or all DMs (GEL-137; the web's
     /// `localStorage["gelabber.search.conversationOnly"]`).
     pub search_conversation_only: bool,
+    /// Every forum lists its newest posts first instead of the last
+    /// answered ones (GEL-272; the web's
+    /// `localStorage["gelabber.forum.sort"]`).
+    pub newest_posts_first: bool,
     /// The chat's videos (GEL-271), all of them together: their loudness
     /// 0 to 1, whether they are muted, and their speed, one of
     /// `gelabber_call::VIDEO_SPEEDS` (the web's
@@ -594,6 +598,7 @@ impl Default for Prefs {
             trusted_domains: Vec::new(),
             sign_out_unasked: false,
             search_conversation_only: false,
+            newest_posts_first: false,
             video_volume: 1.0,
             video_muted: false,
             video_speed: 1.0,
@@ -813,6 +818,7 @@ impl Prefs {
                 }),
             sign_out_unasked: b("signOutUnasked", d.sign_out_unasked),
             search_conversation_only: b("searchConversationOnly", d.search_conversation_only),
+            newest_posts_first: b("newestPostsFirst", d.newest_posts_first),
             video_volume: n("videoVolume", d.video_volume).clamp(0.0, 1.0),
             video_muted: b("videoMuted", d.video_muted),
             // `isPlaybackSpeed`: another number is the default.
@@ -918,6 +924,7 @@ impl Prefs {
             "searchConversationOnly",
             json!(self.search_conversation_only),
         );
+        put("newestPostsFirst", json!(self.newest_posts_first));
         put("videoVolume", json!(self.video_volume));
         put("videoMuted", json!(self.video_muted));
         put("videoSpeed", json!(self.video_speed));
@@ -1370,6 +1377,7 @@ mod tests {
             trusted_domains: vec!["a.example".into(), "example.org".into()],
             sign_out_unasked: true,
             search_conversation_only: true,
+            newest_posts_first: true,
             emoticons: true,
             spoilers: Spoilers::Moderated,
             video_volume: 0.4,
@@ -1424,6 +1432,7 @@ mod tests {
         assert!(partial.trusted_domains.is_empty());
         assert!(!partial.sign_out_unasked);
         assert!(!partial.search_conversation_only);
+        assert!(!partial.newest_posts_first);
         assert!(!partial.emoticons);
         assert_eq!(partial.spoilers, Spoilers::Click);
         // Videos play at full loudness and at 1x until chosen otherwise; a

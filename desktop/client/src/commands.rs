@@ -9,6 +9,7 @@ mod bookmarks;
 mod conversations;
 mod directory;
 mod events;
+mod forums;
 mod gateway;
 mod groups;
 mod live_previews;
@@ -244,6 +245,8 @@ mod tests;
 mod tests_bookmarks;
 #[cfg(test)]
 mod tests_events;
+#[cfg(test)]
+mod tests_forums;
 #[cfg(test)]
 mod tests_forwards;
 #[cfg(test)]

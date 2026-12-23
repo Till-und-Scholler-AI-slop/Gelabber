@@ -159,7 +159,7 @@ pub(super) fn overlays(
         };
         let mine = message.author.id == me;
         let can_react = conv.can_react;
-        let can_edit = mine && conv.can_send && message.text_editable();
+        let can_edit = mine && conv.can_edit && message.text_editable();
         let blocked = matches!(conv.closed, Some(super::Closed::Blocked(_)));
         let can_forward = !message.is_plain() && !conv.preview && !blocked;
         let can_delete = (mine || conv.can_moderate) && !conv.preview;

@@ -1717,6 +1717,7 @@ mod tests {
                     "edited_at": null, "revision": 1, "created_order": 1, "mentions": [],
                 })),
                 r: None,
+                personal: false,
             });
             let mut input = egui::RawInput::default();
             input

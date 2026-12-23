@@ -846,6 +846,7 @@ fn a_blocked_author_raises_no_notice() {
             "mention_everyone": true, "revision": 1, "created_order": n,
         })),
         r: None,
+        personal: false,
     };
     client.on_gateway(GatewayEvent::Event(created(1, blocked)));
     assert!(client.take_notices().is_empty());
@@ -882,6 +883,7 @@ fn an_edit_that_mentions_me_anew_raises_a_notice() {
             "mentioned_now": now,
         })),
         r: None,
+        personal: false,
     };
     client.on_gateway(GatewayEvent::Event(edited(1, &[Uuid::from_u128(4)])));
     assert!(client.take_notices().is_empty());
@@ -910,6 +912,7 @@ fn an_ownership_move_reads_the_server_again() {
         i: None,
         d: Some(serde_json::json!({"k": k, "owner_id": Uuid::from_u128(1)})),
         r: None,
+        personal: false,
     };
     client.on_gateway(GatewayEvent::Event(event("o")));
     let detail = format!("GET /api/servers/{home} HTTP/1.1");
@@ -1663,6 +1666,7 @@ fn a_profile_changed_while_it_is_read_is_read_again() {
         i: Some(Uuid::from_u128(2)),
         d: Some(serde_json::json!({"k": "m", "profile": change})),
         r: None,
+        personal: false,
     }));
 }
 
@@ -2611,6 +2615,8 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
                     topic: None,
                     user_limit: None,
                     audio_quality: AudioQuality::Standard,
+                    require_tag: false,
+                    tags: Default::default(),
                 };
                 c.spawn(async move {
                     client.create_channel(server, new).await;

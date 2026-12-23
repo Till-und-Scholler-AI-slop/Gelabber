@@ -409,11 +409,12 @@ fn conversations(
         Target::Channel(server, id) => s.detail(server).is_some_and(|detail| {
             let can = |permission| detail.server.can(permission);
             // A voice channel's list is about speaking (GEL-92).
-            let voice = detail
-                .channels
-                .iter()
-                .any(|c| c.id == id && c.kind == ChannelKind::Voice);
-            can(Permission::SendMessages)
+            let channel = detail.channels.iter().find(|c| c.id == id);
+            let kind = channel.map(|c| c.kind);
+            let voice = kind == Some(ChannelKind::Voice);
+            // A forum takes posts, which have a title.
+            kind != Some(ChannelKind::Forum)
+                && can(Permission::SendMessages)
                 && (!files || can(Permission::SendFiles))
                 && (voice || detail.talks_in(id, me).talks())
                 && detail.server.hold(now).is_none()

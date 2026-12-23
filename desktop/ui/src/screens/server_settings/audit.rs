@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 49] = [
+const PHRASES: [(&str, Text, Option<Text>); 50] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -340,6 +340,11 @@ const PHRASES: [(&str, Text, Option<Text>); 49] = [
     ),
     ("channel.move", texts::audit_channel_move, None),
     ("channel.delete", texts::audit_channel_delete, None),
+    (
+        "channel.post_delete",
+        texts::audit_channel_post_delete,
+        None,
+    ),
     ("invite.create", texts::audit_invite_create, None),
     ("invite.revoke", texts::audit_invite_revoke, None),
     (
@@ -437,7 +442,7 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 40] = [
+const FIELDS: [(&str, Text, Shape); 42] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
@@ -477,6 +482,13 @@ const FIELDS: [(&str, Text, Shape); 40] = [
     ),
     ("send_roles", texts::audit_field_send_roles, Shape::Set),
     ("members", texts::audit_field_members, Shape::Set),
+    // A forum's (GEL-272).
+    ("tags", gelabber_i18n::forums::tags_label, Shape::Set),
+    (
+        "require_tag",
+        gelabber_i18n::forums::tags_require,
+        Shape::Value,
+    ),
     ("listed", texts::audit_field_listed, Shape::Value),
     ("description", texts::audit_field_description, Shape::Value),
     ("language", texts::audit_field_language, Shape::Value),
@@ -977,6 +989,36 @@ mod tests {
         assert_eq!(describe(&e).changes, ["Willkommenstext geändert"]);
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(describe(&e).changes, ["Welcome text changed"]);
+    }
+
+    /// GEL-272: a deleted post by its title and author, a forum's tags as
+    /// added and removed.
+    #[test]
+    fn a_forums_entries_read_in_words() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let deleted = entry(json!({
+            "action": "channel.post_delete",
+            "user": {"id": Uuid::from_u128(2), "name": "Bo", "avatar_url": null},
+            "target": {"id": Uuid::from_u128(5), "name": "Mein Mikrofon knackt"}
+        }));
+        assert_eq!(
+            describe(&deleted).sentence,
+            "Ada hat den Beitrag „Mein Mikrofon knackt“ von Bo gelöscht"
+        );
+        let changed = entry(json!({
+            "action": "channel.update",
+            "changes": {
+                "require_tag": {"old": false, "new": true},
+                "tags": {"old": ["Frage", "Idee"], "new": ["Frage", "🐛 Fehler"]}
+            }
+        }));
+        assert_eq!(
+            describe(&changed).changes,
+            [
+                "Tags: +🐛 Fehler, \u{2212}Idee",
+                "Neue Beiträge brauchen einen Tag: aus \u{2192} an"
+            ]
+        );
     }
 
     /// GEL-186: likewise a channel's topic.

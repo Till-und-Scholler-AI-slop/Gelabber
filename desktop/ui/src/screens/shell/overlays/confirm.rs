@@ -77,6 +77,11 @@ pub enum ConfirmAction {
         server: Uuid,
         category: Uuid,
     },
+    /// A post with every reply (GEL-272).
+    DeletePost {
+        forum: Uuid,
+        post: Uuid,
+    },
     LeaveServer {
         server: Uuid,
     },
@@ -765,6 +770,7 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
         ConfirmAction::DeleteCategory { server, category } => {
             app.client.delete_category(server, category)
         }
+        ConfirmAction::DeletePost { forum, post } => app.client.delete_post(forum, post),
         ConfirmAction::LeaveServer { server } => {
             crate::screens::shell::leave_server(ctx, app.client, server);
             app.client.leave_server(server);

@@ -9,7 +9,7 @@ use gelabber_client::store::SavedView;
 use gelabber_client::{
     BookmarkChange, ChannelKind, OpState, SavedMessage, SavedRow, State, Timestamp,
 };
-use gelabber_i18n::{blocks, chat as texts, common as words};
+use gelabber_i18n::{blocks, chat as texts, common as words, forums};
 use uuid::Uuid;
 
 use super::reminder::{self, ReminderDialog};
@@ -121,6 +121,9 @@ fn place(s: &State, saved: &SavedMessage) -> String {
             .unwrap_or_else(|| texts::schedule_group().to_owned());
     }
     match (&saved.stored_channel_name, &saved.server_name) {
+        (Some(title), Some(server)) if let Some(forum) = &saved.forum_name => {
+            format!("{} · {server}", forums::place(forum, title))
+        }
         (Some(_), Some(server)) => format!("#{} · {server}", saved.channel_name()),
         _ => saved
             .peer

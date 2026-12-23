@@ -7,6 +7,10 @@ use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::forums::{
+    CreatedPost, ForumTag, ForumTagPatch, POSTS_PAGE, PostBody, PostCard, PostPage, PostPatch,
+    PostQuery,
+};
 use crate::http::{ApiError, Download, Http, encode_component, query};
 use crate::models::*;
 
@@ -1248,7 +1252,7 @@ impl Http {
             .await
     }
 
-    /// `kind` is text or voice; text names are normalised by the server.
+    /// `kind` is text, voice or forum; text names are normalised by the server.
     /// `lists` limits who sees it and who writes or speaks in it; a list
     /// left out is open. `topic` is left out for none.
     pub async fn create_channel(
@@ -1262,6 +1266,7 @@ impl Http {
     ) -> Result<Channel> {
         let kind = match kind {
             ChannelKind::Voice => "voice",
+            ChannelKind::Forum => "forum",
             _ => "text",
         };
         // The web always sends `category_id`, "" for none.
@@ -1283,6 +1288,72 @@ impl Http {
 
     pub async fn delete_channel(&self, id: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/channels/{id}"))
+            .await
+    }
+
+    // ------------------------------------------------------------ forums
+
+    /// A page of `forum`'s posts (GEL-272), after the cursor `before`.
+    pub async fn posts(
+        &self,
+        forum: Uuid,
+        of: &PostQuery,
+        before: Option<String>,
+    ) -> Result<PostPage> {
+        let tags: Vec<String> = of.tags.iter().map(Uuid::to_string).collect();
+        let qs = query(&[
+            ("sort", Some(of.sort.as_str().to_owned())),
+            ("tags", (!tags.is_empty()).then(|| tags.join(","))),
+            ("limit", Some(POSTS_PAGE.to_string())),
+            ("before", before),
+        ]);
+        self.get(&format!("/channels/{forum}/posts{qs}")).await
+    }
+
+    pub async fn post(&self, id: Uuid) -> Result<PostCard> {
+        self.get(&format!("/posts/{id}")).await
+    }
+
+    pub async fn create_post(&self, forum: Uuid, body: &PostBody) -> Result<CreatedPost> {
+        self.send(Method::POST, &format!("/channels/{forum}/posts"), body)
+            .await
+    }
+
+    pub async fn update_post(&self, id: Uuid, patch: &PostPatch) -> Result<PostCard> {
+        self.send(Method::PATCH, &format!("/posts/{id}"), patch)
+            .await
+    }
+
+    /// The post with every reply.
+    pub async fn delete_post(&self, id: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/posts/{id}"))
+            .await
+    }
+
+    pub async fn follow_post(&self, id: Uuid, on: bool) -> Result<()> {
+        let method = if on { Method::PUT } else { Method::DELETE };
+        self.send_empty(method, &format!("/posts/{id}/follow"))
+            .await
+    }
+
+    pub async fn create_forum_tag(
+        &self,
+        forum: Uuid,
+        name: &str,
+        emoji: Option<&str>,
+    ) -> Result<ForumTag> {
+        let body = json!({"name": name, "emoji": emoji});
+        self.send(Method::POST, &format!("/channels/{forum}/tags"), &body)
+            .await
+    }
+
+    pub async fn update_forum_tag(&self, id: Uuid, patch: &ForumTagPatch) -> Result<ForumTag> {
+        self.send(Method::PATCH, &format!("/forum-tags/{id}"), patch)
+            .await
+    }
+
+    pub async fn delete_forum_tag(&self, id: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/forum-tags/{id}"))
             .await
     }
 
@@ -1891,6 +1962,13 @@ impl Http {
     /// The channels of `category` the user sees (GEL-171), likewise.
     pub async fn mark_category_read(&self, category: Uuid) -> Result<Vec<ReadState>> {
         self.send_empty(Method::PUT, &format!("/categories/{category}/read"))
+            .await
+            .map(|Lenient(v)| v)
+    }
+
+    /// The posts of `forum` the user follows (GEL-272), likewise.
+    pub async fn mark_forum_read(&self, forum: Uuid) -> Result<Vec<ReadState>> {
+        self.send_empty(Method::PUT, &format!("/forums/{forum}/read"))
             .await
             .map(|Lenient(v)| v)
     }

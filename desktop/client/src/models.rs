@@ -12,6 +12,7 @@ use uuid::Uuid;
 use gelabber_i18n::servers::starter_name;
 
 use crate::Voice;
+use crate::forums::{ForumTag, ForumTagChanges, HitPlace, PostCard};
 
 pub type Timestamp = DateTime<Utc>;
 
@@ -58,6 +59,22 @@ where
     T: DeserializeOwned,
 {
     Option::<Vec<serde_json::Value>>::deserialize(de).map(|v| v.map(lenient_items))
+}
+
+/// [`lenient_list`] of what has a [`ChannelKind`], without those of a kind
+/// this client does not know.
+fn known_kinds<'de, D, T>(de: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + HasKind,
+{
+    let mut items: Vec<T> = lenient_list(de)?;
+    items.retain(|item| item.channel_kind() != ChannelKind::Unknown);
+    Ok(items)
+}
+
+trait HasKind {
+    fn channel_kind(&self) -> ChannelKind;
 }
 
 /// A value this client does not know reads as absent.
@@ -1168,7 +1185,7 @@ pub struct ServerDetail {
     #[serde(deserialize_with = "lenient_list")]
     pub categories: Vec<Category>,
     /// A channel of a kind this client does not know is left out.
-    #[serde(deserialize_with = "lenient_list")]
+    #[serde(deserialize_with = "known_kinds")]
     pub channels: Vec<Channel>,
     #[serde(deserialize_with = "lenient_list")]
     pub members: Vec<Member>,
@@ -1201,6 +1218,10 @@ pub struct ServerDetail {
         skip_serializing_if = "Option::is_none"
     )]
     pub rules: Option<Rules>,
+    /// Whether the server has forums (GEL-272); a v0.31 one creates none
+    /// (remove in v0.33).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forums: bool,
 }
 
 /// The rules of a server (GEL-160), in the formatting of messages.
@@ -1300,7 +1321,8 @@ impl ServerDetail {
     /// server's rule): the owner and holders of `administrator` always,
     /// everyone in a channel not `send_limited`, else holders of one of
     /// its `send_role_ids`; nobody in the AFK channel (GEL-198). A channel
-    /// this detail does not list holds nobody back.
+    /// this detail does not list holds nobody back; a post has its forum's
+    /// setting, so ask for that ([`crate::State::listed_channel`]).
     pub fn talks_in(&self, channel: Uuid, me: Uuid) -> Talk {
         if self.server.is_afk_channel(channel) {
             return Talk::Nobody;
@@ -1616,6 +1638,7 @@ pub struct Layout {
     #[serde(default, deserialize_with = "lenient_list")]
     pub roles: Vec<LayoutRole>,
     pub categories: Vec<LayoutCategory>,
+    #[serde(deserialize_with = "known_kinds")]
     pub channels: Vec<LayoutChannel>,
 }
 
@@ -1782,6 +1805,13 @@ pub enum ChannelKind {
     Dm,
     /// A conversation of up to ten friends without a server (GEL-311).
     Group,
+    /// A channel that holds posts instead of messages (GEL-272).
+    Forum,
+    /// A post of a forum: a conversation that no channel list has.
+    Post,
+    /// One a newer server names; whatever is of it is left out.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158): `reason`
@@ -1853,6 +1883,34 @@ pub struct Channel {
         skip_serializing_if = "Option::is_none"
     )]
     pub topic: Option<Option<String>>,
+    /// A forum's tags (GEL-272), the oldest first.
+    #[serde(
+        default,
+        deserialize_with = "lenient_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub tags: Vec<ForumTag>,
+    /// A new post of this forum needs a tag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_tag: bool,
+}
+
+impl HasKind for Channel {
+    fn channel_kind(&self) -> ChannelKind {
+        self.kind
+    }
+}
+
+impl HasKind for LayoutChannel {
+    fn channel_kind(&self) -> ChannelKind {
+        self.kind
+    }
+}
+
+impl HasKind for InboxMention {
+    fn channel_kind(&self) -> ChannelKind {
+        self.channel_kind
+    }
 }
 
 impl Channel {
@@ -2354,6 +2412,9 @@ pub struct ChannelPatch {
     /// `Some("")` for none (GEL-186).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// Forums only (GEL-272).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_tag: Option<bool>,
 }
 
 /// A channel to create: what `POST /api/servers/{id}/channels` takes, and a
@@ -2368,6 +2429,9 @@ pub struct NewChannel {
     pub topic: Option<String>,
     pub user_limit: Option<u8>,
     pub audio_quality: AudioQuality,
+    /// A forum's (GEL-272).
+    pub require_tag: bool,
+    pub tags: ForumTagChanges,
 }
 
 /// A channel's two lists as create and update take them: who sees it
@@ -3084,6 +3148,9 @@ pub struct ForwardOrigin {
     /// As [`Channel::starter_key`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_starter_key: Option<String>,
+    /// The forum of a post (GEL-272), whose title is the channel's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_name: Option<String>,
     pub message_id: Uuid,
 }
 
@@ -3575,6 +3642,21 @@ pub struct SearchPage {
     pub total: Option<u32>,
     /// The words of these messages that matched, lower-cased.
     pub matched: Vec<String>,
+    /// The posts whose title matches (GEL-272), on the first page of a
+    /// search over a server or a forum.
+    #[serde(
+        default,
+        deserialize_with = "lenient_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub posts: Vec<PostCard>,
+    /// Where the hits are that were found in a post, by the post's id.
+    #[serde(
+        default,
+        deserialize_with = "lenient_default",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub places: std::collections::BTreeMap<Uuid, HitPlace>,
 }
 
 /// A pinned message (GEL-116).
@@ -3644,6 +3726,9 @@ pub struct SavedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_starter_key: Option<String>,
     pub channel_kind: ChannelKind,
+    /// As [`ForwardOrigin::forum_name`].
+    #[serde(default)]
+    pub forum_name: Option<String>,
     pub peer: Option<Author>,
 }
 
@@ -3749,6 +3834,9 @@ pub struct InboxMention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_starter_key: Option<String>,
     pub channel_kind: ChannelKind,
+    /// As [`ForwardOrigin::forum_name`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_name: Option<String>,
 }
 
 impl InboxMention {
@@ -3765,7 +3853,7 @@ impl InboxMention {
 /// `before` the last entry's `created_order`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MentionPage {
-    #[serde(deserialize_with = "lenient_list")]
+    #[serde(deserialize_with = "known_kinds")]
     pub mentions: Vec<InboxMention>,
     pub has_more: bool,
 }
@@ -3874,6 +3962,9 @@ pub enum ScheduledTarget {
         /// As [`Channel::starter_key`], beside the stored name.
         #[serde(default)]
         channel_starter_key: Option<String>,
+        /// As [`ForwardOrigin::forum_name`].
+        #[serde(default)]
+        forum_name: Option<String>,
     },
     Dm {
         /// `None` once the DM is gone.
@@ -3980,6 +4071,14 @@ pub struct ReadState {
     /// The flag of the channel's server setting (GEL-207): `@everyone` and
     /// `@here` alone are no mention.
     pub suppress_everyone: bool,
+    /// The forum of a post (GEL-272), and its title. In one the account
+    /// follows every unread reply counts as a mention.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub following: bool,
 }
 
 impl ReadState {
@@ -4129,6 +4228,8 @@ pub enum ReadTarget {
     Conversation(Uuid),
     Server(Uuid),
     Category(Uuid),
+    /// The posts of a forum the user follows (GEL-272).
+    Forum(Uuid),
     All(ReadScope),
 }
 
@@ -6069,6 +6170,28 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r: Option<RemovalReason>,
     },
+    /// The post `p` of the forum `c` is new or changed (GEL-272): fetch it
+    /// again. With `x` it was deleted.
+    #[serde(rename = "po")]
+    Post {
+        s: Uuid,
+        c: Uuid,
+        p: Uuid,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        x: bool,
+    },
+    /// The posts the account follows changed: fetch the unread rows.
+    #[serde(rename = "fp")]
+    FollowedPosts,
+    /// The message `d`, written or edited, names the account in a post
+    /// titled `t` of the forum `c` that it does not follow.
+    #[serde(rename = "mp")]
+    PostMention {
+        s: Uuid,
+        c: Uuid,
+        t: String,
+        d: serde_json::Value,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -6116,6 +6239,9 @@ pub struct EventFrame {
     pub d: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r: Option<i64>,
+    /// It came as `mp` (GEL-272): the server says that it names the account.
+    #[serde(skip)]
+    pub personal: bool,
 }
 
 impl EventFrame {
@@ -6141,14 +6267,17 @@ impl EventFrame {
 
     /// An edit event that mentions `me` for the first time (GEL-217).
     pub fn mentions_now(&self, me: Uuid) -> bool {
+        self.t == EventKind::E && self.names_now(me)
+    }
+
+    /// Its message was edited and names `me` since then.
+    pub(crate) fn names_now(&self, me: Uuid) -> bool {
         let me = me.to_string();
-        self.t == EventKind::E
-            && self
-                .d
-                .as_ref()
-                .and_then(|d| d.get("mentioned_now"))
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(me.as_str())))
+        self.d
+            .as_ref()
+            .and_then(|d| d.get("mentioned_now"))
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(me.as_str())))
     }
 
     /// The message of a create/edit event; `r` overrides `d.revision`.

@@ -116,6 +116,8 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
             Some(super::state::Dialog::RoleChoice(edit)) => server == Some(edit.server),
             Some(super::state::Dialog::Event(event)) => server == Some(event.server),
             Some(super::state::Dialog::Rules(reading)) => server == Some(reading.server),
+            Some(super::state::Dialog::NewPost(draft)) => server == Some(draft.server),
+            Some(super::state::Dialog::PostEdit(edit)) => server == Some(edit.server),
             Some(super::state::Dialog::NewMessage(_)) => dms,
             // A group's dialog stays on its page (GEL-311).
             Some(super::state::Dialog::Group(group)) => *route == Route::Dm(group.group),
@@ -367,7 +369,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             } => open_notifications(
                 &ctx,
                 match server {
-                    Some(server) => Target::channel(channel, server, name),
+                    Some(server) => Target {
+                        forum: app.client.with_state(|s| s.forum(channel).is_some()),
+                        ..Target::channel(channel, server, name)
+                    },
                     None => Target::dm(channel, name),
                 },
             ),

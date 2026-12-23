@@ -21,6 +21,7 @@ mod dm_sidebar;
 mod edges;
 pub mod events;
 pub mod first_steps;
+mod forum_tags;
 pub mod friends;
 pub mod groups;
 mod home;
@@ -51,6 +52,8 @@ pub(crate) mod status_editor;
 mod tests_density;
 #[cfg(test)]
 mod tests_events;
+#[cfg(test)]
+mod tests_forum_dialog;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
@@ -359,8 +362,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
         }
         Route::Channel(s, c) => {
+            // A post stands in the lists as its forum.
+            let listed = app.client.with_state(|state| state.listed_channel(c));
             if open {
-                channel_sidebar::show(ui, app, sidebar, s, Some(c), false);
+                channel_sidebar::show(ui, app, sidebar, s, Some(listed), false);
             }
             panel(ui, app);
             let voice_room = is_voice(app, c);
@@ -376,10 +381,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
             edges::members(ui, content, cols, beside);
             if beside {
-                members::show(ui, app, members_rect(content, cols), s, Some(c));
+                members::show(ui, app, members_rect(content, cols), s, Some(listed));
             } else if over {
                 over_page(ui, page, "gelabber-members-over", |ui, rect| {
-                    members::show(ui, app, rect, s, Some(c));
+                    members::show(ui, app, rect, s, Some(listed));
                 });
             }
         }
@@ -768,9 +773,10 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
                 _ => app.client.open_server_channel(*s, *c),
             }
             if first || kind.is_some() {
+                let listed = app.client.with_state(|st| st.listed_channel(*c));
                 state::remember(ui.ctx(), user, |m| {
                     m.place = Some(Place::Server(*s));
-                    m.channels.insert(*s, *c);
+                    m.channels.insert(*s, listed);
                     m.visit(*c);
                 });
             }
@@ -951,7 +957,8 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
         _ => None,
     };
     let current = match route {
-        Route::Channel(_, c) | Route::Dm(c) => Some(*c),
+        Route::Channel(_, c) => Some(app.client.with_state(|s| s.listed_channel(*c))),
+        Route::Dm(c) => Some(*c),
         _ => None,
     };
     if kind == Step::Server {

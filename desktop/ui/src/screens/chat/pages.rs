@@ -1,7 +1,9 @@
 use super::dm_note::DmNote;
+use super::forum::{self, chips};
 use super::mentions::{self, Member};
 use super::pane::Start;
 use super::start_note::StartNote;
+use super::writing::Writing;
 use super::{
     Closed, Conversation, DmPeer, GroupHead, chat_state, denied, ensure_workspace, notice,
     show_conversation,
@@ -10,7 +12,9 @@ use crate::app::AppCtx;
 use crate::theme::Theme;
 use egui::{Ui, pos2};
 use gelabber_client::store::conversation_call;
-use gelabber_client::{ChannelKind, Permission, Talk};
+use gelabber_client::{
+    Channel, ChannelKind, OpState, Permission, PostCard, ServerDetail, State, Timestamp,
+};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
@@ -46,82 +50,26 @@ fn server_conversation(
 ) -> bool {
     let chat = chat_state(ui.ctx());
     ensure_workspace(app.client, &mut chat.lock());
+    forum::before_opening(ui.ctx(), app.client, channel);
     app.client.open_server_channel(server, channel);
     let now = app.client.http().server_now();
-    let kind = if voice_chat.is_some() {
-        ChannelKind::Voice
-    } else {
-        ChannelKind::Text
-    };
     // None: the server is not loaded yet; Some(None): no such channel of
-    // that kind.
+    // that kind, and no post known here.
     let ctx = ui.ctx().clone();
     let conversation = app.client.with_state(|s| {
         let detail = s.detail(server)?;
-        let me = s.me().map(|u| u.id).unwrap_or_default();
-        let ch = detail
-            .channels
-            .iter()
-            .find(|c| c.id == channel && c.kind == kind);
-        let can = |p| detail.server.can(p);
-        // A preview of the server sends and changes nothing (GEL-110).
-        let preview = s.previewing(server);
-        // No message yet, and none older to load (GEL-103).
-        let empty = s
-            .messages(channel)
-            .is_none_or(|h| h.messages.is_empty() && h.pending.is_empty() && !h.has_more);
-        Some(ch.map(|ch| {
-            // A text channel's "Schreiben" list (GEL-92); a voice channel's
-            // list is about speaking, its chat follows `send_messages`.
-            let only_roles = match detail.talks_in(ch.id, me) {
-                Talk::Only(roles) if voice_chat.is_none() && can(Permission::SendMessages) => {
-                    Some(roles)
-                }
-                _ => None,
-            };
-            let writes = can(Permission::SendMessages) && only_roles.is_none();
-            // One's own timeout (GEL-113), rules to accept first (GEL-160)
-            // or waiting period (GEL-157) hold back writing and reacting.
-            let hold = crate::timeout::hold(&ctx, &detail.server, now);
-            let held = hold
-                .filter(|_| writes && !preview)
-                .map(|hold| crate::timeout::sentence(hold, now));
-            Conversation {
-                channel,
-                server: Some(server),
-                title: ch.name().to_owned(),
-                mention: '#',
-                start: Start::Channel {
-                    name: ch.name().to_owned(),
-                    voice: voice_chat.is_some(),
-                    note: StartNote::of(detail, ch, empty),
-                },
-                can_send: writes && !preview && held.is_none(),
-                only_roles,
-                held,
-                preview,
-                preview_writes: preview && writes,
-                can_react: detail.server.may_react() && !preview && hold.is_none(),
-                can_send_files: can(Permission::SendFiles) && !preview,
-                can_moderate: can(Permission::ManageMessages),
-                can_pin: detail.server.may_pin() && !preview,
-                can_ban: can(Permission::ModerateMembers) && !preview,
-                can_everyone: can(Permission::MentionEveryone),
-                // Names in drafts resolve against every member, role,
-                // channel and emoji.
-                members: mentions::server_members(detail),
-                emoji: detail.emoji.clone(),
-                peer: None,
-                group: None,
-                muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
-                mentionable: Member::with_nicknames(mentions::mentionable(detail, ch), s),
-                limited: ch.limited,
-                topic: ch.topic.clone().flatten(),
-                request: None,
-                closed: None,
-                voice_chat,
-            }
-        }))
+        let listed = |id: Uuid| detail.channels.iter().find(|c| c.id == id);
+        let post = s
+            .posts
+            .get(&channel)
+            .filter(|post| post.server_id == server);
+        // A post has its forum's rights, lists and notifications.
+        let ch = listed(post.map_or(channel, |post| post.forum_id));
+        let ch = ch.filter(|c| match voice_chat {
+            Some(_) => c.kind == ChannelKind::Voice,
+            None => matches!(c.kind, ChannelKind::Text | ChannelKind::Forum),
+        });
+        Some(ch.map(|ch| server_channel(&ctx, s, detail, ch, post, voice_chat, now)))
     });
     match conversation {
         // Not loaded yet: the page background, like MainSkeleton's, or the
@@ -151,6 +99,9 @@ fn server_conversation(
                 ))
             });
             match gone {
+                // Not in the list: it may be a post (GEL-272), which goes
+                // to its forum once it is deleted.
+                Some(_) if await_post(ui, app, server, channel) => {}
                 // A message link to a channel this account does not see (one
                 // limited to roles) says so, without its name (GEL-310).
                 Some(_) if denied(&mut chat.lock(), channel, ui.ctx().cumulative_frame_nr()) => {
@@ -164,6 +115,120 @@ fn server_conversation(
         Some(Some(c)) => return show_conversation(ui, app, c),
     }
     false
+}
+
+/// The conversation of `ch` in the server `detail`: its messages, the posts
+/// of a forum, the chat of a voice channel, or the `post` of the forum `ch`.
+fn server_channel(
+    ctx: &egui::Context,
+    s: &State,
+    detail: &ServerDetail,
+    ch: &Channel,
+    post: Option<&PostCard>,
+    voice_chat: Option<bool>,
+    now: Timestamp,
+) -> Conversation {
+    let channel = post.map_or(ch.id, |post| post.id);
+    let title = post.map_or(ch.name(), |post| &post.title).to_owned();
+    let can = |p| detail.server.can(p);
+    let writing = Writing::of(ctx, s, detail, ch, now);
+    let can_write = writing.can_write();
+    let preview = writing.preview;
+    let forum = (ch.kind == ChannelKind::Forum).then(|| ch.clone());
+    let closed = match post {
+        Some(post) => post.closed.then(|| Closed::Post {
+            may_open: can(Permission::ManageMessages) && !preview,
+        }),
+        None => forum.is_some().then_some(Closed::Forum),
+    };
+    // No message yet, and none older to load (GEL-103).
+    let empty = s
+        .messages(channel)
+        .is_none_or(|h| h.messages.is_empty() && h.pending.is_empty() && !h.has_more);
+    Conversation {
+        channel,
+        server: Some(detail.server.id),
+        title: title.clone(),
+        start: match post {
+            Some(post) => Start::Post {
+                title,
+                tags: chips::labels(&ch.tags, &post.tag_ids),
+            },
+            None => Start::Channel {
+                name: title,
+                voice: voice_chat.is_some(),
+                note: StartNote::of(detail, ch, empty),
+            },
+        },
+        can_send: can_write && !matches!(closed, Some(Closed::Post { .. })),
+        can_edit: can_write,
+        only_roles: writing.only_roles,
+        held: writing.held,
+        preview,
+        preview_writes: preview && writing.writes,
+        can_react: detail.server.may_react() && !preview && !writing.on_hold,
+        can_send_files: can(Permission::SendFiles) && !preview,
+        can_moderate: can(Permission::ManageMessages),
+        can_pin: detail.server.may_pin() && !preview,
+        can_ban: can(Permission::ModerateMembers) && !preview,
+        can_everyone: can(Permission::MentionEveryone),
+        // Names in drafts resolve against every member, role, channel and
+        // emoji.
+        members: mentions::server_members(detail),
+        emoji: detail.emoji.clone(),
+        peer: None,
+        group: None,
+        muted: s.read.get(&ch.id).is_some_and(|r| r.is_muted(now)),
+        mentionable: Member::with_nicknames(mentions::mentionable(detail, ch), s),
+        limited: ch.limited,
+        topic: ch.topic.clone().flatten().filter(|_| post.is_none()),
+        request: None,
+        closed,
+        forum,
+        post: post.cloned(),
+        voice_chat,
+    }
+}
+
+/// `channel`, which the server does not list, while it may be a post: the
+/// page waits for the answer, or says that it could not be loaded. A post
+/// that is gone leads to its forum. False for what is no post.
+fn await_post(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) -> bool {
+    let op = gelabber_client::post_op(channel);
+    let (forums, forum, asked, failed_before) = app.client.with_state(|s| {
+        let forum = s
+            .gone_posts
+            .get(&channel)
+            .copied()
+            .filter(|id| s.forum(*id).is_some());
+        // A v0.31 server has no posts (remove in v0.33).
+        let forums = s.detail(server).is_some_and(|d| d.forums);
+        (forums, forum, s.op(&op).cloned(), s.failures(&op) > 0)
+    });
+    if let Some(forum) = forum {
+        app.nav.replace(&format!("/s/{server}/c/{forum}"));
+        return true;
+    }
+    let pending = match asked {
+        _ if !forums => return false,
+        Some(OpState::Failed(error)) if error.is_gone() => return false,
+        // It is a post of another server, or of a forum that is gone or no
+        // longer visible.
+        Some(OpState::Done) => return false,
+        Some(OpState::Failed(_)) => Some(false),
+        _ => failed_before.then_some(true),
+    };
+    let page = ui.max_rect();
+    ui.painter()
+        .rect_filled(page, 0.0, Theme::of(ui.ctx()).c.bg);
+    if let Some(pending) = pending {
+        let at = page.min + egui::vec2(24.0, 24.0);
+        let message = gelabber_i18n::forums::post_failed();
+        if notice::load_error(ui, at, page.width() - 48.0, message, pending) {
+            app.client.load_post(channel);
+        }
+    }
+    true
 }
 
 /// A group of friends (GEL-311): as a DM, with every member to mention and
@@ -196,9 +261,9 @@ fn group_conversation(
         channel: group.id,
         server: None,
         title: title.clone(),
-        mention: '@',
         start: Start::Group { name: title },
         can_send: true,
+        can_edit: true,
         only_roles: None,
         held: None,
         preview: false,
@@ -222,6 +287,8 @@ fn group_conversation(
         topic: None,
         request: None,
         closed: None,
+        forum: None,
+        post: None,
         voice_chat: None,
     }
 }
@@ -277,7 +344,6 @@ fn conversation(ui: &mut Ui, app: &mut AppCtx, channel: Uuid, voice_chat: Option
             server: None,
             // The header calls them by the viewer's nickname (GEL-313).
             title: s.display_name(dm.peer.id, &name).to_owned(),
-            mention: '@',
             start: Start::Dm {
                 id: dm.peer.id,
                 name: name.clone(),
@@ -285,6 +351,7 @@ fn conversation(ui: &mut Ui, app: &mut AppCtx, channel: Uuid, voice_chat: Option
                 note: DmNote::of(s, dm, empty, waving, today),
             },
             can_send: open && !full,
+            can_edit: open && !full,
             only_roles: None,
             held: full.then(|| gelabber_i18n::friends::bar_outgoing_full(dm.peer.shown_name())),
             preview: false,
@@ -317,6 +384,8 @@ fn conversation(ui: &mut Ui, app: &mut AppCtx, channel: Uuid, voice_chat: Option
             } else {
                 None
             },
+            forum: None,
+            post: None,
             voice_chat: None,
         })
         .map(|c| (c, empty))

@@ -55,6 +55,7 @@ fn what_changes_a_pin_reads_the_open_list_again() {
             i: Some(Uuid::from_u128(message)),
             d: None,
             r: None,
+            personal: false,
         })
     };
     // Another conversation's pins are read when it opens.

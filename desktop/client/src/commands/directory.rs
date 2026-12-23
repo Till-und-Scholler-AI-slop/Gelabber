@@ -183,6 +183,8 @@ impl Client {
             self.write_in(epoch, |s| {
                 s.replace_read_states(rows);
             });
+            // The rows say which posts the account follows.
+            self.sync_topics();
         }
     }
 

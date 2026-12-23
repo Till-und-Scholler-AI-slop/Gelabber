@@ -111,13 +111,17 @@ impl Client {
                 self.flush_outbox();
             }
             GatewayEvent::Event(event) => {
-                let (removed, created, closed, reread_dms) = self.write(|s| {
+                let (removed, created, closed, reread_dms, quiet) = self.write(|s| {
+                    // An open post the account does not follow: only a
+                    // mention in it is said (`mp`).
+                    let quiet = event.c.is_some_and(|c| s.unfollowed(c));
                     let reread_dms = s.patch_dm_list(&event);
                     // The channel on screen was deleted (GEL-278); one the
                     // user lost access to is not.
-                    let closed = event
-                        .deleted_channel()
-                        .filter(|c| s.view.server == Some(event.s) && s.view.channel == Some(*c));
+                    let closed = event.deleted_channel().filter(|c| {
+                        let open = s.view.channel.map(|open| s.listed_channel(open));
+                        s.view.server == Some(event.s) && open == Some(*c)
+                    });
                     let removed = s.apply_event(&event);
                     let me = s.me().map(|u| u.id);
                     // Server-topic `c` events are member joins and leaves,
@@ -127,8 +131,9 @@ impl Client {
                         .and_then(|me| event.announced(me))
                         // Someone blocked raises nothing, not even a
                         // mention (#565), nor does a line of the server's.
-                        .filter(|m| !s.blocks_user(m.author.id) && m.system.is_none());
-                    (removed, created, closed, reread_dms)
+                        .filter(|m| !quiet && !s.blocks_user(m.author.id) && m.system.is_none())
+                        .filter(|m| s.announces(m));
+                    (removed, created, closed, reread_dms, quiet)
                 });
                 if reread_dms {
                     self.run(
@@ -173,6 +178,7 @@ impl Client {
                     self.notify(Notice::Message {
                         server: event.s,
                         message: Box::new(message),
+                        personal: event.personal,
                     });
                 }
                 // An edit or a delete of a message the pin list shows.
@@ -188,9 +194,8 @@ impl Client {
                 self.shared_event(&event);
                 self.events_event(&event);
                 self.schedule_unread_refresh();
-                let tap = self.inner.event_tap.read().clone();
-                if let Some(tap) = tap {
-                    tap(&event);
+                if !quiet {
+                    self.tap(&event);
                 }
             }
             GatewayEvent::Gap(_) => self.schedule_recovery(false),
@@ -391,6 +396,9 @@ impl Client {
                 });
             }),
             ServerFrame::EventNews { n } => self.write(|s| s.event_notices.push(n)),
+            ServerFrame::Post { c, p, x, .. } => self.post_changed(c, p, x),
+            ServerFrame::FollowedPosts => self.followed_posts_changed(),
+            ServerFrame::PostMention { s, c, t, d } => self.post_mention(s, c, t, d),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             ServerFrame::VoiceRemoved { s, c, to, r } => self.voice_removed(s, c, to, r),
             _ => {}
@@ -597,7 +605,18 @@ impl Client {
             r.as_ref()
                 .map_or_else(|e| e.is_gone() || e.code() == "server_blocked", |_| true)
         });
-        let visible = self.with_state(|s| s.view.channel);
+        let (visible, forum, post) = self.with_state(|s| {
+            let forum = s.view.channel.filter(|c| s.forum(*c).is_some());
+            let post = s.view.channel.filter(|c| s.posts.contains_key(c));
+            (s.view.channel.filter(|_| forum.is_none()), forum, post)
+        });
+        // Nobody repeats a `po` that was missed.
+        if let Some(forum) = forum {
+            self.reload_posts(forum);
+        }
+        if let Some(post) = post {
+            self.load_post(post);
+        }
         if let Some(channel) = visible {
             // A pin's frame has no number to miss: read them again.
             self.load_pins(channel);
