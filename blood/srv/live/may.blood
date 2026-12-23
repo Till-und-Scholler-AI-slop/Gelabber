@@ -1,60 +1,73 @@
-/// The one place that knows who may do what.
+/// The one place that knows who may do what. The rules themselves are in `pkg rights`; this finds the
+/// person and the place they are about.
 namespace srv.live
 
-@derive(Copy, Eq, Show)
-pub enum What {
-    See
-    /// Write into a room.
-    Write
-    /// Delete what others wrote.
-    Moderate
-    /// Change the server and its rooms.
-    Manage
-}
-
-@derive(Eq, Show)
-pub enum Place { Server(model.Id<model.Server>), Room(model.Id<model.Room>) }
-
-/// Members see and write, the owner may do everything.
-pub fn may(w: World, who: model.Id<model.User>, what: What, place: Place) -> bool {
-    let kind: Option<model.RoomKind> = .None
-    let server = match place {
-        .Server(id) => id
-        .Room(id) => {
-            let .Some(r) = w.rooms.get_view(id) else { return false }
-            kind = .Some(r.kind)
-            r.server ?? return false
-        }
-    }
-    let .Some(c) = w.servers.get_view(server) else { return false }
-    if !c.members.contains(who) { return false }
-    match what {
-        .See => true
-        .Write => kind is .Some(.Text | .Voice)
-        .Moderate | .Manage => c.server.owner == who
-    }
-}
-
-/// Refuses with `Missing` where even seeing is not allowed, so that nobody learns what exists.
-pub fn need(w: World, who: Actor, what: What, place: Place) fails { model.Refusal } {
-    if !may(w, who.user, .See, place) { fail .Missing }
-    if !may(w, who.user, what, place) { fail .Forbidden }
-}
-
-/// What somebody may do in the call of a room. A refusal says why they may not be in it.
-pub fn seat_rights(w: World, who: model.Id<model.User>, room: model.Id<model.Room>, _now_ms: i64) -> model.Call.Rights fails { model.Refusal } {
+/// What decides about a person in a room. Whatever they may not see is `Missing`, like something
+/// that does not exist.
+pub fn access(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) -> rights.Access fails { model.Refusal } {
     let .Some(r) = w.rooms.get_view(room) else { fail .Missing }
-    if !may(w, who, .See, .Room(room)) { fail .Missing }
-    if !(r.kind is .Voice) { fail .Denied(.WrongRoom) }
-    model.Call.Rights {}
+    let .Some(server) = r.server else { fail .Missing }
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let .Some(s) = c.members.get_view(user) else { fail .Missing }
+    let ruled = if r.kind == .Post { r.parent ?? room } else { room }
+    let .Some(rule) = w.rules.get_view(ruled) else { fail .Missing }
+    let a = if r.kind == .Post { s.is.post_access(rule) } else { s.is.access(rule) }
+    if r.kind == .Category { a.sees = w.rooms_seen(user, server).any({ x => x.id == room }) }
+    if !a.sees { fail .Missing }
+    a
+}
+
+/// The id at which a room begins for somebody. Without the right to read the history, messages from
+/// before they came do not exist for them.
+pub fn first_seen(a: rights.Access) -> i64 { model.first_id<model.Message>(a.history_from_ms).n }
+
+/// Refuses unless this person may do it in the room.
+pub fn need_room(w: World, who: Actor, room: model.Id<model.Room>, action: rights.Action) -> rights.Access needs { std.sys.Clock } fails { model.Refusal } {
+    let a = access(w, who.user, room)?
+    a.check(action, now_ms())?
+    a
+}
+
+/// What a person is on a server. For everybody else the server does not exist.
+pub fn seat_of(w: World, user: model.Id<model.User>, server: model.Id<model.Server>) -> rights.Member fails { model.Refusal } {
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let .Some(s) = c.members.get_view(user) else { fail .Missing }
+    s.is.clone()
+}
+
+/// Refuses unless this person may do it with the server.
+pub fn need_server(w: World, who: Actor, server: model.Id<model.Server>, action: rights.ServerAction) -> rights.Member needs { std.sys.Clock } fails { model.Refusal } {
+    let m = seat_of(w, who.user, server)?
+    m.check(action, now_ms())?
+    m
+}
+
+pub fn sees(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) -> bool {
+    let a: Option<rights.Access> = try access(w, user, room)
+    a is .Some(_)
+}
+
+pub fn is_member(w: World, user: model.Id<model.User>, server: model.Id<model.Server>) -> bool {
+    match w.servers.get_view(server) { .Some(c) => c.members.contains(user), .None => false }
+}
+
+/// What somebody who sits in the call of a room may do there. A refusal says why they may not be in it.
+pub fn seat_rights(w: World, who: model.Id<model.User>, room: model.Id<model.Room>, now_ms: i64) -> model.Call.Rights fails { model.Refusal } {
+    let may = access(w, who, room)?.seat(now_ms)?
+    let quality = match w.rooms.get_view(room) { .Some(r) => r.quality, .None => model.Call.Quality.Standard }
+    model.Call.Rights { hear: may.hears, speak: may.speaks, open_mic: may.open_mic, camera: may.camera, live: may.live, voice_most: quality.voice_most() }
 }
 
 priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
     match audience {
         .Everyone => true
         .User(id) => who == id
-        .Room(id) => may(w, who, .See, .Room(id))
-        .Server(id) => may(w, who, .See, .Server(id))
+        .Room(id) => sees(w, who, id)
+        .Server(id) => is_member(w, who, id)
+        .Holders { server, any } => {
+            let m: Option<rights.Member> = try seat_of(w, who, server)
+            m is .Some(x) && !x.held.both(any).is_empty()
+        }
         .Near(id) => who == id || w.servers.values_view().any({ c => c.members.contains(id) && c.members.contains(who) })
     }
 }

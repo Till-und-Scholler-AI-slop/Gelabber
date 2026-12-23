@@ -1,0 +1,28 @@
+/// From what the server stores, and tells its clients, to the values that decide. Server and client
+/// both come this way, so a button and the command behind it agree.
+namespace rights
+
+pub fn Server.of(s: model.Server, b: model.Board) -> Server {
+    Server {
+        owner: s.owner, base: b.base, roles: b.roles.clone(), closed: b.safety.closed, has_rules: b.safety.has_rules
+        away: if b.away is .Some(a) { .Some(a.room) } else { .None }
+        wait_ms: b.safety.wait_ms, account_age_ms: b.safety.account_age_ms
+    }
+}
+
+/// `hold` as far as the one who asks knows it.
+pub fn Server.member_of(s: Server, m: model.Member, hold: model.Hold, bot: bool) -> Member {
+    s.member(MemberFacts {
+        user: m.user, bot, roles: m.roles.clone(), joined_ms: m.joined_ms, account_ms: m.user.made_ms()
+        accepted_rules: !hold.rules_open, timeout_until_ms: hold.timeout_until_ms, muted: m.muted, deafened: m.deafened
+    })
+}
+
+pub fn Server.room_of(s: Server, r: model.Room) -> Room {
+    Room { kind: r.kind, seen_by: s.list_of(r.seen_by), used_by: s.list_of(r.used_by), away: s.away == .Some(r.id), limit: std.num.max(r.most, 0).to_u64() }
+}
+
+priv fn Server.list_of(s: Server, a: Option<model.Admits>) -> List {
+    let .Some(list) = a else { return List {} }
+    List.only(s.set_of(list.roles), list.people.clone())
+}

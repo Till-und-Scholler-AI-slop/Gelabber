@@ -4,25 +4,24 @@ priv fn renamed(s: Stage, name: str) -> model.Event {
     .Server(.Changed(model.Server { id: s.server, name: name.clone(), owner: s.till.user }))
 }
 
-priv fn refusal(w: World, who: Actor, place: Place) -> Option<model.Refusal> {
-    let got = try need(w, who, .Manage, place)
-    got.err()
-}
+priv fn manages(w: World, who: Actor, server: model.Id<model.Server>) -> Result<rights.Member, model.Refusal> needs { std.sys.Clock } { try need_server(w, who, server, .Manage) }
 
-test "members see and write, only the owner manages, and others see nothing" {
+test "SRV-253 what somebody may not see looks like what does not exist, and what they see says what is missing" {
     provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
         let s = Stage.open([])?
         let w = s.world
-        for place in [Place.Server(s.server), Place.Room(s.text)] {
-            assert may(w, s.till.user, .Manage, place) && may(w, s.till.user, .Moderate, place)
-            assert may(w, s.rafi.user, .See, place) && !may(w, s.rafi.user, .Manage, place) && !may(w, s.rafi.user, .Moderate, place)
-            assert !may(w, s.eva.user, .See, place)
-        }
-        assert may(w, s.rafi.user, .Write, .Room(s.text)) && !may(w, s.eva.user, .Write, .Room(s.text))
-        assert refusal(w, s.till, .Server(s.server)) == .None
-        assert refusal(w, s.rafi, .Server(s.server)) == .Some(.Forbidden)
-        assert refusal(w, s.eva, .Server(s.server)) == .Some(.Missing)
-        assert !may(w, s.till.user, .See, .Room(model.Id<model.Room> { n: 5 }))
+        assert manages(w, s.till, s.server).is_ok()
+        assert manages(w, s.rafi, s.server) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert manages(w, s.eva, s.server) == .Err(.Missing)
+        assert manages(w, s.till, model.Id<model.Server> { n: 5 }) == .Err(.Missing)
+        assert (try need_room(w, s.rafi, s.text, .Write(rights.Letter {}))).is_ok()
+        assert (try need_room(w, s.rafi, s.text, .ManageRoom)) == .Err(.Denied(.Lacks(.ManageChannels)))
+        assert (try need_room(w, s.eva, s.text, .See)) == .Err(.Missing)
+        assert (try need_room(w, s.till, model.Id<model.Room> { n: 5 }, .See)) == .Err(.Missing)
+        // Hidden from a member it is missing too, and for a moderator without the right to see it as well.
+        s.limit(s.text, [], [])?
+        assert (try need_room(s.world, s.rafi, s.text, .ManageRoom)) == .Err(.Missing)
+        assert (try need_room(s.world, s.till, s.text, .ManageRoom)).is_ok()
     }
 }
 
@@ -31,7 +30,7 @@ test "nobody writes into a category" {
         let s = Stage.open([])?
         let id: model.Id<model.Room> = s.world.new_id()
         s.world.put_room(model.Room { id, kind: .Category, name: "Voice channels", server: .Some(s.server) })?
-        assert may(s.world, s.till.user, .See, .Room(id)) && !may(s.world, s.till.user, .Write, .Room(id))
+        assert sees(s.world, s.till.user, id) && (try need_room(s.world, s.till, id, .Write(rights.Letter {}))) == .Err(.Denied(.WrongRoom))
     }
 }
 
@@ -86,7 +85,7 @@ test "a command that fails leaves nothing in the database, in memory or with oth
 test "a new start reads the same community, and its ids go on growing when the clock stepped back" {
     provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
         let s = Stage.open([])?
-        std.sys.Clock.Test.advance(std.time.nanos((EPOCH_MS + 7_200_000).to_u64() * 1_000_000))
+        std.sys.Clock.Test.advance(std.time.nanos((model.EPOCH_MS + 7_200_000).to_u64() * 1_000_000))
         for kind in [model.RoomKind.Forum, .Post, .Category, .Direct, .Group] {
             let id: model.Id<model.Room> = s.world.new_id()
             s.world.put_room(model.Room { id, kind, name: "x", server: .Some(s.server), place: id.n })?
@@ -97,7 +96,7 @@ test "a new start reads the same community, and its ids go on growing when the c
             let again = World.open(Settings {})?
             assert again.rooms_of(s.server) == s.world.rooms_of(s.server)
             assert again.people_of([s.eva.user, s.till.user, s.eva.user]) == s.world.people_of([s.eva.user, s.till.user])
-            assert may(again, s.rafi.user, .See, .Room(s.text)) && !may(again, s.eva.user, .See, .Room(s.text))
+            assert sees(again, s.rafi.user, s.text) && !sees(again, s.eva.user, s.text)
             let next: model.Id<model.Room> = again.new_id()
             assert next.n == last.n + 1
         }

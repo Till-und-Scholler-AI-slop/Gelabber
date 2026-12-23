@@ -35,7 +35,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
 }
 
 priv fn send(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>, text: str, files: Vec<model.Id<model.File>>) -> model.Message needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    srv.live.need(w, who, .Write, .Room(room))?
+    let _ = srv.live.need_room(w, who, room, .Write(rights.Letter { files: !files.is_empty() }))?
     if store.made_before(who.user, key)? is .Some(made) {
         // Deleted meanwhile, or the key belongs to something else.
         let .Some(m) = find(model.Id<model.Message> { n: made })? else { fail .Bad { field: .Key, why: .Taken } }
@@ -57,14 +57,14 @@ priv fn send(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.I
 /// A message this person may see. Everything else is missing for them.
 priv fn seen(w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Message>) -> model.Message needs { sql.Db } fails { sql.Error, model.Refusal } {
     let .Some(m) = find(id)? else { fail .Missing }
-    srv.live.need(w, who, .See, .Room(m.room))?
+    let a = srv.live.access(w, who.user, m.room)?
+    if id.n < srv.live.first_seen(a) { fail .Missing }
     m
 }
 
 priv fn edit(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Message>, text: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let old = seen(w, who, id)?
-    if old.author != who.user { fail .Forbidden }
-    srv.live.need(w, who, .Write, .Room(old.room))?
+    let _ = srv.live.need_room(w, who, old.room, .Edit { yours: old.author == who.user, fixed: false })?
     let clean = model.Message.clean(text, old.files.len())?
     if clean == old.text { return }
     let now = srv.live.now_ms()
@@ -72,9 +72,9 @@ priv fn edit(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Mess
     w.tell(.Room(old.room), .Message(.Edited(model.Message { text: clean, edited_ms: .Some(now), ..old })))
 }
 
-priv fn delete(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error, model.Refusal } {
+priv fn delete(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Message>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let old = seen(w, who, id)?
-    if old.author != who.user { srv.live.need(w, who, .Moderate, .Room(old.room))? }
+    let _ = srv.live.need_room(w, who, old.room, .Delete { yours: old.author == who.user })?
     let _ = sql"DELETE FROM messages WHERE id = $id".exec()?
     store.drop_files(old.room, id)?
     w.tell(.Room(old.room), .Message(.Deleted { room: old.room, id }))

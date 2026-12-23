@@ -153,3 +153,341 @@ test "a refused command gives and takes no seat, and who signs out leaves the ca
         assert s.world.sittings().is_empty() && s.world.take_call_orders() == [.Remove { seat: mine.id, why: .Removed }]
     }
 }
+
+priv fn rights_of(s: srv.live.Stage, who: srv.live.Actor) -> model.Call.Rights { s.world.sittings_of(who.user)[0].rights }
+
+/// Changes the room of the stage's server.
+priv fn arrange_as(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>, most: i64, quality: model.Call.Quality) -> bool needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    ask(mut s, who, .Arrange { room, most, quality })? is .Yes(.Done)
+}
+
+priv fn add_voice(mut s: srv.live.Stage, name: str) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let room = model.Room { id: s.world.new_id(), kind: .Voice, name: name.clone(), server: .Some(s.server), place: 9 }
+    s.world.act<()>(.None) { mut w => w.put_room(room)? }?
+    let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+    for who in [till, rafi, eva] { let _ = s.heard(who) catch { std.json.Bad { .. } => [] } }
+    room.id
+}
+
+test "VOX-003 a full channel takes nobody else, but who is in it, moderators and who is brought there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice, text, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice, s.text, s.server)
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, 1)? }?
+        assert (try arrange_as(mut s, rafi, voice, 1, .Standard)) == .Err(.Denied(.Lacks(.ManageChannels)))
+        for wrong in [-1i64, 100] { assert (try arrange_as(mut s, till, voice, wrong, .Standard)) == .Err(.Bad { field: .Limit, why: .Wrong }) }
+        assert (try arrange_as(mut s, till, text, 1, .Standard)) == .Err(.Denied(.WrongRoom))
+        assert arrange_as(mut s, till, voice, 1, .Standard)?
+        let first = sit(mut s, rafi, voice)?
+        let other = add_voice(mut s, "Küche")?
+        let before = sit(mut s, eva, other)?
+        assert (try seat(mut s, eva, voice, .Some(before.id), false)) == .Err(.Denied(.RoomFull))
+        // The call that she had goes on.
+        assert s.world.sittings_of(eva.user)[0].seat == before
+        let phone = srv.live.Actor { user: rafi.user, sign_in: model.Id<model.Account.SignIn> { n: 77 } }
+        let _ = sit(mut s, phone, voice)?
+        // Till owns the server.
+        let _ = sit(mut s, till, voice)?
+        let _ = ask(mut s, till, .Fetch { user: eva.user, room: voice })?
+        let _ = seat(mut s, eva, voice, .Some(before.id), false)?
+        assert s.world.people_in(voice).len() == 3
+        // A lower limit sends nobody away.
+        second(mut s)?
+        assert s.world.people_in(voice).len() == 3 && s.world.sitting(first.id).is_some()
+    }
+}
+
+test "VOX-004 a member in a timeout, before the rules or in the waiting time joins no call and is told until when" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, voice, server) = (s.rafi.clone(), s.voice, s.server)
+        let until = srv.live.now_ms() + 60_000
+        s.world.act<()>(.None) { mut w => w.put_timeout(server, rafi.user, until)? }?
+        assert (try seat(mut s, rafi, voice, .None, false)) == .Err(.Denied(.TimedOut { until_ms: until }))
+        std.sys.Clock.Test.advance(std.time.nanos(61_000_000_000))
+        let mine = sit(mut s, rafi, voice)?
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let board = c.board.clone()
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { safety: model.Safety { has_rules: true }, ..board.clone() })? }?
+        // The call that runs goes on, and its seat may be renewed.
+        second(mut s)?
+        assert s.world.sitting(mine.id).is_some()
+        let _ = ask(mut s, rafi, .Leave { seat: mine.id })?
+        assert (try seat(mut s, rafi, voice, .None, false)) == .Err(.Denied(.Rules))
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { safety: model.Safety { wait_ms: 1_000_000_000_000 }, ..board.clone() })? }?
+        assert (try seat(mut s, rafi, voice, .None, false)) is .Err(.Denied(.Waiting { until_ms })) && until_ms > srv.live.now_ms()
+    }
+}
+
+test "SRV-067 who loses a right loses it in the call at once, and who no longer sees the channel is cut off" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, voice, server) = (s.rafi.clone(), s.voice, s.server)
+        let mine = sit(mut s, rafi, voice)?
+        let _ = s.world.take_call_orders()
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let board = c.board.clone()
+        for (flag, less) in [(model.Flag.Speak, model.Call.Rights { speak: false, open_mic: false }), (.Camera, model.Call.Rights { camera: false }), (.GoLive, model.Call.Rights { live: false })] {
+            s.world.act<()>(.None) { mut w => w.put_board(model.Board { base: board.base.minus(model.Flags.of([flag])), ..board.clone() })? }?
+            assert s.world.take_call_orders() == [.Change { seat: mine.id, rights: less }]
+            s.world.act<()>(.None) { mut w => w.put_board(board)? }?
+            assert s.world.take_call_orders() == [.Change { seat: mine.id, rights: model.Call.Rights {} }]
+        }
+        // The list of who speaks here counts like a right.
+        let .Some(room) = s.world.rooms.get_cloned(voice) else { assert false }
+        s.world.act<()>(.None) { mut w => w.put_room(model.Room { used_by: .Some(model.Admits {}), ..room.clone() })? }?
+        assert rights_of(s, rafi) == model.Call.Rights { speak: false, open_mic: false }
+        s.world.act<()>(.None) { mut w => w.put_room(room)? }?
+        let _ = s.world.take_call_orders()
+        s.limit(voice, [], [])?
+        assert s.world.take_call_orders() == [.Remove { seat: mine.id, why: .Removed }] && s.world.sittings().is_empty()
+        s.world.act<()>(.None) { mut w => w.put_room(room)? }?
+        let again = sit(mut s, rafi, voice)?
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { base: board.base.minus(model.Flags.of([.JoinVoice])), ..board.clone() })? }?
+        assert s.world.take_call_orders() == [.Remove { seat: again.id, why: .Removed }]
+        s.world.act<()>(.None) { mut w => w.put_board(board)? }?
+        // Leaving the server, or being made to, ends the call too.
+        let last = sit(mut s, rafi, voice)?
+        s.world.act<()>(.None) { mut w => w.drop_member(server, rafi.user)? }?
+        assert s.world.take_call_orders() == [.Remove { seat: last.id, why: .Removed }]
+    }
+}
+
+test "somebody who begins to see a channel learns of the call in it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice, s.server)
+        let .Some(room) = s.world.rooms.get_cloned(voice) else { assert false }
+        s.limit(voice, [], [])?
+        let _ = sit(mut s, till, voice)?
+        let _ = s.heard(rafi)?
+        s.world.act<()>(.None) { mut w => w.put_room(room)? }?
+        let runs = s.world.call_in(voice)
+        let got = s.heard(rafi)?
+        assert got.len() == 2 && got[0] is .Server(.Room(_)) && got[1] is .Call(.Now(c)) && runs is .Some(r) && c == r
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, 1)? }?
+        assert s.heard(eva)?.any({ e => e is .Call(.Now(_)) })
+    }
+}
+
+test "VOX-184 a moderator ends the calls of a member, and only of one below" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice, server) = (s.till.clone(), s.rafi.clone(), s.voice, s.server)
+        assert (try ask(mut s, till, .Remove { server, user: rafi.user })) == .Err(.Missing)
+        let phone = srv.live.Actor { user: rafi.user, sign_in: model.Id<model.Account.SignIn> { n: 77 } }
+        let a = sit(mut s, rafi, voice)?
+        let b = sit(mut s, phone, voice)?
+        let _ = sit(mut s, till, voice)?
+        assert (try ask(mut s, rafi, .Remove { server, user: till.user })) == .Err(.Denied(.Lacks(.ModerateMembers)))
+        let _ = s.role("Mod", [.ModerateMembers], [rafi.clone()])?
+        assert (try ask(mut s, rafi, .Remove { server, user: till.user })) == .Err(.Denied(.TheOwner))
+        let _ = ask(mut s, till, .Remove { server, user: rafi.user })?
+        assert s.world.take_call_orders() == [.Remove { seat: a.id, why: .Moderator }, .Remove { seat: b.id, why: .Moderator }]
+        assert s.world.people_in(voice).len() == 1
+    }
+}
+
+test "VOX-185 a moderator brings a member into another channel, where the member may be" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice, text) = (s.till.clone(), s.rafi.clone(), s.voice, s.text)
+        let mine = sit(mut s, rafi, voice)?
+        let other = add_voice(mut s, "Küche")?
+        assert (try ask(mut s, till, .Fetch { user: rafi.user, room: text })) == .Err(.Denied(.WrongRoom))
+        assert (try ask(mut s, rafi, .Fetch { user: till.user, room: other })) == .Err(.Denied(.Lacks(.ModerateMembers)))
+        let _ = ask(mut s, till, .Fetch { user: rafi.user, room: other })?
+        assert s.heard(rafi)? == [.Call(.Go { seat: mine.id, room: other, why: .Moderator })]
+        let there = seat(mut s, rafi, other, .Some(mine.id), false)?
+        news(mut s, .Joined(there.clone()))?
+        assert s.world.people_in(voice).is_empty() && s.world.people_in(other).contains(rafi.user)
+        // A device that does not follow is cut off, so that nobody stays where they were taken from.
+        let _ = ask(mut s, till, .Fetch { user: rafi.user, room: voice })?
+        std.sys.Clock.Test.advance(std.time.nanos(9_000_000_000))
+        second(mut s)?
+        assert s.world.sitting(there.id).is_some()
+        std.sys.Clock.Test.advance(std.time.nanos(2_000_000_000))
+        second(mut s)?
+        assert s.world.sittings().is_empty()
+        // Where the member may not be, nobody brings them.
+        s.limit(other, [], [])?
+        let _ = sit(mut s, rafi, voice)?
+        assert (try ask(mut s, till, .Fetch { user: rafi.user, room: other })) == .Err(.Missing)
+    }
+}
+
+test "a moderator's mute and deafening hold in every call, and after leaving the server" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice, server) = (s.till.clone(), s.rafi.clone(), s.voice, s.server)
+        assert (try ask(mut s, rafi, .Silence { server, user: till.user, muted: true, deafened: false })) == .Err(.Denied(.Lacks(.ModerateMembers)))
+        let mine = sit(mut s, rafi, voice)?
+        let _ = s.world.take_call_orders()
+        let _ = ask(mut s, till, .Silence { server, user: rafi.user, muted: true, deafened: false })?
+        let muted = model.Call.Rights { speak: false, open_mic: false }
+        // The media thread refuses the microphone; a Live goes on.
+        assert s.world.take_call_orders() == [.Change { seat: mine.id, rights: muted }]
+        let _ = ask(mut s, rafi, .Leave { seat: mine.id })?
+        let _ = sit(mut s, rafi, voice)?
+        assert rights_of(s, rafi) == muted
+        s.world.act<()>(.None) { mut w => w.drop_member(server, rafi.user)? }?
+        s.world.act<()>(.None) { mut w => w.put_member(server, rafi.user, 5)? }?
+        let _ = sit(mut s, rafi, voice)?
+        assert rights_of(s, rafi) == muted
+        let _ = ask(mut s, till, .Silence { server, user: rafi.user, muted: false, deafened: true })?
+        assert rights_of(s, rafi) == model.Call.Rights { hear: false }
+        let _ = ask(mut s, till, .Silence { server, user: rafi.user, muted: false, deafened: false })?
+        assert rights_of(s, rafi) == model.Call.Rights {}
+    }
+}
+
+test "VOX-192 people in a call write a line about it that ends with the call" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        assert (try ask(mut s, rafi, .SetStatus { room: voice, text: "Hallo" })) is .Err(_)
+        let mine = sit(mut s, rafi, voice)?
+        let _ = s.heard(till)?
+        let _ = ask(mut s, rafi, .SetStatus { room: voice, text: "  Wir spielen  " })?
+        assert s.heard(till)?.any({ e => e is .Call(.Now(c)) && c.status == "Wir spielen" })
+        assert start(s.world, till).calls[0].status == "Wir spielen"
+        assert (try ask(mut s, rafi, .SetStatus { room: voice, text: "x".repeat(101) })) == .Err(.Bad { field: .Text, why: .Long })
+        for i in 0..4 { let _ = ask(mut s, rafi, .SetStatus { room: voice, text: "Runde $i" })? }
+        assert (try ask(mut s, rafi, .SetStatus { room: voice, text: "Noch eine" })) is .Err(.TooOften { .. })
+        let _ = ask(mut s, rafi, .Leave { seat: mine.id })?
+        let _ = sit(mut s, rafi, voice)?
+        assert start(s.world, till).calls[0].status == ""
+    }
+}
+
+test "VOX-193 people in the call and moderators outside of it clear the line" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice, s.server)
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, 1)? }?
+        let _ = sit(mut s, rafi, voice)?
+        for clears in [rafi.clone(), till.clone()] {
+            let _ = ask(mut s, rafi, .SetStatus { room: voice, text: "Unfug" })?
+            assert (try ask(mut s, eva, .SetStatus { room: voice, text: "" })) == .Err(.Denied(.Lacks(.ManageChannels)))
+            let _ = ask(mut s, clears, .SetStatus { room: voice, text: "" })?
+            assert start(s.world, eva).calls[0].status == ""
+        }
+    }
+}
+
+test "VOX-194 a call counts from the first join until everybody has left, over a short loss too" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let began = srv.live.now_ms()
+        let first = sit(mut s, till, voice)?
+        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        let second_one = sit(mut s, rafi, voice)?
+        let _ = ask(mut s, till, .Leave { seat: first.id })?
+        assert start(s.world, till).calls[0].since_ms == began
+        news(mut s, .Left { seat: second_one, why: .Lost })?
+        assert start(s.world, till).calls.is_empty()
+        std.sys.Clock.Test.advance(std.time.nanos(20_000_000_000))
+        second(mut s)?
+        let back = sit(mut s, rafi, voice)?
+        assert start(s.world, till).calls[0].since_ms == began
+        // Going on with it on another device is the same call.
+        let phone = srv.live.Actor { user: rafi.user, sign_in: model.Id<model.Account.SignIn> { n: 77 } }
+        let moved = seat(mut s, phone, voice, .None, true)?
+        news(mut s, .Joined(moved.clone()))?
+        assert s.world.sitting(back.id) is .None && start(s.world, till).calls[0].since_ms == began
+        let _ = ask(mut s, phone, .Leave { seat: moved.id })?
+        let _ = sit(mut s, rafi, voice)?
+        assert start(s.world, till).calls[0].since_ms == srv.live.now_ms()
+    }
+}
+
+test "SRV-018 who manages the server picks the channel for people who are away" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice, text, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice, s.text, s.server)
+        let away = model.Call.Away { room: voice, after_min: 15 }
+        assert (try ask(mut s, rafi, .SetAway { server, away: .Some(away.clone()) })) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert (try ask(mut s, eva, .SetAway { server, away: .None })) == .Err(.Missing)
+        assert (try ask(mut s, till, .SetAway { server, away: .Some(model.Call.Away { room: text, after_min: 15 }) })) == .Err(.Bad { field: .Room, why: .Wrong })
+        assert (try ask(mut s, till, .SetAway { server, away: .Some(model.Call.Away { room: voice, after_min: 7 }) })) == .Err(.Bad { field: .Limit, why: .Wrong })
+        let _ = ask(mut s, till, .SetAway { server, away: .Some(away.clone()) })?
+        // It is there after a restart too.
+        let again = srv.live.World.open(srv.live.Settings {})?
+        assert again.servers.get_view(server) is .Some(c) && c.board.away == .Some(away)
+        // The channel goes, and the choice with it.
+        s.world.act<()>(.None) { mut w => w.drop_room(voice)? }?
+        assert s.world.servers.get_view(server) is .Some(c) && c.board.away is .None
+    }
+}
+
+test "SRV-020 nobody speaks in the channel for people who are away, and everybody fits in" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice, server) = (s.till.clone(), s.rafi.clone(), s.voice, s.server)
+        assert arrange_as(mut s, till, voice, 1, .Standard)?
+        let _ = ask(mut s, till, .SetAway { server, away: .Some(model.Call.Away { room: voice, after_min: 5 }) })?
+        for who in [till, rafi] {
+            let _ = sit(mut s, who, voice)?
+            assert !rights_of(s, who).speak && rights_of(s, who).hear
+        }
+    }
+}
+
+test "SRV-019 who does nothing goes to the channel for it, unless they show something, speak or may not" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice, server) = (s.till.clone(), s.rafi.clone(), s.voice, s.server)
+        let away = add_voice(mut s, "Abwesend")?
+        let _ = ask(mut s, till, .SetAway { server, away: .Some(model.Call.Away { room: away, after_min: 5 }) })?
+        let mine = sit(mut s, rafi, voice)?
+        let gone = model.Event.Call(.Go { seat: mine.id, room: away, why: .Away { min: 5 } })
+        // What a person does counts on every device they have, and so does their voice.
+        wait_minutes(mut s, 4)?
+        let _ = ask(mut s, rafi, .Awake)?
+        wait_minutes(mut s, 4)?
+        news(mut s, .Speaks { seat: mine.clone(), on: true })?
+        wait_minutes(mut s, 6)?
+        news(mut s, .Speaks { seat: mine.clone(), on: false })?
+        wait_minutes(mut s, 4)?
+        assert !s.heard(rafi)?.contains(gone)
+        // Who shows something stays.
+        news(mut s, .Changed { seat: mine.clone(), now: model.Call.State { live: true } })?
+        wait_minutes(mut s, 6)?
+        assert !s.heard(rafi)?.contains(gone)
+        news(mut s, .Changed { seat: mine.clone(), now: model.Call.State {} })?
+        // Who may not join there stays as well.
+        let .Some(room) = s.world.rooms.get_cloned(away) else { assert false }
+        s.limit(away, [], [])?
+        wait_minutes(mut s, 6)?
+        assert !s.heard(rafi)?.contains(gone)
+        s.world.act<()>(.None) { mut w => w.put_room(room)? }?
+        second(mut s)?
+        assert s.heard(rafi)?.contains(gone)
+        // It is told once, and there they are left alone.
+        let there = seat(mut s, rafi, away, .Some(mine.id), false)?
+        news(mut s, .Joined(there))?
+        let _ = s.heard(rafi)?
+        wait_minutes(mut s, 20)?
+        assert s.heard(rafi)?.is_empty() && s.world.people_in(away).contains(rafi.user)
+    }
+}
+
+priv fn wait_minutes(mut s: srv.live.Stage, n: i64) needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error } {
+    std.sys.Clock.Test.advance(std.time.nanos((n * 60_000_000_000).to_u64()))
+    second(mut s)?
+}
+
+test "VOX-168 the quality of a channel sets how good microphones sound, in calls that run too" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let _ = sit(mut s, rafi, voice)?
+        assert rights_of(s, rafi).voice_most == 128_000
+        assert (try arrange_as(mut s, rafi, voice, 0, .Music)) == .Err(.Denied(.Lacks(.ManageChannels)))
+        for (q, bits) in [(model.Call.Quality.High, 192_000u32), (.Music, 256_000), (.Standard, 128_000)] {
+            assert arrange_as(mut s, till, voice, 0, q)?
+            assert rights_of(s, rafi).voice_most == bits
+        }
+    }
+}

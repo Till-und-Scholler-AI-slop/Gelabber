@@ -81,7 +81,7 @@ test "a new member appears in the list without loading" {
     let p = Play.start(move s.fake, begin_wide())
     assert p.says("5 Mitglieder")
     let jule = p.fake.add_person("Jule", "jule")
-    p.fake.tell(.Server(.Arrived { server: sofa, user: model.User { id: jule, name: "Jule", username: "jule" } }))
+    p.fake.tell(.Server(.Arrived { server: sofa, member: model.Member { user: jule, joined_ms: 0 }, user: model.User { id: jule, name: "Jule", username: "jule" } }))
     p.settle()
     assert p.says("6 Mitglieder")
     assert p.says("@jule")

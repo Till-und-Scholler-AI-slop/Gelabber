@@ -110,7 +110,7 @@ pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
         b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
     }
     let people: Vec<model.User> = []
-    for u in c.members.lookup(id) ?? [] { if c.people.lookup(u) is .Some(p) { people.push(p) } }
+    for u in c.members_of(id) { if c.people.lookup(u) is .Some(p) { people.push(p) } }
     people.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
     b.words(.Heading, "people-title", lang.servers.member_count(c.language, people.len()))
     b.enter(view.Node { kind: .List, look: "people-list", label: c.t(lang.servers.MEMBERS) })
