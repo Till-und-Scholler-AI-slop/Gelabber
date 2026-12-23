@@ -88,6 +88,9 @@ pub fn front(root: view.Node) -> view view.Node {
     root
 }
 
+/// Whether a dialog or a menu is open.
+pub fn is_layered(root: view.Node) -> bool { has_layer(root) }
+
 priv fn has_layer(n: view.Node) -> bool {
     if n.kind is .Dialog | .Menu { return true }
     n.kids.any({ k => has_layer(k) })
@@ -120,23 +123,24 @@ priv fn writes_into(n: view.Node, kind: view.Kind) -> u32 {
 }
 
 /// Types into a node what fits it.
-priv fn type_into(mut d: Device, now: i64, id: u32, how: u64, mark: str) -> str needs { Air } {
-    let text = match d.app.screen.root.at(id) {
-        .Some(n) => if n.kind is .Area { long_text(how, mark, d.owner) } else { short_text(how, mark, n) }
-        .None => return ""
-    }
+priv fn type_into(mut d: Device, now: i64, id: u32, how: u64, mark: str, clips: Vec<str>) -> str needs { Air } {
+    let .Some(n) = d.app.screen.root.at(id) else { return "" }
+    let long = n.kind is .Area
+    // Often it is what somebody copied: people send each other links.
+    let pastes = !clips.is_empty() && !n.has(view.SECRET) && how / 24 % (if long { 6u64 } else { 2 }) == 0
+    let text = if pastes { clips[how / 144 % clips.len()].clone() } else if long { long_text(how, mark, d.owner) } else { short_text(how, mark, n) }
     let _ = d.act(now, id, .Input, text)
     text
 }
 
 /// What the person does, and in words what it was.
-pub fn use_hands(mut d: Device, mut tried: Map<str, u64>, now: i64, deed: Deed, mark: str) -> str needs { Air } {
+pub fn use_hands(mut d: Device, mut tried: Map<str, u64>, now: i64, deed: Deed, mark: str, clips: Vec<str>) -> str needs { Air } {
     match deed {
         .Write { how, .. } => {
             let area = writes_into(front(d.app.screen.root), .Area)
             let id = if area != 0 { area } else { writes_into(front(d.app.screen.root), .Field) }
             if id == 0 { return "finds nothing to write into" }
-            let text = type_into(mut d, now, id, how, mark)
+            let text = type_into(mut d, now, id, how, mark, clips)
             let form = d.app.screen.root.hearer(id, .Submit)
             if form == 0 { return "types ${std.json.encode(text)}" }
             let _ = d.act(now, form, .Submit, "")
@@ -148,7 +152,7 @@ pub fn use_hands(mut d: Device, mut tried: Map<str, u64>, now: i64, deed: Deed, 
             if all.is_empty() { return "finds nothing to do" }
             let c = choose(all, mut tried, which)
             match c.event {
-                .Input => "types ${std.json.encode(type_into(mut d, now, c.id, how, mark))} into ${c.name}"
+                .Input => "types ${std.json.encode(type_into(mut d, now, c.id, how, mark, clips))} into ${c.name}"
                 .Files => {
                     let json = d.pick([some_file(how, mark)])
                     let _ = d.act(now, c.id, .Files, json)

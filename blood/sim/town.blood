@@ -42,6 +42,8 @@ pub linear struct Town {
     ledger: Ledger
     secrets: Secrets
     marks: u64
+    /// The links from the beginning and what was copied last. Everybody can paste it.
+    clips: Vec<str>
     weather: u64
     /// How often people did what.
     tried: Map<str, u64>
@@ -68,7 +70,7 @@ pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.C
     provide { Sims } {
         std.sim.Env.seed(seed)
         std.sim.ClockCtrl.set_wall_base(START_MS * 1_000_000)
-        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, secrets: Secrets {}, marks: 0, weather: 0, tried: Map.new() }
+        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, secrets: Secrets {}, marks: 0, clips: [], weather: 0, tried: Map.new() }
         days(mut t, seed, deeds) catch {
             std.sys.IoError { kind, path } => t.report.bad.push("the server failed at $path: ${std.text.show(kind)}")
             store.Mismatch { subject, step } => t.report.bad.push("step $step of $subject does not fit the database")
@@ -124,7 +126,12 @@ fn weather(kind: u64) -> std.sim.NetFaults {
 /// One round: every device does what is due, then the server. True if a device did something.
 pub fn turn(mut t: Town, mut e: edge.Edge, most_ms: i64) -> bool needs { Works } fails { std.sys.IoError } {
     let now = srv.live.now_ms()
-    if now - t.secrets.noted_ms >= 500 { note_sight(mut t, e, now) }
+    // Every change of who may see what is a change of a table.
+    let n = (try changes()).ok() ?? 0
+    if n != t.secrets.changes || now - t.secrets.noted_ms >= 500 {
+        t.secrets.changes = n
+        note_sight(mut t, e, now)
+    }
     let did = false
     let wait = most_ms
     for i in 0..t.devices.len() {
@@ -194,7 +201,7 @@ pub fn request(mut e: edge.Edge, method: str, path: str, token: str, body: str) 
 
 /// Till has two devices and a server, on which Rafi is too. Rafi has another one with Eva. Eva
 /// must never learn anything of the first.
-fn settle_in(mut t: Town, mut e: edge.Edge, seed: u64) needs { Works, Fate } fails { std.sys.IoError } {
+fn settle_in(mut t: Town, mut e: edge.Edge, seed: u64) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     let till = register(mut t, mut e, "till")?
     let rafi = register(mut t, mut e, "rafi")?
     let eva = register(mut t, mut e, "eva")?
@@ -207,8 +214,8 @@ fn settle_in(mut t: Town, mut e: edge.Edge, seed: u64) needs { Works, Fate } fai
     found(mut t, mut e, 0, "Home")?
     found(mut t, mut e, 2, "Club")?
     let (home, club) = (server_named(t, 0, "Home"), server_named(t, 2, "Club"))
-    t.devices[2].app.s.core.ask(.Server(.Join { server: home }))
-    t.devices[3].app.s.core.ask(.Server(.Join { server: club }))
+    invite(mut t, mut e, 0, home, 2)?
+    invite(mut t, mut e, 2, club, 3)?
     let _ = rest(mut t, mut e)?
     // Every other town has a past, longer than what a client loads at once.
     if seed % 2 == 1 {
@@ -233,6 +240,32 @@ fn found(mut t: Town, mut e: edge.Edge, i: u64, name: str) needs { Works, Fate }
     let _ = rest(mut t, mut e)?
 }
 
+/// The owner of device `from` lets the one of device `to` into a server. The app would take a link back that nobody
+/// waits for, so it is not the app that asks.
+fn invite(mut t: Town, mut e: edge.Edge, from: u64, server: model.Id<model.Server>, to: u64) needs { Works } fails { std.sys.IoError } {
+    let key = "invite ${server.n}"
+    let command: model.Command = .Invite(.Make { key, server, terms: model.Invite.Terms {} })
+    let .Some(.Invite(.Made { invite, .. })) = ask_alone(mut e, t.devices[from].token, command)? else {
+        t.report.bad.push("${t.devices[from].owner} cannot invite")
+        return
+    }
+    t.clips.push(invite.code.clone())
+    t.devices[to].app.s.core.ask(.Invite(.Take { code: invite.code }))
+}
+
+/// One command outside of any app.
+fn ask_alone(mut e: edge.Edge, token: str, command: model.Command) -> Option<model.Reply> needs { Works } fails { std.sys.IoError } {
+    let p = edge.client.Person.new(PORT, token)
+    defer p.close()
+    let id = p.ask(command)
+    for _ in 0..4000 {
+        p.step()
+        if p.is_idle() { break }
+        e.turn(5)?
+    }
+    if p.answers.get_cloned(id) is .Some(.Ok(r)) { .Some(r) } else { .None }
+}
+
 fn server_named(t: Town, i: u64, name: str) -> model.Id<model.Server> {
     for s in t.devices[i].app.s.core.servers { if s.name == name { return s.id } }
     model.Id<model.Server> { n: 0 }
@@ -246,8 +279,20 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
     match deed {
         .Write { device, .. } | .Use { device, .. } | .Scroll { device, .. } => {
             let i = device % t.devices.len()
-            t.marks += 1
-            line = "${who(t, i)} ${use_hands(mut t.devices[i], mut t.tried, now, deed, mark(t.marks))}"
+            line = "${who(t, i)} ${do_it(mut t, i, deed)}"
+            // Whoever opens a menu or a dialog mostly wants something there.
+            if deed is .Use { how, which, .. } {
+                for k in 1..how % 6 {
+                    if !is_layered(t.devices[i].app.screen.root) { break }
+                    pass(mut t, mut e, 40)?
+                    let next: Deed = if (which + k) % 3 == 0 { .Write { device: i, how: how / 6 + k } } else { .Use { device: i, which: which / 7 + k * 31, how: how / 6 + k } }
+                    line.push(", ${do_it(mut t, i, next)}")
+                }
+            }
+            if !t.devices[i].clip.is_empty() {
+                if t.clips.len() > 3 { t.clips = t.clips.slice(0, 3) }
+                t.clips.push(std.mem.replace(mut t.devices[i].clip, ""))
+            }
             count(mut t.report.seen, "hands")
             if t.devices[i].app.s.core.session is .Out { come_home(mut t, mut e, i, t.marks)? }
         }
@@ -274,6 +319,11 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
     }
     t.report.story.push("${now - START_MS} ms: $line")
     pass(mut t, mut e, 40)?
+}
+
+fn do_it(mut t: Town, i: u64, deed: Deed) -> str needs { Air } {
+    t.marks += 1
+    use_hands(mut t.devices[i], mut t.tried, srv.live.now_ms(), deed, mark(t.marks), t.clips)
 }
 
 /// Somebody who signed out stays at the door for a while and then signs in again.

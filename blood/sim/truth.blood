@@ -94,12 +94,18 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
         if !(r.kind is .Text) { continue }
         for d in [i, at] { t.devices[d].show(srv.live.now_ms(), r.id) }
         if !rest(mut t, mut e)? { break }
+        // Somebody may have left a message here half edited.
+        t.devices[i].calm(srv.live.now_ms())
         for d in [i, at] { t.devices[d].to_newest(srv.live.now_ms()) }
         if !rest(mut t, mut e)? { break }
         compare_history(mut t, i, r)?
         compare_screens(mut t, i, at, r.name)
     }
+    for o in t.devices[i].app.s.messages.outgoing {
+        if o.failed is .Some(no) && t.ledger.made.lookup(o.key) is .Some(id) { t.report.bad.push("$me calls message $id not sent ($no), and everybody has it") }
+    }
     for n in t.devices[i].app.screen.root.unnamed() { t.report.bad.push("$me shows a control without a name: $n") }
+    if t.report.bad.is_empty() { steal(mut t, mut e, at)? }
     let twin: Option<Device> = (try t.devices.pop_linear()).ok()
     match move twin { .Some(d) => d.close(), .None => {} }
 }

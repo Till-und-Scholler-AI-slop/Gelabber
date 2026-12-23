@@ -16,12 +16,12 @@ part() {
     if [ "$(uname)" = Darwin ]; then cp -c -R . "$top/$name"; else cp --reflink=auto -R . "$top/$name"; fi
     ( cd "$top/$name" && blood test "$@" > "$top/$name.log" 2>&1; echo $? > "$top/$name.code" ) &
 }
-part calls $calls
+part calls --timeout 120 $calls
+part town --timeout 120 $town
 part sim-a media/sim/long_tests.blood --seeds 0:4
 part sim-b media/sim/long_tests.blood --seeds 4:4
-part server $server
-part client $client
-part town $town
+part server --timeout 120 $server
+part client --timeout 120 $client
 wait
 bad=0
 for l in "$top"/*.log; do

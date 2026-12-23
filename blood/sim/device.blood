@@ -39,9 +39,13 @@ pub linear struct Device {
     priv named: u64
     /// No packet gets through, and the device knows.
     tunnel: bool
+    /// What was copied last.
+    clip: str
     said: Vec<Said>
     /// What the server refused since somebody asked.
     refused: Vec<model.Refusal>
+    /// Commands that were carried out since somebody asked.
+    granted: Vec<model.Command>
     /// Commands without an answer.
     open: Map<u64, model.Command>
     /// When the line came up the last time, and when the one before broke.
@@ -56,7 +60,7 @@ pub linear struct Device {
 pub fn Device.new(owner: str, port: u16, token: str, b: app.base.Begin) -> Device {
     Device {
         owner: owner.clone(), port, app: app.shell.App.begin(b), begin: b.clone(), token: token.clone(), line: .None, stands: false, errands: Vec.new_linear<Errand>(), alarms: [], inputs: []
-        files: Map.new(), named: 0, tunnel: false, said: [], refused: [], open: Map.new(), came_ms: 0, went_ms: 0, up_ms: 0, faults: [], reloads: 0
+        files: Map.new(), named: 0, tunnel: false, clip: "", said: [], refused: [], granted: [], open: Map.new(), came_ms: 0, went_ms: 0, up_ms: 0, faults: [], reloads: 0
     }
 }
 
@@ -267,6 +271,7 @@ priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air
             d.alarms.retain { a => a.tag != tag }
             d.alarms.push(Alarm { tag: move tag, at_ms: now + ms })
         }
+        .Copy { text } => d.clip = move text
         .Save { key, value } => d.keep(key, value)
         .Reload => d.restart(now)
         // What only a real screen can do.
@@ -296,6 +301,7 @@ pub fn Device.tell(mut d: Device, move i: app.base.Input) { d.inputs.push(move i
 
 /// Closes every menu and dialog and stops editing.
 pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
+    d.granted.clear()
     for _ in 0..12 {
         let all: Vec<Chance> = []
         chances(front(d.app.screen.root), mut all)
