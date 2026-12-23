@@ -257,6 +257,14 @@ describe("the events of the overview", () => {
       channelName: "Sofa",
     });
   });
+
+  it("changes at the start itself, not with the next minute", async () => {
+    events = [event({ starts_at: new Date(Date.now() + 1_500).toISOString() })];
+    await mount(member);
+    await expect
+      .element(row("Spieleabend").getByText("Läuft"), { timeout: 10_000 })
+      .toBeVisible();
+  });
 });
 
 describe("the event dialog", () => {

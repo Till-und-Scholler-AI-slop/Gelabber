@@ -147,6 +147,15 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   and stays when they leave the server. It is deleted with their account,
   also when the account's other messages stay. The person's data export
   contains it.
+- **Events:** someone who may manage a server's channels can plan an event
+  there, with a title, a text, a time and a voice channel. Everyone who can
+  see that channel sees the event, who created it, how many are going and
+  the names and pictures of the first five. Marking oneself as going is
+  voluntary; whoever does is told when the event begins, moves or is
+  cancelled. The server deletes an event with these marks when it is
+  cancelled, or 30 days after it ended. Deleting an account removes its
+  marks and its name from the events it created. The data export contains
+  the events a person created and those they are going to.
 - **Roles members pick:** a server can offer roles that members choose for
   themselves, for example for an interest. Everyone in the server sees who
   has which role, so a choice can say something about the person. The server

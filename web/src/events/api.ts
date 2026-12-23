@@ -1,5 +1,5 @@
 // What a server plans in one of its voice channels and who is going
-// (GEL-280, protocol-rest-auth §6.4). An event is known to whoever sees its
+// (GEL-280, protocol-rest-auth §4.9). An event is known to whoever sees its
 // voice channel; one that is over is gone.
 
 import { ApiError, api } from "../api/client.ts";

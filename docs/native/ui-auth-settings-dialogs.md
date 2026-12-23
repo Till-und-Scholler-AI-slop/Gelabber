@@ -473,6 +473,18 @@ Voice card (the chosen room: current call → last visited → occupied → firs
 | switch note | when in another room: 12px muted "Du verlässt dabei {Raum}." |
 | actions (not joined) | margin-top 16, flex wrap gap 8: primary lg (44px, min-width 180) `SpeakerIcon 20` + **"Beitreten"** / **"Hierher wechseln"**; or text **"Keine Berechtigung für Sprachkanäle."** (500 13px muted); then IconButton secondary 36 `MicIcon 18` "Mikrofon testen"; IconButton secondary 36 `GearIcon 17` "Anrufeinstellungen" |
 
+**"Events"** (v0.32, GEL-280; `events/EventsSection.tsx`, `events/EventDialog.tsx`; native `shell/events.rs`; under the calls and Lives, over what was missed). Only with an event to show, or for who holds `manage_channels` while the server has a voice channel; not at a v0.31 server.
+
+| Element | Spec |
+|---|---|
+| heading | h2 **"Events"**; right with `manage_channels` sm secondary `PlusIcon` **"Event erstellen"**. Without events 13px muted **"Es ist kein Event geplant."** |
+| list | the calls' card, rows divided by 1px, padding 12/12/12/16 |
+| row | title 600 14px; 13px muted: the time in the reader's zone and format ("Heute, 20:00 – 22:00", the end's day only when it is another one), once begun **"Läuft"** 600 in the online ink, `SpeakerIcon 13` and the voice channel, "von {Name}" or "von dir"; the description 13px; the first five avatars 24 and "+{rest} · {n} dabei" |
+| buttons | right, in a list 560 wide or less under the text: sm ghost **"Bearbeiten"** (creator, `manage_channels`), sm secondary **"Dabei"** (a toggle; on with `CheckIcon`; shown at once and taken back with a toast when it fails), once begun sm primary `SpeakerIcon` **"Beitreten"** unless this device sits there already |
+| dialog | **"Event erstellen"** / **"Event bearbeiten"**: "Titel", "Beginn", "Ende (optional)", "Sprachkanal", "Beschreibung (optional)". Opens with the next full hour at least an hour ahead. An end time that is not after the start is on the next day until its day is picked. Editing also has **"Event absagen"**, which asks first |
+
+News of an event one is going to (frame `ev`) is a message toast (§2.3a) with the server's name: "{Titel} beginnt" with **"Beitreten"** and "Ansehen" for 60 s; "{Titel} wurde verschoben. Neue Zeit: …" and "{Titel} wurde abgesagt" with "Ansehen" as long as a mention. It shows on "Nicht stören" too, but then without a sound and a system notification.
+
 "Ungelesen" list (only when ≥1 unread text channel; max 5; newest first) (`CommunityOverview.tsx:112-220`, `overview.css:160-245`):
 
 | Element | Spec |

@@ -178,6 +178,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `scheduled_full` | 409 | You already have 25 scheduled messages. Send or delete one first. | v0.23 (§6.3a): `chat` `error.scheduledFull` |
 | `pins_full` | 409 | This channel already has 50 pinned messages. Unpin one first. | v0.24 (§6.3b): `chat` `error.pinsFull` |
 | `bookmarks_full` | 409 | You can save up to 500 messages. Remove some first. | v0.24 (§6.3c): `chat` `error.bookmarksFull` |
+| `events_full` | 409 | This server already has 100 planned events. Cancel one first. | v0.32 (§4.9): `servers` `error.eventsFull` |
 | `accounts_full` | 409 | As many accounts as allowed are signed in here. | v0.22 (GEL-281, §2.6): `shell` `accounts.full` |
 | `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
@@ -556,7 +557,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions`:
 
-- `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`, `join_requests.json` (v0.30, only if there are any)
+- `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`, `join_requests.json` (v0.30, only if there are any), `events.json` (v0.32, only if there are any)
 - `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25), `dm_list.json` (v0.28, only if there are any), `missed_calls.json` (v0.32, only if there are any)
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
@@ -616,6 +617,12 @@ feedback.json                               the person's feedback with the repli
 join_requests.json                          v0.30 (GEL-146), only if there are any: [ {server_id, server_name, decision, decided_at} ],
                                               the person's requests to join a server that were accepted or
                                               declined in the last 30 days, newest first
+events.json                                 v0.32 (GEL-280), only if there are any:
+                                              { created: [ {id, server_id, server_name, channel_id, title,
+                                                description, starts_at, ends_at | null, created_at} ],
+                                              going: [ {id, server_id, server_name, title | null, marked_at} ] },
+                                              the events the person planned and is going to; title null: they no
+                                              longer see the event's voice channel
 feedback/<feedback-id>.<ext>                the image of a feedback entry; ext png | jpg | webp from the stored type
 servers/<server-id>.json                    v0.22: a server the person owns (below), blocked ones included
 ```
@@ -1087,6 +1094,30 @@ A listed server may have a tag: 2 to 4 letters or digits, kept as typed, and opt
 All three need `manage_server`. Every change sends members `{"k":"a"}` (protocol-gateway §4.2), on which the app reads the detail again. Audit: `server.emoji_add`, `server.emoji_rename` (changes `name`), `server.emoji_delete`; the target is the name.
 
 **Token.** In a message's text and as a reaction's `emoji` one is `<:name:id>`, with the name it had when it was written. The id alone says which it is, so a renamed one counts as the same reaction; all reactions with it on one message share one `emoji` string. How a token shows is ui-chat §20.1. A reaction notice (`rx`) already carries `:name:`.
+
+### 4.9 Events of a server (v0.32, GEL-280, `servers/events.rs`)
+
+`Event`: `{id, server_id, channel_id, title, description, starts_at, ends_at: ts|null, creator: Person|null, editable, going, going_count, people: Person[]}`, `Person` `{id, name, avatar_url}`. `channel_id` is a voice channel of the server. `description` is `""` without one. `creator` is `null` once the account is deleted. `editable`: the caller may change and cancel it. `going` is the caller's own mark, `people` the first five who are going, in the order they said so. An event is over at its `ends_at`, without one two hours after its start; from then on no route knows it.
+
+| Route | Body | Answer | Errors |
+|---|---|---|---|
+| `GET /api/servers/{id}/events` | — | `200 {"events": Event[]}` by start: those that are not over and start within 30 days. Members with `manage_channels`, and the creator, also read later ones | `404` not a member |
+| `POST /api/servers/{id}/events` | `EventPlan` | `201 Event` | `403` without `manage_channels`; `422`; `409 events_full` at the 101st that is not over |
+| `PUT /api/events/{id}` | `EventPlan`, whole | `200 Event` | `403` neither `manage_channels` nor the creator; `404`; `422` |
+| `DELETE /api/events/{id}` | — | `204`: cancelled, and gone at once | as `PUT` |
+| `PUT`, `DELETE /api/events/{id}/going` | — | `200 Event`; idempotent | `404` |
+
+`EventPlan`: `{title, description?, channel_id, starts_at, ends_at?}`. `422` codes: `title` `required`, `too_long` (100), `invalid`; `description` `too_long` (1000), `invalid`; `channel_id` `invalid` (no voice channel of the server that the caller sees); `starts_at` `too_soon` (past, with a minute of slack; a start left as it was may be past), `too_late` (more than 366 days ahead); `ends_at` `too_soon` (not after the start, or past), `too_late` (more than 14 days after the start).
+
+Whoever does not see the voice channel does not see the event: it is missing from the list, and the other routes answer `404`. Deleting the channel cancels its events.
+
+A worker looks every five seconds for events whose start has come. It marks one as announced before it sends anything, so each start is announced at most once, also after a restart; moving the start clears the mark. Whoever is going and still sees the channel gets the frame `ev` (protocol-gateway §3) and a push. Moving the start and cancelling tell them too, except whoever did it; changing the title, text, channel or end tells nobody.
+
+The push is of the kind for servers (§8). Do Not Disturb, a muted server and the level "none" hold it back, and `ev` carries `q` then. Its tag is the notice's `id`. "{title} is starting" with "{channel} · {server}" leads to the voice channel; "{title} was moved" and "{title} was cancelled" lead to the overview. The server does not know the reader's time zone, so the push of a moved event names no time. With `hide_content` the title is "An event is starting" (moved, cancelled) and the text empty.
+
+An event is deleted with its marks 30 days after it was over. Every change sends the server's members `{"k":"ev"}` (protocol-gateway §4.2). Events are not in the audit log.
+
+A v0.31 server answers these routes `404`: the clients then show no section (remove in v0.33).
 
 ---
 
@@ -1658,6 +1689,9 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/server-banners/{server}/{file} | img (v0.30) | 4 |
 | POST | /api/servers/{id}/emoji | yes (v0.23) | 4.8 |
 | PATCH, DELETE | /api/servers/{id}/emoji/{emoji_id} | yes (v0.23) | 4.8 |
+| GET, POST | /api/servers/{id}/events | yes (v0.32) | 4.9 |
+| PUT, DELETE | /api/events/{id} | yes (v0.32) | 4.9 |
+| PUT, DELETE | /api/events/{id}/going | yes (v0.32) | 4.9 |
 | GET | /api/server-emoji/{server}/{id} | img (v0.23) | 4.8 |
 | POST | /api/servers/{id}/categories | yes | 4 |
 | PATCH, DELETE | /api/categories/{id} | yes | 4 |

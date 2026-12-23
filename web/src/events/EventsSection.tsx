@@ -31,7 +31,10 @@ export function EventsSection({ server }: { server: ServerDetail }) {
   const t = useT(servers);
   const heading = useId();
   const { data } = useServerEvents(server.id);
-  const now = useMinute(Boolean(data?.length));
+  const now = useMinute(
+    Boolean(data?.length),
+    data?.flatMap((event) => [Date.parse(event.starts_at), endOf(event)]),
+  );
   // `turn` tells one opening of the dialog from the next.
   const [dialog, setDialog] = useState<{
     open: boolean;

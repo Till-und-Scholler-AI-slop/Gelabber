@@ -20,6 +20,8 @@
 //                                                  colour; reset.mjs undoes the card's look)
 //   node scripts/parity/say.mjs folder <user> <server-key,…> <colour> <name>   (a folder on the
 //                                                  user's rail; reset.mjs undoes it)
+//   node scripts/parity/say.mjs event <user> <server-key> <user,…> <title>   (an event in Sofa in
+//                                                  eight days, with who is going; reset.mjs undoes it)
 // <channel-key> is "dm" or a channel name of fixture.json; "{lena}" (any
 // user key) in the text becomes that user's mention token, and ":party:" (any
 // of Wohnzimmer's own emoji) its emoji token.
@@ -154,6 +156,7 @@ const COMMANDS = [
   "invite-code",
   "emoji",
   "folder",
+  "event",
 ];
 if (!user || !COMMANDS.includes(command) || !target)
   throw new Error(`usage: say.mjs ${COMMANDS.join("|")} <user> …`);
@@ -181,9 +184,14 @@ async function call(method, path, body) {
   return text ? JSON.parse(text) : null;
 }
 
-csrf = (await call("GET", "/auth/session")).csrf_token;
-await call("POST", "/auth/login", { email: user.email, password: fixture.password });
-csrf = (await call("GET", "/auth/session")).csrf_token;
+async function signIn({ email }) {
+  cookies.clear();
+  csrf = null;
+  csrf = (await call("GET", "/auth/session")).csrf_token;
+  await call("POST", "/auth/login", { email, password: fixture.password });
+  csrf = (await call("GET", "/auth/session")).csrf_token;
+}
+await signIn(user);
 
 if (command === "post") {
   const channel = target === "dm" ? fixture.dm : fixture.servers.home.channels[target];
@@ -312,6 +320,24 @@ if (command === "post") {
   await call("PUT", "/users/me/rail", {
     items: [{ folder: { id, name: name.join(" "), color, servers } }],
   });
+} else if (command === "event") {
+  const server = fixture.servers[target];
+  const [names, ...title] = words;
+  const going = (names ?? "").split(",").map((name) => fixture.users[name]);
+  if (!server?.channels?.Sofa || going.some((person) => !person) || !title.length)
+    throw new Error("usage: say.mjs event <user> <server-key> <user,…> <title>");
+  const day = new Date(Date.now() + 8 * 86_400_000).toISOString().slice(0, 10);
+  const event = await call("POST", `/servers/${server.id}/events`, {
+    title: title.join(" "),
+    description: "Wir schauen den Film zusammen, danach stimmen wir über den nächsten ab.",
+    channel_id: server.channels.Sofa,
+    starts_at: `${day}T18:00:00Z`,
+    ends_at: `${day}T20:30:00Z`,
+  });
+  for (const person of going) {
+    await signIn(person);
+    await call("PUT", `/events/${event.id}/going`);
+  }
 } else if (command === "unmute") {
   // Back to inheriting: no level of its own, not muted.
   const server = fixture.servers[target]?.id;
