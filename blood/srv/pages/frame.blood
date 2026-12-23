@@ -1,0 +1,80 @@
+/// The document around every page, and how texts get into it.
+namespace srv.pages
+
+/// A text inside of HTML or of an attribute.
+fn plain(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+/// A text with one `<link>…</link>` in it, as a link to `to`.
+fn linked(text: str, to: str) -> str {
+    plain(text).replace("&lt;link&gt;", "<a href=\"${plain(to)}\">").replace("&lt;/link&gt;", "</a>")
+}
+
+/// `hidden` pages stay out of search engines.
+struct Frame { place: Place, title: str, about: str, body: str, hidden: bool = false, script: bool = false }
+
+fn Frame.page(f: Frame, w: srv.live.World, l: model.Language) -> srv.live.Page {
+    let site = plain(w.settings.public)
+    let title = plain(f.title)
+    let about = plain(f.about)
+    let own = "$site${f.place.path(l)}"
+    let out = "<!doctype html>\n<html lang=\"${code(l)}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark light\">\n"
+    for (scheme, p) in [("dark", kit.DARK), ("light", kit.LIGHT)] { out.push("<meta name=\"theme-color\" content=\"${kit.hex(p.background)}\" media=\"(prefers-color-scheme: $scheme)\">\n") }
+    out.push("<title>$title</title>\n<meta name=\"description\" content=\"$about\">\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"/pages.svg\">\n<link rel=\"stylesheet\" href=\"/pages.css\">\n")
+    if f.script { out.push("<script src=\"/pages.js\"></script>\n") }
+    out.push("<link rel=\"canonical\" href=\"$own\">\n")
+    for other in LANGUAGES { out.push("<link rel=\"alternate\" hreflang=\"${code(other)}\" href=\"$site${f.place.path(other)}\">\n") }
+    if f.place is .Landing { out.push("<link rel=\"alternate\" hreflang=\"x-default\" href=\"$site/\">\n") }
+    for (name, value) in [("type", "website"), ("site_name", "Gelabber"), ("title", title), ("description", about), ("url", own), ("locale", match l { .German => "de_DE", .English => "en_GB" })] {
+        out.push("<meta property=\"og:$name\" content=\"$value\">\n")
+    }
+    out.push("</head>\n<body>\n${f.body}\n</body>\n</html>\n")
+    srv.live.Page { mime: HTML, body: out, policy: POLICY, hidden: f.hidden }
+}
+
+const BUBBLES: str = r##"<path fill="#e89b5a" d="M25 17.5h22a11 11 0 0 1 11 11V35H43.500a15 15 0 0 0-14.500 15v5l-8-8.500A13.500 13.500 0 0 1 14 34v-5.500a11 11 0 0 1 11-11Z"/><path fill="currentColor" d="M43.500 37.500H60a11 11 0 0 1 11 11V54a11 11 0 0 1-7.500 10.400L59.500 73l-5-8h-11A11.500 11.500 0 0 1 32 53.500V49a11.500 11.500 0 0 1 11.500-11.500Z"/>"##
+
+/// The picture of the tab. It follows the colours of the system, as the pages do.
+fn icon() -> str {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 84 84\"><style>:root{color:#252829}@media(prefers-color-scheme:dark){:root{color:#fff}}</style>$BUBBLES</svg>"
+}
+
+fn brand() -> str { "<a class=\"brand\" href=\"/\"><svg width=\"32\" height=\"32\" viewBox=\"0 0 84 84\" aria-hidden=\"true\">$BUBBLES</svg>${lang.APP}</a>" }
+
+fn to_other_language(p: Place, l: model.Language) -> str {
+    let o = other(l)
+    let name = match o { .German => "Deutsch", .English => "English" }
+    "<a href=\"${p.path(o)}\" hreflang=\"${code(o)}\" lang=\"${code(o)}\">$name</a>"
+}
+
+fn top(p: Place, l: model.Language) -> str {
+    "<header class=\"top\"><div class=\"wide bar\">${brand()}<nav>${to_other_language(p, l)}<a href=\"/login\">${lang.public.LEGAL_SIGN_IN.to(l)}</a></nav></div></header>\n"
+}
+
+struct Entry { place: Place, name: lang.Text }
+
+/// The list beside a page.
+fn beside(label: lang.Text, entries: Vec<Entry>, here: Place, l: model.Language) -> str {
+    let out = "<nav class=\"beside\" aria-label=\"${plain(label.to(l))}\"><ul>"
+    for e in entries { out.push("<li><a href=\"${e.place.path(l)}\"${if e.place == here { " aria-current=\"page\"" } else { "" }}>${plain(e.name.to(l))}</a></li>") }
+    "$out</ul></nav>\n"
+}
+
+fn legal_name(which: Legal) -> lang.Text { match which { .Imprint => lang.public.LEGAL_IMPRINT, .Privacy => lang.public.LEGAL_PRIVACY, .Terms => lang.public.LEGAL_TERMS } }
+
+/// What the operator publishes, then accessibility and the form.
+fn legal_entries(w: srv.live.World) -> Vec<Entry> {
+    let all: Vec<Entry> = []
+    for which in [Legal.Imprint, .Privacy, .Terms] { if is_published(w, .Legal(which)) { all.push(Entry { place: .Legal(which), name: legal_name(which) }) } }
+    all.push(Entry { place: .Accessibility, name: lang.public.ACCESSIBILITY_LINK })
+    if is_published(w, .Feedback(.Ask)) { all.push(Entry { place: .Feedback(.Ask), name: lang.public.FEEDBACK_LINK }) }
+    all
+}
+
+/// A page with a list on the left and a text of `inside` on the right.
+fn two_columns(place: Place, l: model.Language, list: str, inside: str) -> str {
+    "${top(place, l)}<div class=\"wide columns\">\n$list<main class=\"text\">\n$inside</main>\n</div>"
+}
+
+fn page_title(name: lang.Text, l: model.Language) -> str { lang.public.META_PAGE_TITLE.to(l).replace("{page}", name.to(l)) }

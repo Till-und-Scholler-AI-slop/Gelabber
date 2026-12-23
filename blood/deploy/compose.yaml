@@ -1,0 +1,53 @@
+# Gelabber on one machine: `docker compose up -d`. The settings are in `.env`; see env.example and
+# docs/HOSTING.md.
+name: gelabber
+
+services:
+  server:
+    image: gelabber:${GELABBER_VERSION:-latest}
+    build:
+      context: ../..
+      dockerfile: blood/deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      GELABBER_PUBLIC: ${GELABBER_PUBLIC:-http://localhost}
+      GELABBER_OPERATORS: ${GELABBER_OPERATORS:-}
+      GELABBER_MAIL: ${GELABBER_MAIL:-}
+      GELABBER_MAIL_FROM: ${GELABBER_MAIL_FROM:-}
+      GELABBER_PROXIES: ${GELABBER_PROXIES:-}
+      GELABBER_LOG: ${GELABBER_LOG:-}
+      GELABBER_BACKUPS_KEEP: ${GELABBER_BACKUPS_KEEP:-}
+    volumes:
+      - data:/data
+      - ${GELABBER_BACKUPS_AT:-backups}:/backups
+    read_only: true
+    # In memory: backup.sh lets the server put a copy of the database here before it is encrypted.
+    tmpfs: ["/run/gelabber:uid=1000,mode=0700"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # A server that stops says goodbye to everybody first, for at most 5 seconds.
+    stop_grace_period: 15s
+    logging: &logging
+      driver: json-file
+      options: {max-size: 10m, max-file: "5"}
+
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    depends_on:
+      server: {condition: service_healthy}
+    environment:
+      GELABBER_PUBLIC: ${GELABBER_PUBLIC:-http://localhost}
+    ports:
+      - ${GELABBER_BIND:-127.0.0.1}:80:80
+      - ${GELABBER_BIND:-127.0.0.1}:443:443
+      - ${GELABBER_BIND:-127.0.0.1}:443:443/udp
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    logging: *logging
+
+volumes:
+  data:
+  backups:
+  caddy:

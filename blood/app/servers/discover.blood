@@ -20,7 +20,7 @@ pub struct Finding {
 @derive(Eq, Show)
 pub enum FindMsg {
     Text { text: str }
-    /// One of `TONGUES` or `THEMES`, from 1. 0 takes the filter away.
+    /// One of `TONGUES` or `SUBJECTS`, from 1. 0 takes the filter away.
     Tongue(u64)
     Theme(u64)
     More
@@ -45,13 +45,13 @@ fn Finding.at(f: Finding, id: model.Id<model.Server>) -> Option<model.Found> {
     .None
 }
 
-fn theme_word(t: model.Theme) -> str { match t { .Gaming => "gaming", .Music => "music", .Art => "art", .Tech => "tech", .Study => "study", .Community => "community", .Other => "other" } }
+fn theme_word(t: model.Subject) -> str { match t { .Gaming => "gaming", .Music => "music", .Art => "art", .Tech => "tech", .Study => "study", .Community => "community", .Other => "other" } }
 
 /// What the address asks for.
 fn wanted(c: app.base.Core, after: u64) -> model.Found.Command {
     let .Discover { find, tongue, theme } = c.place.clone() else { return .Find {} }
-    let t: Option<model.Theme> = .None
-    for x in model.THEMES { if theme_word(x) == theme { t = .Some(x) } }
+    let t: Option<model.Subject> = .None
+    for x in model.SUBJECTS { if theme_word(x) == theme { t = .Some(x) } }
     let l: Option<str> = .None
     for x in model.TONGUES { if x == tongue { l = .Some(x.clone()) } }
     .Find { text: find, tongue: l, theme: t, after }
@@ -72,7 +72,7 @@ fn on_find(mut s: State, move m: FindMsg, mut c: app.base.Core) {
             c.fx.push(.After { tag: FIND, ms: 300 })
         }
         .Tongue(i) => { if c.place is .Discover { find, theme, .. } { c.turn(.Discover { find: find.clone(), tongue: if i == 0 { "" } else { model.TONGUES[i - 1].clone() }, theme: theme.clone() }) } }
-        .Theme(i) => { if c.place is .Discover { find, tongue, .. } { c.turn(.Discover { find: find.clone(), tongue: tongue.clone(), theme: if i == 0 { "" } else { theme_word(model.THEMES[i - 1]) } }) } }
+        .Theme(i) => { if c.place is .Discover { find, tongue, .. } { c.turn(.Discover { find: find.clone(), tongue: tongue.clone(), theme: if i == 0 { "" } else { theme_word(model.SUBJECTS[i - 1]) } }) } }
         .More => {
             if s.finding.busy { return }
             s.finding.busy = true
@@ -160,10 +160,10 @@ fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.select(mut b, kit.Select { label: c.t(lang.joining.TONGUE), of: move tongues, at: .Some(at), key: 86 }) { i => Msg.Find(.Tongue(i)) }
         let themes: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.joining.ANY) }]
         let on: u64 = 0
-        for i in 0..model.THEMES.len() {
+        for i in 0..model.SUBJECTS.len() {
             let n = if i < f.themes.len() { " (${f.themes[i]})" } else { "" }
-            themes.push(kit.Choice { label: "${lang.joining.theme(c.language, model.THEMES[i])}$n" })
-            if theme_word(model.THEMES[i]) == theme { on = i + 1 }
+            themes.push(kit.Choice { label: "${lang.joining.theme(c.language, model.SUBJECTS[i])}$n" })
+            if theme_word(model.SUBJECTS[i]) == theme { on = i + 1 }
         }
         kit.select(mut b, kit.Select { label: c.t(lang.joining.THEME), of: move themes, at: .Some(on), key: 87 }) { i => Msg.Find(.Theme(i)) }
     }
@@ -230,11 +230,11 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
         kit.select(mut b, kit.Select { label: c.t(lang.joining.TONGUE), of: move tongues, at: .Some(at), key: 88 }) { i => Msg.Find(.List(model.Listing { tongue: model.TONGUES[i].clone(), ..now.clone() })) }
         let themes: Vec<kit.Choice> = []
         let which: u64 = 0
-        for i in 0..model.THEMES.len() {
-            themes.push(kit.Choice { label: lang.joining.theme(c.language, model.THEMES[i]) })
-            if model.THEMES[i] == now.theme { which = i }
+        for i in 0..model.SUBJECTS.len() {
+            themes.push(kit.Choice { label: lang.joining.theme(c.language, model.SUBJECTS[i]) })
+            if model.SUBJECTS[i] == now.theme { which = i }
         }
-        kit.select(mut b, kit.Select { label: c.t(lang.joining.THEME), of: move themes, at: .Some(which), key: 89 }) { i => Msg.Find(.List(model.Listing { theme: model.THEMES[i], ..now.clone() })) }
+        kit.select(mut b, kit.Select { label: c.t(lang.joining.THEME), of: move themes, at: .Some(which), key: 89 }) { i => Msg.Find(.List(model.Listing { theme: model.SUBJECTS[i], ..now.clone() })) }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.joining.TAG), text: c.t(lang.joining.TAG_TEXT) }) { mut b =>
         kit.field(mut b, kit.Field { label: c.t(lang.joining.TAG_FIELD), value: s.edit.tag_of(c), key: 90 }, Msg.Find(.Tag { text: "" }))

@@ -83,7 +83,18 @@ pub struct Desk {
     pub h: f32
     coarse: bool = false
     pub dark: bool = true
-    colors: kit.Theme
+    /// What the system asks for.
+    pub asked_dark: bool = true
+    main: kit.Theme
+    side: Option<kit.Theme> = .None
+    /// The painter is beside the page now. Painting reads the window only, and this is its one note to itself.
+    beside: std.sync.Atomic<bool>
+    corners: model.Theme.Corners = .Clear
+    stripes: Vec<app.base.Stripe> = []
+    /// The size of everything, 1000 for 100 %.
+    pub size: i64 = 1000
+    /// The same as the window draws it: not every system goes as far.
+    pub scale: i64 = 1000
     pub asks: Vec<Ask> = []
     /// The node that should get the focus next, and the one that has it.
     pub want: u32 = 0
@@ -132,15 +143,18 @@ const SEEN: str = "desk.seen"
 pub fn own_timer(tag: str) -> bool { tag.starts_with("desk.") }
 
 pub fn Desk.new(w: f32, h: f32, dark: bool) -> Desk {
-    Desk { flow: Flow.new(app.shell.looks()), w, h, dark, colors: colors_of(dark) }
+    Desk { flow: Flow.new(app.shell.looks()), w, h, dark, asked_dark: dark, main: kit.derive(if dark { kit.DARK } else { kit.LIGHT }), beside: std.sync.Atomic.new<bool>(false) }
 }
 
-fn colors_of(dark: bool) -> kit.Theme { kit.derive(if dark { kit.DARK } else { kit.LIGHT }) }
-
-pub fn Desk.look(mut d: Desk, dark: bool) {
-    if d.dark == dark { return }
-    d.dark = dark
-    d.colors = colors_of(dark)
+/// Puts the clothes on that the client chose.
+pub fn Desk.wear(mut d: Desk, x: app.base.Dress) {
+    d.dark = x.dark
+    d.main = kit.Theme { dark: x.dark, colors: x.colors.clone() }
+    d.side = if x.side.is_empty() { .None } else { .Some(kit.Theme { dark: x.dark, colors: x.side.clone() }) }
+    d.corners = match x.corners { "soft" => .Soft, "terminal" => .Terminal, _ => .Clear }
+    d.stripes = x.stripes.clone()
+    d.flow.dense = x.dense.to_i32()
+    d.size = x.size
 }
 
 /// Lays everything out for what the client shows now. Rows that come into sight are drawn first,
@@ -260,7 +274,7 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.want = composer(a.screen.root)
             d.begin_edit(a.screen.root, d.want)
         }
-        .Look { dark: .Some(dark), .. } => d.look(dark)
+        .Look { dress, .. } => d.wear(dress)
         .Copy { text } => {
             d.asks.push(.Copy { text: text.clone() })
             return true
@@ -278,6 +292,11 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             }
             d.seen = node
             d.asks.push(.After { tag: SEEN.clone(), ms: 1500 })
+        }
+        .Near { node } => d.reach(a, node, false)
+        .Visit { href } => {
+            d.asks.push(.Browse { href: href.clone() })
+            return true
         }
         .Go { path, replace } => {
             if replace && !d.past.is_empty() { let _ = d.past.try_pop() }
@@ -314,7 +333,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             if w <= 0.0 || h <= 0.0 { return }
             d.w = w
             d.h = h
-            a.input(now, .Sized { width: w.to_i64(), coarse: d.coarse, dark: d.dark })
+            a.input(now, .Sized { width: w.to_i64() * d.scale / 1000, coarse: d.coarse, dark: d.asked_dark })
         }
         .Press { id } => d.press(mut a, now, id)
         .Does { id, event, text } => d.does(mut a, now, id, event, text)

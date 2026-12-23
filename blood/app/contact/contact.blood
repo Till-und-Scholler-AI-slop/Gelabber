@@ -1,0 +1,203 @@
+namespace app.contact
+
+pub struct State {
+    /// Oldest first. None: not here yet.
+    official: Option<Vec<model.Official>> = .None
+    official_wrong: Option<model.Refusal> = .None
+    new: New = New {}
+    /// The person's own entries. None: not here yet.
+    mine: Option<model.Feedback.Page> = .None
+    mine_wrong: Option<model.Refusal> = .None
+    /// The entry whose thread is open.
+    open: Option<model.Id<model.Feedback>> = .None
+    reply: str = ""
+    reply_wrong: Option<model.Refusal> = .None
+    replying: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    CloseNotice(model.Id<model.Notice>)
+    Again
+    Kind(model.Feedback.Kind)
+    Text { text: str }
+    Files { json: str }
+    PictureOff
+    Send
+    More
+    Open(model.Id<model.Feedback>)
+    Reply { text: str }
+    SendReply
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match move m {
+            .Text { .. } => .Text { text: text.clone() }
+            .Files { .. } => .Files { json: text.clone() }
+            .Reply { .. } => .Reply { text: text.clone() }
+            other => other
+        }
+    }
+}
+
+/// The notice that this device has closed.
+const CLOSED: str = "notice.closed"
+const NOTICE_ENDS: str = "contact.notice"
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .CloseNotice(id) => c.save(CLOSED, "${id.n}")
+        .Again => load(mut s, mut c)
+        .Kind(k) => s.new.kind = k
+        .Text { text } => {
+            s.new.text = move text
+            s.new.wrong = .None
+        }
+        .Files { json } => attach(mut s.new, json, mut c)
+        .PictureOff => drop_picture(mut s.new, mut c)
+        .Send => send(mut s.new, mut c)
+        .More => if s.mine is .Some(p) { c.ask(.Contact(.Feedback(.Mine { skip: p.entries.len().to_i64() }))) }
+        .Open(id) => open(mut s, id, mut c)
+        .Reply { text } => {
+            s.reply = move text
+            s.reply_wrong = .None
+        }
+        .SendReply => {
+            let .Some(id) = s.open else { return }
+            if s.replying { return }
+            let _ = model.Feedback.clean(s.reply) catch { no => {
+                s.reply_wrong = .Some(no)
+                return
+            } }
+            s.replying = true
+            c.ask(.Contact(.Feedback(.Answer { id, text: s.reply.clone() })))
+        }
+    }
+}
+
+/// Asks for what the open place shows.
+fn load(mut s: State, mut c: app.base.Core) {
+    if c.place is .Official {
+        s.official_wrong = .None
+        c.ask(.Contact(.Official))
+    }
+    if c.place is .Settings { of: .You, section: "feedback" } {
+        s.mine_wrong = .None
+        c.ask(.Contact(.Feedback(.Mine {})))
+    }
+}
+
+/// Official messages count as read when the person has them on the screen and looks at it.
+fn see(mut s: State, mut c: app.base.Core) {
+    if c.place is .Official && c.front && c.contact.unread > 0 && s.official.is_some() {
+        c.contact.unread = 0
+        c.ask(.Contact(.OfficialSeen))
+    }
+}
+
+/// Paints again when the notice is over.
+fn wait_for_end(mut c: app.base.Core) {
+    let .Some(n) = c.contact.notice.clone() else { return }
+    if n.ends_ms is .Some(end) && end > c.now_ms { c.fx.push(.After { tag: NOTICE_ENDS.clone(), ms: std.num.min(end - c.now_ms, 86_400_000) }) }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started => {
+            s.official = .None
+            wait_for_end(mut c)
+            load(mut s, mut c)
+        }
+        .Went => load(mut s, mut c)
+        .Front => see(mut s, mut c)
+        .Timer { tag } => { if tag == NOTICE_ENDS { wait_for_end(mut c) } }
+        .Event(.Contact(.Notice(_))) => wait_for_end(mut c)
+        .Event(.Contact(.Official(o))) => {
+            if s.official is .Some(all) {
+                let more = all.clone()
+                more.push(o.clone())
+                s.official = .Some(move more)
+            }
+            see(mut s, mut c)
+        }
+        .Event(.Contact(.Feedback { .. })) => { if c.place is .Settings { of: .You, section: "feedback" } { load(mut s, mut c) } }
+        .Yes { command: .Contact(cmd), reply } => answered(mut s, cmd, reply, mut c)
+        .No { command: .Contact(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
+        .Http { tag, status, body } => { if tag.starts_with(UPLOAD) { uploaded(mut s.new, tag[UPLOAD.len()..tag.len()].clone(), status, body, c) } }
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+fn answered(mut s: State, cmd: model.Contact.Command, reply: model.Reply, mut c: app.base.Core) {
+    match cmd {
+        .Official => {
+            if reply is .Contact(.Official(all)) { s.official = .Some(all.clone()) }
+            see(mut s, mut c)
+        }
+        .Feedback(.Send { .. }) => {
+            s.new = New {}
+            c.say(c.t(lang.contact.SENT))
+            load(mut s, mut c)
+        }
+        .Feedback(.Mine { skip }) => {
+            let .Contact(.Feedback(page)) = reply else { return }
+            let entries: Vec<model.Feedback> = []
+            if skip > 0 && s.mine is .Some(old) { for e in old.entries { if !holds(page.entries, e.id) { entries.push(e.clone()) } } }
+            for e in page.entries { entries.push(e.clone()) }
+            s.mine = .Some(model.Feedback.Page { entries, all: page.all })
+            // The thread is on the screen already, so its answer is read.
+            if s.open is .Some(id) { read(s, id, mut c) }
+        }
+        .Feedback(.Answer { .. }) => {
+            s.replying = false
+            s.reply = ""
+            load(mut s, mut c)
+        }
+        _ => {}
+    }
+}
+
+fn refused(mut s: State, cmd: model.Contact.Command, no: model.Refusal, mut c: app.base.Core) {
+    match cmd {
+        .Official => s.official_wrong = .Some(no.clone())
+        .Feedback(.Send { .. }) => {
+            s.new.busy = false
+            s.new.wrong = .Some(no.clone())
+        }
+        .Feedback(.Mine { .. }) => s.mine_wrong = .Some(no.clone())
+        .Feedback(.Answer { .. }) => {
+            s.replying = false
+            s.reply_wrong = .Some(no.clone())
+        }
+        _ => {}
+    }
+}
+
+fn holds(all: Vec<model.Feedback>, id: model.Id<model.Feedback>) -> bool {
+    for e in all { if e.id == id { return true } }
+    false
+}
+
+/// Opens the thread of an entry, or closes it.
+fn open(mut s: State, id: model.Id<model.Feedback>, mut c: app.base.Core) {
+    s.reply = ""
+    s.reply_wrong = .None
+    if s.open == .Some(id) {
+        s.open = .None
+        return
+    }
+    s.open = .Some(id)
+    read(s, id, mut c)
+}
+
+fn read(s: State, id: model.Id<model.Feedback>, mut c: app.base.Core) {
+    if s.mine is .Some(page) { for e in page.entries { if e.id == id && e.fresh { c.ask(.Contact(.Feedback(.Seen { id }))) } } }
+}
+
+/// The part of the settings that this subject brings. Without an operator nobody would read feedback.
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if !(of is .You) || c.contact.feedback.is_none() { return [] }
+    [app.base.Section { key: "feedback", title: lang.contact.FEEDBACK, icon: "chat", group: lang.settings.GROUP_APP, rank: 290, holds: [lang.contact.GIVE, lang.contact.MINE] }]
+}

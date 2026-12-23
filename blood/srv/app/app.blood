@@ -76,6 +76,7 @@ pub fn App.hear(mut a: App, conn: u64, text: str) -> u64 needs { sql.Db, jobs.Jo
     match move got {
         .Ok(.Hello { version, after }) if !greeted => a.greet(conn, who, version, after)
         .Ok(.Ask { id, command }) if greeted => a.command(conn, who, id, command.clone(), .None)
+        .Ok(.Beat) if greeted => a.world.send(conn, .Beat)
         _ => a.world.close(conn)
     }
     0
@@ -229,10 +230,14 @@ priv fn App.send_mails(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock } {
 priv fn App.mail_went(mut a: App, p: srv.live.Posted, done: jobs.Done) needs { sql.Db, std.sys.Clock } {
     let kept: Option<()> = try a.world.act<()>(.None) { mut w =>
         match done {
-            .Mailed(.Some(no)) => w.mail_failed(p, no.again)?
+            .Mailed(.Some(no)) => {
+                w.mail_failed(p, no.again)?
+                if !no.again { srv.contact.arrived(p.link, false)? }
+            }
             _ => {
                 w.mail_done(p.id)?
                 srv.accounts.arrived(p.link)?
+                srv.contact.arrived(p.link, true)?
             }
         }
     }

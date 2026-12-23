@@ -1,0 +1,80 @@
+/// What operators and people say to each other: the notice over the app, official messages, feedback.
+namespace lang.contact
+
+pub const MAINTENANCE: lang.Text = lang.Text { de: "Wartung", en: "Maintenance" }
+pub const OUTAGE: lang.Text = lang.Text { de: "Störung", en: "Outage" }
+pub const CLOSE_NOTICE: lang.Text = lang.Text { de: "Hinweis schließen", en: "Close notice" }
+
+/// The first line of a notice: what it is, and when.
+pub fn notice_title(l: model.Language, kind: model.Notice.Kind, starts_ms: Option<i64>, ends_ms: Option<i64>, now: lang.Moment, zone_min: i64) -> str {
+    let .Some(start) = starts_ms else { return if kind is .Outage { OUTAGE.to(l) } else { MAINTENANCE.to(l) } }
+    let a = lang.Moment.at(start, zone_min)
+    if kind is .Outage {
+        return match l { .German => "Störung seit dem ${a.short_date(l, now)}, ${a.clock()} Uhr", .English => "Outage since ${a.short_date(l, now)}, ${a.clock()}" }
+    }
+    let .Some(end) = ends_ms else {
+        return match l { .German => "Geplante Wartung am ${a.short_date(l, now)} ab ${a.clock()} Uhr", .English => "Scheduled maintenance on ${a.short_date(l, now)} from ${a.clock()}" }
+    }
+    let z = lang.Moment.at(end, zone_min)
+    if a.day_number == z.day_number {
+        return match l { .German => "Geplante Wartung am ${a.short_date(l, now)}, ${a.clock()} bis ${z.clock()} Uhr", .English => "Scheduled maintenance on ${a.short_date(l, now)}, ${a.clock()} to ${z.clock()}" }
+    }
+    match l {
+        .German => "Geplante Wartung vom ${a.short_date(l, now)}, ${a.clock()} Uhr, bis ${z.short_date(l, now)}, ${z.clock()} Uhr"
+        .English => "Scheduled maintenance from ${a.short_date(l, now)}, ${a.clock()}, to ${z.short_date(l, now)}, ${z.clock()}"
+    }
+}
+
+pub const OFFICIAL: lang.Text = lang.Text { de: "Offiziell", en: "Official" }
+pub const OFFICIAL_NONE: lang.Text = lang.Text { de: "Keine Nachrichten", en: "No messages" }
+pub const OFFICIAL_NONE_TEXT: lang.Text = lang.Text { de: "Hier schreiben dir die Betreiber, wenn es etwas zu deinem Konto oder deinem Server gibt.", en: "The operators write to you here when there is something about your account or your server." }
+pub const FROM_OPERATORS: lang.Text = lang.Text { de: "Nachrichten der Betreiber", en: "Messages from the operators" }
+pub const NO_REPLY: lang.Text = lang.Text { de: "Hier kannst du nicht antworten.", en: "You cannot reply here." }
+pub const REACH: lang.Text = lang.Text { de: "Betreiber kontaktieren", en: "Contact the operators" }
+pub fn operators_of(l: model.Language, instance: str) -> str { match l { .German => "Betreiber von $instance", .English => "Operators of $instance" } }
+
+pub const FEEDBACK: lang.Text = lang.Text { de: "Feedback", en: "Feedback" }
+pub const GIVE: lang.Text = lang.Text { de: "Feedback geben", en: "Give feedback" }
+pub const GIVE_TEXT: lang.Text = lang.Text { de: "Es geht an die Menschen, die diesen Server betreiben.", en: "It goes to the people who run this server." }
+pub const KIND: lang.Text = lang.Text { de: "Worum geht es?", en: "What is it about?" }
+pub const IDEA: lang.Text = lang.Text { de: "Idee", en: "Idea" }
+pub const PROBLEM: lang.Text = lang.Text { de: "Problem", en: "Problem" }
+pub const PRAISE: lang.Text = lang.Text { de: "Lob", en: "Praise" }
+pub const TEXT: lang.Text = lang.Text { de: "Deine Nachricht", en: "Your message" }
+pub const ASK_IDEA: lang.Text = lang.Text { de: "Was würdest du dir wünschen?", en: "What would you like?" }
+pub const ASK_PROBLEM: lang.Text = lang.Text { de: "Was ist passiert, und was hättest du erwartet?", en: "What happened, and what did you expect?" }
+pub const ASK_PRAISE: lang.Text = lang.Text { de: "Was gefällt dir?", en: "What do you like?" }
+pub const EMPTY: lang.Text = lang.Text { de: "Schreib ein paar Worte.", en: "Write a few words." }
+pub const PICTURE: lang.Text = lang.Text { de: "Bild anhängen", en: "Attach picture" }
+pub const PICTURE_HINT: lang.Text = lang.Text { de: "PNG, JPEG oder WebP, höchstens 5 MB. Du kannst ein Bild auch einfügen.", en: "PNG, JPEG or WebP, up to 5 MB. You can also paste one." }
+pub const PICTURE_OFF: lang.Text = lang.Text { de: "Bild entfernen", en: "Remove picture" }
+pub const PICTURE_KIND: lang.Text = lang.Text { de: "Nur PNG, JPEG oder WebP.", en: "Only PNG, JPEG or WebP." }
+pub const PICTURE_LARGE: lang.Text = lang.Text { de: "Das Bild ist größer als 5 MB.", en: "The picture is larger than 5 MB." }
+pub const PICTURE_BAD: lang.Text = lang.Text { de: "Das Bild ließ sich nicht verwenden. Versuch ein anderes.", en: "That picture could not be used. Try another one." }
+pub const ATTACHED: lang.Text = lang.Text { de: "Angehängtes Bild", en: "Attached picture" }
+pub const ALONG: lang.Text = lang.Text { de: "Wird mitgeschickt", en: "Sent along" }
+pub const NOTHING_ELSE: lang.Text = lang.Text { de: "Sonst nichts: keine Protokolle, keine weiteren Daten.", en: "Nothing else: no logs, no other data." }
+pub const APP: lang.Text = lang.Text { de: "App", en: "App" }
+pub const WEB_APP: lang.Text = lang.Text { de: "Web-App", en: "Web app" }
+pub const DESKTOP_APP: lang.Text = lang.Text { de: "Desktop-App", en: "Desktop app" }
+pub const SYSTEM: lang.Text = lang.Text { de: "System", en: "System" }
+pub const VERSION: lang.Text = lang.Text { de: "Version", en: "Version" }
+pub const LANGUAGE: lang.Text = lang.Text { de: "Sprache", en: "Language" }
+pub const PAGE: lang.Text = lang.Text { de: "Seite", en: "Page" }
+pub const SEND: lang.Text = lang.Text { de: "Senden", en: "Send" }
+pub const SENT: lang.Text = lang.Text { de: "Danke! Dein Feedback ist angekommen.", en: "Thanks! Your feedback has arrived." }
+
+pub const MINE: lang.Text = lang.Text { de: "Dein Feedback", en: "Your feedback" }
+pub const MINE_NONE: lang.Text = lang.Text { de: "Du hast noch kein Feedback geschickt.", en: "You have not sent any feedback yet." }
+pub const MORE: lang.Text = lang.Text { de: "Mehr laden", en: "Load more" }
+pub const OPEN: lang.Text = lang.Text { de: "Offen", en: "Open" }
+pub const DONE: lang.Text = lang.Text { de: "Erledigt", en: "Done" }
+pub const NEW: lang.Text = lang.Text { de: "Neu", en: "New" }
+pub const YOU: lang.Text = lang.Text { de: "Du", en: "You" }
+pub const OPERATORS: lang.Text = lang.Text { de: "Betreiber", en: "Operators" }
+pub const DONE_NOTE: lang.Text = lang.Text { de: "Die Betreiber haben das als erledigt markiert. Wenn du antwortest, ist es wieder offen.", en: "The operators marked this as done. Replying opens it again." }
+pub const REPLY: lang.Text = lang.Text { de: "Antworten", en: "Reply" }
+pub const YOUR_REPLY: lang.Text = lang.Text { de: "Deine Antwort", en: "Your reply" }
+pub const FULL: lang.Text = lang.Text { de: "Dieser Verlauf ist voll (200 Nachrichten).", en: "This thread is full (200 messages)." }
+pub const SHOW: lang.Text = lang.Text { de: "Verlauf ansehen", en: "Show thread" }
+pub const HIDE: lang.Text = lang.Text { de: "Verlauf schließen", en: "Hide thread" }

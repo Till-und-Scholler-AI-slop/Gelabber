@@ -82,12 +82,12 @@ priv fn need_found(w: srv.live.World, who: srv.live.Actor, server: model.Id<mode
     if !w.settings.directory || found_of(who, c) is .None || taken_out()?.contains(server) { fail .Missing }
 }
 
-priv fn find(w: srv.live.World, who: srv.live.Actor, text: str, tongue: Option<str>, theme: Option<model.Theme>, after: u64) -> model.Found.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn find(w: srv.live.World, who: srv.live.Actor, text: str, tongue: Option<str>, theme: Option<model.Subject>, after: u64) -> model.Found.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let out = taken_out()?
     let words = std.text.lower(text.trim())
     let hits: Vec<model.Found> = []
     let tongues = Vec.filled(model.TONGUES.len(), 0u64)
-    let themes = Vec.filled(model.THEMES.len(), 0u64)
+    let themes = Vec.filled(model.SUBJECTS.len(), 0u64)
     for c in w.servers.values_view() {
         if out.contains(c.server.id) { continue }
         if !words.is_empty() && !std.text.lower(c.server.name).contains(words) && !std.text.lower(c.server.about).contains(words) { continue }
@@ -95,7 +95,7 @@ priv fn find(w: srv.live.World, who: srv.live.Actor, text: str, tongue: Option<s
         let speaks = tongue is .None || tongue is .Some(t) && t == f.listing.tongue
         let about = theme is .None || theme is .Some(t) && t == f.listing.theme
         if about && model.TONGUES.find_index({ t => t == f.listing.tongue }) is .Some(i) { tongues[i] += 1 }
-        if speaks && model.THEMES.find_index({ t => t == f.listing.theme }) is .Some(i) { themes[i] += 1 }
+        if speaks && model.SUBJECTS.find_index({ t => t == f.listing.theme }) is .Some(i) { themes[i] += 1 }
         if speaks && about { hits.push(f) }
     }
     hits.sort_by { a, b => b.members.cmp(a.members).then(a.server.cmp(b.server)) }

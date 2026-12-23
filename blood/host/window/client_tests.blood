@@ -24,24 +24,30 @@ fn opened(c: Client) -> Vec<str> {
     out
 }
 
+/// When the one alarm of the connection rings.
+fn redial(c: Client) -> i64 {
+    let found: Vec<i64> = []
+    for a in c.alarms { if a.tag == app.base.TIMER { found.push(a.at) } }
+    assert found.len() == 1
+    found[0]
+}
+
 test "the session of the last time opens the connection, and news of an older connection is dropped" {
     let c = start(Kept { address: "https://chat.example.org" }, "abc")
     assert opened(c) == ["abc"]
     c.news(.Line { turn: 1, what: .Closed })
-    assert c.alarms.len() == 1
     c.wind(5000)
-    let due = c.alarms[0].at
+    let due = redial(c)
     assert due > 5000
     c.wind(9000)
-    assert c.alarms[0].at == due
-    let tag = c.alarms[0].tag.clone()
-    c.step(.Timer { tag }, 60_000)
+    assert redial(c) == due
+    c.step(.Timer { tag: app.base.TIMER.clone() }, 60_000)
     assert opened(c) == ["abc", "abc"]
     c.wind(70_000)
-    let watch = c.alarms[0].at
+    let watch = redial(c)
     c.news(.Line { turn: 1, what: .Closed })
-    // A new pause would have started another alarm.
-    assert c.alarms.len() == 1 && c.alarms[0].at == watch
+    // A new pause would have moved the alarm.
+    assert redial(c) == watch
 }
 
 test "a new session is kept on the disk and used from then on" {
@@ -49,14 +55,66 @@ test "a new session is kept on the disk and used from then on" {
     c.news(.Answer { tag: "x", status: 200, body: "", token: .Some("new") })
     assert c.token == "new" && c.tasks.contains(.Session)
     c.news(.Line { turn: 1, what: .Closed })
-    let tag = c.alarms[0].tag.clone()
-    c.step(.Timer { tag }, 60_000)
+    c.wind(1)
+    c.step(.Timer { tag: app.base.TIMER.clone() }, 60_000)
     assert opened(c) == ["", "new"]
 }
 
-test "what the state file holds comes back the same" {
+test "an alarm that went off just before it was set again does not end the new connection" {
+    let c = start(Kept {}, "abc")
+    c.news(.Line { turn: 1, what: .Closed })
+    c.wind(1)
+    let tag = c.alarms[0].tag.clone()
+    c.step(.Timer { tag: tag.clone() }, 60_000)
+    c.line.clear()
+    c.step(.Timer { tag }, 60_001)
+    assert c.line.is_empty()
+}
+
+test "APP-295 what the state file holds comes back the same, and a damaged or missing file counts as nothing" {
     let k = Kept { address: "https://chat.example.org", logins: [Login { address: "https://chat.example.org", token: "abc" }], saved: [app.base.Saved { key: "look", value: "light" }] }
-    assert std.json.decode<Kept>(std.json.encode<Kept>(k))? == k
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/state.json", std.json.encode<Kept>(k))?
+        assert read_kept("/state.json") == k
+        std.sys.write_text("/state.json", "{\"address\":")?
+        assert read_kept("/state.json") == Kept {} && read_kept("/nothing.json") == Kept {}
+    }
+}
+
+/// What goes to the browser of the system.
+fn browsed(c: Client) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in c.tasks { if t is .Browse { href } { out.push(href.clone()) } }
+    out
+}
+
+test "APP-275 a web link to this server opens in the window, its files, operator pages and all others in the browser" {
+    let c = start(Kept {}, "")
+    c.app.input(app.play.NOW, .Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org" })))
+    c.tasks.clear()
+    c.step(.Open { href: "https://chat.example.org/settings/language" })
+    assert browsed(c).is_empty()
+    assert app.desktop.at_home(c.app.s.core, "https://chat.example.org/settings/language") == .Some("gelabber://chat.example.org/settings/language")
+    for href in ["https://chat.example.org/operator/reports", "https://chat.example.org/api/files/7", "https://chat.example.org/quatsch", "https://chat.example.org.evil.example/settings", "https://example.org/settings/language", "mailto:till@example.org"] {
+        c.tasks.clear()
+        c.step(.Open { href: href.clone() })
+        assert browsed(c) == [href.clone()]
+    }
+    assert may_browse("https://a.b") && may_browse("mailto:a@b") && !may_browse("file:///etc/passwd") && !may_browse("javascript:1")
+}
+
+test "the verbose log names what is asked and answered, and no session, text, file or code" {
+    let lines: Vec<str> = [
+        ordered(.Ask { tag: "leave", method: "POST", path: "/api/sign-out?x=geheim", token: "geheim", body: "geheim" })
+        ordered(.Upload { tag: "u", from: "/home/geheim.png", path: "/api/files", token: "geheim" })
+        ordered(.Download { href: "/api/files/7", token: "geheim", folder: "/home/geheim", goal: .Open })
+        spoken(.Open { turn: 1, token: "geheim" }), spoken(.Say { text: "geheim" })
+        heard(.Line { turn: 1, what: .Text { text: "geheim" } }), heard(.Answer { tag: "/api/invite/geheim", status: 200, body: "geheim", token: .Some("geheim") })
+        heard(.Downloaded { path: .Some("/home/geheim"), goal: .Save })
+    ]
+    let all = std.text.join(lines, "\n")
+    assert !all.contains("geheim")
+    assert lines[0] == "POST /api/sign-out" && lines[5] == "heard 6 bytes, turn 1" && lines[6] == "answer 200 to /api/invite/… with 6 bytes"
 }
 
 test "a link to a file of our server is downloaded with the session, any other opens in the browser" {

@@ -4,18 +4,18 @@ namespace app.play
 /// The rows of the list from top to bottom: headings and channels.
 priv fn list(p: Play) -> Vec<str> {
     let out: Vec<str> = []
-    rows(p.app.screen.root, false, mut out)
+    shown_rows(p.app.screen.root, false, mut out)
     // The first row leads to the overview.
     assert out.try_remove(0) == .Some("Übersicht")
     out
 }
 
-priv fn rows(n: view.Node, inside: bool, mut out: Vec<str>) {
+priv fn shown_rows(n: view.Node, inside: bool, mut out: Vec<str>) {
     if inside && (n.look == "group-title" || n.look == "group-name" || n.look == "room-name") {
         out.push(if n.look == "room-name" { n.words() } else { "[${n.words()}]" })
         return
     }
-    for k in n.kids { rows(k, inside || n.look == "room-list", mut out) }
+    for k in n.kids { shown_rows(k, inside || n.look == "room-list", mut out) }
 }
 
 /// The server "Sofa" with two categories: "Projekte" holds "garten" and "Werkstatt", "Archiv" nothing.

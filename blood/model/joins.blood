@@ -71,15 +71,15 @@ pub struct Join.Start { open: Vec<Join> = [], asked: Vec<Asked> = [] }
 pub const TONGUES: [str; 10] = ["de", "en", "es", "fr", "it", "nl", "pl", "pt", "tr", "uk"]
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Theme { Gaming, Music, Art, Tech, Study, Community, Other }
+pub enum Subject { Gaming, Music, Art, Tech, Study, Community, Other }
 
-pub const THEMES: [Theme; 7] = [.Gaming, .Music, .Art, .Tech, .Study, .Community, .Other]
+pub const SUBJECTS: [Subject; 7] = [.Gaming, .Music, .Art, .Tech, .Study, .Community, .Other]
 
 /// How a server stands in the directory.
 @derive(Eq, Show, std.Json)
 pub struct Listing {
     tongue: str
-    theme: Theme
+    theme: Subject
     /// Anybody joins at once. Otherwise they ask, as they always do while the server asks for approval.
     open: bool
     /// What members can wear behind their name: 2 to 4 letters or digits. Empty is none.
@@ -128,7 +128,7 @@ pub const FIND_MOST: u64 = 100
 @derive(Eq, Show, std.Json)
 pub enum Found.Command {
     /// `after` is how many are there already.
-    Find { text: str = "", tongue: Option<str> = .None, theme: Option<Theme> = .None, after: u64 = 0 }
+    Find { text: str = "", tongue: Option<str> = .None, theme: Option<Subject> = .None, after: u64 = 0 }
     Look { server: Id<Server> }
     /// Straight into a server that is open to anybody.
     Join { server: Id<Server> }
@@ -138,7 +138,7 @@ pub enum Found.Command {
 
 @derive(Eq, Show, std.Json)
 pub enum Found.Reply {
-    /// The counts are in the order of `TONGUES` and `THEMES`, each with the same text and the other filter.
+    /// The counts are in the order of `TONGUES` and `SUBJECTS`, each with the same text and the other filter.
     Found { servers: Vec<Found>, all: u64, tongues: Vec<u64>, themes: Vec<u64> }
     Server(Found)
     In(Id<Server>)

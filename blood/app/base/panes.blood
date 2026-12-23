@@ -1,0 +1,76 @@
+/// How wide the panes beside the page are, and whether the list of channels is folded away. A device keeps
+/// both.
+namespace app.base
+
+pub const RAIL_W: i64 = 64
+pub const PANE_LEAST: i64 = 200
+pub const PANE_MOST: i64 = 360
+const ROOMS_USUAL: i64 = 240
+const SIDE_USUAL: i64 = 280
+/// What a page keeps. The pane on the right gives way first.
+const PAGE_LEAST: i64 = 440
+/// So far beyond its least width the edge of the list has to be pulled to fold it.
+const FOLD_BY: i64 = 60
+
+fn Core.kept_width(c: Core, pane: str, usual: i64) -> i64 {
+    let n = match c.kept("width.$pane") { .Some(x) => (try std.num.parse_i64(x)).ok() ?? usual, .None => usual }
+    std.num.clamp<i64>(n, PANE_LEAST, PANE_MOST)
+}
+
+/// The width of the list of channels.
+pub fn Core.rooms_width(c: Core) -> i64 {
+    let beside: i64 = if c.side.is_some() && c.shape is .Wide { PANE_LEAST } else { 0 }
+    std.num.max<i64>(PANE_LEAST, std.num.min<i64>(c.kept_width("rooms", ROOMS_USUAL), c.points() - RAIL_W - PAGE_LEAST - beside))
+}
+
+/// The width of what stands at the right of the page.
+pub fn Core.side_width(c: Core) -> i64 {
+    let left = if c.is_folded() { 0 } else { c.rooms_width() }
+    std.num.max<i64>(PANE_LEAST, std.num.min<i64>(c.kept_width("side", SIDE_USUAL), c.points() - RAIL_W - left - PAGE_LEAST))
+}
+
+pub fn Core.widen(mut c: Core, pane: str, to: str) {
+    if to.is_empty() {
+        c.save("width.$pane", "")
+        return
+    }
+    let n = (try std.num.parse_i64(to)).ok() ?? 0
+    if pane == "rooms" && c.can_fold() {
+        let away = n < PANE_LEAST - FOLD_BY
+        if away != c.is_folded() { c.fold() }
+        if away { return }
+    }
+    c.save("width.$pane", "${std.num.clamp<i64>(n, PANE_LEAST, PANE_MOST)}")
+}
+
+/// Whether the list of channels is folded away. Only beside a conversation, whose header can bring it back.
+pub fn Core.is_folded(c: Core) -> bool { c.can_fold() && c.chose("folded", false) }
+pub fn Core.can_fold(c: Core) -> bool { !(c.shape is .Phone) && c.place is .Room { .. } }
+pub fn Core.fold(mut c: Core) { if c.can_fold() { c.choose("folded", !c.chose("folded", false)) } }
+
+/// The places that were open last, the newest first.
+pub fn Core.recent(c: Core) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for x in (c.kept("recent.${c.me.n}") ?? "").split(" ") { if !x.is_empty() {
+            let at = Address.of(x.clone())
+            out.push(at.place.clone())
+        } }
+    out
+}
+
+const RECENT_MOST: u64 = 20
+
+fn Core.was_here(mut c: Core, p: Place) {
+    let path = p.path()
+    let out: Vec<str> = [path.clone()]
+    for x in (c.kept("recent.${c.me.n}") ?? "").split(" ") { if !x.is_empty() && x != path && out.len() < RECENT_MOST { out.push(x.clone()) } }
+    c.save("recent.${c.me.n}", std.text.join(out, " "))
+}
+
+const SECTION: str = "settings.last"
+
+/// Opens the settings of the person where they were last.
+pub fn Core.open_settings(mut c: Core) {
+    if c.place is .Settings { of: .You, .. } { return }
+    c.go(.Settings { of: .You, section: if c.shape is .Phone { "" } else { c.kept(SECTION) ?? "" } })
+}

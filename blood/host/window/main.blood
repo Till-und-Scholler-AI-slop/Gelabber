@@ -9,6 +9,11 @@ layer System.Live(window: u64, system: app.base.System, folder: str, program: st
     fn paste() -> Option<str> { ui.engine.host_clipboard_read(window) }
     fn choose() -> Vec<str> { ((try ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true })).ok() ?? .None) ?? [] }
     fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
+    fn read(path: str) -> str { (try std.sys.Fs.read_text(path)).ok() ?? "" }
+    fn write(path: str, text: str) -> bool {
+        let _ = try std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")
+        (try std.sys.write_text(path, text)).is_ok()
+    }
     fn put(path: str) -> Put {
         let name = host.system.last_part(path)
         let asked = try ui.desktop.save_file(ui.desktop.SaveFileOptions { directory: .Some(downloads()), default_name: .Some(name.clone()) })
@@ -24,6 +29,7 @@ layer System.Live(window: u64, system: app.base.System, folder: str, program: st
     fn browse(href: str) -> bool { if system is .Linux { host.outside.open_file(href) } else { (try ui.desktop.open_url(href)).is_ok() } }
     fn show(path: str) -> bool { host.outside.open_file(path) }
     fn reveal(path: str) { let _ = try ui.desktop.reveal_file(path) }
+    fn forget_files() { host.system.empty("$folder/private/loaded") }
     fn open_logs() { if system is .Linux { let _ = host.outside.open_file(folder) } else { let _ = try ui.desktop.reveal_file("$folder/gelabber.log") } }
     fn log(line: str) { note(line) }
     fn start_with(on: bool) -> app.base.AutoStart {
@@ -92,7 +98,7 @@ fn setting(name: str) -> str needs { std.sys.Process } {
 
 fn begin(width: f32) -> app.base.Begin needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let mac = std.os.target() is .MacOs
-    let language = if mac { setting("AppleLocale") } else { std.sys.Env.var("LANG") ?? "" }
+    let language = system_language()
     let seed: i64 = 0
     for b in std.sys.Random.bytes(7)? { seed = seed * 256 + b.to_i64() }
     let now = std.sys.Clock.wall()
@@ -269,7 +275,12 @@ fn hand_over(folder: str, start: host.system.Start) -> u8 needs { host.outside.N
     1
 }
 
-fn speaks_german() -> bool needs { std.sys.Env, std.sys.Process } { (if std.os.target() is .MacOs { setting("AppleLocale") } else { std.sys.Env.var("LANG") ?? "" }).starts_with("de") }
+fn speaks_german() -> bool needs { std.sys.Env, std.sys.Process } { system_language().starts_with("de") }
+
+fn system_language() -> str needs { std.sys.Env, std.sys.Process } {
+    if std.os.target() is .MacOs { return setting("AppleLocale") }
+    linux_language(std.sys.Env.var("LC_ALL") ?? "", std.sys.Env.var("LC_MESSAGES") ?? "", std.sys.Env.var("LANG") ?? "")
+}
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, ui.desktop.DesktopSys, host.net.Pipes, host.outside.Native, std.sys.Host, std.tasks.PoolTasks } {

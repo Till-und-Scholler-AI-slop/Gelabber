@@ -1,0 +1,63 @@
+/// Which page belongs to an address, and which pages this server publishes.
+namespace srv.pages
+
+const HTML: str = "text/html; charset=utf-8"
+/// The pages load nothing but their sheet, their font and pictures of this server.
+const POLICY: str = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+/// The answer for a path that is a public page or belongs to one. None leaves it to the client.
+pub fn answer(w: srv.live.World, r: srv.live.Request) -> Option<srv.live.Page> {
+    if !(r.method is .Get) { return .None }
+    match r.path {
+        "/pages.css" => return .Some(srv.live.Page { mime: "text/css", body: sheet() })
+        "/pages.js" => return .Some(srv.live.Page { mime: "text/javascript", body: SCRIPT.clone() })
+        "/pages.svg" => return .Some(srv.live.Page { mime: "image/svg+xml", body: icon(), policy: "default-src 'none'; style-src 'unsafe-inline'" })
+        "/robots.txt" => return .Some(srv.live.Page { mime: "text/plain; charset=utf-8", body: robots(w) })
+        "/sitemap.xml" => { if w.is_on(.PublicPages) { return .Some(srv.live.Page { mime: "application/xml", body: sitemap(w) }) } }
+        // Who has a session wants the app. The client's own links carry a query.
+        "/" => { if w.is_on(.PublicPages) && r.token.is_empty() && r.query.is_empty() { return .Some(page(w, .Landing, first_language(r.languages), r)) } }
+        "/de" | "/en" => return .Some(srv.live.Page { status: 308, location: "${r.path}/" })
+        _ => {}
+    }
+    let (place, l) = place_at(r.path)?
+    if !is_published(w, place) { return .Some(srv.live.Page { status: 302, location: "/" }) }
+    .Some(page(w, place, l, r))
+}
+
+/// Help and accessibility are always there. The others need the operator's word, and what they are about.
+pub fn is_published(w: srv.live.World, p: Place) -> bool {
+    match p {
+        .Help(_) | .Accessibility => true
+        .Landing => w.is_on(.PublicPages)
+        .Legal(which) => w.is_on(.PublicPages) && (legal_text(w, which, .German) is .Some(_) || which is .Imprint && names_operator(w))
+        // Without mail nobody could confirm, and without operators nobody would read.
+        .Feedback(_) => w.is_on(.PublicPages) && w.settings.mail is .Some(_) && !w.settings.operators.is_empty()
+    }
+}
+
+fn page(w: srv.live.World, p: Place, l: model.Language, r: srv.live.Request) -> srv.live.Page {
+    match p {
+        .Landing => landing(w, l, r.agent)
+        .Help(h) => help(w, h, l)
+        .Accessibility => accessibility(w, l)
+        .Legal(which) => legal(w, which, l)
+        .Feedback(f) => feedback(w, f, l)
+    }
+}
+
+fn robots(w: srv.live.World) -> str {
+    if !w.is_on(.PublicPages) { return "User-agent: *\nDisallow: /\n" }
+    let out = "User-agent: *\n"
+    for path in ["/api/", Place.Feedback(.Ask).path(.German), "/invite/", "/template/"] { out.push("Disallow: $path\n") }
+    for path in ["/$", "/de/", "/en/", "/pages.css", "/pages.js", "/pages.svg", "/demo/", "/inter.woff2"] { out.push("Allow: $path\n") }
+    "${out}Disallow: /\nSitemap: ${w.settings.public}/sitemap.xml\n"
+}
+
+fn sitemap(w: srv.live.World) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+    for p in PLACES {
+        if p is .Feedback(_) || !is_published(w, p) { continue }
+        for l in LANGUAGES { out.push("  <url><loc>${plain(w.settings.public)}${p.path(l)}</loc></url>\n") }
+    }
+    "$out</urlset>\n"
+}

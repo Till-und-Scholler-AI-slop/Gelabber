@@ -22,7 +22,8 @@ fn setting_list(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg
     b.el(.Col, "set-find") { mut b => kit.search(mut b, kit.Search { label: c.t(lang.settings.FIND), value: s.find.clone() }, Msg.Find { text: "" }) }
     let all = sections(s, of)
     let find = std.text.lower(s.find.trim())
-    let here = if section.is_empty() && !(c.shape is .Phone) && !all.is_empty() { all[0].it.key.clone() } else { section.clone() }
+    let (open, _) = app.base.part_of(section)
+    let here = if section.is_empty() && !(c.shape is .Phone) && !all.is_empty() { all[0].it.key.clone() } else { open }
     b.enter(view.Node { kind: .Nav, look: "set-list", label: c.t(lang.settings.SECTIONS) })
     let group = ""
     let hits: u64 = 0
@@ -40,9 +41,10 @@ fn setting_list(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg
         }
         let on = b.on(.Press, Msg.Section(f.it.key.clone()))
         let mine = f.it.key == here
-        b.enter(view.Node { kind: .Button, look: if mine { "set-item-here" } else { "set-item" }, flags: if mine { view.SELECTED } else { 0 }, key: view.key_of(f.it.key), on: [on] })
+        b.enter(view.Node { kind: .Button, look: if mine { "set-item-here" } else { "set-item" }, flags: if mine { view.SELECTED } else { 0 }, key: view.key_of(f.it.key), label: if f.it.count > 0 { "$named, ${f.it.count} ${c.t(lang.settings.WAITING)}" } else { "" }, on: [on] })
         kit.icon(mut b, f.it.icon, 16)
         b.words(.Para, "menu-words", if inside.is_empty() { named } else { "$named: ${std.text.join(inside, ", ")}" })
+        kit.badge(mut b, f.it.count.to_u64(), c.t(lang.settings.WAITING))
         b.leave()
     }
     if hits == 0 { b.words(.Para, "set-none", c.t(if find.is_empty() { lang.shell.MISSING_TEXT } else { lang.settings.NOT_FOUND })) }
@@ -53,7 +55,8 @@ fn setting_page(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg
     let c = s.core
     let all = sections(s, of)
     let at: Option<u64> = if section.is_empty() && !all.is_empty() { .Some(0) } else { .None }
-    for i in 0..all.len() { if all[i].it.key == section { at = .Some(i) } }
+    let (open, _) = app.base.part_of(section)
+    for i in 0..all.len() { if all[i].it.key == open { at = .Some(i) } }
     let .Some(i) = at else {
         nothing(s, "settings", if all.is_empty() { lang.shell.DENIED } else { lang.shell.LOST }, if all.is_empty() { lang.shell.DENIED_TEXT } else { lang.shell.LOST_TEXT }, mut b)
         return

@@ -104,7 +104,7 @@ pub fn Sample.furnish(mut s: Sample) {
 pub fn Sample.publish(mut s: Sample) {
     s.fake.list(s.sofa, "Wir und unser Sofa.", model.Listing { tongue: "de", theme: .Community, open: true, tag: "SOFA" })
     for (name, about, tongue, theme, open) in [
-        ("Brettspielrunde", "Jeden Donnerstag neue Spiele, auch für Leute, die noch nie gespielt haben.", "de", model.Theme.Gaming, true)
+        ("Brettspielrunde", "Jeden Donnerstag neue Spiele, auch für Leute, die noch nie gespielt haben.", "de", model.Subject.Gaming, true)
         ("Pixel und Pinsel", "Zeichnen, malen, drucken. Zeigt her, woran ihr sitzt.", "de", .Art, false)
         ("Late Night Synths", "Home studios, modular racks and the occasional listening party.", "en", .Music, true)
         ("Kernel Kitchen", "Operating systems from scratch, one bug at a time.", "en", .Tech, true)

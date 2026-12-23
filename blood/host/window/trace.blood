@@ -1,0 +1,47 @@
+/// What the verbose log says. It is made to be sent to others, so it names no session, no text of a
+/// message and no name of a file.
+namespace host.window
+
+fn ordered(o: host.net.Order) -> str {
+    match o {
+        .Ask { method, path, .. } => "$method ${bare(path)}"
+        .Upload { path, .. } => "upload to ${bare(path)}"
+        .Picture { href, .. } => "picture ${bare(href)}"
+        .Download { href, goal, .. } => "download ${bare(href)} to ${if goal is .Open { "open" } else { "save" }} it"
+        .Newest { url, platform } => "search for a new version for $platform at $url"
+        .Installer { offer, .. } => "load the installer of ${offer.version}"
+    }
+}
+
+fn spoken(o: host.net.LineOrder) -> str {
+    match o {
+        .Open { turn, .. } => "open the connection, turn $turn"
+        .Say { text } => "say ${text.len()} bytes"
+        .Hang => "hang up"
+    }
+}
+
+fn heard(n: host.net.News) -> str {
+    match n {
+        .Line { turn, what: .Opened } => "the connection is open, turn $turn"
+        .Line { turn, what: .Text { text } } => "heard ${text.len()} bytes, turn $turn"
+        .Line { turn, what: .Closed } => "the connection is closed, turn $turn"
+        .Answer { tag, status, body, .. } => "answer $status to ${bare(tag)} with ${body.len()} bytes"
+        .Picture { href, picture } => "picture ${bare(href)} ${if picture is .Some(_) { "is here" } else { "did not come" }}"
+        .Downloaded { path, .. } => if path is .Some(_) { "a file is here" } else { "a file did not come" }
+        .Called(_) => "the program was started again"
+        .Newest(offer) => "the newest version is ${offer.version}"
+        .Loading { percent } => "$percent % of the installer are here"
+        .Installer { .. } => "the installer is here"
+        .NoUpdate { why, detail } => "no update: ${std.text.show(why)} $detail"
+    }
+}
+
+/// An address without what stands behind the `?`, and without a code that opens a door.
+fn bare(path: str) -> str {
+    let way = path.split("?")[0].clone()
+    for door in ["/invite/", "/template/", "/friend/", "/reset/", "/confirm/"] {
+        if way.contains(door) { return "${way.split(door)[0]}$door…" }
+    }
+    way
+}

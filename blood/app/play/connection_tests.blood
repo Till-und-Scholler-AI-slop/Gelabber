@@ -1,0 +1,146 @@
+/// What a person sees of the connection.
+namespace app.play
+
+const LOST: str = "Keine Verbindung. Gelabber versucht es weiter."
+const AGAIN: str = "Die Verbindung steht wieder."
+
+fn usual() -> Play {
+    let s = sample()
+    Play.start(move s.fake, begin_wide())
+}
+
+/// Somebody who was signed in the last time.
+fn known(b: app.base.Begin) -> app.base.Begin { app.base.Begin { saved: [app.base.Saved { key: "signed-in", value: "yes" }], ..b.clone() } }
+
+test "APP-017 a short break stays unseen, a longer one is shown, and so is its end" {
+    let p = usual()
+    p.fake.cut(false)
+    p.settle()
+    p.wait(2900)
+    assert !p.says(LOST)
+    p.wait(200)
+    assert p.says(LOST) && p.has("Nachricht an #allgemein")
+    p.fake.up = true
+    p.wait(2000)
+    assert !p.says(LOST) && p.says(AGAIN)
+    p.wait(2900)
+    assert p.says(AGAIN)
+    p.wait(200)
+    assert !p.says(AGAIN)
+    // One that ends in time leaves no word.
+    p.fake.cut(true)
+    p.settle()
+    p.wait(3100)
+    assert !p.says(LOST) && !p.says(AGAIN)
+}
+
+test "APP-017 a device without a network says so at once" {
+    let p = usual()
+    p.tell(.Network { up: false })
+    assert p.says("Dieses Gerät ist offline.") && !p.has("Erneut verbinden")
+    p.tell(.Network { up: true })
+    assert !p.says("Dieses Gerät ist offline.") && p.says(AGAIN)
+}
+
+fn Play.attempts(p: Play) -> u64 { p.fake.attempts }
+
+test "APP-018 the client comes back by itself, at once and then ever later, and shows what it missed" {
+    let s = sample()
+    let general = s.general
+    let mira = s.mira
+    let p = Play.start(move s.fake, begin_wide())
+    let was = p.attempts()
+    p.fake.cut(false)
+    p.wait(0)
+    assert p.attempts() == was + 1
+    let times: Vec<i64> = []
+    let from = p.fake.now_ms
+    while times.len() < 8 {
+        let n = p.attempts()
+        p.wait(1)
+        if p.attempts() > n {
+            times.push(p.fake.now_ms - from)
+            from = p.fake.now_ms
+        }
+    }
+    for (i, most) in [(0u64, 200i64), (1, 400), (2, 800), (3, 1600), (4, 2000), (7, 2000)] { assert times[i] >= most / 2 && times[i] <= most + 1 }
+    let _ = p.fake.write(mira, general, "Während du weg warst")
+    p.fake.up = true
+    p.tell(.Network { up: true })
+    assert p.says("Während du weg warst")
+}
+
+test "APP-018 a connection that died without a word is noticed after 30 seconds" {
+    let s = sample()
+    let general = s.general
+    let mira = s.mira
+    let p = Play.start(move s.fake, begin_wide())
+    // An idle one that answers is kept.
+    let was = p.attempts()
+    for _ in 0..10 { p.wait(15_000) }
+    assert p.attempts() == was
+    p.fake.mute = true
+    p.wait(15_000)
+    p.wait(14_000)
+    assert p.attempts() == was
+    p.wait(1000)
+    assert p.attempts() == was + 1
+    p.fake.mute = false
+    let _ = p.fake.write(mira, general, "Wieder da")
+    p.settle()
+    assert p.says("Wieder da")
+}
+
+test "APP-020 a server that does not answer at the start is asked again after 2, 5, 15 and 30 seconds" {
+    let s = sample()
+    s.fake.up = false
+    let p = Play.start(move s.fake, known(begin_wide()))
+    assert p.says("Der Server antwortet nicht.") && p.says("Du bleibst angemeldet") && p.says("Nächster Versuch in 2 s")
+    p.wait(1000)
+    assert p.says("Nächster Versuch in 1 s")
+    p.wait(1000)
+    for seconds in [5i64, 15, 30, 30] {
+        assert p.says("Nächster Versuch in $seconds s")
+        for _ in 0..seconds { p.wait(1000) }
+    }
+    p.tell(.Network { up: false })
+    assert p.says("Dieses Gerät ist offline.")
+    p.fake.up = true
+    // Both the network and the button end the wait.
+    let q = p
+    q.tell(.Network { up: true })
+    assert q.has("Nachricht an #allgemein")
+    let t = sample()
+    t.fake.up = false
+    let r = Play.start(move t.fake, known(begin_wide()))
+    r.fake.up = true
+    r.press("Erneut verbinden")
+    assert r.has("Nachricht an #allgemein")
+}
+
+/// The next answer of the server names another version.
+fn Play.updated(mut p: Play, release: str) {
+    p.app.s.core.link.release = release.clone()
+    p.tell(.Front { front: true })
+}
+
+test "APP-023 a server with another version offers to reload the page" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { browser: true, ..begin_wide() })
+    assert !p.says("Der Server hat eine neue Version.")
+    p.updated("0.35.0")
+    assert p.says("Der Server hat eine neue Version.")
+    p.press("Neu laden")
+    assert p.fake.done.contains(app.base.Fx.Reload)
+}
+
+test "APP-024 a client that is too old for the server stops with a page that leads to the new version" {
+    for (browser, button) in [(true, "Neu laden"), (false, "Zur neuen Version")] {
+        let s = sample()
+        let p = Play.start(move s.fake, app.base.Begin { browser, ..begin_wide() })
+        p.tell(.Text { text: std.json.encode(model.FromServer.Outdated { version: 2 }) })
+        assert p.says("Diese Version ist zu alt für den Server") && !p.has("allgemein")
+        p.press(button)
+        assert p.fake.done.contains(app.base.Fx.Reload)
+    }
+}

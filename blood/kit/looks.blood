@@ -96,6 +96,9 @@ fn plain() -> Vec<Look> { [
     Look { name: "ring-dot", is: Style { bg: .AccentText, ..DOT } }
     Look { name: "select", is: Style { gap: 8, hover: Paint { toward: 6 }, pressed: Paint { toward: 10 }, ..BOX } }
     Look { name: "slider-head", is: Style { row: true, w: .Fill, gap: 8, align: .Baseline } }
+    Look { name: "color-row", is: Style { row: true, w: .Fill, min_h: 40, gap: 8, align: .Center } }
+    Look { name: "swatch", is: Style { w: .Px(32), h: .Px(32), radius: .Md, line: .Outline } }
+    Look { name: "color-hex", is: Style { w: .Px(104), h: .Px(36), pad: sides(12, 0), radius: .Md, bg: .Field, line: .Outline, text: .Body, ink: .Text } }
     Look { name: "grow-label", is: Style { w: .Fill, text: .Label, ink: .Text } }
     Look { name: "slider-value", is: Style { text: .Label, ink: .Muted } }
     Look { name: "slider", is: Style { w: .Fill, h: .Px(24) } }

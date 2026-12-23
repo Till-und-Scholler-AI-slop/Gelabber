@@ -40,8 +40,12 @@ pub enum News {
     Newest
     /// `Core.place` or `Core.side` is another one.
     Went
+    /// The system asks for other colours or sizes, or somebody without an account chose dark or light.
+    Dress
     /// The person pressed the button of a notice. `tag` is the one given to `Core.offer`.
     Chosen { tag: str }
+    /// Somebody asked for the quick switcher.
+    Find
     /// The bar "Ungespeicherte Änderungen": store what is changed, or forget it. Every subject with a
     /// draft does it for its own.
     Store
@@ -56,6 +60,8 @@ pub enum Want {
     Focus { mark: str }
     Sight { mark: str }
     Row { list: u64, row: u64 }
+    /// Into sight as little as it takes, and the focus stays where it is.
+    Near { mark: str }
 }
 
 pub struct Core {
@@ -68,20 +74,33 @@ pub struct Core {
     saved: Vec<Saved> = []
 
     language: model.Language = .German
-    /// What the person chose; without a choice the system decides.
-    dark: Option<bool> = .None
+    /// The themes of the account at the last start. `app.settings` has what became of them.
+    looks: model.Look.Doc = model.Look.Doc {}
+    /// How everything looks now.
+    dress: Dress = Dress {}
+    /// What the system asks for.
     system_dark: bool = true
+    system_strong: bool = false
+    system_still: bool = false
+    /// Of the window, in the points of the system.
+    width: i64 = 1280
     shape: Shape = .Wide
     coarse: bool = false
 
     /// The person looks at the window.
     front: bool = true
+    /// The version of the program that waits to be installed, empty when there is none. `app.desktop` sets it.
+    newer: str = ""
     /// The program and system around the client. In a browser there is none.
     desk: Option<Desk> = .None
 
     session: Session = .Unknown
     me: model.Id<model.User> = model.Id<model.User> { n: 0 }
     people: Map<model.Id<model.User>, model.User> = Map.new()
+    /// What the operators say, and how many answers of theirs nobody has read.
+    contact: model.Contact.Start = model.Contact.Start {}
+    /// Only for somebody who runs this instance.
+    operator: Option<model.Operator.Start> = .None
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
     /// The address of the installation. Links to its servers and channels start with it.
@@ -116,9 +135,10 @@ pub struct Core {
     /// all the same.
     guard: bool = false
     leaving: Option<str> = .None
-    /// `mac`, `windows`, `linux` or `android`, and whether this is a browser.
+    /// As in `Begin`, and whether this is a browser.
     system: str = "linux"
     browser: bool = false
+    dropper: bool = false
     toasts: Vec<Toast> = []
     stored: Vec<str> = []
     /// `App` carries them out after the next frame.
@@ -128,7 +148,7 @@ pub struct Core {
 }
 
 pub fn Core.new(b: Begin) -> Core {
-    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser }
+    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, system_strong: b.strong, system_still: b.still, width: b.width, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser, dropper: b.dropper }
     c.shape = shape_of(b.width)
     let at = Address.of(b.path)
     c.place = at.place.clone()
@@ -136,7 +156,6 @@ pub fn Core.new(b: Begin) -> Core {
     if !at.mark.is_empty() { c.sight(at.mark) }
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
-    c.dark = match c.kept("dark") ?? "" { "yes" => .Some(true), "no" => .Some(false), _ => .None }
     c
 }
 
@@ -162,14 +181,6 @@ pub fn Core.chose(c: Core, key: str, otherwise: bool) -> bool { match c.kept(key
 
 pub fn Core.choose(mut c: Core, key: str, on: bool) { c.save(key, if on { "yes" } else { "no" }) }
 
-/// Whether the screen is dark.
-pub fn Core.is_dark(c: Core) -> bool { c.dark ?? c.system_dark }
-
-pub fn Core.look(mut c: Core) {
-    c.rev += 1
-    c.fx.push(.Look { dark: c.dark, language: match c.language { .German => "de", .English => "en" } })
-}
-
 pub fn Core.t(c: Core, text: lang.Text) -> str { text.to(c.language) }
 
 /// Sends a command. The answer comes as `News.Yes` or `News.No`; without a connection it waits.
@@ -180,6 +191,9 @@ pub fn Core.key(mut c: Core) -> str {
     let n = c.link.draw()
     "${c.now_ms}-$n"
 }
+
+/// A random number from 0 to 1.
+pub fn Core.dice(mut c: Core) -> f64 { (c.link.draw() >> 40).to_f64() / 16777216.0 }
 
 /// Puts the focus on the node with this mark, as soon as it is on the screen.
 pub fn Core.focus(mut c: Core, mark: str) { c.wants.push(.Focus { mark: mark.clone() }) }
@@ -227,17 +241,22 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.news.push(.Http { tag: move tag, status, body: move body })
         }
         .Timer { tag } => {
-            if tag == TIMER { c.link.timer(now, mut c.fx) } else if !c.rang(tag) { c.news.push(.Timer { tag: move tag }) }
+            if tag == TIMER { c.link.timer(now, mut c.fx) } else if tag == SHOWN { c.link.shown(mut c.fx) } else if !c.rang(tag) { c.news.push(.Timer { tag: move tag }) }
         }
-        .Sized { width, coarse, dark } => {
-            c.system_dark = dark
+        .Sized { width, coarse, dark, strong, still } => {
             let was = c.shape
-            if shape_of(width) != was || coarse != c.coarse { c.rev += 1 }
-            c.shape = shape_of(width)
+            // How large everything may be depends on the width too.
+            if width != c.width && c.dress.size > 1250 || dark != c.system_dark || strong != c.system_strong || still != c.system_still { c.news.push(.Dress) }
+            c.system_dark = dark
+            c.system_strong = strong
+            c.system_still = still
+            c.width = width
+            c.shape = shape_of(c.points())
+            if c.shape != was || coarse != c.coarse { c.rev += 1 }
             c.coarse = coarse
             c.reshape(was)
         }
-        .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
+        .Network { up } => c.link.network(now, up, mut c.fx)
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
         .Newest { newest } => {
             c.newest = newest
@@ -255,7 +274,11 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.news.push(.Front)
         }
         .Desk(n) => {
-            if n is .Is(d) { c.desk = .Some(d.clone()) }
+            if n is .Is(d) {
+                // Rows that stand already show a file differently inside the program.
+                if c.desk.is_none() { c.rev += 1 }
+                c.desk = .Some(d.clone())
+            }
             c.news.push(.Desk(move n))
         }
     }
@@ -318,6 +341,9 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.save("signed-in", "yes")
     c.rev += 1
     c.me = s.accounts.me
+    c.looks = s.look.clone()
+    c.contact = s.contact.clone()
+    c.operator = s.operator.clone()
     c.public = s.public.clone()
     c.directory = s.directory
     c.joins = s.joins.clone()
@@ -397,8 +423,27 @@ fn Core.apply(mut c: Core, e: model.Event) {
             }
         }
         .Join(x) => c.apply_join(x)
+        .Look(_) => {}
+        .Contact(x) => match x {
+            .Notice(n) => c.contact.notice = n.clone()
+            .Reach(r) => c.contact.reach = r.clone()
+            .Official(o) => {
+                c.contact.official = .Some(o.clone())
+                c.contact.unread += 1
+            }
+            .OfficialSeen => c.contact.unread = 0
+            .Feedback { unread } => c.contact.feedback = .Some(unread)
+        }
+        .Operator(x) => if c.operator is .Some(o) {
+            let now = o.clone()
+            match x {
+                .Reports(n) => now.waiting.reports = n
+                .Feedback(n) => now.waiting.feedback = n
+                .Choices(y) => now.choices = y
+            }
+            c.operator = .Some(move now)
+        }
         .Notify(_) => {}
-        .Contact(_) | .Operator(_) => {}
     }
 }
 

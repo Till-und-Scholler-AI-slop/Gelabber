@@ -1,0 +1,101 @@
+/// The help pages and the page on accessibility. Every server has them, whatever the operator chose.
+namespace srv.pages
+
+/// `steps` are done one after the other, `points` are checked or known in any order.
+struct Section { title: lang.Text, steps: Vec<lang.Text> = [], points: Vec<lang.Text> = [], lines: Vec<lang.Text> = [] }
+
+fn sections(all: Vec<Section>, l: model.Language) -> str {
+    let out = ""
+    for s in all {
+        out.push("<section>\n<h2>${plain(s.title.to(l))}</h2>\n")
+        list("ol", s.steps, l, mut out)
+        list("ul", s.points, l, mut out)
+        for t in s.lines { out.push("<p>${plain(t.to(l))}</p>\n") }
+        out.push("</section>\n")
+    }
+    out
+}
+
+fn list(tag: str, items: Vec<lang.Text>, l: model.Language, mut out: str) {
+    if items.is_empty() { return }
+    out.push("<$tag>")
+    for t in items { out.push("<li>${plain(t.to(l))}</li>") }
+    out.push("</$tag>\n")
+}
+
+const HELPS: [(Help, lang.Text); 4] = [(.Index, lang.public.HELP_INDEX), (.Microphone, lang.public.HELP_MICROPHONE), (.Live, lang.public.HELP_LIVE), (.Invites, lang.public.HELP_INVITES)]
+
+fn help(w: srv.live.World, h: Help, l: model.Language) -> srv.live.Page {
+    let name = lang.public.HELP_INDEX
+    let entries: Vec<Entry> = []
+    for (one, its_name) in HELPS {
+        if one == h { name = its_name.clone() }
+        entries.push(Entry { place: .Help(one), name: its_name.clone() })
+    }
+    let inside = "<h1>${plain(name.to(l))}</h1>\n"
+    if h is .Index {
+        inside.push("<ul>")
+        for (one, its_name) in HELPS { if !(one is .Index) { inside.push("<li><a href=\"${Place.Help(one).path(l)}\">${plain(its_name.to(l))}</a></li>") } }
+        inside.push("<li><a href=\"${Place.Accessibility.path(l)}\">${plain(lang.public.ACCESSIBILITY_TITLE.to(l))}</a></li></ul>\n")
+    }
+    inside.push(sections(help_sections(h), l))
+    let body = two_columns(.Help(h), l, beside(lang.public.HELP_INDEX, entries, .Help(h), l), inside)
+    Frame { place: .Help(h), title: page_title(name, l), about: lang.public.META_HELP_DESCRIPTION.to(l), body }.page(w, l)
+}
+
+fn help_sections(h: Help) -> Vec<Section> {
+    match h {
+        .Index => [Section { title: lang.public.HELP_KEYS_TITLE, lines: [lang.public.HELP_KEYS_BODY] }]
+        .Microphone => [
+            Section { title: lang.public.HELP_MICROPHONE_CHOOSE_TITLE, lines: [lang.public.HELP_MICROPHONE_CHOOSE_BODY] }
+            Section { title: lang.public.HELP_MICROPHONE_TEST_TITLE, lines: [lang.public.HELP_MICROPHONE_TEST_BODY] }
+            Section {
+                title: lang.public.HELP_MICROPHONE_SILENT_TITLE
+                points: [lang.public.HELP_MICROPHONE_SILENT_MUTED, lang.public.HELP_MICROPHONE_SILENT_PTT, lang.public.HELP_MICROPHONE_SILENT_BROWSER, lang.public.HELP_MICROPHONE_SILENT_DEVICE]
+            }
+            Section { title: lang.public.HELP_MICROPHONE_NOISE_TITLE, lines: [lang.public.HELP_MICROPHONE_NOISE_BODY] }
+        ]
+        .Live => [
+            Section {
+                title: lang.public.HELP_LIVE_START_TITLE, steps: [lang.public.HELP_LIVE_START_JOIN, lang.public.HELP_LIVE_START_OPEN, lang.public.HELP_LIVE_START_SOURCE]
+                lines: [lang.public.HELP_LIVE_START_WHO]
+            }
+            Section { title: lang.public.HELP_LIVE_SOUND_TITLE, lines: [lang.public.HELP_LIVE_SOUND_BODY] }
+            Section { title: lang.public.HELP_LIVE_PICTURE_TITLE, lines: [lang.public.HELP_LIVE_PICTURE_BODY] }
+            Section { title: lang.public.HELP_LIVE_END_TITLE, lines: [lang.public.HELP_LIVE_END_BODY] }
+            Section { title: lang.public.HELP_LIVE_PHONE_TITLE, lines: [lang.public.HELP_LIVE_PHONE_BODY] }
+        ]
+        .Invites => [
+            Section { title: lang.public.HELP_INVITES_SEND_TITLE, lines: [lang.public.HELP_INVITES_SEND_BODY, lang.public.HELP_INVITES_SEND_MISSING] }
+            Section { title: lang.public.HELP_INVITES_OPTIONS_TITLE, lines: [lang.public.HELP_INVITES_OPTIONS_BODY] }
+            Section { title: lang.public.HELP_INVITES_REVOKE_TITLE, lines: [lang.public.HELP_INVITES_REVOKE_BODY] }
+            Section { title: lang.public.HELP_INVITES_JOIN_TITLE, lines: [lang.public.HELP_INVITES_JOIN_BODY] }
+        ]
+    }
+}
+
+fn accessibility(w: srv.live.World, l: model.Language) -> srv.live.Page {
+    let name = lang.public.ACCESSIBILITY_TITLE
+    let inside = "<h1>${plain(name.to(l))}</h1>\n<p class=\"lead\">${plain(lang.public.ACCESSIBILITY_LEAD.to(l))}</p>\n${sections(accessibility_sections(), l)}"
+    if is_published(w, .Feedback(.Ask)) {
+        inside.push("<section>\n<h2>${plain(lang.public.ACCESSIBILITY_REPORT_TITLE.to(l))}</h2>\n<p>${linked(lang.public.ACCESSIBILITY_REPORT_BODY.to(l), Place.Feedback(.Ask).path(l))}</p>\n</section>\n")
+    }
+    let body = two_columns(.Accessibility, l, beside(lang.public.LEGAL_NAV_LABEL, legal_entries(w), .Accessibility, l), inside)
+    Frame { place: .Accessibility, title: page_title(name, l), about: lang.public.META_ACCESSIBILITY_DESCRIPTION.to(l), body }.page(w, l)
+}
+
+fn accessibility_sections() -> Vec<Section> { [
+    Section {
+        title: lang.public.ACCESSIBILITY_KEYBOARD_TITLE
+        points: [lang.public.ACCESSIBILITY_KEYBOARD_TAB, lang.public.ACCESSIBILITY_KEYBOARD_LISTS, lang.public.ACCESSIBILITY_KEYBOARD_MENU, lang.public.ACCESSIBILITY_KEYBOARD_ESCAPE, lang.public.ACCESSIBILITY_KEYBOARD_FOCUS]
+    }
+    Section { title: lang.public.ACCESSIBILITY_SHORTCUTS_TITLE, lines: [lang.public.ACCESSIBILITY_SHORTCUTS_OPEN, lang.public.ACCESSIBILITY_SHORTCUTS_EXAMPLES, lang.public.ACCESSIBILITY_SHORTCUTS_OWN] }
+    Section { title: lang.public.ACCESSIBILITY_MOTION_TITLE, lines: [lang.public.ACCESSIBILITY_MOTION_SYSTEM, lang.public.ACCESSIBILITY_MOTION_GIFS] }
+    Section { title: lang.public.ACCESSIBILITY_TEXT_TITLE, lines: [lang.public.ACCESSIBILITY_TEXT_SIZE, lang.public.ACCESSIBILITY_TEXT_DENSITY] }
+    Section { title: lang.public.ACCESSIBILITY_CONTRAST_TITLE, lines: [lang.public.ACCESSIBILITY_CONTRAST_PRESETS, lang.public.ACCESSIBILITY_CONTRAST_OWN, lang.public.ACCESSIBILITY_CONTRAST_SATURATION, lang.public.ACCESSIBILITY_CONTRAST_HDR] }
+    Section { title: lang.public.ACCESSIBILITY_READER_TITLE, lines: [lang.public.ACCESSIBILITY_READER_ALT, lang.public.ACCESSIBILITY_READER_MESSAGES] }
+    Section {
+        title: lang.public.ACCESSIBILITY_GAPS_TITLE
+        points: [lang.public.ACCESSIBILITY_GAPS_ANNOUNCE, lang.public.ACCESSIBILITY_GAPS_RTL, lang.public.ACCESSIBILITY_GAPS_CAPTIONS, lang.public.ACCESSIBILITY_GAPS_WHITEBOARD, lang.public.ACCESSIBILITY_GAPS_LINUX_MOTION]
+    }
+] }

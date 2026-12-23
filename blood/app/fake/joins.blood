@@ -105,12 +105,12 @@ fn Fake.find_act(mut f: Fake, me: model.Id<model.User>, c: model.Found.Command) 
         .Find { text, tongue, theme, .. } => {
             let servers: Vec<model.Found> = []
             let tongues = Vec.filled(model.TONGUES.len(), 0u64)
-            let themes = Vec.filled(model.THEMES.len(), 0u64)
+            let themes = Vec.filled(model.SUBJECTS.len(), 0u64)
             for i in 0..f.servers.len() {
                 let .Some(x) = f.found(me, i) else { continue }
                 if !std.text.lower("${x.name} ${x.about}").contains(std.text.lower(text)) { continue }
                 for n in 0..tongues.len() { if model.TONGUES[n] == x.listing.tongue { tongues[n] += 1 } }
-                for n in 0..themes.len() { if model.THEMES[n] == x.listing.theme { themes[n] += 1 } }
+                for n in 0..themes.len() { if model.SUBJECTS[n] == x.listing.theme { themes[n] += 1 } }
                 if tongue is .Some(t) && t != x.listing.tongue { continue }
                 if theme is .Some(t) && t != x.listing.theme { continue }
                 servers.push(x)

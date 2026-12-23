@@ -146,3 +146,19 @@ test "a shortcut works wherever the focus is, but not under a dialog" {
     t.feed(.Key { key: .Char { ch: 'm' }, mods: ui.Mods { ctrl: true, shift: true } })
     assert t.s.play.app.s.parts.sound != on
 }
+
+test "a click on the edge of the channel list leaves it open, a pull folds it and Enter brings it back" {
+    let t = win("talk", 1280.0, 800.0)
+    let edge = t.find("button", "Breite der Kanalliste") ?? ui.Rect.zero()
+    let x = edge.x + edge.w / 2.0
+    t.click_at(x, 300.0)
+    assert t.find("button", "pläne").is_some()
+    // Far enough from the click not to make it a double one.
+    t.feed(.Move { x, y: 500.0 })
+    t.feed(.Down { x, y: 500.0 })
+    t.feed(.Move { x: x - 120.0, y: 500.0 })
+    t.feed(.Up { x: x - 120.0, y: 500.0 })
+    assert t.find("button", "pläne").is_none()
+    t.key(.Enter)
+    assert t.find("button", "pläne").is_some()
+}

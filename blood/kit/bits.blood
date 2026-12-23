@@ -154,8 +154,13 @@ pub fn skeleton<Msg: std.Storable>(mut b: view.Build<Msg>, rows: u64, faces: boo
 /// The edge of a pane that somebody can drag. `value` is the width now.
 pub struct Grip { label: str, least: i32, most: i32, value: i32, leftwards: bool = false, key: u64 = 0 }
 
-pub fn grip<Msg: std.Storable>(mut b: view.Build<Msg>, p: Grip, move moved: Msg, move reset: Msg) {
+pub fn grip<Msg: std.Storable>(mut b: view.Build<Msg>, p: Grip, move moved: Msg, move reset: Msg) { grip_on(mut b, p, move moved, move reset, .None) }
+
+/// The same edge; `pressed` is what Enter does on it.
+pub fn grip_on<Msg: std.Storable>(mut b: view.Build<Msg>, p: Grip, move moved: Msg, move reset: Msg, move pressed: Option<Msg>) {
     let on = b.on(.Input, move moved)
     let twice = b.on(.Twice, move reset)
-    b.leaf(view.Node { kind: .Grip, look: "grip", key: p.key, label: p.label.clone(), more: [.Range { least: p.least, most: p.most, value: p.value, step: if p.leftwards { -1 } else { 1 } }], on: [on, twice] })
+    let hear: Vec<view.On> = [on, twice]
+    if move pressed is .Some(m) { hear.push(b.on(.Press, move m)) }
+    b.leaf(view.Node { kind: .Grip, look: "grip", key: p.key, label: p.label.clone(), more: [.Range { least: p.least, most: p.most, value: p.value, step: if p.leftwards { -1 } else { 1 } }], on: move hear })
 }

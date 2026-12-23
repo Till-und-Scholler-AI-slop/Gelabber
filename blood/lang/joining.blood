@@ -56,7 +56,7 @@ pub const REVOKE: lang.Text = lang.Text { de: "Widerrufen", en: "Revoke" }
 pub const REVOKE_ALL: lang.Text = lang.Text { de: "Alle widerrufen", en: "Revoke all" }
 pub const REVOKE_ALL_TEXT: lang.Text = lang.Text { de: "Danach kommt niemand mehr mit einem dieser Links herein. Mitglieder bleiben.", en: "After that nobody gets in with any of these links. Members stay." }
 
-pub fn theme(l: model.Language, t: model.Theme) -> str {
+pub fn theme(l: model.Language, t: model.Subject) -> str {
     let out = match t {
         .Gaming => lang.Text { de: "Spiele", en: "Gaming" }
         .Music => lang.Text { de: "Musik", en: "Music" }

@@ -48,6 +48,7 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO people(id, name, username) VALUES($n, $long, ${"other$n"})")?
             let _ = tx.exec(sql"INSERT INTO accounts(user, email, password, language) VALUES($n, ${"other$n@example.org"}, 'x', 'German')")?
             let _ = tx.exec(sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms) VALUES($n, $n, ${"$long$n"}, 0, 9000000000000)")?
+            let _ = tx.exec(sql"INSERT INTO feedback(id, state, kind, text, user, visitor, about, made_ms, active_ms, fresh) VALUES($n, ${1 + n % 2}, ${if i % 3 == 0 { "idea" } else { "praise" }}, $long, $n, '', '', 0, $n, 0)")?
             let _ = tx.exec(sql"INSERT INTO waiting(id, email, password, language, name, username, invite, made_ms) VALUES($n, ${"new$n@example.org"}, $long, 'de', $long, $long, '', 9000000000000)")?
             let _ = tx.exec(sql"INSERT INTO links(id, hash, kind, user, email, until_ms) VALUES($n, ${"$long$n"}, 'reset', $n, '', 9000000000000)")?
             let _ = tx.exec(sql"INSERT INTO halves(id, hash, kind, user, until_ms) VALUES($n, ${"$long$n"}, 'code', $n, 9000000000000)")?
@@ -92,7 +93,7 @@ test "no command reads a whole table" {
         sql.sqlite.Open("/data/gelabber.db", trusted: true), WatchedDb, store.Single
     } {
         std.sys.Fs.make_dir_all("/data/files")?
-        let a = App.open(srv.live.Settings { files: "/data/files" })?
+        let a = App.open(srv.live.Settings { files: "/data/files", operators: ["anna@example.org"] })?
         // Ids count from the clock, so everything new lies behind what `fill` makes.
         std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
         let token = register(mut a, "anna")
@@ -104,7 +105,7 @@ test "no command reads a whole table" {
         let room = a.world.rooms_of(server)[1].id
         fill(server.n, room.n, who.user.n)?
         // The program starts on the large database. That reads all people and rooms, once.
-        a = App.open(srv.live.Settings { files: "/data/files", mail: .Some(.Folder { path: "/mail" }) })?
+        a = App.open(srv.live.Settings { files: "/data/files", operators: ["anna@example.org"], mail: .Some(.Folder { path: "/mail" }) })?
         a.connect(7, who.clone())
         a.hear(7, hello(.None))
         sql.sqlite.Sqlite.pragma_exec("cache_size = 4")?
@@ -169,6 +170,11 @@ test "no command reads a whole table" {
             .File(.Cover { id: model.Id<model.File> { n: 9_996 }, spoiler: true })
             .File(.Allowance)
             .Message(.Delete { id })
+            .Contact(.Feedback(.Send { key: "f", kind: .Idea, text: "x", about: model.Feedback.About {} }))
+            .Contact(.Feedback(.Mine {}))
+            .Operator(.Feedback(.List {}))
+            .Operator(.Feedback(.List { done: true, kind: .Some(.Idea) }))
+            .Operator(.Feedback(.Open { id: model.Id<model.Feedback> { n: 77 } }))
             .Search(.Find(model.Search { place: .Room(room), text: "wort xx" }))
             .Search(.Find(model.Search { place: .Server(server), from: .Some(who.user), oldest_first: true }))
             .Notify(.Seen { room, upto: model.Id<model.Message> { n: 500 } })
