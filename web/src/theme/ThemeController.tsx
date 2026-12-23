@@ -17,6 +17,7 @@ import {
   useDeviceTheme,
 } from "./device.ts";
 import {
+  endThemePreview,
   forgetThemePreview,
   previewDefinition,
   previewOver,
@@ -35,6 +36,11 @@ export function ThemeController() {
   const previewing = preview !== null;
   const definition = previewDefinition(preview, draft);
   const shown = preview?.kind === "listed" ? preview.id : active;
+  // Now the theme in use: over for good, not only while it is that one.
+  const over = tried !== null && !previewing;
+  useEffect(() => {
+    if (over) endThemePreview();
+  }, [over]);
   const reduced = useReducedMotion();
   // The theme last put on the page: another one crossfades in.
   const appliedId = useRef<string | null>(null);

@@ -327,16 +327,16 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 egui::CursorIcon::PointingHand
             });
         }
-        if response.clicked() && !checked && !sync.saving && sync.ready {
-            themes::choose_theme(ui.ctx(), app, &sync.doc, id);
-            s.waiting = true;
+        if response.clicked() && !sync.saving && sync.ready {
+            themes::pick_theme(ui.ctx(), app, &sync.doc, id);
+            s.waiting |= !checked;
         }
     }
     if let Some(next) = arrowed {
         let id = MODES[next].0;
         ui.memory_mut(|m| m.request_focus(Id::unique(("gelabber-mode", id))));
         if active != id && !sync.saving && sync.ready {
-            themes::choose_theme(ui.ctx(), app, &sync.doc, id);
+            themes::pick_theme(ui.ctx(), app, &sync.doc, id);
             s.waiting = true;
         }
     }

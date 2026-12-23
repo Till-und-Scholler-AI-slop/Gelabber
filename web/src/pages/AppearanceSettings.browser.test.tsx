@@ -40,6 +40,9 @@ import {
   loadDisplaySettings,
   resetDisplaySettingsForTests,
 } from "../messages/displaySettings.ts";
+import { changeTheme } from "../theme/account.ts";
+import { builtinTheme } from "../theme/presets.ts";
+import { previewTheme, useThemePreview } from "../theme/preview.ts";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
 
 let stored: Record<string, boolean>;
@@ -122,3 +125,16 @@ it("changes the density at once and keeps it on the device (GEL-236)", async () 
     expect(parsePreferences(saved).density).toBe(density);
   }
 });
+
+// GEL-224: also the theme in use, whose radio is chosen already.
+it.each(["Dunkel", "Hell"])(
+  "ends a theme tried on when %s is chosen",
+  async (name) => {
+    vi.mocked(changeTheme).mockClear().mockResolvedValue(true);
+    await render(<AppearanceSettings />);
+    previewTheme({ kind: "file", theme: builtinTheme("nord") });
+    await page.getByRole("radio", { name: new RegExp(`^${name}`) }).click();
+    expect(useThemePreview.getState().preview).toBeNull();
+    expect(changeTheme).toHaveBeenCalledTimes(name === "Hell" ? 1 : 0);
+  },
+);

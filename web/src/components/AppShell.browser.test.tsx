@@ -8,7 +8,15 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -21,8 +29,13 @@ vi.mock("../ws/useGateway.ts", async (importOriginal) => ({
 
 import "../index.css";
 import { useSession } from "../auth/store.ts";
+import { setDeviceTheme } from "../theme/device.ts";
 import { builtinTheme } from "../theme/presets.ts";
-import { previewTheme, useThemePreview } from "../theme/preview.ts";
+import {
+  endThemePreview,
+  previewTheme,
+  useThemePreview,
+} from "../theme/preview.ts";
 import { ThemeController } from "../theme/ThemeController.tsx";
 import { FloatingLivePart } from "../voice/floatingLivePart.ts";
 import { popOut } from "../voice/popout.ts";
@@ -156,5 +169,30 @@ describe("the app shell", () => {
     await expect.element(bar).not.toBeInTheDocument();
     await expect.poll(background).toBe(before);
     expect(useThemePreview.getState().preview).toBeNull();
+  });
+
+  it("drops a theme tried on once it is the one in use (GEL-224)", async () => {
+    onTestFinished(() => {
+      endThemePreview();
+      setDeviceTheme(null);
+    });
+    signIn();
+    await mount("/s/s1/c/plaudern");
+    await render(<ThemeController />);
+    const background = () =>
+      getComputedStyle(document.documentElement).getPropertyValue("--lr-bg");
+    setDeviceTheme("dark");
+    previewTheme({ kind: "listed", id: "nord" });
+    await expect.poll(background).toBe(builtinTheme("nord").colors.background);
+    // Chosen in another tab, say; then another theme is.
+    setDeviceTheme("nord");
+    await expect.poll(() => useThemePreview.getState().preview).toBeNull();
+    setDeviceTheme("gruvbox");
+    await expect
+      .poll(background)
+      .toBe(builtinTheme("gruvbox").colors.background);
+    await expect
+      .element(page.getByRole("region", { name: "Angezeigtes Theme" }))
+      .not.toBeInTheDocument();
   });
 });

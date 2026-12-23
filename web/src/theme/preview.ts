@@ -87,6 +87,18 @@ export function previewDefinition(
   return preview?.kind === "draft" ? (draft?.theme ?? null) : null;
 }
 
+/** Whether this Esc press is the preview's, for whoever has the key before the
+ * bar's own listener. */
+export function previewTakesEscape(event: KeyboardEvent): boolean {
+  return (
+    useThemePreview.getState().preview !== null &&
+    escapeEndsPreview(
+      event,
+      document.querySelector("dialog:modal, details[open]") !== null,
+    )
+  );
+}
+
 /** Whether an Esc press ends the preview: not when something nearer used it,
  * or a dialog or menu is open. In the message field it does. */
 export function escapeEndsPreview(
