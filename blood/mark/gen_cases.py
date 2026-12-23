@@ -46,4 +46,10 @@ print("priv fn old_code() -> Vec<OldCode> {\n    [")
 for c in json.loads((WEB / "codeTokens.cases.json").read_text()):
     runs = "".join(f'\n                (.{COLOURS[kind]}, {text(run)})' for kind, run in c["tokens"])
     print(f'        OldCode {{\n            what: {text(c["what"])}, lang: {text(c["lang"] or "")}\n            runs: [{runs}\n            ]\n        }}')
+print("    ]\n}\n")
+print("/// `‹` and `›` stand for the ends of the selection.")
+print("priv struct OldToggle { what: str, format: Format, before: str, after: str, again: str }\n")
+print("priv fn old_toggles() -> Vec<OldToggle> {\n    [")
+for c in json.loads((WEB / "formatting.cases.json").read_text()):
+    print(f'        OldToggle {{\n            what: {text(c["what"])}, format: .{c["format"].capitalize()}\n            before: {text(c["before"])}, after: {text(c["after"])}\n            again: {text(c.get("again", c["before"]))}\n        }}')
 print("    ]\n}")

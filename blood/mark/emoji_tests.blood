@@ -52,6 +52,7 @@ test "the picker finds emoji by words in both languages and by tone" {
     let dark = t.find("daumen hoch dunkle", .German, 0)
     assert(dark == [Glyph { emoji: "👍🏿", name: "Daumen hoch: dunkle Hautfarbe" }])
     assert(t.find("👍🏿", .German, 0)[0].emoji == "👍🏿")
+    assert(t.name("👍🏿", .English) == .Some("thumbs up: dark skin tone"))
     assert(t.find("xyzzy", .German, 0).is_empty())
 }
 

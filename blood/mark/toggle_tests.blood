@@ -1,0 +1,48 @@
+/// Tests of the formatting bar.
+namespace mark
+
+priv fn read_selected(marked: str) -> Selected {
+    let from = marked.find("‹") catch { NotFound { .. } => 0 }
+    let to = (marked.find("›") catch { NotFound { .. } => 3 }) - "‹".len()
+    Selected { text: marked.replace("‹", "").replace("›", ""), at: Span { from, to } }
+}
+
+priv fn shown(d: Selected) -> str { "${d.text[0..d.at.from]}‹${d.text[d.at.from..d.at.to]}›${d.text[d.at.to..d.text.len()]}" }
+
+test "sets and takes away each format, and a second time takes the first back" {
+    for c in old_toggles() {
+        let once = read_selected(c.before).toggle(c.format)
+        let twice = once.toggle(c.format)
+        if shown(once) != c.after || shown(twice) != c.again { dbg("${c.what}\n  got  ${shown(once)}\n  then ${shown(twice)}") }
+        assert shown(once) == c.after
+        assert shown(twice) == c.again
+    }
+}
+
+test "says whether the selected text has a format" {
+    assert read_selected("ein **‹Wort›**").has(.Bold)
+    assert !read_selected("ein **‹Wort›**").has(.Italic)
+    assert !read_selected("> ‹a\nb›").has(.Quote)
+}
+
+test "a format changes nothing but its marks, and the selection stays in the text" {
+    let formats: Vec<Format> = [.Bold, .Italic, .Underline, .Strike, .Spoiler, .Code, .Quote]
+    verify.property(seed: 7, trials: 20000) { mut t =>
+        let before = random_text(mut t, 8)
+        let inside = random_text(mut t, 8)
+        let text = "$before$inside${random_text(mut t, 8)}"
+        let d = Selected { text: text.clone(), at: Span { from: before.len(), to: before.len() + inside.len() } }
+        let f = formats[t.pick(formats.len())]
+        let out = d.toggle(f)
+        let c = sign(f).byte(0)
+        let same = without(out.text, c) == without(text, c)
+        same && out.at.from <= out.at.to && out.at.to <= out.text.len() && out.text.is_char_boundary(out.at.from)
+            && out.text.is_char_boundary(out.at.to)
+    }
+}
+
+priv fn without(s: str, c: u8) -> str {
+    let out = ""
+    for x in s.chars() { if x != c.to_u32() && x != ' ' { out.push_char(x) } }
+    out
+}

@@ -267,18 +267,21 @@ pub fn EmojiTable.named(t: EmojiTable, name: str, language: model.Language) -> O
     .None
 }
 
-/// Whether it is exactly one emoji of Unicode, in any tone. A reaction has to be.
-pub fn EmojiTable.has(t: EmojiTable, emoji: str) -> bool {
-    if emoji.is_empty() || emoji_end(emoji, 0) != emoji.len() { return false }
+/// What an emoji is called, in any tone, or none for what is not exactly one emoji of Unicode.
+pub fn EmojiTable.name(t: EmojiTable, emoji: str, language: model.Language) -> Option<str> {
+    if emoji.is_empty() || emoji_end(emoji, 0) != emoji.len() { return .None }
     let plain = without_tones(emoji)
     for r in t.rows {
-        if r.emoji == emoji { return true }
+        if r.emoji == emoji { return .Some(r.words(language).name.clone()) }
         if r.toned.is_empty() { continue }
         if without_tones(r.toned.replace("*", "")) != plain && without_tones(r.paired.replace("*", "")) != plain { continue }
-        for v in r.variants(.English) { if v.emoji == emoji { return true } }
+        for v in r.variants(language) { if v.emoji == emoji { return .Some(v.name.clone()) } }
     }
-    false
+    .None
 }
+
+/// Whether it is exactly one emoji of Unicode. A reaction has to be.
+pub fn EmojiTable.has(t: EmojiTable, emoji: str) -> bool { t.name(emoji, .English) is .Some(_) }
 
 /// One of a server's own emoji.
 @derive(Eq, Show)

@@ -194,3 +194,9 @@ pub fn bench_excerpt(mut b: std.perf.Bencher) -> u64 {
     while b.step() { n = n.wrapping_add(excerpt(src, REPLY_MOST).len()) }
     n
 }
+
+test "all marks nest in one another, and a link shows its text without any" {
+    let src = "||**__~~*_[`x` y](https://a.example)_*~~__**||"
+    let want = "spoiler[strong[underline[strike[em[em[link(https://a.example/ \"x y\")]]]]]]"
+    assert tree(parse(src), src) == "paragraph[$want]"
+}

@@ -885,3 +885,136 @@ priv fn old_code() -> Vec<OldCode> {
         }
     ]
 }
+
+/// `‹` and `›` stand for the ends of the selection.
+priv struct OldToggle { what: str, format: Format, before: str, after: str, again: str }
+
+priv fn old_toggles() -> Vec<OldToggle> {
+    [
+        OldToggle {
+            what: "bold", format: .Bold
+            before: "ein ‹Wort› mehr", after: "ein **‹Wort›** mehr"
+            again: "ein ‹Wort› mehr"
+        }
+        OldToggle {
+            what: "italic", format: .Italic
+            before: "ein ‹Wort› mehr", after: "ein *‹Wort›* mehr"
+            again: "ein ‹Wort› mehr"
+        }
+        OldToggle {
+            what: "underline", format: .Underline
+            before: "‹Wort›", after: "__‹Wort›__"
+            again: "‹Wort›"
+        }
+        OldToggle {
+            what: "strikethrough", format: .Strike
+            before: "‹Wort›", after: "~~‹Wort›~~"
+            again: "‹Wort›"
+        }
+        OldToggle {
+            what: "a spoiler over two lines", format: .Spoiler
+            before: "‹eins\nzwei›", after: "||‹eins\nzwei›||"
+            again: "‹eins\nzwei›"
+        }
+        OldToggle {
+            what: "code", format: .Code
+            before: "‹a b›", after: "`‹a b›`"
+            again: "‹a b›"
+        }
+        OldToggle {
+            what: "code with backticks", format: .Code
+            before: "‹a `b` c›", after: "``‹a `b` c›``"
+            again: "‹a `b` c›"
+        }
+        OldToggle {
+            what: "space at the edges stays outside", format: .Bold
+            before: "ein‹ Wort ›mehr", after: "ein **‹Wort›** mehr"
+            again: "ein ‹Wort› mehr"
+        }
+        OldToggle {
+            what: "nothing but space changes nothing", format: .Bold
+            before: "ein‹  ›Wort", after: "ein‹  ›Wort"
+            again: "ein‹  ›Wort"
+        }
+        OldToggle {
+            what: "selected marks go", format: .Bold
+            before: "‹**Wort**›", after: "‹Wort›"
+            again: "**‹Wort›**"
+        }
+        OldToggle {
+            what: "italic in bold", format: .Italic
+            before: "**‹Wort›**", after: "***‹Wort›***"
+            again: "**‹Wort›**"
+        }
+        OldToggle {
+            what: "bold in italic", format: .Bold
+            before: "*‹Wort›*", after: "***‹Wort›***"
+            again: "*‹Wort›*"
+        }
+        OldToggle {
+            what: "bold out of both", format: .Bold
+            before: "***‹Wort›***", after: "*‹Wort›*"
+            again: "***‹Wort›***"
+        }
+        OldToggle {
+            what: "a bold word in selected italic text stays", format: .Italic
+            before: "‹*ein **Wort** mehr*›", after: "‹ein **Wort** mehr›"
+            again: "*‹ein **Wort** mehr›*"
+        }
+        OldToggle {
+            what: "two bold words are no bold text", format: .Bold
+            before: "‹**a** und **b**›", after: "**‹**a** und **b**›**"
+            again: "‹**a** und **b**›"
+        }
+        OldToggle {
+            what: "a caret gets the marks around it", format: .Bold
+            before: "ein ‹›", after: "ein **‹›**"
+            again: "ein ‹›"
+        }
+        OldToggle {
+            what: "a list keeps its marks", format: .Bold
+            before: "‹- a\n  - b\n1. c›", after: "- ‹**a**\n  - **b**\n1. **c**›"
+            again: "- ‹a\n  - b\n1. c›"
+        }
+        OldToggle {
+            what: "lines with and without the mark all get it", format: .Bold
+            before: "# ‹**a**\n- b›", after: "# ‹**a**\n- **b**›"
+            again: "# ‹a\n- b›"
+        }
+        OldToggle {
+            what: "part of a list item", format: .Italic
+            before: "- ein ‹Wort›\n- b", after: "- ein *‹Wort›*\n- b"
+            again: "- ein ‹Wort›\n- b"
+        }
+        OldToggle {
+            what: "a quote keeps its mark", format: .Bold
+            before: "‹> a\n> b›", after: "> ‹**a**\n> **b**›"
+            again: "> ‹a\n> b›"
+        }
+        OldToggle {
+            what: "a quote", format: .Quote
+            before: "a\nb‹c›d\ne", after: "a\n> b‹c›d\ne"
+            again: "a\nb‹c›d\ne"
+        }
+        OldToggle {
+            what: "a quote over lines", format: .Quote
+            before: "a\n‹b\n\nc›", after: "a\n> ‹b\n> \n> c›"
+            again: "a\n‹b\n\nc›"
+        }
+        OldToggle {
+            what: "a quote around a quoted line", format: .Quote
+            before: "‹> a\nb›", after: "‹> a\n> b›"
+            again: "‹a\nb›"
+        }
+        OldToggle {
+            what: "a quote at the caret", format: .Quote
+            before: "a‹›", after: "> a‹›"
+            again: "a‹›"
+        }
+        OldToggle {
+            what: "a line break at the end adds no line to the quote", format: .Quote
+            before: "‹a\n›b", after: "> ‹a\n›b"
+            again: "‹a\n›b"
+        }
+    ]
+}
