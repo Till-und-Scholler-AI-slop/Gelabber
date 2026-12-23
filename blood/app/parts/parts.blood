@@ -1,0 +1,115 @@
+namespace app.parts
+
+pub struct State {
+    pub sound: bool = true
+    pub ticks: Vec<bool> = [true, false]
+    pub colour: u64 = 0
+    pub country: Option<u64> = .None
+    pub volume: i32 = 80
+    /// What the slider said when the hand let go of it.
+    pub kept: i32 = 80
+    pub tab: u64 = 0
+    pub find: str = ""
+    pub about: str = "Klettert, kocht und baut an Gelabber."
+    pub secret: str = "correct horse"
+    pub chip: bool = true
+    pub order: Vec<i64> = [1, 2, 3, 4]
+    pub width: i32 = 200
+    pub gone: u64 = 0
+    pub swiped: u64 = 0
+    pub held: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Nothing
+    Sound
+    Tick(u64)
+    Colour(u64)
+    Country(u64)
+    Volume { text: str }
+    Keep { text: str }
+    Tab(u64)
+    Find { text: str }
+    About { text: str }
+    Secret { text: str }
+    Chip
+    Drop { on: i64, text: str }
+    Nudge { id: i64, text: str }
+    Width { text: str }
+    Reset
+    Gone
+    Swiped
+    Hold
+    Free
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match move m {
+            .Volume { .. } => .Volume { text: text.clone() }
+            .Keep { .. } => .Keep { text: text.clone() }
+            .Find { .. } => .Find { text: text.clone() }
+            .About { .. } => .About { text: text.clone() }
+            .Secret { .. } => .Secret { text: text.clone() }
+            .Drop { on, .. } => .Drop { on, text: text.clone() }
+            .Nudge { id, .. } => .Nudge { id, text: text.clone() }
+            .Width { .. } => .Width { text: text.clone() }
+            other => other
+        }
+    }
+}
+
+pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    if c.path != "/parts" { return [] }
+    [app.base.Short<Msg> { key: c.combo("m", true), what: c.t(lang.parts.SOUND), msg: .Sound }]
+}
+
+fn number(s: str) -> i32 { (std.num.parse_i64(s) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }).to_i32() }
+
+/// Takes `id` out and puts it beside `on`.
+fn put(mut order: Vec<i64>, id: i64, on: i64, after: bool) {
+    if id == on { return }
+    order.retain { x => x != id }
+    let next: Vec<i64> = []
+    for x in order {
+        if x == on && !after { next.push(id) }
+        next.push(x)
+        if x == on && after { next.push(id) }
+    }
+    order = move next
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Nothing => {}
+        .Sound => s.sound = !s.sound
+        .Tick(i) => s.ticks[i] = !s.ticks[i]
+        .Colour(i) => s.colour = i
+        .Country(i) => s.country = .Some(i)
+        .Volume { text } => s.volume = number(text)
+        .Keep { text } => s.kept = number(text)
+        .Tab(i) => s.tab = i
+        .Find { text } => s.find = move text
+        .About { text } => s.about = move text
+        .Secret { text } => s.secret = move text
+        .Chip => s.chip = false
+        .Drop { on, text } => { if view.Dropped.of(text) is .Some(d) { put(mut s.order, d.number(), on, d.at is .After) } }
+        .Nudge { id, text } => {
+            for i in 0..s.order.len() {
+                if s.order[i] != id { continue }
+                let up = text == "-1"
+                if up && i > 0 { put(mut s.order, id, s.order[i - 1], false) } else if !up && i + 1 < s.order.len() { put(mut s.order, id, s.order[i + 1], true) }
+                c.focus("part:$id")
+                break
+            }
+        }
+        // Below its least width a pane folds away; this one only stops there.
+        .Width { text } => s.width = std.num.max(120, number(text))
+        .Reset => s.width = 200
+        .Gone => s.gone += 1
+        .Swiped => s.swiped += 1
+        .Hold => s.held = true
+        .Free => s.held = false
+    }
+}

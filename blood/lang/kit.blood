@@ -1,0 +1,15 @@
+/// Words that parts say by themselves.
+namespace lang.kit
+
+pub const SHOW_SECRET: lang.Text = lang.Text { de: "Passwort zeigen", en: "Show password" }
+pub const HIDE_SECRET: lang.Text = lang.Text { de: "Passwort verbergen", en: "Hide password" }
+pub const CLEAR: lang.Text = lang.Text { de: "Leeren", en: "Clear" }
+pub const SEARCH: lang.Text = lang.Text { de: "Suchen", en: "Search" }
+pub const NOTHING: lang.Text = lang.Text { de: "Keine Treffer", en: "No matches" }
+pub const ONLINE: lang.Text = lang.Text { de: "online", en: "online" }
+pub const AWAY: lang.Text = lang.Text { de: "abwesend", en: "away" }
+pub const BUSY: lang.Text = lang.Text { de: "nicht stören", en: "do not disturb" }
+pub const OFFLINE: lang.Text = lang.Text { de: "offline", en: "offline" }
+pub const LIVE: lang.Text = lang.Text { de: "LIVE", en: "LIVE" }
+pub const SAVED: lang.Text = lang.Text { de: "Gespeichert", en: "Saved" }
+pub const CHOOSE: lang.Text = lang.Text { de: "Auswählen", en: "Choose" }

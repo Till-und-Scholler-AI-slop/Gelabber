@@ -9,6 +9,12 @@ pub struct Tree {
     priv memos: Map<u64, u64> = Map.new()
     priv live: Map<u64, u64> = Map.new()
     pub feeds: Feeds = Feeds {}
+    pub open_now: Opens = Opens {}
+    /// For parts with words of their own and for layers: 0 is German, and a phone shows one pane at a time.
+    pub tongue: u8 = 0
+    pub phone: bool = false
+    /// Layers drawn in this frame. They stand over the rest, wherever their button is.
+    priv layers: Vec<(u64, Node)> = []
     /// Rows and memos drawn, and those kept from the last frame.
     pub built: u64 = 0
     pub kept: u64 = 0
@@ -16,7 +22,7 @@ pub struct Tree {
 
 pub struct Build<Msg> {
     pub tree: Tree = Tree {}
-    acts: Vec<Option<Msg>> = []
+    acts: Vec<Option<Act<Msg>>> = []
     /// Messages of the frame that stand before `acts`.
     priv base: u64 = 0
 }
@@ -25,7 +31,21 @@ pub fn Build.new<Msg: std.Storable>() -> Build<Msg> { Build<Msg> {} }
 
 /// Opens a frame and forgets the memos that the last one did not use.
 pub fn Build.begin<Msg: std.Storable>(mut b: Build<Msg>) {
-    b.tree.memos = std.mem.replace(mut b.tree.live, Map.new())
+    let kept = std.mem.replace(mut b.tree.live, Map.new())
+    // No stamp covers what is open or folded.
+    b.tree.memos = if b.tree.open_now.changed { Map.new() } else { move kept }
+    b.start()
+}
+
+/// Draws the same frame anew, before anybody has seen it.
+pub fn Build.again<Msg: std.Storable>(mut b: Build<Msg>) {
+    b.tree.live = Map.new()
+    b.tree.layers.clear()
+    b.start()
+}
+
+fn Build.start<Msg: std.Storable>(mut b: Build<Msg>) {
+    b.tree.open_now.begin()
     b.tree.open.clear()
     b.tree.path.clear()
     b.tree.path.push(1)
@@ -38,7 +58,13 @@ pub fn Build.begin<Msg: std.Storable>(mut b: Build<Msg>) {
 
 pub fn Build.finish<Msg: std.Storable>(mut b: Build<Msg>) -> Node {
     b.tree.feeds.finish()
-    b.tree.open.pop() ?? Node.gone()
+    let root = b.tree.open.pop() ?? Node.gone()
+    // The one that was opened first lies lowest.
+    for key in b.tree.open_now.finish() {
+        for l in mut b.tree.layers { if l.0 == key { root.kids.push(std.mem.replace(mut l.1, Node.gone())) } }
+    }
+    b.tree.layers.clear()
+    root
 }
 
 /// Opens a node by hand, for a parser that gives open and close events. Pair it with `leave`.
@@ -84,7 +110,11 @@ pub fn Build.words<Msg: std.Storable>(mut b: Build<Msg>, kind: Kind, look: str, 
 
 /// Registers `msg` and gives the reaction to put into a node's `on`.
 pub fn Build.on<Msg: std.Storable>(mut b: Build<Msg>, event: Event, move msg: Msg) -> On {
-    b.acts.push(.Some(move msg))
+    b.reacts(event, .Tell(move msg))
+}
+
+fn Build.reacts<Msg: std.Storable>(mut b: Build<Msg>, event: Event, move act: Act<Msg>) -> On {
+    b.acts.push(.Some(move act))
     On { event, act: (b.base + b.acts.len() - 1).to_u32() }
 }
 
@@ -94,7 +124,9 @@ pub fn Build.part<Msg: std.Storable, In: std.Storable>(mut b: Build<Msg>, wrap: 
     body(mut inner)
     b.tree = std.mem.replace(mut inner.tree, Tree {})
     for a in mut inner.acts {
-        if move std.mem.take(mut a) is .Some(m) { b.acts.push(.Some(wrap(move m))) } else { b.acts.push(.None) }
+        if move std.mem.take(mut a) is .Some(x) {
+            b.acts.push(.Some(match move x { .Tell(m) => .Tell(wrap(move m)), .Open { key, keep, from } => .Open { key, keep, from }, .Shut { keep } => .Shut { keep }, .Filter { key } => .Filter { key }, .Flip { key } => .Flip { key } }))
+        } else { b.acts.push(.None) }
     }
 }
 
@@ -111,18 +143,21 @@ pub fn Build.memo<Msg: std.Storable>(mut b: Build<Msg>, key: u64, stamp: u64, dr
     b.tree.built += 1
     let up = b.tree.open.len() - 1
     let before = b.tree.open[up].kids.len()
+    let layers = b.tree.layers.len()
     b.tree.path.push(at)
     draw(mut b)
+    // A row that is kept would not draw its layer again.
+    if b.tree.layers.len() != layers { let _ = b.tree.live.remove(at) }
     b.tree.path.truncate(b.tree.path.len() - 1)
     assert b.tree.open[up].kids.len() == before + 1
     b.tree.open[up].kids[before].key = key
 }
 
-/// Adds a list of `count` rows. `key` names a row for good and is never 0, `stamp` covers everything
+/// Adds a list of `count` rows. `n.key` names the list on the screen. `key` names a row for good and is never 0, `stamp` covers everything
 /// `draw` reads, and `draw` adds exactly one node. Only the rows of the feed's window are drawn.
 pub fn Build.feed<Msg: std.Storable>(mut b: Build<Msg>, move n: Node, count: u64, key: u64 -> u64, stamp: u64 -> u64, draw: (u64, mut Build<Msg>) -> ()) {
     let at = mix(b.tree.path[b.tree.path.len() - 1], n.key)
-    let (first, end) = b.tree.feeds.open(at, count, n.flags & STICKY != 0, key, stamp)
+    let (first, end) = b.tree.feeds.open(at, n.key, count, n.flags & STICKY != 0, key, stamp)
     // The host reads where the window stands from these two.
     n.w = first.to_u32()
     n.h = (count - end).to_u32()

@@ -2,5 +2,5 @@
 /// One definition serves both hosts: `css` writes it as a style sheet, `host.desk` reads it.
 Package {
     name: "kit"
-    deps: [Dep { name: "view" }]
+    deps: [Dep { name: "view" }, Dep { name: "lang", caps: [.Clock] }]
 }

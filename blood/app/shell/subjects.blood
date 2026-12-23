@@ -7,6 +7,7 @@ pub struct State {
     accounts: app.accounts.State = app.accounts.State {}
     servers: app.servers.State = app.servers.State {}
     messages: app.messages.State = app.messages.State {}
+    parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
 }
 
@@ -15,6 +16,7 @@ pub enum Msg {
     Accounts(app.accounts.Msg)
     Servers(app.servers.Msg)
     Messages(app.messages.Msg)
+    Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
     /// A phone goes back to an earlier pane.
     Pane(app.base.Pane)
@@ -29,6 +31,7 @@ impl view.Typed for Msg {
             .Accounts(x) => .Accounts(view.Typed.with_text(move x, text))
             .Servers(x) => .Servers(view.Typed.with_text(move x, text))
             .Messages(x) => .Messages(view.Typed.with_text(move x, text))
+            .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             other => other
         }
@@ -40,6 +43,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Accounts(x) => app.accounts.update(mut s.accounts, move x, mut s.core)
         .Servers(x) => app.servers.update(mut s.servers, move x, mut s.core)
         .Messages(x) => app.messages.update(mut s.messages, move x, mut s.core)
+        .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
         .Pane(p) => s.core.pane = p
         .Hurry => s.core.link.hurry(s.core.now_ms, mut s.core.fx)
@@ -60,6 +64,13 @@ pub fn hear(mut s: State) {
     }
 }
 
+/// The shortcuts that work now. Of two with the same key the first one counts.
+pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
+    let out: Vec<app.base.Short<Msg>> = []
+    for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()) }) }
+    out
+}
+
 /// Menus and dialogs, over everything else.
 fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_layers(s.accounts, s.core, mut b) }
@@ -75,5 +86,6 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.accounts.looks() { out.push(l.clone()) }
     for l in app.servers.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
+    for l in app.parts.looks() { out.push(l.clone()) }
     out
 }

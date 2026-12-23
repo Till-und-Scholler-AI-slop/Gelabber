@@ -61,6 +61,14 @@ pub fn Play.act(mut p: Play, id: u32, e: view.Event, text: str) -> bool {
     true
 }
 
+/// Presses a key that belongs to no field and no list. False if the app does not use it.
+pub fn Play.key(mut p: Play, k: app.base.Key) -> bool {
+    if !p.app.key(p.fake.now_ms, k) { return false }
+    p.keep()
+    p.settle()
+    true
+}
+
 /// Sends an event to the node, as a click in the browser does: the nearest node around it that
 /// reacts gets it. Stops the test if there is none.
 pub fn Play.at(mut p: Play, id: u32, e: view.Event, text: str) {
@@ -73,7 +81,19 @@ pub fn Play.at(mut p: Play, id: u32, e: view.Event, text: str) {
 pub fn Play.control(p: Play, name: str) -> u32 { app.play.control(p.app.screen.root, name) }
 
 pub fn control(root: view.Node, name: str) -> u32 {
-    for kind in [view.Kind.Button, .Link, .Field, .Area, .FilePick, .Spoiler, .Mention] {
+    // The topmost layer comes first, as for a person who sees a dialog over the rest.
+    let i = root.kids.len()
+    while i > 0 {
+        i -= 1
+        if !root.kids[i].kind.is_layer() { continue }
+        let id = control_in(root.kids[i], name)
+        if id != 0 { return id }
+    }
+    control_in(root, name)
+}
+
+fn control_in(root: view.Node, name: str) -> u32 {
+    for kind in [view.Kind.Button, .Link, .Field, .Area, .FilePick, .Spoiler, .Mention, .Switch, .Check, .Radio, .Tab, .Slider, .Grip] {
         let id = root.find(kind, name)
         if id != 0 { return id }
     }

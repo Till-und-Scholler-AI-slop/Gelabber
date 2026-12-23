@@ -14,6 +14,8 @@ pub enum Input {
     Timer { tag: str }
     /// `coarse` is true when a finger is the main pointer, `dark` when the system asks for dark colours.
     Sized { width: i64, coarse: bool, dark: bool }
+    /// The person went to another address: back, forward, a link of the app.
+    Went { path: str }
     /// The computer found or lost its network.
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
@@ -39,7 +41,17 @@ pub struct Begin {
     language: str
     /// What `Fx.Save` kept.
     saved: Vec<Saved> = []
+    /// Where the browser stands, such as `/s/12/c/34`.
+    path: str = "/"
+    /// `mac`, `windows`, `linux` or `android`.
+    system: str = "linux"
+    /// A browser, not our own window.
+    browser: bool = false
 }
+
+/// A key that somebody pressed, with what was held beside it. `typing` is true inside a field.
+@derive(Eq, Show, std.Json)
+pub struct Key { key: str, ctrl: bool = false, meta: bool = false, alt: bool = false, shift: bool = false, repeat: bool = false, typing: bool = false }
 
 @derive(Eq, Show, std.Json)
 pub struct Saved { key: str, value: str }
@@ -69,6 +81,15 @@ pub enum Fx {
     Title { text: str }
     /// `dark` absent: as the system wants.
     Look { dark: Option<bool>, language: str }
+    /// Puts the focus on a node, or scrolls it into sight. `App` makes these from `Core.focus` and `Core.sight`.
+    Focus { node: u32 }
+    Sight { node: u32 }
+    /// A screen reader says this, `now` even if it is speaking.
+    Announce { text: str, now: bool }
+    /// Another address in the bar of the browser. `replace` leaves no step to go back to.
+    Go { path: str, replace: bool }
+    /// One step back in the history.
+    Leave
     /// Scrolls the feed on the screen to its newest row and keeps it there.
     Newest
     /// Puts the cursor into the first text field of several lines.

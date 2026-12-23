@@ -8,6 +8,6 @@ Package {
         Dep { name: "lang", caps: [.Clock] }
         Dep { name: "mark", caps: [.Clock] }
         Dep { name: "view" }
-        Dep { name: "kit" }
+        Dep { name: "kit", caps: [.Clock] }
     ]
 }
