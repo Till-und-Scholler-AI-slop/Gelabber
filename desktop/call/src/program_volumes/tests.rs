@@ -199,6 +199,29 @@ fn a_volume_that_arrives_late_is_still_ours() {
     assert_eq!(run.file_text(), None);
 }
 
+/// GEL-263: nor does one that arrives after the fade turned round, because
+/// someone speaks again on the way up or a call ends on the way down.
+#[test]
+fn a_volume_that_arrives_after_the_fade_turned_is_still_ours() {
+    let turns = (500..900).step_by(10).map(|ms| (500, ms, speech(0)));
+    let ends = (10..80).step_by(5).map(|ms| (ms, 1, Wanted::NOTHING));
+    for (down, up, wanted) in turns.chain(ends) {
+        let mut run = Run::new("turned");
+        run.system.lock().unwrap().delay = 5;
+        let game = run.plays("game", &[0.7]);
+        run.passes(down, &speech(12));
+        run.passes(up, &wanted);
+        run.passes(1_500, &speech(12));
+        let lowered = db(0.7, run.volumes(&game)[0]);
+        let when = format!("{down} ms down, {up} ms up");
+        assert!((lowered + 12.0).abs() < 0.01, "{lowered} dB, {when}");
+        assert!(run.file_text().is_some(), "not forgotten, {when}");
+        run.passes(4_000, &speech(0));
+        assert_eq!(run.volumes(&game), [0.7], "{when}");
+        assert_eq!(run.file_text(), None, "{when}");
+    }
+}
+
 /// GEL-263: the end of the call needs no pause and no fade.
 #[test]
 fn the_end_of_the_call_brings_every_volume_back_at_once() {

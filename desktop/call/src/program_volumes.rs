@@ -142,15 +142,41 @@ impl Original {
 struct Held {
     stream: Stream,
     original: Original,
-    /// The step last set, and the one last read back.
-    set: u8,
+    /// The step last read back, and those set since that may still arrive,
+    /// in their order.
     confirmed: u8,
+    on_the_way: Vec<u8>,
     set_at: Instant,
 }
 
 impl Held {
     fn is_original(&self) -> bool {
-        self.set == 0 && self.confirmed == 0
+        self.confirmed == 0 && self.on_the_way.is_empty()
+    }
+
+    /// The step last set.
+    fn set(&self) -> u8 {
+        *self.on_the_way.last().unwrap_or(&self.confirmed)
+    }
+
+    /// Takes in what the system says the volume is; false when that is
+    /// neither the last step read nor one on its way: the person moved it.
+    fn is_ours(&mut self, now: Instant, volumes: &[f32]) -> bool {
+        let at = |db: &u8| self.original.is_at(*db, volumes);
+        if at(&self.confirmed) {
+            // After a fade that turned round, this may be the step from
+            // before it or the same one set again. Time tells.
+            if self.set() == self.confirmed && now - self.set_at >= SET_AGAIN {
+                self.on_the_way.clear();
+            }
+            return true;
+        }
+        let Some(arrived) = self.on_the_way.iter().position(at) else {
+            return false;
+        };
+        self.confirmed = self.on_the_way[arrived];
+        self.on_the_way.drain(..=arrived);
+        true
     }
 }
 
@@ -202,7 +228,7 @@ impl<P: Programs> Lowering<P> {
         if self.is_done(target) {
             return None;
         }
-        self.read_back();
+        self.read_back(now);
         let look_every = if target == 0 && self.level == 0 {
             WAIT_FOR_CLOSED
         } else {
@@ -220,7 +246,7 @@ impl<P: Programs> Lowering<P> {
             self.held.retain(|h| !h.is_original());
         }
         self.apply(now, wanted);
-        self.read_back();
+        self.read_back(now);
         let lowers = self.level > 0;
         self.held
             .retain(|h| !h.is_original() || (lowers && !h.stream.is_spared(wanted)));
@@ -255,9 +281,9 @@ impl<P: Programs> Lowering<P> {
         self.strength
     }
 
-    /// Reads where the held volumes are. One that is nowhere between the
-    /// last step read and the one set was moved by the person.
-    fn read_back(&mut self) {
+    /// Reads where the held volumes are, and lets go of those the person
+    /// moved.
+    fn read_back(&mut self, now: Instant) {
         let Self {
             programs,
             held,
@@ -269,18 +295,11 @@ impl<P: Programs> Lowering<P> {
             let Some(volumes) = programs.volumes(&h.stream.id) else {
                 return true;
             };
-            let (from, to) = (h.set.min(h.confirmed), h.set.max(h.confirmed));
-            let at = |db: &u8| h.original.is_at(*db, &volumes);
-            let found = if at(&h.set) {
-                Some(h.set)
-            } else {
-                (from..=to).find(at)
-            };
-            match found {
-                Some(db) => h.confirmed = db,
-                None => left_alone.push(h.stream.id.clone()),
+            let ours = h.is_ours(now, &volumes);
+            if !ours {
+                left_alone.push(h.stream.id.clone());
             }
-            found.is_some()
+            ours
         });
     }
 
@@ -327,8 +346,8 @@ impl<P: Programs> Lowering<P> {
                 self.held.push(Held {
                     stream,
                     original,
-                    set: at,
                     confirmed: at,
+                    on_the_way: Vec::new(),
                     set_at: now,
                 });
             }
@@ -379,15 +398,18 @@ impl<P: Programs> Lowering<P> {
             } else {
                 self.level
             };
-            let late = h.confirmed != h.set && now - h.set_at >= SET_AGAIN;
-            if h.set == db && !late {
+            let late = !h.on_the_way.is_empty() && now - h.set_at >= SET_AGAIN;
+            if h.set() == db && !late {
                 continue;
             }
             let Some(volumes) = h.original.lowered(db, h.stream.volumes.len()) else {
                 continue;
             };
             if self.programs.set(&h.stream.id, &volumes) {
-                h.set = db;
+                if late {
+                    h.on_the_way.clear();
+                }
+                h.on_the_way.push(db);
                 h.set_at = now;
             } else {
                 // Gone, or changed under this: look who is there.
@@ -429,7 +451,7 @@ impl<P: Programs> Lowering<P> {
         } else if self.held.is_empty() && target == 0 {
             next = WAIT_FOR_CLOSED;
         }
-        if self.held.iter().any(|h| h.set != h.confirmed) {
+        if self.held.iter().any(|h| !h.on_the_way.is_empty()) {
             next = next.min(CONFIRM_EVERY);
         }
         if target > 0
