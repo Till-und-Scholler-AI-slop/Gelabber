@@ -103,6 +103,7 @@ const server = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
 };
 const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */
@@ -134,6 +135,7 @@ const detail = {
       role_ids: [],
       user_limit: null,
       audio_quality: "standard",
+      topic: null,
     },
   ],
   members: [member(ME, "Lena", "member"), member(JONAS, "Jonas", "owner")],

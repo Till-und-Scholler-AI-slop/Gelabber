@@ -19,7 +19,7 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 

@@ -709,7 +709,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let page = ui.max_rect();
-    ui.painter().rect_filled(page, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), page);
     let chat = chat_state(ui.ctx());
     let mut chat = chat.lock();
     let chat = &mut *chat;
@@ -1435,7 +1435,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             let now = std::time::Instant::now();
             (s.typing_text(channel, now), s.typing_style_in(channel, now))
         });
-        ui.painter().rect_filled(typing_rect, 0.0, c.bg);
+        crate::gradient::paint_page(ui.painter(), typing_rect);
         paint_typing(ui, typing_rect.shrink2(vec2(22.0, 0.0)), &typing, style);
     }
     // The floating Live ends above it, clear of the toasts under it, and
@@ -1472,7 +1472,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         (None, None) => {
             if let Some((note, text)) = &note {
                 let rect = Rect::from_min_size(composer_rect.min, vec2(page.width(), note_h));
-                ui.painter().rect_filled(rect, 0.0, c.bg);
+                crate::gradient::paint_page(ui.painter(), rect);
                 // `role="status"`: screen readers hear the count change.
                 let response = ui.interact(
                     rect,

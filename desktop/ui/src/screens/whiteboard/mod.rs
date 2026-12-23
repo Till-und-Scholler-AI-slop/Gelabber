@@ -148,7 +148,7 @@ fn page_id() -> Id {
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     let theme = Theme::of(ui.ctx());
-    ui.painter().rect_filled(rect, 0.0, theme.c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     let Some(rights) = rights(ui.ctx(), app, server) else {
         overview::load_error(ui, app, rect, server);
         return;

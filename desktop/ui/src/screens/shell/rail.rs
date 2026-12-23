@@ -537,7 +537,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     // `.server-rail-footer`: 5px, the 1px line, its gaps, 16px under it.
     let foot = grid.footer_gap() + TILE;
     let footer_h = 5.0 + 1.0 + foot + 16.0 + if discover { foot } else { 0.0 };
-    let can_order = app.client.with_state(|s| s.arranges_rail());
     let carried = order::carried(ui);
     let count = if loaded { rows.len() } else { 3 };
     // Under an open folder at the end there is room for a tile that is
@@ -616,7 +615,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let shift_id = Id::unique("rail-band-shift");
     let shift: Option<f32> = ui.ctx().data_mut(|d| d.remove_temp(shift_id));
     let mut clicked: Option<(Uuid, Option<Uuid>)> = None;
-    let by_mouse = can_order && !arranging::by_finger(ui);
+    let by_mouse = !arranging::by_finger(ui);
     let row_of = |id: Uuid| {
         rows.iter()
             .position(|row| row.id() == id || row.stands_for(id))
@@ -722,8 +721,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                         moved = Some((row.id(), order::Move::Drop(drop)));
                     }
                 }
-                if can_order
-                    && response.has_focus()
+                if response.has_focus()
                     && let Some(direction) = arranging::key(ui)
                 {
                     moved = Some((row.id(), order::Move::Step(direction)));
@@ -1514,8 +1512,8 @@ fn edge_button(ui: &Ui, theme: &Theme, row: Rect, kind: Jump, up: bool, shown: f
     let id = Id::unique(("rail-jump", up, kind == Jump::Live));
     let style = TextStyle::new(11.0, 700.0, 1.0);
     let (fill, ink) = match kind {
-        Jump::Live => (c.live, c.on_live),
-        Jump::Mentions(_) => (c.accent, c.accent_ink),
+        Jump::Live => (c.live.into(), c.on_live),
+        Jump::Mentions(_) => (theme.accent_fill(), c.accent_ink),
     };
     let at = Block::single(ui, "@", style, ink);
     let glyph_w = match kind {
@@ -1543,8 +1541,7 @@ fn edge_button(ui: &Ui, theme: &Theme, row: Rect, kind: Jump, up: bool, shown: f
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     // `filter: brightness(1.08)` while hovered.
     let fill = if response.hovered() {
-        let up = |x: u8| (f32::from(x) * 1.08).round().min(255.0) as u8;
-        Color32::from_rgb(up(fill.r()), up(fill.g()), up(fill.b()))
+        fill.map(|c| crate::theme::brightness(c, 1.08))
     } else {
         fill
     };
@@ -1558,7 +1555,8 @@ fn edge_button(ui: &Ui, theme: &Theme, row: Rect, kind: Jump, up: bool, shown: f
     } else {
         painter.add(theme.shadow_1.as_shape(rect, corner(radius)));
     }
-    painter.rect_filled(rect, corner(radius), fade(fill));
+    fill.map(fade)
+        .paint(painter, rect, corner(radius), egui::Stroke::NONE);
     let content_w = 12.0 + 1.0 + glyph_w;
     let left = rect.center().x - content_w / 2.0;
     let arrow = pos2(left, rect.center().y - 6.0);
@@ -3028,40 +3026,6 @@ mod tests {
         wait_for(&mut h, "the new order", |h| numbers(h) == [0, 2, 1]);
         wait_until_idle(&mut h);
         assert_eq!(kept(&rail), "0 2 1");
-    }
-
-    /// A v0.30 server keeps no arrangement: no entries, no keys and no drag
-    /// (remove in v0.32).
-    #[test]
-    fn a_server_without_an_order_offers_no_moves() {
-        use crate::app::testkit::wait_until_idle;
-        let _config = TempConfig::new("rail-order-none");
-        let api = sixteen_servers();
-        let mut h = launcher(&api, "/d");
-        wait_for(&mut h, "the servers", |h| {
-            tile_rect(h, "Server 02").is_some()
-        });
-        wait_until_idle(&mut h);
-        let before = numbers(&h);
-        let third = tile_rect(&h, "Server 02").expect("tile").bottom();
-        let at = carry(&mut h, "Server 00", third);
-        hold(&mut h, at, false);
-        h.get_by_role_and_label(Role::Link, "Server 00").focus();
-        h.step();
-        let keys = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
-        h.key_press_modifiers(keys, egui::Key::ArrowDown);
-        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
-        h.run_steps(3);
-        assert!(
-            h.query_by_role_and_label(Role::MenuItem, "Server verlassen")
-                .is_some()
-        );
-        for entry in ["Nach unten", "Zu Ordner hinzufügen…"] {
-            assert!(h.query_by_role_and_label(Role::MenuItem, entry).is_none());
-        }
-        wait_until_idle(&mut h);
-        assert_eq!(numbers(&h), before);
-        assert!(!api.saw("PUT /users/me/rail"));
     }
 
     /// Tabs to Wohnzimmer's tile on the rail and opens its menu with

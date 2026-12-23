@@ -169,6 +169,7 @@ impl ThemeDocumentV1 {
                         sidebar_muted: None,
                         ..theme.colors.clone()
                     },
+                    gradients: None,
                     ..theme.clone()
                 })
                 .collect(),
@@ -1542,11 +1543,10 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
-    /// The caller's own links that still work, newest first, those that
-    /// give roles included (`GET /servers/{id}/invites/mine`): a v0.30
-    /// server leaves those out without the parameter (remove in v0.32).
+    /// The caller's own links that still work, newest first
+    /// (`GET /servers/{id}/invites/mine`).
     pub async fn own_invites(&self, server: Uuid) -> Result<Vec<Invite>> {
-        self.get(&format!("/servers/{server}/invites/mine?roles=true"))
+        self.get(&format!("/servers/{server}/invites/mine"))
             .await
             .map(|Lenient(v)| v)
     }
@@ -2185,15 +2185,11 @@ impl Http {
         self.get("/notification-settings").await.map(|Lenient(v)| v)
     }
 
-    /// Those of categories (GEL-171), apart because a v0.30 app reads no
-    /// other scope; `None` from a v0.30 server, which has none (remove in
-    /// v0.32).
-    pub async fn category_notification_settings(&self) -> Result<Option<Vec<NotificationSetting>>> {
-        match self.get("/category-notification-settings").await {
-            Ok(Lenient(v)) => Ok(Some(v)),
-            Err(e) if e.status() == Some(404) => Ok(None),
-            Err(e) => Err(e),
-        }
+    /// Those of categories (GEL-171).
+    pub async fn category_notification_settings(&self) -> Result<Vec<NotificationSetting>> {
+        self.get("/category-notification-settings")
+            .await
+            .map(|Lenient(v)| v)
     }
 
     pub async fn set_server_notifications(
@@ -3095,6 +3091,13 @@ mod tests {
                     sidebar_text: Some(color()),
                     sidebar_muted: Some(color()),
                 },
+                gradients: Some(ThemeGradients {
+                    accent: Some(ThemeGradient {
+                        to: color(),
+                        angle: 90,
+                    }),
+                    ..ThemeGradients::default()
+                }),
             });
             http.put_themes(&doc).await.unwrap();
             (read, doc)

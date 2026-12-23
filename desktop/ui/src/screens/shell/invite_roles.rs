@@ -198,7 +198,7 @@ mod tests {
         let _config = TempConfig::new("invite-roles");
         let (api, made) = api(Some(10));
         let mut h = options(&api);
-        assert!(api.asked(&format!("GET /api/servers/{HOME}/invites/mine?roles=true")));
+        assert!(api.asked(&format!("GET /api/servers/{HOME}/invites/mine")));
         assert_eq!(made.lock().as_slice(), [json!({"expires_in_hours": 168})]);
         assert!(h.query_by_label(WARNING).is_none());
         click_role(&mut h, A11y::CheckBox, "Stammgäste");

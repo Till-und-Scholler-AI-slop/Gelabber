@@ -78,12 +78,6 @@ fn insert_after<T>(rows: &mut Vec<T>, row: T, after: Option<usize>, first: Optio
 }
 
 impl ServerDetail {
-    /// Whether the server keeps an order: a v0.30 server does not, and sends
-    /// no `rail_folder`, which is as old as the order (remove in v0.32).
-    pub fn keeps_order(&self) -> bool {
-        self.server.rail_folder.is_some()
-    }
-
     /// The category named like the voice heading: it shows the voice
     /// channels without a category at its top.
     pub fn voice_home(&self) -> Option<Uuid> {
@@ -265,7 +259,7 @@ impl Client {
         next: impl FnOnce(&ServerDetail) -> Option<ListMove>,
     ) -> Option<(ListMove, ServerDetail)> {
         let (made, under_way, epoch) = self.write(|s| {
-            let made = next(s.detail(server).filter(|d| d.keeps_order())?)?;
+            let made = next(s.detail(server)?)?;
             let detail = s.server_details.get_mut(&server)?;
             let pending = s.list_moves.entry(server).or_default();
             let under_way = !pending.is_empty();

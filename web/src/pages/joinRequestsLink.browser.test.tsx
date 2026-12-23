@@ -34,6 +34,7 @@ const SERVER: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Modellbau-Keller",
   owner_id: "u1",

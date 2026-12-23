@@ -127,13 +127,10 @@ fn a_refused_folder_goes_back() {
 }
 
 #[test]
-fn a_server_goes_nowhere_past_the_ends_or_on_an_old_server() {
+fn a_server_goes_nowhere_past_the_ends() {
     let client = client("http://127.0.0.1:9");
     assert!(!step(&client, C, 1));
     assert!(!step(&client, Uuid::from_u128(1), -1));
-    // A v0.30 server sends no `rail_folder` (remove in v0.32).
-    client.write(|s| s.servers.iter_mut().for_each(|v| v.rail_folder = None));
-    assert!(!step(&client, C, -1));
     assert_eq!(shown(&client), [A, B, C]);
 }
 

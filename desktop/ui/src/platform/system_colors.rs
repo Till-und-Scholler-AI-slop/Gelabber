@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use egui::Color32;
 
+use crate::gradient::Gradients;
 use crate::theme::{self, BaseColors, Definition, DesktopPalette, Mode, Style};
 
 /// Theme files are a few hundred bytes; anything far larger is not one.
@@ -242,6 +243,7 @@ fn omarchy_definition(slug: &str, text: &str, light_marker: bool) -> Option<Defi
         mode,
         style: Style::Clear,
         colors,
+        gradients: Gradients::default(),
     })
 }
 
@@ -318,6 +320,7 @@ fn kde(text: &str) -> Option<Definition> {
         },
         style: Style::Clear,
         colors,
+        gradients: Gradients::default(),
     })
 }
 

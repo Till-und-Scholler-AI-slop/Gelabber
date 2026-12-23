@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { BUILTIN_THEMES, builtinTheme } from "./presets.ts";
 import {
+  canSave,
   COLOR_KEYS,
   contrast,
   contrastIssues,
@@ -18,7 +19,10 @@ import {
   themeVariables,
   toHsl,
   withAccent,
+  withGradient,
   withSidebarColors,
+  type Gradient,
+  type GradientKey,
   type Saturation,
   type ThemeDefinition,
 } from "./model.ts";
@@ -523,5 +527,156 @@ describe("derived interface colours", () => {
       expect(light[`--lr-tile-${i}`]).toMatch(/^#[\da-f]{6}$/);
     }
     expect(dark["--lr-backdrop"]).not.toBe(light["--lr-backdrop"]);
+  });
+});
+
+describe("gradients", () => {
+  const flat = importTheme(JSON.stringify(builtinTheme("nord")));
+  const paint = (
+    key: GradientKey,
+    to: string,
+    theme: ThemeDefinition = flat,
+    angle: Gradient["angle"] = 90,
+  ) => withGradient(theme, key, { to, angle });
+
+  it("travels in a theme file of version 2, with a colour and a fixed angle", () => {
+    const theme = paint("background", "#3b4252");
+    const text = JSON.stringify(theme);
+    expect(theme.version).toBe(2);
+    expect(importTheme(text)).toEqual({ ...theme, id: expect.any(String) });
+    for (const invalid of [
+      { ...theme, version: 1 },
+      { ...theme, gradients: {} },
+      { ...theme, gradients: { rail: { to: "#3b4252", angle: 90 } } },
+      { ...theme, gradients: { accent: { to: "red", angle: 90 } } },
+      { ...theme, gradients: { accent: { to: "#3b4252", angle: 60 } } },
+      { ...theme, gradients: { accent: { to: "#3b4252" } } },
+      { ...theme, gradients: { accent: { to: "#3b4252", angle: 0, x: 1 } } },
+    ])
+      expect(() => importTheme(JSON.stringify(invalid))).toThrow();
+    // Taken off again, it is the theme it was.
+    expect(withGradient(theme, "background", null)).toEqual(flat);
+  });
+
+  it("checks text on both ends and in the middle", () => {
+    const issues = (theme: ThemeDefinition) => contrastIssues(theme).length;
+    expect(issues(flat)).toBe(0);
+    expect(issues(paint("background", "#3b4252"))).toBe(0);
+    for (const key of ["background", "sidebar", "accent"] as const)
+      expect(
+        issues(paint(key, key === "accent" ? "#1a1a1a" : "#eceff4")),
+        key,
+      ).toBeGreaterThan(0);
+    // Dark grey reads on both ends; between them the page is darker.
+    const light = builtinTheme("light");
+    const between = paint("background", "#00c8c8", {
+      ...light,
+      colors: {
+        ...light.colors,
+        background: "#ff8080",
+        text: "#383838",
+        muted: "#111111",
+      },
+    });
+    for (const end of ["#ff8080", "#00c8c8"])
+      expect(contrast("#383838", end)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastIssues(between)).toEqual([
+      "Text ist auf mindestens einer Fläche schwer lesbar.",
+    ]);
+  });
+
+  it("checks a sidebar's gradient against the sidebar's own text", () => {
+    const to = (color: string) =>
+      contrastIssues(paint("sidebar", color, sidebars));
+    expect(to("#2c3032")).toEqual([]);
+    expect(to("#ffffff")).toContain(
+      "Text in den Seitenleisten ist schwer lesbar.",
+    );
+  });
+
+  it("saves only what can be read, and Improve contrast makes it so", () => {
+    for (const theme of [
+      paint("background", "#ffffff"),
+      paint("sidebar", "#ffffff"),
+      paint("accent", "#101010"),
+      paint("sidebar", "#ffffff", paint("background", "#ffffff")),
+      paint("sidebar", "#ffffff", sidebars),
+      // No ink reads on this accent, so it moves too.
+      paint("accent", "#303030", {
+        ...flat,
+        colors: { ...flat.colors, accent: "#7a7a7a" },
+      }),
+    ]) {
+      expect(canSave(theme)).toBe(false);
+      const fixed = fixContrast(theme);
+      expect(contrastIssues(fixed)).toEqual([]);
+      expect(canSave(fixed)).toBe(true);
+      expect(fixed.gradients).not.toEqual(theme.gradients);
+      for (const [key, { to }] of Object.entries(fixed.gradients!))
+        expect(to, key).not.toBe(
+          theme.colors[key === "sidebar" ? "panel" : (key as "accent")],
+        );
+    }
+    // A flat theme is only warned about.
+    const pale = { ...flat, colors: { ...flat.colors, text: "#444444" } };
+    expect(contrastIssues(pale)).not.toEqual([]);
+    expect(canSave(pale)).toBe(true);
+  });
+
+  it("leaves a readable gradient alone", () => {
+    const theme = paint("background", "#3b4252");
+    expect(fixContrast(theme)).toEqual(theme);
+  });
+
+  it("becomes CSS where it is drawn, and none anywhere else", () => {
+    const variables = themeVariables(paint("sidebar", "#3b4252", flat, 135));
+    expect(variables).toMatchObject({
+      "--lr-panel-image": `linear-gradient(135deg, ${flat.colors.panel}, #3b4252) border-box`,
+      "--lr-bg-image": "initial",
+      "--lr-page": "initial",
+      "--lr-accent-image": "initial",
+    });
+    expect(themeVariables(paint("background", "#3b4252"))["--lr-page"]).toBe(
+      "transparent",
+    );
+  });
+
+  it("stays flat in a high-contrast theme", () => {
+    const theme = paint("background", "#ffffff", {
+      ...builtinTheme("high-contrast-dark"),
+      id: flat.id,
+    });
+    expect(themeVariables(theme)["--lr-bg-image"]).toBe("initial");
+    expect(contrastIssues(theme)).toEqual([]);
+  });
+
+  it("belongs to the page or to the sidebars of a theme with two texts", () => {
+    const both = paint(
+      "sidebar",
+      "#2c3032",
+      paint("background", "#ffffff", sidebars),
+    );
+    expect(chatPalette(both).gradients).toEqual({
+      background: { to: "#ffffff", angle: 90 },
+    });
+    expect(sidebarPalette(both)?.gradients).toEqual({
+      sidebar: { to: "#2c3032", angle: 90 },
+    });
+  });
+
+  it("gives way to a server's accent, fades, and is rolled with the rest", () => {
+    const theme = paint("accent", "#b48ead", paint("background", "#3b4252"));
+    expect(withAccent(theme, "#ff8a5c").gradients).toEqual({
+      background: theme.gradients!.background,
+    });
+    const grey = fadeTheme(theme, "0").gradients!.accent!.to;
+    expect(toHsl(grey).s).toBe(0);
+    for (let i = 0; i < 50; i++) {
+      const rolled = randomColors(theme);
+      expect(isTheme(rolled)).toBe(true);
+      expect(contrastIssues(rolled)).toEqual([]);
+      expect(rolled.gradients!.background!.angle).toBe(90);
+      expect(rolled.gradients!.background!.to).not.toBe("#3b4252");
+    }
   });
 });

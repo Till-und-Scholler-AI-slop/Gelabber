@@ -60,7 +60,7 @@ pub fn show(
     input: &PinsInput,
 ) -> Option<PinsAction> {
     let c = Theme::of(ui.ctx()).c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     // `.lr-search-summary`: padding 10 20 0.
     let title = Block::single(ui, texts::pins_title(), SUMMARY, c.muted);
     title.paint(

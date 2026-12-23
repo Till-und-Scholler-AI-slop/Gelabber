@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use egui::{Align2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use gelabber_call::{RecorderState, RecordingEnd};
 use gelabber_i18n::{chat as texts, voice as voice_texts};
 
@@ -244,12 +244,12 @@ fn send_button(ui: &Ui, rect: Rect, id: egui::Id, ready: bool) -> Response {
     let lit = ready && response.hovered();
     let fill = if lit {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        brightness(c.accent, 1.08)
+        theme.accent_fill().map(|c| brightness(c, 1.08))
     } else {
-        c.accent
+        theme.accent_fill()
     };
-    ui.painter()
-        .rect_filled(rect, corner(7.0), fill.gamma_multiply(fade));
+    fill.map(|c| c.gamma_multiply(fade))
+        .paint(ui.painter(), rect, corner(7.0), Stroke::NONE);
     let ink = c.accent_ink.gamma_multiply(fade);
     icons::paint_centered(ui.painter(), Icon::Send, rect, 17.0, ink);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {

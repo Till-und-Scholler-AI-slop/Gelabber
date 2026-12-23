@@ -56,6 +56,17 @@ below, the role colours, code colours, tiles, backdrop and light shadows include
 run after it, so text keeps its ratio. At 100 % every value is as listed.
 `tokens.fixture.json` holds the other steps under `faded`; both apps are tested against it.
 
+**Gradients** (v0.32, GEL-229; `themeVariables`, `gradient.rs`): `gradients` runs `background`,
+`panel` or `accent` into a second colour. Wherever a ratio below names that colour, both ends
+and the 50 % mix count. The first colour stays in the flat variables. The page is one gradient
+over the whole window, under every surface that is `--lr-bg` in a flat theme; a sidebar (channel
+list with the user panel's height, member list) is one of its own; an accent fill with text or
+an icon on it spans that control. The server rail, user panel and call bar keep `--lr-panel` or
+`--lr-rail`; dots, lines, switches and checks keep `--lr-accent`, and a server's accent (GEL-232)
+is flat. High-contrast themes and the web's forced-colours mode draw none. "Kontraste verbessern"
+raises text first, then moves second colours towards the first in 5 % steps. Both apps are tested
+against the two gradient themes in `tokens.fixture.json`.
+
 ### 1.2 `--lr-*` colour variables, resolved (`model.ts:295-391`)
 
 | Variable | Source expression | Dark (default) | Light |
@@ -401,7 +412,6 @@ pinned to the bottom).
   - Open: `FolderIcon` 22px, and behind the folder's rows a panel, inset 6px, 4px from the
     rows' edges, radius `--lr-radius-lg` + 4px, 16% of the colour over `--lr-rail`.
   - Colour: the role palette, stored by name; none is neutral.
-  - A v0.30 server offers none of this (remove in v0.32).
 
 ### 4.4 Server tile (`ServerRail.tsx:358-450`, `index.css:523-555`, `chat.css:2110-2112`)
 
@@ -650,7 +660,7 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
   - Alt+↑/↓ and the jumps to unread channels follow the list as it is drawn.
 - Moving (v0.31, GEL-174; `useChannelMoves.ts`, `channelDrop.ts`, `servers/channelMoves.ts`,
   native `shell/channel_moves.rs`, `client/src/list_moves.rs`): who holds `manage_channels`
-  sets the order for everyone; on a v0.30 server nobody does (remove in v0.32). A channel or
+  sets the order for everyone. A channel or
   category row is dragged with the mouse: it stays in its row at opacity 0.4, a copy follows
   the pointer, and a 3px line in `--lr-accent` marks where it would go, none beside its own
   place. A category goes with its channels, between two others. A folded category opens after
@@ -684,7 +694,7 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
 | Text | `--lr-type-caps` 600 11px/1.3, letter-spacing .06em, UPPERCASE, `--lr-muted` (`--lr-text` under the pointer), ellipsis; from row left + 24, after the chevron | same, from row left + 8, no hover |
 | Fold (GEL-171) | the whole row is a button with `aria-expanded` (click, Enter, Space): `ChevronIcon` 12 at row left + 8, turned −90° while folded (150ms), gap 4, the name, gap 4, `BellOffIcon` 14 while the category is muted or at "Nichts". Folded it keeps the channels with a badge, the open one, the own call's and voice channels with people. Kept per account and server on the device: web `gelabber.collapsed-categories`, native `collapsed-categories.json` | none |
 | Text box bottom | row top + 27 (glyph line box 14.3 tall: 12.7..27) | row top + 27 |
-| Hover actions (`PlusIcon` only with `manage_channels`; `MoreIcon` for everyone, on a v0.30 server only with it) | right side, opacity 0 → 1 on row hover/focus-within or while its menu is open (Tailwind `transition`: 150ms cubic-bezier(0.4,0,0.2,1)): two 26×26 `.shell-icon-button.sidebar-action-small` (radius 7, `--lr-muted`, hover bg `--lr-hover` + `--lr-text`, no gap): `PlusIcon` 14 "Kanal in „<Kategorie>“ erstellen", `MoreIcon` 14 "Aktionen für Kategorie „<Kategorie>“" (opens the row menu). They stay IN FLOW: the invisible block (26px an action) always takes room, so the category name ellipsises before it; button y = row top + 7 .. + 33, level with the name | none |
+| Hover actions (`PlusIcon` only with `manage_channels`; `MoreIcon` for everyone) | right side, opacity 0 → 1 on row hover/focus-within or while its menu is open (Tailwind `transition`: 150ms cubic-bezier(0.4,0,0.2,1)): two 26×26 `.shell-icon-button.sidebar-action-small` (radius 7, `--lr-muted`, hover bg `--lr-hover` + `--lr-text`, no gap): `PlusIcon` 14 "Kanal in „<Kategorie>“ erstellen", `MoreIcon` 14 "Aktionen für Kategorie „<Kategorie>“" (opens the row menu). They stay IN FLOW: the invisible block (26px an action) always takes room, so the category name ellipsises before it; button y = row top + 7 .. + 33, level with the name | none |
 | Empty category row | "Leer": padding 0 8px, 12px, `--lr-muted` (`index.css:915-919`) | – |
 
 ### 5.6 Channel row (`ChannelSidebar.tsx:867-1010`, `index.css:818-936`, `chat.css:2105-2112`)

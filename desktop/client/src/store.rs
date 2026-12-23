@@ -537,10 +537,6 @@ pub struct State {
     pub read: HashMap<Uuid, ReadState>,
     /// Of servers, categories and channels.
     pub notification_settings: Vec<NotificationSetting>,
-    /// Whether the server has notification settings and "Als gelesen
-    /// markieren" for categories; a v0.30 server has neither (remove in
-    /// v0.32).
-    pub category_settings: bool,
     pub notification_privacy: Option<NotificationPrivacy>,
     /// How the account wants messages shown (GEL-244); `None`, which means
     /// everything on, until read and from a v0.31 server (remove in v0.33).
@@ -946,7 +942,7 @@ impl State {
     pub(crate) fn take_notification_settings(
         &mut self,
         settings: Result<Vec<NotificationSetting>, ApiError>,
-        categories: Result<Option<Vec<NotificationSetting>>, ApiError>,
+        categories: Result<Vec<NotificationSetting>, ApiError>,
     ) {
         let rows = &mut self.notification_settings;
         if let Ok(list) = settings {
@@ -954,9 +950,8 @@ impl State {
             rows.extend(list);
         }
         if let Ok(list) = categories {
-            self.category_settings = list.is_some();
             rows.retain(|r| r.scope != SettingScope::Category);
-            rows.extend(list.unwrap_or_default());
+            rows.extend(list);
         }
     }
 

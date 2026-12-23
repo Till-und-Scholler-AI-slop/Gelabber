@@ -16,6 +16,7 @@ const channel = (id: string, more: Partial<Channel> = {}): Channel => ({
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
   ...more,
 });
 const server = (more: Partial<ServerDetail>): ServerDetail => ({
@@ -30,6 +31,7 @@ const server = (more: Partial<ServerDetail>): ServerDetail => ({
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u2",

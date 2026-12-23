@@ -80,6 +80,7 @@ export function conversationPlace(
     join_request_prompt: null,
     join_message_required: false,
     needs_rules: false,
+    rail_folder: null,
     categories: [],
     channels: [
       {
@@ -93,6 +94,7 @@ export function conversationPlace(
         role_ids: [],
         user_limit: null,
         audio_quality: "standard",
+        topic: null,
       },
     ],
     members: [me, ...others].map((person) => placeMember(person, created_at)),

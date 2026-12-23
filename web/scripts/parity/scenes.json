@@ -1920,6 +1920,20 @@
       "before": "theme lena {\"version\":1,\"id\":\"custom-7a1c3e52-9d4b-4f0e-8a6d-2b5c9e1f3a70\",\"name\":\"Flieder\",\"mode\":\"light\",\"style\":\"soft\",\"colors\":{\"background\":\"#f6f3fb\",\"panel\":\"#efeaf7\",\"surface\":\"#e6dff2\",\"rail\":\"#e9e3f4\",\"text\":\"#2a2433\",\"muted\":\"#5d566a\",\"accent\":\"#8a5cf6\",\"border\":\"#d9d0e8\"}}"
     },
     {
+      "name": "theme-gradient",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "focus": "Nachricht an #allgemein"
+        },
+        {
+          "type": "Hallo"
+        }
+      ],
+      "before": "theme lena {\"version\":2,\"id\":\"custom-5e0b7d14-3c92-4a68-b1f7-9d2e6a804c35\",\"name\":\"Morgenrot\",\"mode\":\"light\",\"style\":\"soft\",\"colors\":{\"background\":\"#f6f3fb\",\"panel\":\"#efeaf7\",\"surface\":\"#e6dff2\",\"rail\":\"#e9e3f4\",\"text\":\"#2a2433\",\"muted\":\"#5d566a\",\"accent\":\"#7a4ae0\",\"border\":\"#d9d0e8\"},\"gradients\":{\"background\":{\"to\":\"#d7e6fb\",\"angle\":135},\"sidebar\":{\"to\":\"#fbdfe8\",\"angle\":180},\"accent\":{\"to\":\"#b8347f\",\"angle\":90}}}"
+    },
+    {
       "name": "sidebar-draft",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
