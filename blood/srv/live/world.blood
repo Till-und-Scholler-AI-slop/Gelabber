@@ -9,6 +9,9 @@ pub struct Settings {
     upload_most: u64 = 26_214_400
     /// A sign-in ends after this long without use.
     idle_ms: i64 = 1_209_600_000
+    log: Level = .Info
+    /// The addresses of the accounts that may use the operator area, written small.
+    operators: Vec<str> = []
     /// None: this server sends no mail.
     mail: Option<jobs.Office> = .None
     /// `Name <address>`
@@ -56,6 +59,8 @@ pub struct World {
     /// What decides about each channel, made from `rooms` and the roles of its server.
     priv rules: Map<model.Id<model.Room>, rights.Room>
     priv stale: Vec<Stale>
+    meters: Meters
+    priv notes: Vec<str>
     priv sessions: Vec<Session>
     priv texts: Tail<str>
     priv out: Vec<Out>
@@ -68,8 +73,8 @@ pub struct World {
     priv mailing: Set<model.Id<Posted>>
     /// Nothing has to go out before.
     priv mail_at: i64
-    /// How many attempts to send a mail failed since the start.
-    mails_failed: u64
+    /// When a mail last could not be sent, since the start.
+    mail_broke_ms: Option<i64>
     priv last_id: i64
     /// The one of `last_id` that is in the database.
     priv kept_id: i64
@@ -80,8 +85,12 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), laws: 0, rules: Map.new(), stale: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
-        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mails_failed: 0, last_id: 0, kept_id: 0, touched: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new()
+        laws: 0, rules: Map.new(), stale: []
+        meters: Meters.new(), notes: []
+        sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
+        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None
+        last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w
