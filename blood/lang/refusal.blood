@@ -20,6 +20,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
             let s = (wait_ms + 999) / 1000
             match l { .German => "Das war zu oft. Warte $s s.", .English => "That was too often. Wait $s s." }
         }
+        .Account(no) => account(l, no)
         .Bad { field, why } => bad(field, why).to(l)
         .File(p) => lang.files.problem(l, p)
         .Stale => STALE.to(l)
@@ -40,7 +41,7 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Password, _) => Text { de: "Adresse oder Passwort stimmt nicht.", en: "The address or the password is wrong." }
         (.Name, .Empty) => Text { de: "Gib einen Namen ein.", en: "Enter a name." }
         (.Name, .Long) => Text { de: "Der Name ist zu lang.", en: "The name is too long." }
-        (.Name, .Taken) => Text { de: "Diesen Namen gibt es schon.", en: "This name is already taken." }
+        (.Name, .Taken) => Text { de: "Diesen Namen kannst du nicht verwenden.", en: "You cannot use this name." }
         (.Name, _) => Text { de: "Der Name enthält Zeichen, die nicht erlaubt sind.", en: "The name contains characters that are not allowed." }
         (.Username, .Empty | .Short) => Text { de: "Der Benutzername braucht mindestens 2 Zeichen.", en: "The username needs at least 2 characters." }
         (.Username, .Long) => Text { de: "Der Benutzername darf höchstens 32 Zeichen haben.", en: "The username may have at most 32 characters." }
@@ -59,6 +60,7 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Uses, _) => Text { de: "Ein Link gilt für 1 bis 10.000 Leute.", en: "A link works for 1 to 10,000 people." }
         (.Roles, _) => Text { de: "Diese Rollen passen hier nicht.", en: "These roles do not fit here." }
         (.Key, _) => BROKEN
+        (.Code, _) => Text { de: "Der Code stimmt nicht.", en: "The code is wrong." }
         (.Reason, .Long) => Text { de: "Höchstens 500 Zeichen.", en: "At most 500 characters." }
         (.Reason, _) => Text { de: "Schreib eine Begründung.", en: "Write a reason." }
         (.End, _) => Text { de: "Das Ende muss in der Zukunft und nach dem Beginn liegen.", en: "The end has to be in the future and after the start." }
@@ -67,3 +69,4 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Setting(s), _) => bad_setting(s, why)
     }
 }
+

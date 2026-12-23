@@ -132,6 +132,8 @@ pub enum DeskNews {
     /// A file lies there now.
     Saved { path: str }
     NotSaved
+    /// There is no program on this computer to choose files with.
+    NoChooser
     /// No program took the address. It is on the clipboard now.
     NotOpened { href: str }
 }

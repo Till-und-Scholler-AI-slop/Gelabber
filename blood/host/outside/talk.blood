@@ -1,0 +1,263 @@
+/// What the program says on the bus of a Linux desktop while it runs: the tray, the number on the
+/// taskbar, keys that work everywhere, a file shown in its folder. It only decides what to say and what
+/// an answer means; `keep_talking` carries the messages.
+namespace host.outside
+
+/// What the window wants from the bus.
+@derive(Eq, Show)
+pub enum Ask {
+    Tray { icon: host.system.Icon, tip: str, items: Vec<app.base.TrayItem> }
+    Launcher { count: i64, urgent: bool }
+    Hotkeys(Vec<app.base.Hotkey>)
+    Reveal { path: str }
+    /// Only in a Flatpak: the desktop keeps the list of what starts by itself.
+    AutoStart { on: bool, reason: str }
+}
+
+/// Whose answer is awaited.
+@derive(Eq, Show)
+enum Awaited {
+    TrayName
+    TrayHost
+    Session
+    Keys
+    Folder { path: str }
+    Start
+}
+
+struct Talk {
+    /// Our address on the bus.
+    name: str
+    flatpak: bool
+    /// Numbers of our own, far from those that `Bus.send` gives.
+    serial: u32 = 0x10_0000
+    out: Vec<host.dbus.Message> = []
+    signs: Vec<host.system.Sign> = []
+    /// Paths that go to the program the system has for them.
+    opens: Vec<str> = []
+    awaited: Vec<(u32, Awaited)> = []
+    panel: Panel = Panel { icon: host.system.Icon { rgba: [], size: 0 }, tip: "", items: [] }
+    /// The portal answers a request with a signal at a path that we name.
+    requests: Vec<(str, Awaited)> = []
+    asked: u64 = 0
+    keys: Vec<app.base.Hotkey> = []
+    session: str = ""
+    held: Vec<str> = []
+    count: i64 = 0
+    urgent: bool = false
+}
+
+const PORTAL: str = "org.freedesktop.portal.Desktop"
+const PORTAL_AT: str = "/org/freedesktop/portal/desktop"
+const SHORTCUTS: str = "org.freedesktop.portal.GlobalShortcuts"
+const REQUEST: str = "org.freedesktop.portal.Request"
+const BUS_AT: str = "/org/freedesktop/DBus"
+
+/// How portals and panels know the program: by its desktop entry.
+pub fn app_id(flatpak: bool) -> str { if flatpak { host.system.FLATPAK_ID.clone() } else { host.system.ID.clone() } }
+
+fn Talk.say(mut t: Talk, move m: host.dbus.Message) -> u32 {
+    t.serial += 1
+    m.serial = t.serial
+    t.out.push(move m)
+    t.serial
+}
+
+fn Talk.await(mut t: Talk, move m: host.dbus.Message, move what: Awaited) {
+    let n = t.say(move m)
+    t.awaited.push((n, move what))
+}
+
+fn Talk.follow(mut t: Talk, rule: str) { let _ = t.say(host.dbus.call(host.dbus.BUS, BUS_AT, host.dbus.BUS, "AddMatch", [text(rule)])) }
+
+fn Talk.begin(name: str, flatpak: bool) -> Talk {
+    let t = Talk { name: name.clone(), flatpak }
+    t.follow("type='signal',sender='${host.dbus.BUS}',member='NameOwnerChanged',arg0='$WATCHER'")
+    t.follow("type='signal',interface='$WATCHER'")
+    t.follow("type='signal',interface='$REQUEST'")
+    t.follow("type='signal',interface='$SHORTCUTS'")
+    // Has to be the first word to the portal. Older ones do not know it, and in a sandbox it is known already.
+    if !flatpak { let _ = t.say(host.dbus.call(PORTAL, PORTAL_AT, "org.freedesktop.host.portal.Registry", "Register", [text(app_id(false)), host.dbus.options([])])) }
+    t
+}
+
+fn Talk.ask(mut t: Talk, move a: Ask) {
+    match move a {
+        .Tray { icon, tip, items } => {
+            let first = t.panel.tip.is_empty() && t.panel.items.is_empty()
+            if t.panel.items != items { t.panel.turn += 1 }
+            t.panel.icon = move icon
+            t.panel.tip = move tip
+            t.panel.items = move items
+            if first { t.enter() } else { for m in t.panel.changed() { let _ = t.say(m.clone()) } }
+        }
+        .Launcher { count, urgent } => {
+            if t.count == count && t.urgent == urgent { return }
+            t.count = count
+            t.urgent = urgent
+            let _ = t.say(launcher(count, urgent))
+        }
+        .Hotkeys(keys) => {
+            t.let_go()
+            if !t.session.is_empty() { let _ = t.say(host.dbus.call(PORTAL, t.session, "org.freedesktop.portal.Session", "Close", [])) }
+            t.session = ""
+            t.requests.retain { r => !(r.1 is .Session) && !(r.1 is .Keys) }
+            t.keys = move keys
+            if t.keys.is_empty() { t.signs.push(.Bound { keys: [] }) } else { t.request(SHORTCUTS, "CreateSession", [], [("session_handle_token", text("gelabber${t.asked + 1}"))], .Session) }
+        }
+        .Reveal { path } => t.await(host.dbus.call("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems", [.List { of: "s", items: [text(uri_of(path))] }, text("")]), .Folder { path: path.clone() })
+        .AutoStart { on, reason } => t.request("org.freedesktop.portal.Background", "RequestBackground", [text("")], [("reason", text(reason)), ("autostart", .Bool(on)), ("commandline", .List { of: "s", items: [text(host.system.ID), text(host.system.BY_SYSTEM)] }), ("dbus-activatable", .Bool(false))], .Start)
+    }
+}
+
+/// Tells the panel that we are there.
+fn Talk.enter(mut t: Talk) {
+    t.await(host.dbus.call(WATCHER, "/StatusNotifierWatcher", WATCHER, "RegisterStatusNotifierItem", [text(t.name)]), .TrayName)
+}
+
+/// A call to a portal. `first` stands before the options in the call.
+fn Talk.request(mut t: Talk, interface: str, member: str, move first: Vec<host.dbus.Value>, move options: Vec<(str, host.dbus.Value)>, move what: Awaited) {
+    t.asked += 1
+    let token = "gelabber${t.asked}"
+    t.requests.push((request_at(t.name, token), what.clone()))
+    options.push(("handle_token", text(token)))
+    first.push(host.dbus.options(move options))
+    t.await(host.dbus.call(PORTAL, PORTAL_AT, interface, member, move first), move what)
+}
+
+/// Where a portal answers a request with this token.
+fn request_at(name: str, token: str) -> str { "$PORTAL_AT/request/${name.replace(":", "").replace(".", "_")}/$token" }
+
+pub fn uri_of(path: str) -> str {
+    let out = "file://"
+    std.enc.push_percent(mut out, path, .Path)
+    out
+}
+
+pub fn path_of(uri: str) -> Option<str> {
+    if !uri.starts_with("file:///") { return .None }
+    let out = ""
+    std.enc.push_percent_decode_lossy(mut out, uri["file://".len()..])
+    .Some(out)
+}
+
+/// Keys that are held when their session ends would stay down forever.
+fn Talk.let_go(mut t: Talk) {
+    for act in std.mem.replace(mut t.held, []) { t.signs.push(.Hotkey { act: act.clone(), down: false }) }
+}
+
+fn Talk.no_keys(mut t: Talk, why: app.base.Unbound) {
+    let all: Vec<app.base.Bound> = []
+    for k in t.keys { all.push(app.base.Bound { act: k.act.clone(), shown: k.keys.clone(), wrong: .Some(why) }) }
+    t.signs.push(.Bound { keys: move all })
+}
+
+/// What the desktop calls the keys. One that it does not name has none.
+fn Talk.bound(t: Talk, list: Vec<host.dbus.Value>) -> host.system.Sign {
+    let all: Vec<app.base.Bound> = []
+    for k in t.keys {
+        let shown = ""
+        for l in list {
+            let of = l.items()
+            if of.len() == 2 && of[0].str() == .Some(k.act.clone()) && of[1].at("trigger_description") is .Some(d) { shown = (d.str() ?? "").trim() }
+        }
+        all.push(app.base.Bound { act: k.act.clone(), shown, wrong: if shown.is_empty() { .Some(.Taken) } else { .None } })
+    }
+    .Bound { keys: move all }
+}
+
+fn Talk.hear(mut t: Talk, m: host.dbus.Message) {
+    match m.kind {
+        .Call => {
+            let (answer, sign) = t.panel.hear(m)
+            if answer is .Some(a) { let _ = t.say(a.clone()) }
+            if sign is .Some(s) { t.signs.push(s.clone()) }
+        }
+        .Reply | .Error => {
+            for i in 0..t.awaited.len() {
+                if t.awaited[i].0 != m.answers { continue }
+                let what = t.awaited[i].1.clone()
+                let _ = t.awaited.try_remove(i)
+                t.answered(what, m)
+                return
+            }
+        }
+        .Signal => t.signal(m)
+    }
+}
+
+fn Talk.answered(mut t: Talk, what: Awaited, m: host.dbus.Message) {
+    let ok = m.kind is .Reply
+    match what {
+        .TrayName => if ok { t.await(host.dbus.call(WATCHER, "/StatusNotifierWatcher", PROPERTIES, "Get", [text(WATCHER), text("IsStatusNotifierHostRegistered")]), .TrayHost) } else { t.signs.push(.TrayGone) }
+        .TrayHost => t.signs.push(if ok && m.body.len() == 1 && m.body[0].number() == .Some(1) { .TrayHere } else { .TrayGone })
+        .Folder { path } => if !ok { t.opens.push(std.path.parent(path) ?? "/") }
+        // The answer itself comes with a signal; an error means that none will come.
+        .Session | .Keys | .Start => if !ok && t.forget(what) {
+            if what is .Start { t.signs.push(.AutoStart { on: .None }) } else { t.no_keys(.Unsupported) }
+        }
+    }
+}
+
+/// No longer waits for this answer of the portal. False when nobody did.
+fn Talk.forget(mut t: Talk, what: Awaited) -> bool {
+    let n = t.requests.len()
+    t.requests.retain { r => r.1 != what }
+    t.requests.len() < n
+}
+
+fn Talk.signal(mut t: Talk, m: host.dbus.Message) {
+    if m.interface == host.dbus.BUS && m.member == "NameOwnerChanged" && m.body.len() == 3 && m.body[0].str() == .Some(WATCHER.clone()) {
+        // The panel started, or it is gone.
+        if m.body[2].str() == .Some("") { t.signs.push(.TrayGone) } else if !t.panel.items.is_empty() { t.enter() }
+    } else if m.interface == WATCHER && m.member.starts_with("StatusNotifierHost") && !t.panel.items.is_empty() { t.enter() } else if m.interface == REQUEST && m.member == "Response" && m.body.len() == 2 {
+        for i in 0..t.requests.len() {
+            if t.requests[i].0 != m.path { continue }
+            let what = t.requests[i].1.clone()
+            let _ = t.requests.try_remove(i)
+            t.response(what, m.body[0].number() ?? 2, m.body[1])
+            return
+        }
+    } else if m.interface == SHORTCUTS && m.body.len() >= 2 && !t.session.is_empty() && m.body[0].str() == .Some(t.session.clone()) {
+        match m.member {
+            "Activated" | "Deactivated" => {
+                let act = m.body[1].str() ?? ""
+                let down = m.member == "Activated"
+                // The repeats of a key that is held say nothing new.
+                if t.held.contains(act) == down { return }
+                let known = false
+                for k in t.keys { if k.act == act { known = true } }
+                if !known { return }
+                if down { t.held.push(act.clone()) } else { t.held.retain { h => h != act } }
+                t.signs.push(.Hotkey { act, down })
+            }
+            "ShortcutsChanged" => t.signs.push(t.bound(m.body[1].items()))
+            _ => {}
+        }
+    }
+}
+
+/// `code` is 0 when it was done, 1 when the person said no.
+fn Talk.response(mut t: Talk, what: Awaited, code: i64, results: host.dbus.Value) {
+    match what {
+        .Session => {
+            let handle = if results.at("session_handle") is .Some(h) { h.str() ?? "" } else { "" }
+            if code != 0 || handle.is_empty() {
+                t.no_keys(.Unsupported)
+                return
+            }
+            t.session = handle.clone()
+            let list: Vec<host.dbus.Value> = []
+            for k in t.keys {
+                let about: Vec<(str, host.dbus.Value)> = [("description", text(k.label))]
+                if host.system.Key.read(k.keys) is .Some(key) { about.push(("preferred_trigger", text(key.portal()))) }
+                list.push(.Struct([text(k.act), host.dbus.options(move about)]))
+            }
+            // No window is named, so the desktop's question stands on its own.
+            t.request(SHORTCUTS, "BindShortcuts", [.Path(handle), .List { of: "(sa{sv})", items: move list }, text("")], [], .Keys)
+        }
+        .Keys => if code == 0 { t.signs.push(t.bound(if results.at("shortcuts") is .Some(l) { l.items() } else { [] })) } else { t.no_keys(if code == 1 { .Refused } else { .Unsupported }) }
+        .Start => t.signs.push(.AutoStart { on: if code == 0 { .Some(results.at("autostart") is .Some(a) && a.number() == .Some(1)) } else { .None } })
+        _ => {}
+    }
+}

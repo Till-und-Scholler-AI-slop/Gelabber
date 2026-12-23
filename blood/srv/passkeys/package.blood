@@ -1,0 +1,9 @@
+/// Checks what a passkey made: a new key, and a signature that shows somebody has it (WebAuthn level 3).
+/// It knows neither accounts nor a database.
+Package {
+    name: "srv.passkeys"
+    deps: [
+        Dep { name: "cbor", source: .Blood }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+}

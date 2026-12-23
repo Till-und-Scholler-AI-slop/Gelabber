@@ -1,0 +1,209 @@
+diff -ruN a/pkg/ui/package.blood b/pkg/ui/package.blood
+--- a/pkg/ui/package.blood	2026-12-23 22:09:14
++++ b/pkg/ui/package.blood	2026-12-23 22:52:54
+@@ -47,7 +47,7 @@
+             c_sources: ["win/d3d12_win.c", "win/text_win.c", "win/shell_win.c", "win/uia_win.c"]
+             include_dirs: ["win", "mac"]
+             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
+-            libs: ["d3d12", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32"]
++            libs: ["d3d12", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32", "ws2_32"]
+         }
+     } }
+ }
+diff -ruN a/pkg/ui/win/fd_watch_win.h b/pkg/ui/win/fd_watch_win.h
+--- a/pkg/ui/win/fd_watch_win.h	1970-01-01 01:00:00
++++ b/pkg/ui/win/fd_watch_win.h	2026-12-23 22:52:54
+@@ -0,0 +1,121 @@
++// Read readiness for blood_ui_watch_fd on Windows, where the descriptor is a socket: one thread polls every
++// armed one and posts one event for each that became readable, which disarms it until blood_ui_rearm_fd.
++// The caller keeps the socket open for as long as it is watched.
++#pragma once
++
++#define FD_WATCH_CAP 64u
++
++typedef struct {
++    uint64_t host;
++    int32_t fd;
++    uint32_t kind, gen;
++    bool used, armed;
++} FdWatch;
++
++static FdWatch g_fd_watch[FD_WATCH_CAP];
++static SRWLOCK g_fd_watch_mu = SRWLOCK_INIT;
++// A datagram socket that is connected to itself, to end a poll early.
++static SOCKET g_fd_watch_wake = INVALID_SOCKET;
++
++static void fd_watch_poke(void) { (void)send(g_fd_watch_wake, "!", 1, 0); }
++
++static DWORD WINAPI fd_watch_loop(void *arg) {
++    (void)arg;
++    for (;;) {
++        WSAPOLLFD p[FD_WATCH_CAP + 1u];
++        uint32_t slot[FD_WATCH_CAP + 1u], gen[FD_WATCH_CAP + 1u];
++        ULONG n = 1;
++        p[0] = (WSAPOLLFD){ .fd = g_fd_watch_wake, .events = POLLRDNORM };
++        AcquireSRWLockShared(&g_fd_watch_mu);
++        for (uint32_t i = 0u; i < FD_WATCH_CAP; i++) {
++            if (!g_fd_watch[i].used || !g_fd_watch[i].armed) continue;
++            p[n] = (WSAPOLLFD){ .fd = (SOCKET)g_fd_watch[i].fd, .events = POLLRDNORM };
++            slot[n] = i;
++            gen[n++] = g_fd_watch[i].gen;
++        }
++        ReleaseSRWLockShared(&g_fd_watch_mu);
++        if (WSAPoll(p, n, -1) <= 0) {
++            Sleep(10);
++            continue;
++        }
++        if (p[0].revents) {
++            char buf[64];
++            while (recv(g_fd_watch_wake, buf, sizeof buf, 0) > 0) {}
++        }
++        for (ULONG i = 1; i < n; i++) {
++            if (!p[i].revents) continue;
++            FdWatch w = { 0 };
++            AcquireSRWLockExclusive(&g_fd_watch_mu);
++            FdWatch *live = &g_fd_watch[slot[i]];
++            if (live->used && live->armed && live->gen == gen[i]) {
++                live->armed = false;
++                w = *live;
++            }
++            ReleaseSRWLockExclusive(&g_fd_watch_mu);
++            if (w.used) (void)blood_ui_post_event(w.host, w.kind, 0u, w.fd, 0);
++        }
++    }
++}
++
++// Caller holds g_fd_watch_mu.
++static bool fd_watch_start_locked(void) {
++    if (g_fd_watch_wake != INVALID_SOCKET) return true;
++    WSADATA data;
++    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return false;
++    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
++    if (s == INVALID_SOCKET) return false;
++    struct sockaddr_in at = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
++    int len = sizeof at;
++    u_long on = 1;
++    if (bind(s, (struct sockaddr *)&at, len) != 0 || getsockname(s, (struct sockaddr *)&at, &len) != 0 ||
++        connect(s, (struct sockaddr *)&at, len) != 0 || ioctlsocket(s, FIONBIO, &on) != 0) {
++        closesocket(s);
++        return false;
++    }
++    g_fd_watch_wake = s;
++    HANDLE t = CreateThread(NULL, 0, fd_watch_loop, NULL, 0, NULL);
++    if (!t) {
++        g_fd_watch_wake = INVALID_SOCKET;
++        closesocket(s);
++        return false;
++    }
++    CloseHandle(t);
++    return true;
++}
++
++// Caller holds g_fd_watch_mu.
++static FdWatch *fd_watch_at_locked(uint64_t watch) {
++    uint32_t i = (uint32_t)(watch & 0xffffu);
++    if (i == 0u || i > FD_WATCH_CAP) return NULL;
++    FdWatch *w = &g_fd_watch[i - 1u];
++    return w->used && w->gen == (uint32_t)(watch >> 16u) ? w : NULL;
++}
++
++static uint64_t fd_watch_add(uint64_t host, int32_t fd, uint32_t kind) {
++    if (host == 0u || fd < 0) return 0u;
++    uint64_t watch = 0u;
++    AcquireSRWLockExclusive(&g_fd_watch_mu);
++    if (fd_watch_start_locked()) {
++        for (uint32_t i = 0u; i < FD_WATCH_CAP && watch == 0u; i++) {
++            FdWatch *w = &g_fd_watch[i];
++            if (w->used) continue;
++            *w = (FdWatch){ .host = host, .fd = fd, .kind = kind, .gen = w->gen + 1u, .used = true, .armed = true };
++            watch = ((uint64_t)w->gen << 16u) | (i + 1u);
++        }
++    }
++    ReleaseSRWLockExclusive(&g_fd_watch_mu);
++    if (watch != 0u) fd_watch_poke();
++    return watch;
++}
++
++static uint64_t fd_watch_change(uint64_t watch, bool used) {
++    AcquireSRWLockExclusive(&g_fd_watch_mu);
++    FdWatch *w = fd_watch_at_locked(watch);
++    if (w) w->used = w->armed = used;
++    ReleaseSRWLockExclusive(&g_fd_watch_mu);
++    if (w) fd_watch_poke();
++    return w ? 1u : 0u;
++}
++
++static uint64_t fd_watch_rearm(uint64_t watch) { return fd_watch_change(watch, true); }
++static uint64_t fd_watch_remove(uint64_t watch) { return fd_watch_change(watch, false); }
+diff -ruN a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
+--- a/pkg/ui/win/shell_win.c	2026-12-23 22:09:14
++++ b/pkg/ui/win/shell_win.c	2026-12-23 22:52:54
+@@ -23,6 +23,7 @@
+ #ifndef COBJMACROS
+ #define COBJMACROS
+ #endif
++#include <winsock2.h>
+ #include <windows.h>
+ #include <objbase.h>
+ #include <dwmapi.h>
+@@ -1228,7 +1229,20 @@
+             s->mouse_tracked = false;
+             return 0;
+ 
+-        // Primary button only until the host event wire carries button identity (matches macOS/X11/Wayland).
++        // The right button, marked in `mods` as on the Mac.
++        case WM_RBUTTONDOWN:
++        case WM_RBUTTONUP: {
++            float es = effective_scale(s);
++            (void)push_event_shell(s, (HostEvent){
++                .kind = msg == WM_RBUTTONDOWN ? EV_DOWN : EV_UP,
++                .mods = win_current_mods() | 1u << 16,
++                .a = clamp_fp16((double)win_lparam_x(lp) / (double)es),
++                .b = clamp_fp16((double)win_lparam_y(lp) / (double)es),
++                .t_ns = mono_ns(),
++            });
++            return 0;
++        }
++
+         case WM_LBUTTONDOWN: {
+             SetCapture(hwnd);
+             float es = effective_scale(s);
+@@ -3537,6 +3551,8 @@
+     return 1uLL;
+ }
+ 
++#include "fd_watch_win.h"
++
+ // 42. blood_ui_ime_preedit
+ uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+     BORROW_SHELL(s, host);
+@@ -3565,23 +3581,14 @@
+     return n;
+ }
+ 
+-// 44. blood_ui_watch_fd (unsupported on Windows; returns 0 cleanly)
+-uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) {
+-    (void)host; (void)fd; (void)event_kind;
+-    return 0uLL;
+-}
++// 44. blood_ui_watch_fd
++uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) { return fd_watch_add(host, fd, event_kind); }
+ 
+-// 45. blood_ui_rearm_fd (unsupported on Windows; returns 0 cleanly)
+-uint64_t blood_ui_rearm_fd(uint64_t watch) {
+-    (void)watch;
+-    return 0uLL;
+-}
++// 45. blood_ui_rearm_fd
++uint64_t blood_ui_rearm_fd(uint64_t watch) { return fd_watch_rearm(watch); }
+ 
+-// 46. blood_ui_unwatch_fd (unsupported on Windows; returns 0 cleanly)
+-uint64_t blood_ui_unwatch_fd(uint64_t watch) {
+-    (void)watch;
+-    return 0uLL;
+-}
++// 46. blood_ui_unwatch_fd
++uint64_t blood_ui_unwatch_fd(uint64_t watch) { return fd_watch_remove(watch); }
+ 
+ // 47. blood_ui_font_features (unsupported on Windows; returns 0 cleanly)
+ uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *features, uint64_t features_len) {

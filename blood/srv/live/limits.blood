@@ -37,6 +37,15 @@ pub fn World.limit(mut w: World, what: str, whose: str, rate: Rate) needs { std.
     w.limits.counts.insert(key, Count { n: c.n + 1, ..c })
 }
 
+/// Counts one more, or says that it would be too many. For what is then left out, such as a second notice
+/// within the hour. It counts in every run, so ask only when all else is decided.
+pub fn World.is_limited(mut w: World, what: str, whose: str, rate: Rate) -> bool needs { std.sys.Clock } {
+    let again = std.mem.replace(mut w.again, false)
+    let got = try w.limit(what, whose, rate)
+    w.again = again
+    got.is_err()
+}
+
 /// Takes one back: what was counted beforehand went well, for example a right password.
 pub fn World.unlimit(mut w: World, what: str, whose: str) {
     let key = w.limits.key(what, whose)

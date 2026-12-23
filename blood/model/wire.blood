@@ -51,6 +51,7 @@ pub enum Command {
 @derive(Eq, Show, std.Json)
 pub enum Reply {
     Done
+    Account(Account.Reply)
     Server(Server.Reply)
     Invite(Invite.Reply)
     Message(Message.Reply)
@@ -98,6 +99,7 @@ pub enum Refusal {
     TooOften { wait_ms: u64 }
     /// Another device changed it since this one read it.
     Stale
+    Account(Account.No)
     File(File.Problem)
     Bad { field: Field, why: Why }
     /// The server failed. Trying again may help.
@@ -115,6 +117,7 @@ pub enum Field {
     Files
     Room
     Key
+    Code
     Emoji
     Alt
     Hours

@@ -98,6 +98,8 @@ pub struct Core {
 
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
+    /// Why the last session is over, if somebody or something else ended it.
+    ended: Option<model.Account.End> = .None
     place: Place = .Start
     side: Option<Side> = .None
     /// The page under the settings.
@@ -267,7 +269,10 @@ fn Core.take(mut c: Core, move h: Heard) {
         }
         .Yes { command, reply } => c.news.push(.Yes { command: move command, reply: move reply })
         .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
-        .SignedOut => c.forget()
+        .SignedOut { why } => {
+            c.forget()
+            c.ended = why
+        }
     }
 }
 
@@ -292,6 +297,7 @@ pub fn Core.forget(mut c: Core) {
 
 fn Core.begin(mut c: Core, move s: model.Start) {
     c.session = .In
+    c.ended = .None
     c.save("signed-in", "yes")
     c.rev += 1
     c.me = s.accounts.me
@@ -318,6 +324,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
 fn Core.apply(mut c: Core, e: model.Event) {
     match e {
         .Account(.Changed(u)) => c.meet(u)
+        .Account(.Security) => {}
         .Server(.Joined { server, board, members, rooms, people }) => {
             c.put_server(server)
             for r in rooms { c.put_room(r) }
