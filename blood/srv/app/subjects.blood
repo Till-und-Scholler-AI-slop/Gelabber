@@ -16,6 +16,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.servers.invite_tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
+    all.push(srv.looks.tables())
     all
 }
 
@@ -41,6 +42,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Contact(c) => srv.contact.handle(mut w, who, move c)?
         .Operator(c) => srv.operator.handle(mut w, who, move c)?
         .File(c) => srv.files.handle(mut w, who, move c)?
+        .Look(c) => srv.looks.handle(mut w, who, move c)?
     }
 }
 
@@ -56,6 +58,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         notify: srv.notify.start(w, who)?
         contact: srv.contact.start(w, who)?
         operator: srv.operator.start(w, who)?
+        look: srv.looks.start(who)?
     }
 }
 

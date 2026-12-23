@@ -18,6 +18,8 @@ pub struct State {
     operator: app.operator.State = app.operator.State {}
     /// What is typed above the list of sections.
     find: str = ""
+    /// The quick switcher, while it is open.
+    finder: Option<Finder> = .None
 }
 
 @derive(Eq, Show)
@@ -54,6 +56,20 @@ pub enum Msg {
     /// Try to connect now instead of waiting.
     Hurry
     Reload
+    OpenFinder
+    ShutFinder
+    FinderText { text: str }
+    FinderWalk { by: str }
+    FinderTake(u64)
+    OpenKeys
+    OpenSettings
+    /// Folds the list of channels away, or brings it back.
+    Fold
+    NextRoom(i64)
+    NextServer(i64)
+    /// The edge of a pane was pulled to this width. An empty text stands for the usual one.
+    RoomsWidth { to: str }
+    SideWidth { to: str }
 }
 
 impl view.Typed for Msg {
@@ -72,6 +88,10 @@ impl view.Typed for Msg {
             .Contact(x) => .Contact(view.Typed.with_text(move x, text))
             .Operator(x) => .Operator(view.Typed.with_text(move x, text))
             .Find { .. } => .Find { text: text.clone() }
+            .FinderText { .. } => .FinderText { text: text.clone() }
+            .FinderWalk { .. } => .FinderWalk { by: text.clone() }
+            .RoomsWidth { .. } => .RoomsWidth { to: text.clone() }
+            .SideWidth { .. } => .SideWidth { to: text.clone() }
             other => other
         }
     }
@@ -109,6 +129,24 @@ pub fn update(mut s: State, move m: Msg) {
         .ShutToast(key) => s.core.shut_toast(key)
         .Hurry => s.core.link.hurry(s.core.now_ms, mut s.core.fx)
         .Reload => s.core.fx.push(.Reload)
+        .OpenFinder => s.finder = .Some(Finder {})
+        .ShutFinder => s.finder = .None
+        .FinderText { text } => s.finder = .Some(Finder { typed: move text })
+        .FinderWalk { by } => {
+            let .Some(f) = std.mem.replace(mut s.finder, .None) else { return }
+            let n = hits(s, f).len()
+            if n > 0 { f.at = if by == "-1" { (f.at + n - 1) % n } else { (f.at + 1) % n } }
+            s.finder = .Some(move f)
+            s.core.wants.push(.Near { mark: "finder-at" })
+        }
+        .FinderTake(i) => s.open_hit(i)
+        .OpenKeys => s.core.go(.Settings { of: .You, section: "keys" })
+        .OpenSettings => s.core.open_settings()
+        .Fold => s.core.fold()
+        .NextRoom(by) => s.next_room(by)
+        .NextServer(by) => s.next_server(by)
+        .RoomsWidth { to } => s.core.widen("rooms", to)
+        .SideWidth { to } => s.core.widen("side", to)
     }
     hear(mut s)
 }
@@ -117,6 +155,7 @@ pub fn update(mut s: State, move m: Msg) {
 pub fn hear(mut s: State) {
     while !s.core.news.is_empty() {
         for n in std.mem.replace(mut s.core.news, []) {
+            own_news(mut s, n)
             app.accounts.hear(mut s.accounts, n, mut s.core)
             app.servers.hear(mut s.servers, n, mut s.core)
             app.messages.hear(mut s.messages, n, mut s.core)
@@ -125,9 +164,27 @@ pub fn hear(mut s: State) {
             app.roles.hear(mut s.roles, n, mut s.core)
             app.moderation.hear(mut s.moderation, n, mut s.core)
             app.reports.hear(mut s.reports, n, mut s.core)
+            app.settings.hear(mut s.settings, n, mut s.core)
             app.contact.hear(mut s.contact, n, mut s.core)
             app.operator.hear(mut s.operator, n, mut s.core)
         }
+    }
+}
+
+/// What the frame itself does with a piece of news.
+fn own_news(mut s: State, n: app.base.News) {
+    match n {
+        .Started | .Went => {
+            // The invite is a question over the place where the person is.
+            let asked: Option<str> = if s.core.place is .Invite { code } { .Some(code.clone()) } else { .None }
+            if s.core.session is .In && move asked is .Some(code) {
+                s.core.turn(.Start)
+                app.servers.update(mut s.servers, .Invite(.Follow { code }), mut s.core)
+            }
+        }
+        .Find => s.finder = .Some(Finder {})
+        .SignedOut => s.finder = .None
+        _ => {}
     }
 }
 
@@ -176,6 +233,7 @@ fn draft(s: State) -> app.base.Draft {
     let all: Vec<app.base.Draft> = [
         app.roles.draft(s.roles)
         app.moderation.draft(s.moderation)
+        app.settings.draft(s.settings)
         app.operator.draft(s.operator, s.core)
     ]
     for d in all { if !(d is .None) { return d } }
@@ -184,13 +242,15 @@ fn draft(s: State) -> app.base.Draft {
 
 /// The shortcuts that work now. Of two with the same key the first one counts.
 pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
-    let out: Vec<app.base.Short<Msg>> = []
-    for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()) }) }
+    let out = own_shortcuts(s)
+    for x in app.settings.shortcuts(s.settings, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Settings(x.msg.clone()), anywhere: x.anywhere }) }
+    for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()), anywhere: x.anywhere }) }
     out
 }
 
 /// Menus and dialogs, over everything else.
 fn draw_layers(s: State, mut b: view.Build<Msg>) {
+    if s.finder is .Some(f) { draw_finder(s, f, mut b) }
     b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_layers(s.accounts, s.core, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_layers(s.servers, s.core, mut b) }
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_layers(s.messages, s.core, mut b) }
@@ -198,6 +258,7 @@ fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_layers(s.roles, s.core, mut b) }
     b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_layers(s.moderation, s.core, mut b) }
     b.part({ move x => Msg.Reports(move x) }) { mut b => app.reports.draw_layers(s.reports, s.core, mut b) }
+    b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_layers(s.settings, s.core, mut b) }
 }
 
 /// All looks, for the style sheet and for the desktop.
@@ -212,6 +273,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.reports.looks() { out.push(l.clone()) }
     for l in app.notify.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
+    for l in app.settings.looks() { out.push(l.clone()) }
     for l in app.contact.looks() { out.push(l.clone()) }
     for l in app.operator.looks() { out.push(l.clone()) }
     out

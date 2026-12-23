@@ -28,5 +28,5 @@ pub fn tinted<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, t: Tint) {
 
 /// The dot of a role in a list.
 pub fn swatch<Msg: std.Storable>(mut b: view.Build<Msg>, colour: u32) {
-    b.leaf(view.Node { kind: .Col, look: if colour == 0 { "swatch" } else { "swatch-$colour" }, flags: view.QUIET })
+    b.leaf(view.Node { kind: .Col, look: if colour == 0 { "role-dot" } else { "role-dot-$colour" }, flags: view.QUIET })
 }

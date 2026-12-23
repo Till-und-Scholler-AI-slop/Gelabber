@@ -150,10 +150,13 @@ test "APP-274 a link to a page of this server opens it, whoever wrote the host i
     let s = sample()
     t.tell(.Link { href: "gelabber://CHAT.example.org/s/${s.sofa.n}/c/${s.plans.n}" })
     assert t.asked(.Raise) == 1 && t.p.has("Nachricht an #pläne") && !t.p.says("wechseln?")
-    for path in ["/invite/aB3", "/template/x-1", "/friend/K_2", "/settings/language"] {
+    for path in ["/template/x-1", "/friend/K_2", "/settings/language"] {
         t.tell(.Link { href: "gelabber://chat.example.org$path" })
         assert t.p.address() == path && !t.p.says("nicht öffnen")
     }
+    // An invite asks over the page where the person is.
+    t.tell(.Link { href: "gelabber://chat.example.org/invite/aB3" })
+    assert t.p.has("Einladungslink oder Code")
 }
 
 /// The settings page of the program that has these facts.

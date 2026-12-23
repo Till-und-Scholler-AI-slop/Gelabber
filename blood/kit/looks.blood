@@ -34,13 +34,13 @@ fn toned() -> Vec<Look> {
         out.push(Look { name: "avatar-${i + 1}", is: Style { bg: tiles[i], ..AVATAR } })
         out.push(Look { name: "avatar-large-${i + 1}", is: Style { bg: tiles[i], text: .Display, ..AVATAR } })
     }
-    out.push(Look { name: "swatch", is: Style { w: .Px(12), h: .Px(12), bg: .Offline, ..DOT } })
+    out.push(Look { name: "role-dot", is: Style { w: .Px(12), h: .Px(12), bg: .Offline, ..DOT } })
     for i in 0..ROLES.len() {
         out.push(Look { name: "tint-${i + 1}", is: Style { text: .Body, strong: true, ink: ROLES[i], cut: true } })
-        out.push(Look { name: "swatch-${i + 1}", is: Style { w: .Px(12), h: .Px(12), bg: ROLES[i], ..DOT } })
-        out.push(Look { name: "swatch-large-${i + 1}", is: Style { w: .Px(20), h: .Px(20), bg: ROLES[i], ..DOT } })
+        out.push(Look { name: "role-dot-${i + 1}", is: Style { w: .Px(12), h: .Px(12), bg: ROLES[i], ..DOT } })
+        out.push(Look { name: "role-dot-large-${i + 1}", is: Style { w: .Px(20), h: .Px(20), bg: ROLES[i], ..DOT } })
     }
-    out.push(Look { name: "swatch-large", is: Style { w: .Px(20), h: .Px(20), line: .Outline, ..DOT } })
+    out.push(Look { name: "role-dot-large", is: Style { w: .Px(20), h: .Px(20), line: .Outline, ..DOT } })
     out.push(Look { name: "tint", is: Style { text: .Body, strong: true, ink: .Text, cut: true } })
     out.push(Look { name: "tint-icon", is: Style { text: .Small, pad: sides(4, 0) } })
     out.push(Look { name: "tint-row", is: Style { row: true, align: .Center } })
@@ -106,6 +106,9 @@ fn plain() -> Vec<Look> { [
     Look { name: "ring-dot", is: Style { bg: .AccentText, ..DOT } }
     Look { name: "select", is: Style { gap: 8, hover: Paint { toward: 6 }, pressed: Paint { toward: 10 }, ..BOX } }
     Look { name: "slider-head", is: Style { row: true, w: .Fill, gap: 8, align: .Baseline } }
+    Look { name: "color-row", is: Style { row: true, w: .Fill, min_h: 40, gap: 8, align: .Center } }
+    Look { name: "swatch", is: Style { w: .Px(32), h: .Px(32), radius: .Md, line: .Outline } }
+    Look { name: "color-hex", is: Style { w: .Px(104), h: .Px(36), pad: sides(12, 0), radius: .Md, bg: .Field, line: .Outline, text: .Body, ink: .Text } }
     Look { name: "grow-label", is: Style { w: .Fill, text: .Label, ink: .Text } }
     Look { name: "slider-value", is: Style { text: .Label, ink: .Muted } }
     Look { name: "slider", is: Style { w: .Fill, h: .Px(24) } }

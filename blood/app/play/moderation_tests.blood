@@ -21,7 +21,7 @@ fn Play.rows(p: Play) -> str {
 }
 
 /// Chooses a row of a select.
-fn Play.pick(mut p: Play, select: str, row: str) {
+fn Play.choose_in(mut p: Play, select: str, row: str) {
     p.press(select)
     p.press(row)
 }
@@ -30,7 +30,7 @@ test "SRV-117 the list of members is searched, sorted and filtered by role and i
     let (p, _) = open_mod("members", 1280, false)
     assert p.says("6 Mitglieder")
     assert p.rows().starts_with("Rafi, Mira Lang, Till")
-    p.pick("Sortierung: Älteste zuerst", "Name A–Z")
+    p.choose_in("Sortierung: Älteste zuerst", "Name A–Z")
     assert p.rows() == "Jo mit einem ziemlich langen Anzeigenamen, Lea, Mira Lang, Rafi, Till, Zugfahrerin"
     // The name of the account finds somebody with a nickname too.
     p.type_into("Mitglieder suchen", "ada")
@@ -38,12 +38,12 @@ test "SRV-117 the list of members is searched, sorted and filtered by role and i
     p.type_into("Mitglieder suchen", "niemand")
     assert p.says("Keine Mitglieder gefunden.")
     p.type_into("Mitglieder suchen", "")
-    p.pick("Rolle: Alle Rollen", "Spielleitung")
+    p.choose_in("Rolle: Alle Rollen", "Spielleitung")
     assert p.rows() == "Mira Lang, Till"
-    p.pick("Rolle: Spielleitung", "Keine Rolle")
+    p.choose_in("Rolle: Spielleitung", "Keine Rolle")
     assert p.rows() == "Jo mit einem ziemlich langen Anzeigenamen, Lea, Rafi, Zugfahrerin"
-    p.pick("Rolle: Keine Rolle", "Alle Rollen")
-    p.pick("Einladung: Alle Einladungen", "SEE2026")
+    p.choose_in("Rolle: Keine Rolle", "Alle Rollen")
+    p.choose_in("Einladung: Alle Einladungen", "SEE2026")
     assert p.rows() == "Mira Lang, Till"
 }
 
@@ -151,10 +151,10 @@ test "SRV-185 removing the inactive says first how many they are" {
 
 test "SRV-169 SRV-170 the waiting period and the age of an account apply at once" {
     let (p, _) = open_mod("safety", 1280, false)
-    p.pick("Wartezeit für neue Mitglieder: Aus", "10 Minuten")
+    p.choose_in("Wartezeit für neue Mitglieder: Aus", "10 Minuten")
     assert app.moderation.safety_of(p.app.s.core, p.sofa()).wait_ms == 600_000
     assert p.says("Gespeichert")
-    p.pick("Konto muss älter sein als: Aus", "1 Tag")
+    p.choose_in("Konto muss älter sein als: Aus", "1 Tag")
     assert app.moderation.safety_of(p.app.s.core, p.sofa()).account_age_ms == 86_400_000
 }
 
@@ -198,9 +198,9 @@ test "SRV-175 a pause is ended from the strip above the conversation" {
 test "SRV-194 SRV-195 the audit log says who did what to whom, and is filtered by person and kind" {
     let (p, _) = open_mod("audit", 1280, true)
     assert p.says("Kai") && p.says("Verkauft Konten") && p.says("Dreimal ermahnt")
-    p.pick("Person: Alle Personen", "Rafi")
+    p.choose_in("Person: Alle Personen", "Rafi")
     assert !p.says("Verkauft Konten")
-    p.pick("Person: Rafi", "Mira Lang")
+    p.choose_in("Person: Rafi", "Mira Lang")
     assert p.says("Verkauft Konten")
 }
 

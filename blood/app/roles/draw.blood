@@ -179,7 +179,7 @@ fn colours(c: app.base.Core, label: str, now: u32, without: u32, off: u32, mut b
         if n != 0 && n == without { continue }
         let on = b.on(.Press, choose(n))
         b.enter(view.Node { kind: .Radio, look: if n == now { "$chip-on" } else { chip.clone() }, key: n.to_u64() + 1, label: c.t(lang.roles.colour(n)), flags: off | (if n == now { view.CHECKED } else { 0 }), more: kit.extras(c.t(lang.roles.colour(n)), "", ""), on: [on] })
-        b.leaf(view.Node { kind: .Col, look: if n == 0 { "swatch-large" } else { "swatch-large-$n" }, flags: view.QUIET })
+        b.leaf(view.Node { kind: .Col, look: if n == 0 { "role-dot-large" } else { "role-dot-large-$n" }, flags: view.QUIET })
         b.leave()
     }
     b.leave()
