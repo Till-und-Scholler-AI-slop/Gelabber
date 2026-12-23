@@ -21,8 +21,8 @@ pub struct Seen { session: str, seq: u64 }
 
 @derive(Eq, Show, std.Json)
 pub enum FromServer {
-    /// The client starts from nothing.
-    Welcome { session: str, seq: u64, start: Start }
+    /// The client starts from nothing. `release` is the version of the server.
+    Welcome { session: str, seq: u64, release: str, start: Start }
     /// The client missed nothing that does not follow now as `Event`s.
     Back { seq: u64 }
     /// The client is too old and has to load anew.
@@ -32,6 +32,8 @@ pub enum FromServer {
     /// `reference` is there when the server failed. The operator finds the same digits in the log.
     No { id: u64, refusal: Refusal, reference: str = "" }
     Event { seq: u64, event: Event }
+    /// True only now and never repeated, so it has no number.
+    Passing { event: Event }
 }
 
 @derive(Eq, Show, std.Json)
@@ -91,7 +93,26 @@ pub enum Refusal {
 
 /// The input a refusal is about.
 @derive(Copy, Eq, Show, std.Json)
-pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key, Colour, Icon, Roles, People, Line, Reason, Word, Pronouns, Choice }
+pub enum Field {
+    Email
+    Password
+    Name
+    Username
+    Text
+    Files
+    Room
+    Key
+    Emoji
+    Colour
+    Icon
+    Roles
+    People
+    Line
+    Reason
+    Word
+    Pronouns
+    Choice
+}
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Why { Empty, Short, Long, Letters, Taken, Common, Wrong }

@@ -52,7 +52,10 @@ pub fn Stage.heard(mut s: Stage, who: Actor) -> Vec<model.Event> fails { std.jso
     let others: Vec<Out> = []
     for o in move s.world.take_out() {
         if o is .Text { conn, text } && conn == conn_of(who) {
-            if std.json.decode<model.FromServer>(text)? is .Event { event, .. } { mine.push(event.clone()) }
+            match std.json.decode<model.FromServer>(text)? {
+                .Event { event, .. } | .Passing { event } => mine.push(event.clone())
+                _ => {}
+            }
         } else { others.push(o.clone()) }
     }
     s.world.out = move others

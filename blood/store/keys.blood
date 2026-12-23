@@ -18,6 +18,10 @@ pub fn tables() -> Tables {
             CREATE INDEX files_message ON files(room, message, place);
             CREATE INDEX files_state ON files(state, at_ms);
             """
+            """
+            ALTER TABLE files ADD COLUMN bytes INTEGER;
+            CREATE INDEX files_bytes ON files(bytes);
+            """
         ]
     }
 }

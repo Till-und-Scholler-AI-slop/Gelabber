@@ -26,6 +26,8 @@ pub struct Link {
     asked: Vec<Asked> = []
     /// Attempts since the last time the connection stood.
     tries: u64 = 0
+    /// The version of the server, empty before its first answer.
+    release: str = ""
     priv seen: Option<model.Seen> = .None
     priv next: u64 = 1
     priv random: u64 = 1
@@ -130,7 +132,8 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
     // A server that is newer than us by a minor version may say things we do not know.
     let .Ok(m) = move got else { return }
     match move m {
-        .Welcome { session, seq, start } => {
+        .Welcome { session, seq, release, start } => {
+            l.release = move release
             l.seen = .Some(model.Seen { session: move session, seq })
             out.push(.Start(move start))
             l.live(now, mut fx)
@@ -165,6 +168,7 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
             l.seen = .Some(model.Seen { session, seq })
             out.push(.Event(move event))
         }
+        .Passing { event } => out.push(.Event(move event))
     }
 }
 

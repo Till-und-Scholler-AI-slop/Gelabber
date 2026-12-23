@@ -40,7 +40,7 @@ priv fn take_in(mut w: srv.live.World, me: srv.live.Actor, r: srv.live.Request) 
     }
 }
 
-/// Somebody else's unsent file and one that does not exist look the same.
+/// The file with the id of its bytes. Somebody else's unsent file and one that does not exist look the same.
 priv fn open_file(w: srv.live.World, me: srv.live.Actor, id: model.Id<model.File>) -> model.File needs { sql.Db } fails { sql.Error, model.Refusal } {
     let .Some(held) = store.find_file(id)? else { fail .Missing }
     let visible = if held.room is .Some(room) {
@@ -48,7 +48,7 @@ priv fn open_file(w: srv.live.World, me: srv.live.Actor, id: model.Id<model.File
         a is .Some(x) && (held.message is .None || held.message is .Some(m) && m.n >= srv.live.first_seen(x))
     } else { held.owner == me.user }
     if !visible { fail .Missing }
-    held.file.clone()
+    model.File { id: store.bytes_of(id)?, ..held.file.clone() }
 }
 
 /// The last part of a path, on one line. A long name loses its middle and keeps its ending.
@@ -75,7 +75,7 @@ pub fn sweep(w: srv.live.World) needs { sql.Db, std.sys.Fs } fails { sql.Error, 
     std.sys.Fs.make_dir_all(w.settings.files)?
     for e in std.sys.Fs.list(w.settings.files)? {
         let id = std.num.parse_i64(e.name) ?? 0
-        if store.find_file(model.Id<model.File> { n: id })? is .Some(_) { continue }
+        if store.has_bytes(model.Id<model.File> { n: id })? { continue }
         std.sys.Fs.remove(std.path.join(w.settings.files, e.name))?
     }
 }
