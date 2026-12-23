@@ -127,6 +127,10 @@ impl Popover {
     /// Shows the panel; returns `None` once it should close (Esc, a press
     /// outside), otherwise what `content` returned.
     pub fn show<R>(self, ctx: &egui::Context, content: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+        crate::theme::on_page(ctx, || self.draw(ctx, content))
+    }
+
+    fn draw<R>(self, ctx: &egui::Context, content: impl FnOnce(&mut Ui) -> R) -> Option<R> {
         let theme = Theme::of(ctx);
         let c = theme.c;
         let screen = ctx.content_rect();

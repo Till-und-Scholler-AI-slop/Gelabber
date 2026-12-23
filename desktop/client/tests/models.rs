@@ -92,7 +92,7 @@ fn auth_and_account() {
     let mail: MailStatus = round_trip("mail");
     assert!(!mail.enabled);
     let themes: ThemeDocument = round_trip("themes");
-    assert_eq!(themes.active, "dark");
+    assert_eq!(themes, ThemeDocument::default());
     // A new account hears of reactions only in direct messages (GEL-231),
     // and of Lives (GEL-235).
     let privacy: NotificationPrivacy = round_trip("notification_privacy");

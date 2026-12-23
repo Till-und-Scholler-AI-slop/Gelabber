@@ -88,6 +88,15 @@ impl<'a> Modal<'a> {
         body: impl FnOnce(&mut Ui) -> R,
         footer: Option<&mut dyn FnMut(&mut Ui)>,
     ) -> ModalOutput<R> {
+        crate::theme::on_page(ctx, || self.draw(ctx, body, footer))
+    }
+
+    fn draw<R>(
+        self,
+        ctx: &egui::Context,
+        body: impl FnOnce(&mut Ui) -> R,
+        footer: Option<&mut dyn FnMut(&mut Ui)>,
+    ) -> ModalOutput<R> {
         let theme = Theme::of(ctx);
         let c = theme.c;
         let screen = ctx.content_rect();

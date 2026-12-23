@@ -177,6 +177,10 @@ crate::strings! {
     theme_issue_text = "Text ist auf mindestens einer Fläche schwer lesbar."
         | "Text is hard to read on at least one surface.";
     theme_issue_muted = "Sekundärtext braucht mehr Kontrast." | "Secondary text needs more contrast.";
+    theme_issue_sidebar_text = "Text in den Seitenleisten ist schwer lesbar."
+        | "Text in the sidebars is hard to read.";
+    theme_issue_sidebar_muted = "Sekundärtext in den Seitenleisten braucht mehr Kontrast."
+        | "Secondary text in the sidebars needs more contrast.";
     theme_issue_accent_ink = "Schrift auf der Akzentfarbe ist schwer lesbar."
         | "Text on the accent colour is hard to read.";
     theme_issue_accent_text = "Links in der Akzentfarbe heben sich zu wenig ab."

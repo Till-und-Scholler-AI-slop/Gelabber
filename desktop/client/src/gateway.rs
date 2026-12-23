@@ -1173,6 +1173,15 @@ mod tests {
         }
     }
 
+    /// `th` (GEL-220) names the revision the account's themes are at.
+    #[test]
+    fn the_themes_frame_decodes_like_the_server_sends_it() {
+        let text = r#"{"op":"th","n":7}"#;
+        let frame: ServerFrame = serde_json::from_str(text).unwrap();
+        assert_eq!(frame, ServerFrame::Themes { n: 7 });
+        assert_eq!(serde_json::to_string(&frame).unwrap(), text);
+    }
+
     /// `group` (GEL-311) names the group that changed.
     #[test]
     fn the_group_frame_decodes_like_the_server_sends_it() {

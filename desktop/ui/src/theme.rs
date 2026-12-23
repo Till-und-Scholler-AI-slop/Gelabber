@@ -1,7 +1,9 @@
 //! The design tokens of web/src (the `--lr-*` variables of
 //! theme/model.ts `themeVariables` plus the fixed ones in index.css), derived
-//! the same way from a theme's eight colours. The active [`Theme`] lives in
-//! the egui context; [`Theme::of`] reads it.
+//! the same way from a theme's colours. The active [`Theme`] lives in the
+//! egui context; [`Theme::of`] reads it. A theme with its own text on the
+//! sidebars is two palettes: [`in_sidebar`] and [`on_page`] say which one
+//! what they draw takes.
 
 use std::sync::Arc;
 
@@ -22,7 +24,7 @@ pub enum Style {
     Terminal,
 }
 
-/// The eight editable colours (theme/model.ts `ThemeColors`).
+/// The editable colours (theme/model.ts `ThemeColors`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BaseColors {
     pub background: Color32,
@@ -33,6 +35,17 @@ pub struct BaseColors {
     pub muted: Color32,
     pub accent: Color32,
     pub border: Color32,
+    /// Text on the sidebars (`panel`, `rail`) in place of `text` and
+    /// `muted`.
+    pub sidebars: Option<SidebarInk>,
+}
+
+/// The sidebars' own text and secondary text (`sidebarText`,
+/// `sidebarMuted`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SidebarInk {
+    pub text: Color32,
+    pub muted: Color32,
 }
 
 /// A theme as stored and shared (`ThemeDefinition`).
@@ -63,6 +76,7 @@ impl Definition {
                 muted: hex(0xa4abb1),
                 accent: hex(0xf3b752),
                 border: hex(0x2c3032),
+                sidebars: None,
             },
         }
     }
@@ -83,8 +97,72 @@ impl Definition {
                 muted: hex(0x5c646b),
                 accent: hex(0xe8a638),
                 border: hex(0xdcd6cc),
+                sidebars: None,
             },
         }
+    }
+
+    /// "Gelabber Hell mit dunklen Seitenleisten": the light page with the
+    /// dark theme's sidebars.
+    pub fn light_dark_sidebars() -> Self {
+        let (light, dark) = (Self::light(), Self::dark().colors);
+        Self {
+            id: "light-dark-sidebars".into(),
+            name: gelabber_i18n::themes::preset_light_dark_sidebars().into(),
+            colors: BaseColors {
+                panel: dark.panel,
+                rail: dark.rail,
+                sidebars: Some(SidebarInk {
+                    text: dark.text,
+                    muted: dark.muted,
+                }),
+                ..light.colors
+            },
+            ..light
+        }
+    }
+
+    /// What it draws outside the sidebars (model.ts `chatPalette`): `panel`
+    /// and `rail` belong to sidebars with their own text, so cards, fields
+    /// and menus take a tone between the page and its surfaces.
+    fn page_palette(&self) -> Self {
+        let c = self.colors;
+        if c.sidebars.is_none() {
+            return self.clone();
+        }
+        Self {
+            colors: BaseColors {
+                panel: mix(c.background, c.surface, 1.0 / 3.0),
+                rail: mix(c.background, c.surface, 2.0 / 3.0),
+                sidebars: None,
+                ..c
+            },
+            ..self.clone()
+        }
+    }
+
+    /// The sidebars as a whole theme on `panel` and `rail` (model.ts
+    /// `sidebarPalette`); `None` when they are drawn like the rest.
+    fn sidebar_palette(&self) -> Option<Self> {
+        let c = self.colors;
+        let SidebarInk { text, muted } = c.sidebars?;
+        Some(Self {
+            mode: if is_dark_tone(c.panel) {
+                Mode::Dark
+            } else {
+                Mode::Light
+            },
+            colors: BaseColors {
+                background: c.rail,
+                surface: mix(c.panel, text, 0.05),
+                text,
+                muted,
+                border: mix(c.panel, text, 0.08),
+                sidebars: None,
+                ..c
+            },
+            ..self.clone()
+        })
     }
 }
 
@@ -194,6 +272,8 @@ pub fn corner(r: f32) -> CornerRadius {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     pub definition: Definition,
+    /// The sidebars of a theme with its own text on them ([`in_sidebar`]).
+    pub sidebars: Option<Arc<Theme>>,
     pub c: Colors,
     pub radius: Radii,
     /// `--lr-field-*`: text fields.
@@ -232,6 +312,15 @@ impl Theme {
     /// `themeVariables(fixContrast(definition))` from theme/model.ts.
     pub fn from_definition(definition: Definition) -> Self {
         let definition = fix_contrast(definition);
+        let sidebars = definition.sidebar_palette();
+        Self {
+            sidebars: sidebars.map(|palette| Arc::new(Self::of_palette(palette))),
+            ..Self::of_palette(definition.page_palette()).named(definition)
+        }
+    }
+
+    /// The tokens of one palette; without sidebars of its own.
+    fn of_palette(definition: Definition) -> Self {
         let c = definition.colors;
         let dark = definition.mode == Mode::Dark;
         let elevated = if dark {
@@ -378,7 +467,13 @@ impl Theme {
             primary_hover: brightness(c.accent, 1.07),
             danger_hover: brightness(colors.danger_bg, 1.1),
             definition,
+            sidebars: None,
         }
+    }
+
+    /// These tokens as those of the whole `definition`.
+    fn named(self, definition: Definition) -> Self {
+        Self { definition, ..self }
     }
 
     /// The active theme of `ctx` (dark until [`set`] installs another).
@@ -530,6 +625,53 @@ pub fn set(ctx: &egui::Context, theme: Theme) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, theme));
 }
 
+fn page_id() -> egui::Id {
+    egui::Id::unique("gelabber-page-theme")
+}
+
+/// Makes `active` the theme [`Theme::of`] reads; `page`: the one
+/// [`on_page`] goes back to while a sidebar is drawn.
+fn activate(ctx: &egui::Context, active: Arc<Theme>, page: Option<Arc<Theme>>) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::NULL, active);
+        d.insert_temp(page_id(), page);
+    });
+}
+
+/// Draws a sidebar: the server rail, the list beside the page, the user
+/// panel, the member list. In a theme with its own text on the sidebars
+/// `draw` finds their palette as the active theme.
+pub fn in_sidebar<R>(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let ctx = ui.ctx().clone();
+    let page = Theme::of(&ctx);
+    let Some(own) = page.sidebars.clone() else {
+        return draw(ui);
+    };
+    let style = ui.style().clone();
+    *ui.visuals_mut() = crate::style::visuals(&own);
+    activate(&ctx, own, Some(page.clone()));
+    let out = draw(ui);
+    activate(&ctx, page, None);
+    ui.set_style(style);
+    out
+}
+
+/// Draws what opens over the app, a menu, tooltip or dialog, in the page's
+/// palette, also when it opens from a sidebar.
+pub fn on_page<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
+    let Some(page) = ctx
+        .data(|d| d.get_temp::<Option<Arc<Theme>>>(page_id()))
+        .flatten()
+    else {
+        return draw();
+    };
+    let sidebar = Theme::of(ctx);
+    activate(ctx, page.clone(), None);
+    let out = draw();
+    activate(ctx, sidebar, Some(page));
+    out
+}
+
 const TILE_HUES: [f64; 8] = [18.0, 42.0, 88.0, 145.0, 188.0, 214.0, 258.0, 322.0];
 
 /// `#rrggbb` as a colour.
@@ -656,11 +798,24 @@ fn live_apart_from(coral: Color32, accent: Color32) -> Color32 {
     hsl((ah + turn + 360.0).round() % 360.0, ks, kl)
 }
 
+/// Where `text` and `muted` sit: on the page's areas, and on the sidebars
+/// too unless those have their own (model.ts `textAreas`).
+fn text_areas(c: &BaseColors) -> Vec<Color32> {
+    match c.sidebars {
+        Some(_) => vec![c.background, c.surface],
+        None => vec![c.background, c.surface, c.panel, c.rail],
+    }
+}
+
 fn fix_contrast(mut definition: Definition) -> Definition {
     let c = &mut definition.colors;
-    let backgrounds = [c.background, c.panel, c.surface, c.rail];
-    c.text = ensure_contrast(c.text, &backgrounds, 4.5);
-    c.muted = ensure_contrast(c.muted, &backgrounds, 4.5);
+    let areas = text_areas(c);
+    c.text = ensure_contrast(c.text, &areas, 4.5);
+    c.muted = ensure_contrast(c.muted, &areas, 4.5);
+    if let Some(ink) = &mut c.sidebars {
+        ink.text = ensure_contrast(ink.text, &[c.panel, c.rail], 4.5);
+        ink.muted = ensure_contrast(ink.muted, &[c.panel, c.rail], 4.5);
+    }
     let ink = readable_ink(c.accent);
     if contrast(ink, c.accent) < 4.5 {
         let away = if ink == Color32::WHITE {
@@ -688,42 +843,52 @@ pub fn fixed(definition: Definition) -> Definition {
 /// `contrastIssues` of theme/model.ts: what the theme editor warns about,
 /// computed from the colours as entered.
 pub fn contrast_issues(definition: &Definition) -> Vec<&'static str> {
+    use gelabber_i18n::app as texts;
     let c = definition.colors;
-    let dark = definition.mode == Mode::Dark;
-    let elevated = if dark {
-        mix(c.panel, c.text, 0.04)
-    } else {
-        mix(c.background, Color32::WHITE, 0.6)
+    let fails = |color: Color32, backgrounds: &[Color32], ratio: f64| {
+        backgrounds.iter().any(|bg| contrast(color, *bg) < ratio)
     };
-    let selected = mix(c.panel, c.accent, 0.18);
-    let accent_text = ensure_contrast(c.accent, &[c.background, c.panel, c.surface, selected], 4.5);
-    let border_strong = ensure_contrast(
-        mix(c.border, c.text, 0.35),
-        &[c.background, c.panel, c.surface, elevated],
-        3.0,
-    );
-    let backgrounds = [c.background, c.panel, c.surface, c.rail];
+    let areas = text_areas(&c);
     let mut issues = Vec::new();
-    if backgrounds.iter().any(|bg| contrast(c.text, *bg) < 4.5) {
-        issues.push(gelabber_i18n::app::theme_issue_text());
+    if fails(c.text, &areas, 4.5) {
+        issues.push(texts::theme_issue_text());
     }
-    if backgrounds.iter().any(|bg| contrast(c.muted, *bg) < 4.5) {
-        issues.push(gelabber_i18n::app::theme_issue_muted());
+    if fails(c.muted, &areas, 4.5) {
+        issues.push(texts::theme_issue_muted());
+    }
+    if let Some(ink) = c.sidebars {
+        if fails(ink.text, &[c.panel, c.rail], 4.5) {
+            issues.push(texts::theme_issue_sidebar_text());
+        }
+        if fails(ink.muted, &[c.panel, c.rail], 4.5) {
+            issues.push(texts::theme_issue_sidebar_muted());
+        }
     }
     if contrast(readable_ink(c.accent), c.accent) < 4.5 {
-        issues.push(gelabber_i18n::app::theme_issue_accent_ink());
+        issues.push(texts::theme_issue_accent_ink());
     }
-    if [c.background, c.panel, c.surface, selected]
+    let palettes: Vec<Colors> = [
+        Some(definition.page_palette()),
+        definition.sidebar_palette(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|palette| Theme::of_palette(palette).c)
+    .collect();
+    if palettes
         .iter()
-        .any(|bg| contrast(accent_text, *bg) < 4.5)
+        .any(|c| fails(c.accent_text, &[c.bg, c.panel, c.surface, c.selected], 4.5))
     {
-        issues.push(gelabber_i18n::app::theme_issue_accent_text());
+        issues.push(texts::theme_issue_accent_text());
     }
-    if [c.background, c.panel, c.surface, elevated]
-        .iter()
-        .any(|bg| contrast(border_strong, *bg) < 3.0)
-    {
-        issues.push(gelabber_i18n::app::theme_issue_border());
+    if palettes.iter().any(|c| {
+        fails(
+            c.border_strong,
+            &[c.bg, c.panel, c.surface, c.elevated],
+            3.0,
+        )
+    }) {
+        issues.push(texts::theme_issue_border());
     }
     issues
 }
@@ -955,6 +1120,13 @@ mod tests {
             let web = &fixture[&preset.id];
             let base = &web["colors"];
             let c = preset.colors;
+            let ink = c.sidebars;
+            for (key, got) in [
+                ("sidebarText", ink.map(|i| i.text)),
+                ("sidebarMuted", ink.map(|i| i.muted)),
+            ] {
+                assert_eq!(got.map(h).as_deref(), base[key].as_str(), "{}", preset.id);
+            }
             for (key, got) in [
                 ("background", c.background),
                 ("panel", c.panel),
@@ -972,15 +1144,75 @@ mod tests {
                     preset.id
                 );
             }
-            let want: BTreeMap<String, String> = web["tokens"]
-                .as_object()
-                .expect("tokens")
-                .iter()
-                .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
-                .collect();
-            let got = css_tokens(&Theme::from_definition(preset.clone()));
-            assert_eq!(got, want, "{}", preset.id);
+            let tokens = |of: &serde_json::Value| -> BTreeMap<String, String> {
+                of["tokens"]
+                    .as_object()
+                    .expect("tokens")
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
+                    .collect()
+            };
+            let theme = Theme::from_definition(preset.clone());
+            assert_eq!(css_tokens(&theme), tokens(web), "{}", preset.id);
+            assert_eq!(
+                theme.sidebars.as_deref().map(css_tokens),
+                web.get("sidebars").map(tokens),
+                "{}'s sidebars",
+                preset.id
+            );
         }
+    }
+
+    // Sidebar text counts on the sidebars only, page text on the page only
+    // (web model.test.ts "own text colours for the sidebars").
+    #[test]
+    fn each_text_is_checked_where_it_is_drawn() {
+        let theme = Definition::light_dark_sidebars();
+        assert!(contrast(theme.colors.text, theme.colors.panel) < 4.5);
+        assert_eq!(contrast_issues(&theme), Vec::<&str>::new());
+        assert_eq!(fixed(theme.clone()), theme);
+        let mut broken = theme.clone();
+        broken.colors.sidebars = Some(SidebarInk {
+            text: theme.colors.panel,
+            muted: theme.colors.panel,
+        });
+        assert_eq!(
+            contrast_issues(&broken),
+            [
+                gelabber_i18n::app::theme_issue_sidebar_text(),
+                gelabber_i18n::app::theme_issue_sidebar_muted(),
+            ]
+        );
+        let fixed = fixed(broken);
+        assert_eq!(contrast_issues(&fixed), Vec::<&str>::new());
+        assert_eq!(fixed.colors.text, theme.colors.text);
+    }
+
+    // What a sidebar opens over the app is drawn like the page, and the
+    // page's palette is back after the sidebar.
+    #[test]
+    fn the_sidebars_palette_ends_with_the_sidebar() {
+        let ctx = egui::Context::default();
+        set(
+            &ctx,
+            Theme::from_definition(Definition::light_dark_sidebars()),
+        );
+        let mut seen = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let ctx = ui.ctx().clone();
+            let dark = || Theme::of(&ctx).is_dark();
+            seen.push(dark());
+            in_sidebar(ui, |ui| {
+                seen.push(dark());
+                assert!(ui.visuals().dark_mode);
+                on_page(&ctx, || seen.push(dark()));
+                seen.push(dark());
+            });
+            seen.push(dark());
+            assert!(!ui.visuals().dark_mode);
+        });
+        out.textures_delta.clear();
+        assert_eq!(seen[..5], [false, true, false, true, false]);
     }
 
     // Hints, timestamps and disabled labels read on every surface they sit
@@ -1003,6 +1235,7 @@ mod tests {
                 muted: hex(0x50565c),
                 accent: hex(0x6aa0e0),
                 border: hex(0x3a4046),
+                sidebars: None,
             },
         });
         for definition in all {

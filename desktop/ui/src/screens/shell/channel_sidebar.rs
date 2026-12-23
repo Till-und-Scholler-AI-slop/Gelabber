@@ -3058,7 +3058,7 @@ mod tests {
                 if path == "/server-banners/white" {
                     return Some(Reply::file(png.clone()));
                 }
-                if (method, path) == ("GET", "/me/themes") {
+                if (method, path) == ("GET", "/me/themes/v2") {
                     return Some(Reply::json(serde_json::json!({
                         "version": 1, "revision": 0, "active": id, "customThemes": []
                     })));
@@ -3071,7 +3071,8 @@ mod tests {
             });
             let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
             wait_until_idle(&mut h);
-            let now = crate::theme::Theme::of(&h.ctx);
+            let page = crate::theme::Theme::of(&h.ctx);
+            let now = page.sidebars.as_deref().unwrap_or(&page);
             assert_eq!(now.c.panel, theme.colors.panel, "{}", theme.id);
             let role = egui::accesskit::Role::DisclosureTriangle;
             let name = h.get_by_role_and_label(role, "Wohnzimmer").rect();
