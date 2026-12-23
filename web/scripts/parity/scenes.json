@@ -1855,6 +1855,24 @@
       "before": "theme lena flexoki-light"
     },
     {
+      "name": "theme-high-contrast-light",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "theme lena high-contrast-light"
+    },
+    {
+      "name": "theme-high-contrast-dark",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "theme lena high-contrast-dark"
+    },
+    {
+      "name": "saturation-none",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "prefs": { "saturation": "0" }
+    },
+    {
       "name": "theme-system-light",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",

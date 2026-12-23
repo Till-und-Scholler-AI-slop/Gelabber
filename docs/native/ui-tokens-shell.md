@@ -42,6 +42,20 @@ The values below are the exact outputs (computed by running `themeVariables()` o
 defaults), so the port can hardcode them for the two default themes. For custom/other
 presets the port must re-implement `derivedColors` + `themeVariables` 1:1.
 
+**High contrast** (v0.32, GEL-248; `isHighContrast`, `Definition::is_high_contrast`): a
+theme whose `text` and `muted` have 7:1 and whose `border` has 4.5:1 on `background`,
+`panel`, `surface` and `rail`, and which has no sidebar text of its own. The presets
+`high-contrast-light` and `high-contrast-dark` are two, and so are their copies. In such a
+theme every ratio below is 7 in place of 4.5 and 4.5 in place of 3, `--lr-warning` counts as
+text, and profile cards take no tint.
+
+**Saturation** (v0.32, GEL-248; `fadeTheme`, `Theme::shown`): the device's "Farbsättigung"
+scales the HSL saturation of the 8 (10) theme colours and of every constant in the table
+below, the role colours, code colours, tiles, backdrop and light shadows included:
+`round(grey + (channel − grey) × factor)` with `grey = (max + min) / 2`. The contrast steps
+run after it, so text keeps its ratio. At 100 % every value is as listed.
+`tokens.fixture.json` holds the other steps under `faded`; both apps are tested against it.
+
 ### 1.2 `--lr-*` colour variables, resolved (`model.ts:295-391`)
 
 | Variable | Source expression | Dark (default) | Light |
