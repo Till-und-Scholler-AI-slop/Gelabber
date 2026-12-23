@@ -45,6 +45,7 @@ use super::permissions::Permission;
 use super::position::channel_order;
 use super::roles;
 use super::validate;
+use super::webhooks;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -1365,6 +1366,7 @@ async fn delete_channel(
         .bind(channel_id)
         .execute(&mut *tx)
         .await?;
+    let pictures = webhooks::after_channel_removal(&mut tx, server_id).await?;
     // After the row: writers that held it have committed their outbox rows.
     // Delivered later, a row would bring back the realtime keys dropped below.
     sqlx::query("DELETE FROM gateway_outbox WHERE channel_id = $1 OR channel_id = ANY($2)")
@@ -1392,6 +1394,9 @@ async fn delete_channel(
         })
         .await;
     info!(server_id = %member.server.id, channel_id = %channel_id, "channel deleted");
+    for key in &pictures {
+        crate::avatars::discard(&state, key).await;
+    }
     access::publish_channel_deleted(&state, server_id, channel_id).await;
     for event in cancelled {
         event.tell(&state, EventNews::Cancelled).await;

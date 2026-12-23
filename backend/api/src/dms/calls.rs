@@ -321,6 +321,7 @@ async fn ring(
         avatar_url: caller.avatar_url.clone(),
         deleted: false,
         bot: false,
+        webhook: false,
     };
     let at = Utc::now();
     for callee in callees

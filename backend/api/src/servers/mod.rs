@@ -38,6 +38,7 @@ pub mod stats;
 pub mod template;
 pub mod validate;
 pub mod voice_moderation;
+pub mod webhooks;
 pub mod welcome;
 pub mod whiteboard;
 
@@ -107,6 +108,7 @@ pub fn router() -> Router<AppState> {
         .merge(stats::router())
         .merge(template::router())
         .merge(voice_moderation::router())
+        .merge(webhooks::router())
         .merge(whiteboard::router())
 }
 
@@ -240,6 +242,9 @@ pub struct ServerView {
     /// The server has a whiteboard (GEL-284): every one does since v0.32. A
     /// v0.31 server lacks the field (remove in v0.33).
     pub whiteboard: bool,
+    /// The server's text channels take webhooks (GEL-337): every server's do
+    /// since v0.32. A v0.31 server lacks the field (remove in v0.33).
+    pub webhooks: bool,
 }
 
 impl From<Membership> for ServerView {
@@ -278,6 +283,7 @@ impl From<Membership> for ServerView {
             stats_since: m.server.stats_since,
             rail_folder: m.rail_folder.map(|sqlx::types::Json(folder)| folder),
             whiteboard: true,
+            webhooks: true,
         }
     }
 }

@@ -393,6 +393,7 @@ async fn voters(
                 deleted,
                 // Bots do not vote (`bots::ROUTES`).
                 bot: false,
+                webhook: false,
             })
             .collect(),
     }))

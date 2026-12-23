@@ -428,6 +428,7 @@ async fn notify(
             avatar_url: heard.avatar_url,
             deleted: false,
             bot: heard.bot,
+            webhook: false,
         },
         others: heard.others,
         excerpt: crate::push::excerpt(

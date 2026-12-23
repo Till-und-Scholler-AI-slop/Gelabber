@@ -703,6 +703,16 @@ struct BotRow {
     token_last_used_at: Option<DateTime<Utc>>,
 }
 
+/// A webhook the person created (GEL-337).
+#[derive(Serialize, FromRow)]
+struct WebhookRow {
+    id: Uuid,
+    name: String,
+    server_id: Uuid,
+    channel_id: Uuid,
+    created_at: DateTime<Utc>,
+}
+
 #[derive(FromRow)]
 struct ChannelRow {
     id: Uuid,
@@ -1029,6 +1039,16 @@ impl Archive {
             .bind(user_id)
             .fetch_all(&db),
         )?;
+        // The webhooks they created (GEL-337), likewise.
+        let webhooks: Vec<WebhookRow> = self.wait(
+            sqlx::query_as(
+                "SELECT w.id, u.name, u.bot_server_id AS server_id, w.channel_id, w.created_at \
+                 FROM webhooks w JOIN users u ON u.id = w.id \
+                 WHERE w.created_by = $1 ORDER BY w.created_at, w.id",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
         // Whom the person blocks (#565).
         let blocks = self
             .handle
@@ -1145,6 +1165,7 @@ impl Archive {
                 "content_acknowledgements": acknowledgements,
                 "invites": invites,
                 "bots": bots,
+                "webhooks": webhooks,
                 "blocks": blocks,
                 "friend_code": friend_code,
                 "friends": friends,

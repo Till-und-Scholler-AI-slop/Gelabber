@@ -211,6 +211,14 @@ pub enum ApiError {
     ForumTagsFull,
     /// 409: the server has as many bots as allowed (`servers::bots::MAX`).
     BotsFull,
+    /// 409: the channel or its server has as many webhooks as allowed
+    /// (`servers::webhooks`).
+    WebhooksFull,
+    /// 400 `bad_request` for what a service posts to a webhook
+    /// (`webhooks`): the message tells its author what is wrong.
+    InvalidPost(Cow<'static, str>),
+    /// 413, likewise.
+    TooLarge(Cow<'static, str>),
     /// 409: this browser has as many accounts signed in as allowed
     /// (`auth::accounts::MAX_ACCOUNTS`, GEL-281).
     AccountsFull,
@@ -330,7 +338,7 @@ impl ApiError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Validation(_) => "validation_failed",
-            Self::BadRequest(_) => "bad_request",
+            Self::BadRequest(_) | Self::InvalidPost(_) => "bad_request",
             Self::Unauthenticated => "unauthenticated",
             Self::InvalidCredentials => "invalid_credentials",
             Self::Csrf => "csrf_invalid",
@@ -390,6 +398,8 @@ impl ApiError {
             Self::PostClosed => "post_closed",
             Self::ForumTagsFull => "forum_tags_full",
             Self::BotsFull => "bots_full",
+            Self::WebhooksFull => "webhooks_full",
+            Self::TooLarge(_) => "too_large",
             Self::BookmarksFull => "bookmarks_full",
             Self::EventsFull => "events_full",
             Self::AccountsFull => "accounts_full",
@@ -417,7 +427,7 @@ impl ApiError {
     pub fn status(&self) -> StatusCode {
         match self {
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::BadRequest(_) | Self::InvalidPost(_) => StatusCode::BAD_REQUEST,
             Self::Unauthenticated | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
             Self::Csrf
             | Self::InsecureTransport
@@ -472,9 +482,11 @@ impl ApiError {
             | Self::PostClosed
             | Self::ForumTagsFull
             | Self::BotsFull
+            | Self::WebhooksFull
             | Self::BookmarksFull
             | Self::EventsFull => StatusCode::CONFLICT,
             Self::AccountsFull => StatusCode::CONFLICT,
+            Self::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::TwoFactorOn => StatusCode::CONFLICT,
             Self::PasskeyRejected => StatusCode::UNAUTHORIZED,
             Self::LastSignInMethod | Self::PasskeyLimit => StatusCode::CONFLICT,
@@ -495,7 +507,7 @@ impl ApiError {
         }
     }
 
-    fn message(&self) -> Cow<'static, str> {
+    pub(crate) fn message(&self) -> Cow<'static, str> {
         let text = match self {
             Self::Validation(_) => "Some fields are invalid.",
             Self::BadRequest(_) => "Request body could not be read.",
@@ -590,6 +602,10 @@ impl ApiError {
             Self::PostClosed => "This post is closed and takes no replies.",
             Self::ForumTagsFull => "This forum already has 20 tags. Delete one first.",
             Self::BotsFull => "This server already has 10 bots. Delete one first.",
+            Self::WebhooksFull => {
+                "A channel can have 10 webhooks and a server 50. Delete one first."
+            }
+            Self::InvalidPost(message) | Self::TooLarge(message) => return message.clone(),
             Self::BookmarksFull => "You can save up to 500 messages. Remove some first.",
             Self::EventsFull => "This server already plans 100 events. Cancel one first.",
             Self::AccountsFull => "As many accounts as allowed are signed in here.",
@@ -901,6 +917,7 @@ mod tests {
             ApiError::PostClosed,
             ApiError::ForumTagsFull,
             ApiError::BotsFull,
+            ApiError::WebhooksFull,
             ApiError::BookmarksFull,
             ApiError::EventsFull,
         ] {
