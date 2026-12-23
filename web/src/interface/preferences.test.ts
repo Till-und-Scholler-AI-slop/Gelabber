@@ -49,6 +49,12 @@ describe("interface preferences", () => {
     expect(parsePreferences({ uploadSaver: true }).uploadSaver).toBe(true);
   });
 
+  it("leaves HDR pictures as they are until the limit is switched on (GEL-255)", () => {
+    expect(parsePreferences(null).hdrLimit).toBe(false);
+    expect(parsePreferences({ hdrLimit: "yes" }).hdrLimit).toBe(false);
+    expect(parsePreferences({ hdrLimit: true }).hdrLimit).toBe(true);
+  });
+
   it("shows spoilers on a click unless another choice was made (GEL-112)", () => {
     expect(parsePreferences({ emoticons: true }).spoilers).toBe("click");
     expect(parsePreferences({ spoilers: "never" }).spoilers).toBe("click");

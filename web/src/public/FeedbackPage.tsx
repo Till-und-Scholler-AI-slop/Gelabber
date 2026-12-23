@@ -24,13 +24,14 @@ const KINDS = ["idea", "problem", "praise"] as const;
 type AnswerState = Exclude<FeedbackState, "form">;
 
 /** A text with one `<link>…</link>`, the link going to `href`. */
-function Linked({
+export function Linked({
   locale,
   k,
   href,
 }: {
   locale: Locale;
   k:
+    | "accessibility.report.body"
     | "feedback.privacy"
     | "feedback.sent.body"
     | "feedback.expired.body"

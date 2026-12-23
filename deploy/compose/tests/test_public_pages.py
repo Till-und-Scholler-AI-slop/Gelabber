@@ -34,7 +34,8 @@ DERIVED = {'GELABBER_ACCOUNT_MAIL': '${SMTP_HOST:+on}',
            'GELABBER_FEEDBACK_OPERATORS': '${API_OPERATOR_EMAILS:+on}'}
 PUBLIC_PATHS = ('/', '/de/', '/en/', '/de/impressum', '/en/privacy', '/robots.txt',
                 '/sitemap.xml', '/public-pages.json', '/de/feedback',
-                '/en/feedback/thanks', '/de/hilfe', '/en/help/go-live')
+                '/en/feedback/thanks', '/de/hilfe', '/en/help/go-live',
+                '/de/barrierefreiheit')
 # The upstream that serves web, and the site's host, by Caddyfile.
 WEB_UPSTREAMS = {'Caddyfile': ('web:80', None), 'Caddyfile.homelab': ('127.0.0.1:8088', 'gelabber.home.arpa')}
 

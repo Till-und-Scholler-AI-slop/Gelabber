@@ -9,16 +9,44 @@ import type { Locale } from "../i18n/locale.ts";
 import { LegalTop } from "./LegalPage.tsx";
 import { type PageAssets, PublicFrame } from "./PublicFrame.tsx";
 import { type PlainKey, textsIn } from "./text.ts";
-import { HELP_PAGES, helpUrl, otherLocale, type HelpPageId } from "./urls.ts";
+import {
+  accessibilityUrl,
+  HELP_PAGES,
+  helpUrl,
+  otherLocale,
+  type HelpPageId,
+} from "./urls.ts";
 
-type Section = {
+export type Section = {
   title: PlainKey;
   /** What to do, one after the other. */
   steps?: readonly PlainKey[];
-  /** What to check, in any order. */
+  /** What to check or know, in any order. */
   checks?: readonly PlainKey[];
   paragraphs?: readonly PlainKey[];
 };
+
+export function Sections({
+  locale,
+  sections,
+}: {
+  locale: Locale;
+  sections: readonly Section[];
+}) {
+  const text = textsIn(locale);
+  const items = (keys: readonly PlainKey[]) =>
+    keys.map((key) => <li key={key}>{text(key)}</li>);
+  return sections.map((section) => (
+    <section key={section.title}>
+      <h2>{text(section.title)}</h2>
+      {section.steps ? <ol>{items(section.steps)}</ol> : null}
+      {section.checks ? <ul>{items(section.checks)}</ul> : null}
+      {section.paragraphs?.map((key) => (
+        <p key={key}>{text(key)}</p>
+      ))}
+    </section>
+  ));
+}
 
 const SECTIONS: Record<HelpPageId, readonly Section[]> = {
   index: [{ title: "help.keys.title", paragraphs: ["help.keys.body"] }],
@@ -94,8 +122,6 @@ export function HelpPage({
 }) {
   const text = textsIn(locale);
   const name = text(`help.${page}`);
-  const items = (keys: readonly PlainKey[]) =>
-    keys.map((key) => <li key={key}>{text(key)}</li>);
   return (
     <PublicFrame
       locale={locale}
@@ -133,18 +159,14 @@ export function HelpPage({
                     <a href={helpUrl(locale, item)}>{text(`help.${item}`)}</a>
                   </li>
                 ))}
+                <li>
+                  <a href={accessibilityUrl(locale)}>
+                    {text("accessibility.title")}
+                  </a>
+                </li>
               </ul>
             ) : null}
-            {SECTIONS[page].map((section) => (
-              <section key={section.title}>
-                <h2>{text(section.title)}</h2>
-                {section.steps ? <ol>{items(section.steps)}</ol> : null}
-                {section.checks ? <ul>{items(section.checks)}</ul> : null}
-                {section.paragraphs?.map((key) => (
-                  <p key={key}>{text(key)}</p>
-                ))}
-              </section>
-            ))}
+            <Sections locale={locale} sections={SECTIONS[page]} />
           </div>
         </main>
       </div>

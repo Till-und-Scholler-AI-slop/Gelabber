@@ -45,6 +45,7 @@ import { changeTheme } from "../theme/account.ts";
 import { builtinTheme } from "../theme/presets.ts";
 import { previewTheme, useThemePreview } from "../theme/preview.ts";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
+import "../index.css";
 
 let stored: Record<string, boolean>;
 let refuse: ApiError | null;
@@ -65,10 +66,11 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   resetDisplaySettingsForTests();
   useInterfacePreferences
     .getState()
-    .patch({ density: "comfortable", saturation: "100" });
+    .patch({ density: "comfortable", hdrLimit: false, saturation: "100" });
 });
 
 const toggle = (name: RegExp) => page.getByRole("switch", { name });
@@ -142,6 +144,58 @@ it("fades the colours at once and keeps the step on the device (GEL-248)", async
   expect(accent()).toMatch(/^rgb\((\d+), \1, \1\)$/);
   const saved = JSON.parse(localStorage.getItem("gelabber.interface")!);
   expect(parsePreferences(saved).saturation).toBe("0");
+});
+
+// GEL-255: what messages, link previews and the image viewer (a dialog) show.
+it("keeps pictures and videos in standard range while HDR is limited", async () => {
+  await render(
+    <>
+      <InterfacePreferences />
+      <AppearanceSettings />
+      <div className="lr-message-row">
+        <img alt="" data-hdr />
+        <video data-hdr />
+      </div>
+      <article className="lr-preview">
+        <img alt="" data-hdr />
+      </article>
+      <dialog className="lr-lightbox">
+        <img alt="" data-hdr />
+      </dialog>
+    </>,
+  );
+  const ranges = () =>
+    [...document.querySelectorAll("[data-hdr]")].map((media) =>
+      getComputedStyle(media).getPropertyValue("dynamic-range-limit"),
+    );
+  const limit = toggle(/^HDR-Helligkeit begrenzen/);
+  await expect.element(limit).not.toBeChecked();
+  expect(ranges()).toEqual(Array(4).fill("no-limit"));
+
+  await limit.click();
+  await expect.element(limit).toBeChecked();
+  expect(ranges()).toEqual(Array(4).fill("standard"));
+  const saved = JSON.parse(localStorage.getItem("gelabber.interface")!);
+  expect(parsePreferences(saved).hdrLimit).toBe(true);
+});
+
+it("offers no HDR limit in a browser that has none (GEL-255)", async () => {
+  const supports = CSS.supports.bind(CSS);
+  vi.spyOn(CSS, "supports").mockImplementation(
+    (...query: [string, string?]) =>
+      query[0] !== "dynamic-range-limit" &&
+      supports(...(query as [string, string])),
+  );
+  await render(<AppearanceSettings />);
+  await expect.element(page.getByText("Farbschema")).toBeVisible();
+  expect(toggle(/^HDR-Helligkeit begrenzen/).query()).toBeNull();
+});
+
+it("links the page on keyboard use and accessibility (GEL-255)", async () => {
+  await render(<AppearanceSettings />);
+  await expect
+    .element(page.getByRole("link", { name: "Tastatur und Barrierefreiheit" }))
+    .toHaveAttribute("href", "/de/barrierefreiheit");
 });
 
 // GEL-224: also the theme in use, whose radio is chosen already.

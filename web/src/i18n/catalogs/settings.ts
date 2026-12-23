@@ -104,6 +104,9 @@ export const settings = defineCatalog(
     "appearance.saturation.s75": "75 %",
     "appearance.saturation.s50": "50 %",
     "appearance.saturation.s0": "0 % (Graustufen)",
+    "appearance.hdrLimit": "HDR-Helligkeit begrenzen",
+    "appearance.hdrLimitHint":
+      "Zeigt HDR-Bilder und HDR-Videos nicht heller als die Oberfläche.",
     "appearance.reducedMotion": "Bewegung reduzieren",
     "appearance.motion.system": "Dem System folgen",
     "appearance.motion.reduce": "Reduzieren",
@@ -123,6 +126,7 @@ export const settings = defineCatalog(
     "appearance.appIcon.dark": "Dunkel",
     "appearance.appIconHint":
       "Gilt für das Logo beim Start und beim Anmelden. Das Symbol der installierten Web-App bleibt gleich.",
+    "appearance.accessibility": "Tastatur und Barrierefreiheit",
     "appearance.messages": "Nachrichten",
     "appearance.autoplayGifs": "GIFs automatisch abspielen",
     "appearance.autoplayGifsHint":
@@ -549,6 +553,9 @@ export const settings = defineCatalog(
     "appearance.saturation.s75": "75%",
     "appearance.saturation.s50": "50%",
     "appearance.saturation.s0": "0% (greyscale)",
+    "appearance.hdrLimit": "Limit HDR brightness",
+    "appearance.hdrLimitHint":
+      "Shows HDR images and HDR videos no brighter than the interface.",
     "appearance.reducedMotion": "Reduce motion",
     "appearance.motion.system": "Follow system",
     "appearance.motion.reduce": "Reduce",
@@ -567,6 +574,7 @@ export const settings = defineCatalog(
     "appearance.appIcon.dark": "Dark",
     "appearance.appIconHint":
       "Applies to the logo at the start and on the sign-in pages. The installed web app’s icon stays the same.",
+    "appearance.accessibility": "Keyboard and accessibility",
     "appearance.messages": "Messages",
     "appearance.autoplayGifs": "Play GIFs automatically",
     "appearance.autoplayGifsHint":
