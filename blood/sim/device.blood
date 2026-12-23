@@ -27,6 +27,9 @@ pub linear struct Device {
     app: app.shell.App
     /// How the app starts. `saved` grows with what it keeps.
     begin: app.base.Begin
+    /// The history of the browser and where in it the page is.
+    trail: Vec<str>
+    at: u64
     /// The session cookie.
     token: str
     priv line: Option<edge.client.Wire>
@@ -59,7 +62,7 @@ pub linear struct Device {
 
 pub fn Device.new(owner: str, port: u16, token: str, b: app.base.Begin) -> Device {
     Device {
-        owner: owner.clone(), port, app: app.shell.App.begin(b), begin: b.clone(), token: token.clone(), line: .None, stands: false, errands: Vec.new_linear<Errand>(), alarms: [], inputs: []
+        owner: owner.clone(), port, app: app.shell.App.begin(b), begin: b.clone(), trail: [b.path.clone()], at: 0, token: token.clone(), line: .None, stands: false, errands: Vec.new_linear<Errand>(), alarms: [], inputs: []
         files: Map.new(), named: 0, tunnel: false, clip: "", said: [], refused: [], granted: [], open: Map.new(), came_ms: 0, went_ms: 0, up_ms: 0, faults: [], reloads: 0
     }
 }
@@ -86,6 +89,7 @@ pub fn Device.restart(mut d: Device, now: i64) needs { std.sys.Net } {
     d.inputs.clear()
     d.files = Map.new()
     d.begin.now_ms = now
+    d.begin.path = d.path()
     d.begin.seed += 1
     d.reloads += 1
     d.app = app.shell.App.begin(d.begin)
@@ -271,12 +275,31 @@ priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air
             d.alarms.retain { a => a.tag != tag }
             d.alarms.push(Alarm { tag: move tag, at_ms: now + ms })
         }
+        .Go { path, replace } => if replace { d.trail[d.at] = move path } else { d.stride(move path) }
+        .Leave { to } => if d.at > 0 && d.trail[d.at - 1] == to { d.at -= 1 } else { d.stride(move to) }
         .Copy { text } => d.clip = move text
         .Save { key, value } => d.keep(key, value)
         .Reload => d.restart(now)
         // What only a real screen can do.
         _ => {}
     }
+}
+
+/// What stands in the bar of the browser.
+pub fn Device.path(d: Device) -> str { d.trail[d.at].clone() }
+
+priv fn Device.stride(mut d: Device, move path: str) {
+    d.trail = d.trail.slice(0, d.at + 1)
+    d.trail.push(move path)
+    d.at += 1
+}
+
+/// The browser's own buttons for back and forward. False at the end of the history.
+pub fn Device.walk(mut d: Device, back: bool) -> bool {
+    if back && d.at == 0 || !back && d.at + 1 >= d.trail.len() { return false }
+    d.at = if back { d.at - 1 } else { d.at + 1 }
+    d.inputs.push(.Went { path: d.path() })
+    true
 }
 
 /// What the device still knows after a restart.
@@ -299,16 +322,32 @@ priv fn Device.send(mut d: Device, tag: str, file: str, method: str, path: str, 
 /// The host tells the client something, at the next step.
 pub fn Device.tell(mut d: Device, move i: app.base.Input) { d.inputs.push(move i) }
 
-/// Closes every menu and dialog and stops editing.
+/// Closes every menu and dialog, stops editing and searching.
 pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.granted.clear()
     for _ in 0..12 {
         let all: Vec<Chance> = []
         chances(front(d.app.screen.root), mut all)
-        let .Some(c) = all.find({ c => c.event is .Dismiss | .Cancel }) else { return }
+        let .Some(c) = all.find({ c => c.event is .Dismiss | .Cancel }) else {
+            let id = searched(d.app.screen.root)
+            if id == 0 { return }
+            let _ = d.act(now, id, .Input, "")
+            continue
+        }
         let _ = d.act(now, c.id, c.event, "")
     }
     d.faults.push("a dialog cannot be closed")
+}
+
+/// A field outside of a form that somebody typed into.
+priv fn searched(n: view.Node) -> u32 {
+    if n.kind is .Form { return 0 }
+    if n.kind is .Field && !n.text.is_empty() && n.hears(.Input) { return n.id }
+    for kid in n.kids {
+        let id = searched(kid)
+        if id != 0 { return id }
+    }
+    0
 }
 
 /// Opens a room, as a click in the list does.

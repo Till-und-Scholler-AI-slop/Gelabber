@@ -298,6 +298,10 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
         }
         .Tunnel { device, on } => t.devices[device % t.devices.len()].drive(on)
         .Cut { device } => t.devices[device % t.devices.len()].cut()
+        .Walk { device, back } => {
+            let i = device % t.devices.len()
+            if t.devices[i].walk(back) { line = "${who(t, i)} goes ${if back { "back" } else { "forward" }} to ${t.devices[i].path()}" }
+        }
         .Reload { device } => t.devices[device % t.devices.len()].restart(now)
         .Resize { device, width } => {
             let i = device % t.devices.len()

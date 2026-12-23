@@ -14,6 +14,8 @@ pub enum Deed {
     /// The connections break without the device knowing why.
     Cut { device: u64 }
     Reload { device: u64 }
+    /// The browser's back and forward.
+    Walk { device: u64, back: bool }
     Resize { device: u64, width: u64 }
     /// The network of everybody: 0 is good.
     Weather { kind: u64 }
@@ -36,7 +38,7 @@ pub fn plan(seed: u64, length: u64, devices: u64) -> Vec<Deed> {
     let out: Vec<Deed> = []
     for _ in 0..length {
         let device = r.below(devices)
-        let k = r.below(212)
+        let k = r.below(220)
         out.push(
             if k < 60 { .Write { device, how: r.below(1_000_000) } }
             else if k < 150 { .Use { device, which: r.below(1_000_000), how: r.below(1_000_000) } }
@@ -51,6 +53,7 @@ pub fn plan(seed: u64, length: u64, devices: u64) -> Vec<Deed> {
             else if k < 198 { .Restart }
             else if k < 199 { .PowerCut }
             else if k < 200 { .Wait { ms: 90_000_000 } }
+            else if k < 208 { .Walk { device, back: r.below(3) > 0 } }
             else { .Rule { which: r.below(1_000_000) } }
         )
     }

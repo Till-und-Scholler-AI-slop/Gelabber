@@ -85,13 +85,14 @@ fn sorted<T: std.Storable>(move all: Vec<T>, key: T -> i64) -> Vec<T> {
 fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     let me = who(t, i)
     t.devices[i].calm(srv.live.now_ms())
-    let b = app.base.Begin { now_ms: srv.live.now_ms(), seed: t.devices[i].begin.seed + 1000, ..t.devices[i].begin.clone() }
+    let b = app.base.Begin { now_ms: srv.live.now_ms(), path: t.devices[i].path(), seed: t.devices[i].begin.seed + 1000, ..t.devices[i].begin.clone() }
     let at = t.devices.len()
     t.devices.push_linear(Device.new(t.devices[i].owner, PORT, t.devices[i].token, b))
     let _ = rest(mut t, mut e)?
     compare_core(mut t, i, at)
-    let hidden = t.devices[i].app.s.servers.hidden
-    t.devices[at].app.s.servers.hidden = hidden
+    let (path, thinks) = (t.devices[i].path(), t.devices[i].app.s.core.address())
+    if path != thinks { t.report.bad.push("$me is at $thinks, and the browser says $path") }
+    compare_screens(mut t, i, at, path)
     for r in t.devices[at].app.s.core.rooms.clone() {
         if !t.report.bad.is_empty() { break }
         if !(r.kind is .Text) { continue }
