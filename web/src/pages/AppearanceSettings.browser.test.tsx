@@ -9,7 +9,13 @@ vi.mock("../theme/account.ts", () => ({
   syncThemes: vi.fn(),
   useAccountThemes: () => ({
     owner: "u1",
-    doc: { version: 1, revision: 1, active: "dark", customThemes: [] },
+    doc: {
+      version: 2,
+      revision: 1,
+      active: "dark",
+      system: { light: "light", dark: "dark" },
+      customThemes: [],
+    },
     pending: null,
     status: "synced",
     error: null,
