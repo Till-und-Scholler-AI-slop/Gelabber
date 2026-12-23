@@ -81,3 +81,13 @@ pub fn whole<T>(work: () -> T from { work } fails E) -> T needs { sql.Db } fails
     kept = true
     out
 }
+
+/// Tells the operator which statement failed and how. A value that is taken is an answer, not a fault.
+pub layer Reported: sql.Db needs { sql.Db, std.sys.Stdio } {
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let got = try sql.Db.run(tx, kind, s, params, stmt_id)
+        if got is .Err(e) && e != .UniqueViolation { std.sys.Stdio.eprintln("database: $e in $s") }
+        got?
+    }
+    ..
+}

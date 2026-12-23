@@ -50,6 +50,8 @@ pub struct World {
     priv told: Vec<Told>
     priv done: Option<jobs.Done>
     priv last_id: i64
+    /// The one of `last_id` that is in the database.
+    priv kept_id: i64
     /// Memory was changed since the last commit, so a rollback has to load it again.
     priv touched: bool
 }
@@ -57,7 +59,7 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, touched: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w
@@ -81,20 +83,29 @@ pub fn World.tell(mut w: World, move audience: Audience, move event: model.Event
 pub fn World.job_done(mut w: World) -> Option<jobs.Done> { std.mem.replace(mut w.done, .None) }
 
 /// Runs a command, a request or a clean-up as one: in the database, in memory and in what others
-/// hear, all of it happens or nothing.
-pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails E) -> T needs { sql.Db } fails { sql.Error, E } {
+/// hear, all of it happens or nothing. A failure of the database becomes `Broken`; the layer
+/// `store.Reported` tells the operator what it was.
+pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails { sql.Error, model.Refusal }) -> T needs { sql.Db } fails { model.Refusal } {
+    attempt<T>(mut w, done, work) catch {
+        sql.Error.Connection | .Busy | .Timeout | .UniqueViolation | .ForeignKeyViolation | .Constraint | .Syntax { .. } | .NotFound => fail model.Refusal.Broken
+        sql.Error.Decode | .Transaction | .MigrationMismatch { .. } | .Usage | .Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn attempt<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails { sql.Error, model.Refusal }) -> T needs { sql.Db } fails { sql.Error, model.Refusal } {
     let kept = false
-    let before = w.last_id
     w.done = done.clone()
     defer { if !kept { forget(mut w) } }
     let out = store.whole<T>() { =>
         let got = work(mut w)?
-        if w.last_id != before { store.keep_last_id(w.last_id)? }
+        if w.last_id != w.kept_id { store.keep_last_id(w.last_id)? }
         got
     }?
     kept = true
     w.done = .None
     w.touched = false
+    w.kept_id = w.last_id
     deliver(mut w)
     out
 }
