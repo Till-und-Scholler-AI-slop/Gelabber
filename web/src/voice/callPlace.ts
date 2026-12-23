@@ -71,6 +71,13 @@ export function conversationPlace(
     afk_channel_id: null,
     afk_timeout_s: 0,
     system_channel_id: null,
+    banner_url: null,
+    description: "",
+    role_choice: false,
+    join_approval: false,
+    join_request_prompt: null,
+    join_message_required: false,
+    needs_rules: false,
     categories: [],
     channels: [
       {
@@ -89,6 +96,9 @@ export function conversationPlace(
     members: [me, ...others].map((person) => placeMember(person, created_at)),
     roles: [],
     emoji: [],
+    welcome: null,
+    directory_join_mode: null,
+    rules: null,
   };
 }
 
