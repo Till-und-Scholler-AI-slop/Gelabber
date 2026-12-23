@@ -23,6 +23,8 @@ pub struct Request {
     from: str = ""
     /// The name the client's program gives itself.
     agent: str = ""
+    /// The proxy in front of us got it without encryption.
+    open: bool = false
 }
 
 /// What to do with a body, decided from the head alone. So nobody sends a large file in vain.
@@ -37,6 +39,8 @@ pub enum Response {
     /// `cookie` replaces the session cookie; an empty one ends it.
     /// `wait_ms` says when to ask again after a limit.
     Json { status: u16, body: str, cookie: Option<str> = .None, wait_ms: u64 = 0 }
+    /// Sends the browser to another page.
+    Go { to: str }
     /// `path` is where its bytes lie, and `file.id` names them for ever.
     File { file: model.File, path: str }
     /// A picture from elsewhere that we only hand on. The browser may keep it for an hour.
@@ -108,6 +112,9 @@ pub fn status_of(r: model.Refusal) -> u16 {
         .Gif(.Down) => 502
         .Gif(.KeptTooMany) => 422
         .File(_) => 422
+        .Account(.Old | .Ended(_) | .InviteBad) => 410
+        .Account(.Owner { .. } | .LastWay | .Full | .SameAddress | .Elsewhere) => 409
+        .Account(_) => 403
         .Broken => 500
     }
 }

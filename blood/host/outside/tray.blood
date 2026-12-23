@@ -44,7 +44,7 @@ fn Panel.properties(p: Panel) -> Vec<(str, host.dbus.Value)> {
     let head = p.tip[..end].clone()
     let rest = if end < p.tip.len() { p.tip[end + 1..].clone() } else { "" }
     [
-        ("Category", text("Communications")), ("Id", text("gelabber")), ("Title", text("Gelabber")), ("Status", text("Active"))
+        ("Category", text("Communications")), ("Id", text(host.system.ID)), ("Title", text("Gelabber")), ("Status", text("Active"))
         ("WindowId", .U32(0)), ("IconName", text("")), ("IconPixmap", pixels(p.icon)), ("OverlayIconName", text("")), ("OverlayIconPixmap", nothing.clone())
         ("AttentionIconName", text("")), ("AttentionIconPixmap", nothing.clone()), ("AttentionMovieName", text(""))
         ("ToolTip", .Struct([text(""), nothing.clone(), text(head), text(rest)])), ("ItemIsMenu", .Bool(false)), ("Menu", .Path(MENU_AT.clone()))
@@ -138,5 +138,5 @@ fn Panel.changed(p: Panel) -> Vec<host.dbus.Message> {
 
 /// The number on the entry of the taskbar, for the desktops that read it.
 fn launcher(count: i64, urgent: bool) -> host.dbus.Message {
-    host.dbus.signal("/com/canonical/unity/launcherentry/1", "com.canonical.Unity.LauncherEntry", "Update", [text("application://gelabber.desktop"), host.dbus.options([("count", .I64(count)), ("count-visible", .Bool(count > 0)), ("urgent", .Bool(urgent))])])
+    host.dbus.signal("/com/canonical/unity/launcherentry/1", "com.canonical.Unity.LauncherEntry", "Update", [text("application://${host.system.ID}.desktop"), host.dbus.options([("count", .I64(count)), ("count-visible", .Bool(count > 0)), ("urgent", .Bool(urgent))])])
 }

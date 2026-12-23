@@ -10,7 +10,7 @@ pub fn operators(w: srv.live.World) -> Vec<model.Id<model.User>> needs { sql.Db 
 }
 
 /// Accounts that are signed in somewhere.
-pub fn count_signed_in() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(DISTINCT user) FROM sign_ins".scalar<i64>()? }
+pub fn count_signed_in() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(DISTINCT user) FROM sign_ins WHERE ended_ms IS NULL".scalar<i64>()? }
 
 pub fn email_of(user: model.Id<model.User>) -> Option<str> needs { sql.Db } fails { sql.Error } {
     sql"SELECT email FROM accounts WHERE user = $user".scalar_opt<str>()?

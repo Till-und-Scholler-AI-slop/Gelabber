@@ -19,6 +19,7 @@ pub struct Settings {
     fixed: Vec<model.Operator.Fixed> = []
     /// `Name <address>`
     mail_from: str = "Gelabber <noreply@localhost>"
+    accounts: Rules = Rules {}
 }
 
 /// Who asks. `sign_in` is one device or browser of a person.
@@ -135,6 +136,10 @@ pub fn World.wake(mut w: World, work: str) { let _ = w.resting.remove(work) }
 pub fn World.rest(mut w: World, work: str) { let _ = w.resting.insert(work.clone()) }
 
 pub fn World.is_awake(w: World, work: str) -> bool { !w.resting.contains(work) }
+
+/// Whether an answer from another server is there. A command that needs two jobs sees by this that the
+/// first one is behind it.
+pub fn World.has_fetched(w: World) -> bool { w.done is .Some(.Told(_)) }
 
 /// Runs a command, a request or a clean-up as one: in the database, in memory and in what others
 /// hear, all of it happens or nothing.

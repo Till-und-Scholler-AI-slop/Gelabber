@@ -38,7 +38,7 @@ pub fn World.limit(mut w: World, what: str, whose: str, rate: Rate) needs { std.
 }
 
 /// Whether `limit` would refuse. This counts nothing.
-pub fn World.is_limited(w: World, what: str, whose: str, rate: Rate) -> bool needs { std.sys.Clock } {
+pub fn World.is_spent(w: World, what: str, whose: str, rate: Rate) -> bool needs { std.sys.Clock } {
     w.limits.counts.lookup(w.limits.key(what, whose)) is .Some(c) && c.until_ms > now_ms() && c.n >= rate.most
 }
 
@@ -50,6 +50,15 @@ pub fn World.pause(mut w: World, what: str, ms: i64) needs { std.sys.Clock } { w
 pub fn World.paused_ms(w: World, what: str) -> u64 needs { std.sys.Clock } {
     let left = if w.limits.counts.lookup(w.limits.key("pause", what)) is .Some(c) { c.until_ms - now_ms() } else { 0 }
     std.num.max(left, 0).to_u64()
+}
+
+/// Counts one more, or says that it would be too many. For what is then left out, such as a second notice
+/// within the hour. It counts in every run, so ask only when all else is decided.
+pub fn World.is_limited(mut w: World, what: str, whose: str, rate: Rate) -> bool needs { std.sys.Clock } {
+    let again = std.mem.replace(mut w.again, false)
+    let got = try w.limit(what, whose, rate)
+    w.again = again
+    got.is_err()
 }
 
 /// Takes one back: what was counted beforehand went well, for example a right password.

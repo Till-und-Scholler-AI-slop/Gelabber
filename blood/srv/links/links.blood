@@ -115,7 +115,7 @@ priv fn own_host(s: srv.live.Settings) -> str {
 
 /// Over a limit the message simply has no card.
 priv fn within_limits(mut w: srv.live.World, m: model.Message, host: str) -> bool needs { std.sys.Clock } {
-    if w.is_limited("site", host, PAUSE) { return false }
+    if w.is_spent("site", host, PAUSE) { return false }
     let most = w.number(.LinkCardsPerMinute).to_u64()
     if most == 0 { return true }
     let where = if w.rooms.get_view(m.room) is .Some(r) && r.server is .Some(s) { s.n } else { m.room.n }
