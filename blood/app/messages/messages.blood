@@ -3,14 +3,9 @@ namespace app.messages
 @derive(Copy, Eq, Show)
 pub enum Side { Newest, Older, Newer }
 
-/// What a host says about a file somebody picked, dropped or pasted. The bytes stay with the host
-/// under the name `file`.
-@derive(Eq, Show, std.Json)
-pub struct Picked { file: str, name: str, size: i64, mime: str }
-
 /// A file on its way to the server.
 pub struct Attached {
-    from: Picked
+    from: app.base.Picked
     sent: i64 = 0
     made: Option<model.File> = .None
     failed: Option<str> = .None
@@ -204,7 +199,7 @@ fn command_of(o: Outgoing) -> model.Message.Command {
 }
 
 fn attach(mut s: State, json: str, mut c: app.base.Core) {
-    let .Ok(picked) = try std.json.decode<Vec<Picked>>(json) else { return }
+    let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
     let d = take_draft(mut s, c)
     for p in picked {
         if d.files.len() >= model.MESSAGE_FILES_MOST {

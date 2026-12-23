@@ -40,6 +40,11 @@ pub struct Begin {
 @derive(Eq, Show, std.Json)
 pub struct Saved { key: str, value: str }
 
+/// What a host says about a file somebody picked, dropped or pasted. The bytes stay with the host
+/// under the name `file`.
+@derive(Eq, Show, std.Json)
+pub struct Picked { file: str, name: str, size: i64, mime: str }
+
 /// Something the host should do.
 @derive(Eq, Show, std.Json)
 pub enum Fx {

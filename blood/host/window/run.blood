@@ -1,0 +1,131 @@
+/// One turn of the window with everything around it: news from the other threads goes in, and what the
+/// client asks for goes out. `main` turns a real window; `tools.ride` turns one that nobody sees.
+namespace host.window
+
+/// What only the system around the window can do.
+pub service System {
+    /// Writes the file that `Kept` lives in.
+    fn keep(text: str);
+    fn copy(text: str);
+    fn paste() -> Option<str>;
+    /// Lets the person choose files. Empty when they changed their mind.
+    fn choose() -> Vec<str>;
+    fn size(path: str) -> i64;
+    fn browse(href: str);
+    /// Shows a file in the folder that it lies in.
+    fn reveal(path: str);
+}
+
+/// The bells between the window and the threads behind it.
+@derive(Copy)
+pub struct Bells {
+    /// News for the window.
+    news: host.net.Bell
+    /// Orders for the live connection.
+    line: host.net.Bell
+}
+
+pub fn Bells.new() -> Bells needs { host.net.Pipes } fails { std.os.Errno } {
+    let news = host.net.Bell.new()?
+    let line = host.net.Bell.new()?
+    Bells { news, line }
+}
+
+/// Everything behind the window, until `hang_up`. Requests that are on their way then are waited for.
+pub fn network(at: host.net.Place, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, bells: Bells) needs { host.net.Reach, std.tasks.Tasks } {
+    scope {
+        let talk = fork { host.net.hold_line(at, line, bells.line, news, bells.news) }
+        // So many requests can be on their way at the same time.
+        let a = fork { host.net.fetch(at, orders, news, bells.news) }
+        let b = fork { host.net.fetch(at, orders, news, bells.news) }
+        host.net.fetch(at, orders, news, bells.news)
+        std.tasks.Task.join_ok(move a)
+        std.tasks.Task.join_ok(move b)
+        std.tasks.Task.join_ok(move talk)
+    }
+}
+
+pub fn hang_up(orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, bells: Bells) needs { host.net.Pipes } {
+    std.sync.Channel.close(orders)
+    std.sync.Channel.close(line)
+    bells.line.ring()
+}
+
+fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// Waits for the next thing to happen, a key or news, and deals with it. False when the window is closed.
+pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, bells: Bells) -> bool needs { ui.WindowHost, System, host.net.Pipes, std.sys.Clock } {
+    let handle = r.window_handle(ui.app.MAIN)
+    if handle != 0 && !c.shown {
+        c.shown = true
+        let info = r.window(ui.app.MAIN) ?? ui.WindowInfo { w: c.desk.w, h: c.desk.h }
+        tell(mut r, mut c, .Sized { w: info.w, h: info.h })
+    }
+    let open = provide { host.desk.TextHost.Live(handle) } {
+        r.next(mut c,
+            { c, mut sh =>
+                sh.window_with(ui.app.MAIN, if c.title.is_empty() { "Gelabber" } else { c.title }, ui.app.WindowSpec { theme: if c.desk.dark { .Dark } else { .Light }, kind: .Standard { initial_size: ui.app.Size.new(c.desk.w, c.desk.h) } })
+                sh.on_change { info => .Sized { w: info.w, h: info.h } }
+                sh.fd(bells.news.hears, .Bell)
+                for a in c.alarms { sh.at(a.tag, a.at.to_u64() * 1_000_000, .Timer { tag: a.tag.clone() }) }
+                // `Desk` moves nothing by itself, so a frame is only due when something came in.
+            },
+            { _w, c, mut v => c.desk.draw(c.app, mut v) },
+            { mut c, move m, mut cmds =>
+                // Before the window exists there is nothing to measure with.
+                if handle == 0 { return }
+                if m is .Bell {
+                    bells.news.quiet()
+                    while true {
+                        let got = news.try_recv()
+                        let .Ok(n) = move got else { break }
+                        c.hear(move n, now_ms())
+                    }
+                }
+                c.on(move m, now_ms(), mut cmds)
+            }
+        )
+    }
+    c.wind((r.now_ns() / 1_000_000).to_i64())
+    serve(mut r, mut c)
+    let asked = std.mem.replace(mut c.orders, [])
+    for o in move asked { let _ = orders.try_send(move o) }
+    let said = std.mem.replace(mut c.line, [])
+    if !said.is_empty() {
+        for o in move said { let _ = line.try_send(move o) }
+        bells.line.ring()
+    }
+    let fresh = false
+    let _ = r.with_window(ui.app.MAIN) { mut win => { fresh = c.dress(mut win) } }
+    if fresh { r.invalidate(ui.app.MAIN) }
+    open
+}
+
+/// Gives the window a message from outside of a turn.
+pub fn tell(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, move m: host.desk.Msg) needs { ui.WindowHost, std.sys.Clock } {
+    provide { host.desk.TextHost.Live(r.window_handle(ui.app.MAIN)) } {
+        let _ = r.send(mut c, ui.app.MAIN, move m) { mut c, move m, mut cmds => c.on(move m, now_ms(), mut cmds) }
+    }
+}
+
+fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client) needs { ui.WindowHost, System, std.sys.Clock } {
+    let tasks = std.mem.replace(mut c.tasks, [])
+    let keep = false
+    for t in move tasks {
+        match move t {
+            .Keep => keep = true
+            .Copy { text } => System.copy(text)
+            .Paste { id } => if System.paste() is .Some(text) { tell(mut r, mut c, .Edit { id, op: .Type { text } }) }
+            .Browse { href } => System.browse(href)
+            .Reveal { path } => System.reveal(path)
+            .Choose { id } => {
+                let files: Vec<Chosen> = []
+                for path in System.choose() { files.push(Chosen { path: path.clone(), size: System.size(path) }) }
+                if files.is_empty() { continue }
+                let m = c.picked(id, files)
+                tell(mut r, mut c, move m)
+            }
+        }
+    }
+    if keep { System.keep(std.json.encode<Kept>(c.kept)) }
+}

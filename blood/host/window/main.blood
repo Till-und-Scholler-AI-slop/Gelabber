@@ -1,0 +1,105 @@
+/// usage: host.window [ADDRESS] : the address of the server, kept for the next start
+namespace host.window
+
+/// The person's own window, clipboard and files. `file` is where `Kept` lives.
+layer System.Live(window: u64, file: str): System needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Stdio } {
+    fn keep(text: str) { if (try std.sys.Fs.write_atomic(file, std.bytes.of_str(text))) is .Err(why) { std.sys.Stdio.eprintln("The session is not kept, $file cannot be written: ${std.text.show(why.kind)}") } }
+    fn copy(text: str) { let _ = ui.engine.host_clipboard_write(window, text) }
+    fn paste() -> Option<str> { ui.engine.host_clipboard_read(window) }
+    fn choose() -> Vec<str> { ((try ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true })).ok() ?? .None) ?? [] }
+    fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
+    fn browse(href: str) { let _ = try ui.desktop.open_url(href) }
+    fn reveal(path: str) { let _ = try ui.desktop.reveal_file(path) }
+}
+
+/// The folder that only this person can read, because the session lies in it.
+fn home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("GELABBER_HOME") is .Some(h) { return h }
+    let own = std.sys.Env.var("HOME") ?? "."
+    if std.os.target() is .MacOs { "$own/Library/Application Support/gelabber-blood" } else { "${std.sys.Env.var("XDG_CONFIG_HOME") ?? "$own/.config"}/gelabber-blood" }
+}
+
+pub fn read_kept(file: str) -> Kept needs { std.sys.Fs } {
+    let .Ok(bytes) = (try std.sys.Fs.read(file)) else { return Kept {} }
+    (try std.json.decode<Kept>(std.text.from_utf8_lossy(bytes.view_of()))).ok() ?? Kept {}
+}
+
+/// A setting of macOS, empty when it is not set.
+fn setting(name: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/defaults")
+    cmd.args = ["read", "-g", name.clone()]
+    let got = try std.sys.run_bytes(cmd, 1024)
+    if got is .Ok(out) { std.text.from_utf8_lossy(out.stdout.view_of()).trim() } else { "" }
+}
+
+fn begin() -> app.base.Begin needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let mac = std.os.target() is .MacOs
+    let language = if mac { setting("AppleLocale") } else { std.sys.Env.var("LANG") ?? "" }
+    let seed: i64 = 0
+    for b in std.sys.Random.bytes(7)? { seed = seed * 256 + b.to_i64() }
+    let now = std.sys.Clock.wall()
+    app.base.Begin {
+        seed, now_ms: now.ns / 1_000_000, zone_min: std.sys.Clock.zone_offset(now)? / 60, width: 1280, coarse: false
+        dark: !mac || setting("AppleInterfaceStyle") == "Dark"
+        language: language.replace("_", "-")
+    }
+}
+
+fn run(at: host.net.Place, move kept: Kept, folder: str) needs { ui.WindowHost, ui.desktop.Host, host.net.Reach, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.os.Errno } {
+    let c = Client.new(at, move kept, begin()?, 800.0, "${std.sys.Env.var("HOME") ?? "."}/Downloads")
+    let bells = Bells.new()?
+    let orders: std.sync.Channel<host.net.Order> = std.sync.Channel.new(0)
+    let line: std.sync.Channel<host.net.LineOrder> = std.sync.Channel.new(0)
+    let news: std.sync.Channel<host.net.News> = std.sync.Channel.new(0)
+    scope {
+        let net = fork { network(at, orders, line, news, bells) }
+        defer {
+            hang_up(orders, line, bells)
+            std.tasks.Task.join_ok(move net)
+        }
+        let r = ui.app.Runner.open<ui.app.Main, host.desk.Msg>()
+        host.desk.fonts(mut r)
+        while true {
+            let open = provide { System.Live(r.window_handle(ui.app.MAIN), "$folder/state.json") } { turn(mut r, mut c, orders, line, news, bells) }
+            if !open { break }
+        }
+        // Everything worth keeping is on the disk, and a request that hangs may not hold a closed program.
+        r.close()
+        std.sys.Process.exit(0)
+    }
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move line)
+    std.sync.Channel.release(move news)
+}
+
+fn failed() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Gelabber does not start: the system has no more files or no random numbers to give")
+    1
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks } {
+        provide { ui.desktop.Host.Live } {
+            let folder = home()
+            let kept = read_kept("$folder/state.json")
+            let args = std.os.args()
+            if args.len() > 0 && args[0] != kept.address {
+                // The session belongs to the server that gave it.
+                kept = Kept { address: args[0].clone() }
+            }
+            let .Some(at) = host.net.Place.read(kept.address) else {
+                std.sys.Stdio.eprintln("usage: host.window ADDRESS\nThe address of the server, such as https://chat.example.org. It is needed once.")
+                return 2
+            }
+            let _ = try std.sys.Fs.make_dir_all(std.path.parent(folder) ?? "/")
+            let _ = try std.sys.Fs.create_dir_mode(folder, 0x1C0)
+            try {
+                run(at, move kept, folder)?
+                0
+            } catch {
+                std.sys.IoError { .. } => failed()
+                std.os.Errno { .. } => failed()
+            }
+        }
+    }
+}

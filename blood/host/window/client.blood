@@ -1,0 +1,184 @@
+/// The client in its window: turns the effects of the client into orders for the other threads and
+/// for the system, and their news into messages.
+namespace host.window
+
+/// What stays between two starts. `token` is the session.
+@derive(Eq, Show, std.Json)
+pub struct Kept { address: str = "", token: str = "", saved: Vec<app.base.Saved> = [] }
+
+/// What only the system around the window can do.
+@derive(Eq, Show)
+pub enum Task {
+    Keep
+    Copy { text: str }
+    Paste { id: u32 }
+    Browse { href: str }
+    Choose { id: u32 }
+    Reveal { path: str }
+}
+
+/// Goes off `ms` after `Client.wind` set `at`, a time of the clock that never goes back, in milliseconds.
+pub struct Alarm { tag: str, ms: i64, at: i64 = 0 }
+
+pub struct Client {
+    pub app: app.shell.App
+    pub desk: host.desk.Desk
+    at: host.net.Place
+    pub kept: Kept
+    pub title: str = ""
+    /// The window exists and the client knows its size.
+    shown: bool = false
+    pub alarms: Vec<Alarm> = []
+    /// The window sends them on after each turn.
+    pub orders: Vec<host.net.Order> = []
+    pub line: Vec<host.net.LineOrder> = []
+    pub tasks: Vec<Task> = []
+    downloads: str
+    /// Counts the live connections. News of an older one is dropped.
+    turn: u64 = 0
+    /// Where the files lie that wait to be sent, by the name the client knows them under.
+    files: Map<str, str> = Map.new()
+    named: u64 = 0
+    /// Pictures that were asked for, and those that came, before they are brought to their size.
+    asked: Set<str> = Set.new()
+    pub pictures: Map<str, image.Image> = Map.new()
+}
+
+/// Large pictures in memory; a picture that is needed in another size later is loaded again.
+const PICTURES_MOST: u64 = 24
+
+pub fn Client.new(at: host.net.Place, move kept: Kept, move b: app.base.Begin, h: f32, downloads: str) -> Client {
+    b.saved = kept.saved.clone()
+    let (w, dark) = (b.width.to_f32(), b.dark)
+    Client { app: app.shell.App.begin(b), desk: host.desk.Desk.new(w, h, dark), at: at.clone(), kept: move kept, downloads: downloads.clone() }
+}
+
+/// A message of the window. `now` is the time of day in milliseconds.
+pub fn Client.on(mut c: Client, move m: host.desk.Msg, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
+    match m {
+        .Timer { tag } => {
+            c.alarms.retain { a => a.tag != tag }
+            c.app.input(now, .Timer { tag: tag.clone() })
+        }
+        .Bell => {}
+        _ => c.desk.on(mut c.app, now, move m)
+    }
+    c.calm(now, mut cmds)
+}
+
+/// News from another thread.
+pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
+    match move n {
+        .Line { turn, what } => {
+            if turn != c.turn { return }
+            c.app.input(now, match move what {
+                .Opened => .Opened
+                .Text { text } => .Text { text: move text }
+                .Closed => .Closed
+            })
+        }
+        .Answer { tag, status, body, token } => {
+            if move token is .Some(t) {
+                c.kept.token = move t
+                c.tasks.push(.Keep)
+            }
+            c.app.input(now, .Http { tag: move tag, status, body: move body })
+        }
+        .Picture { href, picture } => {
+            if move picture is .Some(p) {
+                if c.pictures.len() >= PICTURES_MOST { c.pictures.clear() }
+                c.pictures.insert(move href, move p)
+            }
+        }
+        .Downloaded { path } => if move path is .Some(p) { c.tasks.push(.Reveal { path: move p }) }
+    }
+}
+
+/// Carries out what the client asked for, until it asks for nothing more.
+pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
+    while true {
+        c.desk.after(mut c.app, now)
+        let fx = c.app.effects()
+        if fx.is_empty() { break }
+        for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f) } }
+    }
+    if c.desk.want != 0 && c.desk.goal(c.app.screen.root, c.desk.want) is .Some(id) { cmds.focus(id) }
+    c.desk.want = 0
+    let asks = std.mem.replace(mut c.desk.asks, [])
+    for a in move asks {
+        match move a {
+            .Copy { text } => c.tasks.push(.Copy { text: move text })
+            .Paste { id } => c.tasks.push(.Paste { id })
+            .Files { id } => c.tasks.push(.Choose { id })
+            // Files of our server need the session, which the browser does not have.
+            .Browse { href } => if href.starts_with("/") { c.orders.push(.Download { href: move href, token: c.kept.token.clone(), folder: c.downloads.clone() }) } else { c.tasks.push(.Browse { href: move href }) }
+        }
+    }
+    for n in c.desk.needs(c.app.screen.root) {
+        if !c.pictures.contains(n.href) && c.asked.insert(n.href.clone()) { c.orders.push(.Picture { href: n.href.clone(), token: c.kept.token.clone() }) }
+    }
+}
+
+fn Client.perform(mut c: Client, move f: app.base.Fx) {
+    match move f {
+        .Open => {
+            c.turn += 1
+            c.line.push(.Open { turn: c.turn, token: c.kept.token.clone() })
+        }
+        .Say { text } => c.line.push(.Say { text: move text })
+        .Hang => {
+            c.turn += 1
+            c.line.push(.Hang)
+        }
+        .Http { tag, method, path, body } => c.orders.push(.Ask { tag: move tag, method: move method, path: move path, token: c.kept.token.clone(), body: move body })
+        .After { tag, ms } => {
+            c.alarms.retain { a => a.tag != tag }
+            c.alarms.push(Alarm { tag: move tag, ms })
+        }
+        .Upload { tag, file, path } => {
+            if c.files.lookup(file) is .Some(from) { c.orders.push(.Upload { tag: move tag, from, path: move path, token: c.kept.token.clone() }) }
+        }
+        .Forget { file } => { let _ = c.files.remove(file) }
+        .Save { key, value } => {
+            c.kept.saved.retain { s => s.key != key }
+            c.kept.saved.push(app.base.Saved { key: move key, value: move value })
+            c.tasks.push(.Keep)
+        }
+        .Title { text } => c.title = move text
+        // A newer program is on the server's page.
+        .Reload => c.tasks.push(.Browse { href: c.at.address() })
+        // The window follows the system in this; `Desk` does the others.
+        .Look { .. } | .Newest | .Write | .Copy { .. } => {}
+    }
+}
+
+/// Starts the alarms that are new.
+pub fn Client.wind(mut c: Client, clock: i64) { for i in 0..c.alarms.len() { if c.alarms[i].at == 0 { c.alarms[i].at = clock + c.alarms[i].ms } } }
+
+pub struct Chosen { path: str, size: i64 }
+
+/// The person chose these files for the node `id`. Answers the message that tells the window.
+pub fn Client.picked(mut c: Client, id: u32, files: Vec<Chosen>) -> host.desk.Msg {
+    let list: Vec<app.base.Picked> = []
+    for f in files {
+        c.named += 1
+        let file = "f${c.named}"
+        c.files.insert(file.clone(), f.path.clone())
+        let parts = f.path.split("/")
+        list.push(app.base.Picked { file, name: parts[parts.len() - 1].clone(), size: f.size, mime: host.net.kind_of(f.path) })
+    }
+    .Files { id, json: std.json.encode<Vec<app.base.Picked>>(list) }
+}
+
+/// Uploads to the window what it lacks. True if something was new.
+pub fn Client.dress(mut c: Client, mut win: ui.Window) -> bool needs { ui.WindowHost } {
+    let fresh = c.desk.upload_icons(mut win)
+    for n in c.desk.needs(c.app.screen.root) {
+        if c.pictures.get_view(n.href) is .Some(p) {
+            c.desk.upload_picture(mut win, n, p)
+            fresh = true
+            let _ = c.asked.remove(n.href)
+        }
+    }
+    fresh
+}

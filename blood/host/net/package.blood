@@ -1,0 +1,12 @@
+/// The desktop client's side of the network: requests and the live connection, each in a thread of
+/// its own, so that the window never waits. What came is told through a `Bell`.
+Package {
+    name: "host.net"
+    ffi: Ffi { symbols: ["socketpair", "recv", "send"] }
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
+        Dep { name: "image", source: .Blood }
+    ]
+}

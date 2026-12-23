@@ -1,0 +1,176 @@
+/// usage: tools.ride ADDRESS FOLDER : the scripts FOLDER/stop and FOLDER/start stop and start the server.
+/// Leaves the state file, the pictures of the window and the downloads there.
+namespace tools.ride
+
+/// The files of the test instead of the person's clipboard, dialogs and browser.
+layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
+    fn keep(text: str) { let _ = try std.sys.write_text("$folder/state.json", text) }
+    fn copy(text: str) { let _ = try std.sys.write_text("$folder/clipboard", text) }
+    fn paste() -> Option<str> { try std.sys.Fs.read_text("$folder/clipboard") }
+    fn choose() -> Vec<str> { ["$folder/bild.png"] }
+    fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
+    fn browse(href: str) { let _ = try std.sys.write_text("$folder/browser", href) }
+    fn reveal(path: str) { let _ = try std.sys.write_text("$folder/revealed", path) }
+}
+
+bundle Needs = { ui.WindowHost, host.window.System, host.net.Pipes, std.sys.Clock, std.sys.Process, std.sys.Stdio }
+
+/// A thing to do or to wait for. It is tried after each turn until it works, for `PATIENCE_MS` at most.
+@derive(Show)
+enum Do {
+    Press { name: str }
+    Type { into: str, text: str }
+    /// Types into the conversation and presses Enter.
+    Write { text: str }
+    Menu { on: str }
+    /// Scrolls up until the screen says it.
+    Climb { until: str }
+    /// Until the screen says it, or no longer says it.
+    Says { text: str }
+    Silent { text: str }
+    Has { name: str }
+    /// Until every picture in sight is loaded.
+    Pictures
+    Shot { name: str }
+    Server { what: str }
+}
+
+const PATIENCE_MS: u64 = 10_000
+
+fn hello(i: u64) -> str { "Nummer $i" }
+
+const BOX: str = "Nachricht an #neue-fotos"
+
+/// Makes an account, a server and a channel, and talks in it, with the server gone for a while.
+fn first_life() -> Vec<Do> {
+    let out: Vec<Do> = [
+        .Has { name: "Anmelden" }, .Shot { name: "bild" }
+        .Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "till@example.org" }, .Type { into: "Anzeigename", text: "Till" }
+        .Type { into: "Benutzername", text: "till" }, .Type { into: "Passwort", text: "right horse" }, .Press { name: "Konto erstellen" }
+        .Says { text: "Du bist noch auf keinem Server" }, .Press { name: "Server erstellen" }, .Type { into: "Name des Servers", text: "Sofa" }, .Press { name: "Erstellen" }
+        .Press { name: "Textkanal erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }, .Press { name: "Erstellen" }, .Has { name: BOX.clone() }
+        .Write { text: "Hallo **zusammen**" }, .Says { text: "zusammen" }
+        .Write { text: "Zweite" }, .Menu { on: "Zweite" }, .Press { name: "Löschen" }, .Press { name: "Löschen" }, .Silent { text: "Zweite" }
+        .Press { name: "Datei anhängen" }, .Says { text: "bild.png" }, .Type { into: BOX.clone(), text: "Mit Bild" }, .Press { name: "Senden" }, .Pictures, .Shot { name: "picture" }
+    ]
+    for i in 1..=120 { out.push(.Write { text: hello(i) }) }
+    out.push(.Says { text: hello(120) })
+    for d in [Do.Server { what: "stop" }, .Says { text: "Keine Verbindung." }, .Write { text: "Von unterwegs" }, .Shot { name: "gone" }, .Server { what: "start" }, .Press { name: "Erneut verbinden" }, .Silent { text: "Keine Verbindung." }, .Silent { text: "Wartet auf die Verbindung" }] { out.push(d.clone()) }
+    out
+}
+
+/// The program started again: still signed in, and the old messages come as the list goes up.
+fn second_life() -> Vec<Do> {
+    [
+        .Press { name: "neue-fotos" }, .Says { text: "Von unterwegs" }, .Says { text: hello(120) }
+        .Climb { until: "Mit Bild" }, .Pictures, .Shot { name: "back" }
+        .Press { name: "Dein Konto" }, .Press { name: "Abmelden" }, .Has { name: "Anmelden" }
+    ]
+}
+
+fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Client, folder: str, d: Do) -> bool needs { Needs } {
+    let root: view view.Node = c.app.screen.root
+    let m: host.desk.Msg = match d {
+        .Says { text } => return root.words().contains(text)
+        .Silent { text } => return !root.words().contains(text)
+        .Has { name } => return app.play.control(root, name) != 0
+        .Pictures => return c.desk.needs(root).is_empty() && root.count(.Image) > 0
+        .Server { what } => {
+            let ran = try std.sys.run_bytes(std.sys.command("$folder/$what"), 1024)
+            return ran is .Ok(_)
+        }
+        .Shot { name } => {
+            let ok = false
+            let path = "${folder}/$name.png"
+            let _ = r.with_window(ui.app.MAIN) { mut win => { ok = win.screenshot(path) } }
+            return ok
+        }
+        .Press { name } => {
+            let id = app.play.control(root, name)
+            if id == 0 || root.at(id) is .Some(n) && (n.has(view.DISABLED) || n.has(view.BUSY)) { return false }
+            .Press { id }
+        }
+        .Type { into, text } => {
+            let id = app.play.control(root, into)
+            if id == 0 { return false }
+            .Edit { id, op: .Type { text: text.clone() } }
+        }
+        .Write { text } => {
+            let id = app.play.control(root, BOX)
+            if id == 0 { return false }
+            host.window.tell(mut r, mut c, .Edit { id, op: .Type { text: text.clone() } })
+            .Enter { id }
+        }
+        .Menu { on } => {
+            let hit = app.play.article(root, on)
+            if hit == 0 { return false }
+            let at = c.desk.rect_of(root, hit) ?? ui.Rect.zero()
+            let list = c.desk.rect_of(root, c.desk.flow.feed ?? 0) ?? ui.Rect.zero()
+            // A message has no menu before the server knows it.
+            host.window.tell(mut r, mut c, .Context { x: 200.0, y: at.y - list.y + 20.0 })
+            return c.app.screen.root.count(.Menu) > 0
+        }
+        .Climb { until } => {
+            if app.play.article(root, until) != 0 { return true }
+            host.window.tell(mut r, mut c, .Scroll { dy: -700.0 })
+            return false
+        }
+    }
+    host.window.tell(mut r, mut c, move m)
+    true
+}
+
+/// One run of the program. Answers whether all steps worked.
+fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>) -> bool needs { ui.WindowHost, host.net.Reach, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+    let start = std.sys.Clock.now()
+    let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: 1280, coarse: false, dark: true, language: "de-DE" }
+    let c = host.window.Client.new(at, host.window.read_kept("$folder/state.json"), move b, 800.0, folder)
+    let bells = host.window.Bells.new()?
+    let orders: std.sync.Channel<host.net.Order> = std.sync.Channel.new(0)
+    let line: std.sync.Channel<host.net.LineOrder> = std.sync.Channel.new(0)
+    let news: std.sync.Channel<host.net.News> = std.sync.Channel.new(0)
+    let next: u64 = 0
+    scope {
+        let net = fork { host.window.network(at, orders, line, news, bells) }
+        defer {
+            host.window.hang_up(orders, line, bells)
+            std.tasks.Task.join_ok(move net)
+        }
+        let r = ui.app.Runner.open_headless<ui.app.Main, host.desk.Msg>()
+        defer r.close()
+        host.desk.fonts(mut r)
+        r.set_idle_wait_ms(5)
+        let since = std.sys.Clock.now()
+        while next < steps.len() && std.sys.Clock.now() - since < PATIENCE_MS * 1_000_000 {
+            provide { Pretend(folder) } {
+                let _ = host.window.turn(mut r, mut c, orders, line, news, bells)
+                // A window that nobody sees does not wait for a bell.
+                host.window.tell(mut r, mut c, .Bell)
+                if done(mut r, mut c, folder, steps[next]) {
+                    next += 1
+                    since = std.sys.Clock.now()
+                } else { std.sys.Clock.sleep(std.time.millis(2)) }
+            }
+        }
+        if next < steps.len() {
+            let _ = provide { Pretend(folder) } { done(mut r, mut c, folder, .Shot { name: "failed" }) }
+            std.sys.Stdio.eprintln("FAILED: $name: ${steps[next]} within 10 seconds\n${c.app.screen.root.words()}")
+        }
+    }
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move line)
+    std.sync.Channel.release(move news)
+    let ok = next == steps.len()
+    if ok { std.sys.Stdio.eprintln("ok: $name (${steps.len()} steps, ${(std.sys.Clock.now() - start) / 1_000_000} ms)") }
+    ok
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() != 2 { return 2 }
+        let .Some(at) = host.net.Place.read(args[0]) else { return 2 }
+        let ok = try { live(at, args[1], "the desktop program at the real server", first_life())? && live(at, args[1], "the desktop program started again", second_life())? } catch { std.os.Errno { .. } => false }
+        if ok { 0 } else { 1 }
+    }
+}

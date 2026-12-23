@@ -70,9 +70,11 @@ pub fn Play.at(mut p: Play, id: u32, e: view.Event, text: str) {
 }
 
 /// The control with this name, whatever kind it is.
-pub fn Play.control(p: Play, name: str) -> u32 {
+pub fn Play.control(p: Play, name: str) -> u32 { app.play.control(p.app.screen.root, name) }
+
+pub fn control(root: view.Node, name: str) -> u32 {
     for kind in [view.Kind.Button, .Link, .Field, .Area, .FilePick, .Spoiler, .Mention] {
-        let id = p.app.screen.root.find(kind, name)
+        let id = root.find(kind, name)
         if id != 0 { return id }
     }
     0

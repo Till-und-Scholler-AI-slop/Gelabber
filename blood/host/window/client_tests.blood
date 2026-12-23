@@ -1,0 +1,68 @@
+/// The client between the window and the network, without either.
+namespace host.window
+
+fn start(kept: Kept) -> Client {
+    let c = Client.new(host.net.Place { host: "chat.example.org", port: 443, secure: true }, kept.clone(), app.play.begin_wide(), 800.0, "/tmp/downloads")
+    c.step(.Sized { w: 1280.0, h: 800.0 })
+    c
+}
+
+fn Client.step(mut c: Client, move m: host.desk.Msg, later: i64 = 0) {
+    let cmds = ui.Cmds.new<host.desk.Msg>()
+    provide { host.desk.TextHost.Fixed } { c.on(move m, app.play.NOW + later, mut cmds) }
+}
+
+fn Client.news(mut c: Client, move n: host.net.News) {
+    c.hear(move n, app.play.NOW)
+    c.step(.Bell)
+}
+
+/// The sessions of all connections so far.
+fn opened(c: Client) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in c.line { if o is .Open { token, .. } { out.push(token.clone()) } }
+    out
+}
+
+test "the session of the last time opens the connection, and news of an older connection is dropped" {
+    let c = start(Kept { address: "https://chat.example.org", token: "abc" })
+    assert opened(c) == ["abc"]
+    c.news(.Line { turn: 1, what: .Closed })
+    assert c.alarms.len() == 1
+    c.wind(5000)
+    let due = c.alarms[0].at
+    assert due > 5000
+    c.wind(9000)
+    assert c.alarms[0].at == due
+    let tag = c.alarms[0].tag.clone()
+    c.step(.Timer { tag }, 60_000)
+    assert opened(c) == ["abc", "abc"]
+    c.wind(70_000)
+    let watch = c.alarms[0].at
+    c.news(.Line { turn: 1, what: .Closed })
+    // A new pause would have started another alarm.
+    assert c.alarms.len() == 1 && c.alarms[0].at == watch
+}
+
+test "a new session is kept on the disk and used from then on" {
+    let c = start(Kept {})
+    c.news(.Answer { tag: "x", status: 200, body: "", token: .Some("new") })
+    assert c.kept.token == "new" && c.tasks.contains(.Keep)
+    c.news(.Line { turn: 1, what: .Closed })
+    let tag = c.alarms[0].tag.clone()
+    c.step(.Timer { tag }, 60_000)
+    assert opened(c) == ["", "new"]
+}
+
+test "what the state file holds comes back the same" {
+    let k = Kept { address: "https://chat.example.org", token: "abc", saved: [app.base.Saved { key: "look", value: "light" }] }
+    assert std.json.decode<Kept>(std.json.encode<Kept>(k))? == k
+}
+
+test "a link to a file of our server is downloaded with the session, any other opens in the browser" {
+    let c = start(Kept { token: "abc" })
+    c.step(.Open { href: "/api/files/7" })
+    assert c.orders.len() == 1 && c.orders[0] is .Download { href, token, folder } && href == "/api/files/7" && token == "abc" && folder == "/tmp/downloads"
+    c.step(.Open { href: "https://example.org/x" })
+    assert c.orders.len() == 1 && c.tasks.contains(.Browse { href: "https://example.org/x" })
+}

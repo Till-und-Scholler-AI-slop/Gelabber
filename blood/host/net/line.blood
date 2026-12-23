@@ -1,0 +1,126 @@
+/// The live connection. One thread holds it: it waits for the server and for orders at once.
+namespace host.net
+
+const SOCKET: u64 = 1
+const ORDERS: u64 = 2
+const DIAL_MS: u64 = 10_000
+const MS: u64 = 1_000_000
+
+/// Runs until `orders` closes. `hears` rings after an order was sent.
+pub fn hold_line(at: Place, orders: std.sync.Channel<LineOrder>, hears: Bell, news: std.sync.Channel<News>, bell: Bell) needs { Reach } {
+    // Both can only fail when the system has nothing left; the client then stays without a connection.
+    let opened = try std.sys.Poll.open()
+    let .Ok(poller) = move opened else { return }
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    if (try std.sys.Poll.register(mut poller, hears.hears, std.sys.Token { raw: ORDERS }, std.sys.Interest.of(.Readable))) is .Err(_) { return }
+    let roots = if at.secure { (try tls.TrustStore.system()).ok() ?? tls.TrustStore.new() } else { tls.TrustStore.new() }
+    let next: Option<LineOrder> = .None
+    while true {
+        let o = match std.mem.replace(mut next, .None) {
+            .Some(o) => o
+            .None => {
+                let got = try orders.recv()
+                let .Ok(o) = move got else { return }
+                o
+            }
+        }
+        if move o is .Open { turn, token } {
+            next = talk(at, roots, mut poller, turn, token, orders, hears, news, bell)
+            tell(news, bell, turn, .Closed)
+        }
+    }
+}
+
+fn tell(news: std.sync.Channel<News>, bell: Bell, turn: u64, move what: Line) needs { Pipes } {
+    let _ = news.try_send(.Line { turn, what: move what })
+    bell.ring()
+}
+
+/// One connection from its start to its end. Answers an order that came in between and is not for it.
+fn talk(at: Place, roots: tls.TrustStore, mut poller: std.sys.Poller, turn: u64, token: str, orders: std.sync.Channel<LineOrder>, hears: Bell, news: std.sync.Channel<News>, bell: Bell) -> Option<LineOrder> needs { Reach } {
+    let dialed = try dial(at, roots, mut poller, token)
+    let .Ok(c) = move dialed else { return .None }
+    defer c.abort()
+    tell(news, bell, turn, .Opened)
+    let events: Vec<std.sys.PollEvent> = []
+    while true {
+        // Whatever has arrived or waits decrypted in memory comes first.
+        while true {
+            let got = try c.next_event(std.sys.Clock.now() + MS)
+            match move got {
+                .Ok(.Some(.Message(.Text(text)))) => tell(news, bell, turn, .Text { text })
+                .Ok(.Some(.Closed(_))) => return .None
+                .Ok(.None) => return .None
+                .Ok(_) => {}
+                .Err(why) => {
+                    if why is .Transport(.Timeout {}) { break }
+                    return .None
+                }
+            }
+        }
+        hears.quiet()
+        while true {
+            let got = orders.try_recv()
+            match move got {
+                .Ok(.Say { text }) => { if (try c.send_text(text, std.sys.Clock.now() + DIAL_MS * MS)) is .Err(_) { return .None } }
+                .Ok(.Hang) => return .None
+                .Ok(o) => return .Some(move o)
+                .Err(.Empty) => break
+                .Err(.Closed) => return .None
+            }
+        }
+        events.clear()
+        if (try std.sys.Poll.wait(mut poller, mut events, .None)) is .Err(_) { return .None }
+    }
+    .None
+}
+
+fn dial(at: Place, roots: tls.TrustStore, mut poller: std.sys.Poller, token: str) -> http.WsConn needs { Reach } fails { http.WsConnError } {
+    let by = std.sys.Clock.now() + DIAL_MS * MS
+    let noise = random() catch { why => fail .Transport(why) }
+    let nonce: [u8; 16] = [0; 16]
+    for i in 0..16 { nonce[i] = noise[i] }
+    let cookie = "sid=$token"
+    let headers: Vec<(str, str)> = if token.is_empty() { [] } else { [("Cookie", cookie)] }
+    let client = http.WsClient.connect("${at.host}:${at.port}", "/api/socket", nonce, headers, .None, http.WsClientConfig { max_frame_bytes: 16 * 1024 * 1024, max_message_bytes: 16 * 1024 * 1024 }) catch { why => fail .Protocol(why) }
+    let socket = open(at, roots, mut poller, by) catch { why => fail .Transport(why) }
+    http.WsConn.from_socket(move socket, move client, by)?
+}
+
+fn random() -> [u8; 32] needs { std.sys.Random } fails { http.FetchError } {
+    let got = std.sys.Random.bytes(32) catch { _ => fail .Network { err: std.sys.io(.Other { code: 0 }, "random") } }
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32 { out[i] = got[i] }
+    out
+}
+
+fn open(at: Place, roots: tls.TrustStore, mut poller: std.sys.Poller, by: u64) -> http.Socket needs { Reach } fails { http.FetchError } {
+    let found = provide { http.DnsLookup } { http.HostLookup.resolve(at.host)? }
+    let seed = random()?
+    defer std.mem.volatile_zero(mut seed)
+    let last: http.FetchError = .NoAddress { host: at.host.clone() }
+    for address in found {
+        let .Some(.V4 { addr }) = http.parse_ip(address) else { continue }
+        let got = try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(addr), at.port), .Some(std.os.Timespec { sec: (DIAL_MS / 1000).to_i64(), nsec: 0 }))
+        match move got {
+            .Err(why) => last = .Network { err: why }
+            .Ok(fd) => {
+                std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: SOCKET }, std.sys.Interest.of(.Readable)) catch { why => {
+                    std.sys.Net.close_quiet(move fd)
+                    fail .Network { err: why }
+                } }
+                if !at.secure { return http.Socket.from_fd(move fd) catch { why => fail .Network { err: why } } }
+                let .Ok(name) = (try tls.ServerName.parse(at.host)) else {
+                    std.sys.Net.close_quiet(move fd)
+                    fail .NoAddress { host: at.host.clone() }
+                }
+                let hello = tls.io.Handshake.client_manual(tls.ClientConfig { server_name: name, roots: roots.clone(), alpn: ["http/1.1"] }, move fd, seed, std.sys.Clock.wall())
+                return http.Socket.handshake(move hello, by) catch {
+                    std.sys.IoError { kind, path } => fail .Network { err: std.sys.IoError { kind, path } }
+                    why => fail .Tls { err: why }
+                }
+            }
+        }
+    }
+    fail last
+}

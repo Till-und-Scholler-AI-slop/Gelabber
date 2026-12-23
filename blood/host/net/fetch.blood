@@ -1,0 +1,127 @@
+namespace host.net
+
+pub bundle Reach = { std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, Pipes }
+
+/// Pictures larger than this are not shown.
+const PICTURE_MOST: u64 = 64 * 1024 * 1024
+const DOWNLOAD_MOST: u64 = 1024 * 1024 * 1024
+const PIXELS_MOST: u64 = 40_000_000
+
+/// Does requests one after the other until `orders` closes. Several threads may share the orders.
+pub fn fetch(at: Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bell: Bell) needs { Reach } {
+    let policy = http.ClientFetchConfig { allow_http: !at.secure, allow_private_ips: true }
+    provide { http.DnsLookup, http.ClientFetch(policy) } {
+        while true {
+            let next = try orders.recv()
+            let .Ok(o) = move next else { return }
+            let _ = news.try_send(match move o {
+                .Ask { tag, method, path, token, body } => {
+                    let r = request(at, if method == "GET" { .Get } else { .Post }, path, token)
+                    ask(if method == "GET" { move r } else { r.with_json_body(body) }, move tag)
+                }
+                .Upload { tag, from, path, token } => {
+                    let bytes = try std.sys.Fs.read(from)
+                    match move bytes {
+                        .Ok(b) => {
+                            let kind = kind_of(from)
+                            let r = request(at, .Post, path, token).with_bytes_body(move b)
+                            let typed = try r.with_header("Content-Type", kind)
+                            ask(if move typed is .Ok(good) { move good } else { request(at, .Post, path, token) }, move tag)
+                        }
+                        .Err(_) => .Answer { tag: move tag, status: 0, body: "", token: .None }
+                    }
+                }
+                .Download { href, token, folder } => .Downloaded { path: download(at, href, token, folder) }
+                .Picture { href, token } => {
+                    let picture = load(at, href, token)
+                    .Picture { href: move href, picture: move picture }
+                }
+            })
+            bell.ring()
+        }
+    }
+}
+
+fn request(at: Place, method: http.Method, path: str, token: str) -> http.ClientRequest {
+    let r = http.ClientRequest.new(method, "${at.address()}$path")
+    if token.is_empty() { return r }
+    // A cookie from our own store, so it always fits into a header.
+    let signed = try r.with_header("Cookie", "sid=$token")
+    if move signed is .Ok(good) { move good } else { request(at, method, path, "") }
+}
+
+const PATIENCE: http.ClientTimeout = http.ClientTimeout { connect_ms: 10_000, headers_ms: 600_000, total_ms: 600_000, idle_ms: 60_000 }
+
+fn ask(move r: http.ClientRequest, move tag: str) -> News needs { http.Client } {
+    r = r.with_timeout(PATIENCE)
+    let got = try http.Client.execute(r)
+    match got {
+        .Ok(a) => {
+            let set: Option<str> = .None
+            if a.header("Set-Cookie") is .Some(c) { set = session(c) }
+            .Answer { tag, status: a.status.to_i64(), body: std.text.from_utf8_lossy(a.body.view_of()), token: set }
+        }
+        .Err(_) => .Answer { tag, status: 0, body: "", token: .None }
+    }
+}
+
+/// The value of the session cookie in a `Set-Cookie` line.
+fn session(line: str) -> Option<str> {
+    if !line.starts_with("sid=") { return .None }
+    let end = line.find(";") ?? line.len()
+    .Some(line[4..end].clone())
+}
+
+fn load(at: Place, href: str, token: str) -> Option<image.Image> needs { http.Client } {
+    let got = try http.Client.execute(request(at, .Get, href, token).with_max_response_bytes(PICTURE_MOST))
+    let .Ok(a) = got else { return .None }
+    if a.status != 200 { return .None }
+    (try image.decode(a.body.view_of(), image.Caps { max_pixels: PIXELS_MOST })).ok()
+}
+
+/// The server looks into the file itself; this is only our guess.
+pub fn kind_of(path: str) -> str {
+    let low = std.text.lower(path)
+    for (ending, kind) in [(".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".gif", "image/gif"), (".webp", "image/webp"), (".pdf", "application/pdf"), (".txt", "text/plain"), (".mp4", "video/mp4")] {
+        if low.ends_with(ending) { return kind.clone() }
+    }
+    "application/octet-stream"
+}
+
+fn download(at: Place, href: str, token: str, folder: str) -> Option<str> needs { http.Client, std.sys.Fs } {
+    let got = try http.Client.execute(request(at, .Get, href, token).with_timeout(PATIENCE).with_max_response_bytes(DOWNLOAD_MOST))
+    let .Ok(a) = got else { return .None }
+    if a.status != 200 { return .None }
+    let name = file_name(a.header("Content-Disposition") ?? "")
+    for i in 0..1000 {
+        let path = if i == 0 { "$folder/$name" } else { "$folder/$i-$name" }
+        let made = try std.sys.Fs.open(path, .CreateNew)
+        let .Ok(fd) = move made else { continue }
+        let kept = try std.sys.Fs.write_all(fd, a.body.view_of())
+        std.sys.Fs.close_quiet(move fd)
+        return if kept is .Ok(_) { .Some(path) } else { .None }
+    }
+    .None
+}
+
+/// The name a file gets here. The server only suggests it: no folders, no hidden files.
+fn file_name(line: str) -> str {
+    let mark = "filename*=UTF-8\'\'"
+    let name = ""
+    if (try line.find(mark)) is .Ok(i) { std.enc.push_percent_decode_lossy(mut name, line[i + mark.len()..]) }
+    let out = ""
+    for c in name.chars() { if c >= 32 && c != 127 && c != 0x2F && c != 0x5C && c != 0x3A && !(out.is_empty() && c == 0x2E) { std.text.push_char(mut out, c) } }
+    if out.is_empty() { "Datei" } else { out }
+}
+
+test "a download cannot leave its folder or hide" {
+    assert file_name("attachment; filename*=UTF-8\'\'K%C3%A4se.gif") == "Käse.gif"
+    assert file_name("attachment; filename*=UTF-8\'\'..%2F..%2F.profile") == "profile"
+    assert file_name("attachment") == "Datei"
+}
+
+test "the session is read from the cookie line of the server" {
+    assert session("sid=abc; Path=/; HttpOnly") == .Some("abc")
+    assert session("sid=; Max-Age=0") == .Some("")
+    assert session("other=1") is .None
+}

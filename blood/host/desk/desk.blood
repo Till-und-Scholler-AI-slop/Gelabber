@@ -33,6 +33,9 @@ pub enum Msg {
     ChooseEnd { last: bool }
     /// Somebody chose or dropped files; `json` is what `view.Event.Files` brings.
     Files { id: u32, json: str }
+    /// For the program around the window: something came from another thread, or a timer went off.
+    Bell
+    Timer { tag: str }
 }
 
 /// What the window asks of the system around it.
@@ -376,6 +379,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.opener = d.flow.feed ?? 0
             let _ = a.act(now, hit, .Context, "")
         }
+        .Bell | .Timer { .. } => return
         .Choose { by } => d.choose(a.screen.root, by)
         .ChooseEnd { last } => d.choose_end(a.screen.root, last)
         .Files { id, json } => {
