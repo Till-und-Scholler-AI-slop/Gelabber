@@ -16,6 +16,7 @@ import { render } from "vitest-browser-react";
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import { setLocale } from "../i18n/locale.ts";
+import { useToasts } from "../components/toasts.ts";
 import { serverKeys } from "../servers/queries.ts";
 import {
   emojiTitleSubscribersForTests,
@@ -275,4 +276,41 @@ it("hides a code block in a spoiler, its colours too, until the click (GEL-112)"
   await expect
     .element(page.getByRole("button", { name: "Kopieren" }))
     .toBeVisible();
+});
+
+describe("inline code (GEL-343)", () => {
+  const press = (target: Element, pointerType: string) => {
+    target.dispatchEvent(
+      new PointerEvent("pointerdown", { pointerType, bubbles: true }),
+    );
+    (target as HTMLElement).click();
+  };
+  let writeText: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    useToasts.setState({ toasts: [] });
+    writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is copied by a finger's tap, not by a click", async () => {
+    const screen = await render(<MessageContent content="Nimm `npm test`" />);
+    const code = screen.getByText("npm test").element();
+    press(code, "mouse");
+    expect(writeText).not.toHaveBeenCalled();
+    press(code, "touch");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("npm test");
+    await expect
+      .poll(() => useToasts.getState().toasts.map((toast) => toast.message))
+      .toEqual(["Kopiert"]);
+  });
+
+  it("in a spoiler is copied only once it is revealed", async () => {
+    const screen = await render(<MessageContent content="||`geheim`||" />);
+    // The browser gives a tap on inert content to the spoiler around it.
+    const spoiler = screen.getByRole("button", { name: "Spoiler anzeigen" });
+    press(spoiler.element(), "touch");
+    expect(writeText).not.toHaveBeenCalled();
+    press(screen.getByText("geheim").element(), "touch");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("geheim");
+  });
 });

@@ -1456,6 +1456,16 @@ video.lr-preview-media {
     -webkit-user-select: text;
     user-select: text;
   }
+  /* The time opens its date by a tap (MessageTime.tsx): room for a finger,
+     short of the line under it. */
+  .lr-message-time {
+    position: relative;
+  }
+  .lr-message-time::after {
+    content: "";
+    position: absolute;
+    inset: -10px -10px -4px -6px;
+  }
 }
 
 /* The actions menu (MessageActionSheet.tsx): a popover at "Mehr", a bottom
@@ -1493,7 +1503,11 @@ video.lr-preview-media {
   background: var(--lr-selected);
 }
 .lr-message-menu-address {
-  padding: 4px 10px 8px;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  margin: 4px 10px 8px;
   font: var(--lr-type-meta);
   color: var(--lr-muted);
   overflow-wrap: anywhere;

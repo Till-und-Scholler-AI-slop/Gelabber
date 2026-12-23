@@ -6,7 +6,7 @@ import { formatDate } from "../i18n/format.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { removePreviews } from "../messages/api.ts";
 import { confirmLeaving } from "../messages/externalLinks.tsx";
-import { linkFileName } from "../messages/previews.ts";
+import { hostOf, linkFileName } from "../messages/previews.ts";
 import { useSpoilersShown } from "../messages/spoilers.ts";
 import {
   asPreviewList,
@@ -65,14 +65,6 @@ export function LinkPreviews({
       })}
     </div>
   );
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
 }
 
 /** The card of a link in a spoiler (GEL-112): nothing of the page, and
@@ -210,6 +202,7 @@ export function PreviewPicture({ preview, onRemove }: CardProps) {
       <button
         type="button"
         className={`lr-preview-picture-button${animated ? " is-animated" : ""}`}
+        data-picture={image.url}
         {...control}
       >
         {/* Paused, it stays laid out: a lazy picture without a box would
@@ -431,6 +424,7 @@ function PageImages({
       key={image.url}
       type="button"
       className={many ? "lr-preview-tile" : "lr-preview-image"}
+      data-picture={image.url}
       aria-label={
         many
           ? t("preview.enlargeNthLabel", {

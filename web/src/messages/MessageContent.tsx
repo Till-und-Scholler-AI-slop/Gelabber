@@ -13,13 +13,15 @@ import { ChannelMention } from "../components/ChannelMention.tsx";
 import { TimeMention } from "../components/TimeMention.tsx";
 import { CopyLabel } from "../components/ui/CopyButton.tsx";
 import { COPIED_MS, useCopied } from "../components/ui/useCopied.ts";
-import { useT } from "../i18n/catalog.ts";
+import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import { useServerEmoji } from "../components/serverEmojiContext.ts";
 import type { ServerEmoji } from "../servers/types.ts";
+import { fingerTap } from "../components/fingerTap.ts";
 import { isPlainClick } from "../components/plainClick.ts";
+import { notify, notifyError } from "../components/toasts.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { ownOrigin, parseAppLink } from "./appLinks.ts";
 import { useOpenInApp } from "./useOpenInApp.ts";
@@ -325,7 +327,12 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
         );
       case "code":
         return (
-          <code key={key} className="lr-md-code">
+          <code
+            key={key}
+            className="lr-md-code"
+            data-tap={ctx.interactive || undefined}
+            {...(ctx.interactive && fingerTap(copyCode))}
+          >
             {node.text}
           </code>
         );
@@ -391,6 +398,14 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
         );
     }
   });
+}
+
+/** Inline code has no button to copy it, as a code block does. In a dialog
+ * its text can be selected, and the toast would lie under it. */
+async function copyCode(code: HTMLElement) {
+  if (code.closest("dialog")) return;
+  if (await copyText(code.textContent)) notify(translate(common, "copied"));
+  else notifyError(new Error(translate(chat, "content.copyFailed")));
 }
 
 /** Where a link whose text names another address really goes. */

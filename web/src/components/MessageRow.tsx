@@ -145,8 +145,9 @@ import { PollCard } from "./PollCard.tsx";
 import { SystemLine } from "./SystemLine.tsx";
 import { openForward } from "./forwardTarget.ts";
 import { copyLink } from "./copyLink.ts";
-import { imageActions } from "./imageActions.ts";
-import { lightboxImage } from "./lightboxImage.ts";
+import { imageActions, type ImageActions } from "./imageActions.ts";
+import { MessageTime } from "./MessageTime.tsx";
+import { attachedPicture, pressedOn } from "./pressedOn.ts";
 import { OpenViewer, type Viewed } from "./openViewer.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { useFoldedQuote } from "../blocks/quotes.ts";
@@ -159,7 +160,7 @@ import { common } from "../i18n/catalogs/common.ts";
 
 /** What a double tap leaves alone: it has a meaning of its own there. */
 const TAPPED =
-  "a, button, input, textarea, video, audio, img:not(.lr-server-emoji)";
+  "a, button, input, textarea, video, audio, img:not(.lr-server-emoji), [data-tap]";
 
 type MessageRowProps = {
   message: Message;
@@ -433,23 +434,27 @@ function MessageRowContent({
   const moreButton = useRef<HTMLButtonElement>(null);
   // The actions menu, at the "Mehr" button or for the whole row (sheet).
   const [menu, setMenu] = useState<"more" | "row" | null>(null);
-  /** What was pressed: a link's address, a picture's attachment id. */
-  const [menuOn, setMenuOn] = useState<{ link?: string; image?: string }>({});
+  /** What it was opened on, and whether a finger did. */
+  const [menuOn, setMenuOn] = useState<{
+    held?: boolean;
+    link?: string;
+    image?: ImageActions;
+  }>({});
   const [gesture] = useState(() =>
-    longPressGesture(({ link, image }) => {
+    longPressGesture(({ on }) => {
       navigator.vibrate?.(10);
       swallowNextClick();
-      setMenuOn({ link, image });
+      setMenuOn({
+        held: true,
+        link: on?.link,
+        image: on?.image && imageActions(on.image),
+      });
       setMenu("row");
     }),
-  );
-  const menuPicture = message.attachments?.find(
-    (attachment) => attachment.id === menuOn.image,
   );
   const reaction = useReaction(message, canReact);
 
   const when = formatWhen(message.created_at);
-  const fullWhen = formatFull(message.created_at);
   const error =
     editing && normaliseContent(draft) ? validateContent(wireDraft) : null;
   // A `tmp:` row is being sent until its attempt says otherwise.
@@ -622,8 +627,6 @@ function MessageRowContent({
     .filter((entry) => entry.mine)
     .map((entry) => entry.emoji);
 
-  const pictureAt = (target: EventTarget) =>
-    (target as Element).closest<HTMLElement>("[data-picture]")?.dataset.picture;
   // A finger held on the row opens the sheet; a right click the menu, on an
   // attached picture with its own entries (GEL-132). A link, any other
   // picture and selected text keep the browser's.
@@ -712,10 +715,7 @@ function MessageRowContent({
           else taps.down({ ...touch, at: event.timeStamp });
           gesture.down({
             ...touch,
-            link: (event.target as Element).closest<HTMLAnchorElement>(
-              "a.lr-md-link[title]",
-            )?.title,
-            image: pictureAt(event.target),
+            on: pressedOn(event.target as Element, message),
           });
         },
         onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
@@ -749,7 +749,7 @@ function MessageRowContent({
             event.preventDefault();
             return;
           }
-          const image = pictureAt(event.target);
+          const image = attachedPicture(event.target as Element, message);
           if (
             !image &&
             ((event.target as Element).closest(
@@ -759,7 +759,7 @@ function MessageRowContent({
           )
             return;
           event.preventDefault();
-          setMenuOn({ image });
+          setMenuOn({ image: image && imageActions(image) });
           setMenu("more");
         },
       }
@@ -847,8 +847,7 @@ function MessageRowContent({
       anchor={menu === "row" ? rowRef : moreButton}
       author={shownAuthor}
       actions={menuActions}
-      link={menuOn.link}
-      image={menuPicture && imageActions(lightboxImage(menuPicture))}
+      {...menuOn}
       mine={myReactions}
     />
   ) : null;
@@ -964,9 +963,9 @@ function MessageRowContent({
         {savedMark}
         <span className="lr-message-gutter" aria-hidden="true">
           {sendState ? null : (
-            <time dateTime={message.created_at} title={fullWhen}>
+            <MessageTime at={message.created_at}>
               {formatClock(message.created_at)}
-            </time>
+            </MessageTime>
           )}
         </span>
         <div className="min-w-0 flex-1">
@@ -1062,13 +1061,9 @@ function MessageRowContent({
           ) : null}
           <span id={whenId} className="contents">
             {status ?? (
-              <time
-                dateTime={message.created_at}
-                title={fullWhen}
-                className="lr-message-time"
-              >
+              <MessageTime at={message.created_at} className="lr-message-time">
                 {when}
-              </time>
+              </MessageTime>
             )}
           </span>
         </div>
@@ -1465,9 +1460,7 @@ function ForwardHeader({ forward }: { forward: Forward }) {
           ? ` · ${origin.server_id ? `#${starterName(origin.channel_name ?? "", origin.channel_starter_key)}` : t("forward.dm")}`
           : null}
         {" · "}
-        <time dateTime={created_at} title={formatFull(created_at)}>
-          {formatWhen(created_at)}
-        </time>
+        <MessageTime at={created_at}>{formatWhen(created_at)}</MessageTime>
       </span>
       {origin ? (
         <button

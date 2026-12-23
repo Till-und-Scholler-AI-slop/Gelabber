@@ -1,8 +1,18 @@
-import type { ReactNode, RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
-import { useT } from "../i18n/catalog.ts";
+import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { openLink } from "../messages/externalLinks.tsx";
+import { useOpenInApp } from "../messages/useOpenInApp.ts";
+import { copyAddress } from "./copyLink.ts";
 import {
   BanIcon,
   BookmarkIcon,
@@ -17,12 +27,13 @@ import {
   PinIcon,
   PlusIcon,
   ReplyIcon,
+  ShareIcon,
   ShieldIcon,
   SmileIcon,
   TrashIcon,
   UnreadIcon,
 } from "./Icons.tsx";
-import type { Copied, ImageActions } from "./imageActions.ts";
+import type { Copied, ImageActions, Share } from "./imageActions.ts";
 import { moveFocus } from "./menuKeys.ts";
 import { notify, notifyError } from "./toasts.ts";
 import { Popover } from "./ui/Popover.tsx";
@@ -74,23 +85,66 @@ export type MessageActions = {
 const toast = ({ text, failed }: Copied) =>
   failed ? notifyError(new Error(text)) : notify(text);
 
+/** "Teilen…". The menu stays open while the picture loads: the entry says so,
+ * and that the browser wants another tap. Closing it calls the sharing off. */
+function ShareEntry({ share, onDone }: { share: Share; onDone: () => void }) {
+  const t = useT(chat);
+  const [state, setState] = useState<"ready" | "loading" | "again">("ready");
+  const sharing = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const running = sharing;
+    return () => running.current?.abort();
+  }, []);
+  const run = async () => {
+    if (state === "loading") return;
+    const { signal } = (sharing.current = new AbortController());
+    setState("loading");
+    const shared = await share(signal);
+    if (signal.aborted) return;
+    if (shared === "again") return setState("again");
+    onDone();
+    if (shared === "failed")
+      notifyError(new Error(translate(chat, "image.shareFailed")));
+  };
+  const label = {
+    ready: "image.share",
+    loading: "image.shareLoading",
+    again: "image.shareAgain",
+  } as const;
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="lr-message-menu-item"
+      aria-disabled={state === "loading" || undefined}
+      onClick={() => void run()}
+    >
+      <ShareIcon size={18} />
+      <span aria-live="polite">{t(label[state])}</span>
+    </button>
+  );
+}
+
 /**
  * The entries: a row of quick reactions, what the pressed picture offers
  * (`image`, GEL-132), then reply, forward, edit, view the reactions, copy
  * the text and the link, pin, save, remind, mark unread, then flag, report,
  * ban the author and delete last. `mine` marks the reactions the viewer
- * already gave; picking one of those takes it back. `link` is where the
- * pressed link goes whose text is its own (GEL-333). Every entry closes the
- * menu through `onDone`.
+ * already gave; picking one of those takes it back. `held`: a finger opened
+ * the menu (GEL-343). What it was on then comes first, the picture before
+ * the `link` it stands for, and a picture can be shared. Every entry closes
+ * the menu through `onDone`.
  */
 export function MessageActionItems({
   actions,
+  held = false,
   link,
   image,
   mine = [],
   onDone,
 }: {
   actions: MessageActions;
+  held?: boolean;
   link?: string;
   image?: ImageActions;
   mine?: readonly string[];
@@ -98,6 +152,8 @@ export function MessageActionItems({
 }) {
   const t = useT(chat);
   const tc = useT(common);
+  const openInApp = useOpenInApp();
+  const addressId = useId();
   const run = (action: (() => void) | undefined) => () => {
     onDone();
     action?.();
@@ -120,9 +176,53 @@ export function MessageActionItems({
         {label}
       </button>
     ) : null;
+  const pressed =
+    image || link ? (
+      <>
+        {image ? (
+          <>
+            {row(
+              t("image.copy"),
+              <CopyIcon size={18} />,
+              image.copy && (() => void image.copy?.().then(toast)),
+            )}
+            {row(
+              t("link.copy"),
+              <LinkIcon size={18} />,
+              image.copyLink && (() => void image.copyLink?.().then(toast)),
+            )}
+            {row(
+              t("lightbox.openOriginal"),
+              <ExternalIcon size={18} />,
+              image.open,
+            )}
+            {row(t("image.save"), <DownloadIcon size={18} />, image.save)}
+            {held && image.share ? (
+              <ShareEntry share={image.share} onDone={onDone} />
+            ) : null}
+          </>
+        ) : null}
+        {link ? (
+          <div role="group" aria-labelledby={addressId}>
+            <p id={addressId} className="lr-message-menu-address">
+              {link}
+            </p>
+            {row(
+              t("link.copy"),
+              <LinkIcon size={18} />,
+              () => void copyAddress(link),
+            )}
+            {row(t("link.open"), <ExternalIcon size={18} />, () =>
+              openLink(link, openInApp),
+            )}
+          </div>
+        ) : null}
+        <hr className="lr-message-menu-divider" />
+      </>
+    ) : null;
   return (
     <div className="lr-message-menu" onKeyDown={moveFocus}>
-      {link ? <p className="lr-message-menu-address">{link}</p> : null}
+      {held ? pressed : null}
       {actions.react ? (
         <div
           className="lr-message-menu-reactions"
@@ -162,27 +262,7 @@ export function MessageActionItems({
           ) : null}
         </div>
       ) : null}
-      {image ? (
-        <>
-          {row(
-            t("image.copy"),
-            <CopyIcon size={18} />,
-            image.copy && (() => void image.copy?.().then(toast)),
-          )}
-          {row(
-            t("link.copy"),
-            <LinkIcon size={18} />,
-            image.copyLink && (() => void image.copyLink?.().then(toast)),
-          )}
-          {row(
-            t("lightbox.openOriginal"),
-            <ExternalIcon size={18} />,
-            image.open,
-          )}
-          {row(t("image.save"), <DownloadIcon size={18} />, image.save)}
-          <hr className="lr-message-menu-divider" />
-        </>
-      ) : null}
+      {held ? null : pressed}
       {row(
         t("row.reply"),
         <ReplyIcon size={18} />,
@@ -198,7 +278,7 @@ export function MessageActionItems({
       )}
       {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
       {row(
-        image ? t("menu.copyMessageLink") : t("link.copy"),
+        image || link ? t("menu.copyMessageLink") : t("link.copy"),
         <LinkIcon size={18} />,
         actions.copyLink,
       )}
@@ -255,6 +335,7 @@ export function MessageActionSheet({
   anchor,
   author,
   actions,
+  held,
   link,
   image,
   mine,
@@ -264,6 +345,7 @@ export function MessageActionSheet({
   anchor: RefObject<HTMLElement | null>;
   author: string;
   actions: MessageActions;
+  held?: boolean;
   link?: string;
   image?: ImageActions;
   mine?: readonly string[];
@@ -281,6 +363,7 @@ export function MessageActionSheet({
     >
       <MessageActionItems
         actions={actions}
+        held={held}
         link={link}
         image={image}
         mine={mine}
