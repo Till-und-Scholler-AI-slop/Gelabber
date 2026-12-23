@@ -1,0 +1,35 @@
+/// The paper that lets a client into a call: who, where, what they may do and until when, signed
+/// with a key that only the server process knows.
+namespace media.wire
+
+/// What a ticket says. `until_ns` is the clock of the server process.
+@derive(Eq, Show, std.Json)
+pub struct Ticket {
+    pub seat: model.Seat
+    pub rights: model.Call.Rights
+    pub until_ns: u64
+}
+
+/// Signs tickets. A new process has a new key, which ends all old tickets.
+pub struct Signer { priv key: Vec<u8> }
+
+pub fn Signer.new() -> Signer needs { std.sys.Random } fails { std.os.Errno } {
+    Signer { key: std.sys.Random.bytes(32)? }
+}
+
+priv fn Signer.mark(s: Signer, body: str) -> str { std.enc.base64_str(std.crypto.hmac_sha256(s.key, body), std.enc.Base64.UrlNoPad) }
+
+pub fn Signer.sign(s: Signer, t: Ticket) -> str {
+    let body = std.enc.base64_str(std.json.encode(t), std.enc.Base64.UrlNoPad)
+    "$body.${s.mark(body)}"
+}
+
+/// What `text` says, if this process signed it. It may be too old; the reader decides what then.
+pub fn Signer.read(s: Signer, text: str) -> Option<Ticket> {
+    let dot = text.find(".") ?? return .None
+    let body = text[0..dot]
+    if !std.crypto.ct_eq(s.mark(body), text[dot + 1..text.len()]) { return .None }
+    let raw = std.enc.base64_decode_vec(body, std.enc.Base64.UrlNoPad) ?? return .None
+    let json = std.bytes.to_str(raw) ?? return .None
+    .Some(std.json.decode<Ticket>(json) ?? return .None)
+}

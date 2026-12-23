@@ -1,0 +1,74 @@
+/// Calls: seats, what a seat may do, and what the call engine tells the main server.
+///
+/// The main server decides who may join. It has a ticket made, gives it to the client in a `Join`,
+/// and hears through `Call.News` what happens in the call.
+namespace model
+
+/// Seats in one call. The next person hears that it is full.
+pub const CALL_SEATS_MOST: u64 = 256
+/// A ticket has to be used within this time. After that it is only the key of the seat it opened.
+pub const CALL_TICKET_LASTS_MS: u64 = 30_000
+
+/// One device of one person in one call. The main server names it; a new ticket is a new seat.
+@derive(Eq, Hash, Show, std.Json)
+pub struct Seat {
+    id: Id<Seat>
+    room: Id<Room>
+    user: Id<User>
+}
+
+/// What a seat may do. It can change while the call goes on.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Call.Rights {
+    hear: bool = true
+    speak: bool = true
+    camera: bool = true
+    live: bool = true
+}
+
+/// What a client needs to reach the call.
+@derive(Eq, Show, std.Json)
+pub struct Call.Join {
+    ticket: str
+    /// Port for QUIC and WebTransport, on the host the client reached the server under.
+    udp: u16
+    /// SHA-256 of the certificates that count now, in base64, for `serverCertificateHashes`.
+    hashes: Vec<str>
+    /// The same certificates as PEM, for a client that brings its own TLS.
+    certificates: str
+}
+
+/// Why a seat is empty again.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Call.Why {
+    Left
+    /// Nothing was heard from the device any more.
+    Lost
+    /// The main server took the seat back.
+    Removed
+    /// The ticket was used up, too old, or not ours. The client asks the main server for a new one.
+    Ticket
+    Full
+    /// The client speaks another version and has to load anew.
+    Outdated
+    /// The server stops.
+    Closing
+}
+
+/// What happens in calls, for everybody outside them.
+@derive(Eq, Show, std.Json)
+pub enum Call.News {
+    Joined(Seat)
+    Left { seat: Seat, why: Call.Why }
+    Speaks { seat: Seat, on: bool }
+    /// What a person shows and how they set their sound.
+    Changed { seat: Seat, now: Call.State }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Call.State {
+    muted: bool = false
+    deafened: bool = false
+    camera: bool = false
+    live: bool = false
+}

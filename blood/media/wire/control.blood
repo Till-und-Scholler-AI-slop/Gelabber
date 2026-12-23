@@ -1,0 +1,103 @@
+/// What client and server say to each other besides sound and pictures.
+namespace media.wire
+
+/// Goes up when an older client could misread the server.
+pub const VERSION: u32 = 1
+
+/// A client has two connections, so that a picture can never hold up a word. The one for sound
+/// carries nothing else. If it is missing, everything travels on `Main`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Lane { Main, Sound }
+
+/// How large a viewer shows a picture.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Size { Off, Small, Large }
+
+/// A picture somebody offers. The small one has the same shape.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Offer {
+    pub width: u32
+    pub height: u32
+    /// A Live can bring the sound of what it shows.
+    pub sound: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub enum ToServer {
+    /// First object on each connection, also when it replaces a broken one.
+    Hello { version: u32, ticket: str, lane: Lane }
+    Set { muted: bool, deafened: bool }
+    /// Starts, changes or ends a picture.
+    Share { source: Source, offer: Option<Offer> }
+    /// The size a viewer needs for the tile it shows.
+    Want { seat: u16, source: Source, size: Size }
+    /// How much of the voice of `seat` got lost on the whole way, in thousandths.
+    Missing { seat: u16, permille: u64 }
+    Leave
+}
+
+/// Somebody in the call as the others see them.
+@derive(Eq, Show, std.Json)
+pub struct Person {
+    pub seat: u16
+    pub user: model.Id<model.User>
+    pub muted: bool = false
+    pub deafened: bool = false
+    pub speaks: bool = false
+    pub camera: Option<Offer> = .None
+    pub live: Option<Offer> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub enum ToClient {
+    /// The client's own seat number, and everybody else.
+    Welcome { seat: u16, rights: model.Call.Rights, people: Vec<Person> }
+    /// Somebody came or changed.
+    Person(Person)
+    Gone { seat: u16 }
+    Speaks { seat: u16, on: bool }
+    Rights(model.Call.Rights)
+    /// Which sizes of the client's own picture anybody looks at.
+    Send { source: Source, small: bool, large: bool }
+    /// Whether each packet of the client's voice should carry the one before it again.
+    Repeat { on: bool }
+    /// The last word on a connection.
+    Bye { why: model.Call.Why }
+}
+
+/// One control object. `seq` counts them on each connection from 0.
+pub fn write_control<T: std.Json>(seq: u32, message: T) -> std.bytes.Bytes {
+    let b = Header { kind: .Control, seq }.alone()
+    b.push_str(std.json.encode(message))
+    b
+}
+
+pub fn read_control<T: std.Json>(object: [u8]) -> Option<T> {
+    if object.len() <= HEADER_LEN || object.len() > CONTROL_MOST { return .None }
+    let text = std.bytes.to_str(object[HEADER_LEN..object.len()]) ?? return .None
+    .Some(std.json.decode<T>(text) ?? return .None)
+}
+
+/// Puts control objects back into the order they were sent in.
+pub struct InOrder {
+    priv next: u32 = 0
+    priv early: Map<u32, std.bytes.Bytes> = Map.new()
+}
+
+/// Objects that may wait for an earlier one. A sender further ahead is broken.
+priv const EARLY_MOST: u64 = 64
+
+/// Takes one object and answers those whose turn it is, oldest first.
+pub fn InOrder.put(mut o: InOrder, seq: u32, object: [u8]) -> Vec<std.bytes.Bytes> {
+    let ready: Vec<std.bytes.Bytes> = []
+    if seq < o.next || o.early.len() >= EARLY_MOST { return ready }
+    let copy = std.bytes.Bytes.with_capacity(object.len())
+    copy.push_bytes(object)
+    o.early.insert(seq, move copy)
+    while o.early.remove(o.next) is .Some(b) {
+        ready.push(b)
+        if o.next == std.u32.MAX { break }
+        o.next += 1
+    }
+    ready
+}
