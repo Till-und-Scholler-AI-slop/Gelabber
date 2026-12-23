@@ -55,6 +55,7 @@ import { asForward, asGif, asPreviewList, asReply } from "../messages/types.ts";
 import { conversationPath, shareLink } from "../messages/appLinks.ts";
 import { useOpenInApp } from "../messages/useOpenInApp.ts";
 import { plainLine, pollLine } from "../messages/system.ts";
+import { useLocale } from "../i18n/locale.ts";
 import { spokenExcerpt } from "../messages/excerpt.ts";
 import {
   attachmentLabel,
@@ -274,10 +275,13 @@ function MessageRowContent({
   const serverEmoji = useServerEmoji();
   const mentioned = !mine && mentionsMe(message, me);
   const renderMention = useMentionRenderer(message);
+  // Its words and times are in the language and on the clock it was made in.
+  const { locale, timeFormat } = useLocale();
   const excerpt = useMemo(
     () =>
       spokenExcerpt(message, { members, roles, channels, emoji: serverEmoji }),
-    [message, members, roles, channels, serverEmoji],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `locale` and `timeFormat` remake it
+    [message, members, roles, channels, serverEmoji, locale, timeFormat],
   );
   // Kept by message id outside the row (editDrafts.ts): the row unmounts
   // when it scrolls out of the virtual window.

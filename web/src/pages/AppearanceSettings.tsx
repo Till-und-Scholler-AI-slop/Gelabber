@@ -9,12 +9,19 @@ import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
-import { changeAccountLocale } from "../i18n/account.ts";
+import { changeAccountLocale, changeTimeFormat } from "../i18n/account.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { language } from "../i18n/catalogs/language.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
-import { LOCALES, useCurrentLocale } from "../i18n/locale.ts";
+import { formatTime } from "../i18n/format.ts";
+import {
+  currentTimeFormat,
+  isTimeFormat,
+  LOCALES,
+  TIME_FORMATS,
+  useCurrentLocale,
+} from "../i18n/locale.ts";
 import { useDrawnScale } from "../interface/drawnScale.ts";
 import {
   APP_ICONS,
@@ -91,14 +98,22 @@ function ModeSwatch({ id }: { id: "light" | "dark" | "system" }) {
   );
 }
 
+/** An afternoon, whose hour tells the two clocks apart. */
+const EXAMPLE_TIME = new Date(2026, 0, 1, 14, 30);
+
 /**
- * The account's language. Each option is named in its own language, with
- * its name in the interface's language below when that differs.
+ * The account's language and time format. Each language is named in itself,
+ * with its name in the interface's language below when that differs.
  */
 function LanguageSettings() {
   const t = useT(language);
   const locale = useCurrentLocale();
   const status = useInlineStatus();
+  const showSaved = (saved: boolean) =>
+    status.show({
+      tone: saved ? "success" : "error",
+      message: translate(common, saved ? "saved" : "notSaved"),
+    });
   return (
     <SettingsGroup
       section="language"
@@ -118,18 +133,34 @@ function LanguageSettings() {
               label={label}
               description={name === label ? undefined : name}
               checked={locale === option}
-              onChange={async () => {
-                const saved = await changeAccountLocale(option);
-                status.show({
-                  tone: saved ? "success" : "error",
-                  message: translate(common, saved ? "saved" : "notSaved"),
-                });
-              }}
+              onChange={async () =>
+                showSaved(await changeAccountLocale(option))
+              }
             />
           );
         })}
       </div>
       <p className="settings-hint">{t("hint")}</p>
+      <div className="settings-row settings-row--stacked">
+        <label htmlFor="time-format" className="ui-choice-text">
+          {t("time.label")}
+          <small>{t("time.example", { time: formatTime(EXAMPLE_TIME) })}</small>
+        </label>
+        <Select
+          id="time-format"
+          value={currentTimeFormat()}
+          onChange={async (event) => {
+            const format = event.target.value;
+            if (isTimeFormat(format)) showSaved(await changeTimeFormat(format));
+          }}
+        >
+          {TIME_FORMATS.map((format) => (
+            <option key={format} value={format}>
+              {t(`time.${format}`)}
+            </option>
+          ))}
+        </Select>
+      </div>
       <InlineStatus status={status.status} />
     </SettingsGroup>
   );

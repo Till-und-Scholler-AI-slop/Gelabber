@@ -171,8 +171,8 @@ export const notifications = defineCatalog(
 
     "muted.until": "Stumm bis {until}",
     "muted.untilUnmuted": "Stumm, bis du es aufhebst",
-    "until.today": "{time} Uhr",
-    "until.later": "{date}, {time} Uhr",
+    "until.time": "{time} Uhr",
+    "until.later": "{date}, {time}",
 
     "row.levelNone": "Benachrichtigungen: Nichts",
 
@@ -340,7 +340,7 @@ export const notifications = defineCatalog(
 
     "muted.until": "Muted until {until}",
     "muted.untilUnmuted": "Muted until you unmute",
-    "until.today": "{time}",
+    "until.time": "{time}",
     "until.later": "{date}, {time}",
 
     "row.levelNone": "Notifications: Nothing",

@@ -20,7 +20,8 @@ export const settingsSearch = defineCatalog(
     feedback: "Rückmeldung, Fehler melden, Idee",
     blocked: "Blockieren, Blockliste",
     appearance: "Aussehen, Design",
-    "appearance.language": "Deutsch, Englisch",
+    "appearance.language":
+      "Deutsch, Englisch, Zeitformat, Uhrzeit, 12 Stunden, 24 Stunden, AM, PM",
     "appearance.colorScheme":
       "Theme, Design, Hell, Dunkel, Heller Modus, Dunkler Modus",
     "appearance.view":
@@ -68,7 +69,8 @@ export const settingsSearch = defineCatalog(
     feedback: "Report a bug, idea",
     blocked: "Block list",
     appearance: "Look, design",
-    "appearance.language": "German, English",
+    "appearance.language":
+      "German, English, time format, clock, 12-hour, 24-hour, am, pm",
     "appearance.colorScheme":
       "Theme, light, dark, light mode, dark mode, color scheme",
     "appearance.view":
