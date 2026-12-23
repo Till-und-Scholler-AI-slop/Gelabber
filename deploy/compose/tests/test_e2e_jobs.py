@@ -44,6 +44,8 @@ class Plan(unittest.TestCase):
                 ('.github/workflows/scripts/e2e_jobs.py', both),
                 ('.github/workflows/scripts/apt-install.sh', both),
                 ('.github/workflows/scripts/start-minio.sh', both),
+                ('.github/workflows/scripts/start-databases.sh', both),
+                ('.github/workflows/scripts/pull-official-images.sh', both),
                 ('.github/workflows/scripts/playwright-browsers.sh', both),
                 ('.github/workflows/scripts/previous_release.sh', desktop),
                 ('.github/workflows/scripts/e2e-faults.sh', faults),
@@ -608,14 +610,6 @@ class BuildOnce(unittest.TestCase):
         self.assertIn('playwright-browsers.sh --web "$WEB" chromium', installs[0]['run'])
         backend = [step for step in steps if step.get('with', {}).get('name') == 'backend-binaries']
         self.assertEqual([step['if'] for step in backend], ["matrix.server == 'this tree'"])
-
-    def test_postgres_runs_in_memory_without_fsync(self):
-        for job in ('quick', 'faults', 'server-checks', 'desktop-live'):
-            with self.subTest(job=job):
-                postgres = self.jobs[job]['services']['postgres']
-                self.assertIn('--tmpfs /var/lib/postgresql', postgres['options'])
-                self.assertEqual(postgres['env']['POSTGRES_INITDB_ARGS'],
-                                 '-c fsync=off -c synchronous_commit=off -c full_page_writes=off')
 
     def test_the_push_plan_is_recorded_for_the_next_push(self):
         plan = self.jobs['plan']

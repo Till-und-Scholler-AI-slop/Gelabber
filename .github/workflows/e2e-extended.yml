@@ -31,6 +31,8 @@ on:
       - '.github/workflows/scripts/changes.py'
       - '.github/workflows/scripts/apt-install.sh'
       - '.github/workflows/scripts/start-minio.sh'
+      - '.github/workflows/scripts/start-databases.sh'
+      - '.github/workflows/scripts/pull-official-images.sh'
       - '.github/workflows/scripts/playwright-browsers.sh'
       - '.github/workflows/scripts/previous_release.sh'
       - '.github/workflows/scripts/e2e-faults.sh'
@@ -115,35 +117,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-    # Postgres in memory and without waiting for the disk: a test database
-    # that outlives no run (GEL-583). Service containers take no command, so
-    # initdb writes the settings into postgresql.conf (initdb -c).
-    services: &services
-      postgres:
-        # AWS's copy of the official image: Docker Hub limits the runners (GEL-621).
-        image: public.ecr.aws/docker/library/postgres:19.0-alpine3.24
-        env:
-          POSTGRES_USER: gelabber
-          POSTGRES_PASSWORD: gelabber
-          POSTGRES_DB: gelabber
-          POSTGRES_INITDB_ARGS: -c fsync=off -c synchronous_commit=off -c full_page_writes=off
-        ports:
-          - 5432:5432
-        options: >-
-          --tmpfs /var/lib/postgresql
-          --health-cmd "pg_isready -U gelabber -d gelabber"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-      redis:
-        image: public.ecr.aws/docker/library/redis:8.12.2-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
     env: &storage
       DATABASE_URL: postgres://gelabber:gelabber@127.0.0.1:5432/gelabber
       REDIS_URL: redis://127.0.0.1:6379
@@ -157,6 +130,10 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
+
+      - &databases
+        name: Start Postgres and Redis
+        run: .github/workflows/scripts/start-databases.sh
 
       - &login
         name: Login to GHCR for pinned test MinIO
@@ -252,6 +229,16 @@ jobs:
             /tmp/gelabber-e2e/*.json
             ${{ runner.temp }}/desktop-live-logs/
           if-no-files-found: warn
+
+      - &database-logs
+        name: Dump Postgres and Redis logs
+        if: failure()
+        run: |
+          for service in postgres redis; do
+            echo "::group::$service"
+            docker logs "gelabber-e2e-$service" || true
+            echo "::endgroup::"
+          done
 
       - name: Stop owned test MinIO
         if: always()
@@ -417,10 +404,10 @@ jobs:
     permissions:
       contents: read
       packages: read
-    services: *services
     env: *storage
     steps:
       - *checkout
+      - *databases
       - *login
       - *minio
       - &backend-binaries
@@ -468,6 +455,8 @@ jobs:
           path: /tmp/gelabber-e2e/*.json
           if-no-files-found: warn
 
+      - *database-logs
+
       - &minio-logs
         name: Dump test MinIO logs
         if: failure()
@@ -498,10 +487,10 @@ jobs:
     permissions:
       contents: read
       packages: read
-    services: *services
     env: *storage
     steps:
       - *checkout
+      - *databases
       - *login
       - *minio
       - *backend-binaries
@@ -538,6 +527,7 @@ jobs:
           path: /tmp/gelabber-server-checks/
           if-no-files-found: warn
 
+      - *database-logs
       - *minio-logs
       - *stop-minio
 
@@ -586,7 +576,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-    services: *services
     env:
       DATABASE_URL: postgres://gelabber:gelabber@127.0.0.1:5432/gelabber
       REDIS_URL: redis://127.0.0.1:6379
@@ -599,6 +588,7 @@ jobs:
       GELABBER_LIVE_TEST_BINARIES: ${{ github.workspace }}/desktop/target/live-tests
     steps:
       - *checkout
+      - *databases
 
       - name: Login to GHCR for pinned test MinIO
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -702,6 +692,8 @@ jobs:
           name: desktop-live-logs-${{ matrix.server == 'this tree' && 'tree' || 'previous' }}
           path: ${{ runner.temp }}/desktop-live-logs/
           if-no-files-found: warn
+
+      - *database-logs
 
       - name: Stop test MinIO
         if: always()
