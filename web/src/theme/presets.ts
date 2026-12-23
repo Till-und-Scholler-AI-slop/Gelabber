@@ -297,3 +297,13 @@ export function themeName(
     ? translateIn(locale, themes, NAMES[theme.id as keyof typeof NAMES])
     : theme.name;
 }
+
+/** The name of the theme `id`, "system" included. */
+export function themeTitle(id: string, doc: ThemeDocument): string {
+  return id === "system"
+    ? translateIn(currentLocale(), themes, "system.name")
+    : themeName(
+        [...BUILTIN_THEMES, ...doc.customThemes].find((t) => t.id === id) ??
+          builtinTheme("dark"),
+      );
+}

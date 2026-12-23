@@ -31,6 +31,8 @@ import { useInterfacePreferences } from "../interface/preferences.ts";
 import { applyMessageDeleted } from "../messages/queries.ts";
 import { ModeratesHere } from "../messages/spoilers.ts";
 import type { Attachment } from "../messages/types.ts";
+import { builtinTheme } from "../theme/presets.ts";
+import { forgetThemePreview, useThemePreview } from "../theme/preview.ts";
 import { AttachmentList, SmallAttachments } from "./Attachments.tsx";
 import { MessagePane } from "./MessagePane.tsx";
 import { OpenViewer } from "./openViewer.ts";
@@ -255,6 +257,29 @@ describe("a text file (GEL-128)", () => {
 
     await button("Einklappen: a.txt").click();
     expect(shownText()).toBe(numbered(8));
+  });
+
+  it("shows a theme to try on, as high as the file it was (GEL-224)", async () => {
+    stored.nord = JSON.stringify(builtinTheme("nord"));
+    await render(
+      withClient(
+        <AttachmentList
+          attachments={[
+            textFile("nord", "Nord.gelabber-theme.json", "application/json"),
+          ]}
+        />,
+      ),
+    );
+    const reserved = card().getBoundingClientRect().height;
+    const theme = page.getByRole("group", { name: "Theme „Nord“" });
+    await expect.element(theme).toBeVisible();
+    expect(theme.element().getBoundingClientRect().height).toBe(reserved);
+    await button("Anprobieren").click();
+    expect(useThemePreview.getState().preview).toMatchObject({
+      kind: "file",
+      theme: { name: "Nord" },
+    });
+    forgetThemePreview();
   });
 
   it("offers nothing to expand where every line is shown", async () => {

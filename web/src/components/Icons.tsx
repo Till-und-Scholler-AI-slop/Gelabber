@@ -437,6 +437,16 @@ export function PaletteIcon(props: IconProps) {
   );
 }
 
+/** Lucide's `pipette`: takes a colour from the screen (GEL-224). */
+export function PipetteIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m12 9-8.4 8.4A2 2 0 0 0 3 18.8v1.4a2 2 0 0 1-.6 1.4A2 2 0 0 1 3.8 21h1.4a2 2 0 0 0 1.4-.6L15 12" />
+      <path d="m18 9 .4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4 3.4-3.4a1 1 0 1 1 3 3zM2 22l.4-.4" />
+    </svg>
+  );
+}
+
 /** The stage as a grid of equal tiles. */
 export function GridIcon(props: IconProps) {
   return (

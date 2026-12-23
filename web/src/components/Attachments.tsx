@@ -43,7 +43,9 @@ import {
 import type { Attachment } from "../messages/types.ts";
 import { attachmentLabel } from "../messages/voiceMessage.ts";
 import { translate, useT } from "../i18n/catalog.ts";
+import { namedLikeTheme } from "../theme/themeFile.ts";
 import { AltTextDialog } from "./AltTextDialog.tsx";
+import { AttachmentTheme } from "./AttachmentTheme.tsx";
 import { notifyError } from "./toasts.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { formatNumber } from "../i18n/format.ts";
@@ -186,8 +188,23 @@ function OtherFile({ attachment }: { attachment: Attachment }) {
     hasTextPreview(attachment) &&
     // Still uploading: nothing to read yet.
     !isPendingId(attachment.id)
-  )
-    return <AttachmentText attachment={attachment} />;
+  ) {
+    const text = <AttachmentText attachment={attachment} />;
+    return namedLikeTheme(attachment) ? (
+      <AttachmentTheme
+        attachmentId={attachment.id}
+        file={text}
+        download={
+          <DownloadLink
+            href={attachmentDownloadUrl(attachment.id)}
+            filename={attachment.filename}
+          />
+        }
+      />
+    ) : (
+      text
+    );
+  }
   return <AttachmentFile attachment={attachment} />;
 }
 

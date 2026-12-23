@@ -7,7 +7,9 @@ import {
   derivedColors,
   fixContrast,
   importTheme,
+  isTheme,
   parseThemeDocument,
+  randomColors,
   sidebarPalette,
   chatPalette,
   themeVariables,
@@ -229,6 +231,34 @@ describe("own text colours for the sidebars", () => {
     expect(contrastIssues(on)).toEqual([]);
     // A theme without them is one that older clients read.
     expect(withSidebarColors(on, false)).toEqual(light);
+  });
+});
+
+describe("random colours", () => {
+  // A seeded generator (mulberry32): a failure names the seed to repeat.
+  const seeded = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  it("always pass the contrast check, in either mode", () => {
+    for (const id of ["dark", "light", "light-dark-sidebars"])
+      for (let seed = 0; seed < 500; seed++) {
+        const theme = randomColors(builtinTheme(id), seeded(seed));
+        expect(isTheme(theme), `${id}, seed ${seed}`).toBe(true);
+        expect(contrastIssues(theme), `${id}, seed ${seed}`).toEqual([]);
+      }
+  });
+
+  it("change all eight colours and nothing else", () => {
+    const theme = { ...builtinTheme("nord"), name: "Mein Abend" };
+    const { colors, ...rest } = randomColors(theme, seeded(1));
+    const { colors: before, ...kept } = theme;
+    expect(rest).toEqual(kept);
+    expect(Object.keys(colors)).toEqual([...COLOR_KEYS]);
+    for (const key of COLOR_KEYS) expect(colors[key]).not.toBe(before[key]);
   });
 });
 

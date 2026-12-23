@@ -1,0 +1,36 @@
+.gel-theme-bar {
+  display: flex;
+  max-width: min(100%, 560px);
+  align-items: center;
+  gap: var(--lr-space-3);
+  margin-top: var(--lr-space-2);
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--lr-border-strong);
+  border-radius: var(--lr-radius-lg);
+  background: var(--lr-elevated);
+  color: var(--lr-text);
+  box-shadow: var(--lr-shadow-2);
+  font: var(--lr-type-ui);
+  pointer-events: auto;
+  transition:
+    opacity var(--lr-dur) var(--lr-ease-enter),
+    translate var(--lr-dur) var(--lr-ease-enter);
+}
+.gel-theme-bar > p {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gel-theme-bar > div {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--lr-space-1);
+}
+@starting-style {
+  .gel-theme-bar {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
