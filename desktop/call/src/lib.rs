@@ -30,6 +30,7 @@ mod ogg_opus;
 mod pictures;
 mod playback;
 mod posters;
+pub mod program_volumes;
 pub mod ptt;
 mod recorder;
 mod socket;
@@ -140,6 +141,13 @@ pub struct Devices {
     pub camera: Option<String>,
     /// The video encoders, once looked up.
     pub encoders: Option<logic::HardwareVideo>,
+    /// The inputs [`CallSettings::raw_microphone`] can open ("" the
+    /// system's), once listed. `None` where neither it nor
+    /// [`CallSettings::system_echo`] exists: anywhere but on Windows.
+    pub raw_inputs: Option<Vec<String>>,
+    /// Whether [`CallSettings::program_ducking`] works here (Linux: PipeWire
+    /// runs), once asked. `None` on macOS, which has no such volumes.
+    pub program_volumes: Option<bool>,
 }
 
 /// The own camera for this client alone (GEL-170), shown under
@@ -391,6 +399,11 @@ pub struct CallState {
     pub input_gate: Option<GateLevels>,
     /// The noise filter of the call's microphone, while it sends.
     pub noise_filter: Option<NoiseFilterLevels>,
+    /// [`CallSettings::system_echo`] and [`CallSettings::raw_microphone`]
+    /// could not be followed when the microphone last ran: it runs as
+    /// without them.
+    pub system_echo_failed: bool,
+    pub raw_microphone_failed: bool,
     /// The open microphone has delivered no signal for 8 seconds
     /// ([`logic::SilentMic`]): the call bar marks it until one arrives.
     pub mic_silent: bool,
@@ -513,6 +526,12 @@ impl Sound {
 pub struct CallSettings {
     pub processing_mode: ProcessingMode,
     pub echo_cancellation: bool,
+    /// The echo canceller knows everything the output plays, not only this
+    /// app's sound (GEL-263, Windows).
+    pub system_echo: bool,
+    /// The microphone without the processing of the system and its driver
+    /// (GEL-263, Windows).
+    pub raw_microphone: bool,
     pub noise_suppression: bool,
     pub auto_gain_control: bool,
     /// Mic-Gain, 1.0 = 100 %, up to 2.0.
@@ -534,6 +553,9 @@ pub struct CallSettings {
     pub live_ducking: Option<logic::DuckingStrength>,
     /// Whether the own voice lowers them too.
     pub live_ducking_own: bool,
+    /// How far other programs go down while someone else speaks (GEL-263);
+    /// `None`, the default, leaves them alone.
+    pub program_ducking: Option<logic::DuckingStrength>,
     /// "Räumlicher Klang" (GEL-194, off by default): each voice plays from
     /// its place on the stage ([`Call::place_voices`]).
     pub spatial_audio: bool,
@@ -580,6 +602,8 @@ impl Default for CallSettings {
         Self {
             processing_mode: ProcessingMode::Enhanced,
             echo_cancellation: true,
+            system_echo: false,
+            raw_microphone: false,
             noise_suppression: true,
             auto_gain_control: true,
             input_gain: 1.0,
@@ -592,6 +616,7 @@ impl Default for CallSettings {
             stream_muted: false,
             live_ducking: None,
             live_ducking_own: false,
+            program_ducking: None,
             spatial_audio: false,
             camera_profile: "balanced".into(),
             screen_profile: "balanced".into(),
@@ -693,6 +718,8 @@ pub(crate) struct Inner {
     frames: Mutex<HashMap<VideoKey, Arc<Frame>>>,
     /// Per key, whether its current sink may still put frames.
     sinks: Mutex<HashMap<VideoKey, Arc<AtomicBool>>>,
+    /// What the call last wanted of the other programs.
+    programs: Mutex<program_volumes::Wanted>,
     /// The last measured level per person, 0..1 RMS.
     levels: Mutex<HashMap<Uuid, f32>>,
     requests: Mutex<HashMap<VideoKey, VideoRequest>>,
@@ -1163,6 +1190,7 @@ impl Call {
                 places: Mutex::new(HashMap::new()),
                 frames: Mutex::new(HashMap::new()),
                 sinks: Mutex::new(HashMap::new()),
+                programs: Mutex::new(program_volumes::Wanted::NOTHING),
                 levels: Mutex::new(HashMap::new()),
                 requests: Mutex::new(HashMap::new()),
                 released: Mutex::new(HashSet::new()),
