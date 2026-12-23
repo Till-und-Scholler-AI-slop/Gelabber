@@ -8,11 +8,15 @@
 #include "audio_devices.h"
 #include "audio_pipeline.h"
 #include "capture_dsp.h"
+#include "echo_measurement.h"
+#include "echo_reference.h"
 #include "file_video_decoder.h"
 #include "frame_counter.h"
 #include "local_video_source.h"
 #include "output_sound.h"
 #include "playout_limiter.h"
+#include "program_volumes.h"
+#include "sound_capture.h"
 #include "transport_bridge.h"
 #include "voice_mixer.h"
 #include "video_codec_factory.h"
@@ -90,6 +94,7 @@ using gelabber::AudioLevelSink;
 using gelabber::Bridge;
 using gelabber::CapturePostProcessor;
 using gelabber::CaptureTransport;
+using gelabber::EchoReferenceProcessing;
 using gelabber::FindAudioDevice;
 using gelabber::FrameCounter;
 using gelabber::GateMode;
@@ -338,7 +343,7 @@ struct gm_engine
 	std::unique_ptr<CaptureTransport> capture;
 	// What the voice engine plays: the received streams and gm_sounds.
 	webrtc::scoped_refptr<gelabber::VoiceMixer> mixer;
-	webrtc::scoped_refptr<webrtc::AudioProcessing> apm;
+	webrtc::scoped_refptr<EchoReferenceProcessing> apm;
 	std::shared_ptr<gelabber::CaptureDsp> dsp;
 	webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
 	std::atomic<uint64_t> nextTrack{ 0 };
@@ -371,6 +376,11 @@ struct gm_sound
 {
 	gm_engine* engine;
 	OutputSound source;
+};
+
+struct gm_programs
+{
+	std::unique_ptr<gelabber::ProgramVolumes> volumes;
 };
 
 struct gm_opus_encoder
@@ -618,11 +628,18 @@ gm_engine* gm_engine_new(const char* optionsJson)
 			std::lock_guard lock(strongFilterMutex);
 			engine->dsp = std::make_shared<gelabber::CaptureDsp>(strongFilterApi ? &*strongFilterApi : nullptr);
 		}
-		engine->apm = webrtc::BuiltinAudioProcessingBuilder()
-		                .SetCapturePostProcessing(std::make_unique<CapturePostProcessor>(engine->dsp))
-		                .Build(webrtc::CreateEnvironment(std::make_unique<ApmFieldTrials>()));
-		if (!engine->apm)
+		auto processing = webrtc::BuiltinAudioProcessingBuilder()
+		                    .SetCapturePostProcessing(std::make_unique<CapturePostProcessor>(engine->dsp))
+		                    .Build(webrtc::CreateEnvironment(std::make_unique<ApmFieldTrials>()));
+		if (!processing)
 			throw std::runtime_error("failed to create audio processing");
+		gelabber::SystemEcho::System systemSound;
+		MonitoringAudioDevice::OpenRaw openRawMicrophone;
+#if defined(WEBRTC_WIN)
+		systemSound       = { gelabber::CaptureSystemSound, gelabber::DefaultOutput };
+		openRawMicrophone = gelabber::CaptureRawMicrophone;
+#endif
+		engine->apm = webrtc::make_ref_counted<EchoReferenceProcessing>(processing, std::move(systemSound));
 		engine->capture = std::make_unique<CaptureTransport>(engine->apm.get(), engine->dsp, engine->microphones);
 
 		webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
@@ -658,7 +675,12 @@ gm_engine* gm_engine_new(const char* optionsJson)
 				engine->worker->BlockingCall([&] { engine->adm = nullptr; });
 				throw std::runtime_error(GM_ERROR_NO_AUDIO_DEVICE);
 			}
-			engine->monitor = webrtc::make_ref_counted<MonitoringAudioDevice>(engine->adm, engine->capture.get());
+			engine->monitor = webrtc::make_ref_counted<MonitoringAudioDevice>(
+			  engine->adm,
+			  engine->capture.get(),
+			  std::move(openRawMicrophone),
+			  [apm = engine->apm](bool on) { apm->Echo().SetCapturing(on); },
+			  [apm = engine->apm](bool on) { apm->Echo().SetPlaying(on); });
 			adm             = engine->monitor;
 		}
 
@@ -690,7 +712,7 @@ void gm_engine_free(gm_engine* engine)
 		if (engine->adm)
 			engine->worker->BlockingCall([&] {
 				engine->monitor->SetMonitoring(false);
-				engine->adm->StopRecording();
+				engine->monitor->StopCapture();
 			});
 		engine->factory = nullptr;
 		engine->apm     = nullptr;
@@ -713,6 +735,9 @@ char* gm_audio_devices(gm_engine* engine)
 		json out = { { "inputs", json::array() }, { "outputs", json::array() }, { "input", "" }, { "output", "" } };
 		if (!engine->adm)
 			return dupString(out.dump());
+#if defined(WEBRTC_WIN)
+		out["rawInputs"] = gelabber::RawMicrophones();
+#endif
 		engine->worker->BlockingCall([&] {
 			for (const auto& device : RecordingDevices(*engine->adm))
 				out["inputs"].push_back({ { "id", device.id }, { "name", device.name } });
@@ -739,9 +764,12 @@ int gm_audio_configure(gm_engine* engine, const char* optionsJson)
 			ApplyGate(*engine, options, false);
 		if (options.contains("spatial"))
 			ApplySpatial(*engine, options["spatial"].get<bool>());
+		if (options.contains("systemEcho"))
+			engine->apm->Echo().SetWanted(options["systemEcho"].get<bool>());
 		const bool input  = options.contains("input");
 		const bool output = options.contains("output");
-		if (!input && !output)
+		const bool raw    = options.contains("rawInput");
+		if (!input && !output && !raw)
 			return 0;
 		if (!engine->adm)
 			throw std::runtime_error("no audio devices with dummy audio");
@@ -749,13 +777,17 @@ int gm_audio_configure(gm_engine* engine, const char* optionsJson)
 		// libwebrtc, which is built without exceptions.
 		const auto inputRequest  = input ? options["input"].get<std::string>() : std::string();
 		const auto outputRequest = output ? options["output"].get<std::string>() : std::string();
+		const bool rawRequest    = raw && options["rawInput"].get<bool>();
 
 		std::string error;
 		engine->worker->BlockingCall([&] {
-			// The inner module, not the monitor: the monitor's StopRecording
-			// holds back while the microphone test runs, and the module then
-			// refuses another device.
-			auto& adm = *engine->adm;
+			auto& adm     = *engine->adm;
+			auto& monitor = *engine->monitor;
+			if (raw && !monitor.SetRaw(rawRequest))
+			{
+				error = "cannot restart capture";
+				return;
+			}
 			// The selected ids change only here, on the worker.
 			std::string inputId, outputId;
 			{
@@ -776,13 +808,16 @@ int gm_audio_configure(gm_engine* engine, const char* optionsJson)
 				// Whether capture should run, not whether the module runs: a
 				// restart that failed before is tried again, which the page's
 				// fallback to the default device relies on.
-				const bool wanted = engine->monitor ? engine->monitor->CaptureWanted() : adm.Recording();
+				const bool wanted = monitor.CaptureWanted();
+				// The capture itself, not the monitor's StopRecording: that
+				// holds back while the microphone test runs, and the module
+				// then refuses another device.
 				const gelabber::DeviceOps ops{
-					[&] { return adm.StopRecording(); },
-					[&] { return adm.RecordingIsInitialized(); },
-					[&](int device) { return SelectRecordingDevice(adm, device); },
-					[&] { return adm.InitRecording(); },
-					[&] { return adm.StartRecording(); },
+					[&] { return monitor.StopCapture(); },
+					[&] { return monitor.RecordingIsInitialized(); },
+					[&](int device) { return SelectRecordingDevice(monitor, device); },
+					[&] { return monitor.InitRecording(); },
+					[&] { return monitor.StartCapture(); },
 				};
 				// Once the previous device is unplugged, a rollback goes to
 				// the default (PreviousAudioDevice).
@@ -818,15 +853,14 @@ int gm_audio_configure(gm_engine* engine, const char* optionsJson)
 					error = "unknown output device " + id;
 					return;
 				}
-				// The monitor passes playout through: the voice pipeline sees
-				// the module's own state and starts it again for its next
-				// stream.
+				// The device side: the voice pipeline sees the module's own
+				// state and starts it again for its next stream.
 				const bool wanted = adm.Playing();
 				const gelabber::DeviceOps ops{
-					[&] { return adm.StopPlayout(); },
+					[&] { return monitor.ClosePlayout(); },
 					[&] { return adm.PlayoutIsInitialized(); },
 					[&](int device) { return SelectPlayoutDevice(adm, device); },
-					[&] { return adm.InitPlayout(); },
+					[&] { return monitor.OpenPlayout(); },
 					[&] { return adm.StartPlayout(); },
 				};
 				const bool previousListed = FindAudioDevice(devices, outputId).has_value();
@@ -841,6 +875,7 @@ int gm_audio_configure(gm_engine* engine, const char* optionsJson)
 						{
 							std::lock_guard lock(engine->audioMutex);
 							engine->outputId = "";
+							engine->apm->Echo().SetOutput("");
 							error = "cannot use output device " + id + ", fell back to the default device";
 						}
 						return;
@@ -848,6 +883,7 @@ int gm_audio_configure(gm_engine* engine, const char* optionsJson)
 						error = wanted ? "cannot restart playout on " + id : "cannot select output device " + id;
 						return;
 				}
+				engine->apm->Echo().SetOutput(id);
 				std::lock_guard lock(engine->audioMutex);
 				engine->outputId = id;
 			}
@@ -894,6 +930,8 @@ char* gm_audio_levels(gm_engine* engine)
 		                           { "error", levels.strongError },
 		                           { "msPerBlock", levels.strongMs },
 		                           { "maxMs", levels.strongMaxMs } } },
+		                       { "echoReference", engine->apm->Echo().State() },
+		                       { "rawInput", engine->monitor ? engine->monitor->RawState() : "off" },
 		                       { "blocks", levels.blocks },
 		                       { "channels", levels.channels },
 		                       { "gate",
@@ -907,6 +945,20 @@ char* gm_audio_levels(gm_engine* engine)
 		                           { "reduction", playout.reduction },
 		                           { "windows", playout.windows } } } }
 		                   .dump());
+	});
+}
+
+char* gm_echo_measure(const char* optionsJson)
+{
+	return guarded<char*>(nullptr, [&] {
+		const auto options = parseJson(optionsJson, "echo options");
+		gelabber::EchoScene scene;
+		scene.systemEcho  = options.value("systemEcho", scene.systemEcho);
+		scene.voices      = options.value("voices", scene.voices);
+		scene.program     = options.value("program", scene.program);
+		scene.driftPpm    = options.value("driftPpm", scene.driftPpm);
+		const auto levels = gelabber::MeasureEcho(scene);
+		return dupString(json{ { "heardDb", levels.heardDb }, { "sentDb", levels.sentDb } }.dump());
 	});
 }
 
@@ -1294,6 +1346,49 @@ char* gm_audio_apps(gm_engine*)
 		for (const auto& app : gelabber::ListAudioApps())
 			out.push_back({ { "id", app.id }, { "name", app.name }, { "streams", app.streams } });
 		return dupString(out.dump(-1, ' ', false, json::error_handler_t::replace));
+	});
+}
+
+gm_programs* gm_programs_open(void)
+{
+	return guarded<gm_programs*>(
+	  nullptr, [&] { return new gm_programs{ gelabber::ProgramVolumes::Open() }; });
+}
+
+void gm_programs_free(gm_programs* programs)
+{
+	guarded<int>(0, [&] {
+		delete programs;
+		return 0;
+	});
+}
+
+char* gm_programs_list(gm_programs* programs)
+{
+	return guarded<char*>(nullptr, [&] {
+		json out = json::array();
+		for (const auto& stream : programs->volumes->List())
+			out.push_back({ { "id", stream.id }, { "apps", stream.apps }, { "volumes", stream.volumes } });
+		return dupString(out.dump(-1, ' ', false, json::error_handler_t::replace));
+	});
+}
+
+int gm_programs_volumes(gm_programs* programs, const char* id, float* volumes, int size)
+{
+	return guarded<int>(-1, [&] {
+		const auto now = programs->volumes->Volumes(id);
+		if (!now)
+			return 0;
+		const int count = std::min(static_cast<int>(now->size()), size);
+		std::copy_n(now->begin(), count, volumes);
+		return count;
+	});
+}
+
+int gm_programs_set(gm_programs* programs, const char* id, const float* volumes, int count)
+{
+	return guarded<int>(-1, [&] {
+		return programs->volumes->Set(id, std::vector<float>(volumes, volumes + count)) ? 1 : 0;
 	});
 }
 

@@ -9,6 +9,7 @@
 #include "audio_devices.h"
 #include "capture_dsp.h"
 #include "playout_limiter.h"
+#include "sound_capture.h"
 
 #include <api/audio/audio_device.h>
 #include <api/audio/audio_frame.h>
@@ -29,6 +30,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -486,19 +488,160 @@ namespace gelabber
 		bool rawTaken{ false };
 	};
 
+	// A raw microphone's packets as the device module would deliver them:
+	// blocks of 10 ms, 16 bit, one channel or two, at the device's rate.
+	class RawMicrophoneBlocks
+	{
+	public:
+		explicit RawMicrophoneBlocks(CaptureTransport* capture) : capture(capture)
+		{
+		}
+
+		// `playoutDelayMs`: how long the playout takes to the speakers.
+		void Add(const SoundPacket& packet, uint16_t playoutDelayMs)
+		{
+			// More than two channels are a microphone array's, not sides.
+			const size_t taken = packet.channels == 2 ? 2 : 1;
+			if (taken != channels || packet.sampleRate != rate)
+			{
+				waiting.clear();
+				channels = taken;
+				rate     = packet.sampleRate;
+			}
+			for (size_t i = 0; i < packet.frames; ++i)
+				for (size_t c = 0; c < channels; ++c)
+				{
+					const float sample = std::clamp(packet.samples[i * packet.channels + c], -1.0f, 1.0f);
+					waiting.push_back(static_cast<int16_t>(std::lrint(sample * 32767.0f)));
+				}
+			const size_t frames = static_cast<size_t>(rate / 100);
+			const size_t block  = frames * channels;
+			if (block == 0)
+				return;
+			const double age = std::clamp(packet.now - packet.start, 0.0, 0.2);
+			size_t given     = 0;
+			for (; waiting.size() - given >= block; given += block)
+			{
+				uint32_t level = 0;
+				capture->RecordedDataIsAvailable(
+				  waiting.data() + given,
+				  frames,
+				  channels * sizeof(int16_t),
+				  channels,
+				  static_cast<uint32_t>(rate),
+				  playoutDelayMs + static_cast<uint32_t>(age * 1000.0),
+				  0,
+				  0,
+				  false,
+				  level);
+			}
+			waiting.erase(waiting.begin(), waiting.begin() + static_cast<std::ptrdiff_t>(given));
+		}
+
+	private:
+		CaptureTransport* const capture;
+		size_t channels{ 0 };
+		int rate{ 0 };
+		std::vector<int16_t> waiting;
+	};
+
 	// The platform audio device module as the engine's voice pipeline sees
 	// it. libwebrtc records only while a microphone stream sends and stops
 	// the module when the last one goes; the microphone test needs meters
 	// without a call, so the module records while either wants it. Likewise
 	// it plays until the last sound of the app's own is over (OutputSound),
 	// not only while a stream is received.
+	// "System-Tonverarbeitung umgehen" (GEL-263) takes the microphone from
+	// the module: it opens none in raw mode, so while that is wanted and the
+	// device can, the core reads the microphone itself.
 	// Everything else is passed through. Called on the worker thread only.
 	class MonitoringAudioDevice : public webrtc::AudioDeviceModule
 	{
 	public:
-		MonitoringAudioDevice(webrtc::scoped_refptr<webrtc::AudioDeviceModule> inner, CaptureTransport* capture)
-		  : inner(std::move(inner)), capture(capture)
+		// Null when the microphone has no raw mode.
+		using OpenRaw = std::function<std::unique_ptr<SoundCapture>(const std::string& id, SoundCapture::Events)>;
+
+		// `capturing` hears whenever capture starts or stops, `playing`
+		// whenever the playout has opened its device or closes it.
+		MonitoringAudioDevice(
+		  webrtc::scoped_refptr<webrtc::AudioDeviceModule> inner,
+		  CaptureTransport* capture,
+		  OpenRaw openRaw,
+		  std::function<void(bool)> capturing,
+		  std::function<void(bool)> playing)
+		  : inner(std::move(inner)), capture(capture), openRaw(std::move(openRaw)),
+		    capturing(std::move(capturing)), playing(std::move(playing))
 		{
+		}
+
+		// Whether the microphone is to be opened raw. One that runs is opened
+		// again at once; false when it then does not start.
+		bool SetRaw(bool on)
+		{
+			if (rawWanted == on)
+				return true;
+			rawWanted = on;
+			rawState  = "off";
+			if (!CaptureRuns())
+				return true;
+			StopCapture();
+			return StartCapture() == 0;
+		}
+
+		// "off", "on", or "unavailable": wanted, but the microphone runs (or
+		// did last) as without it. Any thread.
+		const char* RawState() const
+		{
+			return rawState;
+		}
+
+		// The device side of capture, whoever wants it.
+		bool CaptureRuns() const
+		{
+			return raw || inner->Recording();
+		}
+		int32_t StartCapture()
+		{
+			if (CaptureRuns())
+				return 0;
+			if (rawWanted)
+			{
+				raw = OpenRawMicrophone();
+				if (!raw)
+					rawState = "unavailable";
+			}
+			if (!raw)
+			{
+				if (!inner->RecordingIsInitialized() && inner->InitRecording() != 0)
+					return -1;
+				if (const int32_t result = inner->StartRecording(); result != 0)
+					return result;
+			}
+			capturing(true);
+			return 0;
+		}
+		int32_t StopCapture()
+		{
+			capturing(false);
+			raw.reset();
+			return inner->StopRecording();
+		}
+
+		// The device side of playout. The module chooses the endpoint of the
+		// default device here, not when it starts.
+		int32_t OpenPlayout()
+		{
+			if (inner->Playing() || inner->PlayoutIsInitialized())
+				return 0;
+			const int32_t result = inner->InitPlayout();
+			if (result == 0)
+				playing(true);
+			return result;
+		}
+		int32_t ClosePlayout()
+		{
+			playing(false);
+			return inner->StopPlayout();
 		}
 
 		// The test's side; returns false if capture cannot start.
@@ -506,15 +649,9 @@ namespace gelabber
 		{
 			monitoring = on;
 			if (on)
-			{
-				if (inner->Recording())
-					return true;
-				if (!inner->RecordingIsInitialized() && inner->InitRecording() != 0)
-					return false;
-				return inner->StartRecording() == 0;
-			}
-			if (!streamsRecording && inner->Recording())
-				inner->StopRecording();
+				return StartCapture() == 0;
+			if (!streamsRecording && CaptureRuns())
+				StopCapture();
 			return true;
 		}
 
@@ -530,7 +667,7 @@ namespace gelabber
 		void ReleasePlayout()
 		{
 			if (--sounds == 0 && !streamsPlaying)
-				inner->StopPlayout();
+				ClosePlayout();
 		}
 
 		// Whether capture should run, for a stream or for the test. The
@@ -548,18 +685,19 @@ namespace gelabber
 		}
 		int32_t InitRecording() override
 		{
-			return inner->Recording() ? 0 : inner->InitRecording();
+			// A raw microphone opens as it starts.
+			return CaptureRuns() || rawWanted ? 0 : inner->InitRecording();
 		}
 		int32_t StartRecording() override
 		{
-			const int32_t result = inner->Recording() ? 0 : inner->StartRecording();
+			const int32_t result = StartCapture();
 			streamsRecording     = result == 0;
 			return result;
 		}
 		int32_t StopRecording() override
 		{
 			streamsRecording = false;
-			return monitoring ? 0 : inner->StopRecording();
+			return monitoring ? 0 : StopCapture();
 		}
 
 		int32_t ActiveAudioLayer(AudioLayer* layer) const override
@@ -616,11 +754,17 @@ namespace gelabber
 		}
 		int32_t SetRecordingDevice(uint16_t index) override
 		{
-			return inner->SetRecordingDevice(index);
+			const int32_t result = inner->SetRecordingDevice(index);
+			if (result == 0)
+				microphone = IdOfRecordingDevice(index);
+			return result;
 		}
 		int32_t SetRecordingDevice(WindowsDeviceType) override
 		{
-			return inner->SetRecordingDevice(kDefaultDevice);
+			const int32_t result = inner->SetRecordingDevice(kDefaultDevice);
+			if (result == 0)
+				microphone.clear();
+			return result;
 		}
 		int32_t PlayoutIsAvailable(bool* available) override
 		{
@@ -628,7 +772,7 @@ namespace gelabber
 		}
 		int32_t InitPlayout() override
 		{
-			return inner->Playing() ? 0 : inner->InitPlayout();
+			return OpenPlayout();
 		}
 		bool PlayoutIsInitialized() const override
 		{
@@ -640,7 +784,7 @@ namespace gelabber
 		}
 		bool RecordingIsInitialized() const override
 		{
-			return inner->RecordingIsInitialized();
+			return raw || inner->RecordingIsInitialized();
 		}
 		int32_t StartPlayout() override
 		{
@@ -651,7 +795,7 @@ namespace gelabber
 		int32_t StopPlayout() override
 		{
 			streamsPlaying = false;
-			return sounds > 0 ? 0 : inner->StopPlayout();
+			return sounds > 0 ? 0 : ClosePlayout();
 		}
 		// Also false after a device switch that failed stopped the module:
 		// the voice pipeline then starts it again for its next stream.
@@ -805,12 +949,46 @@ namespace gelabber
 		}
 
 	private:
+		std::unique_ptr<SoundCapture> OpenRawMicrophone()
+		{
+			if (!openRaw)
+				return nullptr;
+			auto blocks = std::make_shared<RawMicrophoneBlocks>(capture);
+			return openRaw(
+			  microphone,
+			  { [this](bool on) { rawState = on ? "on" : "unavailable"; },
+			    [this, blocks](const SoundPacket& packet) {
+				    uint16_t delay = 0;
+				    inner->PlayoutDelay(&delay);
+				    blocks->Add(packet, delay);
+			    },
+			    [](double) {} });
+		}
+
+		std::string IdOfRecordingDevice(uint16_t index)
+		{
+			char name[webrtc::kAdmMaxDeviceNameSize]{};
+			char guid[webrtc::kAdmMaxGuidSize]{};
+			if (inner->RecordingDeviceName(index, name, guid) != 0)
+				return {};
+			return AudioDeviceText(guid, sizeof guid);
+		}
+
 		const webrtc::scoped_refptr<webrtc::AudioDeviceModule> inner;
 		CaptureTransport* const capture;
+		const OpenRaw openRaw;
+		const std::function<void(bool)> capturing;
+		const std::function<void(bool)> playing;
+		bool rawWanted{ false };
+		std::atomic<const char*> rawState{ "off" };
+		// The selected microphone's id; "" is the default.
+		std::string microphone;
 		bool monitoring{ false };
 		bool streamsRecording{ false };
 		bool streamsPlaying{ false };
 		int sounds{ 0 };
+		// While the core reads the microphone itself.
+		std::unique_ptr<SoundCapture> raw;
 	};
 } // namespace gelabber
 

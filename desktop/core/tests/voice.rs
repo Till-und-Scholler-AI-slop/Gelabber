@@ -16,7 +16,8 @@ mod common;
 
 use common::{Server, blocking, run_host_test, wait_for};
 use gelabber_media_core::{
-    Audio, Consumer, Device, Direction, Engine, OutputSound, Producer, Source, Transport,
+    Audio, Consumer, Device, Direction, Engine, OutputSound, Producer, ProgramStream,
+    ProgramVolumes, Source, Transport,
 };
 use mediasoup::prelude::Transport as _;
 use mediasoup::prelude::*;
@@ -257,14 +258,14 @@ impl Drop for Player {
 }
 
 /// Starts the noise player as the application `name`. Its shell is gone
-/// before it plays, so it is no process of this test. Returns its pid.
-fn start_player(name: &str) -> String {
+/// before it plays, so it is no process of this test.
+fn start_player(name: &str) -> DetachedPlayer {
     start_player_of(name, None)
 }
 
 /// The same from `program`, a copy of paplay under another file name: to
 /// the sound server another binary.
-fn start_player_of(name: &str, program: Option<&std::path::Path>) -> String {
+fn start_player_of(name: &str, program: Option<&std::path::Path>) -> DetachedPlayer {
     let mut shell = std::process::Command::new("sh");
     shell.args([
         "-c",
@@ -275,19 +276,20 @@ fn start_player_of(name: &str, program: Option<&std::path::Path>) -> String {
         shell.arg(program);
     }
     let started = shell.output().expect("paplay");
-    String::from_utf8_lossy(&started.stdout).trim().to_owned()
+    DetachedPlayer(String::from_utf8_lossy(&started.stdout).trim().to_owned())
 }
 
-/// Ends a player from [`start_player`], which has to be playing still.
-fn stop_player(pid: &str) {
-    assert!(
-        std::process::Command::new("kill")
-            .arg(pid)
-            .status()
-            .expect("kill")
-            .success(),
-        "player {pid} was running"
-    );
+/// The pid of a player from [`start_player`]. It ends with this, also where
+/// a test fails: the next one would hear it. Until then it has to play.
+struct DetachedPlayer(String);
+
+impl Drop for DetachedPlayer {
+    fn drop(&mut self) {
+        let ended = std::process::Command::new("kill").arg(&self.0).status();
+        if !std::thread::panicking() {
+            assert!(ended.expect("kill").success(), "{} was running", self.0);
+        }
+    }
 }
 
 /// The application list in a fixed order.
@@ -707,7 +709,7 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
     // application. It is chosen by its name here: the id up to 0.5.2, which
     // a client may have stored. Its sound goes on a track of its own next
     // to the microphone.
-    let player_pid = start_player("gelabber-test-player");
+    let player = start_player("gelabber-test-player");
     let player_stream = sink_input_of("gelabber-test-player").await;
     let app_audio = Source::app_audio(&engine, &json!({"app": "gelabber-test-player"})).unwrap();
     assert_eq!(captured_streams(&app_audio, 1).await, 1);
@@ -778,13 +780,13 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
     drop(app_consumer);
     drop(app_producer);
     drop(app_audio);
-    stop_player(&player_pid);
+    drop(player);
 
     // Two applications that run one binary, as on a shared Electron or Wine.
     // The binary's entry is both; each is listed by the name it gave itself
     // as well.
     let pair = ["gelabber-test-one", "gelabber-test-two"];
-    let pair_pids = pair.map(start_player);
+    let [one, two] = pair.map(start_player);
     for name in pair {
         sink_input_of(name).await;
     }
@@ -819,7 +821,7 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
     }
 
     // One of the two alone is the binary's entry, under its name.
-    stop_player(&pair_pids[1]);
+    drop(two);
     let alone = by_id(&json!([
         {"id": shared, "name": pair[0], "streams": 1},
         {"id": player_id, "name": "pw-play", "streams": 1},
@@ -831,7 +833,7 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
         || async move { by_id(&listing.audio_apps().unwrap()) == *alone },
     )
     .await;
-    stop_player(&pair_pids[0]);
+    drop(one);
 
     // Two programs on different binaries that call themselves the same, as
     // programs with an Electron of their own all play as "Chromium". Each
@@ -843,7 +845,7 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
         std::path::Path::new(&std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR"))
             .join(twin);
     std::fs::copy(program_of("paplay"), &twin_program).expect("a copy of paplay");
-    let same_pids = [
+    let same_players = [
         start_player(same),
         start_player_of(same, Some(&twin_program)),
     ];
@@ -877,7 +879,7 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
     // its id, and the name's entry is the one a binary already has for each
     // of its names. The other binary still says which it is.
     let other = "gelabber-test-other";
-    let other_pid = start_player(other);
+    let other_player = start_player(other);
     sink_input_of(other).await;
     let told_apart = by_id(&json!([
         {"id": other, "name": other, "streams": 1},
@@ -897,9 +899,7 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
         },
     )
     .await;
-    for pid in same_pids.iter().chain([&other_pid]) {
-        stop_player(pid);
-    }
+    drop((same_players, other_player));
 
     // Ending the test leaves the call's capture running.
     engine.monitor_audio(None).unwrap();
@@ -1260,6 +1260,148 @@ async fn voices_with_places(server: &Server, mic_id: &str, speakers_id: &str) {
     one.set_pan(0.0).unwrap();
     two.set_pan(0.0).unwrap();
     balance_when("back in the centre", 1.0).await;
+}
+
+/// The stream of the application called `name`, once `ready` accepts it.
+async fn program_when(
+    programs: &ProgramVolumes,
+    name: &str,
+    ready: impl Fn(&ProgramStream) -> bool,
+) -> ProgramStream {
+    let start = Instant::now();
+    loop {
+        let listed = programs.list().expect("PipeWire answers");
+        let found = listed
+            .iter()
+            .find(|s| s.apps.iter().any(|app| app == name) && ready(s));
+        if let Some(stream) = found {
+            return stream.clone();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{listed:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Sets a program's volumes until `there` accepts what the session says: as
+/// the call does, again after a second in which they did not arrive. That
+/// happened once in CI, cause unknown: what the session says then goes to
+/// the log.
+async fn set_volumes(
+    programs: &ProgramVolumes,
+    id: &str,
+    volumes: &[f32],
+    there: impl Fn(&[f32]) -> bool,
+) {
+    for _ in 0..10 {
+        assert!(programs.set(id, volumes), "{id} plays");
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) {
+            if programs.volumes(id).is_some_and(|now| there(&now)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        eprintln!(
+            "{volumes:?} for {id} did not arrive, it has {:?}:\n{}",
+            programs.volumes(id),
+            pactl(&["list", "sink-inputs"]).await
+        );
+    }
+    panic!("{volumes:?} for {id} never arrived");
+}
+
+/// GEL-263: another program's volume goes where it is set, exactly, and the
+/// session keeps it for the program's next stream, which is what
+/// "Andere Programme leiser stellen" undoes after a program was closed. What
+/// this process started is not among the programs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_programs_volume_is_set_and_kept_for_its_next_stream() {
+    let _session = SESSION.lock().await;
+    if std::env::var_os("GELABBER_TEST_AUDIO").is_none() {
+        eprintln!("skipped: set GELABBER_TEST_AUDIO=1 inside fake-desktop-session.sh");
+        return;
+    }
+    let own = Player(
+        std::process::Command::new("sh")
+            .args(["-c", &format!("exec {NOISE_PLAYER}"), "gelabber-own"])
+            .spawn()
+            .expect("paplay"),
+    );
+    sink_input_of("gelabber-own").await;
+    let player = start_player("gelabber-game");
+    let programs = ProgramVolumes::open().expect("PipeWire");
+    let game = program_when(&programs, "gelabber-game", |_| true).await;
+    assert_eq!(game.apps[0], binary_of("paplay"), "{game:?}");
+    let listed = programs.list().unwrap();
+    assert!(
+        !listed
+            .iter()
+            .any(|s| s.apps.contains(&"gelabber-own".into())),
+        "{listed:?}"
+    );
+    drop(own);
+
+    let lowered: Vec<f32> = game.volumes.iter().map(|v| v * 0.25).collect();
+    let near = |volumes: &[f32]| {
+        volumes.len() == lowered.len()
+            && volumes
+                .iter()
+                .zip(&lowered)
+                .all(|(a, b)| (a - b).abs() <= b * 5e-4)
+    };
+    set_volumes(&programs, &game.id, &lowered, near).await;
+    drop(player);
+    let start = Instant::now();
+    while programs.volumes(&game.id).is_some() {
+        assert!(start.elapsed() < Duration::from_secs(10), "still playing");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!programs.set(&game.id, &game.volumes), "it is gone");
+
+    let player = start_player("gelabber-game");
+    let again = program_when(&programs, "gelabber-game", |s| near(&s.volumes)).await;
+    assert_ne!(again.id, game.id);
+    set_volumes(&programs, &again.id, &game.volumes, |now| {
+        now == game.volumes
+    })
+    .await;
+    drop(player);
+}
+
+/// GEL-263: a game on the speakers reaches the others while the echo
+/// canceller knows the call's playout only, and hardly with "Echo-
+/// Unterdrückung für den ganzen Systemton". The call's own voices leave as
+/// little either way, also with a sound card whose clock is off. Generated
+/// signals through the engine's echo canceller; no sound card.
+#[test]
+fn another_programs_echo_goes_only_with_the_system_sound_as_reference() {
+    let reduction = |options: Value| {
+        let levels = gelabber_media_core::measure_echo(&options).unwrap();
+        let reduction = level(&levels, "heardDb") - level(&levels, "sentDb");
+        eprintln!("echo reduced by {reduction:.1} dB: {options} {levels}");
+        reduction
+    };
+    let game = |system_echo: bool| {
+        reduction(json!({"systemEcho": system_echo, "voices": false, "driftPpm": 100}))
+    };
+    let (playout, system) = (game(false), game(true));
+    assert!(playout < 3.0, "the playout says nothing about a game");
+    assert!(system > 12.0, "the system's sound does");
+    let voices = |system_echo: bool| {
+        reduction(json!({"systemEcho": system_echo, "program": false, "driftPpm": 100}))
+    };
+    let (playout, system) = (voices(false), voices(true));
+    assert!(playout > 30.0 && system > playout - 5.0);
+}
+
+/// The echo canceller's reference (GEL-263) on a made-up output device:
+/// desktop/native/tests/system_echo_test.cc holds which sound it is as the
+/// switch, echo cancellation, the microphone and the output change, and that
+/// it goes on through pauses, late packets and a clock that is off, on every
+/// platform.
+#[test]
+fn the_echo_reference_follows_the_output_and_falls_back_to_the_playout() {
+    run_host_test("system_echo_test", "the echo canceller's reference");
 }
 
 /// Source audio against sound cards whose clocks are off the system clock,

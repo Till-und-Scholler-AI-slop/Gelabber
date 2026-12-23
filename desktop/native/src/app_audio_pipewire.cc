@@ -23,10 +23,12 @@
 #include "app_audio.h"
 #include "app_audio_mix.h"
 #include "pipewire_chunk.h"
+#include "program_volumes.h"
 
 #include <dlfcn.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
+#include <spa/param/props.h>
 #include <spa/pod/builder.h>
 #include <spa/utils/dict.h>
 #include <unistd.h>
@@ -209,7 +211,9 @@ namespace gelabber
 		class Connection
 		{
 		public:
-			explicit Connection(const char* name) : api(Api())
+			// `manages`: asks for the right to change other clients' streams.
+			// A sandboxed client (Flatpak) has it only when it says so.
+			explicit Connection(const char* name, bool manages = false) : api(Api())
 			{
 				loop = api.thread_loop_new(name, nullptr);
 				if (!loop)
@@ -221,7 +225,8 @@ namespace gelabber
 					throw std::runtime_error("PipeWire context");
 				}
 				Lock lock(*this);
-				core = api.context_connect(context, nullptr, 0);
+				core = api.context_connect(
+				  context, manages ? api.properties_new(PW_KEY_MEDIA_CATEGORY, "Manager", nullptr) : nullptr, 0);
 				if (!core)
 				{
 					lock.Release();
@@ -317,8 +322,9 @@ namespace gelabber
 
 		// Reports the playback streams of other applications, each once its
 		// own properties and its owner are known, and their end; and nodes
-		// that lost the links into them. Created and destroyed with the
-		// loop's lock held; the events arrive on the loop thread.
+		// that lost the links into them. With `volumes` it also follows how
+		// loud each stream is. Created, used and destroyed with the loop's
+		// lock held; the events arrive on the loop thread.
 		class PlaybackWatcher
 		{
 		public:
@@ -326,20 +332,21 @@ namespace gelabber
 			using Removed  = std::function<void(uint32_t node)>;
 			using Unlinked = std::function<void(uint32_t node)>;
 
-			PlaybackWatcher(Connection& connection, Added added, Removed removed, Unlinked unlinked = {})
+			PlaybackWatcher(
+			  Connection& connection, Added added, Removed removed, Unlinked unlinked = {}, bool volumes = false)
 			  : connection(connection), added(std::move(added)), removed(std::move(removed)),
-			    unlinked(std::move(unlinked))
+			    unlinked(std::move(unlinked)), volumes(volumes)
 			{
 				static const pw_registry_events events = [] {
 					pw_registry_events e{};
 					e.version = PW_VERSION_REGISTRY_EVENTS;
 					e.global  = [](void* data,
 					              uint32_t id,
-					              uint32_t /*permissions*/,
+					              uint32_t permissions,
 					              const char* type,
 					              uint32_t /*version*/,
 					              const spa_dict* props) {
-						static_cast<PlaybackWatcher*>(data)->OnGlobal(id, type, props);
+						static_cast<PlaybackWatcher*>(data)->OnGlobal(id, permissions, type, props);
 					};
 					e.global_remove = [](void* data, uint32_t id) {
 						static_cast<PlaybackWatcher*>(data)->OnGlobalRemove(id);
@@ -373,6 +380,32 @@ namespace gelabber
 				connection.api.proxy_destroy(reinterpret_cast<pw_proxy*>(registry));
 			}
 
+			// How loud a stream is, linear per channel: nothing before it said
+			// so, or where this client may not change it.
+			std::vector<float> Volumes(uint32_t node) const
+			{
+				const auto stream = streams.find(node);
+				if (stream == streams.end() || !stream->second->writable)
+					return {};
+				return stream->second->volumes;
+			}
+
+			bool SetVolumes(uint32_t node, const std::vector<float>& to)
+			{
+				if (to.empty() || to.size() > SPA_AUDIO_MAX_CHANNELS || Volumes(node).empty())
+					return false;
+				uint8_t buffer[1024];
+				spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof buffer);
+				const auto* props       = static_cast<const spa_pod*>(spa_pod_builder_add_object(
+				  &builder,
+				  SPA_TYPE_OBJECT_Props,
+				  SPA_PARAM_Props,
+				  SPA_PROP_channelVolumes,
+				  SPA_POD_Array(sizeof(float), SPA_TYPE_Float, static_cast<uint32_t>(to.size()), to.data())));
+				auto* proxy = reinterpret_cast<pw_node*>(streams.at(node)->proxy);
+				return props && pw_node_set_param(proxy, SPA_PARAM_Props, 0, props) >= 0;
+			}
+
 		private:
 			struct Client
 			{
@@ -403,6 +436,8 @@ namespace gelabber
 				bool known{ false };
 				// A virtual device's playback half, no application's sound.
 				bool device{ false };
+				bool writable{ false };
+				std::vector<float> volumes;
 				uint32_t client{ SPA_ID_INVALID };
 				std::string serial;
 				std::string appName;
@@ -410,7 +445,7 @@ namespace gelabber
 				enum { Waiting, Skipped, Reported } state{ Waiting };
 			};
 
-			void OnGlobal(uint32_t id, const char* type, const spa_dict* props)
+			void OnGlobal(uint32_t id, uint32_t permissions, const char* type, const spa_dict* props)
 			{
 				if (std::strcmp(type, PW_TYPE_INTERFACE_Client) == 0)
 				{
@@ -455,6 +490,7 @@ namespace gelabber
 				auto& stream     = *entry->second;
 				stream.watcher   = this;
 				stream.id        = id;
+				stream.writable  = (permissions & (PW_PERM_W | PW_PERM_X)) == (PW_PERM_W | PW_PERM_X);
 				stream.serial    = Lookup(props, "object.serial");
 				stream.appName   = Lookup(props, PW_KEY_APP_NAME);
 				stream.nodeName  = Lookup(props, PW_KEY_NODE_NAME);
@@ -474,10 +510,24 @@ namespace gelabber
 						auto* stream = static_cast<Stream*>(data);
 						stream->watcher->OnNodeInfo(*stream, info);
 					};
+					e.param   = [](void* data,
+					               int /*seq*/,
+					               uint32_t id,
+					               uint32_t /*index*/,
+					               uint32_t /*next*/,
+					               const spa_pod* param) {
+						if (id == SPA_PARAM_Props)
+							OnProps(*static_cast<Stream*>(data), param);
+					};
 					return e;
 				}();
-				pw_node_add_listener(
-				  reinterpret_cast<pw_node*>(stream.proxy), &stream.listener, &events, &stream);
+				auto* node = reinterpret_cast<pw_node*>(stream.proxy);
+				pw_node_add_listener(node, &stream.listener, &events, &stream);
+				if (volumes)
+				{
+					uint32_t props = SPA_PARAM_Props;
+					pw_node_subscribe_params(node, &props, 1);
+				}
 			}
 
 			void OnGlobalRemove(uint32_t id)
@@ -553,6 +603,18 @@ namespace gelabber
 				Decide(stream);
 			}
 
+			static void OnProps(Stream& stream, const spa_pod* param)
+			{
+				if (!param || !spa_pod_is_object_type(param, SPA_TYPE_OBJECT_Props))
+					return;
+				const spa_pod_prop* prop = spa_pod_find_prop(param, nullptr, SPA_PROP_channelVolumes);
+				if (!prop)
+					return;
+				float values[SPA_AUDIO_MAX_CHANNELS];
+				const uint32_t count = spa_pod_copy_array(&prop->value, SPA_TYPE_Float, values, SPA_AUDIO_MAX_CHANNELS);
+				stream.volumes.assign(values, values + count);
+			}
+
 			// A stream waits for its own info and for its owner's: without
 			// them it might be a virtual device's or this application's own.
 			// A node or a client that leaves first takes the stream along.
@@ -608,6 +670,7 @@ namespace gelabber
 			const Added added;
 			const Removed removed;
 			const Unlinked unlinked;
+			const bool volumes;
 			pw_registry* registry{ nullptr };
 			spa_hook registryListener{};
 			spa_hook coreListener{};
@@ -896,7 +959,91 @@ namespace gelabber
 			std::atomic<bool> running{ false };
 			std::thread mixer;
 		};
+
+		class PipeWireVolumes : public ProgramVolumes
+		{
+		public:
+			PipeWireVolumes() : connection("gelabber-volumes", true)
+			{
+				Connection::Lock lock(connection);
+				watcher = std::make_unique<PlaybackWatcher>(
+				  connection,
+				  [this](const PlaybackStream& playback) { playing.push_back(playback); },
+				  [this](uint32_t node) {
+					  std::erase_if(
+					    playing, [node](const PlaybackStream& playback) { return playback.node == node; });
+				  },
+				  PlaybackWatcher::Unlinked(),
+				  true);
+				// The registry's listing; List waits for what is in it.
+				connection.Sync(2);
+			}
+
+			~PipeWireVolumes() override
+			{
+				Connection::Lock lock(connection);
+				watcher.reset();
+			}
+
+			std::vector<ProgramStream> List() override
+			{
+				Connection::Lock lock(connection);
+				if (!connection.Sync(2))
+					throw std::runtime_error("PipeWire does not answer");
+				std::vector<ProgramStream> out;
+				for (const auto& playback : playing)
+				{
+					auto volumes = watcher->Volumes(playback.node);
+					if (volumes.empty())
+						continue;
+					ProgramStream stream{ Id(playback), { playback.app.id }, std::move(volumes) };
+					if (playback.oldId != playback.app.id)
+						stream.apps.push_back(playback.oldId);
+					out.push_back(std::move(stream));
+				}
+				return out;
+			}
+
+			std::optional<std::vector<float>> Volumes(const std::string& id) override
+			{
+				Connection::Lock lock(connection);
+				const auto* playback = Find(id);
+				if (!playback)
+					return std::nullopt;
+				return watcher->Volumes(playback->node);
+			}
+
+			bool Set(const std::string& id, const std::vector<float>& volumes) override
+			{
+				Connection::Lock lock(connection);
+				const auto* playback = Find(id);
+				return playback && watcher->SetVolumes(playback->node, volumes);
+			}
+
+		private:
+			// Node ids come round again; serials do not.
+			static std::string Id(const PlaybackStream& playback)
+			{
+				return playback.serial.empty() ? "node " + std::to_string(playback.node) : playback.serial;
+			}
+
+			const PlaybackStream* Find(const std::string& id) const
+			{
+				const auto found = std::find_if(
+				  playing.begin(), playing.end(), [&id](const auto& playback) { return Id(playback) == id; });
+				return found == playing.end() ? nullptr : &*found;
+			}
+
+			Connection connection;
+			std::vector<PlaybackStream> playing;
+			std::unique_ptr<PlaybackWatcher> watcher;
+		};
 	} // namespace
+
+	std::unique_ptr<ProgramVolumes> ProgramVolumes::Open()
+	{
+		return std::make_unique<PipeWireVolumes>();
+	}
 
 	std::vector<AudioApp> ListAudioApps()
 	{

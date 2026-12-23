@@ -29,6 +29,8 @@
 
 #include "app_audio.h"
 #include "app_audio_mix.h"
+#include "program_volumes.h"
+#include "win_com.h"
 #include "window_program.h"
 
 #include <rtc_base/logging.h>
@@ -46,8 +48,6 @@
 #if !defined(NTDDI_WIN10_FE) || NTDDI_VERSION < NTDDI_WIN10_FE
 #  error "application sound needs a Windows SDK of 10.0.20348 or later (process loopback)"
 #endif
-
-#include <winrt/base.h>
 
 #include <algorithm>
 #include <atomic>
@@ -75,18 +75,6 @@ namespace gelabber
 		static_assert(MixInput::kBlockFrames == AppAudioCapture::kFrames);
 		static_assert(MixInput::kChannels == static_cast<size_t>(AppAudioCapture::kChannels));
 
-		std::string Hex(int32_t code)
-		{
-			char text[16];
-			std::snprintf(text, sizeof text, "0x%08X", static_cast<unsigned>(code));
-			return text;
-		}
-
-		std::string Describe(const winrt::hresult_error& error)
-		{
-			return winrt::to_string(error.message()) + " (" + Hex(error.code().value) + ")";
-		}
-
 		// What an older Windows answers a process loopback with.
 		std::string SupportHint(winrt::hresult code)
 		{
@@ -96,66 +84,11 @@ namespace gelabber
 			         : "";
 		}
 
-		std::string Utf8(const std::wstring& text)
-		{
-			if (text.empty())
-				return {};
-			const int size = WideCharToMultiByte(
-			  CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
-			std::string out(static_cast<size_t>(std::max(size, 0)), '\0');
-			if (size > 0)
-				WideCharToMultiByte(
-				  CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size, nullptr, nullptr);
-			return out;
-		}
-
 		std::wstring Lower(std::wstring text)
 		{
 			if (!text.empty())
 				CharLowerBuffW(text.data(), static_cast<DWORD>(text.size()));
 			return text;
-		}
-
-		// Runs `body` on a thread of its own in the multithreaded apartment
-		// and hands on what it returns or throws; Windows' errors as
-		// std::runtime_error, which the C ABI reports.
-		template <class F>
-		auto InMta(F body) -> decltype(body())
-		{
-			using Result = decltype(body());
-			std::optional<Result> result;
-			std::exception_ptr failure;
-			std::thread([&] {
-				try
-				{
-					winrt::init_apartment(winrt::apartment_type::multi_threaded);
-					try
-					{
-						result.emplace(body());
-					}
-					catch (...)
-					{
-						failure = std::current_exception();
-					}
-					winrt::uninit_apartment();
-				}
-				catch (...)
-				{
-					failure = std::current_exception();
-				}
-			}).join();
-			if (failure)
-			{
-				try
-				{
-					std::rethrow_exception(failure);
-				}
-				catch (const winrt::hresult_error& error)
-				{
-					throw std::runtime_error("application sound: " + Describe(error));
-				}
-			}
-			return std::move(*result);
 		}
 
 		// Process id -> parent's, of every process now.
@@ -277,6 +210,7 @@ namespace gelabber
 			DWORD process{ 0 };
 			// What the application called the session, if anything.
 			std::wstring name;
+			winrt::com_ptr<IAudioSessionControl2> control;
 		};
 
 		// The audio sessions of the active playback devices that belong to
@@ -339,6 +273,7 @@ namespace gelabber
 							session.name = name;
 						CoTaskMemFree(name);
 					}
+					session.control = std::move(control2);
 					out.push_back(std::move(session));
 				}
 			}
@@ -376,21 +311,6 @@ namespace gelabber
 			}
 			return out;
 		}
-
-		// A Win32 event that outlives whoever waits for it: a completion
-		// may come after the waiting is over.
-		struct Event
-		{
-			HANDLE handle{ CreateEventW(nullptr, TRUE, FALSE, nullptr) };
-			Event()                        = default;
-			Event(const Event&)            = delete;
-			Event& operator=(const Event&) = delete;
-			~Event()
-			{
-				if (handle)
-					CloseHandle(handle);
-			}
-		};
 
 		// ActivateAudioInterfaceAsync wants an agile handler; C++/WinRT's
 		// implements<> is (IAgileObject, free-threaded marshaler).
@@ -831,11 +751,123 @@ namespace gelabber
 			std::thread capturer;
 			std::thread mixer;
 		};
+
+		// The volume mixer's sliders of other programs. Windows remembers
+		// each for the program's next session.
+		class SessionVolumes : public ProgramVolumes
+		{
+		public:
+			SessionVolumes()
+			{
+				// Whichever thread asks: one without an apartment of its own
+				// uses the multithreaded one while this holds it.
+				winrt::check_hresult(CoIncrementMTAUsage(&apartment));
+			}
+
+			~SessionVolumes() override
+			{
+				sessions.clear();
+				left.clear();
+				CoDecrementMTAUsage(apartment);
+			}
+
+			std::vector<ProgramStream> List() override
+			{
+				const auto parents = Parents();
+				const DWORD self   = GetCurrentProcessId();
+				std::vector<ProgramStream> out;
+				std::map<std::string, winrt::com_ptr<ISimpleAudioVolume>> now;
+				for (auto& session : Sessions())
+				{
+					if (InTreeOf(session.process, self, parents))
+						continue;
+					const auto volume = session.control.try_as<ISimpleAudioVolume>();
+					LPWSTR instance   = nullptr;
+					float level       = 0.0f;
+					if (!volume || FAILED(volume->GetMasterVolume(&level)) ||
+					    FAILED(session.control->GetSessionInstanceIdentifier(&instance)) || !instance)
+						continue;
+					ProgramStream stream{ Utf8(instance), Programs(session.process, parents), { level } };
+					CoTaskMemFree(instance);
+					if (stream.apps.empty() || !now.emplace(stream.id, volume).second)
+						continue;
+					out.push_back(std::move(stream));
+				}
+				left.clear();
+				for (auto& [id, volume] : sessions)
+					if (!now.count(id))
+						left.emplace(id, std::move(volume));
+				sessions = std::move(now);
+				return out;
+			}
+
+			std::optional<std::vector<float>> Volumes(const std::string& id) override
+			{
+				const auto session = sessions.find(id);
+				float level        = 0.0f;
+				if (session == sessions.end() || FAILED(session->second->GetMasterVolume(&level)))
+					return std::nullopt;
+				return std::vector<float>{ level };
+			}
+
+			bool Set(const std::string& id, const std::vector<float>& volumes) override
+			{
+				if (volumes.empty())
+					return false;
+				auto session = sessions.find(id);
+				if (session == sessions.end())
+				{
+					session = left.find(id);
+					if (session == left.end())
+						return false;
+				}
+				return SUCCEEDED(
+				  session->second->SetMasterVolume(std::clamp(volumes.front(), 0.0f, 1.0f), nullptr));
+			}
+
+		private:
+			// The program of a process, then those that started it: a Live
+			// takes the sound of a whole process tree.
+			static std::vector<std::string> Programs(DWORD process, const std::map<DWORD, DWORD>& parents)
+			{
+				std::vector<std::string> out;
+				for (int depth = 0; process != 0 && depth < 64; ++depth)
+				{
+					const auto program = Utf8(Lower(FileName(ImagePath(process))));
+					if (program.empty() && depth == 0)
+						return out;
+					if (!program.empty() && std::find(out.begin(), out.end(), program) == out.end())
+						out.push_back(program);
+					const auto parent = parents.find(process);
+					if (parent == parents.end() || parent->second == process)
+						break;
+					process = parent->second;
+				}
+				return out;
+			}
+
+			CO_MTA_USAGE_COOKIE apartment{ nullptr };
+			std::map<std::string, winrt::com_ptr<ISimpleAudioVolume>> sessions;
+			// Gone since the list before.
+			std::map<std::string, winrt::com_ptr<ISimpleAudioVolume>> left;
+		};
 	} // namespace
+
+	std::unique_ptr<ProgramVolumes> ProgramVolumes::Open()
+	{
+		try
+		{
+			return std::make_unique<SessionVolumes>();
+		}
+		catch (const winrt::hresult_error& error)
+		{
+			throw std::runtime_error("other programs' volumes: " + Describe(error));
+		}
+	}
 
 	std::vector<AudioApp> ListAudioApps()
 	{
-		return InMta([] {
+		return InMta("application sound", [] {
 			struct Entry
 			{
 				std::wstring name;
