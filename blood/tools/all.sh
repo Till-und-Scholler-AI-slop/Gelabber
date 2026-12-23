@@ -1,7 +1,6 @@
 #!/bin/sh
 # usage: tools/all.sh : every test of ours, before a merge. Runs parts at the same time, each in a copy of this
 # folder, because two `blood` commands in one store cancel each other. The copies share their blocks with it.
-# A test gets 120 s instead of 30, because this Mac runs the suites of many agents at once.
 # media/mac and host/calls_mac stay out: they reach the system's sound service (see docs/ARCHITECTURE.md).
 set -eu
 cd "$(dirname "$0")/.."
@@ -14,7 +13,7 @@ top=$(mktemp -d "${TMPDIR:-/tmp}/gelabber-all-XXXXXX"); trap 'rm -rf "$top"' EXI
 part() {
     name=$1; shift
     if [ "$(uname)" = Darwin ]; then cp -c -R . "$top/$name"; else cp --reflink=auto -R . "$top/$name"; fi
-    ( cd "$top/$name" && blood test --timeout 120 "$@" > "$top/$name.log" 2>&1; echo $? > "$top/$name.code" ) &
+    ( cd "$top/$name" && blood test "$@" > "$top/$name.log" 2>&1; echo $? > "$top/$name.code" ) &
 }
 part calls $calls
 part sim-a media/sim/long_tests.blood --seeds 0:4
