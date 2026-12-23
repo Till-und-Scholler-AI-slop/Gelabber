@@ -40,6 +40,7 @@ pub linear struct Town {
     devices: Vec<Device>
     report: Report
     ledger: Ledger
+    secrets: Secrets
     marks: u64
     weather: u64
 }
@@ -65,7 +66,7 @@ pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.C
     provide { Sims } {
         std.sim.Env.seed(seed)
         std.sim.ClockCtrl.set_wall_base(START_MS * 1_000_000)
-        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, marks: 0, weather: 0 }
+        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, secrets: Secrets {}, marks: 0, weather: 0 }
         days(mut t, seed, deeds) catch {
             std.sys.IoError { kind, path } => t.report.bad.push("the server failed at $path: ${std.text.show(kind)}")
             store.Mismatch { subject, step } => t.report.bad.push("step $step of $subject does not fit the database")
@@ -121,13 +122,14 @@ fn weather(kind: u64) -> std.sim.NetFaults {
 /// One round: every device does what is due, then the server. True if a device did something.
 pub fn turn(mut t: Town, mut e: edge.Edge, most_ms: i64) -> bool needs { Works } fails { std.sys.IoError } {
     let now = srv.live.now_ms()
+    if now - t.secrets.noted_ms >= 500 { note_sight(mut t, e, now) }
     let did = false
     let wait = most_ms
     for i in 0..t.devices.len() {
         if t.devices[i].step(now) { did = true }
         if t.devices[i].listens() { wait = std.num.min(wait, 5) }
         if t.devices[i].next_ms() is .Some(ms) { wait = std.num.min(wait, std.num.max(ms - now, 1)) }
-        listen(mut t, e, i)
+        listen(mut t, i, now)
     }
     e.turn(if did { 0 } else { std.num.max(wait, 0).to_u64() })?
     did
@@ -223,6 +225,7 @@ fn server_named(t: Town, i: u64, name: str) -> model.Id<model.Server> {
 /// Lets one deed happen, and what follows from it in the next moment.
 fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     let now = srv.live.now_ms()
+    note_sight(mut t, e, now)
     let line = "$deed"
     match deed {
         .Write { device, .. } | .Use { device, .. } | .Scroll { device, .. } => {

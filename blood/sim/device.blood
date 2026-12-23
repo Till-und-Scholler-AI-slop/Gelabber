@@ -15,8 +15,10 @@ pub struct Pick { name: str, mime: str, bytes: Vec<u8> }
 /// Every text between a device and the server, for those who check what goes over the line.
 @derive(Eq, Show)
 pub enum Said {
-    Asked(model.Command)
+    Asked { id: u64, command: model.Command }
     Heard(model.FromServer)
+    /// The server took a file.
+    Stored(model.File)
 }
 
 pub linear struct Device {
@@ -38,6 +40,12 @@ pub linear struct Device {
     /// No packet gets through, and the device knows.
     tunnel: bool
     said: Vec<Said>
+    /// Commands without an answer.
+    open: Map<u64, model.Command>
+    /// When the line came up the last time, and when the one before broke.
+    came_ms: i64
+    went_ms: i64
+    priv up_ms: i64
     /// What must never happen on a line.
     faults: Vec<str>
     reloads: u64
@@ -46,7 +54,7 @@ pub linear struct Device {
 pub fn Device.new(owner: str, port: u16, token: str, b: app.base.Begin) -> Device {
     Device {
         owner: owner.clone(), port, app: app.shell.App.begin(b), begin: b.clone(), token: token.clone(), line: .None, stands: false, errands: Vec.new_linear<Errand>(), alarms: [], inputs: []
-        files: Map.new(), named: 0, tunnel: false, said: [], faults: [], reloads: 0
+        files: Map.new(), named: 0, tunnel: false, said: [], open: Map.new(), came_ms: 0, went_ms: 0, up_ms: 0, faults: [], reloads: 0
     }
 }
 
@@ -104,8 +112,14 @@ pub fn Device.cut(mut d: Device) needs { std.sys.Net } {
 /// Everything that is due now. True if something happened.
 pub fn Device.step(mut d: Device, now: i64) -> bool needs { Air } {
     let busy = false
+    let stood = d.stands
     d.carry_out(now)
     d.pump()
+    if d.stands && !stood {
+        d.came_ms = now
+        d.went_ms = d.up_ms
+    }
+    if d.stands { d.up_ms = now }
     for a in std.mem.replace(mut d.alarms, []) {
         if a.at_ms <= now { d.inputs.push(.Timer { tag: a.tag.clone() }) } else { d.alarms.push(a.clone()) }
     }
@@ -194,6 +208,7 @@ priv fn Device.pump(mut d: Device) needs { std.sys.Net } {
             let set = a.field("Set-Cookie")
             if set.starts_with("sid=") { d.token = a.token() }
             if a.status >= 500 { d.faults.push("${e.tag} was answered with ${a.status}") }
+            if !e.file.is_empty() && a.status == 201 && (try std.json.decode<model.File>(a.text())) is .Ok(f) { d.said.push(.Stored(f.clone())) }
             d.inputs.push(.Http { tag: e.tag.clone(), status: a.status.to_i64(), body: a.text() })
             end_errand(move e)
         } else if e.wire.talk.over {
@@ -220,7 +235,7 @@ priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air
             }
         }
         .Say { text } => {
-            if (try std.json.decode<model.FromClient>(text)) is .Ok(.Ask { command, .. }) { d.said.push(.Asked(command.clone())) }
+            if (try std.json.decode<model.FromClient>(text)) is .Ok(.Ask { id, command }) { d.said.push(.Asked { id, command: command.clone() }) }
             match std.mem.replace(mut d.line, .None) {
                 .Some(w) => {
                     w.talk.say(text)

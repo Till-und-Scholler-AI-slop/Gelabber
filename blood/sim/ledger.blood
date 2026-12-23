@@ -13,20 +13,30 @@ pub struct Ledger {
 fn stir(h: u64, s: str) -> u64 { view.mix(h, view.key_of(s)) }
 
 /// Takes what device `i` said and heard since the last time.
-fn listen(mut t: Town, e: edge.Edge, i: u64) {
+fn listen(mut t: Town, i: u64, now: i64) {
     for f in std.mem.replace(mut t.devices[i].faults, []) { t.report.bad.push("${who(t, i)}: $f") }
     for s in std.mem.replace(mut t.devices[i].said, []) {
         t.report.trace = stir(t.report.trace, std.text.show(s))
+        if s is .Heard(m) { guard(mut t, i, std.json.encode(m), now) }
         match s {
-            .Asked(command) => {
+            .Stored(f) => {
+                put_marks(mut t, i, f.name, .None)
+                t.secrets.files.insert(f.id, f.name.clone())
+            }
+            .Asked { id, command } => {
+                put_marks(mut t, i, freight(t, command), spot_of(t, i, command))
+                t.devices[i].open.insert(id, command.clone())
                 count(mut t.report.seen, "commands")
-                if command is .Message(.Delete { id }) { let _ = t.ledger.doomed.insert(id) }
+                if command is .Message(.Delete { id: gone }) { let _ = t.ledger.doomed.insert(gone) }
             }
             .Heard(.No { refusal, .. }) => {
                 count(mut t.report.seen, "refusals")
                 if refusal is .Broken { t.report.bad.push("the server broke at a command of ${who(t, i)}") }
             }
-            .Heard(.Yes { reply, .. }) => if reply is .Message(.Sent(m)) { let _ = t.ledger.confirmed.insert(m.id) }
+            .Heard(.Yes { id, reply }) => {
+                if reply is .Message(.Sent(m)) { let _ = t.ledger.confirmed.insert(m.id) }
+                if t.devices[i].open.remove(id) is .Some(command) && reply is .Server(.Created(made)) { put_marks(mut t, i, std.json.encode(command), .Some(.Server(made))) }
+            }
             .Heard(.Event { event, .. }) => {
                 count(mut t.report.seen, "events")
                 if event is .Message(.New { message, key }) && !key.is_empty() {
