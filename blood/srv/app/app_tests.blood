@@ -125,6 +125,25 @@ test "every subject counts its own tables, and no two share a name" {
     for t in tables() { assert seen.insert(t.subject.clone()) }
 }
 
+test "a command that breaks the server gives its person a number that the operator finds in the log" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        let .Some(who) = a.who(token)? else { assert false }
+        a.connect(7, who.clone())
+        a.hear(7, hello(.None))
+        let _ = heard(mut a, 7)
+        let _ = a.world.take_notes()
+        sql.exec_script("DROP TABLE messages")?
+        a.hear(7, asked(5, .Message(.Edit { id: model.Id<model.Message> { n: 1 }, text: "private words" })))
+        let got = heard(mut a, 7)
+        let .No { refusal, reference, .. } = std.json.decode<model.FromServer>(got[0])? else { assert false }
+        assert refusal == .Broken && reference.len() == 16
+        let lines = a.world.take_notes()
+        assert lines.len() == 1 && lines[0].contains("\"id\":\"$reference\",\"command\":\"Message.Edit\"") && !lines[0].contains("private")
+    }
+}
+
 /// The mails that went out, the title and text of each.
 priv fn sent(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let out: Vec<str> = []
@@ -155,17 +174,17 @@ test "a mail goes out once its command is kept, in the language of its person" {
     }
 }
 
-test "a mail that nobody takes is tried again later, and in the end given up" {
+test "OPS-079 a mail that nobody takes is tried again later, and in the end given up" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let smtp = jobs.Smtp { host: "mail.example.org", port: 465, safety: .Tls, hello: "x" }
         let a = App.open(srv.live.Settings { mail: .Some(.Smtp(smtp)) })?
         a.world.act<()>(.None) { mut w => w.mail(.Address { address: "bert@example.org", language: .English }, lang.Letter.named("a", "a", "a", "a"))? }?
         for _ in 0..3 { a.work_off() }
-        assert a.world.mails_failed == 1
+        assert a.world.meters.sum("gelabber_mail_failed_total") == 1 && a.world.mail_broke_ms is .Some(_)
         for _ in 0..100 {
             std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
             for _ in 0..3 { a.work_off() }
         }
-        assert a.world.mails_failed == 7 && sql"SELECT count(*) FROM mails".scalar<i64>()? == 0
+        assert a.world.meters.of("gelabber_mail_failed_total{given_up=\"no\"}") == 6 && a.world.meters.of("gelabber_mail_failed_total{given_up=\"yes\"}") == 1 && sql"SELECT count(*) FROM mails".scalar<i64>()? == 0
     }
 }

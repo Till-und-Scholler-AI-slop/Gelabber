@@ -103,8 +103,19 @@ priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move co
             let waits = Waiting.Command { conn, who: who.clone(), id, command }
             if !a.submit(job, waits) { a.world.send(conn, .No { id, refusal: busy() }) }
         }
-        .Err(no) => a.world.send(conn, .No { id, refusal: no.clone() })
+        .Err(no) => {
+            let reference = if no is .Broken { srv.live.reference() } else { "" }
+            if no is .Broken { a.world.note(.Error, "a command failed", [("id", reference.clone()), ("command", kind_of(command))].to_vec()) }
+            a.world.send(conn, .No { id, refusal: no.clone(), reference })
+        }
     }
+}
+
+/// Which command it was, without anything a person typed.
+priv fn kind_of(c: model.Command) -> str {
+    let parts = std.json.encode(c).split("\"")
+    // `{"Message":{"0":{"Edit":{`: the subject, then the command.
+    if parts.len() > 5 { "${parts[1]}.${parts[5]}" } else { parts[1].clone() }
 }
 
 /// What to do with the body of a request whose head has arrived.
@@ -155,7 +166,10 @@ priv fn App.do_request(mut a: App, r: srv.live.Request, done: Option<jobs.Done>)
 }
 
 /// The answer to a request that is not done.
-pub fn refused(no: model.Refusal) -> srv.live.Response { .Json { status: srv.live.status_of(no), body: std.json.encode(no) } }
+pub fn refused(no: model.Refusal) -> srv.live.Response {
+    let wait_ms = if no is .TooOften { wait_ms } { wait_ms } else { 0 }
+    .Json { status: srv.live.status_of(no), body: std.json.encode(no), wait_ms }
+}
 
 priv fn busy() -> model.Refusal { .TooOften { wait_ms: 1000 } }
 
@@ -167,6 +181,8 @@ priv fn App.submit(mut a: App, job: jobs.Job, move who: Waiting) -> bool needs {
     jobs.Jobs.submit(a.tickets, job.clone())
     true
 }
+
+pub fn App.jobs_waiting(a: App) -> u64 { a.waiting.len() }
 
 /// Goes on with everything whose job is finished.
 pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {

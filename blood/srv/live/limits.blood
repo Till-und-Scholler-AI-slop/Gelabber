@@ -24,6 +24,7 @@ priv fn Limits.key(l: Limits, what: str, whose: str) -> str { std.enc.hex_32(std
 /// w.limit("mail", network, Rate { most: 20, per_ms: MINUTE_MS })?
 /// ```
 ///
+/// `what` is a fixed word; the numbers for the operator count by it.
 /// A refused command keeps what it counted. A command that runs again after its job is not counted twice.
 pub fn World.limit(mut w: World, what: str, whose: str, rate: Rate) needs { std.sys.Clock } fails { model.Refusal } {
     if w.again { return }
@@ -31,6 +32,7 @@ pub fn World.limit(mut w: World, what: str, whose: str, rate: Rate) needs { std.
     let key = w.limits.key(what, whose)
     let c = w.limits.counts.lookup(key) ?? Count { n: 0, until_ms: now + rate.per_ms }
     if c.until_ms <= now { c = Count { n: 0, until_ms: now + rate.per_ms } }
+    if c.n >= rate.most { w.meters.count("gelabber_rate_limited_total{bucket=\"$what\"}") }
     if c.n >= rate.most { fail .TooOften { wait_ms: (c.until_ms - now).to_u64() } }
     w.limits.counts.insert(key, Count { n: c.n + 1, ..c })
 }

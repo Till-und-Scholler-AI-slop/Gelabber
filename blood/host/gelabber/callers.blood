@@ -1,0 +1,14 @@
+/// The one question to the system that Blood's own network service has no answer for.
+namespace gelabber
+
+pub layer Callers: edge.Callers needs { std.os.Libc } {
+    fn of(fd: std.os.Fd) -> Option<std.sys.IpAddr> {
+        let name = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
+        let size = std.os.SockLen { len: 128 }
+        let at: Option<std.sys.SocketAddr> = try {
+            let _ = std.os.Libc.getpeername(fd.borrow().raw_fd(), mut name, mut size)?
+            std.os.sockaddr_decode(name, size.len)?
+        }
+        match at { .Some(a) => .Some(a.ip()), .None => .None }
+    }
+}

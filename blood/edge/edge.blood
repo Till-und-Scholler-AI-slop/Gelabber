@@ -20,6 +20,7 @@ pub struct Options {
     address: std.sys.SocketAddr
     /// A client this many bytes behind loses its connection. It comes back and catches up.
     behind_most: u64 = 4_194_304
+    proxies: Proxies
 }
 
 /// What a connection does right now.
@@ -53,11 +54,17 @@ priv struct Peer {
     head_only: bool
     range: str
     if_none_match: str
+    gzip: bool
+    caller: std.sys.IpAddr
+    /// The request being worked on, for the log and the numbers.
+    asked: Asked
     /// The half of an upload, for as long as nobody has taken it over.
     part: str
     until: u64
     armed: std.sys.Interest
 }
+
+priv struct Asked { id: str = "", method: str = "", path: str = "", at_ns: u64 = 0 }
 
 @derive(Copy, Show)
 pub struct Stats { accepted: u64 = 0, requests: u64 = 0, sent: u64 = 0, cut_off: u64 = 0 }
@@ -66,6 +73,13 @@ pub linear struct Edge {
     app: srv.app.App
     priv web: Assets
     priv behind_most: u64
+    priv proxies: Proxies
+    /// Header lines that every answer has.
+    priv common: str
+    /// What a page of ours may load and do.
+    priv policy: str
+    priv warned_at: Option<u64>
+    priv is_ready: Option<(u64, u16, str)>
     priv poller: std.sys.Poller
     priv listener: Option<std.os.Fd>
     /// Place `i` of `peers` has its socket in `fds` and its open file in `files`.
@@ -90,9 +104,11 @@ pub fn Edge.open(move app: srv.app.App, move web: Assets, options: Options) -> E
     let poller = std.sys.Poll.open()?
     std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     let dates = http.DateCache.new()
+    let common = common_fields(app.world.settings)
+    let policy = policy_of(app.world.settings)
     let now = dates.now()
     Edge {
-        app, web, behind_most: options.behind_most, poller, listener: .Some(move listener), peers: [], fds: Vec.new_linear<Option<std.os.Fd>>(), files: Vec.new_linear<Option<std.os.Fd>>(),
+        app, web, behind_most: options.behind_most, proxies: options.proxies.clone(), warned_at: .None, is_ready: .None, common, policy, poller, listener: .Some(move listener), peers: [], fds: Vec.new_linear<Option<std.os.Fd>>(), files: Vec.new_linear<Option<std.os.Fd>>(),
         free: [], ready: [], dates, now, sweep_at: now.ms + SWEEP_MS, clear_up_at: now.ms + CLEAR_UP_MS, stop_at: .None, stats: Stats {}
     }
 }
@@ -148,7 +164,7 @@ pub fn Edge.close(move e: Edge) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, s
 }
 
 /// Waits up to `max_wait_ms`, then serves every connection that is ready.
-pub fn Edge.turn(mut e: Edge, max_wait_ms: u64) needs { sql.Db, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { std.sys.IoError } {
+pub fn Edge.turn(mut e: Edge, max_wait_ms: u64) needs { Callers, sql.Db, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { std.sys.IoError } {
     let wait = if e.ready.len() > 0 { 0 } else { std.num.min(max_wait_ms, e.sweep_at - std.num.min(e.sweep_at, e.now.ms)) }
     let events: Vec<std.sys.PollEvent> = []
     let _ = std.sys.Poll.wait(mut e.poller, mut events, .Some(wait * 1_000_000))?
@@ -232,7 +248,7 @@ priv fn sweep(mut e: Edge) needs { sql.Db, std.sys.Net, std.sys.Poll, std.sys.Fs
     }
 }
 
-priv fn accept(mut e: Edge) needs { std.sys.Net, std.sys.Poll } {
+priv fn accept(mut e: Edge) needs { Callers, std.sys.Net, std.sys.Poll } {
     for _ in 0..256 {
         let got: Option<std.os.Fd> = match e.listener {
             .Some(l) => (try std.sys.Net.accept_nonblocking(l)).ok()
@@ -248,9 +264,10 @@ priv fn accept(mut e: Edge) needs { std.sys.Net, std.sys.Poll } {
             e.fds.push_linear(.None)
             e.files.push_linear(.None)
             e.free.push(e.peers.len())
-            e.peers.push(new_peer(0))
+            e.peers.push(new_peer(0, NOWHERE))
         }
         let i = e.free.pop() ?? 0
+        let caller = Callers.of(fd) ?? NOWHERE
         let gen = e.peers[i].gen + 1
         let on = std.sys.Interest.of(.Readable)
         if (try std.sys.Poll.register_fd(mut e.poller, fd.borrow(), std.sys.Token { raw: number(i, gen) }, on)) is .Err(_) {
@@ -258,17 +275,19 @@ priv fn accept(mut e: Edge) needs { std.sys.Net, std.sys.Poll } {
             e.free.push(i)
             continue
         }
-        e.peers[i] = new_peer(gen)
+        e.peers[i] = new_peer(gen, caller)
         e.peers[i].until = e.now.ms + HEAD_MS
         e.peers[i].armed = on
         close_socket(std.mem.replace(mut e.fds[i], .Some(move fd)))
     }
 }
 
-priv fn new_peer(gen: u32) -> Peer {
+priv const NOWHERE: std.sys.IpAddr = .V4(std.sys.Ipv4Addr.UNSPECIFIED)
+
+priv fn new_peer(gen: u32, caller: std.sys.IpAddr) -> Peer {
     Peer {
         gen, mode: .Head, rx: std.bytes.Bytes.new(), at: 0, scan: 0, tx: std.bytes.Bytes.new(), sent: 0, keep: true, head_only: false,
-        range: "", if_none_match: "", part: "", until: 0, armed: std.sys.Interest.empty()
+        range: "", if_none_match: "", gzip: false, caller, asked: Asked {}, part: "", until: 0, armed: std.sys.Interest.empty()
     }
 }
 
@@ -284,7 +303,7 @@ priv fn drop_peer(mut e: Edge, i: u64) needs { std.sys.Net, std.sys.Poll, std.sy
     close_file(mut e, i)
     drop_part(mut e, i)
     e.app.leave(number(i, e.peers[i].gen))
-    e.peers[i] = new_peer(e.peers[i].gen + 1)
+    e.peers[i] = new_peer(e.peers[i].gen + 1, NOWHERE)
     e.free.push(i)
 }
 
