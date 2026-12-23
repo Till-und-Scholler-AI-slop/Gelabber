@@ -65,7 +65,7 @@ fn row_stamp(s: State, c: app.base.Core, h: app.base.History, waiting: Vec<Outgo
 fn top(c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Build<Msg>) {
     b.el(.Col, "feed-top") { mut b =>
         if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
-            kit.icon(mut b, "text-room", 24)
+            kit.icon(mut b, match room.kind { .Direct => "chat", .Group => "people", _ => "text-room" }, 24)
             b.words(.Heading, "feed-start", if room.server is .None { lang.talks.start(c.language, c.title(room)) } else { lang.messages.start(c.language, room.name) })
         }
     }

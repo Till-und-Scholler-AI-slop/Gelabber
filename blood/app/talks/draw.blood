@@ -158,15 +158,15 @@ pub fn who(c: app.base.Core) -> Option<app.base.Side> {
 /// The members of the open group.
 pub fn draw_members(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(t) = c.open_talk() else { return }
-    b.words(.Heading, "friends-count", lang.servers.member_count(c.language, t.people.len()))
-    b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.talks.MEMBERS) })
+    b.words(.Heading, "people-title", lang.servers.member_count(c.language, t.people.len()))
+    b.enter(view.Node { kind: .List, look: "people-list", label: c.t(lang.talks.MEMBERS) })
     for id in app.people.found(c, "", t.people) {
         let more = b.opens(.Context, app.base.person_menu(id))
-        b.enter(view.Node { kind: .Item, look: "friends-list", key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
+        b.enter(view.Node { kind: .Item, look: "person-item", key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
         let on = b.opens(.Press, app.base.person_card(id))
-        b.enter(view.Node { kind: .Button, look: "pick", on: [on] })
-        kit.face(mut b, kit.Face { name: c.person(id), id: id.n, presence: .Some(app.people.dot(c.social.presence(id))), on: .Raised })
-        b.words(.Para, "friend-name", c.person(id))
+        b.enter(view.Node { kind: .Button, look: "person", on: [on] })
+        kit.face(mut b, kit.Face { name: c.person(id), id: id.n, presence: .Some(app.people.dot(c.social.presence(id))), on: .Panel })
+        b.words(.Para, "person-name", c.person(id))
         b.leave()
         b.leave()
     }

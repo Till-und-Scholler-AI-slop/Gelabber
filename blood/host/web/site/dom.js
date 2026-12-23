@@ -238,7 +238,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function size(el, w, h) {
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    else { el.style.width = `${w}px`; el.style.height = `${h}px` }
+    else { el.style.width = el.style.minWidth = `${w}px`; el.style.height = el.style.minHeight = `${h}px` }
   }
 
   function forget(el) {
@@ -251,6 +251,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
 
   // ---- layers ------------------------------------------------------------------------------
   function show(el) {
+    // A menu that closes over what its button opens stands no more; then its own button counts.
+    while (opener && opener !== root && !usable(opener)) opener = opener.closest(LAYERS)?._opener
     el._opener = opener
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener

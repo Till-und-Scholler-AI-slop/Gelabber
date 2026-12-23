@@ -12,8 +12,9 @@ button, input, textarea, a, svg, img { flex: none }
 img { display: block }
 p, h2, time { flex: 0 1 auto; text-align: start; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere }
 ul { list-style: none }
+[role=tab] { display: flex; flex-direction: column }
 button, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; border: 0; border-radius: 0; background: none; text-align: start }
-button { cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent }
+button { position: relative; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent }
 button, label { white-space: nowrap }
 /* Words in a row that is a control as a whole break like any others. */
 :is([role=switch], [role=checkbox], [role=radio]) p { white-space: normal }
