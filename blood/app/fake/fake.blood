@@ -371,6 +371,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
         .Notify(x) => f.notify(me, x)?
+        .Search(.Find(q)) => .Search(f.find(q)?)
         .File(c) => .File(f.file_act(c)?)
     }
 }

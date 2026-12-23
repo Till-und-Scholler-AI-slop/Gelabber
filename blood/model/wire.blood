@@ -40,6 +40,7 @@ pub enum Command {
     Server(Server.Command)
     Message(Message.Command)
     Notify(Notify.Command)
+    Search(Search.Command)
     File(File.Command)
 }
 
@@ -49,6 +50,7 @@ pub enum Reply {
     Server(Server.Reply)
     Message(Message.Reply)
     Notify(Notify.Reply)
+    Search(Search.Reply)
     File(File.Reply)
 }
 

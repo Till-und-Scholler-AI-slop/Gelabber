@@ -1,0 +1,199 @@
+/// Answers a search. The index gives the messages that may be hits, from the entry that has the
+/// fewest; reading each of them decides.
+namespace srv.search
+
+/// So many entries of one word in one room are looked at, from the end that the reader wants first.
+priv const LOOK_MOST: u64 = 3000
+priv const STEP: i64 = 1000
+/// So many messages are read for one search. Behind them the count is "more than that".
+priv const READ_MOST: u64 = 3000
+/// So many different words that begin with the last one are tried in all rooms together, and in one.
+priv const BEGIN_ALL: u64 = 3000
+priv const BEGIN_MOST: u64 = 300
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Search.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match move cmd {
+        .Find(q) => {
+            w.limit("search", "${who.user.n}", srv.live.Rate { most: 60, per_ms: srv.live.MINUTE_MS })?
+            .Yes(.Search(find(w, who.user, q)?))
+        }
+    }
+}
+
+/// A room to search, and the id at which it begins for the reader.
+@derive(Eq)
+priv struct Area { room: model.Id<model.Room>, first: i64 }
+
+/// Where a room begins for somebody, or nothing when they may not read it.
+priv fn begins(w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>) -> Option<i64> { if srv.live.may(w, user, .See, .Room(room)) { .Some(0) } else { .None } }
+
+priv fn areas(w: srv.live.World, user: model.Id<model.User>, place: model.Search.Place) -> Vec<Area> fails { model.Refusal } {
+    let out: Vec<Area> = []
+    for r in w.rooms.values_view() {
+        let inside = match place {
+            .Room(id) => r.id == id || r.parent == .Some(id)
+            .Server(id) => r.server == .Some(id)
+            .Directs => r.server.is_none()
+        }
+        if inside && begins(w, user, r.id) is .Some(first) { out.push(Area { room: r.id, first }) }
+    }
+    if out.is_empty() && !(place is .Directs) { fail .Missing }
+    out
+}
+
+/// The ids to look between, both left out.
+@derive(Copy)
+priv struct Span { above: i64, below: i64, oldest_first: bool }
+
+@derive(Copy, sql.Row)
+priv struct Place { back: i64 }
+
+/// The newest of an entry's messages between two ids, at most one more than `STEP`. Without ORDER BY,
+/// which would read them all (docs/upstream.md): the table lies in the order of its key.
+priv fn newest(room: model.Id<model.Room>, e: str, above: i64, below: i64) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<i64> = []
+    for p in sql"SELECT back FROM found WHERE room = $room AND entry = $e AND back > ${-below} AND back < ${-above} LIMIT ${STEP + 1}".query_as<Place>()? { out.push(-p.back) }
+    out
+}
+
+priv fn entry(room: model.Id<model.Room>, e: str, s: Span) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<i64> = []
+    let s = s
+    while out.len() < LOOK_MOST {
+        let some = newest(room, e, s.above, s.below)?
+        let whole = some.len().to_i64() <= STEP
+        if s.oldest_first && !whole {
+            // Looks for an id with some hundred messages before it, and none of them left out.
+            let low = s.above
+            let high = some[some.len() - 1]
+            while true {
+                let mid = low + (high - low) / 2
+                some = newest(room, e, s.above, mid)?
+                if some.len().to_i64() > STEP { high = mid } else if some.len().to_i64() < STEP / 8 && mid > low { low = mid } else { break }
+            }
+        }
+        for id in some { out.push(id) }
+        if whole || some.is_empty() { break }
+        if s.oldest_first { s.above = some[0] } else { s.below = some[some.len() - 1] }
+    }
+    out
+}
+
+/// The messages that have one of the entries of `want`.
+priv fn places(room: model.Id<model.Room>, want: mark.Want, s: Span, begins: u64) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<i64> = []
+    for e in want.entries { for id in entry(room, e, s)? { out.push(id) } }
+    if want.begins.is_empty() { return out }
+    // Without ORDER BY for the same reason as in `newest`: the first row is the next word.
+    let end = "${want.begins}\u{10FFFF}"
+    let at = want.begins.clone()
+    for _ in 0..begins {
+        let next = sql"SELECT entry FROM found WHERE room = $room AND entry > $at AND entry < $end LIMIT 1".scalar_opt<str>()?
+        let .Some(e) = next else { break }
+        for id in entry(room, e, s)? { out.push(id) }
+        at = move e
+    }
+    out
+}
+
+/// What may be a hit of one alternative in one room: the messages of the rarest entry it needs.
+priv fn rarest(room: model.Id<model.Room>, wants: Vec<mark.Want>, s: Span, begins: u64) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    let best = places(room, wants[0], s, begins)?
+    for i in 1..wants.len() {
+        if best.is_empty() { break }
+        let some = places(room, wants[i], s, begins)?
+        if some.len() < best.len() { best = move some }
+    }
+    best
+}
+
+@derive(sql.Row)
+priv struct Line { id: model.Id<model.Message>, room: model.Id<model.Room>, author: model.Id<model.User>, text: str, made_ms: i64 }
+
+priv fn has_entry(l: Line, e: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT 1 FROM found WHERE room = ${l.room} AND entry = $e AND back = ${-l.id.n}".scalar_opt<i64>()? is .Some(_)
+}
+
+priv fn hit(l: Line) -> model.Search.Hit needs { sql.Db } fails { sql.Error } {
+    let files: Vec<str> = []
+    for (_, f) in store.files_between(l.room, l.id, l.id)? { files.push(f.name.clone()) }
+    model.Search.Hit { id: l.id, room: l.room, author: l.author, made_ms: l.made_ms, text: l.text.clone(), files }
+}
+
+priv fn find(w: srv.live.World, user: model.Id<model.User>, q: model.Search) -> model.Search.Reply needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let text = q.checked()?
+    let words = mark.Search.read(text)
+    let filters: Vec<str> = []
+    if q.from is .Some(id) { filters.push(by(id)) }
+    if q.mentions is .Some(id) { filters.push(naming(id)) }
+    for kind in q.has { filters.push(holding(kind)) }
+    let out: Vec<model.Search.Hit> = []
+    // Only signs were typed.
+    if !text.is_empty() && words.is_empty() { return .Found { hits: out, people: [], count: .Some(0), more: false, posts: [] } }
+
+    let alternatives = words.wants()
+    if alternatives.is_empty() { alternatives.push([]) }
+    for i in 0..alternatives.len() {
+        for f in filters { alternatives[i].push(mark.Want { entries: [f.clone()], begins: "" }) }
+        if alternatives[i].is_empty() { alternatives[i].push(mark.Want { entries: [ALL.clone()], begins: "" }) }
+    }
+    let s = Span { above: 0, below: std.i64.MAX, oldest_first: q.oldest_first }
+    if q.since_ms is .Some(ms) { s.above = srv.live.first_id(ms) - 1 }
+    if q.until_ms is .Some(ms) { s.below = srv.live.first_id(ms) }
+    if q.beyond is .Some(id) { if q.oldest_first { s.above = std.num.max(s.above, id.n) } else { s.below = std.num.min(s.below, id.n) } }
+
+    let places: Vec<i64> = []
+    let searched = areas(w, user, q.place)?
+    let begins = std.num.clamp(BEGIN_ALL / std.num.max(searched.len(), 1), 20, BEGIN_MOST)
+    for a in searched {
+        let here = Span { above: std.num.max(s.above, a.first - 1), ..s }
+        for wants in alternatives { for id in rarest(a.room, wants, here, begins)? { places.push(id) } }
+    }
+    places.sort()
+    if !q.oldest_first { places.reverse() }
+
+    let first = q.beyond.is_none()
+    let count: i64 = 0
+    let read: u64 = 0
+    let last: i64 = 0
+    let more = false
+    for id in places {
+        if id == last { continue }
+        last = id
+        if read == READ_MOST { count = model.SEARCH_COUNT_MOST }
+        if count >= model.SEARCH_COUNT_MOST || !first && more { break }
+        read += 1
+        let line = sql"SELECT id, room, author, text, made_ms FROM messages WHERE id = $id".query_as<Line>()?
+        if line.is_empty() { continue }
+        let l = line[0].clone()
+        if !words.is_empty() && !words.finds(mark.search_text(l.text)) { continue }
+        let holds = true
+        for f in filters { if holds && !has_entry(l, f)? { holds = false } }
+        if !holds { continue }
+        count += 1
+        if out.len() < model.SEARCH_PAGE { out.push(hit(l)?) } else { more = true }
+    }
+    let ids: Vec<model.Id<model.User>> = []
+    for h in out { if !ids.contains(h.author) { ids.push(h.author) } }
+    let people = w.people_of(ids)
+    .Found { hits: out, people, count: if first { .Some(count) } else { .None }, more, posts: if first { titled(w, user, q, words)? } else { [] } }
+}
+
+/// So many posts are found by their title.
+priv const POSTS_MOST: u64 = 25
+
+/// The posts among the searched rooms whose title is a hit, the newest first. A title has no files
+/// and mentions nobody.
+priv fn titled(w: srv.live.World, user: model.Id<model.User>, q: model.Search, words: mark.Search) -> Vec<model.Id<model.Room>> fails { model.Refusal } {
+    let out: Vec<model.Id<model.Room>> = []
+    if words.is_empty() || q.from.is_some() || q.mentions.is_some() || !q.has.is_empty() { return out }
+    for a in areas(w, user, q.place)? {
+        let .Some(r) = w.rooms.get_view(a.room) else { continue }
+        let since = std.num.max(a.first, match q.since_ms { .Some(ms) => srv.live.first_id(ms), .None => 0 })
+        let until = match q.until_ms { .Some(ms) => srv.live.first_id(ms), .None => std.i64.MAX }
+        if r.kind == .Post && r.id.n >= since && r.id.n < until && words.finds(r.name) { out.push(r.id) }
+    }
+    out.sort_by { a, b => b.n.cmp(a.n) }
+    out.truncate(POSTS_MOST)
+    out
+}

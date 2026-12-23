@@ -1,0 +1,161 @@
+namespace srv.search
+
+/// In 2027, because ids count from 2026.
+priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    srv.live.Stage.open([srv.messages.tables(), tables()])?
+}
+
+/// Runs a command, and this package hears what was told.
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error, model.Refusal } {
+    std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+    let got = s.world.act<srv.live.Answer>(.None) { mut w =>
+        let answer = match cmd.clone() {
+            .Message(c) => srv.messages.handle(mut w, who, move c)?
+            .Search(c) => handle(mut w, who, move c)?
+            _ => fail .Broken
+        }
+        let i: u64 = 0
+        while w.told_at(i) is .Some((_, event)) {
+            hear(event)?
+            i += 1
+        }
+        answer
+    }?
+    let .Yes(reply) = got else { fail .Broken }
+    reply.clone()
+}
+
+priv fn says(mut s: srv.live.Stage, who: srv.live.Actor, text: str) -> model.Id<model.Message> needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error, model.Refusal } {
+    let room = s.text
+    let _ = ask(mut s, who, .Message(.Send { key: text.clone(), room, text: text.clone() }))?
+    model.Id<model.Message> { n: sql"SELECT id FROM messages ORDER BY id DESC LIMIT 1".scalar<i64>()? }
+}
+
+/// How the server refuses it.
+priv fn refusal(mut s: srv.live.Stage, who: srv.live.Actor, q: model.Search) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error } {
+    let _ = ask(mut s, who, .Search(.Find(q.clone()))) catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => return .None
+        no => return .Some(no)
+    }
+    .None
+}
+
+@derive(Eq, Show)
+priv struct Got { texts: Vec<str>, count: Option<i64>, more: bool }
+
+priv fn found(mut s: srv.live.Stage, who: srv.live.Actor, q: model.Search) -> Got needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error, model.Refusal } {
+    let .Search(.Found { hits, count, more, .. }) = ask(mut s, who, .Search(.Find(q.clone())))? else { fail .Broken }
+    Got { texts: hits.map { h => h.text.clone() }, count, more }
+}
+
+priv fn texts(mut s: srv.live.Stage, text: str) -> Vec<str> needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error, model.Refusal } {
+    let (rafi, server) = (s.rafi.clone(), s.server)
+    found(mut s, rafi, model.Search { place: .Server(server), text: text.clone() })?.texts
+}
+
+test "words in any form, phrases, alternatives and exclusions, the newest hit first" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        for text in ["Die Häuser am See", "Ein Haus ohne See", "Wir fahren ans Meer", "**Fett** und ||geheim||"] { let _ = says(mut s, till, text)? }
+        assert texts(mut s, "haus")? == ["Ein Haus ohne See", "Die Häuser am See"]
+        assert texts(mut s, "haus see")?.len() == 2
+        assert texts(mut s, "haus -ohne")? == ["Die Häuser am See"]
+        assert texts(mut s, "\"am see\"")? == ["Die Häuser am See"]
+        assert texts(mut s, "meer or ohne")? == ["Wir fahren ans Meer", "Ein Haus ohne See"]
+        // The last word may still be typed, any other is whole.
+        assert texts(mut s, "wir me")? == ["Wir fahren ans Meer"]
+        // Every word that begins with it, in whatever room of the alphabet.
+        assert texts(mut s, "s")?.len() == 2 && texts(mut s, "h")?.len() == 2 && texts(mut s, "f")?.len() == 2
+        assert texts(mut s, "fah wir")?.is_empty()
+        assert texts(mut s, "-see")?.len() == 2
+        assert texts(mut s, "geheim")? == ["**Fett** und ||geheim||"]
+        assert texts(mut s, "?!")?.is_empty()
+        let server = s.server
+        assert refusal(mut s, till, model.Search { place: .Server(server), text: "  " })? == .Some(.Bad { field: .Text, why: .Empty })
+        assert refusal(mut s, till, model.Search { place: .Server(server), text: "x".repeat(201) })? == .Some(.Bad { field: .Text, why: .Long })
+    }
+}
+
+test "filters for author, mentioned person, content and time all have to hold" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, room) = (s.till.clone(), s.rafi.clone(), s.text)
+        let all = model.Search { place: .Room(room) }
+        let _ = says(mut s, till, "one <@${rafi.user.n}>")?
+        let middle = srv.live.now_ms()
+        let _ = says(mut s, rafi, "two https://example.org/x")?
+        let _ = says(mut s, till, "three")?
+        assert found(mut s, rafi, model.Search { from: .Some(till.user), ..all.clone() })?.texts.len() == 2
+        assert found(mut s, rafi, model.Search { from: .Some(till.user), text: "thr", ..all.clone() })?.texts == ["three"]
+        assert found(mut s, rafi, model.Search { mentions: .Some(rafi.user), ..all.clone() })?.texts.len() == 1
+        assert found(mut s, rafi, model.Search { has: [.Link], ..all.clone() })?.texts == ["two https://example.org/x"]
+        assert found(mut s, rafi, model.Search { has: [.Link, .Image], ..all.clone() })?.texts.is_empty()
+        assert found(mut s, rafi, model.Search { since_ms: .Some(middle + 1), ..all.clone() })?.texts.len() == 2
+        assert found(mut s, rafi, model.Search { until_ms: .Some(middle + 1), ..all.clone() })?.texts.len() == 1
+    }
+}
+
+test "pages of 25 in either order, and the count stops at 1001" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, room) = (s.rafi.clone(), s.text)
+        s.world.act<()>(.None) { mut w =>
+            for i in 1..=1100 {
+                let id: model.Id<model.Message> = w.new_id()
+                let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${rafi.user}, ${"wort $i"}, 0, ${id.n})".exec()?
+                put(model.Message { id, room, author: rafi.user, text: "wort $i", made_ms: 0 })?
+            }
+        }?
+        let q = model.Search { place: .Room(room), text: "wort" }
+        let first = found(mut s, rafi, q.clone())?
+        assert first.texts.len() == 25 && first.texts[0] == "wort 1100" && first.count == .Some(1001) && first.more
+        let old = found(mut s, rafi, model.Search { oldest_first: true, ..q.clone() })?.texts
+        for i in 0..25 { assert old[i] == "wort ${i + 1}" }
+        let q = model.Search { text: "wort 10", ..q }
+        // 10, 100 to 109, 1000 to 1099, and 1100 is none.
+        let .Search(.Found { hits, count, more, .. }) = ask(mut s, rafi, .Search(.Find(q.clone())))? else { assert false }
+        assert count == .Some(111) && more && hits.len() == 25
+        let seen = 25u64
+        let last = hits[24].id
+        while true {
+            let .Search(.Found { hits, count, more, .. }) = ask(mut s, rafi, .Search(.Find(model.Search { beyond: .Some(last), ..q.clone() })))? else { assert false }
+            assert count == .None && hits[0].id.n < last.n
+            seen += hits.len()
+            last = hits[hits.len() - 1].id
+            if !more { break }
+        }
+        assert seen == 111
+    }
+}
+
+test "only what somebody may read is found, and what is changed or deleted leaves nothing behind" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, eva, server) = (s.till.clone(), s.eva.clone(), s.server)
+        let id = says(mut s, till, "Geheimnis")?
+        assert refusal(mut s, eva, model.Search { place: .Server(server), text: "geheimnis" })? == .Some(.Missing)
+        assert found(mut s, eva, model.Search { place: .Directs, text: "geheimnis" })?.texts.is_empty()
+        let _ = ask(mut s, till, .Message(.Edit { id, text: "Harmlos" }))?
+        assert texts(mut s, "geheimnis")?.is_empty() && texts(mut s, "harmlos")?.len() == 1
+        assert sql"SELECT count(*) FROM found WHERE entry = 'geheimnis'".scalar<i64>()? == 0
+        let _ = ask(mut s, till, .Message(.Delete { id }))?
+        assert sql"SELECT count(*) FROM found".scalar<i64>()? == 0 && sql"SELECT count(*) FROM indexed".scalar<i64>()? == 0
+    }
+}
+
+test "a room that is gone leaves the index within minutes" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, room) = (s.till.clone(), s.text)
+        let _ = says(mut s, till, "eins zwei")?
+        s.world.act<()>(.None) { mut w =>
+            let _ = w.rooms.remove(room)
+            tick(w)?
+        }?
+        assert sql"SELECT count(*) FROM found".scalar<i64>()? == 0
+    }
+}

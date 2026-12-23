@@ -58,6 +58,8 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($n, $where, $user, $long, 0, $n)")?
             let _ = tx.exec(sql"INSERT INTO keys(user, key, made, at_ms) VALUES($user, ${"old$n"}, $n, 9000000000000)")?
             let _ = tx.exec(sql"INSERT INTO calls(room, message, who, kind) VALUES($where, $n, ${if i % 9 == 0 { user } else { n }}, 0)")?
+            for e in ["*", "=$user", "$long$n", "wort"] { let _ = tx.exec(sql"INSERT INTO found(room, entry, back) VALUES($where, $e, ${-n})")? }
+            let _ = tx.exec(sql"INSERT INTO indexed(room, message, entries) VALUES($where, $n, '* wort')")?
             if i % 2 == 0 { let _ = tx.exec(sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms, room, message, shown, body, pos) VALUES($n, $user, $long, 'image/png', 1, 1, 1, 1, $n, $where, $n, ${1 + n / 2 % 2}, $n, ${n * 16})")? }
         }
     }?
@@ -107,6 +109,8 @@ test "no command reads a whole table" {
             .File(.Cover { id: model.Id<model.File> { n: 9_996 }, spoiler: true })
             .File(.Allowance)
             .Message(.Delete { id })
+            .Search(.Find(model.Search { place: .Room(room), text: "wort xx" }))
+            .Search(.Find(model.Search { place: .Server(server), from: .Some(who.user), oldest_first: true }))
             .Notify(.Seen { room, upto: model.Id<model.Message> { n: 500 } })
             .Notify(.Unread { id: model.Id<model.Message> { n: 300 } })
             .Notify(.Count { room })

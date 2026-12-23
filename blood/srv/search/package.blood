@@ -1,0 +1,15 @@
+/// Finds messages by their words and by what they hold.
+Package {
+    name: "srv.search"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "mark", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [
+        Dep { name: "srv.messages", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}
