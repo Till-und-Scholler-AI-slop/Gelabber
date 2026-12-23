@@ -281,7 +281,8 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   name. The creator's data export contains their webhooks. The IP address of a
   service that posts is counted in Redis for up to a minute, against too many
   requests, and not stored in the database. The server's log names the
-  webhook and the result of each request, not its text or address.
+  webhook and the result of each request, not its text or address. A proxy of
+  your own in front with access logs writes the address to them.
 - **The Impressum itself** comes from the `GELABBER_OPERATOR_*` values in
   `.env`, not from a file. Without name, street, city and email it is not
   published.

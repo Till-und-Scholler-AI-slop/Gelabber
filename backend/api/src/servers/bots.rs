@@ -529,8 +529,8 @@ async fn remove(
 }
 
 /// What the bots and webhooks of a server leave behind when it is deleted,
-/// their rows with it: the hashes of their tokens, whose sockets then end, and the keys
-/// of their pictures, queued for deletion.
+/// their rows with it: the hashes of their tokens, whose sockets then end,
+/// and the keys of their pictures, queued for deletion.
 pub(super) async fn before_server_removal(
     db: &mut PgConnection,
     server_id: Uuid,

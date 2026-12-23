@@ -168,14 +168,15 @@ async fn manager(
 }
 
 /// Refuses an address to who could not write the same by themselves: during
-/// their timeout, in a channel closed to them for writing, or with mentions
-/// they may not make.
+/// their timeout, in a channel closed to them for writing, or with the link
+/// previews or mentions they may not make.
 fn require_may_hold_address(
     actor: &Membership,
     channel: &Channel,
     allow_mentions: bool,
 ) -> Result<(), ApiError> {
     messages::writes(actor, channel)?;
+    actor.require(Permission::EmbedLinks)?;
     if allow_mentions {
         actor.require_held(Permission::MentionEveryone.into())?;
     }

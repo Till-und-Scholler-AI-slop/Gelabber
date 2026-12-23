@@ -196,8 +196,6 @@ async fn a_webhook_is_managed_by_who_manages_the_server(pool: PgPool) {
     assert_eq!(made["allow_mentions"], false);
     assert_eq!(made["token_end"], token[token.len() - 4..]);
 
-    // The token is in this one answer: the list and the database hold no
-    // way back to it.
     let list = expect(&mut ada, StatusCode::OK, Method::GET, &of_server, None).await;
     assert_eq!(list[0]["id"], made["id"], "{list}");
     assert!(!list.to_string().contains(&token), "{list}");
@@ -250,8 +248,7 @@ async fn a_webhook_is_managed_by_who_manages_the_server(pool: PgPool) {
     );
 }
 
-/// The route takes no session and no CSRF token. The CSRF rule for every
-/// other route stays.
+/// Only this route needs neither a session nor a CSRF token.
 #[sqlx::test]
 async fn a_post_becomes_a_message_with_the_webhook_label(pool: PgPool) {
     let state = common::ws_state(pool);
@@ -282,7 +279,6 @@ async fn a_post_becomes_a_message_with_the_webhook_label(pool: PgPool) {
         assert_eq!(message["author"]["bot"], true);
     }
 
-    // The reply shows the name the message had.
     let path = format!("/api/channels/{}/messages", place.text);
     let reply = json!({ "content": "Danke", "reply_to": named.body["id"] });
     let reply = expect(
@@ -304,7 +300,6 @@ async fn a_post_becomes_a_message_with_the_webhook_label(pool: PgPool) {
     let forged = service.send(&webhooks_of(&place.text), "{}").await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN, "{}", forged.body);
 
-    // It is on no list of members.
     let path = format!("/api/servers/{}", place.server);
     let detail = expect(&mut ada, StatusCode::OK, Method::GET, &path, None).await;
     assert_eq!(detail["webhooks"], true);
@@ -446,6 +441,14 @@ async fn nobody_mentions_a_crowd_through_a_webhook(pool: PgPool) {
     assert_eq!(refused["error"], "permission_not_held", "{refused}");
     let renamed = Some(json!({ "name": "Unseres", "allow_mentions": true }));
     expect(&mut bob, StatusCode::OK, Method::PATCH, &one, renamed).await;
+
+    // A webhook's links get previews, so whoever may not embed links gets
+    // no address.
+    let path = format!("/api/servers/{}", place.server);
+    let body = json!({ "member_permissions": ["view_channels", "send_messages"] });
+    expect(&mut ada, StatusCode::OK, Method::PATCH, &path, Some(body)).await;
+    let body = Some(json!({ "name": "Noch eins" }));
+    expect(&mut bob, StatusCode::FORBIDDEN, Method::POST, &all, body).await;
 }
 
 #[sqlx::test]
@@ -501,7 +504,6 @@ async fn a_channel_has_ten_webhooks_and_a_server_fifty(pool: PgPool) {
     let path = webhooks_of(&sixth);
     expect(&mut ada, StatusCode::CONFLICT, Method::POST, &path, name()).await;
 
-    // A deleted channel takes its webhooks with it.
     let gone = format!("/api/channels/{}", channels[0]);
     let res = ada.send(Method::DELETE, &gone, None).await;
     assert!(res.status.is_success(), "{}", res.body);

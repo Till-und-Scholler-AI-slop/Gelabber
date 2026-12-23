@@ -165,7 +165,6 @@ impl Webhooks {
         self.put(made.webhook);
     }
 
-    /// The open dialog: a webhook's settings, or an address just made.
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context, app: &mut AppCtx, detail: &ServerDetail) {
         if let Some(mut dialog) = self.dialog.take() {
             // The webhook as the list has it now; deleted meanwhile, it closes.
@@ -279,8 +278,6 @@ impl Webhooks {
         }
     }
 
-    /// The picture, the name over where the webhook posts, how its address
-    /// ends and who created it, and the buttons.
     fn row(&mut self, ui: &mut Ui, app: &AppCtx, detail: &ServerDetail, webhook: &Webhook) {
         let c = Theme::of(ui.ctx()).c;
         let rect = row_frame(ui);
@@ -340,7 +337,6 @@ impl Webhooks {
         }
     }
 
-    /// "Bearbeiten", "Neue Adresse" and "Löschen" of a row.
     fn buttons(&mut self, ui: &mut Ui, webhook: &Webhook, place: Rect) {
         let busy = self.token.is_some() || self.deleting.is_some();
         let layout = egui::Layout::left_to_right(egui::Align::Center);

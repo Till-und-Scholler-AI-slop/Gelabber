@@ -877,7 +877,7 @@ async fn deliver(
         state,
         server,
         author,
-        &message.author.name,
+        &message.author.notified_name(),
         message.author.avatar_url.as_deref(),
     )
     .await?;
@@ -1360,7 +1360,7 @@ impl From<&Message> for Recalled {
             channel_id: message.channel_id,
             created_at: message.created_at,
             author_id: message.author.id,
-            author_name: message.author.name.clone(),
+            author_name: message.author.notified_name(),
             mention_everyone: message.mention_everyone,
             mentioned: message.mentioned(),
             content: message.content.clone(),
@@ -2461,6 +2461,24 @@ mod tests {
             forum: None,
             server: Some("Runde".into()),
         }
+    }
+
+    /// GEL-337: it can write under any name, also a member's.
+    #[test]
+    fn a_title_says_that_a_webhook_wrote() {
+        let mut author = crate::messages::Author {
+            id: Uuid::new_v4(),
+            name: "Ada Lovelace aus Runde".into(),
+            avatar_url: None,
+            deleted: false,
+            bot: true,
+            webhook: true,
+        };
+        let shown =
+            |author: &crate::messages::Author| title(Locale::De, &author.notified_name(), &runde());
+        assert_eq!(shown(&author), "Webhook Ada Lovelace… · #allgemein · Runde");
+        author.webhook = false;
+        assert_eq!(shown(&author), "Ada Lovelace aus Run… · #allgemein · Runde");
     }
 
     /// GEL-201 design pass: one long name does not push the others out of

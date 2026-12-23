@@ -189,7 +189,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
 | `permission_not_held` | 403 | You can only grant permissions you hold. | v0.19 (GEL-317, §4.2a): `auth` `error.permissionNotHeld` |
 | `bots_full` | 409 | This server already has 10 bots. Delete one first. | v0.32 (GEL-292, §4.11): `auth` `error.botsFull` |
-| `webhooks_full` | 409 | This channel already has 10 webhooks, or its server 50. Delete one first. | v0.32 (GEL-337, §4.12): `auth` `error.webhooksFull` |
+| `webhooks_full` | 409 | A channel can have 10 webhooks and a server 50. Delete one first. | v0.32 (GEL-337, §4.12): `auth` `error.webhooksFull` |
 | `too_large` | 413 | says what is too long | v0.32 (GEL-337): only `POST /api/webhooks/{id}/{token}`, never to a client |
 | `own_manage_server` | 403 | You cannot take manage_server away from yourself. | v0.19 (GEL-317, §4.2a): `auth` `error.ownManageServer` |
 | `timed_out` | 403 | You have a timeout in this server. (also `until`: when it ends, RFC 3339) | v0.20 (GEL-113, §4.3): sending, editing, uploading, reacting and the media ticket in a server where the caller has a timeout. Clients show "Du hast eine Auszeit bis {Zeit}." |
@@ -1228,9 +1228,9 @@ A webhook is an address another service posts to (`webhook-api.md`). It writes a
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
 | `GET /api/servers/{id}/webhooks` | — | `200 Webhook[]` of all channels, oldest first | — |
-| `POST /api/channels/{id}/webhooks` | `{name}` | `201 Webhook` with `token`, sent this once. The address is `/api/webhooks/{id}/{token}` | `409 webhooks_full`; `422 name` as an account's; `403 forbidden`: the caller cannot write in the channel |
+| `POST /api/channels/{id}/webhooks` | `{name}` | `201 Webhook` with `token`, sent this once. The address is `/api/webhooks/{id}/{token}` | `409 webhooks_full`; `422 name` as an account's; `403 forbidden`: the caller cannot write in the channel or not embed links; `403 timed_out`, `rules_not_accepted` or `waiting_period` as for a message (§4.3) |
 | `PATCH /api/channels/{id}/webhooks/{webhook_id}` | `{name?, allow_mentions?}` | `200 Webhook` | `422 name`; `403 permission_not_held`: turning mentions on needs `mention_everyone` |
-| `POST /api/channels/{id}/webhooks/{webhook_id}/token` | — | `200 Webhook` with the new `token`; the old address ends | `403 forbidden` as above; `403 permission_not_held`: the webhook may mention everyone and the caller may not |
+| `POST /api/channels/{id}/webhooks/{webhook_id}/token` | — | `200 Webhook` with the new `token`; the old address ends | the `403`s as above; `403 permission_not_held`: the webhook may mention everyone and the caller may not |
 | `PUT`, `DELETE /api/channels/{id}/webhooks/{webhook_id}/avatar` | raw image as `PUT /api/me/avatar` | `200 Webhook` | as `PUT /api/me/avatar` |
 | `DELETE /api/channels/{id}/webhooks/{webhook_id}` | — | `204`; the address ends, the messages stay under the webhook's name | — |
 

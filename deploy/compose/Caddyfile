@@ -1,5 +1,13 @@
 {
 	auto_https off
+	# Caddy logs every request it cannot hand on, also without a `log` in the
+	# site. The address of a webhook is a password: its token stays out.
+	log {
+		format filter {
+			wrap json
+			request>uri regexp ^(/api/webhooks/[^/]+/).* ${1}…
+		}
+	}
 	# This Caddy's peer is the operator's proxy in front, the Docker gateway
 	# (on Docker Desktop an address of its internal network) or, with a
 	# widened GELABBER_HTTP_BIND, the client itself. Peers in

@@ -285,6 +285,19 @@ describe("a new message", () => {
     },
   );
 
+  // GEL-337: it can write under any name, also a member's.
+  it("says that a webhook wrote, in front of its name", async () => {
+    const w = world({ desktop: true, focused: false });
+    const posted = created("srv", "spiele", { mentions: ["me"] });
+    const { author } = posted.d as { author: object };
+    Object.assign(author, { bot: true, webhook: true });
+    await w.hear(posted);
+    expect(w.toast.mock.calls[0]![0]).toMatchObject({ author: "Webhook Ada" });
+    expect(w.notified[0]).toMatchObject({
+      title: "Webhook Ada hat dich erwähnt",
+    });
+  });
+
   // GEL-90
   it("names a poll by its plain question and never announces a line the server wrote", async () => {
     const w = world({ desktop: true, hidden: true, focused: false });

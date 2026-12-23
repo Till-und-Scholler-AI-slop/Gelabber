@@ -1273,9 +1273,16 @@ impl Notifier {
             .flatten()
             .and_then(|d| d.members.iter().find(|m| m.user_id == message.author.id));
         let unconfirmed = !dm && state.content_hidden(event.s, channel);
+        let author = member.map_or(&*message.author.name, |m| m.server_name());
+        // Instead of the label, and in front: a long name is cut at its end.
+        let author = if message.author.webhook {
+            format!("{} {author}", gelabber_i18n::members::webhook())
+        } else {
+            author.to_owned()
+        };
         let text = rules::notification_text(
             hides_content(state),
-            member.map_or(&message.author.name, |m| m.server_name()),
+            &author,
             by_author,
             mentioned,
             &label,
@@ -3202,6 +3209,24 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].title, "Anna");
         assert_eq!(shown[0].body, "Film oder ▒▒▒?");
+    }
+
+    /// GEL-337: it can write under any name, also a member's.
+    #[test]
+    fn a_webhooks_notification_says_that_it_is_one() {
+        let (mut notifier, fake) = notifier();
+        let [me, hook, server, channel] = [(); 4].map(|()| Uuid::new_v4());
+        let mut st = state(me);
+        st.server_details.insert(server, detail(server, channel));
+        let mut posted = created(server, channel, hook, "fertig", &[me]);
+        let author = &mut posted.d.as_mut().unwrap()["author"];
+        author["bot"] = json!(true);
+        author["webhook"] = json!(true);
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&posted);
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown[0].title, "Webhook Anna hat dich erwähnt");
     }
 
     /// Behind a content notice not confirmed yet a notification says only

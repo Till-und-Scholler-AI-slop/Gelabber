@@ -154,6 +154,18 @@ pub struct Author {
     pub webhook: bool,
 }
 
+impl Author {
+    /// The name in a notification, which has no room for the label. In front,
+    /// so that cutting a long name keeps it.
+    pub fn notified_name(&self) -> String {
+        if self.webhook {
+            format!("Webhook {}", self.name)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Message {
     pub id: Uuid,

@@ -95,7 +95,6 @@ impl Form {
         }
     }
 
-    /// The picture, "Bild hochladen", and "Entfernen" once there is one.
     pub fn picture_row(
         &mut self,
         ui: &mut Ui,
@@ -142,8 +141,8 @@ impl Form {
         field.submitted
     }
 
-    /// What went wrong, over `submit` and "Abbrechen": which of them was
-    /// clicked. `waiting` stands in `submit` while the name is saved.
+    /// Whether `submit` and whether "Abbrechen" was clicked. `waiting`
+    /// stands in `submit` while the name is saved.
     pub fn actions(&self, ui: &mut Ui, submit: &str, waiting: Option<&str>) -> (bool, bool) {
         if let Some(message) = &self.errors.form {
             ui.add(
@@ -186,8 +185,7 @@ impl Secret {
                     let read = ui.interact(rect, Id::unique("server-secret-lead"), Sense::hover());
                     crate::widgets::announce(&read, egui::Role::Label, self.lead);
                     ui.add_space(space::S5);
-                    // Typing changes a copy: the secret stays as it is, to
-                    // select and copy.
+                    // A copy, so typing cannot change the secret.
                     let mut shown = self.value.clone();
                     TextField::new("server-secret", &mut shown)
                         .label(self.field)

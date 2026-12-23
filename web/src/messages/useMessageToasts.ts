@@ -21,6 +21,7 @@ import { useInstallation } from "../pwa/install.ts";
 import { getGateway } from "../ws/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { members } from "../i18n/catalogs/members.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
 import { offerNotifications } from "../pwa/notificationOffer.ts";
 import {
@@ -556,6 +557,11 @@ export function createMessageNotices(
       !dm && channelOf(client, userId, generation, event)?.kind === "voice";
     const looks = eventLooks(client, userId, generation, event, dm);
     const author = shownPerson(message.author, nicknamesOf(userId), looks);
+    // Instead of the label, and in front: a long name is cut at its end.
+    const notifiedName = (name: string) =>
+      message.author.webhook
+        ? `${translate(members, "webhook.label")} ${name}`
+        : name;
     const unconfirmed =
       !dm &&
       contentHidden(
@@ -583,7 +589,7 @@ export function createMessageNotices(
               preview: "",
             }
           : {
-              author: author.name,
+              author: notifiedName(author.name),
               authorId: message.author.id,
               authorAvatar: author.avatarUrl,
               mentioned,
@@ -614,7 +620,7 @@ export function createMessageNotices(
             {
               // As a push names them: never by the viewer's own
               // nickname, in a server by the author's there (GEL-91).
-              author: displayName(message.author, new Map(), looks),
+              author: notifiedName(displayName(message.author, new Map(), looks)),
               // A group's author does not name it: titled like a
               // channel, with the group as the place (GEL-311).
               dm:
