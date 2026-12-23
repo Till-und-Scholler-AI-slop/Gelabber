@@ -414,7 +414,7 @@ What a new subject has to do for it:
   in `reads_from`. That function repeats the rules of `pkg rights` on purpose and without looking at it.
 - A right that changes in a new way gets an arm in `rule` (`sim/landlords.blood`).
 
-`tools/mutate.py PACKAGE_DIR --suite own=PACKAGE_DIR --suite sim=sim` plants defects one by one in a copy of the folder
+`tools/mutate.py PACKAGE_DIR --suite own=PACKAGE_DIR --suite sim=sim` plants defects one by one in the files here, puts them back,
 and says which suite finds each. A defect that nobody finds is a missing test, or code that does nothing.
 
 `tools/progress` leaves a function open when it has a client and a server side and tests claim only one.
