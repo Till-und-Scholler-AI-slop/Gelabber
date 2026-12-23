@@ -7,5 +7,10 @@ blood check                                   # all packages: a changed signatur
 python3 "$(dirname "$0")/deps.py"
 blood lint "$@"                               # warnings fail, advice does not
 log=$(mktemp); trap 'rm -f "$log"' EXIT
-blood test "$@" > "$log" 2>&1 || { grep -v '^  pass' "$log" | tail -60; exit 1; }
-tail -1 "$log"
+run() { blood test "$@" > "$log" 2>&1 || { grep -v '^  pass' "$log" | tail -60; exit 1; }; tail -1 "$log"; }
+# A whole call takes 10 s per seed. One seed here, eight in tools/all.sh.
+rest=; for p in "$@"; do case $p in
+    media/sim|media/sim/|media) run media/sim/long_tests.blood --seeds 0:1; rest="$rest media/sim/sim_tests.blood";;
+    *) rest="$rest $p";;
+esac; done
+[ -z "$rest" ] || run $rest

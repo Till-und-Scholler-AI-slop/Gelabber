@@ -81,43 +81,6 @@ const PICTURE_MOST_MS: u32 = 600
 const NARROW_MOST_MS: u32 = 620
 const NARROW_GAPS: u64 = 160
 
-@timeout(secs: 120)
-test "five people on a bad network hear and see each other while they come, go and lose rights" (seed: u64) {
-    provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
-        let bad: Vec<str> = []
-        let w = five(seed) { part, w =>
-            let here: Vec<u64> = match part {
-                .Four => [ANNA, BEN, CARLA, DENIZ]
-                .Five => [ANNA, BEN, CARLA, DENIZ, EMIL]
-                _ => [ANNA, CARLA, DENIZ, EMIL]
-            }
-            let talk: Vec<u64> = if part is .AfterRights { [ANNA, DENIZ, EMIL] } else { here.clone() }
-            let show: Vec<(u64, media.wire.Source)> = [(ANNA, .Camera), (ANNA, .Live)]
-            if !(part is .AfterRights) { show.push((CARLA, .Live)) }
-            for i in here {
-                let found: Vec<str> = []
-                if i == DENIZ { found = w.bad_voices(i, talk, NARROW_MOST_MS, NARROW_GAPS) } else {
-                    found = w.bad_voices(i, talk, VOICE_MOST_MS, VOICE_GAPS)
-                    for b in w.bad_pictures(i, show, 20, PICTURE_MOST_MS) { found.push(b.clone()) }
-                    // The narrow line of Deniz may not pull the others down to what it can carry. Anna shows, and sees only Carla.
-                    let rate = w.people[i].measure.got_bytes * 8 / 4
-                    let least: u64 = if i == ANNA && part is .AfterRights { 0 } else { 700_000 }
-                    if rate < least || rate > 30_000_000 { found.push("$i gets $rate bit/s") }
-                }
-                for f in found { bad.push("$part: $f") }
-            }
-            if part is .AfterRights {
-                for i in here { if i != CARLA && w.fps(i, CARLA, .Live, 4) > 0 { bad.push("$i still sees the Live of $CARLA") } }
-            }
-        }?
-        defer w.close()
-        // The narrow line carries at most what it can.
-        let narrow = w.people[DENIZ].measure.got_bytes * 8 / 4
-        if narrow > 1_600_000 { bad.push("the narrow line got $narrow bit/s") }
-        assert std.text.join(bad, "; ") == ""
-    }
-}
-
 /// Which of these came last.
 fn World.last_of(w: World, choices: Vec<model.Call.News>) -> Option<u64> {
     let last: Option<u64> = .None

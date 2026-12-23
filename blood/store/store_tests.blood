@@ -60,6 +60,13 @@ test "work that fails writes nothing" {
     }
 }
 
+/// `count` rows in one commit.
+priv fn fill(from: i64, count: u64, x: str) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write<()> { mut tx =>
+        for i in 0..count { let _ = tx.exec(sql"INSERT INTO t(id, x) VALUES(${from + i.to_i64()}, $x)")? }
+    }?
+}
+
 test "a backup holds what was there at its start while the server goes on writing" (seed: u64) {
     provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk } {
         std.sim.Env.seed(seed)
@@ -71,7 +78,7 @@ test "a backup holds what was there at its start while the server goes on writin
                 prepare()?
                 sql.exec_script("CREATE TABLE t(id INTEGER PRIMARY KEY, x TEXT NOT NULL)")?
                 let long = "x".repeat(3000)
-                for n in 0..1500 { let _ = sql"INSERT INTO t(id, x) VALUES(${n.to_i64()}, $long)".exec()? }
+                fill(0, 1500, long)?
                 let b = Backup.new()
                 defer b.close()
                 b.start("/data/gelabber.db", "/data/files", "/backup", "a.db")?
@@ -80,10 +87,8 @@ test "a backup holds what was there at its start while the server goes on writin
                 while b.step()? {
                     steps += 1
                     // Enough to start a checkpoint, if they were not off.
-                    for _ in 0..400 {
-                        let _ = sql"INSERT INTO t(id, x) VALUES($n, $long)".exec()?
-                        n += 1
-                    }
+                    fill(n, 400, long)?
+                    n += 400
                     let _ = sql"UPDATE t SET x = 'changed' WHERE id = ${steps.to_i64()}".exec()?
                 }
                 assert steps > 3
