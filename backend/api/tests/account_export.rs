@@ -2159,11 +2159,7 @@ async fn the_archive_holds_the_opened_and_the_followed_posts(pool: PgPool) {
         .await;
     let server = id_of(&res.body);
     let mut create = async |path: String, body: Value| {
-        let knows = |request: &mut axum::http::request::Builder| {
-            let known = std::mem::take(request);
-            *request = known.header("x-gelabber-knows", "forums");
-        };
-        let res = ada.send_with(Method::POST, &path, Some(body), knows).await;
+        let res = ada.send(Method::POST, &path, Some(body)).await;
         assert_eq!(res.status, StatusCode::CREATED, "{path}: {}", res.body);
         res.body
     };

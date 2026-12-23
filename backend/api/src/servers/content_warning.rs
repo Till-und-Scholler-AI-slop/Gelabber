@@ -7,7 +7,7 @@
 //!
 //! The server keeps the confirmations and leaves what is written there out of
 //! pushes and notices until then (SQL function `content_hidden_from`). It
-//! holds no message back: a client of v0.31 knows no notice and reads on.
+//! holds no message back.
 
 use axum::Router;
 use axum::extract::State;

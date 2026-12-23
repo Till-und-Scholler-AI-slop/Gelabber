@@ -25,7 +25,6 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::directory::{self, validate::JoinMode};
 use crate::error::ApiError;
-use crate::knows::Knows;
 use crate::path::Id;
 use crate::servers::channel::{self, Channel, ChannelKind};
 use crate::servers::membership;
@@ -220,7 +219,6 @@ async fn stats(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
-    knows: Knows,
 ) -> Result<Json<Stats>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
     member.require(Permission::ManageServer)?;
@@ -262,8 +260,6 @@ async fn stats(
     let mut channels = channel::list_channels(&state.db, server_id).await?;
     // Idle members are moved to the AFK channel: time there is no activity.
     channels.retain(|channel| member.sees(channel) && !member.is_afk_channel(channel.id));
-    // remove in v0.33 (`crate::knows`).
-    channels.retain(|channel| knows.forums || !channel.kind.holds_posts());
     let takes_requests = member.server.join_approval
         || weeks.iter().any(|week| week.requests > Count(0))
         || directory::shown_join_mode(&state, server_id).await? == Some(JoinMode::Request);
