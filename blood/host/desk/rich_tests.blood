@@ -1,0 +1,15 @@
+namespace host.desk
+
+test "the caret of an empty field stands where the first letter will be" {
+    provide { TextHost.Fixed } {
+        let book = BookRef.open()
+        defer book.close()
+        let empty = Rich.new(Env {})
+        empty.layout(200.0, book)
+        let one = Rich.new(Env {})
+        one.add(Env {}, "x", Mark {})
+        one.layout(200.0, book)
+        assert empty.field_h() == one.field_h()
+        assert empty.caret(0).h == one.caret(0).h && empty.caret(0).y == one.caret(0).y
+    }
+}
