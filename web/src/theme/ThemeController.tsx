@@ -34,6 +34,9 @@ export function ThemeController() {
   const reduced = useReducedMotion();
   // The theme last put on the page: another one crossfades in.
   const appliedId = useRef<string | null>(null);
+  // Draws what counts now. A crossfade calls back some frames after it
+  // started; a server's accent or an edit may have come in between.
+  const paint = useRef(() => {});
   useEffect(() => {
     if (sessionStatus === "unknown") return;
     bindThemeAccount(user);
@@ -70,7 +73,7 @@ export function ThemeController() {
     const apply = (fromSystem = false) => {
       const theme = themeShown(shown, doc, media.matches);
       const id = theme.id;
-      const put = () =>
+      paint.current = () =>
         applyDefinition(theme, shown === "system" && systemThemes(doc), {
           remember: preview === null,
           accent,
@@ -84,8 +87,8 @@ export function ThemeController() {
       const busy =
         fromSystem && document.querySelector("dialog:modal") !== null;
       if (switched && !reduced && !busy && document.startViewTransition)
-        document.startViewTransition(put);
-      else put();
+        document.startViewTransition(() => paint.current());
+      else paint.current();
     };
     apply();
     if (shown !== "system") return;
