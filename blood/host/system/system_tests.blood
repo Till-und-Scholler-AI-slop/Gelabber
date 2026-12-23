@@ -19,7 +19,7 @@ test "no two keys share a number" {
     }
 }
 
-test "the window opens as large as last time, or 1280 by 800, and never larger than the screen" {
+test "APP-277 the window opens as large as last time, or 1280 by 800, and never larger than the screen" {
     let screen: Vec<Rect> = [Rect { x: 0.0, y: 25.0, w: 1512.0, h: 900.0 }]
     assert size_of(.None, screen) == (1280.0, 800.0) && size_of(.None, []) == (1280.0, 800.0)
     assert size_of(.Some(Place { x: 0.0, y: 0.0, w: 900.0, h: 700.0 }), screen) == (900.0, 700.0)
@@ -27,7 +27,7 @@ test "the window opens as large as last time, or 1280 by 800, and never larger t
     assert size_of(.Some(Place { x: 0.0, y: 0.0, w: 3.0, h: -1.0 }), screen) == (1280.0, 800.0)
 }
 
-test "a place whose title bar nobody could reach is not used" {
+test "APP-277 a place whose title bar nobody could reach is not used" {
     let two: Vec<Rect> = [Rect { x: 0.0, y: 25.0, w: 1512.0, h: 900.0 }, Rect { x: 1512.0, y: 0.0, w: 1920.0, h: 1080.0 }]
     let at = Place { x: 2000.0, y: 100.0, w: 900.0, h: 700.0 }
     assert is_reachable(at, two)

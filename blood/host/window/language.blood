@@ -3,7 +3,7 @@ namespace host.window
 
 /// The first of the three variables that says anything decides, as for every program there. `C` and
 /// `POSIX` name no language, so the answer is empty then.
-pub fn spoken(move all: str, move messages: str, move language: str) -> str {
+pub fn linux_language(move all: str, move messages: str, move language: str) -> str {
     for x in [move all, move messages, move language] {
         if x.is_empty() { continue }
         let name = x.split(".")[0].clone()

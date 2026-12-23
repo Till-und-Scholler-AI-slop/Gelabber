@@ -49,7 +49,7 @@ test "the first character narrows the quick switcher, and Enter opens the marked
     p.type_into("Wohin?", "*")
     assert p.found().len() == 2
     p.type_into("Wohin?", "#")
-    assert p.found().len() == 3
+    assert p.found().len() == 4
     let field = p.control("Wohin?")
     p.at(field, .Walk, "1")
     p.at(field, .Take, "")

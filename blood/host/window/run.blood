@@ -25,6 +25,8 @@ pub service System {
     /// Shows a file in the folder that it lies in.
     fn reveal(path: str);
     /// Opens the folder with the log.
+    /// Forgets the files that were loaded to be opened.
+    fn forget_files();
     fn open_logs();
     /// Writes a line into the log.
     fn log(line: str);
@@ -113,6 +115,7 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
                     while true {
                         let got = news.try_recv()
                         let .Ok(n) = move got else { break }
+                        if a.desk.log_verbose { System.log(heard(n)) }
                         c.hear(move n, now_ms())
                     }
                 }
@@ -136,8 +139,10 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
         host.system.Outside.raise()
     }
     let asked = std.mem.replace(mut c.orders, [])
+    if a.desk.log_verbose { for o in asked { System.log(ordered(o)) } }
     for o in move asked { let _ = orders.try_send(move o) }
     let said = std.mem.replace(mut c.line, [])
+    if a.desk.log_verbose { for o in said { System.log(spoken(o)) } }
     if !said.is_empty() {
         for o in move said { let _ = line.try_send(move o) }
         bells.line.ring()
@@ -185,6 +190,8 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
             .Call(call) => a.called(mut c, move call, now_ms())
             .Session => {
                 sign_in(mut c.kept, c.token)
+                // The next person at this computer has no business with them.
+                if c.token.is_empty() { System.forget_files() }
                 keep = true
             }
             .Show { path } => if !System.show(path) { save(mut c, mut a, path) }

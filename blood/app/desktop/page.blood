@@ -1,0 +1,129 @@
+/// Settings, App: the program in its own window, and in a browser where to get it.
+namespace app.desktop
+
+pub const SECTION: str = "app"
+
+const RELEASES: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/latest/download"
+const WINDOWS_SETUP: str = "$RELEASES/gelabber-blood-windows-x64-setup.exe"
+const LINUX_ARCHIVE: str = "$RELEASES/gelabber-blood-linux-x64.tar.gz"
+const ARCH_COMMAND: str = "curl -fsSL https://till-und-scholler-ai-slop.github.io/Gelabber/install-blood.sh | sudo sh"
+
+/// A browser on a computer that the program runs on.
+fn offers(c: app.base.Core) -> bool { c.browser && (c.system == "windows" || c.system == "linux") }
+
+fn system_name(system: str) -> str { if system == "windows" { "Windows" } else { "Linux" } }
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if !(of is .You) || c.desk is .None && !offers(c) { return [] }
+    let holds: Vec<lang.Text> = if c.desk is .None { [lang.desktop.PROGRAM] } else {
+        [lang.desktop.UPDATES, lang.desktop.AUTO_CHECK, lang.desktop.TO_TRAY, lang.desktop.FLASH, lang.desktop.WITH_SYSTEM, lang.desktop.HIDDEN, lang.desktop.SOFTWARE, lang.desktop.LOG, lang.desktop.VERBOSE]
+    }
+    [app.base.Section { key: SECTION.clone(), title: lang.desktop.APP, icon: "download", group: lang.settings.GROUP_APP, rank: 290, holds: move holds }]
+}
+
+pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(d) = c.desk else {
+        program(c, mut b)
+        return
+    }
+    versions(s, c, d, mut b)
+    window(c, d, mut b)
+    start(c, d, mut b)
+    drawing(c, d, mut b)
+    kit.group(mut b, kit.Group { title: c.t(lang.desktop.LOG) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.desktop.VERBOSE), hint: c.t(if d.log_fixed { lang.desktop.LOG_FIXED } else { lang.desktop.VERBOSE_HINT }), on: d.log_verbose, flags: locked(d.log_fixed) }, Msg.Verbose)
+        kit.button(mut b, kit.Button { label: c.t(lang.desktop.OPEN_LOGS), icon: "folder" }, Msg.OpenLogs)
+    }
+}
+
+fn locked(yes: bool) -> u32 { if yes { view.DISABLED } else { 0 } }
+
+fn versions(s: State, c: app.base.Core, d: app.base.Desk, mut b: view.Build<Msg>) {
+    let l = c.language
+    let new = waiting(s, c)
+    kit.group(mut b, kit.Group { title: c.t(lang.desktop.UPDATES), text: lang.desktop.installed(l, d.version) }) { mut b =>
+        let busy = s.phase is .Asking | .Loading { .. } | .Restarting
+        if s.phase is .Failed { why, detail } {
+            b.words(.Alert, "field-error", if detail.is_empty() { c.t(why_text(why)) } else { "${c.t(why_text(why))} ($detail)" })
+        } else if new is .Some(n) {
+            let text = if busy { state_text(s, c, n) } else { lang.desktop.available(l, n.version) }
+            if !busy && how_text(c, n) is .Some(h) { text.push(" ${c.t(h)}") }
+            b.words(.Status, "field-hint", text)
+        } else if s.phase is .Asking { b.words(.Status, "field-hint", c.t(lang.desktop.CHECKING)) } else if s.newest is .Some(_) { b.words(.Status, "field-hint", c.t(lang.desktop.NEWEST)) }
+        b.el(.Row, "choices") { mut b =>
+            if new is .Some(n) && !busy { offer(s, c, n, mut b) }
+            kit.button(mut b, kit.Button { label: c.t(lang.desktop.CHECK), small: true, flags: if s.phase is .Asking { view.BUSY } else { locked(busy) } }, Msg.Check)
+        }
+        kit.switch(mut b, kit.Switch { label: c.t(lang.desktop.AUTO_CHECK), on: c.chose(AUTO_CHECK, true) }, Msg.AutoCheck)
+    }
+}
+
+fn window(c: app.base.Core, d: app.base.Desk, mut b: view.Build<Msg>) {
+    let can = d.tray && d.can_hide
+    let hint = if !d.can_hide { lang.desktop.WAYLAND } else if !d.tray { lang.desktop.NO_TRAY } else { lang.desktop.TO_TRAY_HINT }
+    kit.group(mut b, kit.Group { title: c.t(lang.desktop.WINDOW), here: true }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.desktop.TO_TRAY), hint: c.t(hint), on: can && c.chose(TO_TRAY, false), flags: locked(!can) }, Msg.ToTray)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.desktop.FLASH), hint: c.t(lang.desktop.FLASH_HINT), on: c.chose(FLASH, true) }, Msg.Flash)
+    }
+}
+
+fn start(c: app.base.Core, d: app.base.Desk, mut b: view.Build<Msg>) {
+    let with = d.auto_start is .On
+    let hint = match d.auto_start { .Blocked => c.t(lang.desktop.BLOCKED), .Refused => c.t(lang.desktop.START_REFUSED), _ => "" }
+    let can = with && d.tray && d.can_hide
+    let why = if !d.can_hide || d.tray { lang.desktop.HIDDEN_HINT } else { lang.desktop.NO_TRAY }
+    kit.group(mut b, kit.Group { title: c.t(lang.desktop.START), here: true }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.desktop.WITH_SYSTEM), hint: hint.clone(), on: with, flags: locked(d.auto_start is .Blocked) }, Msg.WithSystem)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.desktop.HIDDEN), hint: c.t(why), on: can && c.chose(HIDDEN, false), flags: locked(!can) }, Msg.Hidden)
+    }
+}
+
+fn drawing(c: app.base.Core, d: app.base.Desk, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.desktop.DRAWING), here: true }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.desktop.SOFTWARE), hint: c.t(if d.can_draw_alone { lang.desktop.SOFTWARE_HINT } else { lang.desktop.SOFTWARE_MISSING }), on: c.chose(SOFTWARE, false), flags: locked(!d.can_draw_alone) }, Msg.Software)
+        let now: Option<lang.Text> = match d.drawing { .Card => .None, .Chosen => .Some(lang.desktop.SOFTWARE_CHOSEN), .Asked => .Some(lang.desktop.SOFTWARE_ASKED), .Failed => .Some(lang.desktop.SOFTWARE_FAILED) }
+        if now is .Some(t) { b.words(.Status, "field-hint", c.t(t)) }
+    }
+}
+
+/// This system's steps first, the other system's below.
+fn program(c: app.base.Core, mut b: view.Build<Msg>) {
+    let here = c.system == "windows"
+    steps(c, here, true, mut b)
+    steps(c, !here, false, mut b)
+}
+
+fn steps(c: app.base.Core, windows: bool, first: bool, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: lang.desktop.program_for(c.language, if windows { "Windows" } else { "Linux" }), text: if first { c.t(lang.desktop.PERKS) } else { "" } }) { mut b =>
+        if windows {
+            download(c, lang.desktop.GET_WINDOWS, WINDOWS_SETUP, mut b)
+            b.words(.Para, "field-hint", c.t(lang.desktop.RUN_WINDOWS))
+        } else {
+            copied(c, c.t(lang.desktop.ARCH), ARCH_COMMAND, lang.desktop.COPY_COMMAND, mut b)
+            b.words(.Para, "field-hint", c.t(lang.desktop.ARCH_HINT))
+            b.words(.Para, "field-label", c.t(lang.desktop.OTHERS))
+            download(c, lang.desktop.GET_LINUX, LINUX_ARCHIVE, mut b)
+            b.words(.Para, "field-hint", c.t(lang.desktop.RUN_LINUX))
+        }
+        if first { copied(c, c.t(lang.desktop.SERVER_ASKED), c.public, lang.desktop.COPY_ADDRESS, mut b) }
+    }
+}
+
+fn download(c: app.base.Core, label: lang.Text, href: str, mut b: view.Build<Msg>) {
+    b.el(.Row, "choices") { mut b =>
+        b.enter(view.Node { kind: .Link, look: "main", href: href.clone() })
+        b.run(c.t(label))
+        b.leave()
+    }
+}
+
+/// A text to take along, with the button that copies it.
+fn copied(c: app.base.Core, label: str, text: str, button: lang.Text, mut b: view.Build<Msg>) {
+    b.words(.Para, "field-label", label)
+    b.el(.Row, "choices") { mut b =>
+        b.enter(view.Node { kind: .Para, look: "link-box", label: label.clone() })
+        b.run(text)
+        b.leave()
+        kit.button(mut b, kit.Button { label: c.t(button), icon: "copy" }, Msg.Copy { text: text.clone() })
+    }
+}

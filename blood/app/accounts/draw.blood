@@ -62,6 +62,7 @@ pub fn draw_me(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.words(.Para, "me-name", me.name)
             b.words(.Para, "me-user", "@${me.username}")
         }
+        if !c.newer.is_empty() { kit.button(mut b, kit.Button { label: lang.desktop.newer(c.language, c.newer), tone: .Bare, icon: "download", words: false }, Msg.Newer) }
         kit.button(mut b, kit.Button { label: c.t(lang.accounts.MINE), tone: .Bare, icon: "more", words: false, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
     }
 }
