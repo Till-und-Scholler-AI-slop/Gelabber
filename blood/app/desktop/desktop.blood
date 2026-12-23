@@ -1,0 +1,226 @@
+namespace app.desktop
+
+/// Where a link from outside leads.
+@derive(Eq, Show)
+pub struct Target { host: str, path: str }
+
+@derive(Eq, Show)
+pub enum Phase {
+    Idle
+    Asking
+    Loading { percent: i64 }
+    Restarting
+    Failed { why: app.base.NoUpdate, detail: str }
+}
+
+@derive(Eq, Show)
+pub struct Newest { version: str, page: str, installs: bool }
+
+pub struct State {
+    /// A link to another server waits for a yes.
+    asks: Option<Target> = .None
+    newest: Option<Newest> = .None
+    phase: Phase = .Idle
+    /// The person asked for the search, so an answer that finds nothing is worth a word.
+    by_hand: bool = false
+    /// `Later` was pressed for this version. A start forgets it.
+    later: str = ""
+    /// The same for a server whose version does not fit.
+    unfit_later: str = ""
+    /// What the tray shows now.
+    shown: Option<app.base.Tray> = .None
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Check
+    Install
+    Later
+    UnfitLater
+    Go
+    Stay
+    AutoCheck
+    ToTray
+    WithSystem
+    Hidden
+    Software
+    Flash
+    OpenLogs
+    Verbose
+}
+
+impl view.Typed for Msg { fn with_text(move m: Msg, text: str) -> Msg { m } }
+
+const SEARCH: str = "desktop.search"
+/// After the start there is more urgent work than a search.
+const FIRST_MS: i64 = 15_000
+const AGAIN_MS: i64 = 6 * 3_600_000
+const RETRY_MS: i64 = 15 * 60_000
+
+/// What this device keeps. The program reads these before the client runs, so they stay as they are.
+pub const AUTO_CHECK: str = "desktop.updates"
+pub const TO_TRAY: str = "desktop.to-tray"
+pub const HIDDEN: str = "desktop.hidden"
+pub const SOFTWARE: str = "desktop.software"
+pub const FLASH: str = "desktop.flash"
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match m {
+        .Check => {
+            s.by_hand = true
+            search(mut s, mut c)
+        }
+        .Install => {
+            if s.phase is .Loading { .. } | .Restarting || !(s.newest is .Some(n) && n.installs) { return }
+            s.phase = .Loading { percent: 0 }
+            c.fx.push(.Desk(.InstallUpdate))
+        }
+        .Later => if s.newest is .Some(n) { s.later = n.version.clone() }
+        .UnfitLater => s.unfit_later = c.link.release.clone()
+        .Go => {
+            if std.mem.replace(mut s.asks, .None) is .Some(t) { c.fx.push(.Desk(.Switch { address: "https://${t.host}", path: t.path.clone() })) }
+        }
+        .Stay => s.asks = .None
+        .AutoCheck => {
+            let on = !c.chose(AUTO_CHECK, true)
+            c.choose(AUTO_CHECK, on)
+            if on && s.newest is .None { c.fx.push(.After { tag: SEARCH.clone(), ms: FIRST_MS }) }
+        }
+        .ToTray => c.choose(TO_TRAY, !c.chose(TO_TRAY, false))
+        .Hidden => c.choose(HIDDEN, !c.chose(HIDDEN, false))
+        .Software => c.choose(SOFTWARE, !c.chose(SOFTWARE, false))
+        .Flash => c.choose(FLASH, !c.chose(FLASH, true))
+        .WithSystem => if c.desk is .Some(d) { c.fx.push(.Desk(.AutoStart { on: !(d.auto_start is .On) })) }
+        .OpenLogs => c.fx.push(.Desk(.OpenLogs))
+        .Verbose => if c.desk is .Some(d) { c.fx.push(.Desk(.VerboseLog { on: !d.log_verbose })) }
+    }
+}
+
+fn search(mut s: State, mut c: app.base.Core) {
+    if s.phase is .Asking | .Loading { .. } | .Restarting { return }
+    s.phase = .Asking
+    c.fx.push(.Desk(.CheckUpdate))
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Desk(.Is(_)) => {
+            // Said again whenever something changes; the first time starts the clock.
+            if s.shown is .None && c.chose(AUTO_CHECK, true) { c.fx.push(.After { tag: SEARCH.clone(), ms: FIRST_MS }) }
+        }
+        .Timer { tag } => if tag == SEARCH && c.chose(AUTO_CHECK, true) {
+            s.by_hand = false
+            search(mut s, mut c)
+        }
+        .Desk(.Update(u)) => updated(mut s, u, mut c)
+        .Desk(.Link { href }) => follow(mut s, href, mut c)
+        .Desk(.Tray(.Quit)) => c.fx.push(.Desk(.Quit))
+        .Desk(.Tray(.Open)) => c.fx.push(.Desk(.Raise))
+        .Desk(.NotOpened { href }) => c.say(c.t(if href.starts_with("mailto:") { lang.desktop.MAIL_FAILED } else { lang.desktop.BROWSER_FAILED }))
+        .Desk(.Saved { path }) => c.say(lang.desktop.saved(c.language, name_of(path)))
+        .Desk(.NotSaved) => c.say(c.t(lang.desktop.NOT_SAVED))
+        _ => {}
+    }
+    show(mut s, mut c)
+}
+
+fn name_of(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1 } }
+    path[at..].clone()
+}
+
+fn updated(mut s: State, u: app.base.UpdateNews, mut c: app.base.Core) {
+    match u {
+        .Newest { version, page, installs } => {
+            s.phase = .Idle
+            s.newest = .Some(Newest { version: version.clone(), page: page.clone(), installs })
+            if s.by_hand { s.later = "" }
+            c.fx.push(.After { tag: SEARCH.clone(), ms: AGAIN_MS })
+        }
+        .Loaded { percent } => s.phase = .Loading { percent }
+        .Restarting => s.phase = .Restarting
+        .Failed { why, detail } => {
+            if s.phase is .Asking {
+                // A search that failed knows nothing about versions. By itself it only tries again.
+                s.newest = .None
+                c.fx.push(.After { tag: SEARCH.clone(), ms: RETRY_MS })
+                if !s.by_hand {
+                    s.phase = .Idle
+                    return
+                }
+            }
+            s.phase = .Failed { why, detail: detail.clone() }
+        }
+    }
+}
+
+/// The version that waits, if it is newer than this program.
+pub fn waiting(s: State, c: app.base.Core) -> Option<Newest> {
+    let .Some(d) = c.desk else { return .None }
+    let .Some(n) = s.newest else { return .None }
+    let .Some(mine) = model.Release.read(d.version) else { return .None }
+    let .Some(new) = model.Release.read(n.version) else { return .None }
+    if new.is_newer(mine) { .Some(Newest { version: n.version.clone(), page: n.page.clone(), installs: n.installs }) } else { .None }
+}
+
+/// How this program and the server get along.
+pub fn fit(c: app.base.Core) -> model.Fit {
+    let .Some(d) = c.desk else { return .Good }
+    let .Some(mine) = model.Release.read(d.version) else { return .Good }
+    let .Some(theirs) = model.Release.read(c.link.release) else { return .Good }
+    model.fit(mine, theirs)
+}
+
+const LONGEST: u64 = 2048
+
+/// `gelabber://chat.example.org/invite/abc` as a place on a server.
+pub fn Target.read(href: str) -> Option<Target> {
+    let head = "gelabber://"
+    if href.len() > LONGEST || !href.starts_with(head) { return .None }
+    let rest = href[head.len()..].clone()
+    let end = rest.len()
+    for i in 0..rest.len() { if rest.byte(i) == '/' || rest.byte(i) == '?' || rest.byte(i) == '#' { end = i; break } }
+    let host = std.text.lower(rest[0..end])
+    if host.is_empty() { return .None }
+    // Only what a host and a port are made of, so that nobody is asked about a name that hides another one.
+    for i in 0..host.len() {
+        let b = host.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '.' || b == '-' || b == ':' || b == '[' || b == ']') { return .None }
+    }
+    let path = if end < rest.len() && rest.byte(end) == '/' { rest[end..].clone() } else { "/" }
+    for i in 0..path.len() { if path.byte(i) <= ' ' || path.byte(i) == 0x7F || path.byte(i) == '\\' { return .None } }
+    .Some(Target { host, path })
+}
+
+/// Host and port of a web address, without the port that its scheme means anyway.
+pub fn host_of(address: str) -> str {
+    let (rest, usual) = if address.starts_with("https://") { (address[8..].clone(), ":443") } else if address.starts_with("http://") { (address[7..].clone(), ":80") } else { (address.clone(), ":443") }
+    let end = rest.find("/") catch { NotFound { .. } => rest.len() }
+    let host = std.text.lower(rest[0..end])
+    if host.ends_with(usual) { host[0..host.len() - usual.len()].clone() } else { host }
+}
+
+fn follow(mut s: State, href: str, mut c: app.base.Core) {
+    let .Some(d) = c.desk else { return }
+    c.fx.push(.Desk(.Raise))
+    let .Some(t) = Target.read(href) else {
+        c.say(c.t(lang.desktop.LINK_REFUSED))
+        return
+    }
+    if host_of("https://${t.host}") != host_of(d.address) && t.host != host_of(d.address) {
+        s.asks = .Some(t)
+        return
+    }
+    s.asks = .None
+    if t.path != "/" { c.say(c.t(lang.desktop.LINK_REFUSED)) }
+}
+
+/// Tells the program what tray and taskbar show, if that changed.
+fn show(mut s: State, mut c: app.base.Core) {
+    if c.desk is .None { return }
+    let t = tray(c.language, .None, .None)
+    if s.shown is .Some(old) && old == t { return }
+    c.fx.push(.Desk(.Tray(t.clone())))
+    s.shown = .Some(move t)
+}

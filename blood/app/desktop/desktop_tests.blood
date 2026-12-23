@@ -1,0 +1,29 @@
+namespace app.desktop
+
+fn labels(t: app.base.Tray) -> str {
+    let out: Vec<str> = []
+    for i in t.items { out.push("${i.label}${if i.on { " [x]" } else { "" }}${if i.can { "" } else { " (off)" }}") }
+    std.text.join(out, " | ")
+}
+
+test "the tray tells mentions with their number, other news with a dot, and what the call does" {
+    let quiet = tray(.German, .None, .None)
+    assert quiet.tip == "Gelabber" && quiet.call is .None && labels(quiet) == "Gelabber öffnen | Beenden"
+    assert tray(.German, .Some, .None).tip == "Gelabber: ungelesene Nachrichten"
+    assert tray(.English, .Count { n: 1 }, .None).tip == "Gelabber: 1 new message"
+    let talk = tray(.German, .Count { n: 3 }, .Some(Talk { room: "Sofa" }))
+    assert talk.call is .On && talk.tip == "Sofa · Im Anruf\nGelabber: 3 neue Nachrichten"
+    assert labels(talk) == "Gelabber öffnen | Sofa (off) | Stummschalten | Ton aus | Anruf verlassen | Beenden"
+    let locked = tray(.German, .None, .Some(Talk { room: "Sofa", muted: true, mute_locked: "Du kannst hier nicht sprechen" }))
+    assert locked.call is .Silent && locked.tip == "Sofa · Stumm"
+    assert labels(locked) == "Gelabber öffnen | Sofa (off) | Stummschalten (Du kannst hier nicht sprechen) [x] (off) | Ton aus | Anruf verlassen | Beenden"
+}
+
+test "a badge counts to nine and then says 9+" {
+    assert [badge(.None), badge(.Some), badge(.Count { n: 9 }), badge(.Count { n: 10 })] == ["", "•", "9", "9+"]
+}
+
+test "a host is the same with and without the usual port" {
+    assert host_of("https://Chat.Example.org/") == "chat.example.org" && host_of("https://a.b:443") == "a.b" && host_of("http://a.b:80/x") == "a.b"
+    assert host_of("https://a.b:80") == "a.b:80" && host_of("http://localhost:8080") == "localhost:8080"
+}
