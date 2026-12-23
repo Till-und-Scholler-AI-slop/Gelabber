@@ -13,6 +13,15 @@ export function linkFileName(url: string): string | undefined {
   }
 }
 
+/** A link's host without `www.`, or the whole address when it has none. */
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
 /** Whether the message is only the address of its one picture preview
  *  (GEL-159): the picture then stands for it, as an uploaded image does.
  *  Anything else around the link, a suppressed `<link>` or a spoiler keeps

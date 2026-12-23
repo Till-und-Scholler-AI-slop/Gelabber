@@ -86,6 +86,7 @@ export function GifMessageButton({
     <button
       type="button"
       className="lr-message-gif"
+      data-picture={gif.url}
       style={{ width: box.width, height: box.height }}
       // A neutral name: the pressed state already says whether it plays.
       aria-label={t("gif.animationLabel", { label })}

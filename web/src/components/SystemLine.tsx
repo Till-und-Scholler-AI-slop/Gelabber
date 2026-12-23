@@ -15,7 +15,8 @@ import {
 } from "../messages/types.ts";
 import { useMentions } from "./mentionContext.ts";
 import { JumpTo } from "./messagePaneContext.ts";
-import { formatFull, formatWhen } from "./messageTime.ts";
+import { MessageTime } from "./MessageTime.tsx";
+import { formatWhen } from "./messageTime.ts";
 
 export function SystemLine({
   message,
@@ -59,14 +60,13 @@ export function SystemLine({
           </button>{" "}
         </>
       ) : null}
-      <time
+      <MessageTime
         id={whenId}
-        dateTime={message.created_at}
-        title={formatFull(message.created_at)}
+        at={message.created_at}
         className="lr-message-time"
       >
         {formatWhen(message.created_at)}
-      </time>
+      </MessageTime>
     </p>
   );
 }

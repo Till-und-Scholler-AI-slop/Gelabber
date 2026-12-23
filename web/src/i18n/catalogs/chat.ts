@@ -79,6 +79,7 @@ export const chat = defineCatalog(
     "link.copy": "Link kopieren",
     "link.copied": "Link kopiert.",
     "link.copyFailed": "Der Link konnte nicht kopiert werden.",
+    "link.open": "Link öffnen",
     // Before a link to another site opens (GEL-161). `domain` is the
     // domain without "www.".
     "leave.title": "Gelabber verlassen?",
@@ -401,6 +402,12 @@ export const chat = defineCatalog(
     "image.copied": "Bild kopiert.",
     "image.copyFailed": "Das Bild konnte nicht kopiert werden.",
     "image.save": "Bild speichern",
+    // The phone's own share sheet (GEL-343). It opens only right after a
+    // tap: a picture that took longer to load asks for another one.
+    "image.share": "Teilen…",
+    "image.shareLoading": "Bild wird geladen…",
+    "image.shareAgain": "Zum Teilen noch einmal tippen",
+    "image.shareFailed": "Das Bild konnte nicht geteilt werden.",
     "altText.badge": "ALT",
     "altText.show": "Alt-Text anzeigen",
     "altText.add": "Alt-Text hinzufügen",
@@ -805,6 +812,7 @@ export const chat = defineCatalog(
     "link.copy": "Copy link",
     "link.copied": "Link copied.",
     "link.copyFailed": "Couldn’t copy the link.",
+    "link.open": "Open link",
     "leave.title": "Leave Gelabber?",
     "leave.message": "This link leads to another site:",
     "leave.trust": "Always trust {domain}",
@@ -1085,6 +1093,10 @@ export const chat = defineCatalog(
     "image.copied": "Image copied.",
     "image.copyFailed": "Could not copy the image.",
     "image.save": "Save image",
+    "image.share": "Share…",
+    "image.shareLoading": "Loading the image…",
+    "image.shareAgain": "Tap again to share",
+    "image.shareFailed": "Could not share the image.",
     "altText.badge": "ALT",
     "altText.show": "Show alt text",
     "altText.add": "Add alt text",

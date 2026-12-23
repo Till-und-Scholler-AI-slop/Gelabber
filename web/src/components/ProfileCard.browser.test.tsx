@@ -8,7 +8,10 @@ import { ConfirmHost } from "./ConfirmHost.tsx";
 const clipboard = vi.hoisted(() => ({
   copyText: vi.fn(() => Promise.resolve(true)),
 }));
-vi.mock("../servers/clipboard.ts", () => clipboard);
+vi.mock("../servers/clipboard.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/clipboard.ts")>()),
+  ...clipboard,
+}));
 
 import { testGif } from "../auth/testImages.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";

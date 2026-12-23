@@ -16,11 +16,12 @@
 //    text channel and of the settings (GEL-89);
 //  - the browser's own touch: a finger scrolls the messages up and down and
 //    swipes one to the left to answer it, and drags a sheet down to close it
-//    (GEL-341).
+//    (GEL-341); held on a link it opens the menu with the link's entries, and
+//    a tap shows a message's full date or copies its inline code (GEL-343).
 // WebKit itself is not covered here; real phones remain device checks.
 // Run in web/: node scripts/smoke-phone-layout.mjs
 // GELABBER_PHONE_BROWSER_EXECUTABLE names a Chromium other than Playwright's.
-/* global process, console, window, document, CSS, MediaDevices, URL, innerHeight, getComputedStyle, requestAnimationFrame */
+/* global process, console, window, document, navigator, CSS, MediaDevices, URL, innerHeight, getComputedStyle, requestAnimationFrame */
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -110,7 +111,9 @@ const history = Array.from({ length: 24 }, (_, i) => ({
   created_order: i + 1,
   channel_id: TEXT,
   author: i % 2 ? person(ME, "Lena") : person(JONAS, "Jonas"),
-  content: `Nachricht ${i}: etwas Text, der auf dem Handy in die nächste Zeile umbricht.`,
+  content: `Nachricht ${i}: etwas Text, der auf dem Handy in die nächste Zeile umbricht.${
+    i === 21 ? " Mit `npm test` und https://example.org/regeln" : ""
+  }`,
   created_at: new Date(Date.UTC(2026, 0, 1, 17, i)).toISOString(),
   edited_at: null,
   attachments: [],
@@ -548,6 +551,40 @@ async function gestures() {
     await finger(page, grip, [0, 160])
   )();
   await sheet.waitFor({ state: "detached" });
+
+  // Held on a link, the menu starts with the link; lifting opens neither.
+  const pressed = await finger(page, row.locator(".lr-md-link"));
+  await sheet.getByRole("menuitem", { name: "Link öffnen" }).waitFor();
+  await pressed();
+  await settled();
+  assert.match(
+    await sheet.locator(".lr-message-menu").innerText(),
+    /^https:\/\/example\.org\/regeln\s+Link kopieren\s+Link öffnen/,
+    "the menu does not start with the link",
+  );
+  await sheet.getByRole("menuitem", { name: "Link öffnen" }).tap();
+  const question = page.getByRole("alertdialog", {
+    name: "Gelabber verlassen?",
+  });
+  await question.getByRole("button", { name: "Abbrechen" }).tap();
+  await question.waitFor({ state: "detached" });
+
+  // A tap on the time shows its date beside it, the next one closes it, also
+  // on the line under another message's time: that one keeps its date.
+  const date = page.getByRole("dialog", { name: "Datum und Uhrzeit" });
+  await row.locator("time").tap();
+  await date.getByText("Donnerstag, 1. Januar 2026").waitFor();
+  assert.equal(await sheet.count(), 0, "the date opened as a sheet");
+  await page.getByText("Nachricht 20:").tap();
+  await date.waitFor({ state: "detached" });
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await row.locator(".lr-md-code").tap();
+  await page.locator(".ui-toast").getByText("Kopiert").waitFor();
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    "npm test",
+  );
   await done(device);
 }
 
@@ -911,7 +948,7 @@ try {
   step = "gestures";
   await gestures();
   console.log(
-    "PASS: a finger scrolls the messages, swipes one to answer it, and drags its menu down to close it",
+    "PASS: a finger scrolls the messages, swipes one to answer it, drags its menu down to close it, holds a link for its entries, and taps the time and inline code",
   );
   step = "phone on its side";
   await blockedSound();

@@ -10,7 +10,7 @@ import { isPlainClick } from "../components/plainClick.ts";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
-import { ownOrigin } from "./appLinks.ts";
+import { ownOrigin, parseAppLink } from "./appLinks.ts";
 import { LinkAddress } from "./LinkAddress.tsx";
 
 const STORAGE_KEY = "gelabber.trustedDomains";
@@ -84,6 +84,19 @@ export function confirmLeaving(event: MouseEvent<HTMLAnchorElement>) {
   if (domain === null) return;
   event.preventDefault();
   void askAndOpen(href, domain);
+}
+
+/** Opens a message's link as a tap on it does (GEL-343). `openInApp` goes to
+ * a page of this app, or says false where it cannot. */
+export function openLink(href: string, openInApp: (path: string) => boolean) {
+  const origin = ownOrigin();
+  const inApp = origin && parseAppLink(href, origin);
+  if (inApp && openInApp(inApp.path)) return;
+  const domain = domainToAsk(href);
+  if (domain !== null) void askAndOpen(href, domain);
+  else if (/^https?:/i.test(href))
+    window.open(href, "_blank", "noopener,noreferrer");
+  else window.open(href, "_self");
 }
 
 async function askAndOpen(href: string, domain: string) {

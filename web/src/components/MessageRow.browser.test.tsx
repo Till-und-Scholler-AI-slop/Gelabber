@@ -14,7 +14,10 @@ import { render } from "vitest-browser-react";
 const clipboard = vi.hoisted(() => ({
   copyText: vi.fn<(text: string) => Promise<boolean>>(async () => true),
 }));
-vi.mock("../servers/clipboard.ts", () => clipboard);
+vi.mock("../servers/clipboard.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/clipboard.ts")>()),
+  ...clipboard,
+}));
 const sent = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api/client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/client.ts")>()),
