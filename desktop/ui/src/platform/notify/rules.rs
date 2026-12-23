@@ -1767,6 +1767,7 @@ mod tests {
                     avatar_url: None,
                     deleted: false,
                     bot: false,
+                    webhook: false,
                 },
                 others,
                 excerpt: "hallo zusammen".into(),

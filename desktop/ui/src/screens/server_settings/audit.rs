@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 55] = [
+const PHRASES: [(&str, Text, Option<Text>); 59] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -379,6 +379,26 @@ const PHRASES: [(&str, Text, Option<Text>); 55] = [
     ),
     ("server.bot_token", texts::audit_server_bot_token, None),
     ("server.bot_delete", texts::audit_server_bot_delete, None),
+    (
+        "server.webhook_create",
+        texts::audit_server_webhook_create,
+        None,
+    ),
+    (
+        "server.webhook_update",
+        texts::audit_server_webhook_update,
+        Some(texts::audit_server_webhook_rename),
+    ),
+    (
+        "server.webhook_token",
+        texts::audit_server_webhook_token,
+        None,
+    ),
+    (
+        "server.webhook_delete",
+        texts::audit_server_webhook_delete,
+        None,
+    ),
     ("server.transfer", texts::audit_server_transfer, None),
     (
         "server.template_create",
@@ -457,10 +477,11 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 45] = [
+const FIELDS: [(&str, Text, Shape); 46] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("avatar", texts::audit_field_picture, Shape::Changed),
+    ("allow_mentions", texts::webhooks_mentions, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
     ("color2", texts::audit_field_color2, Shape::Value),
     ("icon", texts::audit_field_icon, Shape::Value),

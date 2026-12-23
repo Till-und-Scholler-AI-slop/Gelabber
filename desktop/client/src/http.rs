@@ -268,7 +268,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 79] = [
+const KNOWN_CODES: [&str; 81] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -276,6 +276,7 @@ const KNOWN_CODES: [&str; 79] = [
     "csrf_invalid",
     "insecure_transport",
     "forbidden",
+    "permission_not_held",
     "not_found",
     "email_taken",
     "email_unverified",
@@ -337,6 +338,7 @@ const KNOWN_CODES: [&str; 79] = [
     "events_full",
     "whiteboard_full",
     "bots_full",
+    "webhooks_full",
     "update_required",
     "too_many_mentions",
     "name_blocked",
@@ -428,6 +430,7 @@ pub fn error_message(code: &str) -> &'static str {
         "events_full" => gelabber_i18n::servers::error_events_full(),
         "whiteboard_full" => gelabber_i18n::whiteboard::full(),
         "bots_full" => gelabber_i18n::server_settings::bots_full(),
+        "webhooks_full" => gelabber_i18n::server_settings::webhooks_full(),
         "update_required" => auth::error_update_required(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),

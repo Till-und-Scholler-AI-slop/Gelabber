@@ -1,8 +1,10 @@
-//! "Bot" after the name of a bot (GEL-292; web components/BotLabel.tsx).
+//! "Bot" after the name of a bot (GEL-292), "Webhook" after a webhook's
+//! (GEL-337; web components/BotLabel.tsx).
 
 use std::borrow::Cow;
 
 use egui::{Color32, Painter, Pos2, Rect, Ui, pos2, vec2};
+use gelabber_client::AuthorKind;
 use gelabber_i18n::members;
 
 use crate::server_tag::LINE;
@@ -13,14 +15,22 @@ const PAD: f32 = 5.0;
 /// Between the name and the label.
 const GAP: f32 = 6.0;
 
+fn text_of(kind: AuthorKind) -> Option<&'static str> {
+    match kind {
+        AuthorKind::Person => None,
+        AuthorKind::Bot => Some(members::bot()),
+        AuthorKind::Webhook => Some(members::webhook()),
+    }
+}
+
 /// The label laid out.
 pub struct BotLabel(Block);
 
 impl BotLabel {
     /// `None` after a person's name.
-    pub fn of(ui: &Ui, bot: bool) -> Option<Self> {
+    pub fn of(ui: &Ui, kind: impl Into<AuthorKind>) -> Option<Self> {
         let color = Theme::of(ui.ctx()).c.accent_text;
-        bot.then(|| Self(Block::single(ui, members::bot(), LINE, color)))
+        text_of(kind.into()).map(|label| Self(Block::single(ui, label, LINE, color)))
     }
 
     /// With the gap before it.
@@ -59,12 +69,12 @@ fn fill(theme: &Theme) -> Color32 {
 }
 
 /// The label behind a name that is part of a paragraph.
-pub fn push(ui: &Ui, line: Rich, bot: bool) -> Rich {
-    if !bot {
+pub fn push(ui: &Ui, line: Rich, kind: AuthorKind) -> Rich {
+    let Some(label) = text_of(kind) else {
         return line;
-    }
+    };
     let theme = Theme::of(ui.ctx());
-    let label = format!("\u{a0}{}\u{a0}", members::bot());
+    let label = format!("\u{a0}{label}\u{a0}");
     let style = TextStyle::new(11.0, 600.0, 1.5);
     line.push(" ", style, theme.c.text).push_filled(
         &label,
@@ -75,10 +85,9 @@ pub fn push(ui: &Ui, line: Rich, bot: bool) -> Rich {
 }
 
 /// `name` as a screen reader says it.
-pub fn spoken(name: &str, bot: bool) -> Cow<'_, str> {
-    if bot {
-        Cow::Owned(format!("{name}, {}", members::bot()))
-    } else {
-        Cow::Borrowed(name)
+pub fn spoken(name: &str, kind: impl Into<AuthorKind>) -> Cow<'_, str> {
+    match text_of(kind.into()) {
+        Some(label) => Cow::Owned(format!("{name}, {label}")),
+        None => Cow::Borrowed(name),
     }
 }

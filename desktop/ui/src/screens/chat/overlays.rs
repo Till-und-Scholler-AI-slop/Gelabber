@@ -194,6 +194,7 @@ pub(super) fn overlays(
             conv.can_ban
                 && !mine
                 && !message.author.id.is_nil()
+                && !message.author.webhook
                 && client.with_state(|s| {
                     s.detail(*server)
                         .is_some_and(|d| !d.members.iter().any(|m| m.user_id == message.author.id))

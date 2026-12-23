@@ -2,6 +2,7 @@
 //! and icon, the server's own emoji, roles, invites, safety, members, bans,
 //! the audit log and the danger zone, each for whom [`sections`] shows it.
 
+mod account_form;
 mod audit;
 mod bots;
 mod bulk;
@@ -27,6 +28,7 @@ mod stats;
 mod template;
 pub(crate) mod transfer;
 pub(crate) mod typed_name;
+pub(crate) mod webhooks;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -163,12 +165,13 @@ pub(crate) fn permission_labels(permissions: &[Permission]) -> Vec<&'static str>
 }
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 15] = [
+const SECTIONS: [(&str, Text); 16] = [
     ("allgemein", texts::section_general),
     ("regeln", servers::rules_label),
     ("emojis", texts::section_emoji),
     ("rollen", texts::section_roles),
     ("bots", texts::section_bots),
+    ("integrationen", texts::section_integrations),
     ("einladungen", texts::section_invites),
     ("sicherheit", texts::section_safety),
     ("vorlagen", texts::section_template),
@@ -230,7 +233,13 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     }
     out.push("emojis");
     if manage {
-        out.extend(["rollen", "bots", "einladungen", "sicherheit"]);
+        out.extend([
+            "rollen",
+            "bots",
+            "integrationen",
+            "einladungen",
+            "sicherheit",
+        ]);
     }
     if server.role == Role::Owner {
         out.push("vorlagen");
@@ -291,6 +300,8 @@ struct State {
     roles: roles::Roles,
     /// Bots: the list, its dialogs and calls.
     bots: bots::Bots,
+    /// Integrationen: the same for the webhooks (GEL-337).
+    webhooks: webhooks::Webhooks,
     invites: Option<Result<Vec<Invite>, ApiError>>,
     invites_load: Load<Vec<Invite>>,
     invites_status: Status,
@@ -642,6 +653,9 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if !bots::known(&detail) {
         shown.retain(|id| *id != "bots");
     }
+    if !detail.webhooks {
+        shown.retain(|id| *id != "integrationen");
+    }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
@@ -659,6 +673,9 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     // How members joined: for who sees the bans, the same right (GEL-166).
     members::poll_joins(app, &mut s.members, &detail, shows("sperren"));
     s.bots.poll(ui, app, server, shows("bots"));
+    if shows("integrationen") {
+        s.webhooks.poll(ui, app, server);
+    }
     let mut banned = s.members.bulk.poll(ui, app, &detail);
     roles::confirm_answers(ui, app, &mut s.roles, &detail);
     roles::poll(ui, app, &mut s.roles, &detail);
@@ -836,6 +853,12 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             if bots::section(&mut col, app, &mut st.bots, &mut st.roles, &detail) {
                 st.scroll_to = Some("rollen");
             }
+        }
+        if shows("integrationen") {
+            let hint = Some(texts::webhooks_hint());
+            let title = texts::section_integrations();
+            section(&mut col, "integrationen", title, hint, st);
+            st.webhooks.section(&mut col, app, &detail);
         }
         if shows("einladungen") {
             section(
@@ -1028,6 +1051,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     }
     st.emoji.dialog(&ctx, app, server);
     st.bots.dialogs(&ctx, app, server);
+    st.webhooks.dialogs(&ctx, app, &detail);
     template::dialog(&ctx, app, &mut st.template, server);
     st.members.bulk.dialog(&ctx, app, &detail);
     app.nav.set_unsaved(st.unsaved(shows, &detail));
@@ -4412,6 +4436,7 @@ mod tests {
                 "emojis",
                 "rollen",
                 "bots",
+                "integrationen",
                 "einladungen",
                 "sicherheit",
                 "gemeldet",
@@ -4429,6 +4454,7 @@ mod tests {
                 "emojis",
                 "rollen",
                 "bots",
+                "integrationen",
                 "einladungen",
                 "sicherheit",
                 "verzeichnis",
@@ -4448,6 +4474,7 @@ mod tests {
                 "emojis",
                 "rollen",
                 "bots",
+                "integrationen",
                 "einladungen",
                 "sicherheit",
                 "mitglieder",

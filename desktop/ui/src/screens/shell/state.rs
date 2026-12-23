@@ -270,6 +270,8 @@ pub enum Dialog {
         topic: Box<TopicEdit>,
         warning: WarningEdit,
         tags: Box<super::forum_tags::TagsEdit>,
+        /// An edited text channel's (GEL-337); they save by themselves.
+        webhooks: Option<Box<crate::screens::server_settings::webhooks::Webhooks>>,
         /// A new channel's lists show the chosen category's until the
         /// user edits one of them (GEL-95).
         follow: bool,

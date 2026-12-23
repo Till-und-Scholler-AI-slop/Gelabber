@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use egui::{Align, Layout, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::store::SavedView;
 use gelabber_client::{
-    BookmarkChange, ChannelKind, OpState, SavedMessage, SavedRow, State, Timestamp,
+    AuthorKind, BookmarkChange, ChannelKind, OpState, SavedMessage, SavedRow, State, Timestamp,
 };
 use gelabber_i18n::{blocks, chat as texts, common as words, forums};
 use uuid::Uuid;
@@ -49,7 +49,7 @@ struct Shown {
     /// Opens the conversation at the message.
     path: String,
     author: String,
-    bot: bool,
+    kind: AuthorKind,
     written: String,
     text: String,
     files: Vec<String>,
@@ -106,7 +106,7 @@ impl Shown {
                 saved.channel_kind == ChannelKind::Voice,
             ),
             author: message.author.shown_name().to_owned(),
-            bot: message.author.bot,
+            kind: message.author.kind(),
             written: time::format_when(message.created_at, now),
             text: delete_question::excerpt(message, &mentions::names(&members), channels),
             files: files
@@ -327,7 +327,7 @@ fn author(ui: &mut Ui, shown: &Shown) {
     let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
     let written = common::line(ui, &shown.written, text::META, c.muted, width * 0.4);
-    let bot = BotLabel::of(ui, shown.bot);
+    let bot = BotLabel::of(ui, shown.kind);
     let bot_w = bot_label::width(bot.as_ref());
     let room = width - written.width() - 8.0 - bot_w;
     let name = common::line(ui, &shown.author, text::UI.weight(700.0), c.text, room);
@@ -341,7 +341,7 @@ fn author(ui: &mut Ui, shown: &Shown) {
         rect.center().y - written.height() / 2.0,
     );
     written.paint(ui.painter(), at);
-    let who = bot_label::spoken(&shown.author, shown.bot);
+    let who = bot_label::spoken(&shown.author, shown.kind);
     let words = format!("{who}, {}", shown.written);
     crate::widgets::announce(&response, egui::Role::Label, &words);
 }

@@ -35,6 +35,7 @@ use crate::rules;
 use crate::screens::chat::forum;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::message_text;
+use crate::screens::server_settings::webhooks::Webhooks;
 use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -178,6 +179,9 @@ fn show_channel_form(
                 initial: source.and_then(|c| c.content_warning),
             },
             tags: Box::new(TagsEdit::of(source, editing.is_none())),
+            webhooks: editing
+                .filter(|_| source.is_some_and(|c| c.kind == ChannelKind::Text))
+                .map(|channel| Box::new(Webhooks::of_channel(channel))),
             follow: source.is_none(),
         });
     });
@@ -289,6 +293,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             topic,
             warning,
             tags,
+            webhooks,
             follow,
         } => channel_dialog(
             ui,
@@ -305,6 +310,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             topic,
             warning,
             tags,
+            webhooks.as_deref_mut(),
             follow,
         ),
         Dialog::Category {
@@ -1387,6 +1393,7 @@ fn channel_dialog(
     topic: &mut TopicEdit,
     warning: &mut WarningEdit,
     tags: &mut TagsEdit,
+    webhooks: Option<&mut Webhooks>,
     follow: &mut bool,
 ) -> bool {
     let ctx = ui.ctx().clone();
@@ -1417,6 +1424,14 @@ fn channel_dialog(
         access.talk = chosen.and_then(|x| List::Talk.of_category(x));
     }
     tags.takes_escape(&ctx);
+    // Whoever manages the server; a v0.31 one has none (remove in v0.33).
+    let mut webhooks = webhooks.filter(|_| {
+        detail.webhooks && detail.server.can(gelabber_client::Permission::ManageServer)
+    });
+    if let Some(webhooks) = webhooks.as_deref_mut() {
+        webhooks.poll(ui, app, server);
+    }
+    let webhooks_open = webhooks.as_deref().is_some_and(|w| w.covers(&ctx));
     for list in [select_id, access_id, talk_id, quality_id, warning_id] {
         if ctx.data(|d| d.get_temp::<bool>(list)).unwrap_or(false)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -1435,7 +1450,7 @@ fn channel_dialog(
                 || !super::access::same(&access.talk, &access.initial_talk));
     let modal = Modal::new(("channel-dialog", server), title)
         .dirty(dirty)
-        .covered(topic.text.takes_esc() || tags.picking(&ctx));
+        .covered(topic.text.takes_esc() || tags.picking(&ctx) || webhooks_open);
     let output = modal.show(
         &ctx,
         |ui| {
@@ -1676,9 +1691,19 @@ fn channel_dialog(
                     }
                 }
             }
+            if let Some(webhooks) = webhooks.as_deref_mut() {
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    webhooks.channel_section(ui, app, &detail);
+                });
+            }
         },
         None,
     );
+    if let Some(webhooks) = webhooks {
+        webhooks.dialogs(&ctx, app, &detail);
+        controls::show_confirm(&ctx);
+    }
     !(output.close_requested || done)
 }
 
