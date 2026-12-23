@@ -116,6 +116,15 @@ export const settings = defineCatalog(
     "appearance.appIcon.dark": "Dunkel",
     "appearance.appIconHint":
       "Gilt für das Logo beim Start und beim Anmelden. Das Symbol der installierten Web-App bleibt gleich.",
+    "appearance.messages": "Nachrichten",
+    "appearance.autoplayGifs": "GIFs automatisch abspielen",
+    "appearance.autoplayGifsHint":
+      "Wenn aus, spielen GIFs und animierte Bilder erst, wenn du auf sie zeigst oder sie startest.",
+    "appearance.linkPreviews": "Link-Vorschauen anzeigen",
+    "appearance.linkPreviewsHint": "Wenn aus, siehst du nur den Link.",
+    "appearance.showReactions": "Reaktionen anzeigen",
+    "appearance.showReactionsHint":
+      "Wenn aus, siehst du unter Nachrichten keine Reaktionen, auch deine eigenen nicht. Reagieren kannst du weiterhin.",
 
     "chat.writing": "Beim Schreiben",
     "chat.emoticons": "Emoticons wie :) in Emojis umwandeln",
@@ -544,6 +553,15 @@ export const settings = defineCatalog(
     "appearance.appIcon.dark": "Dark",
     "appearance.appIconHint":
       "Applies to the logo at the start and on the sign-in pages. The installed web app’s icon stays the same.",
+    "appearance.messages": "Messages",
+    "appearance.autoplayGifs": "Play GIFs automatically",
+    "appearance.autoplayGifsHint":
+      "When off, GIFs and animated images play only when you point at them or start them.",
+    "appearance.linkPreviews": "Show link previews",
+    "appearance.linkPreviewsHint": "When off, you see only the link.",
+    "appearance.showReactions": "Show reactions",
+    "appearance.showReactionsHint":
+      "When off, you see no reactions under messages, not even your own. You can still react.",
 
     "chat.writing": "While writing",
     "chat.emoticons": "Convert emoticons like :) to emoji",

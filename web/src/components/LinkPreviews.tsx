@@ -3,8 +3,8 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { formatDate } from "../i18n/format.ts";
-import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { removePreviews } from "../messages/api.ts";
+import { useAutoplay } from "../messages/displaySettings.ts";
 import { confirmLeaving } from "../messages/externalLinks.tsx";
 import { hostOf, linkFileName } from "../messages/previews.ts";
 import { useSpoilersShown } from "../messages/spoilers.ts";
@@ -20,6 +20,7 @@ import { imageFit } from "./imageBox.ts";
 import { OpenViewer } from "./openViewer.ts";
 import { SpoilerCover } from "./SpoilerCover.tsx";
 import { notifyError } from "./toasts.ts";
+import { usePlayback } from "./usePlayback.ts";
 
 /** Below this width the image is a thumbnail beside the text; on phones
  *  every image is (chat.css). */
@@ -118,24 +119,20 @@ const STILL_MAX_EDGE = 800;
 /**
  * A direct picture link (GEL-159): the stored picture alone, in the box of
  * a single attachment. A still picture opens large; an animated one is a
- * play/pause toggle like a GIF message (WCAG 2.2.2), on its first frame
- * while motion is reduced, unless hovered or chosen. The first frame is
+ * play/pause toggle like a GIF message (WCAG 2.2.2). The first frame is
  * drawn from the loaded picture onto a canvas, so the server keeps no still.
  */
 export function PreviewPicture({ preview, onRemove }: CardProps) {
   const t = useT(chat);
   const openViewer = useContext(OpenViewer);
-  const reduced = useReducedMotion();
   // The stored picture can be gone: the address then stands in its place,
   // since the message text no longer shows it.
   const [failed, setFailed] = useState(false);
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const [hover, setHover] = useState(false);
+  const { playing, toggle, watch } = usePlayback(useAutoplay());
   const picture = useRef<HTMLImageElement>(null);
   const still = useRef<HTMLCanvasElement>(null);
   const image = preview.image;
   const animated = image?.animated === true;
-  const playing = chosen ?? (!reduced || hover);
   const paused = animated && !playing;
   const drawStill = useCallback(() => {
     const img = picture.current;
@@ -175,9 +172,8 @@ export function PreviewPicture({ preview, onRemove }: CardProps) {
     ? {
         "aria-label": t("gif.animationLabel", { label: name }),
         "aria-pressed": playing,
-        onClick: () => setChosen(!playing),
-        onPointerEnter: () => setHover(true),
-        onPointerLeave: () => setHover(false),
+        onClick: toggle,
+        ...watch,
       }
     : {
         "aria-label": t("preview.enlargeLabel", { name }),

@@ -160,6 +160,8 @@ describe("ws protocol", () => {
     for (const frame of [
       { op: "err", e: "server_blocked", s: "srv" },
       { op: "ns" },
+      // How messages are shown changed (GEL-244).
+      { op: "ds" },
       {
         op: "rd",
         d: [

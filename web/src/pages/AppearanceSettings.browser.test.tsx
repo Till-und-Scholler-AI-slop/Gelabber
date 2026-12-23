@@ -1,8 +1,16 @@
-import { afterEach, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-vi.mock("@tanstack/react-router", () => ({ Link: () => null }));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
+}));
+const server = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("../api/client.ts", async (original) => ({
+  ...(await original<typeof import("../api/client.ts")>()),
+  api: server.api,
+}));
 vi.mock("../theme/account.ts", () => ({
   changeTheme: vi.fn(),
   retryThemes: vi.fn(),
@@ -16,16 +24,75 @@ vi.mock("../theme/account.ts", () => ({
   }),
 }));
 
+import { ApiError } from "../api/client.ts";
 import { InterfacePreferences } from "../interface/InterfacePreferences.tsx";
 import {
   parsePreferences,
   useInterfacePreferences,
 } from "../interface/preferences.ts";
+import {
+  loadDisplaySettings,
+  resetDisplaySettingsForTests,
+} from "../messages/displaySettings.ts";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
 
-afterEach(() =>
-  useInterfacePreferences.getState().patch({ density: "comfortable" }),
-);
+let stored: Record<string, boolean>;
+let refuse: ApiError | null;
+
+beforeEach(() => {
+  stored = { autoplay_gifs: true, link_previews: false, reactions: true };
+  refuse = null;
+  server.api.mockImplementation(
+    async (path: string, options?: { method?: string; body?: object }) => {
+      if (path !== "/me/display-settings")
+        throw new ApiError("not_found", 404, path);
+      if (options?.method === "PUT") {
+        if (refuse) throw refuse;
+        stored = { ...stored, ...options.body };
+      }
+      return stored;
+    },
+  );
+});
+afterEach(() => {
+  resetDisplaySettingsForTests();
+  useInterfacePreferences.getState().patch({ density: "comfortable" });
+});
+
+const toggle = (name: RegExp) => page.getByRole("switch", { name });
+
+// GEL-244: Settings › Appearance, "Nachrichten".
+it("shows and saves what the account's messages show", async () => {
+  await loadDisplaySettings();
+  await render(<AppearanceSettings />);
+  await expect.element(toggle(/^GIFs automatisch abspielen/)).toBeChecked();
+  await expect.element(toggle(/^Link-Vorschauen anzeigen/)).not.toBeChecked();
+  await toggle(/^Reaktionen anzeigen/).click();
+  await expect.element(page.getByText("Gespeichert.")).toBeVisible();
+  await expect.element(toggle(/^Reaktionen anzeigen/)).not.toBeChecked();
+  expect(stored).toEqual({
+    autoplay_gifs: true,
+    link_previews: false,
+    reactions: false,
+  });
+});
+
+it("turns a switch back when it could not be saved", async () => {
+  await loadDisplaySettings();
+  refuse = new ApiError("internal", 500, "");
+  await render(<AppearanceSettings />);
+  await toggle(/^GIFs automatisch abspielen/).click();
+  await expect.element(page.getByText(/^Nicht gespeichert/)).toBeVisible();
+  await expect.element(toggle(/^GIFs automatisch abspielen/)).toBeChecked();
+});
+
+it("offers no switches on a server that keeps none", async () => {
+  server.api.mockRejectedValue(new ApiError("not_found", 404, ""));
+  await loadDisplaySettings();
+  await render(<AppearanceSettings />);
+  await expect.element(page.getByText("Farbschema")).toBeVisible();
+  expect(toggle(/^GIFs automatisch abspielen/).query()).toBeNull();
+});
 
 it("changes the density at once and keeps it on the device (GEL-236)", async () => {
   await render(

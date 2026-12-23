@@ -776,6 +776,7 @@ export class Gateway {
         return;
       case "group":
       case "ns":
+      case "ds":
       case "rd":
       case "lc":
       case "pm":

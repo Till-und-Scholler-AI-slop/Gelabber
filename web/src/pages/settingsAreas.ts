@@ -118,7 +118,7 @@ export function entrySettingsArea(
  * takes the same addresses, so the ids stay.
  */
 export const SETTINGS_SECTIONS = {
-  appearance: ["language", "color-scheme", "view"],
+  appearance: ["language", "color-scheme", "view", "messages"],
   audio: ["input", "output", "voice-processing", "diagnostics"],
   video: ["camera", "live"],
   notifications: ["messages", "reactions", "live", "servers", "lock-screen"],

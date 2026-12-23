@@ -24,6 +24,7 @@ import {
   useReplyCheck,
   useReplyTarget,
 } from "../messages/replyTarget.ts";
+import { useAutoplay } from "../messages/displaySettings.ts";
 import { loadDraft, useChatDraft } from "../messages/drafts.ts";
 import {
   takeMention,
@@ -107,7 +108,6 @@ import { Switch } from "./ui/Switch.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
 import { useInterfacePreferences } from "../interface/preferences.ts";
-import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { useFormatting } from "./useFormatting.tsx";
 import { PictureEditor } from "./PictureEditor.tsx";
 import { useEditable } from "./useEditable.ts";
@@ -190,7 +190,7 @@ export function Composer({
   const draft = savedDraft.text;
   const files = savedDraft.files;
   const attachedGif = savedDraft.gif;
-  const reducedMotion = useReducedMotion();
+  const autoplay = useAutoplay();
   const setDraft = (text: string) => updateDraft({ text });
   const setFiles = (files: File[]) => updateDraft({ files });
   // The files left out last, and why (GEL-8: it does not stay for good).
@@ -1048,7 +1048,7 @@ export function Composer({
               <li className="lr-composer-attachment">
                 <GifImage
                   gif={attachedGif.gif}
-                  playing={!reducedMotion}
+                  playing={autoplay}
                   alt=""
                   width={64}
                   height={64}
