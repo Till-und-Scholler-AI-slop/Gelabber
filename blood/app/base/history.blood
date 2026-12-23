@@ -11,6 +11,20 @@ pub struct History {
     newer: bool = false
     /// The newest page arrived since the connection last started afresh.
     fresh: bool = false
+    /// Somebody pinned a message since this person looked at the pins.
+    new_pin: bool = false
+}
+
+/// A message that is there.
+pub fn History.at(h: History, id: model.Id<model.Message>) -> Option<model.Message> { match h.find(id) { .Some(i) => .Some(h.rows[i].message.clone()), .None => .None } }
+
+/// Takes the new text and files. An edit says nothing of what else belongs to the message. Answers
+/// to it show the new text too.
+pub fn History.edit(mut h: History, new: model.Message) {
+    if h.at(new.id) is .Some(old) {
+        h.put(model.Message { answers: old.answers, forwarded: old.forwarded, line: old.line, reactions: old.reactions, pinned_ms: old.pinned_ms, ..new.clone() })
+    }
+    if !new.text.is_empty() { h.show_original(model.Message.Original { id: new.id, what: .Text, author: .Some(new.author), text: mark.excerpt(new.text, mark.REPLY_MOST) }) }
 }
 
 pub fn History.find(h: History, id: model.Id<model.Message>) -> Option<u64> {
@@ -38,6 +52,17 @@ pub fn History.put(mut h: History, move m: model.Message) {
 
 pub fn History.drop(mut h: History, id: model.Id<model.Message>) {
     if h.find(id) is .Some(at) { let _ = try h.rows.remove(at) }
+    h.show_original(model.Message.Original { id, what: .Deleted })
+}
+
+/// Shows another original in all answers to it.
+fn History.show_original(mut h: History, o: model.Message.Original) {
+    for i in 0..h.rows.len() {
+        if h.rows[i].message.answers is .Some(old) && old.id == o.id {
+            h.rows[i].message.answers = .Some(o.clone())
+            h.rows[i].rev += 1
+        }
+    }
 }
 
 /// Joins a page that the server sent for `part` to what is there.

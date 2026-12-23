@@ -24,6 +24,10 @@ pub struct Room {
     /// The category of a channel, or the forum of a post.
     parent: Option<Id<Room>> = .None
     place: i64 = 0
+    /// Who sees a channel. A post follows its forum.
+    seen_by: Option<Admits> = .None
+    /// Who writes in a text channel or a forum, who speaks in a voice channel.
+    used_by: Option<Admits> = .None
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -69,8 +73,8 @@ pub fn Room.clean_name(kind: RoomKind, name: str) -> str fails { Refusal } {
 pub enum Server.Command {
     /// The first rooms are named in this language.
     Create { key: str, name: str, language: Language = .German }
-    /// Every signed-in person may. Joining again changes nothing.
-    Join { server: Id<Server> }
+    /// Members leave, the owner hands the server over or deletes it.
+    Leave { server: Id<Server> }
     AddRoom { key: str, server: Id<Server>, kind: RoomKind, name: str, parent: Option<Id<Room>> }
 }
 
@@ -79,17 +83,23 @@ pub enum Server.Reply { Created(Id<Server>), Added(Id<Room>) }
 
 @derive(Eq, Show, std.Json)
 pub enum Server.Event {
-    Joined { server: Server, rooms: Vec<Room>, people: Vec<User> }
+    Joined { server: Server, board: Board, members: Server.Members, rooms: Vec<Room>, people: Vec<User> }
     Changed(Server)
+    /// This person is no longer on it, or it is gone.
     Left(Id<Server>)
+    /// New for this person, or changed.
     Room(Room)
+    /// Deleted, or this person no longer sees it.
     RoomGone(Id<Room>)
-    Arrived { server: Id<Server>, user: User }
+    Board(Board)
+    Arrived { server: Id<Server>, member: Member, user: User }
+    Member { server: Id<Server>, member: Member }
+    /// Somebody else is no member any more.
+    Gone { server: Id<Server>, user: Id<User> }
+    /// All holds this person may know of, in place of the earlier ones.
+    Holds { server: Id<Server>, holds: Vec<Hold> }
 }
 
+/// The people themselves are in `Account.Start`.
 @derive(Eq, Show, std.Json)
-pub struct Server.Start { servers: Vec<Server>, rooms: Vec<Room>, members: Vec<Server.Members> = [] }
-
-/// Who is on a server. The people themselves are in `Account.Start`.
-@derive(Eq, Show, std.Json)
-pub struct Server.Members { server: Id<Server>, people: Vec<Id<User>> }
+pub struct Server.Start { servers: Vec<Server>, rooms: Vec<Room>, boards: Vec<Board> = [], members: Vec<Server.Members> = [] }

@@ -1,0 +1,23 @@
+namespace srv.live
+
+priv fn passed(mut f: Flow, p: Pace, tries: u64) -> u64 needs { std.sys.Clock } {
+    let n: u64 = 0
+    for _ in 0..tries { if f.pass(p) == 0 { n += 1 } }
+    n
+}
+
+test "a flow takes a burst at once and then as many as the minute allows" {
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        let f = Flow {}
+        let p = Pace { per_minute: 60, burst: 5 }
+        assert passed(mut f, p, 10) == 5
+        let wait = f.pass(p)
+        assert wait == 1000
+        std.sys.Clock.Test.advance(std.time.nanos(wait * 1_000_000))
+        assert passed(mut f, p, 10) == 1
+        std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
+        assert passed(mut f, p, 10) == 5
+        assert passed(mut f, Pace { per_minute: 0, burst: 1 }, 10) == 10
+    }
+}
