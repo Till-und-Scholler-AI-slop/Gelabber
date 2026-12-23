@@ -4,7 +4,9 @@ Package {
     name: "app.base"
     deps: [
         Dep { name: "model", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
         Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "mark", caps: [.Clock] }
         Dep { name: "view" }
         Dep { name: "kit", caps: [.Clock] }
     ]

@@ -1,0 +1,272 @@
+namespace srv.messages
+
+priv const NO: Result<srv.live.Answer, model.Refusal> = .Err(.Denied(.Lacks(.ManageMessages)))
+
+priv fn first(p: model.Message.Reply) -> model.Message {
+    match p {
+        .Page { messages, .. } => messages[0].clone()
+        .Sent { message, .. } => message.clone()
+        _ => model.Message { id: model.Id<model.Message> { n: 0 }, room: model.Id<model.Room> { n: 0 }, author: model.Id<model.User> { n: 0 }, text: "?", made_ms: 0 }
+    }
+}
+
+/// The room as this person reads it now.
+priv fn look(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Message> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let room = s.text
+    let got = ask(mut s, who, .Read { room, part: .Newest })?
+    let .Yes(.Message(.Page { messages, .. })) = got else { fail .Broken }
+    messages.clone()
+}
+
+priv fn answer(mut s: srv.live.Stage, who: srv.live.Actor, key: str, text: str, to: model.Id<model.Message>, call: bool) -> model.Message needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let room = s.text
+    let got = ask(mut s, who, .Send { key: key.clone(), room, text: text.clone(), answers: .Some(model.Message.Answer { id: to, call }) })?
+    let .Yes(.Message(r)) = got else { fail .Broken }
+    first(r)
+}
+
+test "MSG-030 an answer carries author and beginning of the original, also after that changed or went" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let long = "Take ||the key|| and ${"walk ".repeat(40)}"
+        let old = post(mut s, till, "k1", long)?
+        let new = answer(mut s, rafi, "k2", "I will", old.id, true)?
+        let .Some(o) = new.answers else { assert false }
+        assert o.id == old.id && o.author == .Some(till.user) && o.what == .Text
+        assert o.text.starts_with("Take ▒▒▒ and walk") && model.length(o.text) <= mark.REPLY_MOST + 1
+        assert s.heard(till)?.any({ e => e is .Message(.New { message, .. }) && message.answers == new.answers })
+        assert look(mut s, rafi)?[1].answers == new.answers
+        let _ = ask(mut s, till, .Edit { id: old.id, text: "Take\nnothing" })?
+        assert look(mut s, rafi)?[1].answers is .Some(o) && o.text == "Take nothing"
+        let _ = ask(mut s, till, .Delete { id: old.id })?
+        assert look(mut s, rafi)?[0].answers is .Some(o) && o.what == .Deleted && o.text.is_empty() && o.author.is_none()
+    }
+}
+
+test "MSG-031 an answer calls the author of the original, unless its writer says no or answers themselves" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let old = post(mut s, till, "k1", "Hi")?
+        assert answer(mut s, rafi, "k2", "Hello", old.id, true)?.calls is .Some(c) && c.people == [till.user]
+        assert answer(mut s, rafi, "k3", "Hello", old.id, false)?.calls is .None
+        assert answer(mut s, till, "k4", "Hello", old.id, true)?.calls is .None
+    }
+}
+
+test "a mention calls who can read the room, each once, and nobody through code or oneself" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let m = post(mut s, rafi, "k1", "<@${till.user.n}> <@${till.user.n}> <@${eva.user.n}> <@${rafi.user.n}>")?
+        assert m.calls is .Some(c) && c.people == [till.user]
+        assert post(mut s, rafi, "k2", "`<@${till.user.n}>` \\<@${till.user.n}>")?.calls is .None
+        // An edit that names somebody new calls them, and keeps who was called.
+        let _ = ask(mut s, rafi, .Edit { id: m.id, text: "<@${till.user.n}>!" })?
+        assert look(mut s, rafi)?[0].calls == m.calls
+    }
+}
+
+test "@everyone calls with the right to it, three times in ten minutes, and an edit keeps it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        assert post(mut s, rafi, "k1", "@everyone")?.calls is .None
+        let m = post(mut s, till, "k2", "@everyone look")?
+        assert m.calls is .Some(c) && c.everyone && c.here.is_empty()
+        assert post(mut s, till, "k3", "@here")?.calls is .Some(c) && c.here == [rafi.user] && !c.everyone
+        assert post(mut s, till, "k4", "@everyone")?.calls is .Some(_)
+        let room = s.text
+        let fourth = ask(mut s, till, .Send { key: "k5", room, text: "@everyone" })?
+        assert fourth is .Yes(.Message(.Sent { message, notice })) && message.calls is .None && notice == .Some(.CrowdTooOften)
+        let _ = ask(mut s, till, .Edit { id: m.id, text: "@everyone look here" })?
+        assert look(mut s, rafi)?[1].calls is .Some(c) && c.everyone
+        std.sys.Clock.Test.advance(std.time.nanos(601_000_000_000))
+        assert post(mut s, till, "k6", "@everyone")?.calls is .Some(_)
+    }
+}
+
+test "a role calls who holds it and reads the room, if it may be mentioned" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let quiet = s.role("quiet", [], [till.clone()])?
+        let text = "<@&${quiet.n}> tonight"
+        assert post(mut s, rafi, "k1", text)?.calls is .None
+        let own = post(mut s, till, "k2", text)?
+        assert own.calls is .Some(c) && c.roles == [quiet]
+        assert srv.post.called(s.world, own).is_empty()
+        let server = s.server
+        s.world.act<()>(.None) { mut w =>
+            let .Some(c) = w.servers.get_view(server) else { return }
+            let board = c.board.clone()
+            for i in 0..board.roles.len() { board.roles[i].mentionable = true }
+            w.put_board(board)?
+        }?
+        let loud = post(mut s, rafi, "k3", text)?
+        assert loud.calls is .Some(c) && c.roles == [quiet] && srv.post.called(s.world, loud) == [till.user]
+        // A role of nowhere is only text.
+        assert post(mut s, till, "k4", "<@&77>")?.calls is .None
+    }
+}
+
+test "OPS-221 an account sends so many messages in a minute, then hears how long to wait" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        s.world.set(.MessagesPerMinute, "2")?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let room = s.text
+        let voice = s.voice
+        let m = post(mut s, rafi, "k1", "one")?
+        // The same message again is no second one.
+        let _ = post(mut s, rafi, "k1", "one")?
+        let _ = ask(mut s, rafi, .Forward { key: "k2", id: m.id, room: voice })?
+        assert (try ask(mut s, rafi, .Send { key: "k3", room, text: "three" })) is .Err(.TooOften { wait_ms }) && wait_ms > 0 && wait_ms <= 60_000
+        let _ = post(mut s, till, "k1", "Till has his own count")?
+        std.sys.Clock.Test.advance(std.time.nanos(61_000_000_000))
+        let _ = post(mut s, rafi, "k3", "three")?
+    }
+}
+
+test "MSG-025 an edit takes files out for good, and a message keeps text or a file" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        let room = s.text
+        let a = model.File { id: model.Id<model.File> { n: 900 }, name: "a.png", mime: "image/png", size: 5 }
+        let b = model.File { id: model.Id<model.File> { n: 901 }, name: "b.txt", mime: "text/plain", size: 5 }
+        store.add_file(a, rafi.user, 0)?
+        store.add_file(b, rafi.user, 0)?
+        let sent = ask(mut s, rafi, .Send { key: "k", room, text: "", files: [a.id, b.id] })?
+        let .Yes(.Message(r)) = sent else { assert false }
+        let id = first(r).id
+        assert (try ask(mut s, rafi, .Edit { id, text: "", files: .Some([]) })) == .Err(.Bad { field: .Text, why: .Empty })
+        assert look(mut s, rafi)?[0].files.len() == 2
+        let _ = ask(mut s, rafi, .Edit { id, text: "", files: .Some([b.id]) })?
+        let now = look(mut s, rafi)?[0].clone()
+        assert now.files == [b] && now.edited_ms is .Some(_)
+        assert store.unused_files(0)? == [(a.id, .Some(a.id))]
+    }
+}
+
+test "a message goes on with its own files, names its first original and calls nobody" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let room = s.text
+        let voice = s.voice
+        let a = model.File { id: model.Id<model.File> { n: 900 }, name: "a.png", mime: "image/png", size: 5 }
+        store.add_file(a, rafi.user, 0)?
+        let sent = ask(mut s, rafi, .Send { key: "k", room, text: "<@${till.user.n}>", files: [a.id] })?
+        let .Yes(.Message(r)) = sent else { assert false }
+        let old = first(r)
+        let go = model.Message.Command.Forward { key: "f", id: old.id, room: voice }
+        let .Yes(.Message(r)) = ask(mut s, till, go)? else { assert false }
+        let copy = first(r)
+        let from = model.Message.Origin.From { room, message: old.id }
+        assert copy.author == till.user && copy.room == voice && copy.text == old.text && copy.calls is .None && copy.forwarded == .Some(from.clone())
+        assert copy.files.len() == 1 && copy.files[0].id != a.id && copy.files[0].name == "a.png"
+        // Sent twice it is there once, and nobody changes it.
+        let .Yes(.Message(r)) = ask(mut s, till, go)? else { assert false }
+        assert first(r).id == copy.id
+        assert (try ask(mut s, till, .Edit { id: copy.id, text: "x" })) == .Err(.Denied(.Fixed))
+        // A copy of the copy leads to the first one.
+        let .Yes(.Message(r)) = ask(mut s, rafi, .Forward { key: "f2", id: copy.id, room })? else { assert false }
+        assert first(r).forwarded == .Some(from)
+        // The bytes stay as long as one of them shows them.
+        let _ = ask(mut s, rafi, .Delete { id: old.id })?
+        assert store.has_body(a.id)? && store.unused_files(0)? == [(a.id, .None)] && store.find_file(copy.files[0].id)? is .Some(h) && h.body == a.id
+    }
+}
+
+test "a reaction counts once per person and emoji, and everybody hears it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let m = post(mut s, till, "k", "Hi")?
+        let _ = s.heard(till)?
+        for who in [rafi.clone(), till.clone(), rafi.clone()] {
+            let _ = ask(mut s, who, .React { id: m.id, emoji: "👍" })?
+            std.sys.Clock.Test.advance(std.time.nanos(1_000_000))
+        }
+        let _ = ask(mut s, rafi, .React { id: m.id, emoji: "<:cat:77>" })?
+        assert s.heard(till)?.len() == 3
+        let seen = look(mut s, rafi)?[0].clone()
+        assert seen.reactions == [
+            model.Message.Reaction { emoji: "👍", count: 2, mine: true, first: [rafi.user, till.user] }
+            model.Message.Reaction { emoji: "<:cat:77>", count: 1, mine: true, first: [rafi.user] }
+        ]
+        assert (try ask(mut s, rafi, .React { id: m.id, emoji: "no" })) == .Err(.Bad { field: .Emoji, why: .Wrong })
+        assert (try ask(mut s, rafi, .React { id: m.id, emoji: "👍👍" })) == .Err(.Bad { field: .Emoji, why: .Wrong })
+        let _ = ask(mut s, rafi, .Unreact { id: m.id, emoji: "👍", user: .None })?
+        assert look(mut s, rafi)?[0].reactions[0] == model.Message.Reaction { emoji: "👍", count: 1, mine: false, first: [till.user] }
+        assert ask(mut s, rafi, .Reactors { id: m.id, emoji: "👍" })? is .Yes(.Message(.People(p))) && p.len() == 1 && p[0].id == till.user
+        // Others' reactions are for moderators.
+        assert (try ask(mut s, rafi, .Unreact { id: m.id, emoji: "👍", user: .Some(till.user) })) == NO
+        assert (try ask(mut s, rafi, .ClearReaction { id: m.id, emoji: "👍" })) == NO
+        let _ = ask(mut s, till, .Unreact { id: m.id, emoji: "<:cat:77>", user: .Some(rafi.user) })?
+        let _ = ask(mut s, till, .ClearReaction { id: m.id, emoji: "👍" })?
+        assert look(mut s, rafi)?[0].reactions.is_empty()
+    }
+}
+
+test "a message takes twenty different emoji" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let m = post(mut s, till, "k", "Hi")?
+        for n in 0..20 { let _ = ask(mut s, rafi, .React { id: m.id, emoji: "<:own:${n + 1}>" })? }
+        assert (try ask(mut s, rafi, .React { id: m.id, emoji: "👍" })) == .Err(.Denied(.TooMany))
+        let _ = ask(mut s, till, .React { id: m.id, emoji: "<:own:3>" })?
+    }
+}
+
+test "pins stand newest first, at most fifty, and are new until somebody looks" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let room = s.text
+        let ids: Vec<model.Id<model.Message>> = []
+        for n in 0..51 { ids.push(post(mut s, till, "k$n", "m$n")?.id) }
+        assert (try ask(mut s, rafi, .Pin { id: ids[0] })) == .Err(.Denied(.Lacks(.PinMessages)))
+        for n in 0..50 { let _ = ask(mut s, till, .Pin { id: ids[n] })? }
+        assert (try ask(mut s, till, .Pin { id: ids[50] })) == .Err(.Denied(.TooMany))
+        assert ask(mut s, rafi, .Read { room, part: .Newest })? is .Yes(.Message(.Page { new_pin, .. })) && new_pin
+        // Whoever pinned it knows it.
+        assert ask(mut s, till, .Read { room, part: .Newest })? is .Yes(.Message(.Page { new_pin, .. })) && !new_pin
+        let _ = s.heard(rafi)?
+        assert ask(mut s, rafi, .Pins { room })? is .Yes(.Message(.Pins { messages, .. })) && messages.len() == 50 && messages[0].id == ids[49] && messages[49].id == ids[0]
+        assert s.heard(rafi)? == [.Message(.PinsSeen(room))]
+        assert ask(mut s, rafi, .Read { room, part: .Newest })? is .Yes(.Message(.Page { new_pin, .. })) && !new_pin
+        let _ = ask(mut s, till, .Unpin { id: ids[49] })?
+        let _ = ask(mut s, till, .Delete { id: ids[48] })?
+        assert ask(mut s, rafi, .Pins { room })? is .Yes(.Message(.Pins { messages, .. })) && messages.len() == 48 && messages[0].id == ids[47]
+    }
+}
+
+test "who is writing is heard at once and never repeated" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let room = s.text
+        let _ = s.heard(till)?
+        let _ = ask(mut s, rafi, .Typing { room })?
+        assert s.heard(till)? == [.Message(.Typing { room, user: rafi.user, for_ms: 6000 })]
+        let eva = s.eva.clone()
+        assert s.heard(eva)?.is_empty()
+        assert (try ask(mut s, eva, .Typing { room })) == .Err(.Missing)
+    }
+}

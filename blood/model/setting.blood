@@ -6,14 +6,43 @@ namespace model
 @derive(Copy, Eq, Hash, Show, std.Json)
 pub enum Setting {
     Contact
-    PublicPages, OperatorName, OperatorStreet, OperatorCity, OperatorEmail, OperatorPhone, Responsible, ReportEmail, SourceLink, GuideLink, StatusLink
-    ChangesPerMinute, FramesPerMinute, FramesBurst
+    PublicPages
+    OperatorName
+    OperatorStreet
+    OperatorCity
+    OperatorEmail
+    OperatorPhone
+    Responsible
+    ReportEmail
+    SourceLink
+    GuideLink
+    StatusLink
+    MessagesPerMinute
+    ChangesPerMinute
+    FramesPerMinute
+    FramesBurst
+    TypingSeconds
 }
 
 /// In the order of the page.
-pub const SETTINGS: [Setting; 15] = [
-    .Contact, .PublicPages, .OperatorName, .OperatorStreet, .OperatorCity, .OperatorEmail, .OperatorPhone, .Responsible, .ReportEmail, .SourceLink, .GuideLink, .StatusLink
-    .ChangesPerMinute, .FramesPerMinute, .FramesBurst
+pub const SETTINGS: [Setting; 17] = [
+    .Contact
+    .PublicPages
+    .OperatorName
+    .OperatorStreet
+    .OperatorCity
+    .OperatorEmail
+    .OperatorPhone
+    .Responsible
+    .ReportEmail
+    .SourceLink
+    .GuideLink
+    .StatusLink
+    .MessagesPerMinute
+    .ChangesPerMinute
+    .FramesPerMinute
+    .FramesBurst
+    .TypingSeconds
 ]
 
 @derive(Eq, Show, std.Json)
@@ -43,7 +72,7 @@ pub fn Setting.group(s: Setting) -> Setting.Group {
     match s {
         .Contact => .People
         .PublicPages | .OperatorName | .OperatorStreet | .OperatorCity | .OperatorEmail | .OperatorPhone | .Responsible | .ReportEmail | .SourceLink | .GuideLink | .StatusLink => .Pages
-        .ChangesPerMinute | .FramesPerMinute | .FramesBurst => .Limits
+        .MessagesPerMinute | .ChangesPerMinute | .FramesPerMinute | .FramesBurst | .TypingSeconds => .Limits
     }
 }
 
@@ -56,9 +85,11 @@ pub fn Setting.kind(s: Setting) -> Setting.Kind {
         .Responsible => .Line { most: 300, shape: .Any }
         .OperatorEmail | .ReportEmail => .Line { most: 254, shape: .Email }
         .SourceLink | .GuideLink | .StatusLink => .Line { most: 500, shape: .Link }
+        .MessagesPerMinute => .Number { least: 1, usual: 60, most: 6000 }
         .ChangesPerMinute => .Number { least: 1, usual: 180, most: 100_000 }
         .FramesPerMinute => .Number { least: 0, usual: 1200, most: 100_000 }
         .FramesBurst => .Number { least: 1, usual: 300, most: 10_000 }
+        .TypingSeconds => .Number { least: 3, usual: 6, most: 60 }
     }
 }
 
