@@ -9,6 +9,10 @@ pub fn setting(s: model.Setting) -> SettingText {
             name: Text { de: "Kontakt", en: "Contact" }
             about: Text { de: "Eine E-Mail-Adresse oder ein Link. Steht in offiziellen Nachrichten und dort, wo ein Konto oder Server gesperrt ist. Ohne Angabe verweist Gelabber auf das Impressum.", en: "An email address or a link. It appears in official messages and wherever an account or a server is blocked. Without it Gelabber points to the imprint." }
         }
+        .MessagesPerMinute => SettingText {
+            name: Text { de: "Nachrichten pro Minute", en: "Messages per minute" }
+            about: Text { de: "So viele Nachrichten kann ein Konto in einer Minute senden, in allen Kanälen zusammen.", en: "How many messages one account can send in a minute, in all channels together." }
+        }
         .ChangesPerMinute => SettingText {
             name: Text { de: "Änderungen pro Minute", en: "Changes per minute" }
             about: Text { de: "So viel kann ein Konto in einer Minute ändern, auf allen Geräten zusammen. Lesen zählt nicht.", en: "How much one account can change in a minute, on all its devices together. Reading does not count." }
@@ -60,6 +64,10 @@ pub fn setting(s: model.Setting) -> SettingText {
         .GifPicturesPerMinute => SettingText {
             name: Text { de: "GIF-Bilder pro Konto und Minute", en: "GIF pictures per account and minute" }
             about: Text { de: "Die Bilder der Suche lädt der Server selbst. 0 schaltet die Grenze aus.", en: "The server loads the pictures of the search itself. 0 turns the limit off." }
+        }
+        .TypingSeconds => SettingText {
+            name: Text { de: "Tipphinweis in Sekunden", en: "Typing notice in seconds" }
+            about: Text { de: "So lange steht da, dass jemand schreibt, nachdem die letzte Taste gedrückt wurde.", en: "How long it says that somebody is typing after their last key." }
         }
     }
 }

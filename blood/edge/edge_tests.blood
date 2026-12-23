@@ -196,7 +196,7 @@ test "a restart in the middle loses nothing that was answered and doubles nothin
                     std.sim.Env.disk_crash()
                 }
                 for n in 0..asked.len() {
-                    let .Some(.Ok(.Message(.Sent(m)))) = till.answers.get_cloned(asked[n]) else { continue }
+                    let .Some(.Ok(.Message(.Sent { message: m, .. }))) = till.answers.get_cloned(asked[n]) else { continue }
                     if sent.get_view(n) is .Some(id) { assert id == m.id }
                     sent.insert(n, m.id)
                 }

@@ -37,7 +37,7 @@ test "a picture is uploaded over a bad network, sent, and loaded whole and in pa
             let f = std.json.decode<model.File>(up.text())?
             assert f.name == "Käse.gif" && f.mime == "image/gif" && f.size == 90_000 && f.width == 2 && f.height == 1
             let sent = done(mut e, mut till, .Message(.Send { key: "k", room, text: "", files: [f.id] }))?
-            assert sent is .Message(.Sent(m)) && m.files == [f.clone()]
+            assert sent is .Message(.Sent { message: m, .. }) && m.files == [f.clone()]
 
             let path = "/api/files/${f.id.n}"
             let whole = ask(mut e, mut w, "GET", path, token, "", [])?

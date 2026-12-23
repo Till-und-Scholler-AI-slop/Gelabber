@@ -183,7 +183,7 @@ pub fn listed(room: model.Id<model.Room>, before: i64, since: model.Id<model.Mes
             let read: Option<model.Card> = try std.json.decode<model.Card>(body)
             if read is .Some(c) { title = c.title.clone() }
         }
-        out.push(model.File.Link { url: l.url.clone(), title, message: l.message, author: l.author, made_ms: srv.live.made_ms(l.message), at: l.pos })
+        out.push(model.File.Link { url: l.url.clone(), title, message: l.message, author: l.author, made_ms: l.message.made_ms(), at: l.pos })
     }
     out
 }

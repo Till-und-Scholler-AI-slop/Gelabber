@@ -1,0 +1,16 @@
+/// The messages of all rooms as they are stored. Whatever puts one into a room, a person, a bot, a
+/// timer or the app itself, does it through this package, so that each gets the same rules.
+Package {
+    name: "srv.post"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "mark", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "srv.links", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}

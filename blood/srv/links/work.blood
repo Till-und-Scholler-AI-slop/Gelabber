@@ -42,7 +42,7 @@ pub fn arrived(mut w: srv.live.World, page: str, done: jobs.Done) needs { sql.Db
         use_card(one.room, one.message, one.place, card, one.url, one.hidden)?
         let all: Vec<model.Card> = []
         for (_, c) in between(one.room, one.message, one.message)? { all.push(c.clone()) }
-        w.tell(.Room(one.room), .Message(.Cards { room: one.room, id: one.message, cards: move all }))
+        w.tell(srv.live.readers_of(one.room, one.message), .Message(.Cards { room: one.room, id: one.message, cards: move all }))
     }
 }
 

@@ -73,6 +73,10 @@ impl sql.ToVal for Flags {
     fn to_val(v: Flags) -> sql.Val fails { sql.Error } { sql.Val.Int(v.bits.to_i64()) }
 }
 
+impl sql.Param for Flags {
+    fn write_sql(x: Flags, mut b: sql.QueryBuilder) { b.push_val(.Int(x.bits.to_i64())) }
+}
+
 impl sql.FromVal for Flags {
     /// A number with unknown bits comes from a newer server; the bits mean nothing here.
     fn from_val(v: sql.Val) -> Flags fails { sql.Error } {
@@ -125,6 +129,15 @@ pub struct Role {
     server: Id<Server>
     name: str
     flags: Flags
+    /// One line that people read where they pick roles.
+    about: str = ""
+    /// One of `ROLE_COLOURS`, for the names of its members. With a second one it is a gradient.
+    colour: u32 = 0
+    second: u32 = 0
+    /// One emoji behind the names of its members, or nothing.
+    icon: str = ""
+    /// Its members stand under a heading of their own in the list of members.
+    apart: bool = false
     /// Members take and drop it themselves. It allows nothing and gives no rank.
     self_assignable: bool = false
     /// Everyone may mention it.

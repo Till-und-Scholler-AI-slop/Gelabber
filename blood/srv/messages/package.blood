@@ -1,13 +1,17 @@
-/// What people write into rooms.
+/// What people do with messages.
 Package {
     name: "srv.messages"
     deps: [
         Dep { name: "model", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "jobs", caps: [.Clock] }
         Dep { name: "srv.links", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.post", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
     ]
-    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+    test_deps: [
+        Dep { name: "mark", caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
 }
