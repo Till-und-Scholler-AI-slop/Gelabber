@@ -6,11 +6,14 @@ namespace srv.app
 priv fn tables() -> Vec<store.Tables> {
     let all: Vec<store.Tables> = []
     all.push(store.tables())
+    all.push(srv.live.setup_tables())
     all.push(srv.live.tables())
     all.push(srv.accounts.tables())
     all.push(srv.messages.tables())
     all.push(srv.servers.invite_tables())
     all.push(srv.servers.join_tables())
+    all.push(srv.contact.tables())
+    all.push(srv.operator.tables())
     all
 }
 
@@ -27,18 +30,27 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Join(c) => srv.servers.handle_join(mut w, who, move c)?
         .Find(c) => srv.servers.handle_found(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
+        .Contact(c) => srv.contact.handle(mut w, who, move c)?
+        .Operator(c) => srv.operator.handle(mut w, who, move c)?
         .File(c) => srv.files.handle(mut w, who, move c)?
     }
 }
 
+/// Reading is not limited by the number of changes.
+priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .Contact(.Official) | .Operator(_) }
+
 /// What a client needs for its first screen.
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db } fails { sql.Error } {
+priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     model.Start {
         public: w.settings.public.clone()
         directory: w.settings.directory
         joins: srv.servers.start_joins(w, who)?
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)?
+        servers: srv.servers.start(w, who)
+        contact: srv.contact.start(w, who)?
+        operator: srv.operator.start(w, who)?
     }
 }
 
@@ -63,4 +75,5 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.servers.tick()?
     srv.servers.tick_joins()?
     srv.messages.clear_graves()?
+    srv.contact.tick(mut w)?
 }

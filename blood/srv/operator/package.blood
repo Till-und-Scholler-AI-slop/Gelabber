@@ -1,0 +1,16 @@
+/// The operator area: who may use it, what operators do with the whole server, and the record of it.
+Package {
+    name: "srv.operator"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.accounts", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.contact", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.messages", caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

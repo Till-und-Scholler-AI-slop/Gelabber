@@ -53,6 +53,7 @@ pub fn is_member(w: World, user: model.Id<model.User>, server: model.Id<model.Se
 
 priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
     match audience {
+        .Everyone => true
         .User(id) => who == id
         .Room(id) => sees(w, who, id)
         .Server(id) => is_member(w, who, id)
