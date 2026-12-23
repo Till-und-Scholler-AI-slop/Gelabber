@@ -1007,7 +1007,7 @@ fn live_toasts(
 }
 
 /// Whether and how a message shows (`wantsNotification`, `channelLabel`).
-/// `personal`: the server says that it names the account.
+/// `personal`: as [`gelabber_client::EventFrame::personal`].
 fn incoming(app: &AppCtx, server: Uuid, message: &Message, personal: bool) -> Option<Incoming> {
     let channel = message.channel_id;
     let at = app.client.http().server_now();
@@ -1029,13 +1029,13 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message, personal: bool) -> Op
             }
         };
         let roles = crate::platform::notify::rules::my_roles(s, server, me);
-        let mentioned = personal
-            || rules::followed_post(s, channel)
+        let mentioned = (personal && message.mentions.contains(&me))
             || rules::mentions_me(message, me, suppress_everyone, roles);
+        let addressed = mentioned || personal || rules::followed_post(s, channel);
         let wanted = !muted
             && match level {
                 NotificationLevel::None => false,
-                NotificationLevel::Mentions => dm.is_some() || mentioned,
+                NotificationLevel::Mentions => dm.is_some() || addressed,
                 NotificationLevel::All | NotificationLevel::Unknown => true,
             };
         if !wanted {
@@ -1102,7 +1102,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message, personal: bool) -> Op
             dm: dm.is_some(),
             voice_chat,
             label,
-            author: author.name.to_owned(),
+            author: message.author.notified_name(author.name),
             avatar: author.avatar_url.map(str::to_owned),
             person: Some(message.author.id),
             mentioned,
@@ -1753,6 +1753,64 @@ mod tests {
         wait_for_path(&mut h, &format!("/d/{chat}"));
     }
 
+    /// GEL-292, GEL-337: the popup of a bot's or a webhook's message says
+    /// what wrote it, under the name shown in the server.
+    #[test]
+    fn the_popup_of_a_bot_or_a_webhook_says_what_it_is() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{By, NodeT, Queryable};
+        use serde_json::json;
+
+        use crate::app::testkit::{
+            ALLGEMEIN, EPOCH, FakeApi, HOME, Reply, SPIELE, launcher, wait_for, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("bot-popup");
+        let bot = "00000000-0000-4000-8000-0000000000b5";
+        let api = FakeApi::with_gateway(true, move |method, path, _| {
+            let reply = workspace(method, path)?;
+            if (method, path) != ("GET", &format!("/servers/{HOME}")) {
+                return Some(reply);
+            }
+            let mut detail = reply.body;
+            let mut member = detail["members"][0].clone();
+            member["user_id"] = json!(bot);
+            member["name"] = json!("Ada");
+            member["nickname"] = json!("Wetterfee");
+            member["role"] = json!("member");
+            member["bot"] = json!(true);
+            detail["members"].as_array_mut().unwrap().push(member);
+            Some(Reply::json(detail))
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut h, "the server's topic", |_| {
+            api.gateway.subscribed(HOME, None)
+        });
+        let hook = "00000000-0000-4000-8000-0000000000b6";
+        for (n, author, webhook, name) in [
+            (1, bot, false, "Bot Wetterfee"),
+            (2, hook, true, "Webhook Ada"),
+        ] {
+            let id = format!("00000000-0000-4000-8000-0000000000c{n}");
+            api.gateway.push(json!({
+                "op": "e", "t": "c", "s": HOME, "c": SPIELE, "n": n, "ep": EPOCH, "i": id,
+                "r": 0, "d": {
+                    "id": id, "channel_id": SPIELE, "content": "Es regnet",
+                    "author": {"id": author, "name": "Ada", "avatar_url": null,
+                               "bot": true, "webhook": webhook},
+                    "created_at": chrono::Utc::now(), "edited_at": null,
+                    "revision": 1, "created_order": n,
+                },
+            }));
+            wait_for(&mut h, name, |h| {
+                h.query_all(By::new().role(Role::Button))
+                    .filter_map(|n| n.accesskit_node().label())
+                    .any(|l| l.contains(name) && l.contains("Es regnet"))
+            });
+        }
+    }
+
     /// GEL-120: a due reminder pops up with whose message it is, also over
     /// its own conversation.
     #[test]
@@ -1839,6 +1897,67 @@ mod tests {
         });
         click_role(&mut h, Role::Button, "Ansehen");
         wait_for_path(&mut h, &format!("/s/{HOME}"));
+    }
+
+    /// The popup can come before the event's server is read, which alone says
+    /// that its channel has a content notice (GEL-264): that is asked before
+    /// the call.
+    #[test]
+    fn joining_an_event_of_a_server_not_read_yet_asks_for_its_notice() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::{Value, json};
+
+        use crate::app::testkit::{
+            FakeApi, HOME, Reply, click_last, click_role, launcher, wait_for, wait_until, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("event-notice");
+        let voice = "00000000-0000-4000-8000-0000000000c2";
+        let reading = std::sync::Arc::new(parking_lot::Mutex::new(()));
+        let reads = reading.clone();
+        let api = FakeApi::with_gateway(true, move |method, path, _| {
+            if path == format!("/channels/{voice}/acknowledge") {
+                return Some(Reply::status(204, Value::Null));
+            }
+            let mut reply = workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                drop(reads.lock());
+                reply.body["channel_notices"] = json!([voice]);
+                for channel in reply.body["channels"].as_array_mut()? {
+                    if channel["id"] == voice {
+                        channel["content_warning"] = json!("adult");
+                    }
+                }
+            }
+            Some(reply)
+        });
+        let held = reading.lock();
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the server's topic", |_| {
+            api.gateway.subscribed(HOME, None)
+        });
+        let call = h.state_mut().app().expect("the app").call().clone();
+        call.count_joins_only();
+        api.gateway.push(json!({"op": "ev", "n": {
+            "id": "00000000-0000-4000-8000-0000000000b1", "k": "started",
+            "event": "00000000-0000-4000-8000-0000000001b1",
+            "server": HOME, "channel": voice, "title": "Spieleabend",
+            "server_name": "Zuhause", "voice": "Wohnzimmer",
+            "starts_at": "2030-12-17T19:00:00Z", "at": "2026-12-17T10:00:00Z"}}));
+        let button = |h: &egui_kittest::Harness<'_, crate::Launcher>, label: &str| {
+            h.query_by_role_and_label(Role::Button, label).is_some()
+        };
+        wait_for(&mut h, "the popup", |h| button(h, "Beitreten"));
+        click_role(&mut h, Role::Button, "Beitreten");
+        h.run_steps(4);
+        assert_eq!(call.join_attempts(), 0);
+        drop(held);
+        wait_for(&mut h, "the question", |h| button(h, "Abbrechen"));
+        assert_eq!(call.join_attempts(), 0);
+        click_last(&mut h, Role::Button, "Ich bin 18 oder älter");
+        wait_until(&mut h, "the join", |_| call.join_attempts() == 1);
     }
 
     #[test]

@@ -3343,6 +3343,18 @@ impl Author {
     pub fn kind(&self) -> AuthorKind {
         AuthorKind::of(self.bot, self.webhook)
     }
+
+    /// `shown`, what the author is called there, in a notification or popup,
+    /// which has no room for the label. In front, as in the server's pushes,
+    /// so that cutting a long name keeps it.
+    pub fn notified_name(&self, shown: &str) -> String {
+        let label = match self.kind() {
+            AuthorKind::Person => return shown.to_owned(),
+            AuthorKind::Bot => gelabber_i18n::members::bot(),
+            AuthorKind::Webhook => gelabber_i18n::members::webhook(),
+        };
+        format!("{label} {shown}")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3438,6 +3450,9 @@ pub struct ForwardOrigin {
     /// The forum of a post (GEL-272), whose title is the channel's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forum_name: Option<String>,
+    /// That forum, whose content notice stands before the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_id: Option<Uuid>,
     pub message_id: Uuid,
 }
 
@@ -4267,6 +4282,9 @@ pub enum ScheduledTarget {
         /// As [`ForwardOrigin::forum_name`].
         #[serde(default)]
         forum_name: Option<String>,
+        /// As [`ForwardOrigin::forum_id`].
+        #[serde(default)]
+        forum_id: Option<Uuid>,
     },
     Dm {
         /// `None` once the DM is gone.
@@ -6592,7 +6610,8 @@ pub enum ServerFrame {
     #[serde(rename = "fp")]
     FollowedPosts,
     /// The message `d`, written or edited, names the account in a post
-    /// titled `t` of the forum `c` that it does not follow.
+    /// titled `t` of the forum `c` that it does not follow, or is the first
+    /// after a quiet time in one it follows.
     #[serde(rename = "mp")]
     PostMention {
         s: Uuid,
@@ -6647,7 +6666,9 @@ pub struct EventFrame {
     pub d: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r: Option<i64>,
-    /// It came as `mp` (GEL-272): the server says that it names the account.
+    /// It came as `mp` (GEL-272): meant for the account, as a mention where
+    /// `mentions` lists it, else as the first reply after a quiet time in a
+    /// post it follows.
     #[serde(skip)]
     pub personal: bool,
 }

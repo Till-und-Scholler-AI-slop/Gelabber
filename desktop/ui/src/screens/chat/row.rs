@@ -235,6 +235,9 @@ pub struct RowCx<'a> {
     pub saved: bool,
     /// Its files stand above the list (GEL-276): the row only counts them.
     pub files_above: bool,
+    /// It was forwarded from a post whose forum's content notice is not
+    /// confirmed: only the forum is named.
+    pub origin_hidden: bool,
     /// The author as the reader sees them
     /// ([`gelabber_client::State::shown`]): the reader's nickname for them
     /// (GEL-313), in a server their nickname there (GEL-91); `None`: the
@@ -402,13 +405,15 @@ struct ForwardLine {
 }
 
 impl ForwardLine {
-    fn layout(ui: &Ui, forward: &Forward, now: DateTime<Utc>, column: f32) -> Self {
+    /// `hidden`: [`RowCx::origin_hidden`].
+    fn layout(ui: &Ui, forward: &Forward, hidden: bool, now: DateTime<Utc>, column: f32) -> Self {
         let c = Theme::of(ui.ctx()).c;
         let mut place = texts::forward_label().to_owned();
         if let Some(origin) = &forward.origin {
             place.push_str(" · "); // i18n-ok
             match origin.server_id {
                 Some(_) => match &origin.forum_name {
+                    Some(forum) if hidden => place.push_str(forum),
                     Some(forum) => {
                         place.push_str(&gelabber_i18n::forums::place(forum, origin.channel_name()))
                     }
@@ -658,7 +663,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         }
         let forward = msg.forward.as_ref().map(|forward| {
             stack.add(0.0, 20.0, 2.0);
-            ForwardLine::layout(ui, forward, cx.now, column)
+            ForwardLine::layout(ui, forward, cx.origin_hidden, cx.now, column)
         });
         let status = cx.send.as_ref().map(|s| status_block(ui, s, c));
         let styled =
@@ -2268,6 +2273,7 @@ mod tests {
             author_frame: None,
             saved: false,
             files_above: false,
+            origin_hidden: false,
             author: None,
             reply_author: None,
         };
@@ -2424,6 +2430,7 @@ mod tests {
                 author_frame: None,
                 saved: false,
                 files_above: false,
+                origin_hidden: false,
                 author: None,
                 reply_author: None,
             }
@@ -2704,6 +2711,7 @@ mod tests {
                     author_frame: None,
                     saved: false,
                     files_above: false,
+                    origin_hidden: false,
                     author: None,
                     reply_author: None,
                 };
@@ -2831,6 +2839,7 @@ mod tests {
                         author_frame: None,
                         saved: false,
                         files_above: false,
+                        origin_hidden: false,
                         author: None,
                         reply_author: None,
                     };
@@ -3187,6 +3196,7 @@ mod tests {
                     author_frame: None,
                     saved: false,
                     files_above: false,
+                    origin_hidden: false,
                     author: None,
                     reply_author: None,
                 };
@@ -3557,6 +3567,7 @@ mod tests {
                         author_frame: None,
                         saved: false,
                         files_above: false,
+                        origin_hidden: false,
                         author: None,
                         reply_author: None,
                     };

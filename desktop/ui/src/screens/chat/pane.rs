@@ -803,6 +803,12 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         author_frame: input.author_frames.get(&m.author.id).copied(),
         saved: input.state.bookmark(m.id).is_some(),
         files_above: input.files_above == Some(m.id) && !m.attachments.is_empty(),
+        origin_hidden: m
+            .forward
+            .as_ref()
+            .and_then(|forward| forward.origin.as_ref())
+            .and_then(|origin| origin.server_id.zip(origin.forum_id))
+            .is_some_and(|(server, forum)| input.state.content_hidden(server, forum)),
         author: Some(input.state.shown(
             server,
             m.author.id,

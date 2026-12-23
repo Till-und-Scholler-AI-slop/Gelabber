@@ -132,6 +132,37 @@ fn a_refused_post_stays_and_is_sent_again_as_the_same_one() {
     assert_eq!(sent(&board), Some(first));
 }
 
+/// A moderator deleted the tag, and the app has not heard of it.
+#[test]
+fn a_tag_deleted_meanwhile_is_named_and_left_out_of_the_next_try() {
+    let _config = TempConfig::new("new-post-tag-gone");
+    let (board, _api, mut harness) = open(three());
+    write_title(&mut harness, "Frage");
+    write_text(&mut harness, "Wie?");
+    let chip = harness.get_all_by_label("Regeln").last().unwrap();
+    chip.click();
+    harness.run_steps(2);
+    {
+        let mut board = board.lock();
+        let tags = board.forum["tags"].as_array_mut().unwrap();
+        tags.retain(|tag| tag["id"] != json!(tag_id(2)));
+        board.refuse = Some(Reply::status(
+            422,
+            json!({"error": "validation_failed", "message": "", "fields": {"tag_ids": "invalid"}}),
+        ));
+    }
+    click(&mut harness, POST);
+    wait_for_label(&mut harness, "Ein gewählter Tag wurde inzwischen gelöscht.");
+    wait_for(&mut harness, "the forum's tags as they are", |h| {
+        h.query_by_label("Regeln").is_none()
+    });
+    board.lock().writes.clear();
+
+    click(&mut harness, POST);
+    wait_for_path(&mut harness, &page_of(90));
+    assert_eq!(sent(&board).expect("the post").get("tag_ids"), None);
+}
+
 #[test]
 fn closing_asks_once_something_is_written() {
     let _config = TempConfig::new("new-post-close");

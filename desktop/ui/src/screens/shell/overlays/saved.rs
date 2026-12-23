@@ -94,11 +94,12 @@ impl Shown {
             }
         };
         let files = message.attachments.iter().filter(|f| f.voice.is_none());
+        let hidden = saved.server_id.is_some_and(|server| {
+            s.content_hidden(server, saved.forum_id.unwrap_or(message.channel_id))
+        });
         Self {
-            hidden: saved.server_id.is_some_and(|server| {
-                s.content_hidden(server, saved.forum_id.unwrap_or(message.channel_id))
-            }),
-            place: place(s, saved),
+            hidden,
+            place: place(s, saved, hidden),
             path: rules::message_path(
                 saved.server_id,
                 message.channel_id,
@@ -119,7 +120,8 @@ impl Shown {
     }
 }
 
-fn place(s: &State, saved: &SavedMessage) -> String {
+/// `hidden`: behind a content notice, so of a post only its forum.
+fn place(s: &State, saved: &SavedMessage, hidden: bool) -> String {
     if saved.channel_kind == ChannelKind::Group {
         // Its name, else its members as the DM list names them (GEL-311).
         return saved
@@ -131,6 +133,7 @@ fn place(s: &State, saved: &SavedMessage) -> String {
     }
     match (&saved.stored_channel_name, &saved.server_name) {
         (Some(title), Some(server)) if let Some(forum) = &saved.forum_name => {
+            let title = if hidden { "" } else { title };
             format!("{} · {server}", forums::place(forum, title))
         }
         (Some(_), Some(server)) => format!("#{} · {server}", saved.channel_name()),

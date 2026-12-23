@@ -454,10 +454,15 @@ impl Dialog {
             self.save_picture(app, server, bot.user_id, change);
         }
         let (submitted, cancelled) = output.inner;
+        // What is on its way happens anyway, and a new one's secret shows
+        // only with this answer: the dialog waits for it.
+        if pending {
+            return Next::Stay;
+        }
         if cancelled || output.close_requested {
             return Next::Close;
         }
-        if submitted && !pending {
+        if submitted {
             self.submit(app, server);
         }
         Next::Stay
@@ -636,6 +641,33 @@ mod tests {
         wait_for(&mut harness, "the dialog to close", |h| token(h).is_none());
         wait_for_label(&mut harness, &format!("Wetter {ABOUT}"));
         harness.get_by_label("1 von 10");
+    }
+
+    /// Closed meanwhile, the token would be lost: it never shows again.
+    #[test]
+    fn the_dialog_waits_for_the_token_of_a_bot_on_its_way() {
+        let _config = TempConfig::new("server-bots-cancel");
+        let sent: Sent = Arc::default();
+        let api = api(&sent, Vec::new());
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "0 von 10");
+        click_far(&mut harness, "Bot erstellen");
+        wait_for(&mut harness, "the name's field", |h| {
+            h.query_all_by_label("Name")
+                .any(|n| n.accesskit_node().is_focused())
+        });
+        harness.event(egui::Event::Text("Wetter".into()));
+        harness.run_steps(2);
+        // The stand-in answers once it can note the request.
+        let held = sent.lock();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        drop(held);
+        wait_for(&mut harness, "the token", |h| {
+            token(h).as_deref() == Some("erstes-geheimnis")
+        });
     }
 
     #[test]

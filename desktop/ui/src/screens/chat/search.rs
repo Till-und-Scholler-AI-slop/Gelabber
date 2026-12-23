@@ -235,16 +235,19 @@ pub struct Place {
 }
 
 /// Where a hit is: `channelTag`, "Hilfe › Mein Mikrofon knackt" of a post,
-/// or `@` and the DM's person.
+/// or `@` and the DM's person. `hidden`: behind a content notice, so of a
+/// post only its forum.
 fn place_name(
     client: &Client,
     channels: &mentions::Channels,
     posts: &HashMap<Uuid, HitPlace>,
     channel: Uuid,
+    hidden: bool,
 ) -> Option<String> {
     if let Some(post) = posts.get(&channel) {
         let forum = channels.get(&post.forum_id)?;
-        return Some(forums::place(&forum.name, &post.title));
+        let title = if hidden { "" } else { &post.title };
+        return Some(forums::place(&forum.name, title));
     }
     match channels.get(&channel) {
         Some(tag) => Some(channel_tag(tag.kind, &tag.name)),
@@ -481,28 +484,19 @@ fn secondary(ui: &mut Ui, at: egui::Pos2, label: &str, enabled: bool, id: egui::
 /// A post found by its title.
 struct FoundPost {
     id: Uuid,
-    /// Its title; its forum's name while the forum's content notice is not
-    /// confirmed (GEL-264).
     name: String,
-    hidden: bool,
     at: DateTime<Utc>,
 }
 
 impl FoundPost {
-    fn of(s: &State, card: &PostCard, scope: Option<SearchScope>) -> Self {
-        let hidden = matches!(scope, Some(SearchScope::Server(server))
-            if s.content_hidden(server, card.forum_id));
-        let forum = || s.forum(card.forum_id).map(|f| f.name().to_owned());
-        Self {
+    /// None while its forum's content notice is not confirmed: that a title
+    /// has the words says what it is.
+    fn of(s: &State, card: &PostCard) -> Option<Self> {
+        (!s.content_hidden(card.server_id, card.forum_id)).then(|| Self {
             id: card.id,
-            name: if hidden {
-                forum().unwrap_or_default()
-            } else {
-                s.post_title(card)
-            },
-            hidden,
+            name: s.post_title(card),
             at: card.last_activity_at,
-        }
+        })
     }
 }
 
@@ -531,14 +525,7 @@ fn post_hits(ui: &mut Ui, y: &mut f32, posts: &[FoundPost], now: DateTime<Utc>) 
         let response = ui
             .interact(row.intersect(body), id.with(post.id), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let note = post
-            .hidden
-            .then(gelabber_i18n::servers::content_notice_hidden);
-        let label = match note {
-            Some(note) => format!("{}: {note}", post.name),
-            None => post.name.clone(),
-        };
-        crate::widgets::announce(&response, egui::Role::Button, &label);
+        crate::widgets::announce(&response, egui::Role::Button, &post.name);
         if response.hovered() {
             ui.painter().rect_filled(row, corner(7.0), c.hover);
         }
@@ -561,12 +548,6 @@ fn post_hits(ui: &mut Ui, y: &mut f32, posts: &[FoundPost], now: DateTime<Utc>) 
         let room = when_left - left - 32.0;
         let title = line(ui, &post.name, style, c.text, room);
         title.paint(ui.painter(), pos2(left + 24.0, mid - title.height() / 2.0));
-        if let Some(note) = note {
-            let room = (room - title.width() - 8.0).max(0.0);
-            let note = line(ui, note, crate::text::UI, c.muted, room);
-            let x = left + 24.0 + title.width() + 8.0;
-            note.paint(ui.painter(), pos2(x, mid - note.height() / 2.0));
-        }
         if response.clicked() {
             opened = Some(post.id);
         }
@@ -739,11 +720,9 @@ pub fn show(
     }
     let hits = state.hits();
     let found = state.pages.first().map_or(&[][..], |page| &page.posts);
+    let found: Vec<FoundPost> =
+        client.with_state(|s| found.iter().filter_map(|c| FoundPost::of(s, c)).collect());
     if !found.is_empty() {
-        let found: Vec<FoundPost> = client.with_state(|s| {
-            let of = |card| FoundPost::of(s, card, all);
-            found.iter().map(of).collect()
-        });
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body));
         inner.set_clip_rect(body.intersect(ui.clip_rect()));
         let opened = post_hits(&mut inner, &mut y, &found, now);
@@ -786,9 +765,6 @@ pub fn show(
             Some(pane::Fold::Hidden) => continue,
             None => {}
         }
-        let conversation = names_place
-            .then(|| place_name(client, channels, &places, m.channel_id))
-            .flatten();
         // Behind a content notice not confirmed yet (GEL-264): only where
         // it is.
         let listed = places
@@ -796,6 +772,9 @@ pub fn show(
             .map_or(m.channel_id, |place| place.forum_id);
         let hidden = matches!(all, Some(SearchScope::Server(server))
             if client.with_state(|s| s.content_hidden(server, listed)));
+        let conversation = names_place
+            .then(|| place_name(client, channels, &places, m.channel_id, hidden))
+            .flatten();
         let style = TextStyle::new(13.0, 400.0, 1.5);
         if hidden {
             let place = conversation.unwrap_or_default();

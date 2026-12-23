@@ -1190,7 +1190,7 @@ impl Notifier {
                 )
             });
         let mentioned = !own
-            && (event.personal
+            && ((event.personal && message.mentions.contains(&me))
                 || rules::mentions_me(
                     &message,
                     me,
@@ -1202,7 +1202,8 @@ impl Notifier {
         if event.t == EventKind::E && !mentioned {
             return None;
         }
-        let addressed = mentioned || (!own && rules::followed_post(state, channel));
+        let addressed =
+            mentioned || (!own && (event.personal || rules::followed_post(state, channel)));
         if !rules::wants_notification(Some(setting), dm, addressed, cx.server_now) {
             return None;
         }
@@ -1274,12 +1275,7 @@ impl Notifier {
             .and_then(|d| d.members.iter().find(|m| m.user_id == message.author.id));
         let unconfirmed = !dm && state.content_hidden(event.s, channel);
         let author = member.map_or(&*message.author.name, |m| m.server_name());
-        // Instead of the label, and in front: a long name is cut at its end.
-        let author = if message.author.webhook {
-            format!("{} {author}", gelabber_i18n::members::webhook())
-        } else {
-            author.to_owned()
-        };
+        let author = message.author.notified_name(author);
         let text = rules::notification_text(
             hides_content(state),
             &author,
@@ -2839,6 +2835,23 @@ mod tests {
         assert_eq!(fake.shown.lock().len(), 1);
     }
 
+    /// The first reply after a quiet time comes as `mp` to all who follow the
+    /// post, whether or not it names them.
+    #[test]
+    fn a_reply_from_mp_that_names_nobody_is_no_mention() {
+        let (mut notifier, fake) = notifier();
+        let [me, anna, server, post] = [(); 4].map(|()| Uuid::new_v4());
+        let mut st = state(me);
+        st.server_details.insert(server, detail(server, post));
+        let tap = notifier.tap(Arc::new(|| {}));
+        let mut reply = created(server, post, anna, "Sieben sind es", &[]);
+        reply.personal = true;
+        tap(&reply);
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown[0].title, "Anna · #allgemein · Runde");
+    }
+
     /// GEL-514: a channel the server's details do not list yet is
     /// "Kanal", with its server, as the web titles it.
     #[test]
@@ -3211,22 +3224,37 @@ mod tests {
         assert_eq!(shown[0].body, "Film oder ▒▒▒?");
     }
 
-    /// GEL-337: it can write under any name, also a member's.
+    /// GEL-292, GEL-337: they can write under any name, also a member's; a
+    /// bot is a member and can have a nickname.
     #[test]
-    fn a_webhooks_notification_says_that_it_is_one() {
-        let (mut notifier, fake) = notifier();
-        let [me, hook, server, channel] = [(); 4].map(|()| Uuid::new_v4());
-        let mut st = state(me);
-        st.server_details.insert(server, detail(server, channel));
-        let mut posted = created(server, channel, hook, "fertig", &[me]);
-        let author = &mut posted.d.as_mut().unwrap()["author"];
-        author["bot"] = json!(true);
-        author["webhook"] = json!(true);
-        let tap = notifier.tap(Arc::new(|| {}));
-        tap(&posted);
-        notifier.pass(&st, cx(false));
-        let shown = fake.shown.lock().clone();
-        assert_eq!(shown[0].title, "Webhook Anna hat dich erwähnt");
+    fn the_notification_of_a_bot_or_a_webhook_says_what_it_is() {
+        for (webhook, title) in [
+            (false, "Bot Wetterfee hat dich erwähnt"),
+            (true, "Webhook Anna hat dich erwähnt"),
+        ] {
+            let (mut notifier, fake) = notifier();
+            let [me, poster, server, channel] = [(); 4].map(|()| Uuid::new_v4());
+            let mut st = state(me);
+            let mut detail = detail(server, channel);
+            if !webhook {
+                let bot = json!({
+                    "user_id": poster, "name": "Anna", "username": "anna", "nickname": "Wetterfee",
+                    "deactivated": false, "avatar_url": null, "role_ids": [], "bot": true,
+                    "joined_at": "2026-10-01T00:00:00Z", "role": "member",
+                });
+                detail.members = vec![serde_json::from_value(bot).unwrap()];
+            }
+            st.server_details.insert(server, detail);
+            let mut posted = created(server, channel, poster, "fertig", &[me]);
+            let author = &mut posted.d.as_mut().unwrap()["author"];
+            author["bot"] = json!(true);
+            author["webhook"] = json!(webhook);
+            let tap = notifier.tap(Arc::new(|| {}));
+            tap(&posted);
+            notifier.pass(&st, cx(false));
+            let shown = fake.shown.lock().clone();
+            assert_eq!(shown[0].title, title);
+        }
     }
 
     /// Behind a content notice not confirmed yet a notification says only

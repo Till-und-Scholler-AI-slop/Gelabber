@@ -353,6 +353,9 @@ fn a_posts_previews_are_hidden_with_its_forum() {
     state.apply_read_states(vec![row(FORUM, true), row(TEXT, false)]);
     assert!(state.content_hidden(SERVER, id(40)));
     assert!(!state.content_hidden(SERVER, TEXT));
+    // A channel with no row yet, of a server with something to confirm.
+    assert!(state.content_hidden(SERVER, id(77)));
     state.apply_read_states(vec![row(FORUM, false), row(TEXT, false)]);
     assert!(!state.content_hidden(SERVER, id(40)));
+    assert!(!state.content_hidden(SERVER, id(77)));
 }
