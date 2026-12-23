@@ -54,6 +54,7 @@ pub enum Command {
 @derive(Eq, Show, std.Json)
 pub enum Reply {
     Done
+    Account(Account.Reply)
     Server(Server.Reply)
     Invite(Invite.Reply)
     Message(Message.Reply)
@@ -109,6 +110,7 @@ pub enum Refusal {
     /// One of the people they named stands in the way.
     Person { user: Id<User>, why: Denial }
     TooOften { wait_ms: u64 }
+    Account(Account.No)
     File(File.Problem)
     Bad { field: Field, why: Why }
     /// The server failed. Trying again may help.
@@ -126,6 +128,7 @@ pub enum Field {
     Files
     Room
     Key
+    Code
     Emoji
     Time
     People

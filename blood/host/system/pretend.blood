@@ -12,12 +12,16 @@ pub struct Seen {
     pub moved: Option<Place> = .None
     pub secrets: Vec<(str, str)> = []
     pub keys: Vec<app.base.Hotkey> = []
+    pub chooses: Vec<(str, str)> = []
+    pub starts: Option<bool> = .None
 }
 
 pub struct Pretended {
     /// The system has a tray, and a password store that is open.
     pub tray: bool = true
     pub store: bool = true
+    /// Dialogs and the list of what starts by itself answer with signs, as in a Flatpak.
+    pub later: bool = false
     pub place: Option<Place> = .None
     pub signs: Vec<Sign> = []
     pub seen: Seen = Seen {}
@@ -27,6 +31,7 @@ pub struct Pretended {
 pub service Stage {
     fn feed(s: Sign);
     fn set(tray: bool, store: bool);
+    fn answer_later();
     fn stand(p: Place);
     fn seen() -> Seen;
 }
@@ -36,16 +41,17 @@ pub layer Outside.Pretend: Outside, Stage {
 
     fn feed(s: Sign) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.signs.push(s.clone()) }) }
     fn set(tray: bool, store: bool) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.tray = tray; p.store = store }) }
+    fn answer_later() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.later = true }) }
     fn stand(at: Place) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.place = .Some(at) }) }
     fn seen() -> Seen { std.sync.Shared.with_mutex<Pretended, Seen>(all, |mut p: Pretended| { p.seen.clone() }) }
 
     fn next() -> Option<Sign> { std.sync.Shared.with_mutex<Pretended, Option<Sign>>(all, |mut p: Pretended| { if p.signs.is_empty() { .None } else { p.signs.try_remove(0) } }) }
     fn attach(window: u64) {}
-    fn tray(icon: Icon, tip: str, items: Vec<app.base.TrayItem>) -> bool {
-        std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
+    fn tray(icon: Icon, tip: str, items: Vec<app.base.TrayItem>) -> Option<bool> {
+        std.sync.Shared.with_mutex<Pretended, Option<bool>>(all, |mut p: Pretended| {
             p.seen.tip = tip.clone()
             p.seen.items = items.clone()
-            p.tray
+            .Some(p.tray)
         })
     }
     fn badge(text: str) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.badge = text.clone() }) }
@@ -69,10 +75,23 @@ pub layer Outside.Pretend: Outside, Stage {
             true
         })
     }
-    fn hotkeys(keys: Vec<app.base.Hotkey>) -> Vec<app.base.Bound> {
+    fn choose(title: str, save_as: str) -> bool {
+        std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
+            if p.later { p.seen.chooses.push((title.clone(), save_as.clone())) }
+            p.later
+        })
+    }
+    fn reveal(path: str) -> bool { false }
+    fn start_with(on: bool, reason: str) -> bool {
+        std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
+            if p.later { p.seen.starts = .Some(on) }
+            p.later
+        })
+    }
+    fn hotkeys(keys: Vec<app.base.Hotkey>) -> Option<Vec<app.base.Bound>> {
         std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.keys = keys.clone() })
         let out: Vec<app.base.Bound> = []
         for k in keys { out.push(app.base.Bound { act: k.act.clone(), shown: k.keys.clone(), wrong: if Key.read(k.keys) is .Some(_) { .None } else { .Some(.Unsupported) } }) }
-        out
+        .Some(out)
     }
 }

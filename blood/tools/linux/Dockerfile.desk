@@ -1,0 +1,21 @@
+# A Linux desktop to build the desktop program for and to play it on, on top of tools/linux/Dockerfile:
+#   docker build -t blood-linux:0.0.20 tools/linux
+#   docker build -t blood-linux-desk:0.0.20 -f tools/linux/Dockerfile.desk tools/linux
+# It has what `third/ui` needs, a driver that draws without a graphics card, and the programs of a desktop.
+FROM blood-linux:0.0.20
+ENV WGPU=29.0.1.1
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+      libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libdbus-1-dev \
+      mesa-vulkan-drivers libvulkan1 fonts-inter fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fonts-jetbrains-mono \
+      xvfb xauth x11-utils openbox xdotool wmctrl imagemagick dbus dbus-daemon python3 python3-dbus python3-gi \
+      gnome-keyring libsecret-tools zenity xdg-utils unzip >/dev/null && rm -rf /var/lib/apt/lists/*
+# Debian keeps <asm/*.h> as links to /usr/lib/linux/uapi, and Blood refuses a header that resolves outside of /usr/include.
+RUN cd /usr/include/$(uname -m)-linux-gnu && cp -rL asm asm.real && rm -r asm && mv asm.real asm
+RUN set -eu; a=$(uname -m); case $a in \
+      aarch64) h=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a;; \
+      x86_64) h=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a;; esac; \
+    curl -fsSL -o /tmp/w.zip "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/wgpu-linux-$a-release.zip"; \
+    echo "$h  /tmp/w.zip" | sha256sum -c -; mkdir /tmp/w; cd /tmp/w; unzip -q ../w.zip; \
+    cp -r include/* /usr/local/include/; cp lib/* /usr/local/lib/; ldconfig; rm -r /tmp/w /tmp/w.zip
+# For `BLOOD_CC=$PWD/tools/cross/mingw/cc tools/build.sh host.window.main --target x86_64-pc-windows-msvc`.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64-win32 mingw-w64-x86-64-dev >/dev/null && rm -rf /var/lib/apt/lists/*

@@ -4,6 +4,7 @@ Package {
     deps: [
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "host.dbus", caps: [.Clock, .Net] }
+        Dep { name: "host.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "host.system", caps: [.Clock, .Fs, .Net, .Random] }
         // The native half posts events to its window.
         Dep { name: "ui", allow_ffi: true }
@@ -23,7 +24,7 @@ Package {
         windows: Link {
             c_sources: ["c/gab_desk_win.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
-            libs: ["user32", "shell32", "ole32", "advapi32", "gdi32", "uuid"]
+            libs: ["user32", "shell32", "ole32", "advapi32", "gdi32", "uuid", "comctl32", "ws2_32"]
         }
     }
 }

@@ -70,6 +70,7 @@ fn Moment.brief_day(m: Moment, l: model.Language, today: Moment) -> str {
     match l { .German => "${m.day}. ${MONTHS_DE[(m.month - 1).to_u64()]}", .English => "${m.day} ${MONTHS_EN[(m.month - 1).to_u64()]}" }
 }
 
+/// `24. Dezember 2026`
 pub fn Moment.date(m: Moment, l: model.Language) -> str {
     let mo = (m.month - 1).to_u64()
     match l { .German => "${m.day}. ${MONTHS_DE[mo]} ${m.year}", .English => "${m.day} ${MONTHS_EN[mo]} ${m.year}" }

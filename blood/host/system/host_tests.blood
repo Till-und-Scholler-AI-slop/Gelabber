@@ -17,14 +17,14 @@ test "the arguments name a server or a link, and a link takes no server from the
 test "the system's entry starts this program, and one that points at an older place is put right" {
     provide { std.sys.MemFs } {
         let file = start_file(.Linux, "/home/anna/.config")
-        assert file == "/home/anna/.config/autostart/gelabber.desktop"
+        assert file == "/home/anna/.config/autostart/gelabber-blood.desktop"
         assert starts_with(file) is .Off
         assert start_with(.Linux, file, "/home/anna/my app/gel\"ab%ber", true)
         assert starts_with(file) is .On
         let text = std.sys.Fs.read_text(file)?
         assert text.contains("\nExec=\"/home/anna/my app/gel\\\\\"ab%%ber\" --autostart\n")
         start_again(.Linux, file, PACKAGED)
-        assert std.sys.Fs.read_text(file)?.contains("\nExec=gelabber --autostart\n")
+        assert std.sys.Fs.read_text(file)?.contains("\nExec=gelabber-blood --autostart\n")
         // Switched off in the desktop's own settings: it stays off and is not written again.
         std.sys.write_text(file, "[Desktop Entry]\nHidden=true\nExec=old\n")?
         assert starts_with(file) is .Off
@@ -37,7 +37,7 @@ test "the system's entry starts this program, and one that points at an older pl
 }
 
 test "on a Mac the entry is an agent of the person" {
-    assert start_file(.Mac, "/Users/anna/Library") == "/Users/anna/Library/LaunchAgents/io.github.till-und-scholler-ai-slop.gelabber.plist"
+    assert start_file(.Mac, "/Users/anna/Library") == "/Users/anna/Library/LaunchAgents/io.github.till-und-scholler-ai-slop.gelabber-blood.plist"
     assert start_text(.Mac, "/Apps & more/gelabber").contains("<string>/Apps &amp; more/gelabber</string><string>--autostart</string>")
 }
 
