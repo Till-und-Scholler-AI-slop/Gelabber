@@ -1,0 +1,111 @@
+/// The settings of the instance. What is typed counts only once it is stored, all of it together.
+namespace app.operator
+
+pub struct Config {
+    /// None: not here yet.
+    values: Option<Vec<model.Setting.Value>> = .None
+    fixed: Vec<model.Operator.Fixed> = []
+    /// What differs from `values`.
+    typed: Vec<model.Setting.Value> = []
+    wrong: Vec<(model.Setting, model.Refusal)> = []
+    storing: bool = false
+}
+
+fn Config.fill(mut g: Config, values: Vec<model.Setting.Value>, fixed: Vec<model.Operator.Fixed>) {
+    g.values = .Some(values.clone())
+    g.fixed = fixed.clone()
+}
+
+fn Config.stored(g: Config, of: model.Setting) -> str {
+    if g.values is .Some(all) { for v in all { if v.of == of { return v.value.clone() } } }
+    of.usual()
+}
+
+fn Config.now(g: Config, of: model.Setting) -> str {
+    for v in g.typed { if v.of == of { return v.value.clone() } }
+    g.stored(of)
+}
+
+fn Config.put(mut g: Config, of: model.Setting, text: str) {
+    if g.storing { return }
+    g.typed.retain { v => v.of != of }
+    g.wrong.retain { x => x.0 != of }
+    if text != g.stored(of) { g.typed.push(model.Setting.Value { of, value: text.clone() }) }
+}
+
+fn Config.forget(mut g: Config) {
+    g.typed = []
+    g.wrong = []
+    g.storing = false
+}
+
+fn Config.store(mut g: Config, mut c: app.base.Core) {
+    if g.storing || g.typed.is_empty() { return }
+    g.wrong = []
+    for v in g.typed {
+        // Empty brings back the usual value.
+        if v.value.trim().is_empty() { continue }
+        let _ = v.of.clean(v.value) catch { no => {
+            g.wrong.push((v.of, no))
+            ""
+        } }
+    }
+    if !g.wrong.is_empty() {
+        c.focus(mark(g.wrong[0].0))
+        return
+    }
+    g.storing = true
+    ask(mut c, .Set { values: g.typed.clone() })
+}
+
+fn Config.refused(mut g: Config, no: model.Refusal, mut c: app.base.Core) {
+    g.storing = false
+    if no is .Bad { field: .Setting(of), .. } {
+        g.wrong.push((of, no.clone()))
+        c.focus(mark(of))
+    } else { c.fault(lang.refusal(c.language, no)) }
+}
+
+fn mark(of: model.Setting) -> str { "setting.${std.json.encode(of)}" }
+
+fn Config.error(g: Config, of: model.Setting, c: app.base.Core) -> Option<str> {
+    for x in g.wrong { if x.0 == of { return .Some(lang.refusal(c.language, x.1)) } }
+    .None
+}
+
+fn draw_config(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let g: view Config = s.config
+    if g.values.is_none() {
+        if s.wrong.is_none() { kit.skeleton(mut b, 6, false) }
+        return
+    }
+    let groups: Vec<model.Setting.Group> = []
+    for x in model.SETTINGS { if !groups.contains(x.group()) { groups.push(x.group()) } }
+    for of in groups {
+        kit.group(mut b, kit.Group { title: c.t(lang.setting_group(of)) }) { mut b =>
+            for x in model.SETTINGS { if x.group() == of { draw_setting(g, x, c, mut b) } }
+        }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.operator.FIXED), text: c.t(lang.operator.FIXED_TEXT) }) { mut b =>
+        b.enter(view.Node { kind: .List, look: "op-facts" })
+        for f in g.fixed {
+            b.enter(view.Node { kind: .Item, look: "op-fixed", key: view.key_of(f.name) })
+            b.words(.Para, "op-name", f.name)
+            b.words(.Para, "op-value", if f.hidden { c.t(lang.operator.HIDDEN) } else if f.value.is_empty() { c.t(lang.operator.EMPTY) } else { f.value.clone() })
+            if !f.given && !f.value.is_empty() { b.words(.Para, "field-count", c.t(lang.operator.USUAL)) }
+            b.leave()
+        }
+        b.leave()
+    }
+}
+
+fn draw_setting(g: Config, of: model.Setting, c: app.base.Core, mut b: view.Build<Msg>) {
+    let words = lang.setting(of)
+    let key = view.key_of(mark(of))
+    let error = g.error(of, c)
+    match of.kind() {
+        .Switch { .. } => kit.switch(mut b, kit.Switch { label: c.t(words.name), hint: c.t(words.about), on: g.now(of) == "yes", key, mark: mark(of), error: error ?? "" }, Msg.Flip(of))
+        .Number { usual, .. } => kit.field(mut b, kit.Field { label: c.t(words.name), value: g.now(of), hint: "${c.t(words.about)} ${lang.operator.usual_is(c.language, lang.number(c.language, usual))}", error, kind: "number", key, mark: mark(of) }, Msg.Set { of, text: "" })
+        .Line { most, .. } => kit.field(mut b, kit.Field { label: c.t(words.name), value: g.now(of), hint: c.t(words.about), error, limit: most, key, mark: mark(of) }, Msg.Set { of, text: "" })
+    }
+}

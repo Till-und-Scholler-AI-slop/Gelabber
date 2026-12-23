@@ -23,6 +23,8 @@ pub struct Request {
     from: str = ""
     /// The name the client's program gives itself.
     agent: str = ""
+    /// The languages the browser asks for, the first one first.
+    languages: str = ""
     /// The proxy in front of us got it without encryption.
     open: bool = false
 }
@@ -45,8 +47,23 @@ pub enum Response {
     File { file: model.File, path: str }
     /// A picture from elsewhere that we only hand on. The browser may keep it for an hour.
     Picture { mime: str, bytes: Vec<u8> }
+    Page(Page)
     /// As in `Answer`.
     Later(jobs.Job)
+}
+
+/// Something for a browser without the client: a page, or what belongs to one.
+@derive(Eq, Show)
+pub struct Page {
+    status: u16 = 200
+    mime: str = "text/html; charset=utf-8"
+    body: str = ""
+    /// The Content-Security-Policy of a page.
+    policy: str = ""
+    /// Where the browser goes next.
+    location: str = ""
+    /// Search engines leave it out.
+    hidden: bool = false
 }
 
 pub fn Request.asked(r: Request, name: str) -> Option<str> {

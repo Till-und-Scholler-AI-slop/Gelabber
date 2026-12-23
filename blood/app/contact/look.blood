@@ -1,0 +1,27 @@
+namespace app.contact
+
+const LINE: kit.Style = kit.Style { w: .Fill, pad: kit.sides(12, 8), gap: 4, radius: .Md, bg: .Field }
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "contact-notice", is: kit.Style { w: .Fill, gap: 2 } }
+    kit.Look { name: "contact-title", is: kit.Style { text: .Label, ink: .Text, strong: true } }
+    kit.Look { name: "contact-text", is: kit.Style { w: .Fill, text: .Body } }
+    kit.Look { name: "contact-when", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "contact-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 16, scroll: true } }
+    kit.Look { name: "contact-list", is: kit.Style { w: .Fill, gap: 12 } }
+    kit.Look { name: "contact-said", is: kit.Style { w: .Fill, max_w: 720, gap: 4 } }
+    kit.Look { name: "contact-foot", is: kit.Style { row: true, w: .Fill, pad: kit.sides(16, 12), gap: 8, align: .Center, text: .Body, ink: .Muted } }
+    kit.Look { name: "contact-form", is: kit.Style { w: .Fill, gap: 16 } }
+    kit.Look { name: "contact-end", is: kit.Style { row: true, w: .Fill, gap: 8, justify: .End } }
+    kit.Look { name: "contact-picture", is: kit.Style { row: true, w: .Fill, gap: 12, pad: kit.all(8), align: .Center, radius: .Md, bg: .Field, text: .Body } }
+    kit.Look { name: "contact-thumb", is: kit.Style { w: .Px(48), h: .Px(48), radius: .Sm } }
+    kit.Look { name: "contact-shot", is: kit.Style { max_w: 480, max_h: 320, radius: .Md } }
+    kit.Look { name: "contact-about", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "contact-fact", is: kit.Style { row: true, w: .Fill, gap: 12, text: .Body, ink: .Text } }
+    kit.Look { name: "contact-what", is: kit.Style { w: .Px(96), text: .Body, ink: .Muted } }
+    kit.Look { name: "contact-entry", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 8, align: .Start, radius: .Md, line: .Line } }
+    kit.Look { name: "contact-head", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "contact-thread", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "contact-line", is: LINE }
+    kit.Look { name: "contact-line-own", is: kit.Style { bg: .Selected, ..LINE } }
+] }

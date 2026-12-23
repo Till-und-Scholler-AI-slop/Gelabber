@@ -6,7 +6,21 @@ namespace model
 @derive(Copy, Eq, Hash, Show, std.Json)
 pub enum Setting {
     Contact
-    MessagesPerMinute, ChangesPerMinute, FramesPerMinute, FramesBurst
+    PublicPages
+    OperatorName
+    OperatorStreet
+    OperatorCity
+    OperatorEmail
+    OperatorPhone
+    Responsible
+    ReportEmail
+    SourceLink
+    GuideLink
+    StatusLink
+    MessagesPerMinute
+    ChangesPerMinute
+    FramesPerMinute
+    FramesBurst
     TypingSeconds
     /// Uploads: MiB per file, MiB per person and day, and how often.
     UploadMb, UploadDayMb, UploadsPerHour
@@ -15,17 +29,41 @@ pub enum Setting {
 }
 
 /// In the order of the page.
-pub const SETTINGS: [Setting; 16] = [
-    .Contact, .MessagesPerMinute, .ChangesPerMinute, .FramesPerMinute, .FramesBurst, .TypingSeconds
-    .UploadMb, .UploadDayMb, .UploadsPerHour, .LinkCards, .LinkCardsClosed, .LinkCardsPerMinute
-    .GifFilter, .GifKeptMinutes, .GifsPerMinute, .GifPicturesPerMinute
+pub const SETTINGS: [Setting; 27] = [
+    .Contact
+    .PublicPages
+    .OperatorName
+    .OperatorStreet
+    .OperatorCity
+    .OperatorEmail
+    .OperatorPhone
+    .Responsible
+    .ReportEmail
+    .SourceLink
+    .GuideLink
+    .StatusLink
+    .MessagesPerMinute
+    .ChangesPerMinute
+    .FramesPerMinute
+    .FramesBurst
+    .TypingSeconds
+    .UploadMb
+    .UploadDayMb
+    .UploadsPerHour
+    .LinkCards
+    .LinkCardsClosed
+    .LinkCardsPerMinute
+    .GifFilter
+    .GifKeptMinutes
+    .GifsPerMinute
+    .GifPicturesPerMinute
 ]
 
 @derive(Eq, Show, std.Json)
 pub struct Setting.Value { of: Setting, value: str }
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Setting.Group { People, Limits, Uploads, Links, Gifs }
+pub enum Setting.Group { People, Pages, Limits, Uploads, Links, Gifs }
 
 @derive(Copy, Eq, Show)
 pub enum Setting.Shape {
@@ -51,6 +89,7 @@ pub enum Setting.Kind {
 pub fn Setting.group(s: Setting) -> Setting.Group {
     match s {
         .Contact => .People
+        .PublicPages | .OperatorName | .OperatorStreet | .OperatorCity | .OperatorEmail | .OperatorPhone | .Responsible | .ReportEmail | .SourceLink | .GuideLink | .StatusLink => .Pages
         .MessagesPerMinute | .ChangesPerMinute | .FramesPerMinute | .FramesBurst | .TypingSeconds => .Limits
         .UploadMb | .UploadDayMb | .UploadsPerHour => .Uploads
         .LinkCards | .LinkCardsClosed | .LinkCardsPerMinute => .Links
@@ -61,6 +100,12 @@ pub fn Setting.group(s: Setting) -> Setting.Group {
 pub fn Setting.kind(s: Setting) -> Setting.Kind {
     match s {
         .Contact => .Line { most: 300, shape: .Contact }
+        .PublicPages => .Switch { usual: false }
+        .OperatorName | .OperatorStreet | .OperatorCity => .Line { most: 200, shape: .Any }
+        .OperatorPhone => .Line { most: 60, shape: .Any }
+        .Responsible => .Line { most: 300, shape: .Any }
+        .OperatorEmail | .ReportEmail => .Line { most: 254, shape: .Email }
+        .SourceLink | .GuideLink | .StatusLink => .Line { most: 500, shape: .Link }
         .MessagesPerMinute => .Number { least: 1, usual: 60, most: 6000 }
         .ChangesPerMinute => .Number { least: 1, usual: 180, most: 100_000 }
         .FramesPerMinute => .Number { least: 0, usual: 1200, most: 100_000 }

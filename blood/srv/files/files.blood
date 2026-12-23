@@ -76,7 +76,7 @@ priv fn visible(w: srv.live.World, me: srv.live.Actor, id: model.Id<model.File>)
     let sees = held.public || if held.room is .Some(room) {
         let a: Option<rights.Access> = try srv.live.access(w, me.user, room)
         a is .Some(x) && (held.message is .None || held.message is .Some(m) && m.n >= srv.live.first_seen(x))
-    } else { held.owner == me.user }
+    } else { held.owner == me.user } || held.kept && srv.accounts.operators(w)?.contains(me.user)
     if !sees { fail .Missing }
     held
 }
