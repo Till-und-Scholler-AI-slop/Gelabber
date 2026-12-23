@@ -6,18 +6,23 @@ const MENU: u64 = 7101
 const DROP: u64 = 7102
 const FILTER_FROM: u64 = 8
 
-pub fn draw_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+    b.el(.Col, "roles-page") { mut b =>
+        if key == "access" { if c.place is .Settings { of: .Room { room, .. }, .. } { draw_access(s, c, room, mut b) } } else { page(s, c, mut b) }
+    }
+}
+
+fn page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
     if phone && s.inside {
         editor(s, c, mut b)
         return
     }
     b.el(.Row, "roles-head") { mut b =>
-        b.words(.Heading, "roles-title", c.t(lang.roles.TITLE))
+        b.words(.Para, "roles-hint", c.t(lang.roles.HINT))
         let full = roles_of(c).len() >= model.ROLES_MOST
         kit.button(mut b, kit.Button { label: c.t(lang.roles.NEW), tone: .Main, icon: "plus", flags: if full { view.DISABLED } else { 0 }, why: if full { c.t(lang.roles.FULL) } else { "" } }, .New)
     }
-    b.words(.Para, "roles-hint", c.t(lang.roles.HINT))
     if phone { list(s, c, mut b) } else {
         b.el(.Row, "roles") { mut b =>
             list(s, c, mut b)
@@ -143,23 +148,20 @@ fn look(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
     kit.field(mut b, kit.Field { label: c.t(lang.roles.NAME), value: name, limit: model.ROLE_NAME_MOST, flags: off, mark: "role-name", error: if s.wrong is .Some(.Bad { field: .Name, .. }) { wrong.clone() } else { .None } }, .Name { text: "" })
     kit.field(mut b, kit.Field { label: c.t(lang.roles.ABOUT), value: s.about.clone() ?? r.about.clone(), hint: c.t(lang.roles.ABOUT_HINT), limit: model.ROLE_ABOUT_MOST, flags: off, error: if s.wrong is .Some(.Bad { field: .Line, .. }) { wrong.clone() } else { .None } }, .About { text: "" })
     kit.field(mut b, kit.Field { label: c.t(lang.roles.ICON), value: s.icon.clone() ?? r.icon.clone(), hint: c.t(lang.roles.ICON_HINT), flags: off, error: if s.wrong is .Some(.Bad { field: .Icon, .. }) { wrong.clone() } else { .None } }, .Icon { text: "" })
-    if unsaved(s) {
-        kit.save_bar(mut b, s.saving, .Reset, .Save)
-    }
     b.leave()
     colours(c, c.t(lang.roles.COLOUR), r.colour, 0, off, mut b) { n => Msg.Set { edit: .Colour { first: n, second: if n == 0 || n == r.second { 0 } else { r.second } }, at: 1 } }
     if r.colour != 0 { colours(c, c.t(lang.roles.SECOND), r.second, r.colour, off, mut b) { n => Msg.Set { edit: .Colour { first: r.colour, second: n }, at: 1 } } }
     b.el(.Col, "roles-switches") { mut b =>
-        set_row(s, 2, kit.Switch { label: c.t(lang.roles.APART), hint: c.t(lang.roles.APART_HINT), on: r.apart, flags: off }, .Set { edit: .Apart(!r.apart), at: 2 }, mut b)
-        set_row(s, 3, kit.Switch { label: c.t(lang.roles.MENTIONABLE), hint: c.t(lang.roles.MENTIONABLE_HINT), on: r.mentionable, flags: off }, .Set { edit: .Mentionable(!r.mentionable), at: 3 }, mut b)
+        set_row(s, c, 2, kit.Switch { label: c.t(lang.roles.APART), hint: c.t(lang.roles.APART_HINT), on: r.apart, flags: off }, .Set { edit: .Apart(!r.apart), at: 2 }, mut b)
+        set_row(s, c, 3, kit.Switch { label: c.t(lang.roles.MENTIONABLE), hint: c.t(lang.roles.MENTIONABLE_HINT), on: r.mentionable, flags: off }, .Set { edit: .Mentionable(!r.mentionable), at: 3 }, mut b)
         let picks: Option<model.Refusal> = if r.self_assignable { .None } else { why_not(c, .Edit { at: place(c, r.id), flags: r.flags, self_assignable: true }) }
-        set_row(s, 4, kit.Switch { label: c.t(lang.roles.PICKED), hint: if picks is .Some(p) { lang.refusal(c.language, p) } else { c.t(lang.roles.PICKED_HINT) }, on: r.self_assignable, flags: if picks.is_some() { view.DISABLED } else { off } }, .Set { edit: .SelfAssignable(!r.self_assignable), at: 4 }, mut b)
+        set_row(s, c, 4, kit.Switch { label: c.t(lang.roles.PICKED), hint: if picks is .Some(p) { lang.refusal(c.language, p) } else { c.t(lang.roles.PICKED_HINT) }, on: r.self_assignable, flags: if picks.is_some() { view.DISABLED } else { off } }, .Set { edit: .SelfAssignable(!r.self_assignable), at: 4 }, mut b)
     }
 }
 
 /// A switch with its answer, and the line under it.
-fn set_row(s: State, at: u64, move p: kit.Switch, move msg: Msg, mut b: view.Build<Msg>) {
-    kit.switch(mut b, kit.Switch { saved: s.saved == at, key: at, ..move p }, move msg)
+fn set_row(s: State, c: app.base.Core, at: u64, move p: kit.Switch, move msg: Msg, mut b: view.Build<Msg>) {
+    kit.switch(mut b, kit.Switch { saved: c.is_done(control(at)), error: if s.used == at { s.no.clone() } else { "" }, key: at, ..move p }, move msg)
     b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET, key: at + 500 })
 }
 
@@ -199,13 +201,14 @@ fn rights_page(s: State, c: app.base.Core, role: Option<model.Role>, mut b: view
         kit.notice(mut b, kit.Notice { text: lang.roles.switched(c.language, c.t(lang.flag(f.flag)), name, f.on), icon: "check", inside: true, key: 77 }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.roles.UNDO), small: true }, .Undo) }
     }
     for (title, first, end) in GROUPS {
-        b.enter(view.Node { kind: .Section, look: "roles-group", key: first + 1, label: c.t(title) })
-        b.words(.Heading, "roles-caps", c.t(title))
-        for flag in SHOWN[first..end] {
-            if role.is_none() && flag is .Administrator { continue }
-            right(s, c, role, now, flag, mut b)
+        kit.group(mut b, kit.Group { title: c.t(title), key: first + 1 }) { mut b =>
+            b.el(.Col, "roles-switches") { mut b =>
+                for flag in SHOWN[first..end] {
+                    if role.is_none() && flag is .Administrator { continue }
+                    right(s, c, role, now, flag, mut b)
+                }
+            }
         }
-        b.leave()
     }
 }
 
@@ -219,7 +222,7 @@ fn right(s: State, c: app.base.Core, role: Option<model.Role>, now: model.Flags,
     let no = why_not(c, change)
     let whole = now.has(.Administrator) && !(flag is .Administrator)
     let hint = if whole { c.t(lang.roles.IN_ADMINISTRATOR) } else if no is .Some(n) { lang.refusal(c.language, n) } else { c.t(lang.roles.about(flag)) }
-    set_row(s, spot(flag), kit.Switch { label: c.t(lang.flag(flag)), hint, on: on || whole, flags: if no.is_some() || whole { view.DISABLED } else { 0 } }, .Flip { flag, on: !on }, mut b)
+    set_row(s, c, spot(flag), kit.Switch { label: c.t(lang.flag(flag)), hint, on: on || whole, flags: if no.is_some() || whole { view.DISABLED } else { 0 } }, .Flip { flag, on: !on }, mut b)
 }
 
 fn people(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
@@ -301,6 +304,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 
 fn ask(c: app.base.Core, a: Ask, phone: bool, mut b: view.Build<Msg>) {
     let (title, text, yes, danger): (str, str, str, bool) = match a {
+        .Lose { .. } => (c.t(lang.settings.LOSE), c.t(lang.settings.LOSE_TEXT), c.t(lang.settings.LOSE_YES), true)
         .Drop(role) => (lang.roles.drop_title(c.language, name_of(c, .Some(role))), c.t(lang.roles.DROP_TEXT), c.t(lang.DELETE), true)
         .Flip(f) => match f.flag {
             .Administrator => (lang.roles.grant_title(c.language, name_of(c, f.role)), c.t(lang.roles.GRANT_TEXT), c.t(lang.roles.GRANT), false)

@@ -3,13 +3,16 @@ namespace app.play
 fn open_roles(width: i64) -> (Play, Roles) {
     let s = sample()
     let r = s.roles()
-    (Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/roles", width, coarse: width < 720, ..begin_wide() }), move r)
+    (Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/settings/roles", width, coarse: width < 720, ..begin_wide() }), move r)
 }
 
 fn Play.role(p: Play, id: model.Id<model.Role>) -> model.Role {
     let server = p.app.s.core.server ?? model.Id<model.Server> { n: 0 }
     p.app.s.core.role(server, id) ?? model.Role { id, server, name: "", flags: model.Flags.none() }
 }
+
+/// Presses a tab, also when something else on the screen has the same name.
+fn Play.tab(mut p: Play, name: str) { p.at(p.app.screen.root.find(.Tab, name), .Press, "") }
 
 fn Play.is_on(p: Play, name: str) -> bool { match p.app.screen.root.at(p.control(name)) { .Some(n) => n.has(view.CHECKED), .None => false } }
 
@@ -83,7 +86,7 @@ test "SRV-106 a refused switch goes back and says why" {
     p.press("Nachrichten anheften")
     assert !p.role(r.music).flags.has(.PinMessages)
     assert !p.is_on("Nachrichten anheften")
-    assert p.app.s.core.toast is .Some(t) && t.text == lang.refusal(.German, .Denied(.Rank))
+    assert p.says(lang.refusal(.German, .Denied(.Rank)))
 }
 
 test "SRV-105 a role with a right cannot be offered for picking, and says why" {
@@ -162,7 +165,7 @@ test "SRV-112 several members get a role at once and lose it again" {
     for width in [1280i64, 390i64] {
         let (p, r) = open_roles(width)
         p.press("Musik, 0 Mitglieder")
-        p.press("Mitglieder")
+        p.tab("Mitglieder")
         p.press("Mitglieder hinzufügen")
         assert !p.has("Rafi")
         p.type_into("Mitglieder suchen", "ADA")
@@ -196,7 +199,6 @@ test "SRV-113 the page of a role says what its holders see, write and speak in" 
 
 test "SRV-114 looking at the server as a role shows its channels and lets nothing happen" {
     let (p, r) = open_roles(1280)
-    p.app.s.core.path = "/"
     p.app.s.core.view_as(p.app.s.core.server ?? model.Id<model.Server> { n: 0 }, r.music)
     p.tell(.Timer { tag: "" })
     assert p.says("Du siehst den Server als „Musik“.")
@@ -232,9 +234,23 @@ test "the page of the roles names every control and draws only icons that exist"
     }
 }
 
+test "a typed name is not lost by opening another role" {
+    for width in [1280i64, 390i64] {
+        let (p, r) = open_roles(width)
+        p.press("Musik, 0 Mitglieder")
+        p.type_into("Name", "Band")
+        if width == 390 { p.press("Zurück") } else { p.press("Moderation, 1 Mitglied") }
+        p.tell(.Timer { tag: "" })
+        assert p.says("Änderungen verwerfen?")
+        p.press("Verwerfen")
+        assert p.role(r.music).name == "Musik"
+        assert !p.says("Ungespeicherte Änderungen")
+    }
+}
+
 fn Play.draws_access(mut p: Play, room: model.Id<model.Room>) {
-    p.app.s.core.save("tmp", "access")
-    p.app.s.core.open_room(room)
+    let server = p.app.s.core.server ?? model.Id<model.Server> { n: 0 }
+    p.app.s.core.go(.Settings { of: .Room { server, room }, section: "access" })
     p.tell(.Timer { tag: "" })
 }
 

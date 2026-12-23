@@ -19,7 +19,8 @@ pub fn scenes() -> Vec<str> {
         "no-server", "new-server", "new-room", "invite", "join", "join-card"
         "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete", "picture", "offline"
         "settings", "settings-list", "members", "lost"
-        "roles", "roles-look", "roles-rights", "roles-members", "roles-rooms", "roles-add", "roles-pick", "roles-view"
+        "roles", "roles-look", "roles-rights", "roles-members", "roles-rooms", "roles-add", "roles-pick", "roles-view", "access"
+        "mod-members", "mod-ticked", "mod-menu", "mod-ban", "mod-timeout", "mod-prune", "mod-bans", "mod-safety", "mod-pause", "mod-audit"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
     ]
 }
@@ -38,7 +39,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     let code = if name == "join-card" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
-    if name.starts_with("roles") { let _ = s.roles() }
+    if name.starts_with("roles") || name == "access" { let _ = s.roles() }
+    if name.starts_with("mod-") { let _ = s.moderation() }
     let steps: Vec<Step> = match name {
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
         "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]
@@ -63,14 +65,27 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
         "roles-members" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Mitglieder, 2" }]
         "roles-rooms" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Sichtbarkeit" }]
-        "roles-add" => [.Press { name: "Musik, 0 Mitglieder" }, .Press { name: "Mitglieder" }, .Press { name: "Mitglieder hinzufügen" }, .Press { name: "Till" }]
+        "roles-add" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Mitglieder, 1" }, .Press { name: "Mitglieder hinzufügen" }, .Press { name: "Till" }]
         "roles-view" => [.Press { name: "Mehr zu „Spielleitung“" }, .Press { name: "Als diese Rolle ansehen" }]
+        "access" => [.Press { name: "Hinzufügen" }]
+        "mod-ticked" => [.Press { name: "Till auswählen" }, .Press { name: "Ada auswählen" }]
+        "mod-menu" => [.Press { name: "Aktionen für Till" }]
+        "mod-ban" => [.Press { name: "Aktionen für Till" }, .Press { name: "Sperren …" }]
+        "mod-timeout" => [.Press { name: "Aktionen für Till" }, .Press { name: "Auszeit geben …" }]
+        "mod-prune" => [.Press { name: "Inaktive entfernen" }]
+        "mod-pause" => [.Press { name: "Beitritte pausieren …" }]
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
     let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "no-server", "invite", "join", "join-card"]
     let phone = b.width < 720
-    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: if name.starts_with("parts") { "/parts" } else if name.starts_with("roles") && name != "roles-pick" { "/s/${s.sofa.n}/settings/roles" } else { match name { "settings" => "/settings/appearance", "settings-list" => "/settings", "lost" => "/quatsch", _ => "/" } }, ..b.clone() })
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: if name.starts_with("parts") { "/parts" } else if name.starts_with("roles") && name != "roles-pick" { "/s/${s.sofa.n}/settings/roles" } else { match name {
+        "access" => "/s/${s.sofa.n}/c/${s.plans.n}/settings/access"
+        "mod-members" | "mod-ticked" | "mod-menu" | "mod-ban" | "mod-timeout" | "mod-prune" => "/s/${s.sofa.n}/settings/members"
+        "mod-bans" => "/s/${s.sofa.n}/settings/bans"
+        "mod-safety" | "mod-pause" => "/s/${s.sofa.n}/settings/safety"
+        "mod-audit" => "/s/${s.sofa.n}/settings/audit"
+        "settings" => "/settings/appearance", "settings-list" => "/settings", "lost" => "/quatsch", _ => "/" } }, ..b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
     if name == "offline" {

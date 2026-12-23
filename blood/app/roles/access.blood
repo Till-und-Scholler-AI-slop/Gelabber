@@ -60,13 +60,7 @@ pub fn draw_access(s: State, c: app.base.Core, id: model.Id<model.Room>, mut b: 
         list_of(c, id, false, l.seen_by, c.t(if folder { lang.roles.WHO_SEES_CATEGORY } else { lang.roles.WHO_SEES }), mut b)
         list_of(c, id, true, l.used_by, c.t(match r.kind { .Voice => lang.roles.WHO_SPEAKS, .Category => lang.roles.WHO_USES, _ => lang.roles.WHO_WRITES }), mut b)
     }
-    if s.lists.is_some() {
-        if s.wrong is .Some(w) { b.words(.Alert, "field-error", lang.refusal(c.language, w)) }
-        let send = b.on(.Submit, .SaveLists)
-        b.enter(view.Node { kind: .Form, look: "form", label: c.t(lang.SAVE), key: 9, on: [send] })
-        kit.save_bar(mut b, s.saving, .ResetLists, .SaveLists)
-        b.leave()
-    }
+    if s.lists.is_some() && s.wrong is .Some(w) { b.words(.Alert, "field-error", lang.refusal(c.language, w)) }
     let seen = who_sees(c, model.Room { seen_by: l.seen_by.clone(), ..r.clone() })
     b.enter(view.Node { kind: .Section, look: "roles-group", key: 3, label: lang.roles.seen_by(c.language, seen.len()) })
     b.words(.Heading, "access-title", lang.roles.seen_by(c.language, seen.len()))

@@ -88,7 +88,6 @@ fn plain() -> Vec<Look> { [
     Look { name: "field-error", is: Style { w: .Fill, text: .Small, ink: .DangerText } }
     Look { name: "field-count", is: Style { text: .Small, ink: .Muted } }
     Look { name: "field-over", is: Style { text: .Small, ink: .DangerText, strong: true } }
-    Look { name: "save-bar", is: Style { row: true, w: .Fill, wrap: true, pad: all(12), gap: 8, align: .Center, radius: .Lg, bg: .Raised, shadow: 1, text: .Body } }
     Look { name: "saved", is: Style { row: true, gap: 4, align: .Center, text: .Small, ink: .SuccessText } }
 
     Look { name: "switch-row", is: CHOICE_ROW }

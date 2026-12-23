@@ -2,10 +2,9 @@ namespace app.moderation
 
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "mod-head", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 16, align: .Center } }
-    kit.Look { name: "mod-title", is: kit.Style { w: .Fill, text: .Title } }
+    kit.Look { name: "mod-page", is: kit.Style { w: .Fill, gap: 16 } }
+    kit.Look { name: "mod-bar", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.sides(12, 8), gap: 8, align: .Center, radius: .Lg, bg: .Raised, text: .Body } }
     kit.Look { name: "mod-hint", is: kit.Style { w: .Fill, ink: .Muted, text: .Body } }
-    kit.Look { name: "mod-caps", is: kit.Style { w: .Fill, h: .Px(24), text: .Caps, ink: .Muted } }
-    kit.Look { name: "mod-part", is: kit.Style { w: .Fill, gap: 16, pad: kit.Pad { t: 16, r: 0, b: 0, l: 0 } } }
     kit.Look { name: "mod-filters", is: kit.Style { row: true, w: .Fill, gap: 12 } }
     kit.Look { name: "mod-filters-phone", is: kit.Style { w: .Fill, gap: 12 } }
     kit.Look { name: "mod-rows", is: kit.Style { w: .Fill } }

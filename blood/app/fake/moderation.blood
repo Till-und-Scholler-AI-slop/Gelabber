@@ -51,7 +51,7 @@ fn Fake.sort_out(f: Fake, i: u64, me: model.Id<model.User>, users: Vec<model.Id<
 
 fn Fake.drop_member(mut f: Fake, i: u64, user: model.Id<model.User>) {
     f.members[i].members = f.members[i].members.filter({ m => m.user != user })
-    f.tell(.Server(.Departed { server: f.servers[i].id, user }))
+    f.tell(.Server(.Gone { server: f.servers[i].id, user }))
 }
 
 fn Fake.wipe(mut f: Fake, server: model.Id<model.Server>, user: model.Id<model.User>, since: i64) {
@@ -60,7 +60,7 @@ fn Fake.wipe(mut f: Fake, server: model.Id<model.Server>, user: model.Id<model.U
     for id in ids { let _ = f.delete(id) }
 }
 
-fn Fake.member(mut f: Fake, me: model.Id<model.User>, c: model.Member.Command) -> model.Reply fails { model.Refusal } {
+pub fn Fake.member(mut f: Fake, me: model.Id<model.User>, c: model.Member.Command) -> model.Reply fails { model.Refusal } {
     match c {
         .Name { server, name } => {
             let i = f.place(server)?
@@ -166,7 +166,7 @@ fn Fake.words_of(f: Fake, server: model.Id<model.Server>) -> Vec<str> {
     []
 }
 
-fn Fake.safety(mut f: Fake, me: model.Id<model.User>, c: model.Safety.Command) -> model.Reply fails { model.Refusal } {
+pub fn Fake.safety(mut f: Fake, me: model.Id<model.User>, c: model.Safety.Command) -> model.Reply fails { model.Refusal } {
     match c {
         .Set { server, wait_ms, account_age_ms, mentions_most } => {
             let i = f.place(server)?

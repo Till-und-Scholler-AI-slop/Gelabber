@@ -57,7 +57,7 @@ pub fn person_rows(c: app.base.Core, server: model.Id<model.Server>, user: model
         }
         if may(c, server, user, .Remove) { kit.menu_row(mut b, kit.Item { icon: "sign-out", label: "${c.t(lang.moderation.REMOVE)} …", danger: true }, .Act { deed: .Remove, users: [user] }) }
     }
-    if may(c, server, user, .Ban) { kit.menu_row(mut b, kit.Item { icon: "shield", label: "${c.t(lang.moderation.BAN)} …", danger: true }, .Act { deed: .Ban, users: [user] }) }
+    if may(c, server, user, .Ban) { kit.menu_row(mut b, kit.Item { icon: "ban", label: "${c.t(lang.moderation.BAN)} …", danger: true }, .Act { deed: .Ban, users: [user] }) }
 }
 
 /// Whether `person_rows` has anything to show.

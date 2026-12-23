@@ -1,0 +1,29 @@
+namespace app.play
+
+/// Who `Sample.moderation` made beside the people of `sample`.
+pub struct Crowd { roles: Roles, ada: model.Id<model.User>, kai: model.Id<model.User>, lea: model.Id<model.User> }
+
+fn Sample.does(mut s: Sample, by: model.Id<model.User>, c: model.Member.Command) { let _ = try s.fake.member(by, c) }
+
+/// The server "Sofa" after some moderating: roles, a ban, a timeout, ways in, somebody inactive.
+pub fn Sample.moderation(mut s: Sample) -> Crowd {
+    let kai = s.fake.add_person("Kai", "kai.verkauft")
+    let lea = s.fake.add_person("Lea", "lea")
+    s.fake.join(kai, s.sofa)
+    s.fake.join(lea, s.sofa)
+    let roles = s.roles()
+    let ada = s.fake.person("ada.b")
+    let name: str = "Zugfahrerin"
+    s.does(ada, .Name { server: s.sofa, name })
+    s.fake.came.push((s.sofa, model.CameIn { user: s.rafi, came: .Founder }))
+    s.fake.came.push((s.sofa, model.CameIn { user: s.mira, came: .Link { code: "SEE2026", by: .Some(s.rafi) } }))
+    s.fake.came.push((s.sofa, model.CameIn { user: s.till, came: .Link { code: "SEE2026", by: .Some(s.rafi) } }))
+    s.fake.came.push((s.sofa, model.CameIn { user: lea, came: .Directory }))
+    s.fake.idle.push(lea)
+    s.fake.now_ms += MINUTE
+    s.does(s.mira, .TimeOut { server: s.sofa, user: lea, for_ms: 60 * MINUTE, reason: "Dreimal ermahnt" })
+    s.fake.now_ms += MINUTE
+    s.does(s.mira, .Ban { server: s.sofa, users: [kai], reason: "Verkauft Konten", wipe_ms: 0 })
+    let _ = try s.fake.safety(s.rafi, .SetWords { server: s.sofa, words: ["casino", "krypto"] })
+    Crowd { roles, ada, kai, lea }
+}

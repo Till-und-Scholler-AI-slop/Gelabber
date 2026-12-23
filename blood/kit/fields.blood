@@ -79,12 +79,3 @@ pub fn saved<Msg: std.Storable>(mut b: view.Build<Msg>) {
         b.run(say(b, lang.kit.SAVED))
     }
 }
-
-/// Stands under what is typed and not saved yet. `save` belongs to the form around it.
-pub fn save_bar<Msg: std.Storable>(mut b: view.Build<Msg>, busy: bool, move reset: Msg, move save: Msg) {
-    b.enter(view.Node { kind: .Row, look: "save-bar", key: 91 })
-    b.words(.Status, "grow", say(b, lang.kit.UNSAVED))
-    button(mut b, Button { label: say(b, lang.kit.RESET) }, move reset)
-    button(mut b, Button { label: say(b, lang.SAVE), tone: .Main, flags: view.SENDS | (if busy { view.BUSY } else { 0 }) }, move save)
-    b.leave()
-}

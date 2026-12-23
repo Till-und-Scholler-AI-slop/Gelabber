@@ -1,9 +1,8 @@
 /// The audit log of a server.
 namespace app.moderation
 
-pub fn draw_audit(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+fn draw_audit(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(server) = c.server else { return }
-    b.words(.Heading, "mod-title", c.t(lang.audit.TITLE))
     b.words(.Para, "mod-hint", c.t(lang.audit.HINT))
     b.enter(view.Node { kind: .Row, look: if c.shape is .Phone { "mod-filters-phone" } else { "mod-filters" }, key: 6 })
     let staff = doers(s, c, server)

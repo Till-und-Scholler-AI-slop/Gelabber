@@ -7,31 +7,6 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
         toasts(s.core, mut b)
         return
     }
-    let tmp: Option<app.moderation.Page> = match s.core.path { "/members" => .Some(.Members), "/bans" => .Some(.Bans), "/safety" => .Some(.Safety), "/audit" => .Some(.Audit), _ => .None }
-    if tmp is .Some(page) && s.core.session is .In {
-        b.enter(view.Node { kind: .Main, look: "parts", label: "Verwaltung" })
-        b.enter(view.Node { kind: .Col, look: "tmp-page" })
-        notice(s, mut b)
-        b.part({ move x => Msg.Moderation(move x) }) { mut b =>
-            kit.button(mut b, kit.Button { label: "Laden" }, app.moderation.Msg.Visit(page))
-            match page { .Members => app.moderation.draw_members(s.moderation, s.core, mut b), .Bans => app.moderation.draw_bans(s.moderation, s.core, mut b), .Safety => app.moderation.draw_safety(s.moderation, s.core, mut b), .Audit => app.moderation.draw_audit(s.moderation, s.core, mut b) }
-        }
-        b.leave()
-        b.leave()
-        draw_layers(s, mut b)
-        return
-    }
-    if s.core.path == "/roles" && s.core.session is .In {
-        b.enter(view.Node { kind: .Main, look: "parts", label: "Rollen" })
-        b.enter(view.Node { kind: .Col, look: "tmp-page" })
-        b.part({ move x => Msg.Roles(move x) }) { mut b =>
-            if s.core.room is .Some(id) && s.core.kept("tmp") == .Some("access") { app.roles.draw_access(s.roles, s.core, id, mut b) } else { app.roles.draw_page(s.roles, s.core, mut b) }
-        }
-        b.leave()
-        b.leave()
-        draw_layers(s, mut b)
-        return
-    }
     if s.core.session is .In { draw_in(s, mut b) } else {
         b.el(.Col, "app-out") { mut b =>
             notices(s, mut b)

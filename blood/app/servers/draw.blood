@@ -172,11 +172,20 @@ fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str
     b.leave()
 }
 
+/// Whether members of this server give themselves roles.
+fn offers_roles(c: app.base.Core, id: model.Id<model.Server>) -> bool {
+    let .Some(r) = c.realms.get_view(id) else { return false }
+    for x in r.board.roles { if x.self_assignable { return c.viewed_as.is_none() } }
+    false
+}
+
 fn draw_menu(c: app.base.Core, mut b: view.Build<Msg>) {
     let owner = match c.server { .Some(id) => match c.server_at(id) { .Some(x) => x.owner == c.me, .None => false }, .None => false }
     kit.menu(mut b, c.t(lang.servers.SERVER_MENU), Msg.Shut) { mut b =>
         if owner { kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text })) }
         if c.server is .Some(id) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(id))) }
+        if c.server is .Some(id) && offers_roles(c, id) { kit.menu_item(mut b, "shield", c.t(lang.roles.PICK_TITLE), false, Msg.PickRoles) }
+        if c.server is .Some(id) && (c.can(id, .Manage) || c.can(id, .ManageJoins) || c.can(id, .ReadSafety)) { kit.menu_item(mut b, "settings", c.t(lang.servers.SETTINGS), false, Msg.Settings(id)) }
         if !owner { kit.menu_item(mut b, "sign-out", c.t(lang.invites.LEAVE), true, Msg.New(.Leave)) }
     }
 }

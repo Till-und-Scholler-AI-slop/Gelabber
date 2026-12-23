@@ -583,3 +583,9 @@ fn Fake.card(f: Fake, me: model.Id<model.User>, code: str) -> model.Invite.Card 
     }
     fail .Missing
 }
+
+/// The person with this username, who must be there.
+pub fn Fake.person(f: Fake, username: str) -> model.Id<model.User> {
+    for u in f.people { if u.user.username == username { return u.user.id } }
+    model.Id<model.User> { n: 0 }
+}

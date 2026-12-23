@@ -150,6 +150,7 @@ pub fn about(f: model.Flag) -> lang.Text {
     }
 }
 
+pub const ACCESS: lang.Text = lang.Text { de: "Zugriff", en: "Access" }
 pub const WHO_SEES: lang.Text = lang.Text { de: "Wer sieht den Kanal", en: "Who sees the channel" }
 pub const WHO_SEES_CATEGORY: lang.Text = lang.Text { de: "Wer sieht neue Kanäle in dieser Kategorie", en: "Who sees new channels in this category" }
 pub const WHO_WRITES: lang.Text = lang.Text { de: "Wer schreibt", en: "Who writes" }

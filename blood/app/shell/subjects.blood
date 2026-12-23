@@ -115,12 +115,14 @@ pub fn hear(mut s: State) {
 struct Found { of: By, it: app.base.Section }
 
 @derive(Copy, Eq, Show)
-enum By { Settings }
+enum By { Settings, Roles, Moderation }
 
 /// The sections that this person may use, in their order.
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
+    for x in app.roles.sections(s.core, of) { out.push(Found { of: .Roles, it: x.clone() }) }
+    for x in app.moderation.sections(s.core, of) { out.push(Found { of: .Moderation, it: x.clone() }) }
     out.sort_by { a, b => a.it.rank.cmp(b.it.rank) }
     out
 }
@@ -128,12 +130,14 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
 fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
     match by {
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
+        .Roles => b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_section(s.roles, s.core, key, mut b) }
+        .Moderation => b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_section(s.moderation, s.core, key, mut b) }
     }
 }
 
 /// Whether anybody has something typed that is not stored.
 fn draft(s: State) -> app.base.Draft {
-    let all: Vec<app.base.Draft> = []
+    let all: Vec<app.base.Draft> = [app.roles.draft(s.roles), app.moderation.draft(s.moderation)]
     for d in all { if !(d is .None) { return d } }
     .None
 }

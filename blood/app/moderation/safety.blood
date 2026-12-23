@@ -1,8 +1,19 @@
 /// The pages for bans and for the guard against raids.
 namespace app.moderation
 
-pub fn draw_bans(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    b.words(.Heading, "mod-title", c.t(lang.moderation.BANS))
+pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+    b.el(.Col, "mod-page") { mut b =>
+        match page_of(key) {
+            .Some(.Members) => draw_members(s, c, mut b)
+            .Some(.Bans) => draw_bans(s, c, mut b)
+            .Some(.Safety) => draw_safety(s, c, mut b)
+            .Some(.Audit) => draw_audit(s, c, mut b)
+            .None => {}
+        }
+    }
+}
+
+fn draw_bans(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.words(.Para, "mod-hint", c.t(lang.moderation.BANS_HINT))
     if failed(s, c, .Bans, mut b) { return }
     let .Some(bans) = s.bans else { return kit.skeleton(mut b, 4, true) }
@@ -42,33 +53,29 @@ fn place(of: [i64], x: i64) -> Option<u64> {
     .None
 }
 
-pub fn draw_safety(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+fn draw_safety(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(server) = c.server else { return }
     let g = safety_of(c, server)
-    b.words(.Heading, "mod-title", c.t(lang.moderation.SAFETY))
     if failed(s, c, .Safety, mut b) { return }
     pause(c, g, c.can(server, .PauseJoins), mut b)
 
     let manages = c.can(server, .Manage)
     let off = if manages { 0 } else { view.DISABLED }
     if !manages { kit.notice(mut b, kit.Notice { text: lang.denial(c.language, .Lacks(.ManageServer)), icon: "info", inside: true, key: 3 }) { mut _ => {} } }
-    b.enter(view.Node { kind: .Section, look: "mod-part", label: c.t(lang.moderation.NEWCOMERS), key: 1 })
-    b.words(.Heading, "mod-caps", c.t(lang.moderation.NEWCOMERS))
-    kit.select(mut b, kit.Select { label: c.t(lang.moderation.WAIT), of: spans(c.language, model.WAITS), at: place(model.WAITS, g.wait_ms), hint: c.t(lang.moderation.WAIT_HINT), flags: off, key: 7201 }) { i => Msg.Wait(i) }
-    if s.guard.saved == 1 { kit.saved(mut b) }
-    kit.select(mut b, kit.Select { label: c.t(lang.moderation.AGE), of: spans(c.language, model.ACCOUNT_AGES), at: place(model.ACCOUNT_AGES, g.account_age_ms), hint: c.t(lang.moderation.AGE_HINT), flags: off, key: 7202 }) { i => Msg.Age(i) }
-    if s.guard.saved == 2 { kit.saved(mut b) }
-    b.leave()
+    kit.group(mut b, kit.Group { title: c.t(lang.moderation.NEWCOMERS) }) { mut b =>
+        kit.select(mut b, kit.Select { label: c.t(lang.moderation.WAIT), of: spans(c.language, model.WAITS), at: place(model.WAITS, g.wait_ms), hint: c.t(lang.moderation.WAIT_HINT), flags: off, key: 7201, saved: c.is_done(WAIT), error: if s.guard.used == WAIT { s.guard.no.clone() } else { "" } }) { i => Msg.Wait(i) }
+        kit.select(mut b, kit.Select { label: c.t(lang.moderation.AGE), of: spans(c.language, model.ACCOUNT_AGES), at: place(model.ACCOUNT_AGES, g.account_age_ms), hint: c.t(lang.moderation.AGE_HINT), flags: off, key: 7202, saved: c.is_done(AGE), error: if s.guard.used == AGE { s.guard.no.clone() } else { "" } }) { i => Msg.Age(i) }
+    }
 
     let send = b.on(.Submit, .SaveGuard)
-    b.enter(view.Node { kind: .Form, look: "mod-part", label: c.t(lang.moderation.NAMES), key: 2, on: [send] })
-    b.words(.Heading, "mod-caps", c.t(lang.moderation.NAMES))
+    b.enter(view.Node { kind: .Form, look: "form", label: c.t(lang.SAVE), key: 2, on: [send] })
+    kit.group(mut b, kit.Group { title: c.t(lang.moderation.NAMES) }) { mut b =>
     kit.field(mut b, kit.Field { label: c.t(lang.moderation.MENTIONS), value: s.guard.mentions.clone() ?? most(g), hint: c.t(lang.moderation.MENTIONS_HINT), error: if s.guard.mentions_wrong { .Some(c.t(lang.moderation.MENTIONS_WRONG)) } else { .None }, flags: off, key: 21 }, .Mentions { text: "" })
     if s.guard.words is .None { kit.skeleton(mut b, 2, false) } else {
         let error: Option<str> = match s.guard.wrong { .Some(w) => .Some(lang.refusal(c.language, w)), .None => .None }
         kit.field(mut b, kit.Field { label: c.t(lang.moderation.WORDS), value: s.guard.typed.clone() ?? lines(s.guard.words), hint: c.t(lang.moderation.WORDS_HINT), error: move error, lines: true, flags: off, key: 22 }, .Words { text: "" })
     }
-    if s.guard.mentions.is_some() || s.guard.typed.is_some() { kit.save_bar(mut b, s.guard.open > 0, .ResetGuard, .SaveGuard) }
+    }
     b.leave()
 }
 

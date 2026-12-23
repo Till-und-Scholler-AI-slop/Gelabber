@@ -12,12 +12,16 @@ pub enum Ask {
     /// Switching this has consequences that somebody may not expect.
     Flip(Flip)
     Drop(model.Id<model.Role>)
+    /// Whether to forget what is typed and open another role, or the list on a phone.
+    Lose { to: Option<model.Id<model.Role>>, list: bool }
 }
 
 @derive(Eq, Show)
 pub enum Who { Role(model.Id<model.Role>), Person(model.Id<model.User>) }
 
 pub struct State {
+    /// The server that everything below is about.
+    server: Option<model.Id<model.Server>> = .None
     /// The role on the page. Without one it is what every member may do.
     role: Option<model.Id<model.Role>> = .None
     /// A phone shows either the list or one role.
@@ -35,8 +39,9 @@ pub struct State {
     key: str = ""
     ask: Option<Ask> = .None
     undo: Option<Flip> = .None
-    /// The control that has just saved something, by a number of its own.
-    saved: u64 = 0
+    /// The control that somebody used last, by a number of its own, and why the server refused it.
+    used: u64 = 0
+    no: str = ""
     /// The people ticked in the list of holders, or in the dialog that adds some.
     ticked: Vec<model.Id<model.User>> = []
     adding: bool = false
@@ -63,7 +68,6 @@ pub enum Msg {
     About { text: str }
     Icon { text: str }
     Save
-    Reset
     /// A choice that saves at once. `at` is the number of its control.
     Set { edit: model.Role.Edit, at: u64 }
     Flip { flag: model.Flag, on: bool }
@@ -94,7 +98,6 @@ pub enum Msg {
     Limit { room: model.Id<model.Room>, uses: bool, on: bool }
     Admit { room: model.Id<model.Room>, uses: bool, who: Who, on: bool }
     SaveLists
-    ResetLists
     ShareTick(model.Id<model.Room>)
     Share(model.Id<model.Room>)
 }
@@ -118,8 +121,8 @@ impl view.Typed for Msg {
 const TABS: [Tab; 4] = [.Look, .Rights, .Members, .Rooms]
 const UNDO: str = "roles.undo"
 const UNDO_MS: i64 = 10_000
-const SAVED: str = "roles.saved"
-const SAVED_MS: i64 = 2_000
+/// Opens the dialog in which members pick roles, as the tag of `News.Chosen`.
+pub const PICK: str = "roles.pick"
 
 /// The role that is on the page, if its server still has it.
 pub fn current(s: State, c: app.base.Core) -> Option<model.Role> {
@@ -127,6 +130,20 @@ pub fn current(s: State, c: app.base.Core) -> Option<model.Role> {
     let .Some(id) = s.role else { return .None }
     c.role(server, id)
 }
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    match of {
+        .Server { server } => if !c.can(server, .Manage) { [] } else {
+            [app.base.Section { key: "roles", title: lang.roles.TITLE, icon: "shield", group: lang.settings.GROUP_SERVER, rank: 20, holds: [lang.roles.TAB_RIGHTS, lang.roles.COLOUR, lang.roles.APART, lang.roles.MENTIONABLE, lang.roles.PICKED] }]
+        }
+        .Room { server, .. } => if !c.can(server, .ManageRooms) { [] } else {
+            [app.base.Section { key: "access", title: lang.roles.ACCESS, icon: "lock", group: lang.settings.GROUP_ROOM, rank: 20, holds: [lang.roles.WHO_SEES, lang.roles.WHO_WRITES] }]
+        }
+        _ => []
+    }
+}
+
+pub fn draft(s: State) -> app.base.Draft { if !unsaved(s) && s.lists.is_none() { .None } else if s.saving { .Storing } else { .Changed } }
 
 /// Whether something typed is not saved yet.
 pub fn unsaved(s: State) -> bool { s.name.is_some() || s.about.is_some() || s.icon.is_some() }
@@ -241,7 +258,22 @@ pub fn blinded(c: app.base.Core, f: Flip) -> u64 {
     n
 }
 
+fn use_control(mut s: State, at: u64) {
+    s.used = at
+    s.no = ""
+}
+
+fn open(mut s: State, role: Option<model.Id<model.Role>>) {
+    leave(mut s)
+    s.role = role
+    s.inside = true
+}
+
+/// The name of a control in `Core.done`.
+pub fn control(at: u64) -> str { "roles.$at" }
+
 fn flip(mut s: State, f: Flip, mut c: app.base.Core) {
+    use_control(mut s, spot(f.flag))
     s.undo = .None
     let command: model.Role.Command = match f.role {
         .None => .AllowAll { server: f.server, flag: f.flag, on: f.on }
@@ -261,16 +293,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     let .Some(server) = c.server else { return }
     match move m {
         .Nothing | .ViewEnd => {}
-        .Open(role) => {
-            leave(mut s)
-            s.role = role
-            s.inside = true
-            if role is .None || s.tab is .Look && c.shape is .Phone { s.tab = if role is .None { .Rights } else { .Look } }
-        }
-        .List => {
-            leave(mut s)
-            s.inside = false
-        }
+        .Open(role) => { if unsaved(s) && role != s.role { s.ask = .Some(.Lose { to: role, list: false }) } else { open(mut s, role) } }
+        .List => { if unsaved(s) { s.ask = .Some(.Lose { to: s.role, list: true }) } else { s.inside = false } }
         .Tab(i) => {
             s.tab = TABS[i]
             s.ticked = []
@@ -280,10 +304,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .About { text } => typed(mut s.about, text, match current(s, c) { .Some(r) => r.about.clone(), .None => "" })
         .Icon { text } => typed(mut s.icon, text, match current(s, c) { .Some(r) => r.icon.clone(), .None => "" })
         .Save => save(mut s, server, mut c)
-        .Reset => forget(mut s)
         .Set { edit, at } => {
             let .Some(role) = s.role else { return }
-            s.saved = at
+            use_control(mut s, at)
             c.ask(.Role(.Change { server, role, edits: [move edit] }))
         }
         .Flip { flag, on } => {
@@ -323,6 +346,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             match std.mem.replace(mut s.ask, .None) {
                 .Some(.Flip(f)) => flip(mut s, f, mut c)
                 .Some(.Drop(role)) => c.ask(.Role(.Delete { server, role }))
+                .Some(.Lose { to, list }) => {
+                    leave(mut s)
+                    if list { s.inside = false } else { open(mut s, to) }
+                }
                 .None => {}
             }
         }
@@ -355,10 +382,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.ticked = [u]
             members(mut s, false, mut c)
         }
-        .ViewAs(role) => {
-            c.view_as(server, role)
-            if c.shape is .Phone { c.pane = .Rooms }
-        }
+        .ViewAs(role) => c.view_as(server, role)
         .Pick { role, on } => c.ask(.Role(.Pick { server, role, on }))
         .Picking => s.picking = true
         .Chosen => {
@@ -368,10 +392,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Limit { room, uses, on } => put_list(mut s, c, room, uses) { mut l => if on != l.is_some() { l = if on { .Some(model.Admits {}) } else { .None } } }
         .Admit { room, uses, who, on } => put_list(mut s, c, room, uses) { mut l => l = admitted(l, who, on) }
         .SaveLists => save_lists(mut s, mut c)
-        .ResetLists => {
-            s.lists = .None
-            s.wrong = .None
-        }
         .ShareTick(room) => { if s.shared.contains(room) { s.shared.retain { x => x != room } } else { s.shared.push(room) } }
         .Share(category) => {
             if s.shared.is_empty() { return }
@@ -405,7 +425,7 @@ fn leave(mut s: State) {
     forget(mut s)
     s.ticked = []
     s.undo = .None
-    s.saved = 0
+    use_control(mut s, 0)
 }
 
 fn save(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
@@ -434,13 +454,27 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Yes { command: .Role(cmd), reply } => done(mut s, cmd, reply, mut c)
         .No { command: .Role(cmd), refusal } => {
-            s.saved = 0
             let typing = s.saving && (cmd is .Add { .. } | .Change { .. } | .Access { .. })
             s.saving = false
-            if typing { s.wrong = .Some(refusal.clone()) } else { c.say(lang.refusal(c.language, refusal)) }
+            if typing { s.wrong = .Some(refusal.clone()) }
+            else if s.used != 0 && (cmd is .Change { .. } | .AllowAll { .. }) { s.no = lang.refusal(c.language, refusal) }
+            else { c.fault(lang.refusal(c.language, refusal)) }
         }
         .Event(.Server(.Board(_) | .Joined { .. })) => arrive(mut s, mut c)
-        .Timer { tag } => { if tag == UNDO { s.undo = .None } else if tag == SAVED { s.saved = 0 } }
+        .Timer { tag } => { if tag == UNDO { s.undo = .None } }
+        .Went => {
+            let at: Option<model.Id<model.Server>> = if c.place.is_settings() { c.place.server() } else { .None }
+            if at != s.server { s = State { server: at } }
+        }
+        .Store => {
+            if c.server is .Some(server) && unsaved(s) { save(mut s, server, mut c) }
+            save_lists(mut s, mut c)
+        }
+        .Discard => {
+            forget(mut s)
+            s.lists = .None
+        }
+        .Chosen { tag } => { if tag == PICK { s.picking = true } }
         .SignedOut => s = State {}
         _ => {}
     }
@@ -474,15 +508,13 @@ fn done(mut s: State, cmd: model.Role.Command, reply: model.Reply, mut c: app.ba
         _ => .None
     }
     if flipped is .Some(f) {
-        s.saved = spot(f.flag)
+        c.done(control(spot(f.flag)))
         s.undo = .Some(move f)
         c.fx.push(.After { tag: UNDO.clone(), ms: UNDO_MS })
-        c.fx.push(.After { tag: SAVED.clone(), ms: SAVED_MS })
         return
     }
     if cmd is .Change { .. } {
-        if s.saving { forget(mut s) }
-        c.fx.push(.After { tag: SAVED.clone(), ms: SAVED_MS })
+        if s.saving { forget(mut s) } else { c.done(control(s.used)) }
     }
 }
 
