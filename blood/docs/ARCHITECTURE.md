@@ -108,13 +108,19 @@ prototype's report; `srv/app/scan_tests.blood` runs the commands on a large file
 statement reads and refuses a full scan. All SQL goes through `sql.Db`, so Postgres stays possible.
 
 **Files** are stored under their id in the data folder and served by the process itself, with Range
-and ETag. **Backup** is a command, `gelabber backup FOLDER`: it asks the running server, which copies the
-database and the uploads bit by bit between its other work. Each backup adds a `gelabber-DATE.db` and the
-uploads that FOLDER does not have yet. To restore, give the server a data folder with that file as
-`gelabber.db` and the `files` next to it. A schedule for it is still missing.
+and ETag. **Backup** happens once a day into the folder of `GELABBER_BACKUPS`, and when `gelabber backup
+FOLDER` asks the running server: it copies the database and the uploads bit by bit between its other
+work. Each backup adds a `gelabber-DATE.db` and the uploads that the folder does not have yet. An upload
+that somebody deleted leaves the folder with the last backup that knew it (`store/shelf.blood`). To
+restore, give a server a data folder with that file as `gelabber.db` and the `files` next to it.
+
+**Public pages** (`srv.pages`: help, legal texts, the first page for visitors, the form for feedback) are
+HTML that the server writes itself, with its own small style sheet in the client's colours. They need
+neither the client nor a session. `deploy/` has the image and the Compose file, `docs/HOSTING.md` the guide.
 
 **Settings** an operator changes at run time live in the database and have a page in the operator
-area. The environment holds only addresses, folders and secrets.
+area. The environment holds only addresses, folders and secrets. `model/setting.blood` names each one with
+its kind and its bounds; `w.is_on(.X)`, `w.number(.X)` and `w.line(.X)` read it from memory.
 
 ## Client
 

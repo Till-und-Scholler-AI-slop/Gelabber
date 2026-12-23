@@ -196,7 +196,7 @@ or copy it only.
 `tools/gate.sh srv/messages` runs `blood check` (all packages), `tools/deps.py`, `blood lint srv/messages` and
 `blood test srv/messages`. Exit 0 means you are done. Before a merge the integrator runs `tools/full.sh`: all tests in a
 fresh Linux arm64 container (150,000 lines, 4,220 tests: about 1 minute). Build its image once:
-`docker build -t blood-linux:0.0.20 tools/linux`.
+`docker build -t blood-linux:0.0.20 --target toolchain -f deploy/Dockerfile ..`.
 
 ### Landing
 
@@ -229,7 +229,7 @@ Do not run `blood update` or `blood toolchain default`: a newer default can refu
 tools/upgrade.sh 0.0.21       # install, release notes, pin, lock, check, tests, known bugs, issue 2519
 ```
 
-It ran from 0.0.19 to 0.0.20. By hand after it: put the version and hashes into `tools/linux/Dockerfile` and build the
+It ran from 0.0.19 to 0.0.20. By hand after it: put the version and hashes into `deploy/Dockerfile` and build the
 image; move our fork to the new tag if we have one; `tools/full.sh`; commit `workspace.blood`, `package.lock` and
 `tools/canary/package.blood`; run the tests in the main checkout. Then every worktree merges and copies the store again.
 
