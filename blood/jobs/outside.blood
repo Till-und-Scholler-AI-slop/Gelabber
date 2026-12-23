@@ -1,0 +1,74 @@
+/// What a job may ask of the world outside this computer. The program puts the real thing in; a test
+/// gets `Alone` and reads the mails as files.
+namespace jobs
+
+/// Where mails go.
+@derive(Eq, Show)
+pub enum Office {
+    /// Every mail becomes a file in this folder, to try things out without a mail server.
+    Folder { path: str }
+    Smtp(Smtp)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Safety {
+    /// Encrypted from the first byte, usually port 465.
+    Tls
+    /// Encrypted before the password is sent, usually port 587. A server that cannot do it gets no mail.
+    StartTls
+    /// Only for a mail server on the same computer or network.
+    Plain
+}
+
+/// `hello` is the name this server gives itself.
+@derive(Eq, Show)
+pub struct Smtp { host: str, port: u16, safety: Safety, user: str = "", password: str = "", hello: str }
+
+/// `from` may be `Name <address>`, `to` and `reply_to` are addresses only.
+@derive(Eq, Show)
+pub struct Letter { id: str, from: str, to: str, reply_to: str = "", title: str, body: str, at_ms: i64 }
+
+/// How a mail failed. `again` says that a later attempt may work.
+@derive(Eq, Show)
+pub struct Undelivered { why: str, again: bool }
+
+/// A request to another server. `private` allows addresses inside our own network and plain http, for a
+/// service that the operator named. An address that a stranger wrote never gets it.
+@derive(Eq, Show)
+pub struct Fetch {
+    post: bool = false
+    url: str
+    headers: Vec<(str, str)> = []
+    body: Vec<u8> = []
+    most: u64 = 1_048_576
+    wait_ms: u64 = 10_000
+    private: bool = false
+}
+
+/// Redirects are not followed; `to` says where one leads.
+@derive(Eq, Show)
+pub struct Fetched { status: u16, kind: str = "", to: str = "", body: Vec<u8> = [] }
+
+pub shareable service Outside {
+    fn mail(by: Smtp, l: Letter) fails { Undelivered }
+    /// None when no answer came.
+    fn fetch(f: Fetch) -> Option<Fetched>
+}
+
+/// A computer without a network.
+pub layer Alone: Outside {
+    fn mail(by: Smtp, l: Letter) fails { Undelivered } { fail Undelivered { why: "no network", again: true } }
+    fn fetch(f: Fetch) -> Option<Fetched> { .None }
+}
+
+priv fn deliver(by: Office, l: Letter) needs { std.sys.Fs, Outside } fails { Undelivered } {
+    match by {
+        .Folder { path } => {
+            try {
+                std.sys.Fs.make_dir_all(path)?
+                std.sys.write_text("$path/${l.id}.eml", l.text())?
+            } catch { std.sys.IoError { .. } => fail Undelivered { why: "cannot write into $path", again: true } }
+        }
+        .Smtp(s) => Outside.mail(s, l)?
+    }
+}

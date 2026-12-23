@@ -3,6 +3,7 @@ Package {
     name: "srv.app"
     deps: [
         Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "jobs", caps: [.Clock] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
