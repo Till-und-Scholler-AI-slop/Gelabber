@@ -13,6 +13,7 @@ import { useBlockedIds } from "../blocks/queries.ts";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import { AttachmentList } from "../components/Attachments.tsx";
 import { Avatar } from "../components/Avatar.tsx";
+import { BotLabel } from "../components/BotLabel.tsx";
 import { placeholderColour } from "../components/imageBox.ts";
 import {
   ArrowRightIcon,
@@ -866,7 +867,8 @@ export function MissedChannel({
             {last ? (
               <>
                 <span className="overview-card__preview-author">
-                  {shown(last.author).name}:
+                  {shown(last.author).name}
+                  <BotLabel of={last.author} />:
                 </span>{" "}
                 {linePreview(last, members, roles, knownChannels, server.emoji)}
               </>
@@ -989,6 +991,7 @@ function OverviewMessage({
           <span className="overview-message__author">
             {shown(message.author).name}
           </span>
+          <BotLabel of={message.author} />
           <time
             dateTime={message.created_at}
             title={formatFull(message.created_at)}
@@ -1144,7 +1147,7 @@ function Shared({
   );
 }
 
-function SharedItem({
+export function SharedItem({
   server,
   file,
   channel,
@@ -1225,6 +1228,7 @@ function SharedItem({
           decorative
         />
         <span className="overview-shared__name">{author.name}</span>
+        <BotLabel of={file.author} />
         <time dateTime={file.created_at} title={formatFull(file.created_at)}>
           {formatWhen(file.created_at)}
         </time>

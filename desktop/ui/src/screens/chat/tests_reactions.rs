@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_role, focused_label, launcher, lena,
-    wait_for, wait_for_label, workspace,
+    painted_texts, wait_for, wait_for_label, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -19,6 +19,8 @@ use crate::setup::Launcher;
 const MIA: &str = "00000000-0000-4000-8000-000000000038";
 /// Reacted, and is no member any more.
 const GONE: &str = "00000000-0000-4000-8000-000000000039";
+/// A bot of the server.
+const RELAY: &str = "00000000-0000-4000-8000-00000000003a";
 const MESSAGE: &str = "00000000-0000-4000-8000-000000000101";
 const DM: &str = "00000000-0000-4000-8000-0000000000e5";
 
@@ -99,7 +101,13 @@ fn open(
                     mia["name"] = json!("Mia");
                     mia["username"] = json!("mia");
                     mia["role"] = json!("member");
+                    let mut relay = mia.clone();
                     members.push(mia);
+                    relay["user_id"] = json!(RELAY);
+                    relay["name"] = json!("Relay");
+                    relay["username"] = json!("relay");
+                    relay["bot"] = json!(true);
+                    members.push(relay);
                 }
                 Some(reply)
             }
@@ -168,6 +176,21 @@ fn the_dialog_lists_who_reacted_and_opens_a_profile() {
                 .is_none()
     });
     assert!(!api.asked_starting(&format!("PUT /api/messages/{MESSAGE}")));
+}
+
+/// GEL-292: a bot among them is no person, to the eye and the ear.
+#[test]
+fn the_dialog_labels_a_bot() {
+    let reactions = json!([{"emoji": "🎉", "user_ids": [MIA, RELAY]}]);
+    let (_config, _api, mut h) = open("reactors-bot", ALLGEMEIN, &[], reactions);
+    view(&mut h);
+    let labelled = |name: &str| {
+        let row = h.get_by_role_and_label(Role::Button, name).rect();
+        let mut texts = painted_texts(&h).into_iter();
+        texts.any(|(text, at)| text == "Bot" && row.contains_rect(at))
+    };
+    assert!(labelled("Relay, Bot"));
+    assert!(!labelled("Mia"));
 }
 
 /// "Entfernen" beside my name takes my reaction back, also without the right

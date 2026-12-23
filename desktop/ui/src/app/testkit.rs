@@ -776,6 +776,24 @@ pub fn member_workspace(method: &str, path: &str) -> Option<Reply> {
     Some(reply)
 }
 
+/// The texts the last frame painted, with their places: what is no node of
+/// the accessibility tree.
+pub fn painted_texts(harness: &Harness<'_, Launcher>) -> Vec<(String, egui::Rect)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    let shapes = &harness.output().shapes;
+    shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+    out
+}
+
 /// The presence dots the app draws at the bottom right of the avatars that
 /// `avatars` finds (in points), read on a screen of 4 device pixels per
 /// point, where each shape is many pixels wide. The dots' ring is the
