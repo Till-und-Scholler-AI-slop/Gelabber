@@ -5,7 +5,6 @@ import { useParams } from "@tanstack/react-router";
 
 import { ContentNotice } from "../components/ContentNotice.tsx";
 import { LoadError } from "../components/LoadError.tsx";
-import { Redirect } from "../components/Redirect.tsx";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
@@ -33,14 +32,6 @@ export function WhiteboardPage() {
       </div>
     ) : (
       <MainSkeleton kind="overview" />
-    );
-  // A v0.31 server has no whiteboard (remove in v0.33). What this device
-  // kept of the server may be from before the update.
-  if (!server.whiteboard)
-    return server.saved ? (
-      <MainSkeleton kind="overview" />
-    ) : (
-      <Redirect to="/s/$serverId" params={{ serverId }} />
     );
   const notice = contentNotice(server);
   if (notice) return <ContentNotice server={server} notice={notice} />;

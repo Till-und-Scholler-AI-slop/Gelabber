@@ -9,6 +9,7 @@ const NOW = Date.parse("2026-11-23T12:00:00Z");
 const dm = (id: string): DirectMessage => ({
   id,
   kind: "dm",
+  callable: true,
   created_at: "2026-09-13T00:00:00Z",
   peer: { id: `peer-${id}`, name: `Peer ${id}`, avatar_url: null },
 });
@@ -29,6 +30,7 @@ const row = (
   unread_count,
   mention_count: 0,
   suppress_everyone: false,
+  content_hidden: false,
   ...extra,
 });
 

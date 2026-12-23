@@ -24,6 +24,7 @@ const row = (
   unread_count,
   mention_count: 0,
   suppress_everyone: false,
+  content_hidden: false,
   ...more,
 });
 const server = (id: string, name: string): Server => ({
@@ -39,6 +40,12 @@ const server = (id: string, name: string): Server => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id,
   name,
   owner_id: "ada",
@@ -69,17 +76,21 @@ const detail = (
     user_limit: null,
     audio_quality: "standard",
     topic: null,
+    content_warning: null,
   })),
   members: [],
   roles: [],
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 });
 const dm = (id: string, name: string): DirectMessage => ({
   id,
   kind: "dm",
+  callable: true,
   created_at,
   peer: { id: `u-${id}`, name, avatar_url: null },
 });

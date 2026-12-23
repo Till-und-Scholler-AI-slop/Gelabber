@@ -16,12 +16,12 @@ export function contentHidden(
 ): boolean {
   if (detail && contentNotice(detail, listed)) return true;
   const row = rows?.find((current) => current.channel_id === listed);
-  if (row) return row.content_hidden === true;
+  if (row) return row.content_hidden;
   // What this device kept of the server may be from before the warning.
   if (detail && !detail.saved)
     return (
       !detail.channels.some((channel) => channel.id === listed) &&
-      (detail.channel_notices ?? []).length > 0
+      detail.channel_notices.length > 0
     );
   return (
     rows?.some(

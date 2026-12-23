@@ -91,8 +91,8 @@ const serverOf = (permissions: string[]): ServerDetail =>
 const member = serverOf(["join_voice"]);
 const manager = serverOf(["join_voice", "manage_channels"]);
 
-/** What the server has; `null` for a v0.31 server, without the route. */
-let events: ServerEvent[] | null;
+/** What the server has. */
+let events: ServerEvent[];
 let refusal: { status: number; body: unknown } | null;
 let sent: { method: string; path: string; body: EventPlan | null }[];
 
@@ -102,11 +102,11 @@ function answer(
   plan: EventPlan | null,
 ): [unknown, number?] {
   if (path === "/api/servers/s1/events" && method === "GET")
-    return events ? [{ events }] : [{ error: "not_found" }, 404];
+    return [{ events }];
   if (!path.includes("/events")) return [[]];
   sent.push({ method, path, body: plan });
   if (refusal) return [refusal.body, refusal.status];
-  const known = events!.find((row) => path.includes(row.id));
+  const known = events.find((row) => path.includes(row.id));
   if (path.endsWith("/going")) {
     const going = method === "PUT";
     known!.going = going;
@@ -115,7 +115,7 @@ function answer(
     return [known];
   }
   if (method === "DELETE") {
-    events = events!.filter((row) => row !== known);
+    events = events.filter((row) => row !== known);
     return [null];
   }
   const saved = event({
@@ -124,7 +124,7 @@ function answer(
     id: known?.id ?? "e2",
     editable: true,
   });
-  events = [...events!.filter((row) => row !== known), saved];
+  events = [...events.filter((row) => row !== known), saved];
   return [saved, known ? 200 : 201];
 }
 
@@ -202,16 +202,6 @@ describe("the events of the overview", () => {
       .element(section().getByText("Es ist kein Event geplant."))
       .toBeVisible();
     await expect.element(button("Event erstellen")).toBeVisible();
-  });
-
-  it("is hidden on a v0.31 server", async () => {
-    events = null;
-    await mount(manager);
-    await expect
-      .poll(() => vi.mocked(fetch).mock.results.length)
-      .toBeGreaterThan(0);
-    await vi.mocked(fetch).mock.results[0]!.value;
-    expect(section().elements()).toHaveLength(0);
   });
 
   it("marks me as going and takes it back", async () => {

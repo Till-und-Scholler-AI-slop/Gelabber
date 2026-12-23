@@ -36,6 +36,7 @@ const member = (overrides: Partial<Member> = {}): Member => ({
   server_avatar_url: null,
   joined_at: "2026-01-01T00:00:00Z",
   deactivated: false,
+  bot: false,
   role: "member",
   role_ids: [],
   ...overrides,

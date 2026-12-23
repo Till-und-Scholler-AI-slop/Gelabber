@@ -35,6 +35,12 @@ const server: ServerDetail = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "srv",
   name: "Runde",
   owner_id: "owner",
@@ -60,6 +66,7 @@ const server: ServerDetail = {
       user_limit: null,
       audio_quality: "standard",
       topic: null,
+      content_warning: null,
     },
     {
       id: "bar",
@@ -73,6 +80,7 @@ const server: ServerDetail = {
       user_limit: null,
       audio_quality: "standard",
       topic: null,
+      content_warning: null,
     },
     {
       id: "chat",
@@ -86,6 +94,7 @@ const server: ServerDetail = {
       user_limit: null,
       audio_quality: "standard",
       topic: null,
+      content_warning: null,
     },
   ],
   members: [
@@ -98,6 +107,7 @@ const server: ServerDetail = {
       server_avatar_url: null,
       joined_at: "2026-10-01T00:00:00Z",
       deactivated: false,
+      bot: false,
       role: "member",
       role_ids: [],
     },
@@ -106,6 +116,8 @@ const server: ServerDetail = {
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 };
 

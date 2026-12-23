@@ -54,6 +54,12 @@ const server = (permissions: Permission[]): ServerDetail => ({
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Filmclub",
   owner_id: "lena",
@@ -72,6 +78,8 @@ const server = (permissions: Permission[]): ServerDetail => ({
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 });
 

@@ -35,6 +35,7 @@ const member = (user_id: string, name: string): Member => ({
   server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
+  bot: false,
   role: user_id === "lena" ? "owner" : "member",
   role_ids: [],
 });
@@ -54,6 +55,12 @@ const server = (
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",
@@ -73,6 +80,8 @@ const server = (
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 });
 const channel = (
@@ -89,6 +98,7 @@ const channel = (
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
   ...access,
 });
 const audience = (c: Channel) => channelStart(server([]), c, false).audience;

@@ -54,6 +54,7 @@ const ME = "00000000-0000-4000-8000-0000000000e1";
 const dm = (name: string, last: string, pinned_at?: string): DirectMessage => ({
   id: `d-${name}`,
   kind: "dm",
+  callable: true,
   created_at: "2026-12-01T00:00:00Z",
   peer: { id: `u-${name}`, name, avatar_url: null },
   last_message: {

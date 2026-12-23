@@ -14,6 +14,7 @@ const member = (name: string) => ({
 const group = (names: string[], name?: string): Group => ({
   id: "g1",
   kind: "group",
+  callable: true,
   created_at: "2026-12-20T00:00:00Z",
   members: names.map(member),
   ...(name === undefined ? {} : { name }),
@@ -55,6 +56,7 @@ describe("a group's name", () => {
         {
           id: "d1",
           kind: "dm",
+          callable: true,
           created_at: "2026-12-20T00:00:00Z",
           peer: { id: "u-Anna", name: "Anna", avatar_url: null },
         },

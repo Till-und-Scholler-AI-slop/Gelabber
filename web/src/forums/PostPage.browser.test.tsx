@@ -437,28 +437,6 @@ describe("a post that goes away", () => {
     ]);
   });
 
-  // remove in v0.33
-  it("opens the first channel at once on a server without forums", async () => {
-    delete world.server.forums;
-    // What a v0.31 server says to a path it does not know.
-    world.instead = ({ path }) =>
-      path.startsWith("/api/posts/")
-        ? { status: 405, body: { error: "http_405", message: "" } }
-        : undefined;
-    const { at } = await world.open("nie");
-    await expect.poll(at).toBe("allgemein");
-    expect(world.reads).not.toContain("/posts/nie");
-  });
-
-  it("shows on what the device kept from before the server had forums", async () => {
-    delete world.server.forums;
-    world.server.saved = true;
-    await world.open("frage");
-    await expect
-      .element(page.getByRole("heading", { level: 1, name: "frage" }))
-      .toBeVisible();
-  });
-
   it("opens the first channel for the address of a post that never was", async () => {
     const { at } = await world.open("nie");
     await expect.poll(at).toBe("allgemein");

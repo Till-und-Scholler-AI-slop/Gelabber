@@ -231,6 +231,12 @@ describe("joining behind a content warning", () => {
       id: "s1",
       name: "Runde",
       rail_folder: null,
+      stats_since: "2026-12-21T00:00:00Z",
+      adult: false,
+      adult_notice: false,
+      accent: null,
+      whiteboard: true,
+      webhooks: true,
       owner_id: "jonas",
       created_at: "2026-12-01T00:00:00Z",
       role: "member",
@@ -253,6 +259,7 @@ describe("joining behind a content warning", () => {
       needs_rules: false,
       welcome: null,
       directory_join_mode: null,
+      forums: true,
       rules: null,
       categories: [],
       channels: [
@@ -580,6 +587,7 @@ describe("a conversation's call", () => {
         {
           id: "d9",
           kind: "dm",
+          callable: true,
           created_at: "",
           peer: { id: "mia", name: "Mia", avatar_url: null },
         },

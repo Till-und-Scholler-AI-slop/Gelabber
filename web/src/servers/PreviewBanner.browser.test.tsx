@@ -39,6 +39,7 @@ const channel = (id: string, rest: Partial<Channel> = {}): Channel => ({
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
   ...rest,
 });
 const role = (id: string, name: string, position: number): ServerRole => ({
@@ -71,6 +72,12 @@ const SERVER: ServerDetail = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -97,6 +104,7 @@ const SERVER: ServerDetail = {
       server_avatar_url: null,
       joined_at: created_at,
       deactivated: false,
+      bot: false,
       role: "owner",
       role_ids: [],
     },
@@ -105,6 +113,8 @@ const SERVER: ServerDetail = {
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 };
 

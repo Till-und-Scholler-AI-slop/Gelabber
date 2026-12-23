@@ -42,6 +42,7 @@ const card = (id: string, extra: Partial<PublicProfile>): PublicProfile => ({
   avatar_url: null,
   created_at: "2026-10-01T00:00:00Z",
   deactivated: false,
+  bot: false,
   can_message: true,
   can_friend: true,
   friends_since: null,

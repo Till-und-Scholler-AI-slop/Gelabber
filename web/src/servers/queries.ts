@@ -435,9 +435,12 @@ function toListItem(detail: ServerDetail): Server {
     join_message_required,
     needs_rules,
     rail_folder,
+    stats_since,
     adult,
     adult_notice,
     accent,
+    whiteboard,
+    webhooks,
   } = detail;
   return {
     id,
@@ -464,9 +467,12 @@ function toListItem(detail: ServerDetail): Server {
     join_message_required,
     needs_rules,
     rail_folder,
+    stats_since,
     adult,
     adult_notice,
     accent,
+    whiteboard,
+    webhooks,
   };
 }
 
@@ -3235,7 +3241,7 @@ export function contentAcknowledged(
       ? { ...detail, adult_notice: false }
       : {
           ...detail,
-          channel_notices: detail.channel_notices?.filter(
+          channel_notices: detail.channel_notices.filter(
             (id) => id !== channelId,
           ),
         },

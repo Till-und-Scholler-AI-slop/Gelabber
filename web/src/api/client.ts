@@ -1002,7 +1002,8 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
   const method = options.method ?? "GET";
   const headers = new Headers({
     Accept: "application/json",
-    // Without it the server leaves forums out (GEL-272; remove in v0.33).
+    // Without it a v0.32 server leaves forums out (GEL-272).
+    // remove in v0.34
     "X-Gelabber-Knows": "forums",
   });
   // A Blob (avatar upload) goes out as is, typed by the browser.

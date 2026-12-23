@@ -75,6 +75,11 @@ vi.mock("../servers/queries.ts", () => {
     readServer: vi.fn(),
     useServer: () => ({ data: fixture.server, error: null }),
     useBans: () => ({ data: fixture.bans }),
+    useBots: () => ({ data: [], error: null }),
+    useBotChange: mutation,
+    useWebhooks: () => ({ data: [], error: null }),
+    useWebhookChange: mutation,
+    useServerStats: () => ({ data: undefined, error: null }),
     useAuditLog: () => ({ data: undefined, isPending: true }),
     useInvites: () => ({ data: fixture.invites }),
     // Like the real query: a disabled one still answers from its cache.
@@ -138,6 +143,8 @@ vi.mock("../discover/queries.ts", () => {
     useWithdrawRequest: mutation,
   };
 });
+// Static markup has no window, which the field asks for a colour picker.
+vi.mock("../theme/ColorField.tsx", () => ({ ColorField: () => null }));
 // Static markup never opens a popover: show the role picker's content.
 vi.mock("../components/ui/Popover.tsx", () => ({
   Popover: ({ label, children }: { label: string; children: ReactNode }) => (
@@ -192,6 +199,7 @@ const member = (
   server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
+  bot: false,
   role: user_id === "lena" ? "owner" : "member",
   role_ids,
 });
@@ -251,6 +259,12 @@ function detail(
     join_message_required: false,
     needs_rules: false,
     rail_folder: null,
+    stats_since: "2026-12-21T00:00:00Z",
+    adult: false,
+    adult_notice: false,
+    accent: null,
+    whiteboard: true,
+    webhooks: true,
     categories: [],
     channels: [],
     members: [],
@@ -258,6 +272,8 @@ function detail(
     emoji: [],
     welcome: null,
     directory_join_mode: null,
+    channel_notices: [],
+    forums: true,
     rules: null,
     ...overrides,
   };
@@ -320,7 +336,7 @@ const switches = (html: string) =>
 describe("server settings sections", () => {
   const sections = (permissions: Permission[], owner = false) =>
     serverSettingsSections(
-      { role: owner ? "owner" : "member", permissions, members: [] },
+      { role: owner ? "owner" : "member", permissions },
       undefined,
     );
 
@@ -330,23 +346,30 @@ describe("server settings sections", () => {
       "regeln",
       "emojis",
       "rollen",
+      "bots",
+      "integrationen",
       "einladungen",
       "sicherheit",
       "gemeldet",
+      "statistik",
       "mitglieder",
       "sperren",
       "protokoll",
       "gefahrenzone",
     ]);
     // The ban list needs moderate_members, as unbanning does; the audit
-    // log either (GEL-140).
+    // log either (GEL-140). The bots (GEL-292), the webhooks (GEL-337) and
+    // the statistics (GEL-288) need manage_server.
     expect(sections(["manage_server"])).toEqual([
       "allgemein",
       "regeln",
       "emojis",
       "rollen",
+      "bots",
+      "integrationen",
       "einladungen",
       "sicherheit",
+      "statistik",
       "mitglieder",
       "protokoll",
       "gefahrenzone",
@@ -364,67 +387,19 @@ describe("server settings sections", () => {
       "mitglieder",
       "gefahrenzone",
     ]);
-    // The statistics need manage_server, and a v0.31 server has none
-    // (GEL-288, remove in v0.33): the lists above.
-    const stats = (permissions: Permission[]) =>
-      serverSettingsSections(
-        {
-          role: "member",
-          permissions,
-          members: [],
-          stats_since: "2026-12-21T00:00:00Z",
-        },
-        undefined,
-      );
-    expect(stats(["manage_server"]).slice(-4)).toEqual([
-      "statistik",
-      "mitglieder",
-      "protokoll",
-      "gefahrenzone",
-    ]);
-    expect(stats(["moderate_members"])).not.toContain("statistik");
-    // The bots need manage_server and a server whose members say whether
-    // they are one: a v0.31 server's do not (GEL-292).
-    const bots = (permissions: Permission[], bot?: boolean) =>
-      serverSettingsSections(
-        {
-          role: "member",
-          permissions,
-          members: [{ user_id: "a", bot } as Member],
-        },
-        undefined,
-      );
-    expect(bots(["manage_server"], false).slice(3, 6)).toEqual([
-      "rollen",
-      "bots",
-      "einladungen",
-    ]);
-    expect(bots(["manage_server"])).not.toContain("bots");
-    expect(bots(["moderate_members"], false)).not.toContain("bots");
-    // Integrationen needs manage_server and a server with webhooks: a v0.31
-    // server has none (GEL-337, remove in v0.33).
-    const webhooks = (permissions: Permission[], webhooks?: boolean) =>
-      serverSettingsSections(
-        { role: "member", permissions, members: [], webhooks },
-        undefined,
-      );
-    expect(webhooks(["manage_server"], true).slice(3, 6)).toEqual([
-      "rollen",
-      "integrationen",
-      "einladungen",
-    ]);
-    expect(webhooks(["manage_server"])).not.toContain("integrationen");
-    expect(webhooks(["moderate_members"], true)).not.toContain("integrationen");
     // The template link is the owner's alone (GEL-142).
     expect(sections([], true)).toEqual([
       "allgemein",
       "regeln",
       "emojis",
       "rollen",
+      "bots",
+      "integrationen",
       "einladungen",
       "sicherheit",
       "vorlagen",
       "gemeldet",
+      "statistik",
       "mitglieder",
       "sperren",
       "protokoll",
@@ -438,9 +413,12 @@ describe("server settings sections", () => {
       "Regeln",
       "Emoji",
       "Rollen",
+      "Bots",
+      "Integrationen",
       "Einladungen",
       "Sicherheit",
       "Gemeldete Nachrichten",
+      "Statistik",
       "Mitglieder",
       "Sperren",
       "Audit-Log",
@@ -1404,7 +1382,7 @@ describe("server settings Verzeichnis", () => {
   it("is a section after Einladungen for the owner and moderate_members, once the instance answered", () => {
     const sections = (permissions: Permission[], owner = false, on = true) =>
       serverSettingsSections(
-        { role: owner ? "owner" : "member", permissions, members: [] },
+        { role: owner ? "owner" : "member", permissions },
         on,
       );
     expect(sections([], true)).toEqual([
@@ -1412,11 +1390,14 @@ describe("server settings Verzeichnis", () => {
       "regeln",
       "emojis",
       "rollen",
+      "bots",
+      "integrationen",
       "einladungen",
       "sicherheit",
       "vorlagen",
       "verzeichnis",
       "gemeldet",
+      "statistik",
       "mitglieder",
       "sperren",
       "protokoll",
@@ -1443,10 +1424,7 @@ describe("server settings Verzeichnis", () => {
       "verzeichnis",
     );
     expect(
-      serverSettingsSections(
-        { role: "owner", permissions: [], members: [] },
-        undefined,
-      ),
+      serverSettingsSections({ role: "owner", permissions: [] }, undefined),
     ).not.toContain("verzeichnis");
   });
 
@@ -1456,11 +1434,14 @@ describe("server settings Verzeichnis", () => {
       "Regeln",
       "Emoji",
       "Rollen",
+      "Bots",
+      "Integrationen",
       "Einladungen",
       "Sicherheit",
       "Vorlagen",
       "Verzeichnis",
       "Gemeldete Nachrichten",
+      "Statistik",
       "Mitglieder",
       "Sperren",
       "Audit-Log",
@@ -1622,7 +1603,7 @@ describe("server settings Verzeichnis", () => {
     fixture.listing = listing({ delisted: true });
     const body = text(owner());
     expect(body).toContain(
-      "Invites Safety Templates Directory 1 1 open request Flagged messages Members",
+      "Invites Safety Templates Directory 1 1 open request Flagged messages Statistics Members",
     );
     expect(body).toContain("Show in the directory");
     expect(body).toContain("31 / 300 characters");

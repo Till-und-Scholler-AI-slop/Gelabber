@@ -6,7 +6,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 
-import { api, ApiError } from "../api/client.ts";
+import { api } from "../api/client.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { getGateway } from "../ws/client.ts";
 
@@ -28,14 +28,14 @@ const ALL_ON: DisplaySettings = {
 export const DISPLAY_SETTINGS_PREFIX = "gelabber.display-settings:";
 
 type Store = DisplaySettings & {
-  /** The server keeps the switches. A v0.31 server does not (remove in
-   * v0.33). */
-  supported: boolean;
+  /** The account's switches are here, from the server or as last kept in
+   * this browser. */
+  known: boolean;
 };
 
 export const useDisplaySettings = create<Store>(() => ({
   ...ALL_ON,
-  supported: false,
+  known: false,
 }));
 
 /** Whose switches the store holds: the signed-in account, or nobody. */
@@ -63,7 +63,7 @@ function saved(account: string): DisplaySettings | null {
 }
 
 function keep(settings: DisplaySettings): void {
-  useDisplaySettings.setState({ ...settings, supported: true });
+  useDisplaySettings.setState({ ...settings, known: true });
   if (!owner) return;
   try {
     localStorage.setItem(
@@ -81,10 +81,10 @@ export function bindDisplayAccount(account: string | null): void {
   if (account === owner) return;
   owner = account;
   latest += 1;
-  const known = account ? saved(account) : null;
+  const kept = account ? saved(account) : null;
   useDisplaySettings.setState({
-    ...(known ?? ALL_ON),
-    supported: known !== null,
+    ...(kept ?? ALL_ON),
+    known: kept !== null,
   });
 }
 
@@ -94,10 +94,8 @@ export async function loadDisplaySettings(): Promise<void> {
   try {
     const answer = await api<DisplaySettings>("/me/display-settings");
     if (call === latest) keep(answer);
-  } catch (error) {
-    // A v0.31 server (remove in v0.33).
-    if (call === latest && error instanceof ApiError && error.status === 404)
-      useDisplaySettings.setState({ ...ALL_ON, supported: false });
+  } catch {
+    // The next frame or reconnect reads them again.
   }
 }
 
@@ -158,5 +156,5 @@ export function useAutoplay(): boolean {
 export function resetDisplaySettingsForTests(): void {
   owner = null;
   latest += 1;
-  useDisplaySettings.setState({ ...ALL_ON, supported: false });
+  useDisplaySettings.setState({ ...ALL_ON, known: false });
 }

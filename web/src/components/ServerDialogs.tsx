@@ -52,7 +52,6 @@ import {
   sendAccessOf,
   type AccessSelection,
 } from "../servers/roles.ts";
-import { knowsWarnings } from "../servers/contentWarning.ts";
 import { TOPIC_MAX } from "../servers/topic.ts";
 import type {
   Category,
@@ -805,21 +804,8 @@ function ChannelForm({
                 [
                   ["text", t("channel.kindText"), t("channel.kindTextHint")],
                   ["voice", t("channel.kindVoice"), t("channel.kindVoiceHint")],
-                  // Servers older than v0.32 have none: remove in v0.33.
-                  ...(server.forums
-                    ? ([
-                        [
-                          "forum",
-                          t("channel.kindForum"),
-                          t("channel.kindForumHint"),
-                        ],
-                        [
-                          "media",
-                          t("channel.kindMedia"),
-                          t("channel.kindMediaHint"),
-                        ],
-                      ] as const)
-                    : []),
+                  ["forum", t("channel.kindForum"), t("channel.kindForumHint")],
+                  ["media", t("channel.kindMedia"), t("channel.kindMediaHint")],
                 ] as const
               ).map(([value, label, hint]) => (
                 <RadioCard
@@ -883,26 +869,24 @@ function ChannelForm({
             ))}
           </Select>
         </FormField>
-        {knowsWarnings(server) ? (
-          <FormField
+        <FormField
+          id="channel-warning"
+          label={t("channel.warningLabel")}
+          hint={t("channel.warningHint")}
+        >
+          <Select
             id="channel-warning"
-            label={t("channel.warningLabel")}
-            hint={t("channel.warningHint")}
+            aria-describedby="channel-warning-hint"
+            value={warning}
+            onChange={(event) =>
+              setWarning(event.target.value as ContentWarning | "")
+            }
           >
-            <Select
-              id="channel-warning"
-              aria-describedby="channel-warning-hint"
-              value={warning}
-              onChange={(event) =>
-                setWarning(event.target.value as ContentWarning | "")
-              }
-            >
-              <option value="">{t("channel.warning.none")}</option>
-              <option value="spoiler">{t("channel.warning.spoiler")}</option>
-              <option value="adult">{t("channel.warning.adult")}</option>
-            </Select>
-          </FormField>
-        ) : null}
+            <option value="">{t("channel.warning.none")}</option>
+            <option value="spoiler">{t("channel.warning.spoiler")}</option>
+            <option value="adult">{t("channel.warning.adult")}</option>
+          </Select>
+        </FormField>
         {voice ? (
           <>
             <Field
