@@ -828,9 +828,8 @@ impl Platform {
         };
         let call = app.call();
         let channel = call.with_state(crate::screens::voice::session::joined);
-        let name = channel.and_then(|(_, channel)| {
-            app.client()
-                .with_state(|s| s.channel(channel).map(|c| c.name().to_owned()))
+        let name = channel.and_then(|(server, channel)| {
+            app.client().with_state(|s| s.call_name(server, channel))
         });
         tray.set_call(call.with_state(|s| call_control::InCall::of(s, name)));
     }
@@ -921,7 +920,7 @@ impl Platform {
                 user,
                 |server, channel| {
                     client
-                        .with_state(|s| s.channel(channel).map(|c| c.name().to_owned()))
+                        .with_state(|s| s.call_name(server, channel))
                         .or_else(|| {
                             stored
                                 .filter(|i| (i.server_id, i.channel_id) == (server, channel))
@@ -1618,6 +1617,7 @@ mod tests {
             set_planned(
                 &ctx,
                 Plan {
+                    server: Uuid::new_v4(),
                     channel: voice,
                     layout: ChatLayout::Column {
                         chat: 320.0,

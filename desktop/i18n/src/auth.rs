@@ -380,6 +380,10 @@ crate::strings! {
     error_waiting_period = "Du kannst auf diesem Server bald schreiben." | "You can write in this server soon.";
     /// A voice channel at its user limit (GEL-158).
     error_channel_full = "Dieser Kanal ist voll." | "This channel is full.";
+    /// A conversation's call (GEL-322) that ended before the join.
+    error_call_over = "Der Anruf ist schon vorbei." | "The call is already over.";
+    /// A conversation nobody can call right now; it does not say why.
+    error_call_unavailable = "Der Anruf ist gerade nicht möglich." | "The call isn’t possible right now.";
     /// A join while the server pauses every way in (GEL-157).
     error_joins_paused = "Dieser Server nimmt gerade keine neuen Mitglieder auf."
         | "This server is not accepting new members right now.";

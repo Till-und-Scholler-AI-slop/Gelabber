@@ -4,24 +4,32 @@ use crate::models::{ClientFrame, LiveLimit, RemovalReason, SigFrame, SigKind, Tr
 use crate::store::{Notice, VoiceSelf};
 use uuid::Uuid;
 
+/// The op of [`Client::answer_call`].
+pub fn call_answer_op(conversation: Uuid) -> String {
+    format!("call_answer:{conversation}")
+}
+
 impl Client {
     /// Takes a seat in a voice channel on the gateway (presence only; the
     /// media connection is separate). Leaves another seat first.
     pub fn voice_join(&self, server: Uuid, channel: Uuid) {
-        self.voice_join_flags(server, channel, None, false);
+        self.voice_join_flags(server, channel, None, false, false);
     }
 
     /// [`Self::voice_join`] with the flags to take into the channel: the
     /// mute choice (which undeafening returns to) and deafen; `None` keeps
     /// the current ones. `take_over` ("Hierher holen", GEL-304) has the
     /// gateway drop the seats of the account's other devices; only this
-    /// join frame says so, not the ones a new socket sends again.
+    /// join frame says so, not the ones a new socket sends again. The same
+    /// goes for `ring` ("Anrufen", GEL-322), which rings the others of a
+    /// conversation.
     pub fn voice_join_flags(
         &self,
         server: Uuid,
         channel: Uuid,
         flags: Option<(bool, bool)>,
         take_over: bool,
+        ring: bool,
     ) {
         self.voice_queue(move |this| {
             let mut current = this.with_state(|s| s.voice_self);
@@ -41,6 +49,7 @@ impl Client {
                     on: None,
                     o: None,
                     x: false,
+                    ring: false,
                     seat: None,
                     r: None,
                 });
@@ -48,6 +57,7 @@ impl Client {
             let me = this.with_state(|s| s.me().map(|u| u.id));
             let announced = this.announced_mute(&current);
             this.write(|s| {
+                s.call_answers = None;
                 s.voice_self = VoiceSelf {
                     server: Some(server),
                     channel: Some(channel),
@@ -78,7 +88,7 @@ impl Client {
                 }
             });
             this.sync_topics();
-            this.send_join_frames(take_over);
+            this.send_join_frames(take_over, ring);
         });
     }
 
@@ -117,6 +127,20 @@ impl Client {
         });
     }
 
+    /// "Annehmen" or "Ablehnen" on a call in `conversation` (GEL-322): it
+    /// rings no longer, here and on the account's other devices. The op is
+    /// `call_answer:{id}`; a call taken is joined once the server says that
+    /// it still rang.
+    pub fn answer_call(&self, conversation: Uuid, accept: bool) {
+        self.write(|s| s.ring_over(conversation));
+        let this = self.clone();
+        self.run(
+            call_answer_op(conversation),
+            async move { this.http().answer_call(conversation, accept).await },
+            |_, ()| (),
+        );
+    }
+
     /// A moderator took this socket's seat in `channel` (`vr`, GEL-145):
     /// the gateway dropped it already, so it goes here without a leave,
     /// and a notice says so; with `to` the call joins there next. A frame
@@ -147,6 +171,10 @@ impl Client {
             });
             let Some(name) = named else { return };
             this.sync_topics();
+            if reason == Some(RemovalReason::CallClosed) {
+                this.notify(Notice::Info(gelabber_i18n::voice::call_closed().into()));
+                return;
+            }
             let idle = reason == Some(RemovalReason::Afk);
             if idle {
                 let away = this.inner.local.lock().presence.moved_idle();
@@ -195,13 +223,14 @@ impl Client {
             on: None,
             o: None,
             x: false,
+            ring: false,
             seat: Some(seat),
             r: None,
         });
     }
 
     /// The join frame has no mute fields: `m`/`d` follow when set.
-    pub(super) fn send_join_frames(&self, take_over: bool) {
+    pub(super) fn send_join_frames(&self, take_over: bool, ring: bool) {
         let me = self.with_state(|s| s.voice_self);
         let (Some(s), Some(c)) = (me.server, me.channel) else {
             return;
@@ -214,6 +243,7 @@ impl Client {
             on,
             o: None,
             x: take_over && t == SigKind::J,
+            ring: ring && t == SigKind::J,
             seat: None,
             r: None,
         };
@@ -240,6 +270,7 @@ impl Client {
                 on: None,
                 o: None,
                 x: false,
+                ring: false,
                 seat: None,
                 r: None,
             });
@@ -366,6 +397,7 @@ impl Client {
             on: Some(on),
             o: None,
             x: false,
+            ring: false,
             seat: None,
             r: None,
         });
@@ -386,6 +418,7 @@ impl Client {
                 on: None,
                 o: None,
                 x: false,
+                ring: false,
                 seat: None,
                 r: None,
             });
@@ -403,6 +436,7 @@ impl Client {
             on: Some(on),
             o: Some(owner),
             x: false,
+            ring: false,
             seat: None,
             r: None,
         });
@@ -419,6 +453,7 @@ impl Client {
             on: None,
             o: None,
             x: false,
+            ring: false,
             seat: None,
             r: limit,
         });

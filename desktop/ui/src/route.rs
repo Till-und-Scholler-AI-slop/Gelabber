@@ -1,6 +1,7 @@
 //! The web client's routes (web/src/routes.tsx), so links, the parity
 //! scenes and the "last place" memory use the same paths on both clients.
 
+use gelabber_client::store::conversation_call;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +148,16 @@ pub fn message_in(href: &str) -> Option<Uuid> {
 }
 
 impl Route {
+    /// The page of the call in `channel` on `server`: the voice channel's,
+    /// or the conversation's whose call it is (GEL-322).
+    pub fn of_call(server: Uuid, channel: Uuid) -> Self {
+        if conversation_call(server, channel) {
+            Self::Dm(channel)
+        } else {
+            Self::Channel(server, channel)
+        }
+    }
+
     /// A path, with its query: only `/discover` reads one.
     pub fn parse(path: &str) -> Self {
         let href = path.split('#').next().unwrap_or("");

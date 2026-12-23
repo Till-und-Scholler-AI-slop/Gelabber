@@ -339,13 +339,18 @@ impl MessageToasts {
                         ..Countdown::new(now, false)
                     };
                     let name = ring.from.shown_name();
+                    let call = ring.is_call();
                     let incoming = Incoming {
                         channel: ring.channel,
                         server: ring.server,
-                        dm: false,
+                        dm: call,
                         voice_chat: false,
                         label: server_name,
-                        preview: voice::ring_notice(name, &channel_name),
+                        preview: if call {
+                            voice::call_notice(name)
+                        } else {
+                            voice::ring_notice(name, &channel_name)
+                        },
                         author: name.to_owned(),
                         avatar: avatar_url,
                         person: Some(ring.from.id),
@@ -1300,8 +1305,13 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     None => (false, false),
                 };
                 if ring {
-                    let join = Button::new(voice::ring_join()).small().primary();
-                    let later = Button::new(voice::ring_later()).small();
+                    let (join, later) = if toast.dm {
+                        (voice::call_accept(), voice::call_decline())
+                    } else {
+                        (voice::ring_join(), voice::ring_later())
+                    };
+                    let join = Button::new(join).small().primary();
+                    let later = Button::new(later).small();
                     let (join, later) = actions(ui, rect, Some(join), later, &toast.preview);
                     if join || later {
                         rung = Some((toast.server, toast.channel, join));
@@ -1357,7 +1367,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     }
     match rung {
         Some((server, channel, true)) => ring::join(&ctx, app, server, channel),
-        Some((_, channel, false)) => app.client.answer_ring(channel),
+        Some((server, channel, false)) => ring::decline(app, server, channel),
         None => {}
     }
     if let Some(t) = opened {
@@ -1382,6 +1392,10 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
         } else if matches!(t.source, Source::Operator) {
             app.nav.navigate(&Route::OperatorMessages.path());
         } else if t.dm {
+            // In its call the page is the stage: the message is beside it.
+            if session::in_own_call(app, t.channel, t.channel) {
+                chat_panel::ask(ui.ctx(), t.channel);
+            }
             app.nav.navigate(&format!("/d/{}{at}", t.channel));
         } else {
             // A message of a voice channel's chat opens that chat, not

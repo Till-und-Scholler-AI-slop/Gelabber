@@ -376,15 +376,16 @@ fn move_destinations(
     }))
 }
 
-/// `MemberProfileDialog` of `p`, when there is a member to show.
-fn open_profile(ctx: &egui::Context, server: Uuid, p: &Person) {
+/// `MemberProfileDialog` of `p`, when there is a member to show; the user's
+/// profile in a conversation's call (GEL-322).
+fn open_profile(ctx: &egui::Context, app: &AppCtx, server: Uuid, p: &Person) {
     if p.member {
-        crate::screens::shell::overlays::open_member(ctx, server, p.id);
+        person_menu::open_profile(ctx, app, Some(server), p.id);
     }
 }
 
 /// The avatar as the "Profil von …" button (`.voice-room-avatar`).
-fn avatar_button(ui: &mut Ui, rect: Rect, id: Id, server: Uuid, p: &Person) {
+fn avatar_button(ui: &mut Ui, app: &AppCtx, rect: Rect, id: Id, server: Uuid, p: &Person) {
     let hit = ui.interact(
         rect,
         id,
@@ -405,7 +406,7 @@ fn avatar_button(ui: &mut Ui, rect: Rect, id: Id, server: Uuid, p: &Person) {
         )
     });
     if hit.clicked() {
-        open_profile(ui.ctx(), server, p);
+        open_profile(ui.ctx(), app, server, p);
     }
 }
 
@@ -573,7 +574,7 @@ pub fn card(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
         c.muted,
         true,
     );
-    avatar_button(ui, avatar, id.with("avatar"), server, p);
+    avatar_button(ui, app, avatar, id.with("avatar"), server, p);
     if p.member && !p.me {
         let open = menu_open(ui.ctx(), p.id);
         let more = Rect::from_min_size(
@@ -717,7 +718,7 @@ pub fn chip(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
         p.frame,
         p.speaking,
     );
-    avatar_button(ui, avatar, id.with("avatar"), server, p);
+    avatar_button(ui, app, avatar, id.with("avatar"), server, p);
     let (name, status) = chip_text(ui, p);
     let x = avatar.right() + 10.0;
     let mut text_w = name.width();
@@ -833,7 +834,7 @@ pub fn strip_person(
     } else {
         strip_text(ui, &painter, rect, avatar, p, watching, opacity);
     }
-    avatar_button(ui, avatar, id.with("avatar"), server, p);
+    avatar_button(ui, app, avatar, id.with("avatar"), server, p);
     if has_marks(ui.ctx(), p) {
         marks(
             ui,
@@ -967,7 +968,7 @@ pub fn seat_row(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Per
         p.frame,
         p.speaking,
     );
-    avatar_button(ui, avatar, room_avatar_id(p.id), server, p);
+    avatar_button(ui, app, avatar, room_avatar_id(p.id), server, p);
     let more = Rect::from_min_size(
         pos2(shown.right() - 8.0 - 28.0, cy - 14.0),
         Vec2::splat(28.0),
@@ -1167,7 +1168,7 @@ pub fn person_tile(
     } else {
         id.with("avatar")
     };
-    avatar_button(ui, avatar, avatar_id, server, p);
+    avatar_button(ui, app, avatar, avatar_id, server, p);
     // The name is the profile's button too (`.voice-room-profile-name`).
     if p.member {
         let hit = ui.interact(
@@ -1180,7 +1181,7 @@ pub fn person_tile(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if hit.clicked() {
-            open_profile(ui.ctx(), server, p);
+            open_profile(ui.ctx(), app, server, p);
         }
     }
     if p.member && !p.me {

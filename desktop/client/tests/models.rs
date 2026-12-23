@@ -836,6 +836,7 @@ fn watch_frames() {
         on: Some(true),
         o: Some(owner.parse().unwrap()),
         x: false,
+        ring: false,
         seat: None,
         r: None,
     };
@@ -856,6 +857,7 @@ fn watch_frames() {
         on: None,
         o: None,
         x: false,
+        ring: false,
         seat: None,
         r: None,
     };
@@ -870,6 +872,7 @@ fn watch_frames() {
         on: None,
         o: None,
         x: false,
+        ring: false,
         seat: Some(0),
         r: None,
     };
@@ -911,6 +914,7 @@ fn live_limit_frames() {
             on: None,
             o: None,
             x: false,
+            ring: false,
             seat: None,
             r,
         })
@@ -2622,4 +2626,91 @@ fn rings_and_their_frame() {
     ring.as_object_mut().unwrap().remove("n");
     let frame: ServerFrame = serde_json::from_value(ring).unwrap();
     assert!(matches!(frame, ServerFrame::Ring { n: None, .. }));
+}
+
+/// GEL-322: the frames of a conversation's call as the server sends them.
+#[test]
+fn a_conversations_call_and_its_frames() {
+    use serde_json::json;
+    let dm = "00000000-0000-4000-8000-000000000001";
+    let ada = "00000000-0000-4000-8000-000000000004";
+    let rung = json!({"op": "cr", "c": dm,
+        "n": {"id": "00000000-0000-4000-8000-000000000003", "at": "2026-12-20T10:00:00Z",
+              "u": {"id": ada, "name": "Ada", "avatar_url": null}, "q": true}});
+    let frame: ServerFrame = serde_json::from_value(rung.clone()).unwrap();
+    assert!(matches!(&frame, ServerFrame::Call { n: Some(n), .. } if n.q && n.u.name == "Ada"));
+    assert_eq!(serde_json::to_value(&frame).unwrap(), rung);
+    let over: ServerFrame = serde_json::from_value(json!({"op": "cr", "c": dm})).unwrap();
+    assert!(matches!(over, ServerFrame::Call { n: None, .. }));
+
+    for (said, read) in [
+        ("ringing", CallAnswer::Ringing),
+        ("declined", CallAnswer::Declined),
+        ("limited", CallAnswer::Limited),
+        ("busy", CallAnswer::Other),
+    ] {
+        let answers = json!({"op": "cs", "c": dm, "left": 12_500, "people": {ada: said}});
+        let ServerFrame::CallAnswers { left, people, .. } =
+            serde_json::from_value(answers).unwrap()
+        else {
+            panic!("the answers");
+        };
+        assert_eq!(left, 12_500);
+        assert_eq!(people[&ada.parse().unwrap()], read, "{said}");
+    }
+
+    let removed = json!({"op": "vr", "s": dm, "c": dm, "r": "call_closed"});
+    assert!(matches!(
+        serde_json::from_value(removed).unwrap(),
+        ServerFrame::VoiceRemoved {
+            r: Some(RemovalReason::CallClosed),
+            ..
+        }
+    ));
+}
+
+/// GEL-322: a v0.31 server does not say `callable`: nobody is called there
+/// (remove in v0.33).
+#[test]
+fn a_conversation_is_callable_only_when_the_server_says_so() {
+    use serde_json::json;
+    let read = |callable: Option<bool>| {
+        let mut dm = json!({
+            "id": "00000000-0000-4000-8000-000000000001", "kind": "dm",
+            "created_at": "2026-12-01T00:00:00Z",
+            "peer": {"id": "00000000-0000-4000-8000-000000000004", "name": "Ada",
+                     "avatar_url": null},
+        });
+        if let Some(callable) = callable {
+            dm["callable"] = json!(callable);
+        }
+        serde_json::from_value::<DirectMessage>(dm)
+            .unwrap()
+            .callable
+    };
+    assert_eq!(
+        [read(None), read(Some(false)), read(Some(true))],
+        [false, false, true]
+    );
+}
+
+/// GEL-322: a call's line is new only to whom it rang and who missed it.
+#[test]
+fn a_calls_line_is_new_only_to_whoever_missed_it() {
+    use serde_json::json;
+    let id = uuid::Uuid::from_u128;
+    let line = |kind: &str| -> Message {
+        serde_json::from_value(json!({
+            "id": id(9), "channel_id": id(8),
+            "author": {"id": id(1), "name": "Ada", "avatar_url": null},
+            "content": "x", "created_at": "2026-12-01T00:00:00Z", "edited_at": null,
+            "revision": 0, "created_order": 1,
+            "system": {"kind": kind, "params": {
+                "by": {"id": id(1), "name": "Ada"}, "seconds": 90, "missed": [id(3)]}},
+        }))
+        .unwrap()
+    };
+    let new_to = |kind: &str| [1, 2, 3].map(|user| line(kind).new_to(id(user)));
+    assert_eq!(new_to("call"), [false, false, true]);
+    assert_eq!(new_to("group_left"), [false, true, true]);
 }

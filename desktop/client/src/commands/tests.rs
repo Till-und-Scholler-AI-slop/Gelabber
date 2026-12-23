@@ -1943,11 +1943,11 @@ fn a_join_takes_the_mute_choice_under_deafen_along() {
         }
     };
     let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
-    client.voice_join_flags(server, channel, Some((true, false)), false);
+    client.voice_join_flags(server, channel, Some((true, false)), false, false);
     client.voice_leave();
     wait_for(3);
     sent.lock().clear();
-    client.voice_join_flags(server, channel, Some((false, true)), false);
+    client.voice_join_flags(server, channel, Some((false, true)), false, false);
     client.set_voice_deafened(false);
     // The leave goes through the same queue: once it is sent, nothing
     // the join or the undeafen asked for is still on its way.
@@ -1981,7 +1981,7 @@ fn muted_while_deafened_stays_muted_after_undeafen() {
         }
     })));
     let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
-    client.voice_join_flags(server, channel, Some((false, true)), false);
+    client.voice_join_flags(server, channel, Some((false, true)), false, false);
     client.set_voice_muted(true);
     client.set_voice_deafened(false);
     client.voice_leave();
@@ -2040,20 +2040,20 @@ fn a_microphone_test_mutes_the_seat_and_gives_it_back() {
     let muted = |on| (SigKind::M, Some(on));
     let deafened = |on| (SigKind::D, Some(on));
 
-    client.voice_join_flags(server, channel, Some((false, false)), false);
+    client.voice_join_flags(server, channel, Some((false, false)), false, false);
     client.set_voice_test_muted(true);
     assert_eq!(until_left(), [join, muted(true), leave]);
     assert!(!client.with_state(|s| s.voice_self.muted), "the own choice");
-    client.voice_join_flags(server, channel, None, false);
+    client.voice_join_flags(server, channel, None, false, false);
     client.set_voice_test_muted(false);
     assert_eq!(until_left(), [join, muted(true), muted(false), leave]);
 
-    client.voice_join_flags(server, channel, Some((true, false)), false);
+    client.voice_join_flags(server, channel, Some((true, false)), false, false);
     client.set_voice_test_muted(true);
     client.set_voice_test_muted(false);
     assert_eq!(until_left(), [join, muted(true), leave], "muted anyway");
 
-    client.voice_join_flags(server, channel, Some((false, true)), false);
+    client.voice_join_flags(server, channel, Some((false, true)), false, false);
     client.set_voice_test_muted(true);
     client.set_voice_deafened(false);
     client.set_voice_test_muted(false);
@@ -2106,7 +2106,7 @@ fn only_the_asked_join_takes_the_call_over_and_a_move_sends_no_leave() {
     }
     assert!(client.take_notices().is_empty());
 
-    client.voice_join_flags(server, sofa, None, true);
+    client.voice_join_flags(server, sofa, None, true, false);
     wait_for(1);
     client.on_gateway(GatewayEvent::Ready);
     wait_for(2);
@@ -2126,6 +2126,59 @@ fn only_the_asked_join_takes_the_call_over_and_a_move_sends_no_leave() {
     assert_eq!(
         client.take_notices(),
         [Notice::Info(gelabber_i18n::voice::call_moved_away().into())]
+    );
+}
+
+/// GEL-322: "Anrufen" rings with its own join frame only, not with the join
+/// a new socket sends again. How the others answer is kept for this call,
+/// and `call_closed` ends it without a leave and says so.
+#[test]
+fn a_call_rings_once_and_ends_when_the_server_closes_it() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+        if let ClientFrame::Sig { t, s, c, ring, .. } = frame {
+            tap.lock().push((*t, *s, *c, *ring));
+        }
+    })));
+    let dm = Uuid::from_u128(1);
+    let answers = GatewayEvent::Frame(ServerFrame::CallAnswers {
+        c: dm,
+        left: 30_000,
+        people: [(Uuid::from_u128(2), CallAnswer::Ringing)].into(),
+    });
+    let answered = || client.with_state(|s| s.call_answers(dm).map(|a| a.people.len()));
+
+    client.voice_join_flags(dm, dm, None, false, true);
+    wait("the call", || sent.lock().len() == 1);
+    client.on_gateway(answers.clone());
+    assert_eq!(answered(), Some(1));
+    client.on_gateway(GatewayEvent::Ready);
+    wait("the seat again", || sent.lock().len() == 2);
+
+    client.on_gateway(GatewayEvent::Frame(ServerFrame::VoiceRemoved {
+        s: dm,
+        c: dm,
+        to: None,
+        r: Some(RemovalReason::CallClosed),
+    }));
+    wait("the end", || {
+        client.with_state(|s| s.voice_self.channel.is_none())
+    });
+    assert_eq!(answered(), None);
+    // Joined again without calling: the last call's answers are gone, and
+    // a seat still held would have been left first.
+    client.voice_join(dm, dm);
+    wait("the next join", || sent.lock().len() == 3);
+    assert_eq!(answered(), None);
+    assert_eq!(
+        *sent.lock(),
+        [true, false, false].map(|ring| (SigKind::J, dm, dm, ring))
+    );
+    assert_eq!(
+        client.take_notices(),
+        [Notice::Info(gelabber_i18n::voice::call_closed().into())]
     );
 }
 

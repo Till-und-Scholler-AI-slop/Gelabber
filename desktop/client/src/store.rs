@@ -33,7 +33,7 @@ pub use outgoing::{
 };
 pub use presence::{MemberGroup, MemberHeading};
 pub use requests::{RequestArrival, RequestKind};
-pub use rings::{OpenRing, RING_FOR, Ring};
+pub use rings::{CALL_RINGS_FOR, CallAnswers, OpenRing, RING_FOR, Ring, conversation_call};
 pub use shared::{SharedList, SharedRead};
 
 use std::collections::{HashMap, HashSet};
@@ -693,6 +693,9 @@ pub struct State {
     /// The rings into voice channels (`rg`, GEL-202), as
     /// [`State::open_rings`] reads them.
     pub(crate) rings: Vec<Ring>,
+    /// How the people this device called answer (`cs`, GEL-322), as
+    /// [`State::call_answers`] reads it.
+    pub(crate) call_answers: Option<CallAnswers>,
     /// Bumped by every `oc` and every recovery after a (re)connect: the
     /// operator counts on screen read themselves again (GEL-172).
     pub operator_changes: u64,
@@ -969,16 +972,7 @@ impl State {
                 Conversation::Dm(dm) => add(dm.peer.clone()),
                 Conversation::Group(group) => {
                     for m in &group.members {
-                        add(Peer {
-                            id: m.id,
-                            name: m.name.clone(),
-                            avatar_url: m.avatar_url.clone(),
-                            style: m.style.clone(),
-                            frame: m.frame.clone(),
-                            deleted: m.deleted,
-                            status_text: None,
-                            status_emoji: None,
-                        });
+                        add(m.to_peer());
                     }
                 }
             }
@@ -1000,6 +994,34 @@ impl State {
                 .map(|m| (m.id, m.shown_name().to_owned()))
                 .collect(),
         )
+    }
+
+    /// Someone in the DM or group `id` other than the user.
+    pub fn conversation_person(&self, id: Uuid, user: Uuid) -> Option<Peer> {
+        if let Some(dm) = self.dm(id) {
+            return (dm.peer.id == user).then(|| dm.peer.clone());
+        }
+        let member = self.group(id)?.members.iter().find(|m| m.id == user)?;
+        (self.me().map(|me| me.id) != Some(user)).then(|| member.to_peer())
+    }
+
+    /// What the call of `channel` on `server` is named after: the voice
+    /// channel, or the conversation (GEL-322). `None` while it is unknown.
+    pub fn call_name(&self, server: Uuid, channel: Uuid) -> Option<String> {
+        if conversation_call(server, channel) {
+            self.conversation_face(channel).map(|(name, _)| name)
+        } else {
+            self.channel(channel).map(|c| c.name().to_owned())
+        }
+    }
+
+    /// Whether "Anrufen" is offered in the conversation `id` (GEL-322): the
+    /// server says so, and the user does not block the peer meanwhile.
+    pub fn callable(&self, id: Uuid) -> bool {
+        match self.dm(id) {
+            Some(dm) => dm.callable && !self.blocks_user(dm.peer.id),
+            None => self.group(id).is_some_and(|group| group.callable),
+        }
     }
 
     /// How the DM, message request or group `id` shows in a list: a DM as
@@ -1584,7 +1606,10 @@ impl State {
             topics.push(Topic::dm(dm.id()));
         }
         if let (Some(server), Some(channel)) = (self.voice_self.server, self.voice_self.channel) {
-            topics.push(Topic::server(server));
+            // A conversation has no server to subscribe to (GEL-322).
+            if !conversation_call(server, channel) {
+                topics.push(Topic::server(server));
+            }
             topics.push(Topic::channel(server, channel));
         }
         // Every listed server (`railTopics`, GEL-173): the gateway sends a

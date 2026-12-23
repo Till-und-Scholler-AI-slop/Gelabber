@@ -48,6 +48,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use gelabber_client::store::conversation_call;
 use gelabber_client::{
     AudioQuality, Client, GatewayEvent, ServerFrame, SigFrame, SigKind, Talk, VoiceRights,
 };
@@ -741,6 +742,8 @@ pub(crate) struct Inner {
     #[cfg(feature = "testing")]
     last_join_moved_here: AtomicBool,
     #[cfg(feature = "testing")]
+    last_join_rang: AtomicBool,
+    #[cfg(feature = "testing")]
     joins_counted_only: AtomicBool,
     #[cfg(feature = "testing")]
     refreshes: std::sync::atomic::AtomicU64,
@@ -802,7 +805,11 @@ impl Inner {
     /// channels are loaded; until then the list holds nobody back. A
     /// preview of the server (GEL-110) does not change the running call:
     /// it reads the server as the API sent it.
+    /// In a conversation's call (GEL-322) everyone may do everything.
     pub(crate) fn rights_in(&self, server: Uuid, channel: Uuid) -> Option<VoiceRights> {
+        if conversation_call(server, channel) {
+            return Some(VoiceRights::ALL);
+        }
         self.client.with_state(|s| {
             let talk = match (s.raw_detail(server), s.me()) {
                 (Some(detail), Some(me)) => detail.talks_in(channel, me.id),
@@ -1197,6 +1204,8 @@ impl Call {
                 #[cfg(feature = "testing")]
                 last_join_moved_here: AtomicBool::new(false),
                 #[cfg(feature = "testing")]
+                last_join_rang: AtomicBool::new(false),
+                #[cfg(feature = "testing")]
                 joins_counted_only: AtomicBool::new(false),
                 #[cfg(feature = "testing")]
                 refreshes: std::sync::atomic::AtomicU64::new(0),
@@ -1331,20 +1340,26 @@ impl Call {
     /// with the settings' `join_muted`/`join_deafened`; a move keeps the
     /// call's.
     pub fn join(&self, server: Uuid, channel: Uuid) {
-        self.join_as(server, channel, false, None, false);
+        self.join_as(server, channel, false, None, false, false);
     }
 
     /// [`Self::join`], with the microphone closed when it starts a call
     /// ("Zuschauen" from outside one, GEL-114); a move keeps the call's.
     pub fn join_muted(&self, server: Uuid, channel: Uuid) {
-        self.join_as(server, channel, true, None, false);
+        self.join_as(server, channel, true, None, false, false);
     }
 
     /// [`Self::join`], or with `mute` [`Self::join_muted`], that takes the
     /// call from the account's other devices ("Hierher holen", GEL-304):
     /// the gateway drops their seats.
     pub fn move_here(&self, server: Uuid, channel: Uuid, mute: bool) {
-        self.join_as(server, channel, mute, None, true);
+        self.join_as(server, channel, mute, None, true, false);
+    }
+
+    /// "Anrufen" in a DM or group (GEL-322): joins its call and rings the
+    /// others there. `take_over`: see [`Self::move_here`].
+    pub fn start_call(&self, conversation: Uuid, take_over: bool) {
+        self.join_as(conversation, conversation, false, None, take_over, true);
     }
 
     /// Joins the call of `intent` again, with its microphone choice and
@@ -1356,12 +1371,13 @@ impl Call {
             false,
             Some((intent.muted, intent.deafened)),
             false,
+            false,
         );
     }
 
     /// `kept`: the microphone choice and deafen a join from outside a call
     /// starts with; `None` takes the settings'. `take_over`: see
-    /// [`Self::move_here`].
+    /// [`Self::move_here`]. `ring`: see [`Self::start_call`].
     fn join_as(
         &self,
         server: Uuid,
@@ -1369,6 +1385,7 @@ impl Call {
         mute: bool,
         kept: Option<(bool, bool)>,
         take_over: bool,
+        ring: bool,
     ) {
         self.inner.voice_messages.release_microphone();
         #[cfg(feature = "testing")]
@@ -1378,18 +1395,19 @@ impl Call {
             self.inner
                 .last_join_moved_here
                 .store(take_over, Ordering::Release);
+            self.inner.last_join_rang.store(ring, Ordering::Release);
             if self.inner.joins_counted_only.load(Ordering::Acquire) {
                 return;
             }
         }
         #[cfg(feature = "media")]
         {
-            media::join(&self.inner, server, channel, mute, kept, take_over);
+            media::join(&self.inner, server, channel, mute, kept, take_over, ring);
             self.sync_push_to_talk();
         }
         #[cfg(not(feature = "media"))]
         {
-            let _ = (server, channel, mute, kept, take_over);
+            let _ = (server, channel, mute, kept, take_over, ring);
             self.inner
                 .write(|s| s.status = CallStatus::Failed(logic::no_media_core().into()));
             self.inner.notify(logic::no_media_core());
@@ -1477,6 +1495,12 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn last_join(&self) -> Option<(Uuid, Uuid, bool)> {
         *self.inner.last_join.lock()
+    }
+
+    /// Tests: whether the last join rang the others ([`Self::start_call`]).
+    #[cfg(feature = "testing")]
+    pub fn last_join_rang(&self) -> bool {
+        self.inner.last_join_rang.load(Ordering::Acquire)
     }
 
     /// Tests: whether the last join took the call from the account's other

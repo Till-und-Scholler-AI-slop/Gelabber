@@ -1270,7 +1270,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         .map(|at| {
             refs[at + 1..]
                 .iter()
-                .filter(|m| m.author.id != input.me && m.nonce.is_none_or(|_| true))
+                .filter(|m| m.new_to(input.me) && m.nonce.is_none_or(|_| true))
                 .filter(|m| !history.pending.iter().any(|p| p.nonce == m.id))
                 .count()
         })

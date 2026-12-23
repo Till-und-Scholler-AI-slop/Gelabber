@@ -1082,6 +1082,17 @@ impl Http {
             .await
     }
 
+    /// "Annehmen" or "Ablehnen" on the call that rings in `conversation`
+    /// (GEL-322); `404` once it rings no longer.
+    pub async fn answer_call(&self, conversation: Uuid, accept: bool) -> Result<()> {
+        self.send(
+            Method::POST,
+            &format!("/dms/{conversation}/call/answer"),
+            &json!({"accept": accept}),
+        )
+        .await
+    }
+
     /// The picture of the account's own running Live in `channel` (GEL-222):
     /// a JPEG of at most 640x640 pixels and 100 KiB.
     pub async fn put_live_preview(&self, channel: Uuid, jpeg: Vec<u8>) -> Result<()> {
@@ -3400,7 +3411,8 @@ mod tests {
         );
     }
 
-    /// Rings (GEL-202): who can be rung, the ring and its answer.
+    /// Rings (GEL-202): who can be rung, the ring and its answer; and the
+    /// answer to a conversation's call (GEL-322).
     #[test]
     fn rings_go_to_their_routes() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -3423,7 +3435,10 @@ mod tests {
             assert_eq!(shown, [(ada, None), (ben, Some(87))]);
             http.ring_member(channel, ada).await.unwrap();
             http.answer_ring(channel).await.unwrap();
+            http.answer_call(channel, true).await.unwrap();
+            http.answer_call(channel, false).await.unwrap();
         });
+        let answer = format!("POST /api/dms/{channel}/call/answer");
         let route = format!("/api/channels/{channel}/ring");
         let seen: Vec<(String, String)> = seen
             .lock()
@@ -3436,6 +3451,8 @@ mod tests {
                 (format!("GET {route}"), String::new()),
                 (format!("POST {route}"), format!(r#"{{"user_id":"{ada}"}}"#)),
                 (format!("DELETE {route}"), String::new()),
+                (answer.clone(), r#"{"accept":true}"#.into()),
+                (answer, r#"{"accept":false}"#.into()),
             ]
         );
     }

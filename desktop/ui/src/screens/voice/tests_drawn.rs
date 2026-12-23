@@ -534,6 +534,7 @@ fn person(id: uuid::Uuid, name: &str, me: bool) -> Person {
         frame: None,
         me,
         member: true,
+        in_conversation: false,
         muted: false,
         deafened: false,
         moderator_muted: false,

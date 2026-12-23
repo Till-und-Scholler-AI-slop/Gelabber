@@ -6,7 +6,7 @@ use crate::models::{
     EventKind, ModeState, Notifiers, ServerFrame, SigKind, Topic, TypingStyle, VOICE_SEAT,
     VOICE_STATUS,
 };
-use crate::store::{Notice, PAGE_SIZE, SessionEnd};
+use crate::store::{CallAnswers, Notice, PAGE_SIZE, SessionEnd};
 use futures_util::future::join_all;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -101,7 +101,7 @@ impl Client {
                 if self.with_state(|s| s.voice_self.channel.is_some()) {
                     self.voice_hook(&GatewayEvent::Ready);
                     let mut unseated = self.inner.voice_unseated.lock();
-                    self.send_join_frames(false);
+                    self.send_join_frames(false, false);
                     *unseated = false;
                 } else {
                     *self.inner.voice_unseated.lock() = false;
@@ -369,7 +369,26 @@ impl Client {
                 self.write(|st| st.ring_arrived(s, c, n, Instant::now()));
                 self.load_server_names(s, false);
             }
-            ServerFrame::Ring { c, n: None, .. } => self.write(|s| s.ring_over(c)),
+            ServerFrame::Ring { c, n: None, .. } | ServerFrame::Call { c, n: None } => {
+                self.write(|s| s.ring_over(c));
+            }
+            ServerFrame::Call { c, n: Some(n) } => {
+                let listed = self.write(|s| {
+                    s.ring_arrived(c, c, n, Instant::now());
+                    s.is_conversation(c)
+                });
+                // A DM the user closed, or one from before this start.
+                if !listed {
+                    self.schedule_recovery(false);
+                }
+            }
+            ServerFrame::CallAnswers { c, left, people } => self.write(|s| {
+                s.call_answers = Some(CallAnswers {
+                    conversation: c,
+                    until: Instant::now() + Duration::from_millis(left),
+                    people,
+                });
+            }),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             ServerFrame::VoiceRemoved { s, c, to, r } => self.voice_removed(s, c, to, r),
             _ => {}

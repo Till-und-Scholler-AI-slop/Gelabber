@@ -1096,7 +1096,7 @@ impl Notifier {
                 continue;
             };
             let shown = Shown {
-                path: rules::conversation_path(false, rung.ring.server, channel),
+                path: rules::conversation_path(rung.ring.is_call(), rung.ring.server, channel),
                 picture: Lookup::None,
                 missed: 0,
             };
@@ -1727,6 +1727,67 @@ mod tests {
         assert_eq!(
             (hidden.title.as_str(), hidden.body.as_str()),
             ("Ada holt dich in einen Sprachkanal", "")
+        );
+    }
+
+    /// GEL-322: a call in a conversation notifies like a ring: titled who
+    /// calls, of a group its name too unless the content is hidden; a click
+    /// takes the call.
+    #[test]
+    fn a_conversations_call_notifies_like_a_ring() {
+        let (mut notifier, fake) = notifier();
+        let (me, group, ada) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        let member = |id: Uuid, name: &str| {
+            serde_json::json!({"id": id, "name": name, "avatar_url": null,
+                "joined_at": "2026-12-01T00:00:00Z"})
+        };
+        st.dms = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": group, "kind": "group", "created_at": "2026-12-01T00:00:00Z",
+                "name": "Wanderfreunde", "members": [member(me, "Ich"), member(ada, "Ada")],
+            }))
+            .unwrap(),
+        ];
+        let ring = |st: &mut State| {
+            let notice = gelabber_client::RingNotice {
+                id: Uuid::new_v4(),
+                at: Utc::now(),
+                u: gelabber_client::Author {
+                    id: ada,
+                    name: "Ada".into(),
+                    avatar_url: None,
+                    deleted: false,
+                },
+                q: false,
+            };
+            st.ring_arrived(group, group, notice, Instant::now());
+        };
+        let at = |minute: i64| Context {
+            now_ms: minute * 60_000,
+            ..cx(false)
+        };
+        ring(&mut st);
+        let out = notifier.pass(&st, at(1));
+        assert!(out.sound && out.attention);
+        let shown = fake.shown.lock()[0].clone();
+        assert_eq!(
+            (shown.title.as_str(), shown.body.as_str()),
+            ("Ada ruft an", "Wanderfreunde")
+        );
+        notifier.clicks.lock().push(Report::Clicked {
+            tag: shown.tag,
+            activation: None,
+        });
+        assert_eq!(notifier.pass(&st, at(2)).join, Some((group, group)));
+
+        st.notification_privacy = None;
+        ring(&mut st);
+        notifier.pass(&st, at(3));
+        let hidden = fake.shown.lock()[1].clone();
+        assert_eq!(
+            (hidden.title.as_str(), hidden.body.as_str()),
+            ("Ada ruft an", "")
         );
     }
 

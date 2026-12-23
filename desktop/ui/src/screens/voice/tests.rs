@@ -117,7 +117,7 @@ fn outside_the_room() {
     assert_eq!(names, ["Jonas", "Mira"]);
     assert_eq!(room.occupants[1].status(), "Stumm");
     assert_eq!(
-        super::summary::room_summary(&room.others, room.here, &room.others_live),
+        super::summary::room_summary(&room.others, room.here, &room.others_live, false),
         "Jonas und Mira sind da."
     );
     assert!(!room.staged());
@@ -150,7 +150,7 @@ fn inside_the_room() {
     // Muted people never speak, whatever the detector says.
     assert!(!room.occupants[2].speaking);
     assert_eq!(
-        super::summary::room_summary(&room.others, room.here, &room.others_live),
+        super::summary::room_summary(&room.others, room.here, &room.others_live, false),
         "Du bist hier mit Jonas und Mira."
     );
     // The sidebar lists Lena among them too; the call's other room sees
@@ -186,6 +186,7 @@ fn pictures_of_the_call() {
             room.occupants.len(),
             room.running_cameras(),
             room.occupants.iter().filter(|p| p.live).count(),
+            false,
         ),
         "3 im Kanal · 1 Live"
     );

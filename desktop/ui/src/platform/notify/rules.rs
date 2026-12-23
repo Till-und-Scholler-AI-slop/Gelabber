@@ -527,6 +527,12 @@ pub fn reminder_text(hide: bool, notice: &gelabber_client::ReminderNotice) -> (S
 pub fn ring_text(hide: bool, rung: &gelabber_client::store::OpenRing) -> (String, String) {
     use gelabber_i18n::voice as texts;
     let name = title_part(rung.ring.from.shown_name());
+    if rung.ring.is_call() {
+        // A DM is named after who calls: only a group says where.
+        let place = title_part(&rung.channel_name);
+        let group = (!hide && place != name).then_some(place);
+        return (texts::call_notice(&name), group.unwrap_or_default());
+    }
     if hide {
         return (texts::ring_notice_hidden(&name), String::new());
     }
