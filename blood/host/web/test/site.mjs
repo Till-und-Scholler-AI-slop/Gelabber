@@ -61,12 +61,14 @@ export async function serve(page) {
     socket = ws
     ws.onMessage(text => pass(ask({ Say: { text } })))
   })
-  await page.route('**/api/**', async route => {
+  const answer = async route => {
     const r = route.request(), url = new URL(r.url()), path = url.pathname + url.search
     if (r.method() === 'GET' && path.startsWith('/api/files/')) return route.fallback()
     const [{ Http }] = pass(ask(path.startsWith('/api/files?') ? { Upload: { tag: '', file: '', path } } : { Http: { tag: '', method: r.method(), path, body: r.postData() ?? '' } }))
     await route.fulfill({ status: Http.status, contentType: 'application/json', body: Http.body })
-  })
+  }
+  await page.route('**/api/**', answer)
+  await page.route('**/emoji.txt', answer)
   return () => { x.fake_cut(fake); socket.close(); socket = null }
 }
 
@@ -99,7 +101,7 @@ export function everywhere(body) {
 /** What has the focus, by its name. */
 export const focused = page => page.evaluate(() => { const e = document.activeElement; return e.getAttribute('aria-label') ?? (e.textContent.trim() || e.tagName) })
 
-/** The topmost control with this name. */
-export const control = (page, name) => page.locator('button,a,input,textarea').and(page.getByRole('button', { name, exact: true })
+/** The topmost control with this name. The tools of a message count only while the pointer is over it. */
+export const control = (page, name) => page.locator('button:not(article:not(:hover, :focus-within) .message-tools > *),a,input,textarea').and(page.getByRole('button', { name, exact: true })
   .or(page.getByRole('menuitem', { name, exact: true })).or(page.getByRole('textbox', { name, exact: true })).or(page.getByRole('link', { name, exact: true }))
   .or(page.getByLabel(name, { exact: true }))).filter({ visible: true }).last()

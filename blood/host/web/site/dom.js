@@ -10,18 +10,18 @@ const TAGS = [
   'strong', 'em', 's', 'code', 'a', 'button', 'button', 'img', 'time',
   'svg', 'button', 'img', 'video', 'form', 'input', 'textarea', 'label',
   'dialog', 'dialog', 'div', 'div',
-  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog',
+  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'u', 'span',
 ]
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
-  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46
+  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, SPAN = 48
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
   NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20
 const DISABLED = 1, SELECTED = 2, EXPANDED = 4, SECRET = 8, AUTOFOCUS = 16, SENDS = 32, INVALID = 64, BUSY = 128,
-  SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384
+  SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384, FOREIGN = 32768, BREAKS = 65536
 
 const SVG = 'http://www.w3.org/2000/svg'
 const FOCUSABLE = 'button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),[tabindex]'
@@ -81,7 +81,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         rows.observe(el)
         break
       case 9: el.tabIndex = -1; break
-      case LINK: el.target = '_blank'; el.rel = 'noopener noreferrer'; break
+      case LINK: el.rel = 'noopener noreferrer'; break
       case IMAGE: el.decoding = 'async'; break
       case VIDEO: el.autoplay = el.muted = el.playsInline = true; break
       case FORM: el.noValidate = true; break
@@ -100,6 +100,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     return el
   }
 
+  // Addresses under `/api/` are files, everything else that starts with `/` is a place in the app.
+  const ours = href => href.startsWith('/') && !href.startsWith('/api/')
   const attr = (el, name, on, value = 'true') => { on ? el.setAttribute(name, value) : el.removeAttribute(name) }
 
   function flags(el, f, fresh) {
@@ -174,7 +176,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
 
   function label(el, s) {
     if (el._kind === IMAGE || el._kind === EMOJI) { el.alt = s; return }
-    if (el._kind === TIME) { el.title = s; return }
+    if (el._kind === TIME || el._kind === SPAN) { el.title = s; return }
     const target = el._input ?? el
     attr(target, 'aria-label', s, s)
   }
@@ -215,7 +217,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         }
         case 7: attr(el, 'class', 1, str()); break
         case 8: flags(el, u32(), el._fresh); break
-        case 9: { const s = str(); if (el._kind === LINK) attr(el, 'href', s, s); else el.src = s; break }
+        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s), '_blank') } else el.src = s; break }
         case 10: label(el, str()); break
         case 11: el._hint = str(); hinted(el); break
         case 12: {
@@ -238,7 +240,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function size(el, w, h) {
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    else { el.style.width = `${w}px`; el.style.height = `${h}px` }
+    else { el.style.width = el.style.minWidth = `${w}px`; el.style.height = el.style.minHeight = `${h}px` }
   }
 
   function forget(el) {
@@ -373,6 +375,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
 
   // ---- turns -------------------------------------------------------------------------------
   let busy = false
+  let told = false // whether the last turn changed or asked for anything
   const queue = []
   /** Runs one call into the module, then its patch and its effects. */
   function turn(call) {
@@ -383,6 +386,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   }
   function once(call) {
     const n = call() >>> 0
+    told = n > 1
     if (!n) return
     const held = new Map(feeds().map(f => [f, anchor(f)])), was = before()
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
@@ -390,6 +394,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     sight()
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
+    told ||= fx.length > 0
     for (const f of fx) { const [name] = typeof f === 'string' ? [f] : Object.keys(f); effects[name](f[name] ?? {}) }
   }
   const here = () => location.pathname + location.search + location.hash
@@ -483,6 +488,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     // Each step knows where it came from, so that closing something and going back are the same step.
     Go({ path, replace }) { if (path !== here()) replace ? history.replaceState(history.state, '', path) : history.pushState({ from: here() }, '', path) },
     Leave({ to }) { if (history.state?.from === to) history.back(); else if (to !== here()) history.pushState({ from: here() }, '', to) },
+    Visit({ href }) { open(href, '_blank', 'noopener,noreferrer') },
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
     Reload() { location.reload() },
     ...carry,
@@ -493,6 +499,12 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   const use = (target, event, s) => { const el = wants(target, event); if (el) act(el, event, s); return !!el }
 
   root.addEventListener('click', e => {
+    const link = e.target.closest('a')
+    if (link && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) {
+      const href = link.getAttribute('href') ?? ''
+      if (link._flags & FOREIGN || ours(href)) { e.preventDefault(); opener = link; tell({ Follow: { href } }) }
+      return
+    }
     const el = wants(e.target, PRESS)
     if (e.target.matches('dialog:modal') && !el) {
       const b = e.target.getBoundingClientRect()
@@ -522,14 +534,15 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   root.addEventListener('change', e => {
     if (e.target.type === 'file') { give(e.target, e.target.files); e.target.value = '' } else if (e.target._on >> SETTLE & 1) act(e.target, SETTLE, e.target.value)
   })
-  root.addEventListener('dblclick', e => use(e.target, TWICE))
+  // A finger's own double tap is told below, with less patience than a browser has.
+  root.addEventListener('dblclick', e => { if (Date.now() - tapped.at > 1000) use(e.target, TWICE) })
   root.addEventListener('paste', e => { if (e.clipboardData.files.length && give(taker(), e.clipboardData.files)) e.preventDefault() })
   root.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); taker()?.setAttribute('data-drop', '') } })
   root.addEventListener('dragleave', e => { if (!e.relatedTarget) taker()?.removeAttribute('data-drop') })
   root.addEventListener('drop', e => { if (e.dataTransfer.files.length) { e.preventDefault(); taker()?.removeAttribute('data-drop'); give(taker(), e.dataTransfer.files) } })
 
   // Menus of a message. The browser's own menu stays for selected text, links and fields.
-  let held = false, press = null, late = 0
+  let held = false, press = null, late = 0, tapped = { at: 0, x: 0, y: 0 }
   const context = (target, at) => {
     const el = wants(target, CONTEXT)
     if (!el) return false
@@ -548,7 +561,15 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   }, true)
   const letGo = () => { held = false; clearTimeout(press?.timer); press = null }
   addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > 10) { clearTimeout(press.timer); press = null } }, true)
-  addEventListener('pointerup', letGo, true)
+  addEventListener('pointerup', e => {
+    if (e.pointerType === 'touch' && press) {
+      const now = Date.now(), again = now - tapped.at <= 300 && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) <= 30
+      // What the double tap brings can stand under the finger before its click arrives.
+      if (again && !e.target.closest('a,button,input,textarea') && use(e.target, TWICE, 'touch')) late = now
+      tapped = { at: again ? now - 301 : now, x: e.clientX, y: e.clientY }
+    }
+    letGo()
+  }, true)
   addEventListener('pointercancel', letGo, true)
   // The finger that opened a menu must not press what is now under it.
   addEventListener('click', e => { if (Date.now() - late < 400) { e.preventDefault(); e.stopPropagation(); late = 0 } }, true)
@@ -595,12 +616,15 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (el.role === 'menu' || layer?.role === 'menu') { if (inMenu(e, layer, el)) e.preventDefault(); return }
     if (el.tagName === 'TEXTAREA' && !(e.ctrlKey || e.metaKey || e.altKey)) {
       // On a phone Enter breaks the line and the button sends.
-      if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); el.form?.requestSubmit(); return }
+      if (e.key === 'ArrowUp' && !el.value && el._on >> KEY & 1) { e.preventDefault(); act(el, KEY, e.key); return }
+      if (e.key === 'Enter' && !e.shiftKey && !(el._flags & BREAKS) && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); el.form?.requestSubmit(); return }
       if (e.key === 'Escape' && use(el, CANCEL)) { e.preventDefault(); return }
     }
     if (!layer && shortcut(e)) { e.preventDefault(); return }
     if (writes(el) || e.ctrlKey || e.metaKey || e.altKey) return
-    if (inList(e, el)) e.preventDefault()
+    if (inList(e, el)) { e.preventDefault(); return }
+    // Whoever starts to type means the message.
+    if (e.key.length === 1 && e.key !== ' ' && !layer && !coarse.matches) effects.Write()
   })
   function inMenu(e, menu, el) {
     const items = [...menu.querySelectorAll('button:not(:disabled)')], at = items.indexOf(el)
@@ -637,7 +661,14 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       return true
     }
     if (el.tagName === 'ARTICLE' && e.key === 'Enter') return context(el, null)
-    if (e.key.length === 1 && e.key !== ' ' || e.key === 'Delete') if (el.matches?.('article,button,a') && use(el, KEY, e.key)) return true
+    const near = el.closest?.('article')
+    if (e.key === 'Escape' && near) { if (el === near) effects.Write(); else near.focus(); return true }
+    const erases = e.key === 'Delete' || e.key === 'Backspace'
+    if (el === near && (e.key.length === 1 && e.key !== ' ' || erases) && near._on >> KEY & 1) {
+      opener = near
+      act(near, KEY, erases ? e.shiftKey ? 'Shift+Delete' : 'Delete' : e.key)
+      if (told || erases) return true
+    }
     const feed = el.closest?.('[role=feed]'), nav = el.closest?.('nav,ul[aria-label]')
     const list = feed ?? nav
     if (!list || e.shiftKey && e.key !== 'F10') return false

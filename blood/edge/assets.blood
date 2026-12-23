@@ -27,6 +27,12 @@ pub fn Assets.load(folder: str) -> Assets needs { std.sys.Fs } fails { std.sys.I
     a
 }
 
+/// Adds a file that the program itself holds.
+pub fn Assets.add(mut a: Assets, path: str, text: str) {
+    a.by_path.insert(path.clone(), a.all.len())
+    a.all.push(prepare(Raw { path: path.clone(), bytes: std.bytes.of_str(text) }, [], a.stamp))
+}
+
 /// Belongs to one build and is only ever loaded by its page.
 priv fn is_built(path: str) -> bool {
     if path == "/sw.js" { return false }

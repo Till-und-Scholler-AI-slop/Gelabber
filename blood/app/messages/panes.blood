@@ -1,0 +1,170 @@
+/// Dialogs, the viewer and the list of pinned messages.
+namespace app.messages
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.reactors is .Some(r) { reactors(c, r, mut b) }
+    if s.forward is .Some(f) { forwarding(s, c, f, mut b) }
+    if s.leaving is .Some(l) { leaving(c, l.0, l.1, mut b) }
+    if s.picture is .Some(f) { viewer(c, f, mut b) }
+}
+
+fn viewer(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+    let on = b.on(.Dismiss, Msg.ClosePicture)
+    let name = lang.messages.picture(c.language, f.name)
+    b.enter(view.Node { kind: .Dialog, look: "viewer", key: 6, label: name.clone(), on: [on] })
+    b.el(.Row, "viewer-head") { mut b =>
+        b.words(.Para, "viewer-name", f.name)
+        b.enter(view.Node { kind: .Link, look: "viewer-button", href: address(f), label: c.t(lang.messages.DOWNLOAD) })
+        kit.icon(mut b, "download", 20)
+        b.leave()
+        let close = b.on(.Press, Msg.ClosePicture)
+        b.enter(view.Node { kind: .Button, look: "viewer-button", label: c.t(lang.CLOSE), on: [close] })
+        kit.icon(mut b, "close", 20)
+        b.leave()
+    }
+    b.leaf(view.Node { kind: .Image, look: "viewer-image", href: address(f), label: move name, w: f.width.to_u32(), h: f.height.to_u32() })
+    b.leave()
+}
+
+/// Who reacted, one tab for each emoji. Moderators take reactions away here.
+fn reactors(c: app.base.Core, r: Reactors, mut b: view.Build<Msg>) {
+    let m = message(c, r.id)
+    kit.dialog(mut b, c.shape is .Phone, c.t(lang.messages.WHO_REACTED), Msg.CloseReactors) { mut b =>
+        let list: Vec<model.Message.Reaction> = match m { .Some(x) => x.reactions.clone(), .None => [] }
+        b.enter(view.Node { kind: .Tabs, look: "reactions", label: c.t(lang.messages.REACTIONS) })
+        for x in list {
+            let on = b.on(.Press, Msg.Reactors { id: r.id, emoji: x.emoji.clone() })
+            let here = x.emoji == r.emoji
+            b.enter(view.Node { kind: .Tab, look: if here { "reaction-mine" } else { "reaction" }, key: view.key_of(x.emoji), flags: if here { view.CHECKED } else { 0 }, label: lang.messages.reaction(c.language, emoji_name(c, x.emoji), x.count), on: [on] })
+            app.text.emoji(mut b, x.emoji)
+            b.words(.Para, "reaction-count", "${x.count}")
+            b.leave()
+        }
+        b.leave()
+        let judge = m is .Some(x) && c.may(x.room, .TakeReaction { yours: false })
+        if r.people is .Some(people) {
+            b.el(.List, "reactors") { mut b =>
+                for u in people {
+                    b.enter(view.Node { kind: .Item, look: "reactor", key: u.n.to_u64() })
+                    kit.avatar(mut b, c.person(u), u.n, 32)
+                    b.words(.Para, "file-name", c.person(u))
+                    if u == c.me || judge {
+                        let msg = if u == c.me { Msg.React { id: r.id, emoji: r.emoji.clone() } } else { Msg.TakeOff { id: r.id, emoji: r.emoji.clone(), user: u } }
+                        kit.button(mut b, kit.Button { label: lang.messages.take_off(c.language, c.person(u)), tone: .Bare, icon: "close", words: false, small: true }, move msg)
+                    }
+                    b.leave()
+                }
+            }
+        } else { b.words(.Status, "state-text", c.t(lang.LOADING)) }
+        if judge && r.people.is_some() {
+            kit.button(mut b, kit.Button { label: c.t(lang.messages.CLEAR_REACTION), tone: .Bare, icon: "delete", small: true }, Msg.ClearReaction { id: r.id, emoji: r.emoji.clone() })
+        }
+        b.el(.Row, "dialog-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.CLOSE) }, Msg.CloseReactors) }
+    }
+}
+
+/// Where a message can go: rooms of text in which this person may write.
+fn targets(c: app.base.Core, find: str) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    let want = std.text.lower(find.trim())
+    for r in c.rooms {
+        if r.kind is .Forum || !may_write(c, r.id) { continue }
+        if want.is_empty() || std.text.lower(place_name(c, r)).contains(want) { out.push(r.clone()) }
+    }
+    out
+}
+
+fn place_name(c: app.base.Core, r: model.Room) -> str {
+    if r.server is .Some(s) && c.server_at(s) is .Some(x) { "#${r.name} · ${x.name}" } else { "#${r.name}" }
+}
+
+fn forwarding(s: State, c: app.base.Core, f: Forwarding, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    kit.dialog(mut b, phone, c.t(lang.messages.FORWARD_TITLE), Msg.CloseForward) { mut b =>
+        if message(c, f.id) is .Some(m) { b.words(.Para, "dialog-quote", if m.text.is_empty() { lang.messages.files(c.language, m.files.len()) } else { mark.short_lines(m.text, c) }) }
+        let on: Vec<view.On> = [b.on(.Input, Msg.ForwardFind { text: "" })]
+        let clear: Vec<view.On> = [b.on(.Press, Msg.ForwardFind { text: "" })]
+        kit.search_on(mut b, kit.Search { label: c.t(lang.messages.FIND_PLACE), value: f.find.clone() }, on, clear)
+        let list = targets(c, f.find)
+        b.enter(view.Node { kind: .Group, look: "targets", label: c.t(lang.messages.PLACES) })
+        for r in list {
+            let picked = f.to.contains(r.id)
+            let state: Option<str> = .None
+            for i in 0..f.state.len() {
+                if f.to[i] != r.id { continue }
+                state = match f.state[i] {
+                    .Going => .Some(c.t(lang.messages.SENDING))
+                    .Done => .Some(c.t(lang.messages.SENT))
+                    .Failed(why) => .Some("${c.t(lang.messages.NOT_SENT)}. ${c.why(why)}")
+                    .NoteFailed(why) => .Some("${c.t(lang.messages.NOTE_NOT_SENT)} ${c.why(why)}")
+                }
+            }
+            kit.check(mut b, kit.Check { label: place_name(c, r), hint: state ?? "", on: picked, key: r.id.n.to_u64(), flags: if !picked && f.to.len() >= model.FORWARD_MOST { view.DISABLED } else { 0 } }, Msg.ForwardTo(r.id))
+        }
+        if list.is_empty() { b.words(.Para, "state-text", c.t(lang.kit.NOTHING)) }
+        b.leave()
+        kit.field(mut b, kit.Field { label: c.t(lang.messages.COMMENT), value: f.note.clone(), limit: model.MESSAGE_TEXT_MOST, lines: true }, Msg.ForwardNote { text: "" })
+        let going = f.state.any({ x => x is .Going })
+        let flags = if f.to.is_empty() || kit.count(f.note) > model.MESSAGE_TEXT_MOST { view.DISABLED } else if going { view.BUSY } else { 0 }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.CloseForward, kit.Button { label: c.t(lang.messages.FORWARD), tone: .Main, flags }, Msg.ForwardSend)
+    }
+}
+
+/// The question before a link that leads away. The part that says whose page it is stands out.
+fn leaving(c: app.base.Core, href: str, trusts: bool, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    let host = host_of(href) ?? ""
+    kit.dialog(mut b, phone, c.t(lang.messages.LEAVE_TITLE), Msg.Stay) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.messages.LEAVE_TEXT))
+        b.enter(view.Node { kind: .Para, look: "leave-address" })
+        let at = std.text.lower(href).find(host) catch { NotFound { .. } => 0 }
+        b.run(href[0..at])
+        b.words(.Strong, "leave-host", href[at..at + host.len()])
+        b.run(href[at + host.len()..href.len()])
+        b.leave()
+        kit.check(mut b, kit.Check { label: lang.messages.trust(c.language, host), on: trusts }, Msg.Trust)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Stay, kit.Button { label: c.t(lang.messages.OPEN_PAGE), tone: .Main }, Msg.Leave)
+    }
+}
+
+/// The button in the head of a conversation.
+pub fn draw_actions(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(room) = c.room else { return }
+    let new = match c.histories.get_view(room) { .Some(h) => h.new_pin, .None => false }
+    b.el(.Row, "pins-button") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(if new { lang.messages.PINS_NEW } else { lang.messages.PINS }), tone: .Bare, icon: "pin", words: false, flags: if c.side == .Some(.Pins) { view.EXPANDED } else { 0 } }, Msg.Pins)
+        if new { b.leaf(view.Node { kind: .Col, look: "pins-dot", flags: view.QUIET }) }
+    }
+}
+
+/// The pinned messages of the open room, the newest pin first.
+pub fn draw_pins(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(p) = s.pins else { return }
+    if p.failed is .Some(r) {
+        b.el(.Col, "state") { mut b =>
+            kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))
+            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.LoadPins)
+        }
+    } else if p.rows is .Some(rows) {
+        if rows.is_empty() { b.el(.Col, "state") { mut b => kit.message(mut b, "pin", c.t(lang.messages.NO_PINS), c.t(lang.messages.NO_PINS_TEXT)) } }
+        b.el(.List, "pins-list") { mut b => for m in rows { pinned(c, m, mut b) } }
+    } else { kit.skeleton(mut b, 4, true) }
+}
+
+fn pinned(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Item, look: "pinned", key: m.id.n.to_u64() })
+    b.el(.Row, "message-head") { mut b =>
+        b.words(.Para, "message-name", c.person(m.author))
+        let at = lang.Moment.at(m.made_ms, c.zone_min)
+        b.enter(view.Node { kind: .Time, look: "message-time", label: at.full(c.language) })
+        b.run(at.day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min)))
+        b.leave()
+    }
+    if !m.text.is_empty() { b.words(.Para, "pinned-text", mark.short_lines(m.text, c)) }
+    if !m.files.is_empty() { b.words(.Para, "file-size", lang.messages.files(c.language, m.files.len())) }
+    b.el(.Row, "message-again") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.messages.SHOW), small: true }, Msg.Jump { to: m.id, from: .None })
+        if c.may(m.room, .Pin) { kit.button(mut b, kit.Button { label: c.t(lang.messages.UNPIN), small: true, words: false, icon: "close", tone: .Bare }, Msg.Unpin(m.id)) }
+    }
+    b.leave()
+}

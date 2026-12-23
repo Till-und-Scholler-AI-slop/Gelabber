@@ -154,6 +154,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.shell.own_looks() { out.push(l.clone()) }
     for l in app.accounts.looks() { out.push(l.clone()) }
     for l in app.servers.looks() { out.push(l.clone()) }
+    for l in app.text.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
     for l in app.notify.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }

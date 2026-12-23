@@ -29,6 +29,7 @@ fn App.show(mut a: App) {
     }
     a.build.tree.tongue = if a.s.core.language is .German { 0 } else { 1 }
     a.build.tree.phone = a.s.core.shape is .Phone
+    for w in a.s.core.wants { if w is .Layer { key } && a.build.tree.open_now.place(key) is .None { a.build.tree.open_now.act<Msg>(.Open { key, keep: 0 }, "") } }
     a.build.begin()
     draw(a.s, mut a.build)
     // A row has to be mounted before anybody can scroll to it.
@@ -51,6 +52,7 @@ fn App.want(mut a: App) {
             .Focus { mark } => (a.screen.root.marked(mark), true)
             .Sight { mark } => (a.screen.root.marked(mark), false)
             .Row { list, row } => (row_of(a.screen.root, list, row), false)
+            .Layer { .. } => continue
         }
         if id == 0 { continue }
         a.s.core.fx.push(if focus { .Focus { node: id } } else { .Sight { node: id } })
@@ -123,7 +125,13 @@ pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool 
     if acts.is_empty() { return false }
     // First what is open, so that a subject that opens or closes something has the last word.
     for x in acts { a.build.tree.open_now.act(x, text) }
-    for x in acts { if x is .Tell(m) { update(mut a.s, m.clone()) } }
+    for x in acts {
+        match x {
+            .Tell(m) => update(mut a.s, m.clone())
+            .Copy { text } => a.s.core.to_clipboard(text.clone())
+            _ => {}
+        }
+    }
     a.show()
     true
 }

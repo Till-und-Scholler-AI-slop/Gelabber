@@ -16,6 +16,8 @@ pub enum Input {
     Sized { width: i64, coarse: bool, dark: bool }
     /// The person went to another address: back, forward, a link of the app.
     Went { path: str }
+    /// Somebody pressed a link, and not to have it in a window of its own.
+    Follow { href: str }
     /// The computer found or lost its network.
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
@@ -90,6 +92,8 @@ pub enum Fx {
     Announce { text: str, now: bool }
     /// Another address in the bar of the browser. `replace` leaves no step to go back to.
     Go { path: str, replace: bool }
+    /// Opens an address outside of the app.
+    Visit { href: str }
     /// Back to the address `to`: one step back in the history if that is what stands there, and otherwise
     /// a new step. The client shows it already.
     Leave { to: str }

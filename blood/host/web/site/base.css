@@ -37,12 +37,15 @@ form > div > textarea:focus-visible { outline: none }
 /* Text of a message */
 a { color: var(--lr-accent-text); text-underline-offset: 2px }
 a:not([class]) { overflow-wrap: anywhere }
-a[class] { text-decoration: none; color: inherit }
+a:where([class]) { text-decoration: none; color: inherit }
 strong { font-weight: 600 }
 code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .9em }
 code { background: var(--lr-field); border-radius: 4px; padding: 1px 4px }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; width: fit-content }
 blockquote { display: flex; flex-direction: column; border-inline-start: 3px solid var(--lr-outline) }
+.spoiler { background: var(--lr-field); border-radius: 4px }
+.spoiler:not([data-shown]) { background: var(--lr-muted); color: transparent; cursor: pointer }
+.spoiler:not([data-shown]) * { visibility: hidden }
 article ul { display: block; list-style: disc }
 article li { display: list-item }
 
@@ -108,7 +111,8 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
 @media (pointer: coarse) {
   /* `#_` only lifts these rules over the looks. */
   :is(button, label, #_) { min-height: 44px }
-  :is(.chip-x, .chip-choice, #_) { min-height: 32px }
+  :is(.chip-x, .chip-choice, .reaction, .reaction-mine, .reaction-add, #_) { min-height: 32px }
+  :is(.spoiler, .mention, #_) { min-height: 0 }
   input[type=range] { height: 44px !important }
   :is(.icon-button, .icon-button-sm, .icon-button-main, #_) { min-width: 44px }
   .message-tools { display: none }

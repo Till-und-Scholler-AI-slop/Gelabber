@@ -140,14 +140,14 @@ test "what is typed goes to where the caret stands" {
 
 test "the menu of a message works with the arrow keys and gives the focus back" {
     let t = win("menu", 1280.0, 800.0)
-    assert t.focused() == "Bearbeiten"
-    t.key(.Down)
-    assert t.focused() == "Text kopieren"
-    t.key(.Down)
-    t.key(.Down)
-    assert t.focused() == "Bearbeiten"
+    assert t.focused() == "Mit Daumen hoch reagieren"
     t.key(.End)
     assert t.focused() == "Löschen"
+    t.key(.Up)
+    assert t.focused() == "Link kopieren"
+    t.key(.Down)
+    t.key(.Down)
+    assert t.focused() == "Antworten"
     t.key(.Escape)
     assert t.find("button", "Löschen") is .None
     assert t.focused() == BOX
@@ -222,11 +222,14 @@ test "at sign-in the fields take what is typed, Tab goes on and Enter sends" {
     assert t.find("button", "Dein Konto").is_some()
 }
 
-test "a link opens in the browser of the system" {
+test "a link that somebody wrote asks first, then opens in the browser of the system" {
     let t = win("talk", 1280.0, 800.0)
     t.wheel(600.0, 300.0, -600.0)
     t.click("button", "https://bahn.example/see")
-    assert t.s.asks == [host.desk.Ask.Browse { href: "https://bahn.example/see" }]
+    let see = host.desk.Ask.Browse { href: "https://bahn.example/see" }
+    assert !t.s.asks.contains(see)
+    t.click("button", "Seite öffnen")
+    assert t.s.asks.contains(see)
 }
 
 test "a narrow window shows one pane at a time" {
