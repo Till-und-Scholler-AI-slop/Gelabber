@@ -169,6 +169,7 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
             l.seen = .Some(model.Seen { session, seq })
             out.push(.Event(move event))
         }
+        .Passing { event } => out.push(.Event(move event))
     }
 }
 

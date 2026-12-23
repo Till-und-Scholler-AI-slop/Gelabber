@@ -9,7 +9,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.live.setup_tables())
     all.push(srv.live.tables())
     all.push(srv.accounts.tables())
-    all.push(srv.messages.tables())
+    all.push(srv.post.tables())
     all.push(srv.servers.invite_tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())

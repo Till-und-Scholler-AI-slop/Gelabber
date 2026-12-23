@@ -1,0 +1,103 @@
+/// What the client knows about the rights on each server. It asks `pkg rights` with the same values
+/// as the server, so what a screen offers is what the server will do.
+namespace app.base
+
+pub struct Seat { member: model.Member, is: rights.Member }
+
+pub struct Realm {
+    server: model.Server
+    board: model.Board
+    law: rights.Server
+    members: Map<model.Id<model.User>, Seat> = Map.new()
+    /// Of the person themselves, and for a moderator of everybody.
+    holds: Vec<model.Hold> = []
+}
+
+fn Realm.of(s: model.Server, b: model.Board) -> Realm { Realm { server: s.clone(), board: b.clone(), law: rights.Server.of(s, b) } }
+
+fn Realm.hold(r: Realm, user: model.Id<model.User>) -> model.Hold {
+    for h in r.holds { if h.user == user { return h.clone() } }
+    model.Hold { user }
+}
+
+fn Realm.seat(mut r: Realm, m: model.Member, bot: bool) {
+    let is = r.law.member_of(m, r.hold(m.user), bot)
+    r.members.insert(m.user, Seat { member: m.clone(), is })
+}
+
+fn Core.is_bot(c: Core, user: model.Id<model.User>) -> bool { match c.people.get_view(user) { .Some(u) => u.bot, .None => false } }
+
+/// Takes in the members of a server that has just come.
+fn Core.found(mut c: Core, s: model.Server, b: model.Board, m: model.Server.Members) {
+    let r = Realm.of(s, b)
+    r.holds = m.holds.clone()
+    for x in m.members { r.seat(x, c.is_bot(x.user)) }
+    c.realms.insert(s.id, move r)
+    c.rev += 1
+}
+
+/// Changes a realm and works out everybody's rights anew.
+fn Core.rejudge(mut c: Core, id: model.Id<model.Server>, change: (mut Realm) -> ()) {
+    let .Some(r) = c.realms.remove(id) else { return }
+    change(mut r)
+    r.law = rights.Server.of(r.server, r.board)
+    let old = std.mem.replace(mut r.members, Map.new())
+    for s in old.values_view() { r.seat(s.member, c.is_bot(s.member.user)) }
+    c.realms.insert(id, move r)
+    c.rev += 1
+}
+
+fn Core.put_seat(mut c: Core, id: model.Id<model.Server>, m: model.Member) {
+    let bot = c.is_bot(m.user)
+    let _ = c.realms.modify(id, { mut r => r.seat(m, bot) })
+    c.rev += 1
+}
+
+/// What the person themselves is on a server.
+pub fn Core.mine(c: Core, server: model.Id<model.Server>) -> Option<rights.Member> { c.seat(server, c.me) }
+
+pub fn Core.seat(c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<rights.Member> {
+    let .Some(r) = c.realms.get_view(server) else { return .None }
+    let .Some(s) = r.members.get_view(user) else { return .None }
+    .Some(s.is.clone())
+}
+
+pub fn Core.member(c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<model.Member> {
+    let .Some(r) = c.realms.get_view(server) else { return .None }
+    let .Some(s) = r.members.get_view(user) else { return .None }
+    .Some(s.member.clone())
+}
+
+pub fn Core.members_of(c: Core, server: model.Id<model.Server>) -> Vec<model.Id<model.User>> {
+    let .Some(r) = c.realms.get_view(server) else { return [] }
+    r.members.keys_view().to_vec()
+}
+
+/// Whether to offer something that is done with the whole server.
+pub fn Core.can(c: Core, server: model.Id<model.Server>, action: rights.ServerAction) -> bool {
+    let .Some(m) = c.mine(server) else { return false }
+    let done = try m.check(action, c.now_ms)
+    done.is_ok()
+}
+
+/// What decides about the person in a room. The server names only rooms that they see.
+pub fn Core.access(c: Core, room: model.Id<model.Room>) -> rights.Access fails { model.Refusal } {
+    let .Some(r) = c.room_at(room) else { fail .Missing }
+    let .Some(server) = r.server else { fail .Missing }
+    let .Some(realm) = c.realms.get_view(server) else { fail .Missing }
+    let .Some(m) = c.mine(server) else { fail .Missing }
+    let forum: Option<model.Room> = if r.kind is .Post && r.parent is .Some(p) { c.room_at(p) } else { .None }
+    let rule = realm.law.room_of(forum ?? r)
+    let a = if r.kind is .Post { m.post_access(rule) } else { m.access(rule) }
+    a.sees = true
+    a
+}
+
+/// Whether to offer something in a room. `why_not` gives the reason to show instead.
+pub fn Core.may(c: Core, room: model.Id<model.Room>, action: rights.Action) -> bool { c.why_not(room, action) is .None }
+
+pub fn Core.why_not(c: Core, room: model.Id<model.Room>, action: rights.Action) -> Option<model.Refusal> {
+    let a = c.access(room) catch { no => return .Some(no) }
+    let done = try a.check(action, c.now_ms)
+    done.err()
+}

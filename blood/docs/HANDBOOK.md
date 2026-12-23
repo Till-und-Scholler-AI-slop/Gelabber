@@ -185,6 +185,8 @@ Linux tests start in a fresh container.
 - `view Vec<T>` given to a generic that wants `[T]` needs `.view_of()` (until 0.0.21, read).
 - A closure that ends a `for` or `if` header needs parentheses. Closures cannot sit in locals or fields.
 - Live layers are called `std.sys.Clock.Live`. `sql.sqlite.Memory` needs `std.sys.Clock` (new in 0.0.20, read).
+- `host effects require native execution`: a test with a `std.Tape` parameter runs in the VM, which has no SIMD, and
+  `mark` reaches SIMD through `std.url`. Use `verify.property(seed: 9, trials: 50) { mut t => ... }` instead; it runs natively.
 - `Map` and `Set` can be attacked with chosen keys; use `std.SecureMap` for input from the network (read).
 - `std.crypto` and `pkg/tls` are unaudited. TLS ends in a proxy or an audited C library (read).
 
@@ -257,18 +259,21 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
         .AddRoom { key, server, kind, name, parent } => .Yes(.Server(.Added(add_room(mut w, who, key, server, kind, name, parent)?)))
         ...
 // add_room, shortened
-srv.live.need(w, who, .Manage, .Server(server))?                              // 1. may they?
+let _ = srv.live.need_server(w, who, server, .ManageRooms)?                   // 1. may they?
 if store.made_before(who.user, key)? is .Some(made) { ... }    // 2. sent twice? The same answer, if `made` is one of yours
 let clean = model.Room.clean_name(kind, name)?                                // 3. is the input right?
 w.put_room(room)?                                                             // 4. write
 store.remember(who.user, key, room.id.n, srv.live.now_ms())?
-w.tell(.Server(server), .Server(.Room(room.clone())))                         // 5. tell the others
+w.tell(.Room(room), .Message(.New { ... }))                                    // 5. tell the others, see `World` below
 ```
 
 - **All or nothing.** `fail .Missing` takes back every write and every `tell` of the command. No cleaning up by hand.
-- **Rights** are asked in `srv/live/may.blood` only. `need` says `Missing` to people who may not even see the place.
-- **`World`** holds what everybody needs without a query (people, servers, rooms, members). Change it through `put_…` only, which
-  write the table too. What only you need, read from your table.
+- **Rights** are asked in `srv/live/may.blood` only: `need_room(w, who, room, .Write(...))` with a `rights.Action`, `need_server(w, who, server, .Manage)`
+  with a `rights.ServerAction`, `seat_of` for what `pkg rights` decides about two members. A `Denied(...)` says why not; what somebody may not even see is `Missing`.
+  `first_seen(access)` is the id at which a room begins for somebody without the right to read the history: every query of old messages asks it.
+- **`World`** holds what everybody needs without a query (people, servers with roles and members, rooms). Change it through `put_…`, `change_member` and `drop_…`
+  only, which write the table too. **Tell nobody of it:** after the command `srv/live/sync.blood` compares what each client knows with what it may see now, and sends
+  `Joined`, `Left`, `Room`, `RoomGone`, `Board`, `Arrived`, `Member`, `Departed`, `Holds`. `w.laws` goes up when rights may have changed. What only you need, read from your table.
 - **Slow work** (`jobs.Job`): answer `.Later(job)`. Then the same command runs again from its first line with `w.job_done()`
   filled, because the world may have changed. `.ChangePassword` in `srv/accounts/accounts.blood` shows it.
 - **How often:** `w.limit("report", "${who.user.n}", Rate { most: 5, per_ms: HOUR_MS })?` counts and refuses with the wait. Before somebody
@@ -320,6 +325,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {        
 ```
 
 - **`Core`** holds what every subject may read: people, servers, rooms, histories. It hears an event before the subjects do.
+- **What to offer** is asked with the server's own rules: `c.may(room, .Pin)`, `c.why_not(room, .Write(...))` for the reason, `c.can(server, .Invite)`, `c.mine(server)`.
   Everything for the outside goes through it: `ask` (sent once, also after an interruption), `say`, `save`, `fx`.
 - **Look:** parts from `kit` first, else a `kit.Look` in `look.blood` with sizes and colours of `kit` only. Both hosts read it.
 - **Names:** every control needs a `label`. Tests, `tools/shot` and screen readers find it by that name.

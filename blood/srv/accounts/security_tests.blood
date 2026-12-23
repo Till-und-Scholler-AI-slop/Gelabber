@@ -423,8 +423,8 @@ test "half ACC-112 ACC-114 ACC-115 ACC-117 a deleted account waits, is out of si
         s.world.put_member(server, s.till.user, 0)?
         let go = model.Account.Command.Delete { proof: proof("right horse"), email: "", keep_messages: true }
         assert command(mut s, me, go.clone()) == .Err(.Account(.Owner { servers: [server] }))
-        s.world.put_server(model.Server { id: server, name: "Mine", owner: s.till.user })?
         let till = s.till.clone()
+        s.world.act<()>(.None) { mut w => w.put_server(model.Server { id: server, name: "Mine", owner: till.user })? }?
         let _ = s.heard(till)?
         assert command(mut s, me, go) == .Ok(.Done)
         assert s.heard(till)? == [model.Event.Account(.Changed(model.User { id: me.user, name: "Anna", username: "anna", state: .Resting }))]
@@ -461,7 +461,9 @@ test "a new name is seen by everybody who shares a server" {
         let till = s.till.clone()
         let eva = s.eva.clone()
         let .Some(me) = who(s.world, anna(mut s))? else { assert false }
-        s.world.put_member(s.server, me.user, 0)?
+        let home = s.server
+        s.world.act<()>(.None) { mut w => w.put_member(home, me.user, 0)? }?
+        let _ = (s.heard(till)?, s.heard(eva)?)
         assert command(mut s, me, .Rename { name: " Anna B " }) == .Ok(.Done)
         let event = model.Event.Account(.Changed(model.User { id: me.user, name: "Anna B", username: "anna" }))
         assert s.heard(till)? == [event] && s.heard(eva)?.is_empty()
