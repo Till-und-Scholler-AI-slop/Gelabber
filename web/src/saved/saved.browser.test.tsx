@@ -231,6 +231,7 @@ describe("an account's conversations", () => {
     join_request_prompt: null,
     join_message_required: false,
     needs_rules: false,
+    rail_folder: null,
     categories: [],
     channels: channels.map((channel) => ({
       id: "c1",
@@ -243,6 +244,7 @@ describe("an account's conversations", () => {
       role_ids: [],
       user_limit: null,
       audio_quality: "standard",
+      topic: null,
       ...channel,
     })),
     members: [],

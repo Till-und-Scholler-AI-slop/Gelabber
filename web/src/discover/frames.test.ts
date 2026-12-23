@@ -46,6 +46,7 @@ const server = (id: string, name: string): Server => ({
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id,
   name,
   owner_id: "owner",

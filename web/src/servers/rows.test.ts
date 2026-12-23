@@ -25,6 +25,7 @@ const server: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Team",
   owner_id: "u1",
@@ -85,6 +86,7 @@ function channel(
     role_ids: [],
     user_limit: null,
     audio_quality: "standard",
+    topic: null,
   };
 }
 

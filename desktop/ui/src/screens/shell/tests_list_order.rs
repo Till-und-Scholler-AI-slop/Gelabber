@@ -440,17 +440,3 @@ fn a_member_without_the_right_moves_nothing() {
     let (api, _) = listed_server(member_workspace);
     offers_no_moves(&api, "Benachrichtigen bei");
 }
-
-/// A v0.30 server keeps no order (remove in v0.32).
-#[test]
-fn an_old_server_offers_no_moves() {
-    let _config = TempConfig::new("list-old-server");
-    let (api, kept) = listed_server(workspace);
-    let mut server = kept.lock();
-    server
-        .as_object_mut()
-        .expect("a server")
-        .remove("rail_folder");
-    drop(server);
-    offers_no_moves(&api, "Kanal bearbeiten");
-}

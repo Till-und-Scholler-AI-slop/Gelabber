@@ -96,13 +96,8 @@ fn a_refused_move_goes_back() {
 }
 
 #[test]
-fn nothing_moves_past_the_end_or_on_an_old_server() {
-    let mut detail = server_of(LINE);
-    let client = client("http://127.0.0.1:9", detail.clone());
+fn nothing_moves_past_the_end() {
+    let client = client("http://127.0.0.1:9", server_of(LINE));
     assert!(!down(&client, ListRow::Category(id("Y"))));
-    // A v0.30 server sends no `rail_folder` (remove in v0.32).
-    detail.server.rail_folder = None;
-    client.write(|s| s.server_details.insert(SERVER, detail));
-    assert!(!down(&client, ListRow::Channel(id("t"))));
     assert_eq!(shown(&client), LINE);
 }

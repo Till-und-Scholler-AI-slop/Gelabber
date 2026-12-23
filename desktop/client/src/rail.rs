@@ -77,7 +77,7 @@ impl RailLayout {
     pub fn of(servers: &[Server]) -> Self {
         let mut items: Vec<RailItem> = Vec::new();
         for server in servers {
-            let Some(own) = server.rail_folder.clone().flatten() else {
+            let Some(own) = server.rail_folder.clone() else {
                 items.push(RailItem::Server(server.id));
                 continue;
             };
@@ -280,12 +280,6 @@ impl Http {
 }
 
 impl State {
-    /// Whether the server keeps an arrangement: a v0.30 server does not
-    /// (remove in v0.32).
-    pub fn arranges_rail(&self) -> bool {
-        self.servers.iter().any(|s| s.rail_folder.is_some())
-    }
-
     pub fn rail_layout(&self) -> RailLayout {
         RailLayout::of(&self.servers)
     }
@@ -297,7 +291,7 @@ impl State {
         let mut take = |id: Uuid, folder: Option<&RailFolder>| {
             if let Some(at) = rest.iter().position(|s| s.id == id) {
                 let mut server = rest.remove(at);
-                server.rail_folder = Some(folder.cloned());
+                server.rail_folder = folder.cloned();
                 self.servers.push(server);
             }
         };
@@ -310,7 +304,7 @@ impl State {
             }
         }
         for mut server in rest {
-            server.rail_folder = Some(None);
+            server.rail_folder = None;
             self.servers.push(server);
         }
     }
@@ -327,9 +321,6 @@ impl Client {
         change: impl FnOnce(&RailLayout) -> RailLayout,
     ) -> Option<RailLayout> {
         let (mut saved, layout, under_way, epoch) = self.write(|s| {
-            if !s.arranges_rail() {
-                return None;
-            }
             let before = s.rail_layout();
             let after = change(&before);
             if after == before {

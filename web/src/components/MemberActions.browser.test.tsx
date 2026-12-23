@@ -50,6 +50,7 @@ const HANDED_OVER: Server = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   afk_channel_id: null,
   afk_timeout_s: 900,
   blocked: false,

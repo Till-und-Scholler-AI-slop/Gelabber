@@ -104,6 +104,7 @@ describe("what the server hands over", () => {
       join_request_prompt: null,
       join_message_required: false,
       needs_rules: false,
+      rail_folder: null,
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -338,6 +339,7 @@ describe("everything a server sends, filled in", () => {
       join_request_prompt: null,
       join_message_required: false,
       needs_rules: false,
+      rail_folder: null,
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -370,6 +372,7 @@ describe("everything a server sends, filled in", () => {
           role_ids: ["r1"],
           user_limit: null,
           audio_quality: "standard",
+          topic: null,
         },
       ],
       members: [
@@ -411,13 +414,14 @@ describe("everything a server sends, filled in", () => {
     const banner = { banner_url: "/api/server-banners/s1/b", description: "" };
     expect(isServerDetail({ ...full, ...banner })).toBe(true);
     expect(isServerDetail({ ...full, description: null })).toBe(false);
-    // The folder on the account's rail (GEL-192): none from a v0.30 server.
+    // The folder on the account's rail (GEL-192).
     for (const [folder, ok] of [
       [null, true],
       [{ id: "f1", name: null, color: null }, true],
       [{ id: "f1", name: "Spiele", color: "teal" }, true],
       [{ id: "f1", name: "Spiele" }, false],
       ["f1", false],
+      [undefined, false],
     ])
       expect(isServerDetail({ ...full, rail_folder: folder })).toBe(ok);
     // The directory (GEL-168).

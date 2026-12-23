@@ -722,9 +722,8 @@ async fn a_category_mute_spares_channels_with_their_own_level(pool: PgPool) {
     assert_eq!(row(&mut b, &channel).await["muted"], false);
 }
 
-/// GEL-171: a v0.30 desktop app drops the whole list over a scope it does
-/// not know, so categories are listed apart. The server's own switches are
-/// no category's, and one the member does not see is not found.
+/// GEL-171: categories are listed apart. The server's own switches are no
+/// category's, and one the member does not see is not found.
 #[sqlx::test]
 async fn category_settings_are_listed_apart_and_need_sight(pool: PgPool) {
     let World {

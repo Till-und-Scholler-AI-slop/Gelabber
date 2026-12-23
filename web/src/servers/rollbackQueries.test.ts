@@ -81,6 +81,7 @@ const channel = (id: string, category_id: string | null = null): Channel => ({
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 });
 const server = (id: string, name = id): Server => ({
   default_notify_level: "all",
@@ -94,6 +95,7 @@ const server = (id: string, name = id): Server => ({
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id,
   name,
   owner_id: "lena",

@@ -28,12 +28,6 @@ import { serverKeys } from "./queries.ts";
 import { arranged, layoutOf, type RailLayout } from "./railLayout.ts";
 import type { Server } from "./types.ts";
 
-/** Whether the server keeps an arrangement: a v0.30 server does not
- * (remove in v0.32). */
-export function canArrange(servers: readonly Server[]): boolean {
-  return servers.some((server) => server.rail_folder !== undefined);
-}
-
 const railKey = (userId: string) => ["servers", "rail", userId];
 
 /** The newest layout that is still being written. */

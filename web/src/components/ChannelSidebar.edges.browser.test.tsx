@@ -52,6 +52,7 @@ const channel = (id: string): Channel => ({
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 });
 // 30 text channels, far more than the 300 px column holds.
 const long: ServerDetail = {
@@ -66,6 +67,7 @@ const long: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
