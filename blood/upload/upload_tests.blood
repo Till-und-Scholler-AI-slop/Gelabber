@@ -1,0 +1,204 @@
+namespace upload
+
+priv fn fixture(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("upload/fixtures/$name")? }
+
+priv fn holds(b: [u8], s: str) -> bool {
+    for i in 0..b.len() { if is_at(b, i, s) { return true } }
+    false
+}
+
+/// A picture of `w` by `h` whose left half is red and whose right half is blue.
+priv fn halves(w: u64, h: u64) -> image.Image {
+    let px: Vec<u8> = []
+    for _ in 0..h { for x in 0..w { for c in (if x * 2 < w { [250u8, 0, 0, 255] } else { [0u8, 0, 250, 255] }) { px.push(c) } } }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: px }
+}
+
+priv fn chunk(name: str, data: [u8]) -> Vec<u8> {
+    let body = std.bytes.Bytes.new()
+    body.push_str(name)
+    body.push_bytes(data)
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(data.len().to_u32())
+    out.push_bytes(body)
+    out.push_u32_be(std.hash.crc32(body))
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// What a camera writes: its name and that it was held upright.
+priv fn notes(turn: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    push_turn(mut out, turn)
+    out.push_str("SecretCam")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn join(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for p in parts { out.push_bytes(p) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "MSG-069 OPS-152 a photo loses camera, place and what lies behind it, and keeps its turn and its picture" {
+    provide { std.sys.Host } {
+        let b = fixture("photo.jpg")?
+        assert holds(b, "SecretCam")
+        let behind = join([b.clone(), b"SecretFilm"])
+        let got = take(behind, "image/jpeg")?
+        assert !holds(got.bytes, "SecretCam") && !holds(got.bytes, "SecretFilm")
+        assert jpeg_turn(got.bytes) == 6
+        // It was held sideways, so it is shown 80 wide and 120 high.
+        assert got.look.mime == "image/jpeg" && got.look.width == 80 && got.look.height == 120
+        let (before, after) = (image.decode(b, image.Caps.default())?, image.decode(got.bytes, image.Caps.default())?)
+        assert before.pixels == after.pixels
+        assert take(got.bytes, "image/jpeg")?.bytes == got.bytes
+    }
+}
+
+test "MSG-069 OPS-152 PNG, WebP and GIF lose notes, and keep turn, colours and movement" {
+    let png = image.png_encode(halves(6, 4))?
+    let end = png.len() - 12
+    let noted = join([png.view_of()[0..33].to_vec(), chunk("eXIf", notes(6)), chunk("tEXt", b"SecretCam"), chunk("gAMA", [0, 0, 177, 143]), png.view_of()[33..end].to_vec(), chunk("caBX", b"SecretCam"), png.view_of()[end..].to_vec()])
+    let got = take(noted, "image/png")?
+    assert !holds(got.bytes, "SecretCam") && holds(got.bytes, "gAMA") && png_turn(got.bytes) == 6
+    assert got.look.width == 4 && got.look.height == 6 && !got.look.moves
+    assert image.decode(got.bytes, image.Caps.default())?.pixels == halves(6, 4).pixels
+
+    let webp = image.webp_encode(halves(6, 4))?
+    let body = webp.view_of()[12..].to_vec()
+    let wide = std.bytes.Bytes.new()
+    wide.push_str("RIFF\0\0\0\0WEBPVP8X")
+    wide.push_u32_le(10)
+    for x in [12u8, 0, 0, 0, 5, 0, 0, 3, 0, 0] { wide.push_byte(x) }
+    wide.push_bytes(body)
+    for name in ["EXIF", "XMP "] {
+        let n = notes(8)
+        wide.push_str(name)
+        wide.push_u32_le(n.len().to_u32())
+        wide.push_bytes(n)
+        if n.len() % 2 == 1 { wide.push_byte(0) }
+    }
+    wide.put_u32_le(4, (wide.len() - 8).to_u32())
+    let clean = take(wide, "image/webp")?
+    assert !holds(clean.bytes, "SecretCam") && webp_turn(clean.bytes) == 8 && clean.look.width == 4
+    assert image.decode(clean.bytes, image.Caps.default())?.pixels == halves(6, 4).pixels
+}
+
+test "MSG-069 a moving GIF keeps its frames and that it repeats, and loses comments" {
+    provide { std.sys.Host } {
+        let b = fixture("moving.gif")?
+        let at = 13 + table_len(b, 10)?
+        let noted = join([b.view_of()[0..at].to_vec(), b"\x21\xfe\x09SecretCam\x00", b.view_of()[at..].to_vec()])
+        let got = take(noted, "image/gif")?
+        assert holds(noted, "SecretCam") && !holds(got.bytes, "SecretCam") && holds(got.bytes, "NETSCAPE2.0")
+        assert got.look.moves && got.bytes == b
+        assert !take(image.gif_encode(halves(6, 4))?, "image/gif")?.look.moves
+    }
+}
+
+test "MSG-069 OPS-152 HEIC and AVIF lose the notes and nothing else moves" {
+    provide { std.sys.Host } {
+        let b = fixture("photo.heic")?
+        assert holds(b, "SecretCam")
+        let got = take(b, "image/heic")?
+        assert !holds(got.bytes, "SecretCam") && got.bytes.len() == b.len()
+        assert got.look.mime == "image/heic" && got.look.width > 0 && got.look.height > 0
+        let avif = fixture("photo.avif")?
+        let clean = take(avif, "image/avif")?
+        assert clean.look.mime == "image/avif" && clean.bytes.len() == avif.len() && clean.look.width > 0
+        assert !holds(clean.bytes, "GPS") && !holds(clean.bytes, "rdf:RDF")
+    }
+}
+
+test "a film from a phone does not say where it was made" {
+    provide { std.sys.Host } {
+        let b = fixture("film.mp4")?
+        assert holds(b, "+52.52")
+        let got = take(b, "video/mp4")?
+        assert !holds(got.bytes, "+52.52") && got.bytes.len() == b.len()
+        assert got.look == Look { mime: "video/mp4", width: 64, height: 48 }
+        assert take(fixture("film.webm")?, "video/webm")?.look == Look { mime: "video/webm", width: 64, height: 48 }
+    }
+}
+
+test "MSG-068 OPS-155 a file is what its bytes say, and refused when it claims something else" {
+    let png = image.png_encode(halves(6, 4))?
+    let wrong: model.Refusal = .File(.NotWhatItSays)
+    assert (try take(b"<script>alert(1)</script>", "image/png")) is .Err(e) && e == wrong
+    assert (try take(b"MZ\x90\x00\x03", "video/mp4")) is .Err(e) && e == wrong
+    assert (try take(png, "application/pdf")) is .Err(e) && e == wrong
+    // A wrong ending does no harm: the bytes decide.
+    assert take(png, "image/jpeg")?.look.mime == "image/png"
+    for text in ["<svg xmlns='x'/>", "<html></html>", "hello", "ä"] { assert take(text, "image/svg+xml")?.look.mime == "text/plain" }
+    assert take(b"MZ\x90\x00\x03", "application/x-msdownload")?.look.mime == PLAIN
+    assert take(b"\x1a\x45\xdf\xa3\x01", "audio/webm;codecs=opus")?.look.mime == "audio/webm"
+    // A head without a body.
+    assert (try take(png.view_of()[0..20].to_vec(), "image/png")) is .Err(e) && e == wrong
+}
+
+test "MSG-068 a picture with too many points is refused by its head alone" {
+    for (w, h, fine) in [(16384u32, 4000u32, true), (16385, 10, false), (10, 16385, false), (8200, 8200, false)] {
+        let head = std.bytes.Bytes.new()
+        head.push_u32_be(w)
+        head.push_u32_be(h)
+        for x in [8u8, 6, 0, 0, 0] { head.push_byte(x) }
+        let b = join([b"\x89PNG\r\n\x1a\n", chunk("IHDR", head), chunk("IDAT", []), chunk("IEND", [])])
+        let got = try take(b, "image/png")
+        if fine { assert got is .Ok(t) && t.look.width == w.to_i64() && t.small.is_empty() } else { assert got is .Err(e) && e == .File(.TooManyPoints) }
+    }
+}
+
+test "MSG-072 OPS-153 a large picture gets versions of 400 and 800 as it is shown, and a colour" {
+    let b = image.jpeg_encode(halves(1200, 600), 90)?
+    let turned = join([b.view_of()[0..2].to_vec(), b"\xff\xe1\x00\x22Exif\x00\x00", notes(6).view_of()[0..26].to_vec(), b.view_of()[2..].to_vec()])
+    let got = take(turned, "image/jpeg")?
+    assert got.look.width == 600 && got.look.height == 1200 && got.small.len() == 2
+    let (small, large) = (image.decode(got.small[0], image.Caps.default())?, image.decode(got.small[1], image.Caps.default())?)
+    assert small.w == 200 && small.h == 400 && large.w == 400 && large.h == 800
+    // Turned to the right, the red left half is on top.
+    assert large.pixels[0] > 200 && large.pixels[2] < 60 && large.pixels[large.pixels.len() - 2] > 200
+    let .Some(colour) = got.look.colour else { fail Odd {} }
+    let red = colour >> 16
+    assert red > 110 && red < 140 && (colour & 255) > 110
+
+    // What is small already is shown itself, and what is clear stays clear.
+    assert take(image.png_encode(halves(400, 100))?, "image/png")?.small.is_empty()
+    let clear = halves(500, 100)
+    for i in 0..clear.pixels.len() / 8 { clear.pixels[i * 4 + 3] = 0 }
+    let one = take(image.png_encode(clear)?, "image/png")?
+    assert one.small.len() == 1
+    let back = image.decode(one.small[0], image.Caps.default())?
+    assert back.w == 400 && back.h == 80 && back.pixels[3] == 0 && back.pixels[back.pixels.len() - 1] == 255
+}
+
+test "a smaller version keeps the profile that says what its colours mean" {
+    let b = image.jpeg_encode(halves(500, 100), 90)?
+    let profile: Vec<u8> = b"\xff\xe2\x00\x13ICC_PROFILE\x00\x01\x01abc"
+    let got = take(join([b.view_of()[0..2].to_vec(), profile, b.view_of()[2..].to_vec()]), "image/jpeg")?
+    assert holds(got.bytes, "ICC_PROFILE") && holds(got.small[0], "ICC_PROFILE")
+    assert image.decode(got.small[0], image.Caps.default())?.w == 400
+}
+
+test "broken files stop nothing, and no photo that is kept still names the camera" (seed: u64) {
+    provide { std.sys.Host } {
+        let rolls = std.rand.stream_bytes(seed + 1, 4000)
+        let kept: u64 = 0
+        for round in 0..60u64 {
+            let r = rolls.view_of()[round * 64..round * 64 + 64]
+            let name = ["photo.jpg", "photo.heic", "photo.avif", "film.mp4", "film.webm", "moving.gif"][round % 6]
+            let b = fixture(name)?
+            for i in 0..(r[0] % 6).to_u64() + 1 {
+                // Most of what steers a file stands in its first part.
+                let at = little(r, 4 + i * 6, 4)? % (if i % 2 == 0 { std.num.min(b.len(), 700) } else { b.len() })
+                b[at] = r[8 + i * 6]
+            }
+            if r[1] % 4 == 0 { b.truncate(little(r, 2, 2)? % b.len() + 1) }
+            let got = try take(b, "")
+            if got is .Ok(taken) && taken.look.mime == "image/jpeg" {
+                kept += 1
+                assert !holds(taken.bytes, "SecretCam")
+            }
+        }
+        assert kept > 0
+    }
+}

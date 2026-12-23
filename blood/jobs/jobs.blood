@@ -20,7 +20,7 @@ pub enum Done {
     Hashed(str)
     Checked { stored: str, right: bool }
     Rehashed { stored: str, hash: Option<str> }
-    Kept(Look)
+    Kept(Kept)
     Refused(model.Refusal)
     /// None when the mail is with the mail server.
     Mailed(Option<Undelivered>)
@@ -42,7 +42,7 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, Outside } {
         .Keep { part, path, claimed } => {
             let got = try keep(part, path, claimed)
             match got {
-                .Ok(look) => .Kept(look)
+                .Ok(kept) => .Kept(kept)
                 .Err(no) => .Refused(no)
             }
         }

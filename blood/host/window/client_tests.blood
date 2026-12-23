@@ -1,8 +1,8 @@
 /// The client between the window and the network, without either.
 namespace host.window
 
-fn start(kept: Kept) -> Client {
-    let c = Client.new(host.net.Place { host: "chat.example.org", port: 443, secure: true }, kept.clone(), app.play.begin_wide(), 800.0, "/tmp/downloads")
+fn start(kept: Kept, token: str = "") -> Client {
+    let c = Client.new(host.net.Place { host: "chat.example.org", port: 443, secure: true }, kept.clone(), token, app.play.begin_wide(), 800.0, "/tmp/downloads")
     c.step(.Sized { w: 1280.0, h: 800.0 })
     c
 }
@@ -25,7 +25,7 @@ fn opened(c: Client) -> Vec<str> {
 }
 
 test "the session of the last time opens the connection, and news of an older connection is dropped" {
-    let c = start(Kept { address: "https://chat.example.org", token: "abc" })
+    let c = start(Kept { address: "https://chat.example.org" }, "abc")
     assert opened(c) == ["abc"]
     c.news(.Line { turn: 1, what: .Closed })
     assert c.alarms.len() == 1
@@ -47,7 +47,7 @@ test "the session of the last time opens the connection, and news of an older co
 test "a new session is kept on the disk and used from then on" {
     let c = start(Kept {})
     c.news(.Answer { tag: "x", status: 200, body: "", token: .Some("new") })
-    assert c.kept.token == "new" && c.tasks.contains(.Keep)
+    assert c.token == "new" && c.tasks.contains(.Session)
     c.news(.Line { turn: 1, what: .Closed })
     let tag = c.alarms[0].tag.clone()
     c.step(.Timer { tag }, 60_000)
@@ -55,18 +55,18 @@ test "a new session is kept on the disk and used from then on" {
 }
 
 test "what the state file holds comes back the same" {
-    let k = Kept { address: "https://chat.example.org", token: "abc", saved: [app.base.Saved { key: "look", value: "light" }] }
+    let k = Kept { address: "https://chat.example.org", logins: [Login { address: "https://chat.example.org", token: "abc" }], saved: [app.base.Saved { key: "look", value: "light" }] }
     assert std.json.decode<Kept>(std.json.encode<Kept>(k))? == k
 }
 
 test "a link to a file of our server is downloaded with the session, any other opens in the browser" {
-    let c = start(Kept { token: "abc" })
+    let c = start(Kept {}, "abc")
     c.step(.Open { href: "/api/files/7" })
-    assert c.orders.len() == 1 && c.orders[0] is .Download { href, token, folder } && href == "/api/files/7" && token == "abc" && folder == "/tmp/downloads"
-    c.news(.Downloaded { path: .None })
+    assert c.orders.len() == 1 && c.orders[0] is .Download { href, token, folder, goal } && goal is .Save && href == "/api/files/7" && token == "abc" && folder == "/tmp/downloads"
+    c.news(.Downloaded { path: .None, goal: .Save })
     assert c.app.screen.root.words().contains("Die Datei wurde nicht heruntergeladen")
-    c.news(.Downloaded { path: .Some("/tmp/downloads/a.txt") })
-    assert c.tasks.contains(.Reveal { path: "/tmp/downloads/a.txt" })
+    c.news(.Downloaded { path: .Some("/tmp/downloads/0/a.txt"), goal: .Save })
+    assert c.tasks.contains(.Save { path: "/tmp/downloads/0/a.txt" })
     c.step(.Open { href: "https://example.org/x" })
     assert c.orders.len() == 1 && c.tasks.contains(.Browse { href: "https://example.org/x" })
 }

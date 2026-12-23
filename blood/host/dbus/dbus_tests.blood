@@ -1,0 +1,61 @@
+namespace host.dbus
+
+fn a_call() -> Message {
+    let m = call("org.example.Bus", "/org/example", "org.example.Face", "Ask", [Value.text("Käse"), .U32(7), options([("a", .Bool(true)), ("b", .List { of: "s", items: [] })])])
+    m.serial = 5
+    m
+}
+
+test "a message is read as it was written" {
+    let m = a_call()
+    let b = m.write()
+    assert size_of(b.view_of())? == .Some(b.len())
+    assert Message.read(b.view_of())? == m
+    let deep = m.reply([.Struct([.I32(-2), .I64(-3), .U64(9), .F64(0.5), .Byte(1)]), .Bytes([1, 2, 3]), Value.any(.Struct([.U32(1), options([("label", Value.text("x"))]), .List { of: "v", items: [Value.any(.Signature("as"))] }])), .Path("/a")])
+    deep.serial = 6
+    assert Message.read(deep.write().view_of())? == deep
+    let no = m.refuse("org.example.No", "why")
+    no.serial = 7
+    assert Message.read(no.write().view_of())? == no
+}
+
+test "the first call of every program has the bytes that the specification asks for" {
+    let m = call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", [])
+    m.serial = 1
+    assert std.enc.hex_str(m.write().view_of()) == "6c01000100000000010000006d00000001016f00150000002f6f72672f667265656465736b746f702f4442757300000002017300140000006f72672e667265656465736b746f702e4442757300000000030173000500000048656c6c6f00000006017300140000006f72672e667265656465736b746f702e4442757300000000"
+}
+
+test "a list counts only its elements, and an empty one keeps its type" {
+    let w = Writer { out: std.bytes.Bytes.new() }
+    w.put(.List { of: "t", items: [.U64(1)] })
+    assert std.enc.hex_str(w.out.view_of()) == "08000000000000000100000000000000"
+    let r = Reader { data: copy_of(w.out.view_of()), at: 0 }
+    assert r.get("at", 0)? == Value.List { of: "t", items: [.U64(1)] }
+    let e = Writer { out: std.bytes.Bytes.new() }
+    e.put(.List { of: "(su)", items: [] })
+    assert std.enc.hex_str(e.out.view_of()) == "0000000000000000"
+}
+
+test "bytes that make no sense are refused and never read too far" {
+    let good = copy_of(a_call().write().view_of())
+    for i in 0..good.len() {
+        // Cut anywhere, and with every byte changed once.
+        let _ = try Message.read(good[..i])
+        let bad = good.clone()
+        bad[i] = bad[i] ^ 0xFF
+        let _ = try Message.read(bad)
+        let _ = try size_of(bad)
+    }
+    let bomb = "v"
+    let w = Writer { out: std.bytes.Bytes.new() }
+    for _ in 0..200 { w.type(bomb) }
+    let r = Reader { data: copy_of(w.out.view_of()), at: 0 }
+    assert (try r.get("v", 0)).is_err()
+}
+
+test "options are found by their name" {
+    let o = options([("handle", Value.text("x")), ("n", .U32(4))])
+    assert o.at("handle") is .Some(v) && v.str() == .Some("x")
+    assert Value.any(o.clone()).at("n") is .Some(n) && n.number() == .Some(4)
+    assert o.at("none") is .None
+}
