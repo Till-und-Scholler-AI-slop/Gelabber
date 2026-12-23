@@ -1,0 +1,105 @@
+/// Compares the list of functions (`docs/functions/*.tsv`) with the tests that name them.
+/// A test covers a function when its title starts with the function's id:
+/// `test "MSG-014 SRV-084 a member edits a message"`.
+namespace progress
+
+pub struct Function { pub id: str, pub surface: str, pub text: str }
+
+/// What the rewrite does with a function that gets no test of its own.
+@derive(Eq)
+pub enum Decision {
+    /// Covered by the tests of another function.
+    Merged { into: str }
+    /// It only existed because of how the old version was built.
+    Obsolete { why: str }
+    /// Built, but only a person or another machine can check it.
+    Manual { why: str }
+}
+
+pub struct Area { pub name: str, pub total: u64 = 0, pub tested: u64 = 0, pub decided: u64 = 0, pub open: Vec<str> = [] }
+
+/// The rows of one list. The first line is the header.
+pub fn functions(tsv: str) -> Vec<Function> {
+    let out: Vec<Function> = []
+    let first = true
+    for line in tsv.lines() {
+        if first {
+            first = false
+            continue
+        }
+        let cells = line.split("\t")
+        if cells.len() < 3 { continue }
+        out.push(Function { id: cells[0].clone(), surface: cells[1].clone(), text: cells[2].clone() })
+    }
+    out
+}
+
+/// True for `ACC-001`: three capital letters, a dash, three digits.
+pub fn is_id(word: str) -> bool {
+    if word.len() != 7 || word.byte(3) != '-' { return false }
+    for i in 0..3 {
+        let c = word.byte(i)
+        if c < 'A' || c > 'Z' { return false }
+        let d = word.byte(i + 4)
+        if d < '0' || d > '9' { return false }
+    }
+    true
+}
+
+/// The ids at the start of every test title in a Blood or JavaScript source.
+pub fn tested(source: str, mut into: Set<str>) {
+    for line in source.lines() {
+        let text = line.trim()
+        if !text.starts_with("test \"") && !text.starts_with("test('") { continue }
+        let title = text[6..text.len()].clone()
+        for word in title.split(" ") {
+            if !is_id(word) { break }
+            into.insert(word.clone())
+        }
+    }
+}
+
+/// `docs/functions/decisions.tsv`: id, `merged`, `obsolete` or `manual`, and the target or reason.
+pub fn decisions(tsv: str) -> Map<str, Decision> {
+    let out: Map<str, Decision> = Map.new()
+    for line in tsv.lines() {
+        let cells = line.split("\t")
+        if cells.len() < 3 || !is_id(cells[0]) { continue }
+        let what = cells[2].clone()
+        if cells[1] == "merged" {
+            out.insert(cells[0].clone(), .Merged(move what))
+        } else if cells[1] == "obsolete" {
+            out.insert(cells[0].clone(), .Obsolete(move what))
+        } else if cells[1] == "manual" {
+            out.insert(cells[0].clone(), .Manual(move what))
+        }
+    }
+    out
+}
+
+/// True when the function needs no further work: it has a test, a reason, or its target has one.
+fn is_decided(id: str, tested: Set<str>, decided: Map<str, Decision>) -> bool {
+    match decided.get_view(id) {
+        .None => false
+        .Some(d) => match d {
+            .Merged(into) => tested.contains(into)
+            .Obsolete(_) => true
+            .Manual(_) => true
+        }
+    }
+}
+
+pub fn area(name: str, all: Vec<Function>, tested: Set<str>, decided: Map<str, Decision>) -> Area {
+    let a = Area { name: name.clone() }
+    for f in all {
+        a.total += 1
+        if tested.contains(f.id) {
+            a.tested += 1
+        } else if is_decided(f.id, tested, decided) {
+            a.decided += 1
+        } else {
+            a.open.push("${f.id}  ${f.text}")
+        }
+    }
+    a
+}

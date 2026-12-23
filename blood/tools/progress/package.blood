@@ -1,0 +1,5 @@
+Package {
+    name: "progress"
+    entry: "progress.main"
+    caps: [.Fs, .Stdio, .Env]
+}
