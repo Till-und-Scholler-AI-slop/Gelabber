@@ -517,10 +517,15 @@ impl Dialog {
             self.save_picture(app, webhook, change);
         }
         let (submitted, cancelled) = output.inner;
+        // What is on its way happens anyway, and a new one's secret shows
+        // only with this answer: the dialog waits for it.
+        if pending {
+            return Next::Stay;
+        }
         if cancelled || output.close_requested {
             return Next::Close;
         }
-        if submitted && !pending {
+        if submitted {
             self.submit(app, webhook);
         }
         Next::Stay
@@ -726,6 +731,31 @@ mod tests {
             address(h).is_none()
         });
         wait_for_label(&mut harness, &format!("CI #allgemein · {ABOUT}"));
+    }
+
+    /// Closed meanwhile, the address would be lost: it never shows again.
+    #[test]
+    fn the_dialog_waits_for_the_address_of_a_webhook_on_its_way() {
+        let _config = TempConfig::new("server-webhooks-cancel");
+        let sent: Sent = Arc::default();
+        let api = api(&sent, Vec::new());
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "Dieser Server hat noch keine Webhooks.");
+        click_far(&mut harness, "Webhook erstellen");
+        wait_for(&mut harness, "the name's field", |h| {
+            h.query_all_by_label("Name")
+                .any(|n| n.accesskit_node().is_focused())
+        });
+        harness.event(egui::Event::Text("CI".into()));
+        harness.run_steps(2);
+        // The stand-in answers once it can note the request.
+        let held = sent.lock();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        drop(held);
+        wait_for(&mut harness, "the address", shows_address);
     }
 
     /// The switch falls back when the server refuses it; the name still

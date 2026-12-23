@@ -140,7 +140,8 @@ pub async fn active(
     Ok(())
 }
 
-/// A member's message was written in `channel_id` of the server.
+/// A member's message was written in `channel_id` of the server: for one in
+/// a post its forum, so that it still counts once the post is deleted.
 pub async fn message(
     conn: &mut PgConnection,
     server_id: Uuid,
@@ -243,13 +244,13 @@ async fn stats(
     .fetch_all(&state.db)
     .await?;
     let sums: HashMap<Uuid, ChannelSums> = sqlx::query_as::<_, ChannelSums>(concat!(
-        "SELECT COALESCE(c.parent_id, c.id) AS channel_id, \
+        "SELECT c.id AS channel_id, \
                 SUM(w.messages)::bigint AS messages, \
                 SUM(w.voice_ms)::bigint AS voice_ms \
          FROM channels c JOIN channel_stats_weekly w ON w.channel_id = c.id \
          WHERE c.server_id = $1 AND w.week > ",
         this_week!(),
-        " - 7 * $2 GROUP BY COALESCE(c.parent_id, c.id)"
+        " - 7 * $2 GROUP BY c.id"
     ))
     .bind(server_id)
     .bind(CHANNEL_WEEKS)

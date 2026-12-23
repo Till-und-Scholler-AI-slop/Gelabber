@@ -136,6 +136,8 @@ export type Forward = {
     channel_starter_key?: string;
     /** The forum of a post (GEL-272), whose title is `channel_name`. */
     forum_name?: string;
+    /** Whose content notice (GEL-264) the title waits for. */
+    forum_id?: string;
     message_id: string;
   };
 };
@@ -159,6 +161,7 @@ export function asForward(value: unknown): Forward | null {
           channel_name: text(origin.channel_name),
           channel_starter_key: text(origin.channel_starter_key),
           forum_name: text(origin.forum_name),
+          forum_id: text(origin.forum_id),
           message_id: origin.message_id,
         },
       }

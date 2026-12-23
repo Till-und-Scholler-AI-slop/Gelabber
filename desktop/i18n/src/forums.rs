@@ -70,6 +70,8 @@ crate::strings! {
     guideline_hint = "Was hierher gehört. Steht oben im Kanal und im Fenster für neue Beiträge. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten."
         | "What belongs here. Shows at the top of the channel and in the window for new posts. Formatting, links, @names, #channels and emoji work as in messages.";
     guideline_open = "Ganzen Leitfaden anzeigen" | "Show all the guidelines";
+    tags_gone = "Ein gewählter Tag wurde inzwischen gelöscht."
+        | "A chosen tag has been deleted in the meantime.";
     tags_label = "Tags" | "Tags";
     tags_name = "Name des Tags" | "Tag name";
     tags_emoji = "Emoji für den Tag" | "Emoji for the tag";

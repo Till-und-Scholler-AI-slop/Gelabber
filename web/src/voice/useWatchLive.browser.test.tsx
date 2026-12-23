@@ -18,11 +18,14 @@ vi.mock("./session.ts", async (importOriginal) => ({
   joinVoice,
 }));
 
+import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import { ParticipantRowView } from "../components/ChannelSidebar.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
 import { clearToasts } from "../components/toasts.ts";
 import "../index.css";
+import { queryClient, setQueryScope } from "../queryClient.ts";
+import { serverKeys } from "../servers/queries.ts";
 import type { Permission, ServerDetail } from "../servers/types.ts";
 import { LiveHint } from "./LiveHint.tsx";
 import { useVoiceRoster } from "./roster.ts";
@@ -102,9 +105,17 @@ beforeEach(() => {
   useSession.setState({
     user: { id: "lena", name: "Lena" } as never,
   });
+  // A join looks in the app's own cache for what stands before the call.
+  setQueryScope("lena", scopeGeneration());
+  queryClient.setQueryData(
+    serverKeys.detail("lena", scopeGeneration(), "s1"),
+    server(["join_voice"]),
+  );
   live("jonas");
 });
 afterEach(() => {
+  queryClient.clear();
+  setQueryScope(null, scopeGeneration());
   navigate.mockClear();
   joinVoice.mockClear();
   clearToasts();

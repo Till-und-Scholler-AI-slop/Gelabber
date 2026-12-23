@@ -322,9 +322,18 @@ impl State {
         }
     }
 
-    /// Where the post `id` is; `None` for what is no post this client has
-    /// heard of.
+    /// Where the post `id` is, for places outside it: without its title
+    /// while its forum's content notice is not confirmed, so that only the
+    /// forum is named. `None` for what is no post this client has heard of.
     pub fn post_place(&self, id: Uuid) -> Option<PostPlace> {
+        let mut place = self.stored_place(id)?;
+        if self.content_hidden(place.server, place.forum) {
+            place.title.clear();
+        }
+        Some(place)
+    }
+
+    fn stored_place(&self, id: Uuid) -> Option<PostPlace> {
         if let Some(card) = self.posts.get(&id) {
             return Some(PostPlace {
                 server: card.server_id,
@@ -346,7 +355,7 @@ impl State {
     /// forum, else `id` itself. Rights, the selected row and the
     /// notification level go by it.
     pub fn listed_channel(&self, id: Uuid) -> Uuid {
-        self.post_place(id).map_or(id, |place| place.forum)
+        self.stored_place(id).map_or(id, |place| place.forum)
     }
 
     /// The followed posts, the most recently active first.
@@ -497,7 +506,7 @@ impl State {
 
     /// The post was deleted, or the account no longer sees it.
     pub fn drop_post(&mut self, post: Uuid) {
-        if let Some(place) = self.post_place(post) {
+        if let Some(place) = self.stored_place(post) {
             self.gone_posts.insert(post, place.forum);
         }
         self.posts.remove(&post);

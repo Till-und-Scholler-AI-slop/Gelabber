@@ -287,7 +287,10 @@ function MentionRow({
             size={14}
           />
           {mention.forum_name
-            ? postName(mention.forum_name, mention.channel_name ?? "")
+            ? postName(
+                mention.forum_name,
+                hidden ? "" : (mention.channel_name ?? ""),
+              )
             : starterName(
                 mention.channel_name ?? "",
                 mention.channel_starter_key,

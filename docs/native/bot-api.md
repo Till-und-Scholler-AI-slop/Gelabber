@@ -42,7 +42,11 @@ new bot has no role: it sees the open channels and holds what "All members"
 holds. A channel it does not see answers `404 not_found`, as an unknown one.
 
 A bot has no direct messages, friends, calls, presence, uploads or invites,
-and it changes no settings.
+and it changes no settings. It has no access to a server's events,
+whiteboard and statistics, and gets no gateway frames about them.
+
+A notification has no room for the label "Bot", so it puts the word before
+the bot's name: "Bot Weather".
 
 ## REST
 
@@ -74,9 +78,31 @@ and it changes no settings.
 An error answers with its status and `{"error": "<code>", "message": "…"}`,
 `422 validation_failed` also with `fields`.
 
+### Forums and media channels
+
+A forum (`kind` `forum`) and a media channel (`kind` `media`) hold posts. A
+post is a channel of its own with the `kind` `post`, and its replies are the
+messages of that channel. All three stay hidden from a program that does not
+say that it knows them. Send this header with every request, and open
+the gateway at `/ws?knows=forums`:
+
+```
+X-Gelabber-Knows: forums
+```
+
+- Without the header, `GET /api/servers/{id}` leaves out forums and media
+  channels, and a channel route answers `404 not_found` for a forum, a media
+  channel or a post.
+- With the header, a bot reads and writes the messages of a post like those
+  of any channel, as long as it sees the forum. A bot cannot open, list or
+  change posts: it needs the post's id, for example from a link.
+- A message to the forum or media channel itself answers `403 forbidden`.
+  Write in one of its posts instead.
+- A message to a closed post answers `409 post_closed`.
+
 ## Gateway
 
-Open a WebSocket to `/ws` with the same header. Each message is one JSON
+Open a WebSocket to `/ws` with the same `Authorization` header. Each message is one JSON
 object, `op` says which.
 
 You send:

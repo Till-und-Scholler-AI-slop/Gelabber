@@ -12,7 +12,7 @@ use gelabber_client::{
 use gelabber_i18n::{chat, common, forums as texts};
 use uuid::Uuid;
 
-use super::chips;
+use super::{chips, edit};
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::platform::files::{PickedMany, pick_many};
@@ -213,6 +213,7 @@ impl Draft {
         if let Some(OpState::Failed(error)) = op {
             app.client.clear_op(key);
             self.sending = None;
+            edit::refresh_tags(app, self.server, &error);
             let files = self.attempt.as_ref().map_or(&[][..], |last| &last.files);
             match refused_files(&error, files, limits) {
                 Some(why) => self.errors.form = Some(why),

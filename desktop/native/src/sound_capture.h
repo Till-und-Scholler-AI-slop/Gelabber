@@ -34,7 +34,8 @@ namespace gelabber
 		struct Events
 		{
 			// The device delivers, or does not any more. It is tried again
-			// until the capture ends.
+			// until the capture ends. A raw microphone says false also while
+			// the one that took its place delivers without raw mode.
 			std::function<void(bool)> running;
 			std::function<void(const SoundPacket&)> packet;
 			// About every 10 ms after the packets there were, if any.

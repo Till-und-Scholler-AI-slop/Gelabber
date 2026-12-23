@@ -50,7 +50,8 @@ export function dmCandidates(
   };
   for (const server of details)
     for (const member of server.members) {
-      if (member.user_id === me) continue;
+      // A bot takes no direct message (GEL-292).
+      if (member.user_id === me || member.bot) continue;
       const person = add(member.user_id, member.name, member.avatar_url);
       person.servers.push(server.name);
       person.otherNames.push(member.username);

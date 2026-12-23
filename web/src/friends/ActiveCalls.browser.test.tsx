@@ -35,9 +35,12 @@ vi.mock("../blocks/api.ts", async (importOriginal) => ({
   listBlocks: api.listBlocks,
 }));
 
+import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
 import "../index.css";
+import { queryClient, setQueryScope } from "../queryClient.ts";
+import { serverKeys } from "../servers/queries.ts";
 import type { Permission } from "../servers/types.ts";
 import { useVoiceRoster, type VoiceFlags } from "../voice/roster.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
@@ -142,6 +145,13 @@ beforeEach(() => {
     s2: { name: "Spieleabend", rooms: ["Kino"] },
   };
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // A join looks in the app's own cache for what stands before the call.
+  setQueryScope("lena", scopeGeneration());
+  for (const serverId of Object.keys(servers))
+    queryClient.setQueryData(
+      serverKeys.detail("lena", scopeGeneration(), serverId),
+      detail(serverId),
+    );
   api.listServers.mockImplementation(async () => Object.keys(servers).map(row));
   api.getServer.mockImplementation(async (serverId: string) =>
     detail(serverId),
@@ -159,6 +169,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.clearAllMocks();
+  queryClient.clear();
+  setQueryScope(null, scopeGeneration());
   useSession.setState({ status: "unknown", user: null });
   useVoice.setState({ ...IDLE_VOICE });
   useVoiceRoster.setState({ byServer: {}, live: {} });

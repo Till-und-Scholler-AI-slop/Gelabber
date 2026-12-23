@@ -494,7 +494,7 @@ pub fn reaction_decision(
 /// notifications say.
 pub fn reaction_text(hide: bool, notice: &gelabber_client::ReactionNotice) -> (String, String) {
     let title = gelabber_i18n::notifications::reaction_sentence(
-        &title_part(&notice.from.name),
+        &title_part(&notice.from.notified_name(&notice.from.name)),
         &notice.emoji,
         notice.others,
     );
@@ -547,7 +547,8 @@ pub fn reminder_text(hide: bool, notice: &gelabber_client::ReminderNotice) -> (S
     if hide {
         return (texts::reminder_hidden().to_owned(), String::new());
     }
-    let title = texts::reminder_sentence(&title_part(notice.from.shown_name()));
+    let from = notice.from.notified_name(notice.from.shown_name());
+    let title = texts::reminder_sentence(&title_part(&from));
     (title, notice.excerpt.clone())
 }
 
@@ -1800,6 +1801,34 @@ mod tests {
                 message_path(None, CHAT, Uuid::from_u128(1), false),
                 format!("/d/{CHAT}?m={}", Uuid::from_u128(1))
             );
+        }
+
+        /// GEL-292, GEL-337: both can have a member's name.
+        #[test]
+        fn a_reaction_and_a_reminder_say_what_a_bot_or_a_webhook_is() {
+            for (webhook, name) in [(false, "Bot Ada"), (true, "Webhook Ada")] {
+                let mut reaction = notice(None, 0);
+                reaction.from.bot = true;
+                reaction.from.webhook = webhook;
+                assert_eq!(
+                    reaction_text(false, &reaction).0,
+                    format!("{name} hat mit 👍 auf deine Nachricht reagiert")
+                );
+                let reminder = gelabber_client::ReminderNotice {
+                    id: Uuid::from_u128(4),
+                    message: reaction.message,
+                    channel: CHAT,
+                    server: None,
+                    voice_chat: false,
+                    from: reaction.from,
+                    excerpt: String::new(),
+                    at: Utc::now(),
+                };
+                assert_eq!(
+                    reminder_text(false, &reminder).0,
+                    format!("Erinnerung: Nachricht von {name}")
+                );
+            }
         }
     }
 }

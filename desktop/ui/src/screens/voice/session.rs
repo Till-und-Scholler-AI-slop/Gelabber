@@ -169,6 +169,16 @@ pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
 /// instead of joining, with rules to accept first (GEL-160) that, and of a
 /// full channel (GEL-158) that it is. A "Trotzdem beitreten" comes back here.
 pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
+    // The popup of an event that begins can come from a server not read yet;
+    // only its detail says what may stand before the call.
+    let unread = !conversation_call(join.server, join.channel)
+        && app.client.with_state(|s| {
+            s.raw_server(join.server).is_some() && s.raw_detail(join.server).is_none()
+        });
+    if unread {
+        super::dialogs::read_first(ctx, app, join);
+        return true;
+    }
     let now = app.client.http().server_now();
     let hold = app.client.with_state(|s| {
         s.raw_server(join.server)

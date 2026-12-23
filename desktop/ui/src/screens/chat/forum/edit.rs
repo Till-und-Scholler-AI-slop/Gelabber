@@ -2,7 +2,7 @@
 //! forums/PostDialogs.tsx). They close once it is saved.
 
 use egui::{Ui, vec2};
-use gelabber_client::{ChannelKind, OpState, POST_TITLE_MAX, PostCard, PostPatch};
+use gelabber_client::{ApiError, ChannelKind, OpState, POST_TITLE_MAX, PostCard, PostPatch};
 use gelabber_i18n::{common, forums as texts};
 use uuid::Uuid;
 
@@ -57,6 +57,7 @@ impl Edit {
             Some(OpState::Failed(error)) => {
                 app.client.clear_op(op);
                 self.sent = false;
+                refresh_tags(app, self.server, &error);
                 self.errors
                     .from_failure(&Failure::from_api(&error), &["title", "tag_ids"]);
                 true
@@ -69,6 +70,15 @@ impl Edit {
         self.errors = FormErrors::default();
         self.sent = true;
         app.client.update_post(self.post, patch);
+    }
+}
+
+/// Reads the server again when it refused a post for a tag that is gone: the
+/// dialogs leave out what is not among the forum's, so the next try goes
+/// through.
+pub(super) fn refresh_tags(app: &AppCtx, server: Uuid, error: &ApiError) {
+    if Failure::from_api(error).fields.contains_key("tag_ids") {
+        app.client.refresh_server(server);
     }
 }
 

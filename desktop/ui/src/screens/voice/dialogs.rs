@@ -32,6 +32,8 @@ use crate::widgets::{Button, Modal};
 /// What a join waits for an answer to.
 #[derive(Clone)]
 enum Question {
+    /// Nothing yet: its server is being read, which says what to ask.
+    Reading,
     /// The channel's or its server's content notice (GEL-264).
     Content(ContentNotice),
     /// That notice's confirmation is on its way.
@@ -92,6 +94,13 @@ pub(super) fn ask_move(ctx: &egui::Context, join: Join, question: String) {
 /// ([`session::ask`]).
 pub(super) fn ask_switch(ctx: &egui::Context, join: Join, name: String) {
     with(ctx, |o| o.join = Some((join, Question::Switch(name))));
+}
+
+/// Reads the server of `join`, which this device does not know yet, before
+/// the join goes on ([`session::offer`]).
+pub(super) fn read_first(ctx: &egui::Context, app: &AppCtx, join: Join) {
+    app.client.refresh_server(join.server);
+    with(ctx, |o| o.join = Some((join, Question::Reading)));
 }
 
 /// Asks before `join` for what its channel or server warns of
@@ -161,11 +170,34 @@ fn join_question(ctx: &egui::Context, app: &mut AppCtx) {
         return;
     };
     match question {
+        Question::Reading => reading(ctx, app, join),
         Question::Content(notice) => content(ctx, app, join, notice),
         Question::Confirming => confirming(ctx, app, join),
         Question::Blocked(account) => blocked_inside(ctx, app, account, join),
         Question::Switch(name) => switch_call(ctx, app, join, &name),
         Question::Elsewhere(sentence) => move_call(ctx, app, join, &sentence),
+    }
+}
+
+/// Once its server is read the join goes on; when that failed it ends.
+fn reading(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
+    let op = format!("server:{}", join.server);
+    let read = app.client.with_state(|s| s.op(&op).cloned());
+    if read == Some(OpState::Pending) {
+        return;
+    }
+    with(ctx, |o| o.join = None);
+    match read {
+        Some(OpState::Failed(_)) => app.toasts.error(gelabber_i18n::servers::load_server()),
+        Some(_)
+            if app
+                .client
+                .with_state(|s| s.raw_detail(join.server).is_some()) =>
+        {
+            session::offer(ctx, app, join);
+        }
+        // Signed out meanwhile.
+        _ => {}
     }
 }
 

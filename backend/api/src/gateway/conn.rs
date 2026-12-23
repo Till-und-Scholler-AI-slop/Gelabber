@@ -181,6 +181,11 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, kn
     // is told nothing about an account of its own, and it sends no frame but
     // those `ClientFrame::open_to_bots` names.
     let person = session.bot.is_none();
+    // No events (GEL-280) either, whatever its programme says it knows.
+    let knows = Knows {
+        events: knows.events && person,
+        ..knows
+    };
     let (tx, mut rx) = mpsc::channel(super::hub::OUTBOUND_CAPACITY);
     let (conn, mut revoked) = state
         .gateway

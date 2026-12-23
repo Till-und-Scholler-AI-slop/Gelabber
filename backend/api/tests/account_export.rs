@@ -83,7 +83,7 @@ async fn post(client: &mut Client, channel_id: &str, body: Value) -> Value {
 
 /// Runs the worker's passes until none finds work, then returns the state
 /// the account's export ended in.
-async fn built(state: &AppState, user_id: Uuid) -> String {
+pub(crate) async fn built(state: &AppState, user_id: Uuid) -> String {
     let mut passes = 0;
     while export::run_once(state).await.unwrap() {
         passes += 1;
@@ -103,7 +103,7 @@ async fn built(state: &AppState, user_id: Uuid) -> String {
 }
 
 /// The archive through the download route, entry by entry.
-async fn download(client: &mut Client) -> BTreeMap<String, Vec<u8>> {
+pub(crate) async fn download(client: &mut Client) -> BTreeMap<String, Vec<u8>> {
     let (status, headers, bytes) = client
         .send_raw(Method::GET, "/api/me/export/download", None)
         .await;
@@ -127,7 +127,7 @@ async fn download(client: &mut Client) -> BTreeMap<String, Vec<u8>> {
     entries
 }
 
-fn json_entry(entries: &BTreeMap<String, Vec<u8>>, name: &str) -> Value {
+pub(crate) fn json_entry(entries: &BTreeMap<String, Vec<u8>>, name: &str) -> Value {
     serde_json::from_slice(
         entries
             .get(name)

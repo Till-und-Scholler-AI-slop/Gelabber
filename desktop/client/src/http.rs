@@ -591,6 +591,11 @@ impl Http {
             header::ACCEPT,
             header::HeaderValue::from_static("application/json"),
         );
+        // A v0.32 server leaves forums out without it (remove in v0.33).
+        headers.insert(
+            "x-gelabber-knows",
+            header::HeaderValue::from_static("forums"),
+        );
         let user_agent = USER_AGENT;
         let client = reqwest::Client::builder()
             .cookie_provider(Arc::new(Cookies {
@@ -847,8 +852,6 @@ impl Http {
             // The interface's language, as the browser sends its own: Klipy
             // picks the GIF locale from it.
             req = req.header(header::ACCEPT_LANGUAGE, accept_language());
-            // A v0.32 server leaves forums out without it (remove in v0.33).
-            req = req.header("X-Gelabber-Knows", "forums");
             if let Some(cookies) = &cookies {
                 req = req.header(header::COOKIE, cookies.as_str());
             }
@@ -2267,13 +2270,18 @@ mod tests {
         });
         let http = Http::new(&base).unwrap();
         runtime.block_on(http.unread()).unwrap();
+        runtime
+            .block_on(http.first_bytes("/api/attachments/clip", 100))
+            .unwrap();
+        let headers = std::collections::BTreeMap::new();
+        let upload = http.put_upload("/api/uploads/x", &headers, Arc::default(), |_| {});
+        runtime.block_on(upload).unwrap();
         let heads = seen.lock();
-        assert!(
-            heads.iter().any(|head| head
-                .to_lowercase()
-                .contains("\r\nx-gelabber-knows: forums\r\n")),
-            "{heads:?}"
-        );
+        assert_eq!(heads.len(), 3);
+        for head in heads.iter() {
+            let head = head.to_lowercase();
+            assert!(head.contains("\r\nx-gelabber-knows: forums\r\n"), "{head}");
+        }
     }
 
     /// The export goes to disk as it comes, past the caps of what is held

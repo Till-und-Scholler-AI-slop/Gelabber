@@ -20,10 +20,20 @@ pub fn config_dir() -> Option<PathBuf> {
     }
     // Tests that change a setting must not write into the user's own app.
     if cfg!(test) {
-        let dir = format!("gelabber-ui-tests-{}", std::process::id());
-        return Some(std::env::temp_dir().join(dir));
+        return Some(test_dir().to_owned());
     }
     base_dir().map(|base| base.join(IDENTIFIER))
+}
+
+/// This test process's own directory. The start time is in its name: the
+/// process ID alone comes back, and with it the settings of an older run.
+fn test_dir() -> &'static Path {
+    static DIR: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+        let started = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+        let (id, started) = (std::process::id(), started.as_nanos());
+        std::env::temp_dir().join(format!("gelabber-ui-tests-{id}-{started}"))
+    });
+    &DIR
 }
 
 /// The directory the per-app directories are in (`%APPDATA%`, `~/.config`).

@@ -10,7 +10,7 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { forums } from "../i18n/catalogs/forums.ts";
 import type { Channel } from "../servers/types.ts";
-import { usePostActions } from "./queries.ts";
+import { isTagGone, usePostActions } from "./queries.ts";
 import { TagToggles } from "./TagChips.tsx";
 import { POST_TITLE_MAX, type PostCard, type PostPatch } from "./types.ts";
 
@@ -18,6 +18,7 @@ type DialogProps = { post: PostCard; open: boolean; onClose: () => void };
 
 /** Sends one change of the post and closes, or says why it was refused. */
 function useSavePost(post: PostCard, onClose: () => void) {
+  const t = useT(forums);
   const { change } = usePostActions(post);
   const form = useFormErrors();
   const [pending, setPending] = useState(false);
@@ -25,7 +26,10 @@ function useSavePost(post: PostCard, onClose: () => void) {
     if (pending) return;
     setPending(true);
     change(patch)
-      .then(onClose, form.fromError)
+      .then(onClose, (error: unknown) => {
+        if (isTagGone(error)) form.setFields({ tag_ids: t("tags.gone") });
+        else form.fromError(error);
+      })
       .finally(() => setPending(false));
   };
   return { ...form, pending, save };

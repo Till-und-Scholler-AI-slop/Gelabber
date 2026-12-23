@@ -55,6 +55,9 @@ pub struct Origin {
     /// The forum of the post the original is in (GEL-272).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forum_name: Option<String>,
+    /// Whose content notice (GEL-264) stands before the post's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_id: Option<Uuid>,
 }
 
 impl Origin {
@@ -110,6 +113,7 @@ macro_rules! forward_json {
                                     'channel_name', CASE WHEN c.server_id IS NOT NULL THEN c.name END, \
                                     'channel_starter_key', c.starter_key, \
                                     'forum_name', (SELECT f.name FROM channels f WHERE f.id = c.parent_id), \
+                                    'forum_id', c.parent_id, \
                                     'message_id', m.forward_message_id) \
                             FROM channels c LEFT JOIN servers s ON s.id = c.server_id \
                             WHERE c.id = m.forward_channel_id AND ",
@@ -138,6 +142,7 @@ pub(crate) async fn origins(
                 CASE WHEN c.server_id IS NOT NULL THEN c.name END AS channel_name, \
                 c.starter_key AS channel_starter_key, \
                 (SELECT f.name FROM channels f WHERE f.id = c.parent_id) AS forum_name, \
+                c.parent_id AS forum_id, \
                 m.forward_message_id AS message_id \
          FROM messages m JOIN channels c ON c.id = m.forward_channel_id \
          LEFT JOIN servers s ON s.id = c.server_id \
