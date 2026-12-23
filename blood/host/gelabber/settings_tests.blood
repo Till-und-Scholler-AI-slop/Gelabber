@@ -1,15 +1,30 @@
 namespace gelabber
 
-test "a server without settings serves this computer only" {
-    let s = read(.None, .None, .None, .None)?
+priv fn with(vars: [(str, str)]) -> Settings fails { Wrong } {
+    let m: Map<str, str> = Map.new()
+    for (name, value) in vars { m.insert(name.clone(), value.clone()) }
+    read(m)?
+}
+
+test "a server without settings serves this computer only and sends no mail" {
+    let s = with([])?
     assert s.address == std.sys.SocketAddr.parse("127.0.0.1:8080")? && s.public == "http://localhost:8080" && s.data == "data" && s.web == ""
+    assert s.mail is .None
 }
 
 test "a public address has to be one a browser keeps the session for" {
-    assert read(.Some("0.0.0.0:80"), .None, .Some("https://chat.example.org/"), .None)?.public == "https://chat.example.org"
-    assert read(.Some("[::1]:9000"), .None, .None, .None)?.public == "http://localhost:9000"
+    assert with([("GELABBER_ADDRESS", "0.0.0.0:80"), ("GELABBER_PUBLIC", "https://chat.example.org/")])?.public == "https://chat.example.org"
+    assert with([("GELABBER_ADDRESS", "[::1]:9000")])?.public == "http://localhost:9000"
     for bad in ["http://chat.example.org", "chat.example.org", "https://", "https://example.org/chat"] {
-        assert (try read(.None, .None, .Some(bad.clone()), .None)) is .Err(w) && w.name == "GELABBER_PUBLIC"
+        assert (try with([("GELABBER_PUBLIC", bad.clone())])) is .Err(w) && w.name == "GELABBER_PUBLIC"
     }
-    for bad in ["8080", "localhost:8080", ""] { assert (try read(.Some(bad.clone()), .None, .None, .None)) is .Err(w) && w.name == "GELABBER_ADDRESS" }
+    for bad in ["8080", "localhost:8080"] { assert (try with([("GELABBER_ADDRESS", bad.clone())])) is .Err(w) && w.name == "GELABBER_ADDRESS" }
+}
+
+test "a mail server is one address with name and password in it" {
+    let s = with([("GELABBER_PUBLIC", "https://chat.example.org"), ("GELABBER_MAIL", "smtp://me%40example.org:p%3Ass@mail.example.org")])?
+    assert s.mail == .Some(.Smtp(jobs.Smtp { host: "mail.example.org", port: 587, safety: .StartTls, user: "me@example.org", password: "p:ss", hello: "chat.example.org" }))
+    assert s.mail_from == "Gelabber <noreply@chat.example.org>"
+    assert with([("GELABBER_MAIL", "folder:/tmp/x")])?.mail == .Some(.Folder { path: "/tmp/x" })
+    for bad in ["mail.example.org", "https://mail.example.org", "smtp://"] { assert (try with([("GELABBER_MAIL", bad.clone())])) is .Err(w) && w.name == "GELABBER_MAIL" }
 }

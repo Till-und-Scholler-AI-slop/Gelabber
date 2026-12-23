@@ -1,0 +1,10 @@
+/// The server's own way out into the internet: mail and requests to other servers.
+Package {
+    name: "outside"
+    deps: [
+        Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
