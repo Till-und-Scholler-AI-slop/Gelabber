@@ -258,6 +258,46 @@ async fn sidebar_colours_come_as_a_pair_and_in_version_2(pool: PgPool) {
     assert_eq!(res.status, StatusCode::BAD_REQUEST);
 }
 
+/// Gradients (GEL-229): two colours at one of five angles, in version 2 only.
+#[sqlx::test]
+async fn gradients_have_a_colour_and_a_fixed_angle(pool: PgPool) {
+    let mut a = account(pool, "themes-gradients@example.com").await;
+    let with = |gradients: Value| {
+        let mut theme = custom();
+        theme["version"] = json!(2);
+        theme["gradients"] = gradients;
+        theme
+    };
+    let mut old = with(json!({"accent": {"to": "#ffcc00", "angle": 90}}));
+    old["version"] = json!(1);
+    for theme in [
+        old,
+        with(json!({})),
+        with(json!({"rail": {"to": "#ffcc00", "angle": 90}})),
+        with(json!({"accent": {"to": "url(https://bad)", "angle": 90}})),
+        with(json!({"accent": {"to": "#ffcc00", "angle": 60}})),
+        with(json!({"accent": {"to": "#ffcc00", "angle": "90deg"}})),
+        with(json!({"accent": {"to": "#ffcc00"}})),
+        with(json!({"accent": {"to": "#ffcc00", "angle": 90, "via": "#ffffff"}})),
+    ] {
+        let doc = full(0, "dark", "light", "dark", json!([theme]));
+        let res = a.send(Method::PUT, V2, Some(doc)).await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{theme}");
+    }
+    for (revision, angle) in [0, 45, 90, 135, 180].into_iter().enumerate() {
+        let theme = with(json!({
+            "background": {"to": "#202a38", "angle": angle},
+            "sidebar": {"to": "#2a2036", "angle": angle},
+            "accent": {"to": "#ff8a5c", "angle": angle},
+        }));
+        let doc = full(revision as i64, "dark", "light", "dark", json!([theme]));
+        let res = a.send(Method::PUT, V2, Some(doc)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        let read = a.send(Method::GET, V2, None).await.body;
+        assert_eq!(read["customThemes"][0], theme);
+    }
+}
+
 #[sqlx::test]
 async fn a_document_stored_before_version_2_still_loads(pool: PgPool) {
     let mut a = account(pool.clone(), "themes-old@example.com").await;
@@ -282,7 +322,8 @@ async fn a_document_stored_before_version_2_still_loads(pool: PgPool) {
 #[sqlx::test]
 async fn a_version_1_client_keeps_what_it_cannot_see(pool: PgPool) {
     let mut a = account(pool, "themes-v1@example.com").await;
-    let (light, dark) = (with_sidebars(1, "light"), with_sidebars(2, "dark"));
+    let (mut light, dark) = (with_sidebars(1, "light"), with_sidebars(2, "dark"));
+    light["gradients"] = json!({"background": {"to": "#202a38", "angle": 135}});
     let (light_id, dark_id) = (light["id"].clone(), dark["id"].clone());
     let mut doc = full(
         0,
@@ -303,6 +344,7 @@ async fn a_version_1_client_keeps_what_it_cannot_see(pool: PgPool) {
     for theme in seen["customThemes"].as_array().unwrap() {
         assert_eq!(theme["version"], 1);
         assert_eq!(theme["colors"].as_object().unwrap().len(), 8);
+        assert_eq!(theme.get("gradients"), None);
     }
 
     // It renames one theme and sends the rest as it read it.
