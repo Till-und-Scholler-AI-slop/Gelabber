@@ -37,18 +37,20 @@ priv struct View {
 /// How a member's line copes with the pictures sent to it.
 @derive(Copy)
 priv struct Strain {
-    /// Since when the oldest unsent picture waits.
+    /// Since when its line is behind.
     waits_since: Option<u64> = .None
     calm_until: u64 = 0
     failures: u64 = 0
     /// When to try a larger size again, and when that was done last.
     retry_at: u64 = 0
-    raised_at: u64 = 0
+    raised_at: Option<u64> = .None
 }
 
-/// A try costs the room a key frame, so they get rarer: after 2, 4, 8 … 64 s.
-priv const RETRY_FIRST: u64 = 2 * SECOND
-priv const RETRY_DOUBLINGS: u64 = 5
+/// A try costs the room a key frame, so they get rarer: after 4, 8 … 64 s.
+priv const RETRY_FIRST: u64 = 4 * SECOND
+priv const RETRY_DOUBLINGS: u64 = 4
+/// A larger size that was carried for this long did not fail when it has to go later.
+priv const PROVEN: u64 = 15 * SECOND
 
 fn View.skip(mut v: View, slot: media.wire.Slot, seq: u32) {
     if slot.is_small() {
@@ -99,12 +101,12 @@ fn Rooms.offer(r: Rooms, i: u64, source: media.wire.Source) -> Option<media.wire
 }
 
 /// Starts, changes or ends a picture of member `i`.
-fn Rooms.share(mut r: Rooms, i: u64, source: media.wire.Source, offer: Option<media.wire.Offer>, _now_ns: u64, mut out: Vec<Out>) {
+fn Rooms.share(mut r: Rooms, i: u64, source: media.wire.Source, offer: Option<media.wire.Offer>, now_ns: u64, mut out: Vec<Out>) {
     if r.offer(i, source) == offer { return }
     if source is .Camera { r.members[i].camera = offer } else { r.members[i].live = offer }
     if offer is .None {
         let w = Watched { seat: r.members[i].seat, source }
-        for m in r.everybody(i) { let _ = r.members[m].views.remove(w) }
+        for m in r.everybody(i) { if r.members[m].views.remove(w) is .Some(_) { r.eased(m, now_ns) } }
     }
     r.changed(i, mut out)
     r.tell_sizes(i, source, mut out)
@@ -120,6 +122,7 @@ fn Rooms.want(mut r: Rooms, i: u64, w: Watched, size: media.wire.Size, now_ns: u
     if size is .Off {
         r.drop_unfinished(i, w.seat, v.given, mut out)
         let _ = r.members[i].views.remove(w)
+        r.eased(i, now_ns)
     } else {
         r.members[i].views.insert(w, v)
     }
@@ -225,7 +228,7 @@ pub fn Rooms.lost(mut r: Rooms, line: Line, track: media.wire.Track, seq: u32) {
     r.members[i].views.insert(w, v)
 }
 
-/// Since when the oldest unsent picture waits for `line`.
+/// Since when `line` is behind: its oldest unsent picture waits, or packets queue on the way.
 pub fn Rooms.waits(mut r: Rooms, line: Line, since: Option<u64>) {
     if r.member(line) is .Some(i) && r.members[i].main == .Some(line) { r.members[i].strain.waits_since = since }
 }
@@ -237,6 +240,12 @@ fn Rooms.restart_views(mut r: Rooms, i: u64) {
         if r.find(i, w.seat) is .Some(owner) { r.members[i].views.insert(w, r.fresh(owner, w.source, v.want, v.most)) }
     }
     r.members[i].strain.waits_since = .None
+}
+
+/// Member `i` gets one picture less, so what failed before may fit now.
+fn Rooms.eased(mut r: Rooms, i: u64, now_ns: u64) {
+    r.members[i].strain.failures = 0
+    r.members[i].strain.retry_at = std.num.min(r.members[i].strain.retry_at, now_ns + SECOND)
 }
 
 /// Takes a size from member `i` when its line is behind: from the picture that costs most.
@@ -265,11 +274,9 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     v.skip(was, v.last)
     r.members[i].views.insert(w, v)
     r.drop_unfinished(i, w.seat, .Some(was), mut out)
-    let doubled = std.num.min(s.failures, RETRY_DOUBLINGS)
-    let wait = RETRY_FIRST << doubled
-    // It worked for a while, so this is a new problem and not the old one.
-    s.failures = if now_ns > s.raised_at + 4 * wait { 1 } else { s.failures + 1 }
-    s.retry_at = now_ns + wait
+    if s.raised_at is .Some(t) { s.failures = if now_ns > t + PROVEN { 0 } else { std.num.min(s.failures + 1, RETRY_DOUBLINGS) } }
+    s.raised_at = .None
+    s.retry_at = now_ns + (RETRY_FIRST << s.failures)
     s.calm_until = now_ns + CALM
     r.members[i].strain = s
     if r.find(i, w.seat) is .Some(owner) {
@@ -292,7 +299,7 @@ fn Rooms.look_after_views(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) 
     let v = r.members[i].views.lookup(w) ?? return
     v.most = if v.most is .Off { .Small } else { .Large }
     r.members[i].views.insert(w, v)
-    r.members[i].strain.raised_at = now_ns
+    r.members[i].strain.raised_at = .Some(now_ns)
     r.members[i].strain.retry_at = now_ns + RETRY_FIRST
     let .Some(owner) = r.find(i, w.seat) else { return }
     r.tell_sizes(owner, w.source, mut out)

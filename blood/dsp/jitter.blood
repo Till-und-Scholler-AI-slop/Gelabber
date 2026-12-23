@@ -161,8 +161,8 @@ priv fn Jitter.learn(mut j: Jitter, trip: i64, second: i64) {
     j.fastest[place] = std.num.min(j.fastest[place], trip)
     let bin = std.num.min(((trip - j.floor()) / MS).to_u64() / BINS_MS, BIN_COUNT - 1)
     j.seen += 1
-    // The first packets count fully, later ones fade over about ten seconds.
-    let fresh = std.f32.max(0.002, 1.0 / j.seen.to_f32())
+    // The first packets count fully, later ones fade over about two seconds of talking.
+    let fresh = std.f32.max(0.01, 1.0 / j.seen.to_f32())
     for b in 0..BIN_COUNT { j.spread[b] = j.spread[b] * (1.0 - fresh) }
     j.spread[bin] = j.spread[bin] + fresh
     j.stats.target_ms = j.target()

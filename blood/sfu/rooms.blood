@@ -287,8 +287,9 @@ fn Rooms.leave(mut r: Rooms, i: u64, why: model.Call.Why, now_ns: u64, mut out: 
     for w in watched { if r.find(i, w.seat) is .Some(owner) { r.tell_sizes(owner, w.source, mut out) } }
     r.tell_others(i, .Gone { seat }, mut out)
     for m in r.everybody(i) {
-        let _ = r.members[m].views.remove(Watched { seat, source: .Camera })
-        let _ = r.members[m].views.remove(Watched { seat, source: .Live })
+        for source in [media.wire.Source.Camera, .Live] {
+            if r.members[m].views.remove(Watched { seat, source }) is .Some(_) { r.eased(m, now_ns) }
+        }
         let _ = r.members[m].voice.missing.remove(seat)
     }
     if r.rooms.remove(who.room.n) is .Some(room) {
