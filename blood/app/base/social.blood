@@ -57,3 +57,8 @@ pub fn Social.ask(s: Social, id: model.Id<model.User>) -> Option<model.Ask> {
 }
 
 pub fn Social.blocks(s: Social, id: model.Id<model.User>) -> bool { s.blocks.any({ x => x.user == id }) }
+
+/// The layers that hold the menu and the card of a person. Whoever draws a person opens them, with
+/// `b.opens(.Context, person_menu(id))` and `b.opens(.Press, person_card(id))`; the shell draws them.
+pub fn person_menu(id: model.Id<model.User>) -> u64 { view.mix(id.n.to_u64(), 0x6d656e75) | 1 }
+pub fn person_card(id: model.Id<model.User>) -> u64 { view.mix(id.n.to_u64(), 0x63617264) | 1 }

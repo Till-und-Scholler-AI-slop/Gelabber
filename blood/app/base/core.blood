@@ -38,6 +38,8 @@ pub enum News {
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
+    /// The page that asks somebody to be a friend is wanted.
+    AddFriend
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
     SignedOut
@@ -52,7 +54,8 @@ pub enum Want {
     Row { list: u64, row: u64 }
 }
 
-pub struct Toast { text: str, key: u64 }
+/// `offer` is a button that takes something back, and the command it sends.
+pub struct Toast { text: str, key: u64, offer: Option<(str, model.Command)> = .None }
 
 pub struct Core {
     link: Link = Link {}
@@ -81,6 +84,8 @@ pub struct Core {
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
+    /// The address of the installation. Links to its servers and channels start with it.
+    public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
     social: Social = Social {}
     /// Conversations without a server. Their rooms are in `rooms` too.
@@ -171,6 +176,12 @@ pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: 
 pub fn Core.say(mut c: Core, move text: str) {
     c.toast = .Some(Toast { text: move text, key: c.link.draw() | 1 })
     c.fx.push(.After { tag: TOAST.clone(), ms: TOAST_MS })
+}
+
+/// The same with a button beside it that sends a command.
+pub fn Core.offer(mut c: Core, move text: str, label: str, move command: model.Command) {
+    c.say(move text)
+    if c.toast is .Some(t) { c.toast = .Some(Toast { text: t.text.clone(), key: t.key, offer: .Some((label.clone(), move command)) }) }
 }
 
 /// The name under which people see somebody here: on a server the one they chose for it.
@@ -311,6 +322,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.save("signed-in", "yes")
     c.rev += 1
     c.me = s.accounts.me
+    c.public = s.public.clone()
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     for u in s.social.people { c.people.insert(u.id, u.clone()) }

@@ -5,7 +5,7 @@ const JOIN_MS: i64 = 7 * 60_000
 const PICTURE_W: i64 = 480
 const PICTURE_H: i64 = 360
 
-/// The conversation of the open room and the composer under it.
+/// The conversation of the open room.
 pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.room else { return }
     let .Some(room) = c.room_at(id) else { return }
@@ -27,6 +27,12 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(lang.LOADING)) }
         }
     }
+}
+
+/// The field for a new message to the open room.
+pub fn draw_composer(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(id) = c.room else { return }
+    let .Some(room) = c.room_at(id) else { return }
     b.el(.Col, "composer-pane") { mut b => composer(s, c, room, mut b) }
 }
 
@@ -60,7 +66,7 @@ fn top(c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Buil
     b.el(.Col, "feed-top") { mut b =>
         if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
             kit.icon(mut b, "text-room", 24)
-            b.words(.Heading, "feed-start", lang.messages.start(c.language, room.name))
+            b.words(.Heading, "feed-start", if room.server is .None { lang.talks.start(c.language, c.title(room)) } else { lang.messages.start(c.language, room.name) })
         }
     }
 }
@@ -229,7 +235,7 @@ fn editor(c: app.base.Core, e: Editing, mut b: view.Build<Msg>) {
 
 fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
     let d = s.drafts.lookup(room.id) ?? Draft {}
-    let label = lang.messages.write_to(c.language, room.name)
+    let label = lang.people.message_to(c.language, c.title(room))
     let submit = b.on(.Submit, Msg.Send)
     let files = b.on(.Files, Msg.Files { json: "" })
     b.enter(view.Node { kind: .Form, look: "composer", key: view.mix(room.id.n.to_u64(), 9) | 1, label: label.clone(), on: [submit, files] })

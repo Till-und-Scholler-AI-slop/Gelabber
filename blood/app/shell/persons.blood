@@ -1,0 +1,21 @@
+/// The menu and the card of a person, whoever drew the person. Several subjects have something to say in them.
+namespace app.shell
+
+fn draw_persons(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
+    if !b.tree.open_now.any() { return }
+    for id in c.people.keys_view() {
+        let menu = app.base.person_menu(id)
+        let card = app.base.person_card(id)
+        if b.wants(menu) {
+            b.layer(menu, view.Node { kind: .Menu, look: "menu", label: c.person(id) }) { mut b =>
+                b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_menu(c, id, mut b) }
+            }
+        }
+        if b.wants(card) {
+            b.layer(card, view.Node { kind: .Popover, look: "popover", label: c.person(id) }) { mut b =>
+                b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_card(c, id, mut b) }
+            }
+        }
+    }
+}

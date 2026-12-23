@@ -81,6 +81,8 @@ pub enum Event {
 /// What a client needs before it can draw its first screen.
 @derive(Eq, Show, std.Json)
 pub struct Start {
+    /// The address of this installation, without a slash at the end. Links to it start with it.
+    public: str = ""
     accounts: Account.Start
     servers: Server.Start
     social: People.Start = People.Start {}

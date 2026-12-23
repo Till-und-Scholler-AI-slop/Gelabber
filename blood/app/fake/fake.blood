@@ -4,6 +4,8 @@ pub struct Person { user: model.User, email: str, password: str }
 
 priv struct Timer { tag: str, at_ms: i64 }
 
+/// The address of the installation the fake server plays.
+pub const PUBLIC: str = "https://chat.example.test"
 pub struct Fake {
     now_ms: i64
     people: Vec<Person> = []
@@ -373,6 +375,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
+        public: PUBLIC.clone()
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members },
         social: f.social.clone(), talks: f.talks_start(), later: f.later.clone()
     } })

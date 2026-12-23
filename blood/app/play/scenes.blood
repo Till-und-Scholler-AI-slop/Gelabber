@@ -12,11 +12,17 @@ pub enum Step {
 }
 
 /// The screens of `tools/shot`. Each starts from the same small world.
-pub const SCENES: [str; 22] = [
+pub const SCENES: [str; 38] = [
     "sign-in", "sign-in-wrong", "register", "no-server", "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete"
     "picture", "new-server", "new-room", "account", "offline"
+    "friends", "friends-pending", "friends-add", "friends-none", "friends-search", "person-menu", "person-card", "block", "my-menu", "status"
+    "direct", "direct-blocked", "direct-new", "group", "requests", "new-group"
     "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
 ]
+
+/// These need somebody to be friends with.
+const FRIENDLY: [str; 15] = ["friends", "friends-pending", "friends-add", "friends-search", "person-menu", "person-card", "block", "my-menu", "status", "direct", "direct-blocked", "direct-new", "group", "requests", "new-group"]
+const HOME: str = "Direktnachrichten, 2 warten"
 
 /// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
 pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
@@ -27,7 +33,25 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
+    let friendly = FRIENDLY.to_vec()
+    if friendly.contains(name) { s.befriend() }
     let steps: Vec<Step> = match name {
+        "friends" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }]
+        "friends-pending" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Ausstehend, 1" }]
+        "friends-add" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Hinzufügen" }, .Type { into: "Benutzername oder Freundescode", text: "niemand" }, .Press { name: "Anfrage senden" }]
+        "friends-none" => [.Press { name: "Direktnachrichten" }, .Press { name: "Freunde" }]
+        "friends-search" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Alle" }, .Type { into: "Freunde suchen", text: "@mi" }]
+        "person-menu" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Mehr: Mira Lang" }]
+        "person-card" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Mehr: Mira Lang" }, .Press { name: "Profil" }]
+        "block" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Mehr: Mira Lang" }, .Press { name: "Blockieren" }]
+        "my-menu" => [.Press { name: "Rafi, 🎬 Im Kino" }]
+        "status" => [.Press { name: "Rafi, 🎬 Im Kino" }, .Press { name: "Status setzen" }]
+        "direct" => [.Press { name: HOME.clone() }, .Press { name: "Mira Lang" }]
+        "direct-blocked" => [.Press { name: HOME.clone() }, .Press { name: "Mira Lang" }]
+        "direct-new" => [.Press { name: HOME.clone() }, .Press { name: "Till" }]
+        "group" => [.Press { name: HOME.clone() }, .Press { name: "Wochenende am See" }, .Press { name: "Mitglieder" }]
+        "requests" => [.Press { name: HOME.clone() }, .Press { name: "Anfragen, 1 wartet" }]
+        "new-group" => [.Press { name: HOME.clone() }, .Press { name: "Neue Unterhaltung" }, .Press { name: "Gruppe erstellen" }, .Press { name: "Mira Lang" }]
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
         "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]
         "write" => [.Type { into: "Nachricht an #allgemein", text: "Ich bringe den Grill mit.\nWer hat noch Kohle?" }]
@@ -46,10 +70,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
-    let on_lists: Vec<str> = ["new-server", "new-room", "account", "no-server"]
+    if name == "direct-blocked" { s.fake.social.blocks.push(model.Blocked { user: s.mira, since_ms: NOW }) }
+    let on_lists: Vec<str> = ["friends-none", "my-menu", "status", "new-server", "new-room", "account", "no-server"]
     let phone = b.width < 720
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), if name.starts_with("parts") { app.base.Begin { path: "/parts", ..b.clone() } } else { b.clone() })
-    if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
+    if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) && !friendly.contains(name) { p.press("allgemein") }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
     if name == "offline" {
         p.fake.cut(false)

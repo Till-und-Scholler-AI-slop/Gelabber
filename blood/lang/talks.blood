@@ -14,6 +14,11 @@ pub const GROUP: lang.Text = lang.Text { de: "Gruppe erstellen", en: "Create gro
 pub const GROUP_NAME: lang.Text = lang.Text { de: "Name der Gruppe", en: "Group name" }
 pub const GROUP_NAME_HINT: lang.Text = lang.Text { de: "Ohne Namen heißt sie wie ihre Mitglieder.", en: "Without a name it is called after its members." }
 pub const GROUP_WHO: lang.Text = lang.Text { de: "Freunde", en: "Friends" }
+pub const ADD_FEW: lang.Text = lang.Text { de: "Wähle mindestens einen Freund.", en: "Pick at least one friend." }
+pub const ADD_YES: lang.Text = lang.Text { de: "Hinzufügen", en: "Add" }
+pub const FIND_FOUND: lang.Text = lang.Text { de: "Gefundene Personen", en: "People found" }
+pub const NOBODY_LEFT: lang.Text = lang.Text { de: "Niemand zum Hinzufügen", en: "Nobody to add" }
+pub const GROUP_ONLY_FRIENDS: lang.Text = lang.Text { de: "In eine Gruppe kommen nur Freunde.", en: "Only friends can be in a group." }
 pub const GROUP_FEW: lang.Text = lang.Text { de: "Wähle mindestens zwei Freunde.", en: "Pick at least two friends." }
 pub const GROUP_MANY: lang.Text = lang.Text { de: "Eine Gruppe hat höchstens 10 Mitglieder.", en: "A group has at most 10 members." }
 pub const ADD: lang.Text = lang.Text { de: "Freunde hinzufügen", en: "Add friends" }
@@ -34,8 +39,6 @@ pub const BLOCKED: lang.Text = lang.Text { de: "Du blockierst diese Person.", en
 pub const GONE: lang.Text = lang.Text { de: "Dieses Konto gibt es nicht mehr. Du kannst hier nur noch lesen.", en: "This account no longer exists. You can only read here." }
 pub const FULL: lang.Text = lang.Text { de: "Warte, bis die Person deine Anfrage annimmt.", en: "Wait until they accept your request." }
 pub const HELLO: lang.Text = lang.Text { de: "Sag Hallo", en: "Say hello" }
-pub const SHOW_PREVIEW: lang.Text = lang.Text { de: "Letzte Nachricht zeigen", en: "Show the last message" }
-pub const HIDE_PREVIEW: lang.Text = lang.Text { de: "Letzte Nachricht verbergen", en: "Hide the last message" }
 /// In place of a name when the account of the other one is deleted.
 pub const GONE_PERSON: lang.Text = lang.Text { de: "Gelöschtes Konto", en: "Deleted account" }
 pub const YOU: lang.Text = lang.Text { de: "Du", en: "You" }
@@ -66,3 +69,38 @@ pub fn shared(l: model.Language, names: Vec<str>, more: u64) -> str {
         .English => if more == 0 { "In common: $list" } else { "In common: $list and $more more" }
     }
 }
+pub const POLL: lang.Text = lang.Text { de: "Umfrage", en: "Poll" }
+pub const VOICE: lang.Text = lang.Text { de: "Sprachnachricht", en: "Voice message" }
+pub const PREVIEW: lang.Text = lang.Text { de: "Letzte Nachricht zeigen", en: "Show the last message" }
+
+pub fn files(l: model.Language, n: u64) -> str { match l { .German => "$n Dateien", .English => "$n files" } }
+pub fn joined(l: model.Language, name: str) -> str { match l { .German => "$name ist jetzt dabei.", .English => "$name joined." } }
+pub fn missed(l: model.Language, name: str) -> str { match l { .German => "Verpasster Anruf von $name.", .English => "Missed call from $name." } }
+pub fn call(l: model.Language, name: str, ms: i64) -> str {
+    let minutes = ms / 60_000
+    match l {
+        .German => if minutes < 1 { "$name hat angerufen, weniger als eine Minute." } else if minutes == 1 { "$name hat angerufen, 1 Minute." } else { "$name hat angerufen, $minutes Minuten." }
+        .English => if minutes < 1 { "$name called, less than a minute." } else if minutes == 1 { "$name called, 1 minute." } else { "$name called, $minutes minutes." }
+    }
+}
+/// `won` are the answers with the most votes.
+pub fn poll_ended(l: model.Language, question: str, won: Vec<str>) -> str {
+    let best = std.text.join(won, ", ")
+    match l {
+        .German => if won.is_empty() { "Umfrage beendet: „$question“. Niemand hat abgestimmt." } else { "Umfrage beendet: „$question“. Gewonnen: $best." }
+        .English => if won.is_empty() { "Poll ended: “$question”. Nobody voted." } else { "Poll ended: “$question”. Winner: $best." }
+    }
+}
+/// An empty title: the group goes by the names of its members again.
+pub fn named(l: model.Language, name: str, title: str) -> str {
+    match l {
+        .German => if title.is_empty() { "$name hat den Namen der Gruppe entfernt." } else { "$name hat die Gruppe „$title“ genannt." }
+        .English => if title.is_empty() { "$name removed the name of the group." } else { "$name named the group “$title”." }
+    }
+}
+pub fn added(l: model.Language, name: str, by: str) -> str { match l { .German => "$by hat $name hinzugefügt.", .English => "$by added $name." } }
+pub fn gone(l: model.Language, name: str) -> str { match l { .German => "$name hat die Gruppe verlassen.", .English => "$name left the group." } }
+pub fn waiting(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 wartet" } else { "$n warten" }, .English => "$n waiting" } }
+pub fn read(l: model.Language, name: str) -> str { match l { .German => "Anfrage von $name lesen", .English => "Read the request from $name" } }
+pub fn start(l: model.Language, name: str) -> str { match l { .German => "Hier beginnt eure Unterhaltung: $name", .English => "This is the start of your conversation: $name" } }
+pub fn unpick(l: model.Language, name: str) -> str { match l { .German => "$name entfernen", .English => "Remove $name" } }

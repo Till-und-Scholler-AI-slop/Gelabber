@@ -45,6 +45,7 @@ priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) |
 /// What a client needs for its first screen.
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     model.Start {
+        public: w.settings.public.clone()
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)
         social: srv.people.start(w, who)?

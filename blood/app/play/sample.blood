@@ -67,3 +67,31 @@ pub fn Sample.fill(mut s: Sample, n: u64) {
         s.fake.now_ms += MINUTE
     }
 }
+
+/// Gives Rafi friends, a request of each kind, conversations and a group.
+pub fn Sample.befriend(mut s: Sample) {
+    let f = std.mem.replace(mut s.fake, app.fake.Fake.new(NOW))
+    f.now_ms = NOW - 200 * DAY
+    let ada = f.people[3].user.id
+    let jo = f.people[4].user.id
+    for id in [s.mira, s.till, jo] { f.befriend(id, false) }
+    f.now_ms = NOW - 3 * DAY
+    let nele = f.add_person("Nele", "nele.k")
+    f.asks(nele)
+    f.show(s.mira, .Online, .Some(model.Status { emoji: "🌲", text: "Im Wald, abends wieder da" }))
+    f.show(s.till, .Busy, .None)
+    f.show(ada, .Away, .None)
+    f.show(s.rafi, .Online, .Some(model.Status { emoji: "🎬", text: "Im Kino" }))
+    let _ = f.add_talk(s.till, .None)
+    let mira = f.add_talk(s.mira, .None)
+    let group = f.add_group("Wochenende am See", [s.mira, s.till, jo])
+    f.now_ms = NOW - DAY
+    let _ = f.write(jo, group, "Ich kann erst ab **Samstag**.")
+    let _ = f.write(s.mira, mira, "Hast du den Schlüssel noch?")
+    f.now_ms = NOW - 50 * MINUTE
+    let _ = f.write(s.rafi, mira, "Ja, der liegt bei mir. Ich bringe ihn morgen mit.")
+    let ask = f.add_talk(ada, .ToMe)
+    let _ = f.write(ada, ask, "Hallo Rafi, kann ich am Samstag bei euch mitfahren?")
+    f.now_ms = NOW
+    s.fake = move f
+}

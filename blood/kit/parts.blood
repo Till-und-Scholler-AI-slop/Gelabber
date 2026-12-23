@@ -118,6 +118,12 @@ pub fn menu_more<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, label: st
     b.layer(key, view.Node { kind: .Menu, look: "menu", label: label.clone() }) { mut b => body(mut b) }
 }
 
+/// A row that opens a layer which somebody else draws, such as the card of a person.
+pub fn menu_open<Msg: std.Storable>(mut b: view.Build<Msg>, p: Item, key: u64) {
+    let on = b.opens(.Press, key)
+    menu_row_on(mut b, p, [on])
+}
+
 /// Parts two groups of a menu.
 pub fn menu_line<Msg: std.Storable>(mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "menu-line", flags: view.QUIET })

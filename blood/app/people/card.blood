@@ -1,0 +1,71 @@
+/// What a press or a right click on a person shows, wherever they appear.
+namespace app.people
+
+/// The rows of the menu of a person. Only what works is in it.
+pub fn draw_menu(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
+    kit.menu_open(mut b, kit.Item { icon: "person", label: c.t(lang.people.PROFILE) }, app.base.person_card(id))
+    if id == c.me {
+        kit.menu_item(mut b, "edit", c.t(lang.people.SET_STATUS), false, open_status(c))
+        return
+    }
+    let .Some(user) = c.people.lookup(id) else { return }
+    let friend = c.social.friend(id) is .Some(_)
+    let blocked = c.social.blocks(id)
+    if !user.bot && !blocked { kit.menu_item(mut b, "chat", c.t(lang.people.MESSAGE), false, Msg.Write(id)) }
+    if friend || c.social.nicks.contains(id) { kit.menu_item(mut b, "edit", c.t(lang.people.NICK), false, open_nick(c, id)) }
+    if !user.bot && !friend && !blocked {
+        match c.social.ask(id) {
+            .Some(a) => if a.mine { kit.menu_item(mut b, "close", c.t(lang.people.WITHDRAW_ASK), false, Msg.Withdraw(id)) } else {
+                kit.menu_item(mut b, "check", c.t(lang.people.ACCEPT_ASK), false, Msg.Answer { user: id, yes: true })
+                kit.menu_item(mut b, "close", c.t(lang.people.DECLINE_ASK), false, Msg.Answer { user: id, yes: false })
+            }
+            .None => kit.menu_item(mut b, "plus", c.t(lang.people.ADD_FRIEND), false, Msg.AskUser(id))
+        }
+    }
+    kit.menu_line(mut b)
+    let name = c.person(id)
+    if friend {
+        kit.menu_ask(mut b, "close", c.t(lang.people.PART), view.mix(id.n.to_u64(), 11) | 1, kit.Ask { title: lang.people.part_title(c.language, name), text: c.t(lang.people.PART_TEXT), yes: c.t(lang.people.PART) }, Msg.Part(id))
+    }
+    if blocked { kit.menu_item(mut b, "check", c.t(lang.people.UNBLOCK), false, Msg.Unblock(id)) } else {
+        kit.menu_ask(mut b, "warning", c.t(lang.people.BLOCK), view.mix(id.n.to_u64(), 12) | 1, kit.Ask { title: lang.people.block_title(c.language, name), text: c.t(lang.people.BLOCK_TEXT), yes: c.t(lang.people.BLOCK) }, Msg.Block(id))
+    }
+}
+
+/// The card of a person, 320 wide.
+pub fn draw_card(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
+    let name = c.person(id)
+    let user = c.people.lookup(id) ?? model.User { id, name: name.clone(), username: "" }
+    b.el(.Col, "card") { mut b =>
+        kit.face(mut b, kit.Face { name: name.clone(), id: id.n, size: 80, presence: .Some(dot(c.social.presence(id))), on: .Raised })
+        b.words(.Heading, "card-name", name)
+        if user.name != name { b.words(.Para, "friend-under", user.name) }
+        if !user.username.is_empty() {
+            b.el(.Row, "card-user") { mut b =>
+                b.words(.Para, "friend-under", "@${user.username}")
+                kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_NAME), tone: .Bare, icon: "copy", words: false, small: true }, Msg.CopyName(id))
+            }
+        }
+        if c.social.status(id) is .Some(s) { b.words(.Para, "card-status", status_line(s)) } else { b.words(.Para, "friend-under", c.t(lang.people.presence(c.social.presence(id)))) }
+        if c.social.friend(id) is .Some(since) { b.words(.Para, "friend-under", lang.people.friends_since(c.language, lang.Moment.at(since, c.zone_min).date(c.language))) }
+        if id == c.me { return kit.button(mut b, kit.Button { label: c.t(lang.people.SET_STATUS), wide: true, icon: "edit" }, open_status(c)) }
+        if user.bot || user.username.is_empty() { return }
+        b.el(.Row, "friends-buttons") { mut b =>
+            if c.social.blocks(id) { kit.button(mut b, kit.Button { label: c.t(lang.people.UNBLOCK) }, Msg.Unblock(id)) } else {
+                kit.button(mut b, kit.Button { label: c.t(lang.people.MESSAGE), tone: .Main, icon: "chat" }, Msg.Write(id))
+                if c.social.friend(id) is .None && c.social.ask(id) is .None { kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND), icon: "plus" }, Msg.AskUser(id)) }
+            }
+            more_button(c, id, mut b)
+        }
+    }
+}
+
+fn open_nick(c: app.base.Core, id: model.Id<model.User>) -> Msg { .Open(.Nick { user: id, text: c.social.nicks.lookup(id) ?? "" }) }
+
+/// Opens the form with what is set now.
+fn open_status(c: app.base.Core) -> Msg {
+    match c.social.status(c.me) {
+        .Some(s) => .Open(.Status { emoji: s.emoji.clone(), text: s.text.clone(), end: 0 })
+        .None => .Open(.Status { emoji: "", text: "", end: 0 })
+    }
+}

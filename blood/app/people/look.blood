@@ -1,0 +1,22 @@
+namespace app.people
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "friends", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(16, 8), gap: 12, scroll: true } }
+    kit.Look { name: "friends-count", is: kit.Style { text: .Caps, ink: .Muted, pad: kit.sides(8, 0) } }
+    kit.Look { name: "friends-list", is: kit.Style { w: .Fill } }
+    kit.Look { name: "friend", is: kit.Style { row: true, w: .Fill, min_h: 52, pad: kit.sides(8, 4), gap: 8, align: .Center, radius: .Md, hover: kit.OVER } }
+    kit.Look { name: "friend-open", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center, radius: .Md } }
+    kit.Look { name: "friend-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, strong: true, cut: true } }
+    kit.Look { name: "friend-under", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "friends-add", is: kit.Style { w: .Fill, max_w: 440, gap: 12, pad: kit.sides(8, 8) } }
+    kit.Look { name: "friends-buttons", is: kit.Style { row: true, wrap: true, gap: 8, align: .Center } }
+    kit.Look { name: "friends-code", is: kit.Style { w: .Fill, max_w: 440, gap: 8, pad: kit.sides(8, 16) } }
+    kit.Look { name: "friends-title", is: kit.Style { text: .Head, ink: .Text } }
+    kit.Look { name: "friends-text", is: kit.Style { text: .Body, ink: .Muted } }
+    kit.Look { name: "friends-code-text", is: kit.Style { text: .Title, ink: .Text } }
+    kit.Look { name: "me-who", is: kit.Style { row: true, w: .Fill, h: .Px(44), pad: kit.sides(4, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "card", is: kit.Style { w: .Fill, gap: 8, pad: kit.all(8) } }
+    kit.Look { name: "card-name", is: kit.Style { w: .Fill, text: .Head, ink: .Text } }
+    kit.Look { name: "card-user", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center } }
+    kit.Look { name: "card-status", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+] }

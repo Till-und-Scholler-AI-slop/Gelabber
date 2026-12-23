@@ -48,6 +48,33 @@ pub fn Moment.day_name(m: Moment, l: model.Language, today: Moment) -> str {
     }
 }
 
+/// For a narrow column: the time of today, the name of a day of this week, or the date.
+pub fn Moment.brief(m: Moment, l: model.Language, today: Moment) -> str {
+    let ago = today.day_number - m.day_number
+    if ago <= 0 { return m.clock() }
+    if ago == 1 { return m.day_name(l, today) }
+    let wd = m.weekday.to_u64()
+    if ago < 7 { return match l { .German => DAYS_DE[wd][0..2].clone(), .English => DAYS_EN[wd][0..3].clone() } }
+    let year = if m.year == today.year { "" } else { "${m.year}" }
+    match l {
+        .German => "${m.day}.${m.month}.$year"
+        .English => "${"${m.day} ${MONTHS_EN[(m.month - 1).to_u64()][0..3]} $year".trim()}"
+    }
+}
+
+/// When something ends: only the time if that is today.
+pub fn Moment.end(m: Moment, l: model.Language, today: Moment) -> str { if m.day_number == today.day_number { m.clock() } else { "${m.brief_day(l, today)}, ${m.clock()}" } }
+
+fn Moment.brief_day(m: Moment, l: model.Language, today: Moment) -> str {
+    if m.day_number == today.day_number + 1 { return match l { .German => "morgen", .English => "tomorrow" } }
+    match l { .German => "${m.day}. ${MONTHS_DE[(m.month - 1).to_u64()]}", .English => "${m.day} ${MONTHS_EN[(m.month - 1).to_u64()]}" }
+}
+
+pub fn Moment.date(m: Moment, l: model.Language) -> str {
+    let mo = (m.month - 1).to_u64()
+    match l { .German => "${m.day}. ${MONTHS_DE[mo]} ${m.year}", .English => "${m.day} ${MONTHS_EN[mo]} ${m.year}" }
+}
+
 /// Day and time in full, for a tooltip and for screen readers.
 pub fn Moment.full(m: Moment, l: model.Language) -> str {
     let mo = (m.month - 1).to_u64()

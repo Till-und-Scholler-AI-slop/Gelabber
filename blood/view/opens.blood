@@ -101,6 +101,9 @@ fn Opens.leads(o: Opens, key: u64) -> bool {
 /// Whether the layer `key` is open.
 pub fn Build.is_open<Msg: std.Storable>(b: Build<Msg>, key: u64) -> bool { b.tree.open_now.place(key).is_some() }
 
+/// Whether `layer` would draw the layer `key` now, for whoever has too many to try them all.
+pub fn Build.wants<Msg: std.Storable>(b: Build<Msg>, key: u64) -> bool { b.tree.open_now.place(key).is_some() || b.tree.open_now.leads(key) }
+
 /// The reaction that opens the layer `key`, or closes it again.
 pub fn Build.opens<Msg: std.Storable>(mut b: Build<Msg>, event: Event, key: u64) -> On { b.reacts(event, .Open { key, keep: b.tree.open_now.keep_open, from: b.tree.open_now.inside }) }
 
