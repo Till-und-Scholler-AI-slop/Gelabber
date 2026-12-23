@@ -43,6 +43,7 @@ const sent = (content: string): Message => ({
 const dm = (remaining: number): DirectMessage => ({
   id: "d",
   kind: "dm",
+  callable: true,
   created_at: "2026-09-28T00:00:00Z",
   peer: { id: "b", name: "Bo", avatar_url: null },
   request: { incoming: false, remaining },

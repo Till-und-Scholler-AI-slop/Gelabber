@@ -104,6 +104,12 @@ const server = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
 };
 const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */
@@ -114,6 +120,7 @@ const member = (userId, name, role) => ({
   avatar_url: null,
   joined_at: AT,
   deactivated: false,
+  bot: false,
   status_text: null,
   accent_color: null,
   avatar_decoration: null,
@@ -136,6 +143,7 @@ const detail = {
       user_limit: null,
       audio_quality: "standard",
       topic: null,
+      content_warning: null,
     },
   ],
   members: [member(ME, "Lena", "member"), member(JONAS, "Jonas", "owner")],
@@ -143,6 +151,8 @@ const detail = {
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 };
 const WORDS =
@@ -180,6 +190,7 @@ const readRow = (fields) => ({
   muted: false,
   muted_until: null,
   suppress_everyone: false,
+  content_hidden: false,
   ...fields,
 });
 const newest = all.slice(50);

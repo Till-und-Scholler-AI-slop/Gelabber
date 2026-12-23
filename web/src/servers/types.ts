@@ -103,22 +103,20 @@ export type Server = {
   /** The folder the account keeps the server in on its rail (GEL-192),
    * `null` in none; the list comes in the rail's order. */
   rail_folder: RailFolder | null;
-  /** Since when the statistics count (GEL-288). Absent from a v0.31 server,
-   * which has none (remove in v0.33). */
-  stats_since?: string;
+  /** Since when the statistics count (GEL-288). */
+  stats_since: string;
   /** An 18+ server (GEL-264): each member confirms once that they are 18 or
-   * older, and strangers never find it in the directory. Absent from a v0.31
-   * server, which knows no content warnings (remove in v0.33). */
-  adult?: boolean;
-  /** The caller has not confirmed that yet. Absent likewise (remove in
-   * v0.33). */
-  adult_notice?: boolean;
+   * older, and strangers never find it in the directory. */
+  adult: boolean;
+  /** The caller has not confirmed that yet. */
+  adult_notice: boolean;
   /** The accent colour the server suggests (GEL-232), `#rrggbb`, `null` for
-   * none. Absent from a v0.31 server, which takes none (remove in v0.33). */
-  accent?: string | null;
-  /** The server has a whiteboard (GEL-284). Absent from a v0.31 server, which
-   * has none (remove in v0.33). */
-  whiteboard?: boolean;
+   * none. */
+  accent: string | null;
+  /** The server has a whiteboard (GEL-284): every one does. */
+  whiteboard: boolean;
+  /** The server has webhooks (GEL-337): every one does. */
+  webhooks: boolean;
 };
 
 /** A folder of servers on the account's rail. */
@@ -191,9 +189,8 @@ export type Channel = {
   /** What the channel is for (GEL-186), in a message's wire form; `null` for
    * none. */
   topic: string | null;
-  /** `null` for none. Absent from a v0.31 server, which knows none (remove
-   * in v0.33). */
-  content_warning?: ContentWarning | null;
+  /** `null` for none. */
+  content_warning: ContentWarning | null;
   /** A forum's tags, in order (GEL-272); only a forum has them. */
   tags?: ForumTag[];
   /** New posts of the forum need a tag; absent: they do not. */
@@ -223,9 +220,8 @@ export type Member = Pick<
   timeout_until?: string | null;
   /** The member deactivated their account (GEL-287). */
   deactivated: boolean;
-  /** A bot of this server (GEL-292). Absent from a v0.31 server, which has
-   * none (remove in v0.33). */
-  bot?: boolean;
+  /** A bot of this server (GEL-292). */
+  bot: boolean;
   /** The name the member gave themselves in this server (GEL-91); null
    * for none. */
   nickname: string | null;
@@ -358,14 +354,10 @@ export type ServerDetail = Server & {
    * few of `members`; the server has not answered yet. */
   saved?: true;
   /** The channels whose content warning the caller has not confirmed yet
-   * (GEL-264). Absent from a v0.31 server: none (remove in v0.33). */
-  channel_notices?: string[];
-  /** The server has forum channels (GEL-272). Absent from a v0.31 server:
-   * nothing offers one (remove in v0.33). */
-  forums?: boolean;
-  /** The server has webhooks (GEL-337). Absent from a v0.31 server (remove in
-   * v0.33). */
-  webhooks?: boolean;
+   * (GEL-264). */
+  channel_notices: string[];
+  /** The server has forum channels (GEL-272): every one does. */
+  forums: boolean;
 };
 
 export type Rules = {

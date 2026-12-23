@@ -151,6 +151,7 @@ async function mountMissedCard(
     user_limit: null,
     audio_quality: "standard",
     topic: null,
+    content_warning: null,
   };
   const card: MissedCard = {
     channel,

@@ -190,11 +190,17 @@ describe("a listed server marked 18+ and unmarked again", () => {
       join_message_required: false,
       needs_rules: false,
       rail_folder: null,
-      welcome: null,
-      directory_join_mode: null,
-      rules: null,
+      stats_since: "2026-12-21T00:00:00Z",
       adult: false,
       adult_notice: false,
+      accent: null,
+      whiteboard: true,
+      webhooks: true,
+      welcome: null,
+      directory_join_mode: null,
+      channel_notices: [],
+      forums: true,
+      rules: null,
       members: [],
       channels: [],
       categories: [],
@@ -327,7 +333,12 @@ it("edits the server's description, which General shows too (GEL-130)", async ()
 });
 
 it("needs a topic once the server is listed (GEL-168)", async () => {
-  stored = { ...stored, listed: false, topic: null, listed_at: null };
+  stored = {
+    ...stored,
+    listed: false,
+    topic: null,
+    listed_at: null,
+  };
   await show();
   const topic = page.getByRole("combobox", { name: "Thema" });
   await userEvent.click(listed());

@@ -60,6 +60,12 @@ const CREATED: ServerDetail = {
   join_message_required: false,
   needs_rules: false,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
   afk_timeout_s: 900,
   id: "s1",
   name: "Werkstatt",
@@ -80,6 +86,8 @@ const CREATED: ServerDetail = {
   emoji: [],
   welcome: null,
   directory_join_mode: null,
+  channel_notices: [],
+  forums: true,
   rules: null,
 };
 

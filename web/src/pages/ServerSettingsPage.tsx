@@ -54,7 +54,6 @@ import { SearchIcon } from "../components/Icons.tsx";
 import { formatFull } from "../components/messageTime.ts";
 import { levelName } from "../components/notificationActions.ts";
 import { Badge } from "../components/ui/Badge.tsx";
-import { knowsWarnings } from "../servers/contentWarning.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
@@ -629,10 +628,8 @@ function GeneralSection({ server }: { server: ServerDetail }) {
         />
       </form>
       <WelcomeText server={server} />
-      {server.accent !== undefined ? (
-        <ServerAccent server={server} saved={server.accent} />
-      ) : null}
-      {knowsWarnings(server) ? <AdultServer server={server} /> : null}
+      <ServerAccent server={server} saved={server.accent} />
+      <AdultServer server={server} />
       <NotifyDefault server={server} />
       <AfkSettings server={server} />
       <WelcomeSettings server={server} />
@@ -719,7 +716,7 @@ function AdultServer({ server }: { server: ServerDetail }) {
       <Switch
         label={t("adult.label")}
         description={t("adult.hint")}
-        checked={server.adult ?? false}
+        checked={server.adult}
         onChange={(event) => update.mutate({ adult: event.target.checked })}
       />
     </div>

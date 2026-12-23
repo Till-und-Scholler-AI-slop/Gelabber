@@ -77,8 +77,8 @@ const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
 
 /** The gateway's address. It says that this client knows server events
- * (GEL-280) and forums (GEL-272): without that the server sends none
- * (remove in v0.33). */
+ * (GEL-280) and forums (GEL-272): without that a v0.32 server sends
+ * none (remove in v0.34). */
 export function gatewayUrl(): string {
   const path = "/ws?knows=events,forums";
   if (typeof location === "undefined") {

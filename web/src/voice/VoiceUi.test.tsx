@@ -287,6 +287,7 @@ describe("active media UI", () => {
               server_avatar_url: null,
               joined_at: "",
               deactivated: false,
+              bot: false,
               role: "member",
               role_ids: [],
             },
@@ -394,6 +395,7 @@ describe("active media UI", () => {
               server_avatar_url: null,
               joined_at: "",
               deactivated: false,
+              bot: false,
               role: "member",
               role_ids: [],
             },
@@ -406,6 +408,7 @@ describe("active media UI", () => {
               server_avatar_url: null,
               joined_at: "",
               deactivated: false,
+              bot: false,
               role: "member",
               role_ids: [],
             },
@@ -784,6 +787,7 @@ describe("active media UI", () => {
       {
         id: "d1",
         kind: "dm",
+        callable: true,
         created_at: "2026-12-01T00:00:00Z",
         peer: { id: "ada", name: "Ada", avatar_url: null },
       },
@@ -1290,6 +1294,7 @@ describe("active media UI", () => {
       server_avatar_url: null,
       joined_at: "",
       deactivated: false,
+      bot: false,
       role: "member",
     }));
     const html = renderToStaticMarkup(
@@ -1348,6 +1353,7 @@ describe("active media UI", () => {
       server_avatar_url: null,
       joined_at: "",
       deactivated: false,
+      bot: false,
       role: "member",
     }));
     const room = () =>
@@ -1406,6 +1412,7 @@ describe("active media UI", () => {
       server_avatar_url: null,
       joined_at: "",
       deactivated: false,
+      bot: false,
       role: "member",
     }));
     fixture.roster = {
@@ -1490,6 +1497,7 @@ describe("active media UI", () => {
       server_avatar_url: null,
       joined_at: "",
       deactivated: false,
+      bot: false,
       role: "member",
     }));
     fixture.roster = {
@@ -1574,6 +1582,7 @@ describe("active media UI", () => {
       server_avatar_url: null,
       joined_at: "",
       deactivated: false,
+      bot: false,
       role: "member",
       role_ids: [],
     }));

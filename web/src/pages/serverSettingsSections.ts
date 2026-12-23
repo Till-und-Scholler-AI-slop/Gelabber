@@ -38,15 +38,10 @@ export type SectionId =
  * failed check. Flag moderators (`moderate_members` or `manage_messages`) see
  * the flagged messages after it (GEL-136). `manage_server` also sees the
  * bots (GEL-292), after the roles they get, the webhooks (Integrationen,
- * GEL-337) and the statistics (GEL-288). A v0.31 server has none of them: its
- * members do not say whether they are a bot, and it names neither webhooks nor
- * a start of its statistics (remove in v0.33).
+ * GEL-337) and the statistics (GEL-288).
  */
 export function serverSettingsSections(
-  server: Pick<
-    ServerDetail,
-    "role" | "permissions" | "members" | "stats_since" | "webhooks"
-  >,
+  server: Pick<ServerDetail, "role" | "permissions">,
   directory: boolean | undefined,
 ): SectionId[] {
   const manage = can(server, "manage_server");
@@ -54,18 +49,19 @@ export function serverSettingsSections(
   return [
     ...(manage ? (["allgemein", "regeln"] as const) : []),
     "emojis",
-    ...(manage ? (["rollen"] as const) : []),
-    ...(manage && server.members.some((member) => member.bot !== undefined)
-      ? (["bots"] as const)
+    ...(manage
+      ? ([
+          "rollen",
+          "bots",
+          "integrationen",
+          "einladungen",
+          "sicherheit",
+        ] as const)
       : []),
-    ...(manage && server.webhooks ? (["integrationen"] as const) : []),
-    ...(manage ? (["einladungen", "sicherheit"] as const) : []),
     ...(server.role === "owner" ? (["vorlagen"] as const) : []),
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
     ...(isFlagModerator(server) ? (["gemeldet"] as const) : []),
-    ...(manage && server.stats_since !== undefined
-      ? (["statistik"] as const)
-      : []),
+    ...(manage ? (["statistik"] as const) : []),
     "mitglieder",
     ...(moderate ? (["sperren"] as const) : []),
     ...(manage || moderate ? (["protokoll"] as const) : []),

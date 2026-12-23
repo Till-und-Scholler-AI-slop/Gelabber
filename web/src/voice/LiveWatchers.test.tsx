@@ -63,6 +63,7 @@ const member = (user_id: string, name: string): Member =>
     server_avatar_url: null,
     joined_at: "",
     deactivated: false,
+    bot: false,
     role: "member",
     role_ids: [],
   }) as Member;

@@ -54,6 +54,7 @@ const member = (name: string) => ({
 const group = (id: string, names: string[], name?: string): Group => ({
   id,
   kind: "group",
+  callable: true,
   created_at: "2026-12-20T00:00:00Z",
   members: names.map(member),
   ...(name ? { name } : {}),
@@ -63,6 +64,7 @@ const big = group("g-big", ["Anna", "Lena", "Ben", "Cem", "Dana", "Emil"]);
 const bo: Conversation = {
   id: "d-Bo",
   kind: "dm",
+  callable: true,
   created_at: "2026-12-01T00:00:00Z",
   peer: { id: "u-Bo", name: "Bo", avatar_url: null },
 };

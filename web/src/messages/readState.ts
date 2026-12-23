@@ -54,9 +54,8 @@ export type ReadState = {
    * only a personal mention counts (mentions.ts `countsAsMention`). */
   suppress_everyone: boolean;
   /** The user has not confirmed the content warning of the channel or its
-   * server yet (GEL-264): previews leave its messages out. Absent from a
-   * v0.31 server (remove in v0.33). */
-  content_hidden?: boolean;
+   * server yet (GEL-264): previews leave its messages out. */
+  content_hidden: boolean;
   /** The rows of the forum posts the user follows (GEL-272): the forum, whose
    * level and mute hold, and the post's title. Every unread reply counts in
    * `mention_count`. */

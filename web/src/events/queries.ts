@@ -26,7 +26,6 @@ import { listEvents, setGoing, type ServerEvent } from "./api.ts";
 export const eventsKey = (stamp: ScopeStamp, serverId: string) =>
   ["user", stamp.userId, stamp.generation, "events", serverId] as const;
 
-/** `data` is `null` while the server knows no events. */
 export function useServerEvents(serverId: string) {
   const client = useQueryClient();
   const userId = useUserId();
@@ -85,7 +84,7 @@ export function useSetGoing(serverId: string) {
   const stamp = { userId, generation: scopeGeneration() };
   const queryKey = eventsKey(stamp, serverId);
   const patch = (id: string, change: (event: ServerEvent) => ServerEvent) =>
-    client.setQueryData<ServerEvent[] | null>(queryKey, (events) =>
+    client.setQueryData<ServerEvent[]>(queryKey, (events) =>
       events?.map((event) => (event.id === id ? change(event) : event)),
     );
   return useMutation({

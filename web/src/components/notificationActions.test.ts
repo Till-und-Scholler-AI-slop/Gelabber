@@ -187,6 +187,7 @@ describe("a server's default level (GEL-203)", () => {
     voice: false,
     live: null,
     suppress_everyone: false,
+    content_hidden: false,
   });
 
   const follows = (level: NotifyLevel) => ({ level, from: "server" as const });

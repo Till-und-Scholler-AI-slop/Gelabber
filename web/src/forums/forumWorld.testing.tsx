@@ -75,6 +75,7 @@ export const member = (id: string, name: string): Member => ({
   server_avatar_url: null,
   joined_at: day(0),
   deactivated: false,
+  bot: false,
   role: "member",
   role_ids: [],
 });
@@ -91,6 +92,7 @@ const channel = (id: string, patch: Partial<Channel>): Channel => ({
   user_limit: null,
   audio_quality: "standard",
   topic: null,
+  content_warning: null,
   ...patch,
 });
 
@@ -162,6 +164,7 @@ export const followed = (post: PostCard, unread: number): ReadState => ({
   muted: false,
   muted_until: null,
   suppress_everyone: false,
+  content_hidden: false,
   forum_id: post.forum_id,
   title: post.title,
   following: true,
@@ -210,8 +213,16 @@ export class World {
     join_message_required: false,
     needs_rules: false,
     rail_folder: null,
+    stats_since: "2026-12-21T00:00:00Z",
+    adult: false,
+    adult_notice: false,
+    accent: null,
+    whiteboard: true,
+    webhooks: true,
     welcome: null,
     directory_join_mode: null,
+    channel_notices: [],
+    forums: true,
     rules: null,
     categories: [],
     channels: [
@@ -232,7 +243,6 @@ export class World {
     members: [member(ME, "Lena"), member("tom", "Tom")],
     roles: [],
     emoji: [],
-    forums: true,
   };
   posts: PostCard[] = [];
   rows: ReadState[] = [];

@@ -15,6 +15,7 @@ const member = (user_id: string, name = user_id, role_ids: string[] = []) => ({
   user_id,
   name,
   role_ids,
+  bot: false,
 });
 const role = (id: string, position: number, hoist: boolean): ServerRole => ({
   id,

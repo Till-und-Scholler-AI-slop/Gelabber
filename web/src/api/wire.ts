@@ -158,12 +158,13 @@ export const isServer: Check<Server> = (value): value is Server =>
   textOrNull(value.join_request_prompt) &&
   flag(value.join_message_required) &&
   flag(value.needs_rules) &&
-  absentOr(value.whiteboard, flag) &&
+  flag(value.whiteboard) &&
+  flag(value.webhooks) &&
   (value.rail_folder === null || isRailFolder(value.rail_folder)) &&
-  absentOr(value.stats_since, text) &&
-  absentOr(value.adult, flag) &&
-  absentOr(value.adult_notice, flag) &&
-  absentOr(value.accent, textOrNull);
+  text(value.stats_since) &&
+  flag(value.adult) &&
+  flag(value.adult_notice) &&
+  textOrNull(value.accent);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -231,7 +232,7 @@ export const isChannel: Check<Channel> = (value): value is Channel =>
   (value.user_limit === null || count(value.user_limit)) &&
   text(value.audio_quality) &&
   textOrNull(value.topic) &&
-  absentOr(value.content_warning, textOrNull) &&
+  textOrNull(value.content_warning) &&
   absentOr(value.tags, (tags) => listOf(tags, isForumTag)) &&
   absentOr(value.require_tag, flag);
 
@@ -245,6 +246,7 @@ export const isMember: Check<Member> = (value): value is Member =>
   text(value.role) &&
   texts(value.role_ids) &&
   flag(value.deactivated) &&
+  flag(value.bot) &&
   absentOr(value.status_text, textOrNull) &&
   absentOr(value.status_emoji, textOrNull) &&
   absentOr(value.accent_color, textOrNull) &&
@@ -318,11 +320,11 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole) &&
   listOf((value as Fields).emoji, isServerEmoji) &&
-  absentOr((value as Fields).channel_notices, texts) &&
+  texts((value as Fields).channel_notices) &&
   isWelcomeOrNull((value as Fields).welcome) &&
   isJoinModeOrNull((value as Fields).directory_join_mode) &&
   isRulesOrNull((value as Fields).rules) &&
-  absentOr((value as Fields).forums, flag);
+  flag((value as Fields).forums);
 
 const isPlaces = (value: unknown) => value === null || listOf(value, count);
 
@@ -469,7 +471,7 @@ export const isReadState: Check<ReadState> = (value): value is ReadState =>
   absentOr((value as Fields).title, text) &&
   absentOr((value as Fields).following, flag) &&
   flag((value as Fields).suppress_everyone) &&
-  absentOr((value as Fields).content_hidden, flag);
+  flag((value as Fields).content_hidden);
 
 /** A page of messages with its whole rows; the others are reported and left
  *  out. */

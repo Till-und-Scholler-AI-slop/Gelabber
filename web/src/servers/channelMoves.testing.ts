@@ -23,6 +23,7 @@ export function serverOf(line: string): ServerDetail {
         user_limit: null,
         audio_quality: "standard" as const,
         topic: null,
+        content_warning: null,
       }));
   const parts = groups.map((group) => {
     const [, name = "", names = ""] = /^(.*?):(?: (.*))?$/.exec(group) ?? [];
@@ -52,6 +53,12 @@ export function serverOf(line: string): ServerDetail {
     waiting_until: null,
     joins_pause: null,
     rail_folder: null,
+    stats_since: "2026-12-21T00:00:00Z",
+    adult: false,
+    adult_notice: false,
+    accent: null,
+    whiteboard: true,
+    webhooks: true,
     categories: parts.map(({ name }) => ({
       id: name,
       server_id: "s1",
@@ -71,6 +78,8 @@ export function serverOf(line: string): ServerDetail {
     emoji: [],
     welcome: null,
     directory_join_mode: null,
+    channel_notices: [],
+    forums: true,
     rules: null,
   };
 }

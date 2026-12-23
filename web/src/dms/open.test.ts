@@ -7,6 +7,7 @@ import type { DirectMessage } from "./types.ts";
 const dm = (id: string): DirectMessage => ({
   id,
   kind: "dm",
+  callable: true,
   created_at: "2026-09-13T00:00:00Z",
   peer: { id: "u2", name: "Bob", avatar_url: null },
 });

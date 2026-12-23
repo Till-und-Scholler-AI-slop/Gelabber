@@ -706,6 +706,7 @@ describe("a new message", () => {
             muted: false,
             muted_until: null,
             suppress_everyone: false,
+            content_hidden: false,
             forum_id: "hilfe",
             title: "Wie richte ich mein Mikrofon ein?",
             following: true,

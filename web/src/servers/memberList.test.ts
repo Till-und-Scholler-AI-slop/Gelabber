@@ -23,6 +23,7 @@ const member = (
   server_avatar_url: null,
   joined_at,
   deactivated: false,
+  bot: false,
   role: "member",
   role_ids,
 });

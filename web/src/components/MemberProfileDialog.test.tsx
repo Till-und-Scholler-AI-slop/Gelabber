@@ -96,6 +96,7 @@ const member = (
   server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
+  bot: false,
   role: user_id === "lena" ? "owner" : "member",
   role_ids,
 });
@@ -124,6 +125,12 @@ function server(permissions: Permission[]): ServerDetail {
     join_message_required: false,
     needs_rules: false,
     rail_folder: null,
+    stats_since: "2026-12-21T00:00:00Z",
+    adult: false,
+    adult_notice: false,
+    accent: null,
+    whiteboard: true,
+    webhooks: true,
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",
@@ -149,6 +156,7 @@ function server(permissions: Permission[]): ServerDetail {
         user_limit: null,
         audio_quality: "standard",
         topic: null,
+        content_warning: null,
       },
     ],
     // Out of position order on purpose.
@@ -156,6 +164,8 @@ function server(permissions: Permission[]): ServerDetail {
     emoji: [],
     welcome: null,
     directory_join_mode: null,
+    channel_notices: [],
+    forums: true,
     rules: null,
     members: [
       member("lena", "Lena"),
@@ -256,6 +266,7 @@ describe("member profile in a server (GEL-91)", () => {
       pronouns: "sie/ihr",
       created_at,
       deactivated: false,
+      bot: false,
       can_message: true,
       can_friend: true,
       tag: { server_id: "kino", text: "KINO", emoji: null },
@@ -310,6 +321,7 @@ describe("badges in a server's profile (GEL-106)", () => {
     avatar_url: null,
     created_at: "2000-03-04T00:00:00Z",
     deactivated: false,
+    bot: false,
     can_message: true,
     can_friend: true,
     ...more,
@@ -363,6 +375,7 @@ describe("member profile, roles and account (GEL-88)", () => {
       avatar_url: null,
       created_at: "2025-03-04T00:00:00Z",
       deactivated: false,
+      bot: false,
       can_message: true,
       can_friend: true,
     };
@@ -387,6 +400,7 @@ describe("member profile, roles and account (GEL-88)", () => {
       avatar_url: null,
       created_at: "2025-03-04T00:00:00Z",
       deactivated: false,
+      bot: false,
       can_message: true,
       can_friend: false,
       friends_since: "2026-11-05T12:00:00Z",
@@ -462,6 +476,7 @@ describe("member profile, roles and account (GEL-88)", () => {
       avatar_url: null,
       created_at: "2025-03-04T00:00:00Z",
       deactivated: false,
+      bot: false,
       can_message: true,
       can_friend: true,
     };
@@ -486,6 +501,7 @@ describe("member profile, what their settings allow", () => {
     avatar_url: null,
     created_at: "2025-03-04T00:00:00Z",
     deactivated: false,
+    bot: false,
     ...allowed,
   });
   const actions = (html: string) =>

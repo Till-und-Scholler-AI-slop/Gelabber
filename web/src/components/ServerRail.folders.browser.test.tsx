@@ -90,6 +90,12 @@ const server = (id: string, name: string): Server => ({
   waiting_until: null,
   joins_pause: null,
   rail_folder: null,
+  stats_since: "2026-12-21T00:00:00Z",
+  adult: false,
+  adult_notice: false,
+  accent: null,
+  whiteboard: true,
+  webhooks: true,
 });
 const wohnzimmer = server("s-wohn", "Wohnzimmer");
 const spieleabend = server("s-spiel", "Spieleabend");
@@ -181,6 +187,7 @@ const unread = (server_id: string, mention_count: number) =>
     unread_count: mention_count,
     mention_count,
     suppress_everyone: false,
+    content_hidden: false,
   }) as ReadState;
 
 it("makes a folder of a tile dropped on another, open, and says so", async () => {
