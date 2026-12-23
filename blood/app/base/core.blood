@@ -65,6 +65,7 @@ pub struct Core {
     rooms: Vec<model.Room> = []
     members: Map<model.Id<model.Server>, Vec<model.Id<model.User>>> = Map.new()
     histories: Map<model.Id<model.Room>, History> = Map.new()
+    social: Social = Social {}
 
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
@@ -129,6 +130,7 @@ pub fn Core.say(mut c: Core, move text: str) {
 }
 
 pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
+    if c.social.nicks.get_view(id) is .Some(own) { return own.to_owned() }
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
 }
 
@@ -230,6 +232,7 @@ fn Core.take(mut c: Core, move h: Heard) {
 pub fn Core.forget(mut c: Core) {
     c.session = .Out
     c.people = Map.new()
+    c.social = Social {}
     c.servers = []
     c.rooms = []
     c.members = Map.new()
@@ -248,6 +251,8 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.me = s.accounts.me
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
+    for u in s.social.people { c.people.insert(u.id, u.clone()) }
+    c.social = Social.of(s.social)
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
     c.members = Map.new()
@@ -309,6 +314,12 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 h.drop(id)
                 c.histories.insert(room, move h)
             }
+        }
+        .People(p) => {
+            match p { .Asked { person, .. } | .Befriended { person, .. } | .Blocked { person, .. } => c.meet(person), _ => {} }
+            c.social.apply(p)
+            // Names and marks of people stand in the rows of a conversation.
+            if !(p is .Shown(_)) { c.rev += 1 }
         }
     }
 }

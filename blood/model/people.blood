@@ -1,0 +1,155 @@
+/// Friends, blocks, private nicknames, presence, and what people let in from others.
+namespace model
+
+pub const NICK_MOST: u64 = 32
+pub const FRIEND_ASKS_MOST: i64 = 50
+pub const BLOCKS_MOST: i64 = 1000
+pub const STATUS_TEXT_MOST: u64 = 80
+/// The furthest end of a status or of a presence that somebody chose.
+pub const STATUS_AHEAD_MOST_MS: i64 = 604_800_000
+
+/// What others see of somebody's presence.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Presence { Online, Away, Busy, Offline }
+
+/// What a person chose for themselves. `Automatic` follows their devices.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Mode { Automatic, Away, Busy, Invisible }
+
+/// A few words and an emoji under the name. One of the two may be empty.
+@derive(Eq, Show, std.Json)
+pub struct Status { emoji: str = "", text: str = "", until_ms: Option<i64> = .None }
+
+/// Who may send somebody a friend request. Holders of the code count as people on shared servers.
+@derive(Copy, Eq, Show, std.Json)
+pub enum FriendsFrom { Everyone, Servers, Code, Nobody }
+
+/// What a person lets in from others.
+@derive(Copy, Eq, Show, std.Json)
+pub struct LetIn {
+    /// Messages of people who only share a server with them.
+    message_requests: bool = true
+    friends_from: FriendsFrom = .Everyone
+    /// Everyone else sees name and picture, but not the rest of the card.
+    card_for_friends: bool = false
+}
+
+/// How somebody names the person they want as a friend.
+@derive(Eq, Show, std.Json)
+pub enum Whom { User(Id<User>), Name(str), Code(str) }
+
+@derive(Eq, Show, std.Json)
+pub enum People.Command {
+    /// Asking somebody who asked already accepts.
+    Ask(Whom)
+    /// Says yes or no to the friend request of `user`.
+    Answer { user: Id<User>, yes: bool }
+    Withdraw { user: Id<User> }
+    /// Ends the friendship.
+    Part { user: Id<User> }
+    Block { user: Id<User> }
+    Unblock { user: Id<User> }
+    /// An empty name takes the nickname away.
+    Nick { user: Id<User>, name: str }
+    /// The own friend code. `fresh` makes a new one, and the old one ends.
+    Code { fresh: bool }
+    LetIn(LetIn)
+    Mode { mode: Mode, until_ms: Option<i64> }
+    Status(Option<Status>)
+    /// Whether nobody has touched this device for a while.
+    Idle { away: bool }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum People.Reply {
+    /// They are friends now, or the request waits.
+    Asked { user: Id<User>, friends: bool }
+    Code(str)
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Friend { user: Id<User>, since_ms: i64 }
+
+/// An open friend request. `user` is the other one, `mine` says who asked.
+@derive(Eq, Show, std.Json)
+pub struct Ask { user: Id<User>, mine: bool, at_ms: i64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Blocked { user: Id<User>, since_ms: i64 }
+
+@derive(Eq, Show, std.Json, sql.Row)
+pub struct Nick { user: Id<User>, name: str }
+
+/// Somebody who is not offline, or has a status.
+@derive(Eq, Show, std.Json)
+pub struct Shown { user: Id<User>, presence: Presence, status: Option<Status> = .None }
+
+/// What a person chose, the same on all of their devices.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Mine { let_in: LetIn = LetIn {}, mode: Mode = .Automatic, mode_until_ms: Option<i64> = .None }
+
+@derive(Eq, Show, std.Json)
+pub enum People.Event {
+    /// `loud` when the person has to be told: not after asking again within the hour.
+    Asked { ask: Ask, person: User, loud: bool }
+    /// The request is gone, whatever became of it.
+    AskGone { user: Id<User> }
+    /// `loud` for the one whose request was accepted.
+    Befriended { friend: Friend, person: User, loud: bool }
+    Parted { user: Id<User> }
+    Blocked { blocked: Blocked, person: User }
+    Unblocked { user: Id<User> }
+    /// An empty name: there is none any more.
+    Nick(Nick)
+    Shown(Shown)
+    Mine(Mine)
+}
+
+@derive(Eq, Show, std.Json)
+pub struct People.Start {
+    /// Everybody whom the lists below name.
+    people: Vec<User> = []
+    friends: Vec<Friend> = []
+    asks: Vec<Ask> = []
+    blocks: Vec<Blocked> = []
+    nicks: Vec<Nick> = []
+    shown: Vec<Shown> = []
+    mine: Mine = Mine {}
+}
+
+pub fn Status.clean(s: Status, now_ms: i64) -> Option<Status> fails { Refusal } {
+    let text = s.text.trim()
+    let emoji = s.emoji.trim()
+    if text.is_empty() && emoji.is_empty() { return .None }
+    if !text.is_empty() { check_line(.Text, text, STATUS_TEXT_MOST)? }
+    if !emoji.is_empty() { check_line(.Text, emoji, 16)? }
+    check_end(s.until_ms, now_ms)?
+    .Some(Status { emoji, text, until_ms: s.until_ms })
+}
+
+/// The end of something that a person chose for a while.
+pub fn check_end(until_ms: Option<i64>, now_ms: i64) fails { Refusal } {
+    if until_ms is .Some(end) && (end <= now_ms || end > now_ms + STATUS_AHEAD_MOST_MS) { fail .Bad { field: .Time, why: .Wrong } }
+}
+
+/// 32 letters and digits that nobody mixes up.
+pub const CODE_LETTERS: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+/// Two groups of four, such as `K7QX-M2PD`, out of eight random bytes.
+pub fn code_of(bytes: Vec<u8>) -> str requires bytes.len() == 8 {
+    let out = ""
+    for i in 0..8u64 {
+        if i == 4 { out.push("-") }
+        let at = bytes[i].to_u64() % 32
+        out.push(CODE_LETTERS[at..at + 1])
+    }
+    out
+}
+
+/// A friend code as somebody typed it, in the way it is stored. None when it cannot be one.
+pub fn clean_code(typed: str) -> Option<str> {
+    let plain = std.text.ascii_upper_str(typed.replace(" ", "").replace("-", ""))
+    if plain.len() != 8 { return .None }
+    for i in 0..8u64 { if !CODE_LETTERS.contains(plain[i..i + 1]) { return .None } }
+    .Some("${plain[..4]}-${plain[4..]}")
+}

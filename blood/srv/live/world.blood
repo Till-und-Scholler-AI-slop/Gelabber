@@ -31,8 +31,12 @@ pub enum Audience {
     User(model.Id<model.User>)
     Room(model.Id<model.Room>)
     Server(model.Id<model.Server>)
-    /// This person and everybody who shares a server with them.
+    /// This person, their friends, and everybody who shares a server with them.
     Near(model.Id<model.User>)
+    /// Those of `Near` who see all of this person's card.
+    Whole(model.Id<model.User>)
+    /// Those of `Near` who see their presence, but not all of the card.
+    Rest(model.Id<model.User>)
 }
 
 priv struct Told { audience: Audience, event: model.Event }
@@ -44,6 +48,9 @@ pub struct World {
     people: Map<model.Id<model.User>, model.User>
     servers: Map<model.Id<model.Server>, Community>
     rooms: Map<model.Id<model.Room>, model.Room>
+    bonds: Bonds
+    /// The connection whose command runs.
+    conn: u64
     priv sessions: Vec<Session>
     priv texts: Tail<str>
     priv out: Vec<Out>
@@ -59,7 +66,7 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, kept_id: 0, touched: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), bonds: Bonds.new(), conn: 0, sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w

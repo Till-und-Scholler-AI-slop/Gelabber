@@ -49,6 +49,7 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Files, .Long) => Text { de: "Höchstens 10 Dateien pro Nachricht.", en: "At most 10 files per message." }
         (.Files, _) => Text { de: "Diese Datei kann nicht angehängt werden.", en: "This file cannot be attached." }
         (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
+        (.Time, _) => Text { de: "Diese Zeit geht nicht.", en: "This time does not work." }
         (.Key, _) => BROKEN
     }
 }

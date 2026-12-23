@@ -45,7 +45,9 @@ pub fn App.connect(mut a: App, conn: u64, who: srv.live.Actor) { a.conns.insert(
 
 /// A live connection is gone.
 pub fn App.leave(mut a: App, conn: u64) needs { std.sys.Clock } {
-    if a.conns.remove(conn) is .Some(_) { a.world.leave(conn) }
+    let .Some(c) = a.conns.remove(conn) else { return }
+    a.world.leave(conn)
+    a.world.announce(c.who.user)
 }
 
 /// What the live connections have to do now.
@@ -67,19 +69,29 @@ pub fn App.hear(mut a: App, conn: u64, text: str) needs { sql.Db, jobs.Jobs, std
     }
 }
 
-priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, after: Option<model.Seen>) needs { std.sys.Random } {
+priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, after: Option<model.Seen>) needs { sql.Db, std.sys.Random } {
     if version != model.VERSION {
         a.world.send(conn, .Outdated { version: model.VERSION })
         a.world.close(conn)
         return
     }
     a.conns.insert(conn, Conn { who: who.clone(), greeted: true })
-    if after is .Some(seen) && a.world.come_back(conn, who, seen) { return }
+    if after is .Some(seen) && a.world.come_back(conn, who, seen) {
+        a.world.announce(who.user)
+        return
+    }
     let session = a.world.enter(conn, who.clone())
-    a.world.send(conn, .Welcome { session, seq: 0, start: start(mut a.world, who) })
+    let .Ok(first) = try start(mut a.world, who) else {
+        // The client comes back a little later.
+        a.world.close(conn)
+        return
+    }
+    a.world.send(conn, .Welcome { session, seq: 0, start: first })
+    a.world.announce(who.user)
 }
 
 priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move command: model.Command, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    a.world.conn = conn
     let got = try a.do_command(who, command, done)
     // It may have ended its own sign-in or been cut off while the job ran.
     if !a.conns.contains(conn) { return }
@@ -162,6 +174,14 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
             .Command { conn, who, id, command } => { if a.conns.contains(conn) { a.command(conn, who, id, command.clone(), .Some(done)) } }
             .Request { conn, request } => a.answer(conn, request.clone(), .Some(done))
         }
+    }
+}
+
+/// Does what is due. The edge calls it once a second.
+pub fn App.beat(mut a: App) needs { sql.Db, std.sys.Clock } {
+    let _: Option<()> = try a.world.act<()>(.None) { mut w =>
+        let now = srv.live.now_ms()
+        every_second(mut w, now)?
     }
 }
 

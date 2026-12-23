@@ -17,6 +17,8 @@ priv struct Session {
     /// The events it was sent, as numbers of `World.texts`.
     events: Tail<u64>
     left_ms: i64
+    /// Nobody has touched the device for a while.
+    idle: bool = false
 }
 
 /// What a connection has to do. `conn` is the number that the caller of `connect` gave it.

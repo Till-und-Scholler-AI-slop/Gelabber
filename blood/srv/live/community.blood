@@ -41,6 +41,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     for s in move sql"SELECT id, name, owner, picture FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, Community { server: move s, members: Map.new() }) }
     for r in move sql"SELECT id, kind, name, server, parent, place FROM rooms".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
     for m in sql"SELECT server, user, joined_ms FROM members".query_as<Member>()? { note_member(mut w, m) }
+    load_bonds(mut w)?
     w.touched = false
 }
 

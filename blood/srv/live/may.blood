@@ -46,6 +46,8 @@ priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
         .User(id) => who == id
         .Room(id) => may(w, who, .See, .Room(id))
         .Server(id) => may(w, who, .See, .Server(id))
-        .Near(id) => who == id || w.servers.values_view().any({ c => c.members.contains(id) && c.members.contains(who) })
+        .Near(id) => w.are_near(who, id)
+        .Whole(id) => w.are_near(who, id) && rights.sees_whole_card(w.bond(who, id), w.doors(id))
+        .Rest(id) => w.are_near(who, id) && !w.blocks(id, who) && !rights.sees_whole_card(w.bond(who, id), w.doors(id))
     }
 }

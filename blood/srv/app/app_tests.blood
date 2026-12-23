@@ -38,7 +38,8 @@ test "a client is greeted with its world, and commands are answered under their 
         a.connect(7, who.clone())
         a.hear(7, hello(.None))
         let got = heard(mut a, 7)
-        assert got.len() == 1 && std.json.decode<model.FromServer>(got[0])? is .Welcome { seq, start, .. } && seq == 0 && start.accounts.me == who.user
+        // The second text says that the client itself is online now.
+        assert got.len() == 2 && std.json.decode<model.FromServer>(got[0])? is .Welcome { seq, start, .. } && seq == 0 && start.accounts.me == who.user
         a.hear(7, asked(41, .Server(.Create { key: "k", name: "Home" })))
         let both = heard(mut a, 7)
         assert both.len() == 2

@@ -38,6 +38,7 @@ pub enum Command {
     Account(Account.Command)
     Server(Server.Command)
     Message(Message.Command)
+    People(People.Command)
 }
 
 @derive(Eq, Show, std.Json)
@@ -45,6 +46,7 @@ pub enum Reply {
     Done
     Server(Server.Reply)
     Message(Message.Reply)
+    People(People.Reply)
 }
 
 @derive(Eq, Show, std.Json)
@@ -52,6 +54,7 @@ pub enum Event {
     Account(Account.Event)
     Server(Server.Event)
     Message(Message.Event)
+    People(People.Event)
 }
 
 /// What a client needs before it can draw its first screen.
@@ -59,6 +62,7 @@ pub enum Event {
 pub struct Start {
     accounts: Account.Start
     servers: Server.Start
+    social: People.Start = People.Start {}
 }
 
 /// Why the server did not do it. A client has a text for each.
@@ -80,7 +84,7 @@ pub enum Refusal {
 
 /// The input a refusal is about.
 @derive(Copy, Eq, Show, std.Json)
-pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key }
+pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key, Time }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Why { Empty, Short, Long, Letters, Taken, Common, Wrong }

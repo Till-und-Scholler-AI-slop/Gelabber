@@ -14,6 +14,9 @@ pub struct Fake {
     rooms: Vec<model.Room> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
+    /// How `me` stands to the others.
+    social: model.People.Start = model.People.Start {}
+    code: str = "ABCD-2345"
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
@@ -280,7 +283,8 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for id in f.members[i].people { if id != me { people.push(f.user(id)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, start: model.Start {
-        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members }
+        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members },
+        social: f.social.clone()
     } })
 }
 
@@ -350,6 +354,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             .Done
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
+        .People(p) => f.people_act(me, p)?
     }
 }
 

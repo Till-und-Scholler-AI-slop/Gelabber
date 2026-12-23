@@ -62,6 +62,7 @@ priv fn join(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.
     w.put_member(server, who.user, srv.live.now_ms())?
     tell_joined(mut w, who.user, server)
     w.tell(.Server(server), .Server(.Arrived { server, user: me }))
+    w.introduce(who.user, server)
 }
 
 priv fn tell_joined(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>) {
