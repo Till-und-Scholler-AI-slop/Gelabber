@@ -86,7 +86,14 @@ fn Receiver.seal_with(to: Receiver, payload: [u8], own: [u8; 32], salt: [u8]) ->
         // 2 ends the last record.
         std.crypto.aes_gcm_seal(key, nonce, "", joined(payload, [2], ""), mut out)?
         true
-    } catch { _ => false }
+    } catch {
+        tls.BadKeyShare { .. } => false
+        std.crypto.HkdfError.OutputTooLong => false
+        std.crypto.AeadError.BadTag => false
+        std.crypto.AeadError.InvalidKeyLength => false
+        std.crypto.AeadError.InvalidNonceLength => false
+        std.crypto.AeadError.InputTooLong => false
+    }
     if good { .Some(out.into_vec()) } else { .None }
 }
 
