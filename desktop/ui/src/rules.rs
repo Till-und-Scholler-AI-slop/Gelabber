@@ -150,6 +150,10 @@ fn field_label(field: &str) -> Option<&'static str> {
         "details" => auth::field_label_details(),
         "reason" => auth::field_label_reason(),
         "description" => auth::field_label_description(),
+        "title" => servers::events_title(),
+        "starts_at" => servers::events_start(),
+        "ends_at" => servers::events_end(),
+        "channel_id" => servers::events_channel(),
         "welcome_text" => gelabber_i18n::server_settings::welcome_text_label(),
         "rules_text" => servers::rules_label(),
         "topic" => servers::channel_topic_label(),
@@ -238,6 +242,11 @@ pub fn field_message(field: &str, code: &str) -> String {
         // When a reminder comes (GEL-120).
         ("remind_at", "too_soon") => return chat::schedule_too_soon().into(),
         ("remind_at", "too_late") => return chat::bookmarks_too_late().into(),
+        // When an event is (GEL-280).
+        ("starts_at", "too_soon") => return servers::events_start_too_soon().into(),
+        ("starts_at", "too_late") => return servers::events_start_too_late().into(),
+        ("ends_at", "too_soon") => return servers::events_end_too_soon().into(),
+        ("ends_at", "too_late") => return servers::events_end_too_late().into(),
         // Accepting rules (GEL-160).
         ("version", "outdated") => return auth::field_error_rules_outdated().into(),
         _ => {}
@@ -364,6 +373,7 @@ pub fn error_message(code: &str) -> &'static str {
         "scheduled_full" => chat::error_scheduled_full(),
         "pins_full" => chat::error_pins_full(),
         "bookmarks_full" => chat::error_bookmarks_full(),
+        "events_full" => servers::error_events_full(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
         "update_required" => auth::error_update_required(),
@@ -1444,6 +1454,7 @@ mod tests {
             "scheduled_full",
             "pins_full",
             "bookmarks_full",
+            "events_full",
             "owns_servers",
             "export_pending",
             "update_required",

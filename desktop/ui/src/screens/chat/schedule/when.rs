@@ -109,7 +109,7 @@ fn or_full_hour(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> DateTime<Utc> 
 
 /// The next full hour at least an hour ahead, on the local clock: some
 /// zones are half an hour off.
-fn full_hour(now: DateTime<Utc>) -> DateTime<Utc> {
+pub fn full_hour(now: DateTime<Utc>) -> DateTime<Utc> {
     let later = now + Duration::hours(1);
     let local = later.with_timezone(&Local);
     let past = i64::from(local.minute() * 60 + local.second());

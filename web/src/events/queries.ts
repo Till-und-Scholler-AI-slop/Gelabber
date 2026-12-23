@@ -62,8 +62,9 @@ export function attachEventsRefresh(
     void client.invalidateQueries({ queryKey: eventsKey(stamp, serverId) });
   const off = [
     gateway.onEvent((event) => {
-      // Every change of the server but a member's profile (`m`).
-      if (event.s !== serverId || event.c) return;
+      // Every change of the server but a member's profile (`m`): roles and
+      // channels decide who sees an event.
+      if (event.s !== serverId || event.c || event.t !== "e") return;
       if ((event.d as { k?: unknown } | null)?.k !== "m") refresh();
     }),
     gateway.onGap((gap) => {

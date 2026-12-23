@@ -212,6 +212,8 @@ impl Client {
                 this.inner.opening.lock().remove(&view);
                 return;
             }
+            // Its overview shows them, read again each time it opens.
+            this.load_events(id);
             // Nor when only the view changed: the shell and a page that
             // both open it would take turns forever.
             if !this.with_state(|s| s.server_details.contains_key(&id) || s.op(&key).is_some()) {

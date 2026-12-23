@@ -1,7 +1,7 @@
 //! The server's front door, `/s/{id}` (pages/CommunityOverview.tsx,
 //! overview.css, GEL-69, GEL-75): the "Übersicht" bar with "Springen zu …",
-//! a greeting, the server's welcome text (GEL-156), who is in which call with the way in, who is live, what was
-//! missed per text channel and voice channel chat (GEL-512) and what was
+//! a greeting, the server's welcome text (GEL-156), who is in which call with the way in, who is live, the
+//! planned events (GEL-280), what was missed per text channel and voice channel chat (GEL-512) and what was
 //! shared, under the notices of the user's handled reports (GEL-136). Who
 //! is online stays the member panel's.
 
@@ -281,6 +281,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             if !streams.is_empty() {
                 y = streams_block(ui, app, &theme, server, (left, y + GAP, left_w), &streams);
             }
+            y = super::events::show(ui, app, &detail, (left, y, left_w), GAP);
             if !cards.is_empty() {
                 y = missed(
                     ui,

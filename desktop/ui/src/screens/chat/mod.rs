@@ -4,7 +4,7 @@
 
 pub(crate) mod alt_text;
 pub(crate) mod attachments;
-mod calendar;
+pub(crate) mod calendar;
 pub mod clipboard;
 mod code_tokens;
 mod commands;

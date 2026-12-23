@@ -37,7 +37,8 @@ use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 
 pub use api::{FriendTarget, HistoryQuery, SearchQuery, SearchScope};
 pub use commands::{
-    BookmarkChange, ForwardTarget, InviteSend, ScheduledChange, SettingTarget, call_answer_op,
+    BookmarkChange, ForwardTarget, InviteSend, SAVE_EVENT, ScheduledChange, SettingTarget,
+    call_answer_op,
 };
 pub use device_sign_in::{
     DeviceSignInCode, DeviceSignInLookup, DeviceSignInPoll, approve_device_url, format_device_code,
@@ -617,7 +618,7 @@ mod tests {
         let loads = seen
             .lock()
             .iter()
-            .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
+            .filter(|l| l.starts_with(&format!("GET /api/servers/{id} ")))
             .count();
         assert_eq!(loads, 1);
     }

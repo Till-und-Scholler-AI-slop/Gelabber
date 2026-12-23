@@ -166,6 +166,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "unbookmark" => chat::bookmarks_not_removed(),
         // No `reminder`: setting one fails in its dialog.
         "reminder_done" => chat::bookmarks_reminder_not_done(),
+        "event_going" => servers::events_going_not_saved(),
         "react" => chat::reactions_not_saved(),
         "react_remove" => chat::reactions_not_removed(),
         "poll_vote" => polls::vote_failed(),
@@ -500,6 +501,12 @@ pub struct State {
     /// Numbered reads of both, as for `scheduled`.
     pub(crate) bookmark_reads_sent: u64,
     pub(crate) bookmark_read_written: u64,
+    /// The servers' events (GEL-280), read when a server's overview opens
+    /// and again while it shows; none from a server that knows no events.
+    pub events: HashMap<Uuid, Vec<ServerEvent>>,
+    /// Numbered reads of them, as for `scheduled`.
+    pub(crate) event_reads_sent: u64,
+    pub(crate) event_read_written: u64,
     /// What conversations share (GEL-148): the lists their open details
     /// have shown, see [`crate::Client::read_shared`].
     pub shared: HashMap<(Uuid, SharedKind), SharedList>,
@@ -690,6 +697,9 @@ pub struct State {
     /// The account's own requests to join that were declined (`jd`,
     /// GEL-150), as `reactions_arrived`.
     pub joins_declined: Arrivals<JoinDecline>,
+    /// News of events the account is going to (`ev`, GEL-280), as
+    /// `reactions_arrived`.
+    pub event_notices: Arrivals<EventNotice>,
     /// The rings into voice channels (`rg`, GEL-202), as
     /// [`State::open_rings`] reads them.
     pub(crate) rings: Vec<Ring>,
@@ -1520,6 +1530,7 @@ impl State {
         }
         self.join_requests.remove(&server);
         self.flags.remove(&server);
+        self.events.remove(&server);
     }
 
     /// An operator blocked the server (`markServerBlocked`): everything of

@@ -67,8 +67,9 @@ it.each<[string, () => void]>([
   await vi.waitFor(() => expect(server.api).toHaveBeenCalledTimes(2));
 });
 
-it("leaves them alone on messages, profiles and other servers", () => {
+it("leaves them alone on messages, joins, profiles and other servers", () => {
   on.event(change({ t: "c", c: "c1", d: {} }));
+  on.event(change({ t: "c", d: { k: "j" } }));
   on.event(change({ d: { k: "m" } }));
   on.event(change({ s: "s2", d: { k: "ev" } }));
   expect(client.isFetching()).toBe(0);

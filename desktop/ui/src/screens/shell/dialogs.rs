@@ -296,6 +296,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             },
         ),
         Dialog::CallStatus(edit) => super::call_status::dialog(ui, app, edit),
+        Dialog::Event(event) => super::events::dialog(ui, app, event),
         Dialog::ServerProfile(edit) => super::server_profile::dialog(ui, app, edit),
         Dialog::RoleChoice(edit) => super::role_choice::dialog(ui, app, *edit),
         Dialog::Rules(reading) => super::rules::dialog(ui, app, reading),

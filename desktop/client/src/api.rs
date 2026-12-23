@@ -1720,6 +1720,41 @@ impl Http {
             .await
     }
 
+    /// What the server plans, by start (GEL-280); `None` from a v0.31
+    /// server, which knows no events (remove in v0.33).
+    pub async fn server_events(&self, server: Uuid) -> Result<Option<Vec<ServerEvent>>> {
+        match self
+            .get::<ServerEvents>(&format!("/servers/{server}/events"))
+            .await
+        {
+            Ok(answer) => Ok(Some(answer.events)),
+            Err(error) if error.status() == Some(404) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn create_event(&self, server: Uuid, plan: &EventPlan) -> Result<ServerEvent> {
+        self.send(Method::POST, &format!("/servers/{server}/events"), plan)
+            .await
+    }
+
+    pub async fn update_event(&self, event: Uuid, plan: &EventPlan) -> Result<ServerEvent> {
+        self.send(Method::PUT, &format!("/events/{event}"), plan)
+            .await
+    }
+
+    /// Cancels it: it is gone, and those going hear of it.
+    pub async fn cancel_event(&self, event: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/events/{event}"))
+            .await
+    }
+
+    pub async fn set_going(&self, event: Uuid, going: bool) -> Result<ServerEvent> {
+        let method = if going { Method::PUT } else { Method::DELETE };
+        self.send_empty(method, &format!("/events/{event}/going"))
+            .await
+    }
+
     /// Which messages the account saved for later (GEL-120).
     pub async fn bookmarks(&self) -> Result<Bookmarks> {
         self.get("/me/bookmarks/marks").await

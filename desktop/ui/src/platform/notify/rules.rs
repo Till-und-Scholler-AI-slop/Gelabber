@@ -523,6 +523,54 @@ pub fn reminder_text(hide: bool, notice: &gelabber_client::ReminderNotice) -> (S
     (title, notice.excerpt.clone())
 }
 
+/// What happened to an event the account is going to (GEL-280): title and
+/// text as its push has them, with the new time, which only the app knows
+/// in the reader's time zone.
+pub fn event_text(
+    hide: bool,
+    notice: &gelabber_client::EventNotice,
+    now: DateTime<Utc>,
+) -> (String, String) {
+    use gelabber_client::EventNews;
+    use gelabber_i18n::notifications as texts;
+    if hide {
+        let title = match notice.k {
+            EventNews::Started => texts::event_started_hidden(),
+            EventNews::Moved => texts::event_moved_hidden(),
+            EventNews::Cancelled => texts::event_cancelled_hidden(),
+        };
+        return (title.to_owned(), String::new());
+    }
+    let title = title_part(&notice.title);
+    match notice.k {
+        EventNews::Started => (
+            texts::event_started(&title),
+            format!("{} · {}", notice.voice, notice.server_name),
+        ),
+        EventNews::Moved => {
+            let when = crate::screens::chat::time::format_ahead(notice.starts_at, now);
+            (texts::event_moved(&title), texts::event_new_time(&when))
+        }
+        EventNews::Cancelled => (texts::event_cancelled(&title), notice.server_name.clone()),
+    }
+}
+
+/// Where a click on it leads: into the voice channel at the start, else to
+/// the server's overview.
+pub fn event_path(notice: &gelabber_client::EventNotice) -> String {
+    match notice.k {
+        gelabber_client::EventNews::Started => {
+            conversation_path(false, notice.server, notice.channel)
+        }
+        _ => format!("/s/{}", notice.server),
+    }
+}
+
+/// The tag of such a notice: each its own.
+pub fn event_tag(user: Uuid, notice: Uuid) -> String {
+    format!("{}event:{notice}", tag_of(user, None))
+}
+
 /// A ring's title and text (GEL-202), as its push has them.
 pub fn ring_text(hide: bool, rung: &gelabber_client::store::OpenRing) -> (String, String) {
     use gelabber_i18n::voice as texts;

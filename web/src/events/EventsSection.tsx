@@ -15,6 +15,7 @@ import { useMinute } from "../lib/useMinute.ts";
 import { memberPicture } from "../people/displayName.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { can } from "../servers/permissions.ts";
+import { previewing } from "../servers/preview.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { canJoinVoice, joinCall } from "../voice/joinChannel.ts";
 import { useVoice } from "../voice/session.ts";
@@ -114,6 +115,8 @@ function EventRow({
     };
   };
   const begun = hasBegun(event, now);
+  // A role preview changes nothing (GEL-110).
+  const preview = previewing(server.id);
   const here = call === `${server.id}/${event.channel_id}`;
   const rest = event.going_count - event.people.length;
   // As "Beitreten" of a call: the page opens and the call starts.
@@ -144,7 +147,11 @@ function EventRow({
             {channel?.name}
           </span>
           {event.creator ? (
-            <span>{t("events.by", { name: person(event.creator).name })}</span>
+            <span>
+              {event.creator.id === me
+                ? t("events.byYou")
+                : t("events.by", { name: person(event.creator).name })}
+            </span>
           ) : null}
         </p>
         {event.description ? (
@@ -177,7 +184,7 @@ function EventRow({
         ) : null}
       </div>
       <div className="overview-event__actions">
-        {event.editable ? (
+        {event.editable && !preview ? (
           <Button
             size="sm"
             variant="ghost"
@@ -190,6 +197,7 @@ function EventRow({
         <Button
           size="sm"
           aria-pressed={event.going}
+          disabled={preview}
           aria-describedby={titleId}
           icon={event.going ? <CheckIcon size={15} /> : undefined}
           onClick={() => going.mutate({ id: event.id, going: !event.going })}

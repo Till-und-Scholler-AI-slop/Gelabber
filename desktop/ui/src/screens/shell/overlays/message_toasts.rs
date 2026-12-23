@@ -54,6 +54,10 @@ pub(crate) struct Countdown {
     held: Option<f64>,
 }
 
+/// The popup of an event that begins stays long enough to come back to the
+/// computer (`EVENT_START_HOLD_MS`).
+const EVENT_START_HOLD: f64 = 60.0;
+
 /// How long a toast of a message stays (`holdFor`).
 fn hold_for(mentioned: bool) -> f64 {
     if mentioned { MENTION_HOLD } else { HOLD }
@@ -81,6 +85,14 @@ impl Countdown {
         let hold = hold_for(mentioned);
         match self.held.as_mut() {
             Some(left) => *left = left.max(hold),
+            None => self.until = now + hold,
+        }
+    }
+
+    /// Stays `hold` seconds from `now` on.
+    fn stay(&mut self, now: f64, hold: f64) {
+        match self.held.as_mut() {
+            Some(left) => *left = hold,
             None => self.until = now + hold,
         }
     }
@@ -131,7 +143,9 @@ impl Toast {
     /// A request's card has a row of buttons under its text.
     fn height(&self) -> f32 {
         match self.source {
-            Source::Request(_) | Source::JoinRequests | Source::Ring(_) => HEIGHT + ACTIONS,
+            Source::Request(_) | Source::JoinRequests | Source::Ring(_) | Source::Event(_) => {
+                HEIGHT + ACTIONS
+            }
             Source::JoinDeclined => HEIGHT + ACTIONS + text::BODY.line_px(),
             _ => HEIGHT,
         }
@@ -142,7 +156,11 @@ impl Toast {
     fn asks(&self) -> bool {
         matches!(
             self.source,
-            Source::Request(_) | Source::JoinRequests | Source::JoinDeclined | Source::Ring(_)
+            Source::Request(_)
+                | Source::JoinRequests
+                | Source::JoinDeclined
+                | Source::Ring(_)
+                | Source::Event(_)
         )
     }
 
@@ -168,6 +186,8 @@ pub struct MessageToasts {
     reaction_seen: u64,
     /// The last due reminder (`State::reminders_arrived`) handled.
     reminder_seen: u64,
+    /// The last news of an event (`State::event_notices`) handled.
+    event_seen: u64,
     /// The last notice of new requests to join
     /// (`State::join_requests_arrived`) handled.
     join_request_seen: u64,
@@ -193,6 +213,9 @@ enum Source {
     /// opens its requests.
     JoinDeclined,
     AtMessage(AtMessage),
+    /// An event the account is going to begins, moved or was cancelled
+    /// (GEL-280): at its start with the way into the call.
+    Event(EventToast),
     /// Someone rings the account into a voice channel (GEL-202): the card
     /// stays until the ring is answered or over.
     Ring(Uuid),
@@ -205,6 +228,7 @@ impl Source {
         match self {
             Source::AtMessage(at) => at.key,
             Source::Ring(id) => *id,
+            Source::Event(event) => event.event,
             _ => channel,
         }
     }
@@ -222,6 +246,15 @@ struct AtMessage {
     name: String,
     /// A reminder comes once: it stays as long as a mention.
     reminder: bool,
+}
+
+/// News of an event (GEL-280).
+#[derive(Clone, Debug)]
+struct EventToast {
+    event: Uuid,
+    started: bool,
+    /// Where "Ansehen" leads.
+    path: String,
 }
 
 /// Someone went live (`MessageToast.live`): who, in which voice channel.
@@ -285,13 +318,19 @@ impl MessageToasts {
     fn push(&mut self, input: Incoming, now: f64) {
         // Same channel within the stack window: bump the count.
         let key = input.source.key(input.channel);
-        let long = input.mentioned || matches!(&input.source, Source::AtMessage(at) if at.reminder);
+        let long = input.mentioned
+            || matches!(&input.source, Source::AtMessage(at) if at.reminder)
+            || matches!(input.source, Source::Event(_));
+        let starts = matches!(&input.source, Source::Event(event) if event.started);
         if let Some(t) = self
             .items
             .iter_mut()
             .find(|t| t.key() == key && t.countdown.stacks(now))
         {
             t.countdown.bump(now, long);
+            if starts {
+                t.countdown.stay(now, EVENT_START_HOLD);
+            }
             t.voice_chat = input.voice_chat;
             t.label = input.label;
             t.author = input.author;
@@ -303,7 +342,10 @@ impl MessageToasts {
         }
         // A new burst replaces the channel's old card.
         self.items.retain(|t| t.key() != key);
-        let toast = self.toast(input, Countdown::new(now, long));
+        let mut toast = self.toast(input, Countdown::new(now, long));
+        if starts {
+            toast.countdown.stay(now, EVENT_START_HOLD);
+        }
         self.items.push(toast);
         // The oldest goes, but no ring.
         let rings = self.ring_count();
@@ -520,10 +562,11 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
         }
     }
     // Taken while quiet too, so they do not all come once it ends.
-    let (reactions, reminders, join_requests, declines) = app.client.with_state(|s| {
+    let (reactions, reminders, events, join_requests, declines) = app.client.with_state(|s| {
         (
             s.reactions_arrived.since(&mut toasts.reaction_seen),
             s.reminders_arrived.since(&mut toasts.reminder_seen),
+            s.event_notices.since(&mut toasts.event_seen),
             s.join_requests_arrived.since(&mut toasts.join_request_seen),
             s.joins_declined.since(&mut toasts.decline_seen),
         )
@@ -542,6 +585,14 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
     for notice in reminders {
         if let Some(incoming) = reminder_toast(app, &notice, device, quiet) {
             toasts.push(incoming, now);
+        }
+    }
+    // On "Nicht stören" too: the person said they are going, and such news
+    // is only this popup then.
+    if device.toasts {
+        let at = app.client.http().server_now();
+        for notice in events {
+            toasts.push(event_toast(&notice, at), now);
         }
     }
     for (server, new) in join_requests {
@@ -689,6 +740,38 @@ fn reminder_toast(
             reminder: true,
         }),
     })
+}
+
+/// News of an event (GEL-280) as a popup under its server's name.
+fn event_toast(
+    notice: &gelabber_client::EventNotice,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Incoming {
+    use gelabber_client::EventNews;
+
+    use crate::platform::notify::rules;
+    let (title, body) = rules::event_text(false, notice, now);
+    Incoming {
+        channel: notice.channel,
+        server: notice.server,
+        dm: false,
+        voice_chat: false,
+        label: notice.server_name.clone(),
+        author: notice.server_name.clone(),
+        avatar: None,
+        person: Some(notice.server),
+        mentioned: false,
+        preview: if notice.k == EventNews::Moved {
+            format!("{title}. {body}")
+        } else {
+            title
+        },
+        source: Source::Event(EventToast {
+            event: notice.event,
+            started: notice.k == EventNews::Started,
+            path: rules::event_path(notice),
+        }),
+    }
 }
 
 /// The picture `author` has where the notice is from (GEL-94).
@@ -1175,7 +1258,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 // can be answered from here.
                 let request = match toast.source {
                     Source::Request(request) => Some(request.event == RequestEvent::Incoming),
-                    Source::JoinRequests | Source::JoinDeclined => Some(false),
+                    Source::JoinRequests | Source::JoinDeclined | Source::Event(_) => Some(false),
                     _ => None,
                 };
                 // Each request is one, or its sentence counts: no count.
@@ -1301,6 +1384,13 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     watch_clicked = ui.put(r, Button::new(label).small()).clicked();
                 }
                 let (accept_clicked, view_clicked) = match request {
+                    Some(_) if matches!(&toast.source, Source::Event(event) if event.started) => {
+                        let here = joined == Some((toast.server, toast.channel));
+                        let join =
+                            (!here).then(|| Button::new(voice::ring_join()).small().primary());
+                        let view = Button::new(gelabber_i18n::friends::requests_open()).small();
+                        actions(ui, rect, join, view, &toast.preview)
+                    }
                     Some(answer) => request_actions(ui, rect, answer, &toast.preview),
                     None => (false, false),
                 };
@@ -1356,13 +1446,15 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
         toasts.items.retain(|x| x.id != t.id);
         hint::join_to_watch(ui.ctx(), app, t.server, t.channel, &[live.user]);
     }
-    if let Some(t) = accepted
-        && let Source::Request(request) = t.source
-    {
+    if let Some(t) = accepted {
         toasts.items.retain(|x| x.id != t.id);
-        match request.kind {
-            RequestKind::Friend => app.client.friend_action(FriendAction::Accept, request.user),
-            RequestKind::Message { channel } => app.client.accept_dm_request(channel),
+        match t.source {
+            Source::Request(request) => match request.kind {
+                RequestKind::Friend => app.client.friend_action(FriendAction::Accept, request.user),
+                RequestKind::Message { channel } => app.client.accept_dm_request(channel),
+            },
+            Source::Event(_) => session::join_and_open(&ctx, app, t.server, t.channel),
+            _ => {}
         }
     }
     match rung {
@@ -1382,6 +1474,8 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     request.event,
                     request.kind,
                 ));
+        } else if let Source::Event(event) = &t.source {
+            app.nav.navigate(&event.path);
         } else if matches!(t.source, Source::JoinRequests) {
             app.nav
                 .navigate(&crate::platform::notify::rules::join_requests_path(
@@ -1668,6 +1762,59 @@ mod tests {
                     l.contains("Erinnerung: Nachricht von Ada") && l.contains("hallo zusammen")
                 })
         });
+    }
+
+    /// GEL-280: an event that begins pops up with the way into its voice
+    /// channel, one that moved with the new time and the way to the
+    /// overview.
+    #[test]
+    fn news_of_an_event_pops_up_with_the_way_to_it() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, click_role, launcher, wait_for, wait_for_path, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("event-popup");
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut h, "the channel's topic", |_| {
+            api.gateway.subscribed(HOME, Some(ALLGEMEIN))
+        });
+        let voice = "00000000-0000-4000-8000-0000000000c2";
+        let tell = |k: &str, id: &str| {
+            api.gateway.push(json!({"op": "ev", "n": {
+                "id": format!("00000000-0000-4000-8000-0000000000{id}"),
+                "k": k,
+                "event": format!("00000000-0000-4000-8000-0000000001{id}"),
+                "server": HOME, "channel": voice, "title": "Spieleabend",
+                "server_name": "Zuhause", "voice": "Wohnzimmer",
+                "starts_at": "2030-12-17T19:00:00Z", "at": "2026-12-17T10:00:00Z"}}));
+        };
+        tell("started", "b1");
+        wait_for(&mut h, "the popup", |h| {
+            h.query_by_role_and_label(Role::Button, "Beitreten")
+                .is_some()
+        });
+        assert!(
+            h.query_all_by_label_contains("Spieleabend beginnt")
+                .next()
+                .is_some()
+        );
+        click_role(&mut h, Role::Button, "Ansehen");
+        wait_for_path(&mut h, &format!("/s/{HOME}/c/{voice}"));
+
+        tell("moved", "b2");
+        wait_for(&mut h, "the news of its new time", |h| {
+            h.query_all_by_label_contains("Spieleabend wurde verschoben. Neue Zeit: ")
+                .next()
+                .is_some()
+        });
+        click_role(&mut h, Role::Button, "Ansehen");
+        wait_for_path(&mut h, &format!("/s/{HOME}"));
     }
 
     #[test]
