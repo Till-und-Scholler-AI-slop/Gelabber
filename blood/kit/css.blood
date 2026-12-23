@@ -110,7 +110,7 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     // Boxes are columns already, buttons are not.
     else if !s.tiles && (s.gap > 0 || !(s.align is .Stretch) || !(s.justify is .Start)) { out.push("display:flex;flex-direction:column;") }
     if s.wrap { out.push("flex-wrap:wrap;") }
-    if s.tiles { out.push("display:flex;flex-direction:row;flex-wrap:wrap;align-content:center;") }
+    if s.tiles { out.push("display:flex;flex-direction:row;flex-wrap:wrap;align-content:center;${if s.h is .Fill { "" } else { "--by-width:1;" }}") }
     size_css("width", s.w, false, mut out)
     size_css("height", s.h, s.dense, mut out)
     if s.max_w > 0 { out.push("max-width:${px(s.max_w)};") }
@@ -138,6 +138,7 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
         .No => {}
         .TopEnd => out.push("position:absolute;top:0;inset-inline-end:0;")
         .BottomStart => out.push("position:absolute;bottom:0;inset-inline-start:0;")
+        .Middle => out.push("position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);")
         .TopStart => out.push("position:absolute;top:0;inset-inline-start:0;")
         .BottomEnd => out.push("position:absolute;bottom:0;inset-inline-end:0;")
         .Bottom => out.push("position:absolute;bottom:0;inset-inline:0;margin-inline:auto;width:fit-content;")

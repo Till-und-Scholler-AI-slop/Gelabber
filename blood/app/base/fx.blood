@@ -53,6 +53,8 @@ pub struct Begin {
     system: str = "linux"
     /// A browser, not our own window.
     browser: bool = false
+    /// The browser can show others a screen. Phones cannot.
+    screens: bool = true
     /// The host can take a colour from the screen.
     dropper: bool = false
 }

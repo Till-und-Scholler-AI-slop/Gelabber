@@ -215,6 +215,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         }
         .Title { text } => c.title = move text
         .Call(o) => {
+            // Everything else belongs to the call that runs, and its news has to go on arriving.
             if o is .Join { .. } | .Leave { c.called += 1 }
             c.call.push(host.call.Order.Do { turn: c.called, what: move o })
         }

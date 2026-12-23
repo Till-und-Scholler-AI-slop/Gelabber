@@ -113,6 +113,9 @@ pub fn scenes() -> Vec<str> {
         "settings-notify"
         "inbox"
         "inbox-mentions"
+        "call-pictures"
+        "call-live"
+        "call-camera"
     ]
 }
 
@@ -152,7 +155,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "talk-old" { s.fill(400) }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" {
-        s.fake.sit(s.mira, s.lounge, model.Call.State {})
+        let shows = name == "call-pictures" || name == "call-live"
+        s.fake.sit(s.mira, s.lounge, model.Call.State { camera: shows, live: name == "call-live" })
         s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
         s.fake.sit(s.fake.people[3].user.id, s.lounge, model.Call.State { muted: true })
     }
@@ -231,6 +235,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "notify-menu" => [.Press { name: "Servermenü" }, .Press { name: "Stummschalten" }]
         "inbox" => [.Press { name: "Eingang öffnen" }]
         "inbox-mentions" => [.Press { name: "Eingang öffnen" }, .Press { name: "Erwähnungen" }]
+        "call-camera" => [.Press { name: "Kamera einschalten" }]
+        "call-pictures" => [.Press { name: "Kamera einschalten" }, .Press { name: "Kamera einschalten" }]
+        "call-live" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Live gehen" }, .Press { name: "Dein Live" }] }
         "roles-look" => [.Press { name: "Spielleitung, 2 Mitglieder" }]
         "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
         "roles-members" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Mitglieder, 2" }]
@@ -296,6 +303,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             if phone { p.press("Zurück") }
             p.press("allgemein")
         }
+    }
+    if name == "call-pictures" || name == "call-live" || name == "call-camera" {
+        p.press("Beitreten")
     }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
     if name == "app" || name == "app-update" {

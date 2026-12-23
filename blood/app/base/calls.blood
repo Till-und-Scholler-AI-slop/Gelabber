@@ -10,6 +10,7 @@ pub struct Calls {
     /// What the person chose for their microphone. While they are deafened it is off anyway.
     muted: bool = false
     deafened: bool = false
+    pictures: Pictures = Pictures {}
     /// The person may speak since a moment ago. Nobody hears them before they open the microphone.
     held: bool = false
     /// The key of push-to-talk is down.
@@ -178,6 +179,7 @@ fn Calls.put(mut c: Calls, call: model.Call) {
 fn Calls.hear(mut c: Calls, t: CallTold) {
     if t is .Devices { devices } { c.devices = devices.clone() }
     if t is .Gauge { gauge } && c.trial.is_some() { c.trial = .Some(gauge) }
+    c.pictures.hear(t)
     let .Some(h) = std.mem.replace(mut c.here, .None) else { return }
     match t {
         .Joined { seat } => {
@@ -214,7 +216,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Unheard { on } => h.unheard = on
         .Blocked { on } => h.blocked = on
         .Coded { coded } => h.coded = coded
-        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned => {}
+        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Live { .. } | .Cameras { .. } | .Seen { .. } => {}
     }
     c.here = .Some(move h)
 }

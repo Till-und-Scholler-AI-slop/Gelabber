@@ -29,8 +29,11 @@ pub fn draw_page(s: State, c: app.base.Core, room: model.Room, mut b: view.Build
     b.el(.Col, "call-page") { mut b =>
         status_line(s, c, room, mut b)
         if !inside { b.words(.Para, "call-hint", if people.is_empty() { c.t(lang.calls.EMPTY) } else { "${lang.calls.summary(c.language, [c.person(p.user) for p in people])} · ${time(c, room.id)}" }) }
-        if phone { if people.is_empty() { b.el(.Col, "grow") { mut _ => } } else { rows(c, room, people, mut b) } } else {
-            tiles(c, room, people, if inside || no.is_some() { 0 } else { free(room, people.len()) }, mut b)
+        if inside && !people.is_empty() {
+            echo_notice(c, mut b)
+            stage(s, c, room, people, mut b)
+        } else if phone { if people.is_empty() { b.el(.Col, "grow") { mut _ => } } else { rows(c, room, people, mut b) } } else {
+            tiles(c, room, people, if no.is_some() { 0 } else { free(room, people.len()) }, mut b)
         }
         if !inside { enter(s, c, room, no, mut b) }
     }
@@ -97,6 +100,8 @@ fn sheet(c: app.base.Core, mut b: view.Build<Msg>) {
         let locked = lock_of(c, own)
         round(mut b, Round { icon: if off { "mic-off" } else { "mic" }, word: c.t(lang.calls.MIC), label: c.t(if off { lang.calls.UNMUTE } else { lang.calls.MUTE }), look: if off { "call-round-off" } else { "call-round" }, why: locked }, Msg.Mute)
         round(mut b, Round { icon: if c.calls.deafened { "ears-off" } else { "ears" }, word: c.t(lang.calls.SOUND), label: c.t(if c.calls.deafened { lang.calls.UNDEAFEN } else { lang.calls.DEAFEN }), look: if c.calls.deafened { "call-round-off" } else { "call-round" } }, Msg.Deafen)
+        let films = c.calls.pictures.camera.is_on()
+        round(mut b, Round { icon: "camera", word: c.t(lang.pictures.CAMERA), label: c.t(if films { lang.pictures.CAMERA_OFF } else { lang.pictures.CAMERA_ON }), look: if films { "call-round-on" } else { "call-round" } }, Msg.Scene(.Camera))
         round(mut b, Round { icon: "settings", word: c.t(lang.sound.AUDIO), label: c.t(lang.sound.ALL), look: "call-round" }, Msg.Settings)
         round(mut b, Round { icon: "hang-up", word: c.t(lang.calls.LEAVE), label: c.t(lang.calls.LEAVE), look: "call-round-end" }, Msg.Leave)
     }

@@ -4,6 +4,8 @@
 // A test sets `gelabberSynthetic` before the page loads. Voice and pictures then come out of numbers,
 // and no device of the machine is opened.
 const synthetic = globalThis.gelabberSynthetic
+import { pictures } from './pictures.js'
+
 // The parts of the engine may be slow to load, but a person does not wait for ever.
 const LOADS_WITHIN = 60_000
 const KINDS = { audioinput: 'Microphone', audiooutput: 'Speaker', videoinput: 'Camera' }
@@ -36,6 +38,7 @@ export function calls(tell) {
   let call = null, turn = 0, wants = {}, setup = null, gauges = false
   // The engine without a call, for a test or a sound of the program.
   let lone = null, test = false
+  const seen = pictures(what => tell({ Call: { 0: what } }), synthetic)
   const PARTS = { microphone: 'Microphone', sound: 'Sound', encoder: 'Pictures', decoder: 'Pictures' }
   // A word without fields travels as its name alone.
   const say = (name, fields) => tell({ Call: { 0: fields ? { [name]: fields } : name } })
@@ -61,6 +64,7 @@ export function calls(tell) {
     call = null
     // Its last sound ends first.
     if (old?.chimes) await within(new Promise((r) => { old.quiet = r }), 2000, '').catch(() => {})
+    seen.join(null)
     await old?.leave()
   }
 
@@ -96,7 +100,7 @@ export function calls(tell) {
       let fresh
       const hear = (name, fields) => {
         if (name === 'Quiet' && fresh) { fresh.chimes = false; fresh.quiet?.() }
-        if (mine === turn && told[name]) say(name, told[name](fields ?? {}))
+        if (mine === turn && !seen.heard(name, fields ?? {}) && told[name]) say(name, told[name](fields ?? {}))
       }
       try {
         const { Call } = await engine()
@@ -106,6 +110,7 @@ export function calls(tell) {
         // The person may have left while the engine was loading.
         if (mine !== turn) return void fresh.leave()
         call = fresh
+        seen.join(fresh)
         if (synthetic) globalThis.gelabberCall = fresh
         call.set(wants)
         follow(call, setup)
@@ -156,10 +161,12 @@ export function calls(tell) {
     Record: async ({ on }) => (call ?? await lone)?.record(on),
     Replay: async ({ clean }) => (call ?? await lone)?.replay(clean),
     ForgetTape: async () => (call ?? await lone)?.forgetTape(),
+    ...seen.orders,
   }
   // Blood names a field without a name by its place.
-  return ({ 0: order }) => {
+  const order = ({ 0: order }) => {
     const [name] = typeof order === 'string' ? [order] : Object.keys(order)
     return orders[name](order[name] ?? {})
   }
+  return { order, look: seen.look }
 }

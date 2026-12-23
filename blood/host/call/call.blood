@@ -52,6 +52,7 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
     defer { let _ = try std.sys.Poll.close(mut poller) }
     if (try std.sys.Poll.register(mut poller, bells.orders.hears, std.sys.Token { raw: ORDERS }, std.sys.Interest.of(.Readable))) is .Err(_) { return refuse(orders, news, bells) }
     let next: Option<Order> = .None
+    let look = model.Picture.Settings {}
     while true {
         let o = match std.mem.replace(mut next, .None) {
             .Some(o) => o
@@ -62,7 +63,9 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
             }
         }
         let .Do { turn, what } = o else { continue }
+        if declines(what) is .Some(no) { tell(news, bells, turn, no.clone()) }
         match what {
+            .Look { settings } => look = settings
             .Join { join, muted, deafened, setup } => {
                 let begun = try begin(at, join, turn, mut poller)
                 match move begun {
@@ -70,7 +73,8 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
                     .Ok(c) => {
                         c.client.engine.set(muted, deafened)
                         tune(mut c.client.engine, setup)
-                        let run = try serve(at, mut c, setup, mut poller, orders, wants, news, bells)
+                        c.client.engine.look(look)
+                        let run = try serve(at, mut c, setup, mut look, mut poller, orders, wants, news, bells)
                         match move run {
                             .Ok(o) => next = move o
                             .Err(why) => give_up(news, bells, c.turn, "$why")
@@ -81,7 +85,7 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
             }
             .Devices { .. } => tell(news, bells, turn, .Devices { devices: devices() })
             .Chime { .. } | .Test { on: true, .. } => {
-                let run = try alone(o, mut poller, orders, wants, news, bells)
+                let run = try alone(o, mut look, mut poller, orders, wants, news, bells)
                 match move run {
                     .Ok(o) => next = move o
                     .Err(why) => tell(news, bells, turn, .Trouble { what: .Engine, how: .Broken, why: "$why" })
@@ -146,7 +150,7 @@ fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) need
 }
 
 /// The call from its start to its end. Answers an order that came in between and is not for it.
-fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
+fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look: model.Picture.Settings, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
     // The connections start first, as the devices may take a while to open.
     c.client.on_time(std.sys.Clock.now())?
     c.write()
@@ -167,6 +171,14 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut poll
                 .Ok(.Do { what: .Set { muted, deafened }, .. }) => c.client.engine.set(muted, deafened)
                 // What does not work now is asked for again.
                 .Ok(.Do { what: .Renew { join }, .. }) => { let _ = try c.renew(at, join) }
+                .Ok(.Do { what: .Look { settings }, .. }) => {
+                    look = settings
+                    c.client.engine.look(settings)
+                }
+                // The window cannot show a moving picture yet, so none is asked for.
+                .Ok(.Do { what: .Watch { .. }, .. }) | .Ok(.Do { what: .Reload { .. }, .. }) => {}
+                .Ok(.Do { turn, what: .Camera { want, air } }) => { if declines(.Camera { want: want.clone(), air }) is .Some(no) { tell(news, bells, turn, no.clone()) } }
+                .Ok(.Do { turn, what: .Live { want, pick } }) => { if declines(.Live { want, pick }) is .Some(no) { tell(news, bells, turn, no.clone()) } }
                 .Ok(.Do { what: .Leave, .. }) => {
                     c.leave()?
                     left = true
@@ -221,7 +233,7 @@ fn now_us() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1_000).to_i6
 
 /// The devices without a call, for a test of the microphone or a sound of the program. Answers an
 /// order that is not for it.
-fn alone(first: Order, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
+fn alone(first: Order, mut look: model.Picture.Settings, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
     let a = media.client.Alone.open(std.sys.Clock.now())?
     defer a.close()
     let turn: u64 = 0
@@ -259,6 +271,8 @@ fn alone(first: Order, mut poller: std.sys.Poller, orders: std.sync.Channel<Orde
                     match what {
                         .Join { .. } => return .Some(o.clone())
                         .Devices { .. } => tell(news, bells, turn, .Devices { devices: devices() })
+                        .Look { settings } => look = settings
+                        .Camera { .. } | .Live { .. } => { if declines(what) is .Some(no) { tell(news, bells, turn, no.clone()) } }
                         .Test { on, setup } => {
                             gauge.on = on
                             plays = false
@@ -357,6 +371,16 @@ fn devices() -> app.base.CallDevices needs { media.host.Devices } {
 fn sound_news(t: Option<media.host.Trouble>) -> app.base.CallTold {
     let .Some(x) = t else { return .Works { what: .Sound } }
     .Trouble { what: .Sound, how: match x { .Denied => .Denied, .NoDevice => .Missing, _ => .Broken }, why: "$x" }
+}
+
+/// The answer to what this program cannot do yet: without its own picture in the window nobody could see
+/// what they send.
+fn declines(o: app.base.CallOrder) -> Option<app.base.CallTold> {
+    match o {
+        .Camera { want: .Some(_), .. } => .Some(.Camera { shows: .None, why: .Some(.Broken) })
+        .Live { want: .Some(_), .. } => .Some(.Live { shows: .None, why: .Some(.Broken) })
+        _ => .None
+    }
 }
 
 fn told(e: call.Event) -> app.base.CallTold {

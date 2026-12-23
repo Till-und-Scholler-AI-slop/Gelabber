@@ -113,13 +113,13 @@ fn on_change(mut s: State, m: Change, mut c: app.base.Core) {
         .RetryFilter => c.fx.push(.Call(.RetryFilter))
         .Hear(cue) => c.ring_anyway(cue)
         .Level { on } => {
-            watch(on, mut s, mut c)
+            level_on(on, mut s, mut c)
             if on { c.fx.push(.After { tag: LEVEL.clone(), ms: LEVEL_MS }) }
         }
         .Test { on } => {
             s.testing = on
             c.calls.tested = on
-            watch(on, mut s, mut c)
+            level_on(on, mut s, mut c)
             set(mut c)
         }
         .Record { on } => c.fx.push(.Call(.Record { on }))
@@ -240,7 +240,7 @@ fn keep_input(mut c: app.base.Core) {
 }
 
 /// Opens the microphone for a look at its level, or lets go of it.
-fn watch(on: bool, mut s: State, mut c: app.base.Core) {
+fn level_on(on: bool, mut s: State, mut c: app.base.Core) {
     if on == c.calls.trial.is_some() { return }
     c.calls.trial = if on { .Some(app.base.CallGauge {}) } else { .None }
     s.heard_ms = c.now_ms

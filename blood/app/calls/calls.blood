@@ -37,6 +37,8 @@ pub struct State {
     unheard_shut: bool = false
     /// Until when the bar says that the microphone is heard again.
     works_ms: i64 = 0
+    stage: Stage = Stage {}
+    last: Option<Last> = .None
 }
 
 @derive(Eq, Show)
@@ -58,6 +60,7 @@ pub enum Msg {
     StartSound
     /// The page of our call.
     Show
+    Scene(Scene)
     Set(Change)
     /// The page with everything about sound.
     Settings
@@ -94,6 +97,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Shut => s.asks = .None
         .Leave => leave(mut s, mut c)
+        .Scene(m) => play(mut s, m, mut c)
         .Mute => {
             if c.own_mic() is .Locked { why } {
                 c.say(locked(c, why))
@@ -198,6 +202,7 @@ fn leave(mut s: State, mut c: app.base.Core) {
     c.calls.going = .None
     let .Some(h) = std.mem.replace(mut c.calls.here, .None) else { return }
     c.ring(.Left)
+    put_away(mut s, h.seat.room, mut c)
     c.fx.push(.Call(.Leave))
     // The engine says goodbye itself. This is for the case that it cannot reach the server.
     c.ask(.Call(.Leave { seat: h.seat.id }))
@@ -206,6 +211,7 @@ fn leave(mut s: State, mut c: app.base.Core) {
 /// Our call is over and we did not end it.
 fn end(mut s: State, why: model.Call.Why, mut c: app.base.Core) {
     let .Some(h) = std.mem.replace(mut c.calls.here, .None) else { return }
+    put_away(mut s, h.seat.room, mut c)
     c.fx.push(.Call(.Leave))
     s.renewing = false
     if c.calls.going.is_some() { return }
@@ -234,6 +240,11 @@ fn stop(mut s: State, room: model.Id<model.Room>, move text: str, mut c: app.bas
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    hear_calls(mut s, news, mut c)
+    hear_pictures(mut s, news, mut c)
+}
+
+fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Started => {
             if c.calls.here.is_none() { remember(mut c) }
@@ -255,6 +266,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 return
             }
             c.calls.going = .None
+            // A call before this one ends with the join.
+            if c.calls.here is .Some(old) { put_away(mut s, old.seat.room, mut c) }
             c.calls.here = .Some(app.base.Here { seat: seat.clone(), rights })
             c.calls.held = false
             c.calls.talks = false
@@ -267,6 +280,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 s.renewing = false
                 // While the server gets its calls going again, the engine goes on trying.
                 if refusal is .Broken { return }
+                put_away(mut s, room, mut c)
                 c.calls.here = .None
                 c.fx.push(.Call(.Leave))
                 stop(mut s, room, refused(c, refusal), mut c)
@@ -286,7 +300,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             }
         }
         .Call(.Gauge { gauge }) => { if gauge.raw >= NOTHING_DB { s.heard_ms = c.now_ms } }
-        .Event(.Call(.Go { seat, room, why })) => { if c.calls.here is .Some(h) && h.seat.id == seat { follow(mut s, room, why, mut c) } }
+        .Event(.Call(.Go { seat, room, why })) => { if c.calls.here is .Some(h) && h.seat.id == seat { sent_on(mut s, room, why, mut c) } }
         .Event(.Server(.Member { .. })) => tell_bars(mut s, mut c)
         // The engine may be cut off and not hear that somebody took our seat.
         .Event(.Call(.Rose { seat, why })) => {
@@ -297,10 +311,10 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Timer { tag } => {
             if tag == CLOCK { s.ticking = false }
             if tag == DEVICES { s.reading = false }
-            if tag == LEVEL && !s.testing { watch(false, mut s, mut c) }
+            if tag == LEVEL && !s.testing { level_on(false, mut s, mut c) }
         }
         .SignedOut => {
-            if c.calls.trial.is_some() { watch(false, mut s, mut c) }
+            if c.calls.trial.is_some() { level_on(false, mut s, mut c) }
             c.calls.tested = false
             s = State {}
             c.fx.push(.Call(.Leave))
@@ -317,7 +331,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
 }
 
 /// The server sends this device to another channel.
-fn follow(mut s: State, room: model.Id<model.Room>, why: model.Call.Sent, mut c: app.base.Core) {
+fn sent_on(mut s: State, room: model.Id<model.Room>, why: model.Call.Sent, mut c: app.base.Core) {
     let name = if c.room_at(room) is .Some(r) { r.name.clone() } else { "" }
     c.say(lang.calls.sent(c.language, why, name))
     go(mut s, room, false, mut c)

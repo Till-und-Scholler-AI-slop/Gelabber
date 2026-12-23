@@ -156,6 +156,7 @@ pub struct Core {
     /// As in `Begin`, and whether this is a browser.
     system: str = "linux"
     browser: bool = false
+    screens: bool = true
     dropper: bool = false
     toasts: Vec<Toast> = []
     stored: Vec<str> = []
@@ -166,7 +167,7 @@ pub struct Core {
 }
 
 pub fn Core.new(b: Begin) -> Core {
-    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, system_strong: b.strong, system_still: b.still, width: b.width, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser, dropper: b.dropper }
+    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, system_strong: b.strong, system_still: b.still, width: b.width, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser, dropper: b.dropper, screens: b.screens }
     c.shape = shape_of(b.width)
     let at = Address.of(b.path)
     c.place = at.place.clone()
