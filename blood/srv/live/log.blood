@@ -1,0 +1,46 @@
+/// The log: one JSON object per line, for people and for programs that collect logs.
+namespace srv.live
+
+/// From the most to the least important.
+@derive(Copy, Eq, Ord, Show)
+pub enum Level { Error, Warn, Info, Debug }
+
+pub fn Level.word(l: Level) -> str {
+    match l { .Error => "error", .Warn => "warn", .Info => "info", .Debug => "debug" }
+}
+
+pub fn Level.read(word: str) -> Option<Level> {
+    for l in [Level.Error, Level.Warn, Level.Info, Level.Debug] { if l.word() == word { return .Some(l) } }
+    .None
+}
+
+/// Writes a line down if the operator wants its level. Whoever runs the server takes it away with
+/// `take_notes`. No line holds a password, a token, an address of a person or what they wrote.
+pub fn World.note(mut w: World, level: Level, what: str, fields: Vec<(str, str)>) needs { std.sys.Clock } {
+    if w.settings.log < level { return }
+    let line = "{\"time\":\"${std.time.format_rfc3339(std.time.Timestamp { ns: std.time.wall_ns() })}\",\"level\":\"${level.word()}\",\"what\":${std.json.encode(what)}"
+    for (name, value) in fields { line.push(",\"$name\":${std.json.encode(value)}") }
+    line.push("}")
+    w.notes.push(line)
+}
+
+pub fn World.take_notes(mut w: World) -> Vec<str> { std.mem.replace(mut w.notes, []) }
+
+/// A path as the log may show it: without the query, and without a piece that looks like a secret.
+/// Webhooks, invitations and confirmations carry theirs in the path.
+pub fn plain_path(path: str) -> str {
+    let out = ""
+    for part in path.split("/") {
+        if !out.is_empty() || part.len() > 0 { out.push("/") }
+        out.push(if part.len() >= 16 && !is_number(part) { "…" } else { part })
+    }
+    if out.is_empty() { "/" } else { out }
+}
+
+priv fn is_number(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    true
+}
+
+/// 16 hexadecimal digits that a person can read out and the operator finds in the log.
+pub fn reference() -> str needs { std.sys.Random } { std.enc.hex_str(random(8)) }

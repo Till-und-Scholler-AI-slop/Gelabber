@@ -1,29 +1,58 @@
 /// The web client's files, read into memory once at the start.
 namespace edge
 
-/// The entity tag is a hash of the content.
-priv struct Asset { mime: str, etag: str, bytes: Vec<u8> }
-pub struct Assets { priv all: Vec<Asset>, priv by_path: Map<str, u64> }
+/// The entity tag is a hash of the content. `packed` is the same content for browsers that take gzip,
+/// empty where that saves nothing.
+priv struct Asset { mime: str, etag: str, bytes: Vec<u8>, packed: Vec<u8> }
+
+/// `stamp` changes with every build. What stands under `/_STAMP/` therefore never changes, and a browser
+/// may keep it.
+pub struct Assets { priv all: Vec<Asset>, priv by_path: Map<str, u64>, priv stamp: str }
 
 /// The server without a web client, for tests and for a desktop-only installation.
-pub fn Assets.none() -> Assets { Assets { all: [], by_path: Map.new() } }
+pub fn Assets.none() -> Assets { Assets { all: [], by_path: Map.new(), stamp: "" } }
+
+priv struct Raw { path: str, bytes: Vec<u8> }
 
 pub fn Assets.load(folder: str) -> Assets needs { std.sys.Fs } fails { std.sys.IoError } {
-    let a = Assets.none()
-    add_folder(mut a, folder, "")?
+    let found: Vec<Raw> = []
+    add_folder(mut found, folder, "")?
+    found.sort_by { a, b => a.path.cmp(b.path) }
+    let sums = ""
+    for f in found { if is_built(f.path) { sums.push("${f.path} ${std.enc.hex_32(std.crypto.sha256(f.bytes))}\n") } }
+    let a = Assets { all: [], by_path: Map.new(), stamp: std.enc.hex_32(std.crypto.sha256(sums))[..16].clone() }
+    let built: Vec<str> = []
+    for f in found { if is_built(f.path) { built.push(f.path.clone()) } }
+    for f in found { a.by_path.insert(f.path.clone(), a.all.len()); a.all.push(prepare(f, built, a.stamp)) }
     a
 }
 
-priv fn add_folder(mut a: Assets, folder: str, under: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Belongs to one build and is only ever loaded by its page.
+priv fn is_built(path: str) -> bool {
+    if path == "/sw.js" { return false }
+    [".js", ".css", ".wasm", ".woff2"].to_vec().any({ ending => path.ends_with(ending) })
+}
+
+priv fn prepare(f: Raw, built: Vec<str>, stamp: str) -> Asset {
+    let mime = mime_of(f.path)
+    let is_text = mime.starts_with("text/") || mime.contains("json") || mime.contains("svg")
+    let bytes = f.bytes.clone()
+    if is_text {
+        let text = std.text.from_utf8_slice(bytes) ?? ""
+        if !text.is_empty() {
+            for path in built { for before in ["\"", "'", "("] { text = text.replace("$before$path", "$before/_$stamp$path") } }
+            bytes = std.bytes.of_str(text)
+        }
+    }
+    let packed: Vec<u8> = if is_text || mime == "application/wasm" { std.compress.gzip.compress_level(bytes, 9) } else { [] }
+    if packed.len() >= bytes.len() { packed = [] }
+    Asset { mime, etag: "\"${std.enc.base64_str(std.crypto.sha256(bytes), .UrlNoPad)}\"", bytes, packed }
+}
+
+priv fn add_folder(mut found: Vec<Raw>, folder: str, under: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for e in std.sys.Fs.list(folder)? {
         let path = "$under/${e.name}"
-        if e.kind is .Dir {
-            add_folder(mut a, "$folder/${e.name}", path)?
-            continue
-        }
-        let bytes = std.sys.Fs.read("$folder/${e.name}")?
-        a.by_path.insert(path.clone(), a.all.len())
-        a.all.push(Asset { mime: mime_of(path), etag: "\"${std.enc.base64_str(std.crypto.sha256(bytes), .UrlNoPad)}\"", bytes })
+        if e.kind is .Dir { add_folder(mut found, "$folder/${e.name}", path)? } else { found.push(Raw { bytes: std.sys.Fs.read("$folder/${e.name}")?, path }) }
     }
 }
 
@@ -35,10 +64,19 @@ priv fn mime_of(path: str) -> str {
     "application/octet-stream"
 }
 
-/// The place of the file for a path. A path without an ending is a page inside the client.
-pub fn Assets.find(a: Assets, path: str) -> Option<u64> {
-    if a.by_path.lookup(path) is .Some(i) { return .Some(i) }
+/// The place of the file for a path, and whether a browser may keep it for ever. A path without an ending
+/// is a page inside the client.
+pub fn Assets.find(a: Assets, path: str) -> Option<(u64, bool)> {
+    if path.starts_with("/_") {
+        // An old page asks for the files of an old build. Newer ones would not fit to it.
+        let front = "/_${a.stamp}"
+        if !path.starts_with("$front/") { return .None }
+        let i = a.by_path.lookup(path[front.len()..]) ?? return .None
+        return if is_built(path) { .Some((i, true)) } else { .None }
+    }
+    if a.by_path.lookup(path) is .Some(i) { return .Some((i, false)) }
     let parts = path.split("/")
     if parts[parts.len() - 1].contains(".") { return .None }
-    a.by_path.lookup("/index.html")
+    let i = a.by_path.lookup("/index.html") ?? return .None
+    .Some((i, false))
 }

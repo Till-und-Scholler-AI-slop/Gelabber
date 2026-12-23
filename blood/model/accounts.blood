@@ -53,14 +53,18 @@ pub fn Account.plain_email(s: str) -> str { std.text.ascii_lower_str(s.trim()) }
 
 /// All problems a form can name before it is sent. The server checks the same again.
 pub fn Account.check(r: Account.Register) fails { Refusal } {
-    let email = Account.plain_email(r.email)
+    Account.check_email(Account.plain_email(r.email))?
+    Account.check_password(r.password)?
+    check_line(.Name, r.name, PERSON_NAME_MOST)?
+    Account.check_username(r.username)?
+}
+
+/// For an address that went through `plain_email`.
+pub fn Account.check_email(email: str) fails { Refusal } {
     if email.is_empty() { fail .Bad { field: .Email, why: .Empty } }
     if email.len() > EMAIL_MOST { fail .Bad { field: .Email, why: .Long } }
     let at = email.find("@") catch { _ => fail .Bad { field: .Email, why: .Letters } }
     if at == 0 || at + 1 == email.len() || email.contains(" ") { fail .Bad { field: .Email, why: .Letters } }
-    Account.check_password(r.password)?
-    check_line(.Name, r.name, PERSON_NAME_MOST)?
-    Account.check_username(r.username)?
 }
 
 pub fn Account.check_password(s: str) fails { Refusal } {

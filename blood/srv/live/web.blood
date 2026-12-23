@@ -17,7 +17,9 @@ pub struct Request {
     body: str = ""
     /// The upload that lies under this id in the folder of the uploads, still as a part.
     stored: Option<model.Id<model.File>> = .None
-    /// The address of the client as the proxy in front of us wrote it down; empty without a proxy.
+    /// Names the request in the log and in the header `X-Request-Id`.
+    id: str = ""
+    /// The address of the client itself, also behind a proxy. `network_of` makes the name for limits of it.
     from: str = ""
     /// The name the client's program gives itself.
     agent: str = ""
@@ -33,7 +35,8 @@ pub enum Plan {
 @derive(Eq, Show)
 pub enum Response {
     /// `cookie` replaces the session cookie; an empty one ends it.
-    Json { status: u16, body: str, cookie: Option<str> = .None }
+    /// `wait_ms` says when to ask again after a limit.
+    Json { status: u16, body: str, cookie: Option<str> = .None, wait_ms: u64 = 0 }
     File(model.File)
     /// As in `Answer`.
     Later(jobs.Job)
