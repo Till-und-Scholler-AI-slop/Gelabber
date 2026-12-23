@@ -1,0 +1,224 @@
+/// The page of the themes, and the page of one theme in the editor.
+namespace app.settings
+
+fn themes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let d = s.doc()
+    let worn = s.worn(c)
+    if c.system_strong && !c.chose(NO_HINT, false) && !kit.is_strong(worn) {
+        let id = if worn.dark { "high-contrast-dark" } else { "high-contrast-light" }
+        kit.notice(mut b, kit.Notice { text: c.t(lang.themes.HINT), icon: "eye", inside: true }) { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.themes.NOT_NOW), tone: .Bare, small: true }, Msg.HideHint)
+            kit.button(mut b, kit.Button { label: c.t(lang.themes.TRY), small: true }, Msg.Try(id.clone()))
+        }
+    }
+    let all = kit.presets()
+    kit.group(mut b, kit.Group { title: c.t(lang.themes.GALLERY), text: c.t(lang.themes.GALLERY_TEXT), everywhere: true, mark: "gallery" }) { mut b =>
+        b.enter(view.Node { kind: .Group, look: "theme-chips", label: c.t(lang.themes.GALLERY) })
+        let names: [lang.Text; 4] = [lang.themes.ALL, lang.themes.LIGHT, lang.themes.DARK, lang.themes.MINE]
+        for i in 0..4 { kit.chip_choice(mut b, c.t(names[i]), s.shown == i, Msg.Shown(i)) }
+        b.leave()
+        let show: Vec<(model.Theme, bool)> = []
+        for t in d.own { if s.shown == 0 || s.shown == 3 || (s.shown == 2) == t.dark { show.push((t.clone(), true)) } }
+        if s.shown != 3 { for t in all { if s.shown == 0 || (s.shown == 2) == t.dark { show.push((t.clone(), false)) } } }
+        if show.is_empty() {
+            b.el(.Col, "theme-none") { mut b => kit.message(mut b, "palette", c.t(lang.themes.NONE), c.t(lang.themes.NONE_TEXT)) }
+        } else {
+            b.el(.Row, "theme-grid") { mut b => for (t, own) in show { card(c, t, own, t.id == worn.id, mut b) } }
+        }
+        b.el(.Row, "theme-chips") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.themes.NEW), icon: "plus" }, Msg.New)
+            let on = b.on(.Files, Msg.Import { files: "" })
+            b.enter(view.Node { kind: .FilePick, look: "button", label: c.t(lang.themes.OPEN), fill: ".json,application/json", on: [on] })
+            kit.icon(mut b, "upload", 16)
+            b.run(c.t(lang.themes.OPEN))
+            b.leave()
+        }
+        if s.refused is .Some(why) { b.words(.Alert, "field-error", c.t(why)) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.themes.PAIR), text: c.t(lang.themes.PAIR_TEXT), everywhere: true, mark: "pair" }) { mut b =>
+        for dark in [false, true] {
+            let ids: Vec<str> = []
+            let of = names(s, c, .Some(dark), mut ids)
+            let now = if dark { d.dark.clone() } else { d.light.clone() }
+            kit.select(mut b, kit.Select { label: c.t(if dark { lang.themes.BY_NIGHT } else { lang.themes.BY_DAY }), of: move of, at: at_of(ids, now), key: if dark { 72 } else { 71 } }) { i => Msg.Pair { dark, id: ids[i].clone() } }
+        }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.themes.ALONE), here: true, saved: c.is_done(ALONE), mark: ALONE }) { mut b =>
+        let ids: Vec<str> = [""]
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.themes.LIKE_ACCOUNT) }]
+        for x in names(s, c, .None, mut ids) { of.push(kit.Choice { label: x.label.clone() }) }
+        kit.select(mut b, kit.Select { label: c.t(lang.themes.ALONE), of: move of, at: .Some(at_of(ids, c.kept(ALONE) ?? "") ?? 0), key: 73, shown: false }) { i => Msg.Alone(ids[i].clone()) }
+    }
+}
+
+fn at_of(ids: Vec<str>, id: str) -> Option<u64> {
+    for i in 0..ids.len() { if ids[i] == id { return .Some(i) } }
+    .None
+}
+
+/// The themes to choose from, own ones first. Their ids go to `ids` in the same order.
+fn names(s: State, c: app.base.Core, dark: Option<bool>, mut ids: Vec<str>) -> Vec<kit.Choice> {
+    let all = s.doc().own
+    for t in kit.presets() { all.push(t.clone()) }
+    let out: Vec<kit.Choice> = []
+    for t in all {
+        if dark is .Some(want) && t.dark != want { continue }
+        ids.push(t.id.clone())
+        out.push(kit.Choice { label: theme_name(c, t) })
+    }
+    out
+}
+
+fn bar(fill: u32, w: u32, mut b: view.Build<Msg>) { b.leaf(view.Node { kind: .Col, look: "theme-word", w, h: 6, more: [.Tint { fill: .Some(fill) }] }) }
+
+fn run_to(t: model.Theme, of: model.Theme.Area, from: u32) -> view.More {
+    for r in t.runs { if r.of == of { return .Tint { fill: .Some(from), to: .Some(r.to), angle: r.angle } } }
+    .Tint { fill: .Some(from) }
+}
+
+/// A small window in the colours of a theme.
+fn preview(t: model.Theme, mut b: view.Build<Msg>) {
+    let c = t.colors
+    let beside = t.side ?? model.Theme.Side { text: c.text, muted: c.muted }
+    b.enter(view.Node { kind: .Row, look: "theme-shot", flags: view.QUIET, more: [run_to(t, .Background, c.background)] })
+    b.enter(view.Node { kind: .Col, look: "theme-rail", more: [.Tint { fill: .Some(c.rail) }] })
+    for x in [c.accent, beside.muted, beside.muted] { b.leaf(view.Node { kind: .Col, look: "theme-dot", w: 8, h: 8, more: [.Tint { fill: .Some(x) }] }) }
+    b.leave()
+    b.enter(view.Node { kind: .Col, look: "theme-side", more: [run_to(t, .Side, c.panel)] })
+    bar(beside.text, 28, mut b)
+    bar(beside.muted, 20, mut b)
+    bar(beside.muted, 24, mut b)
+    b.leave()
+    b.enter(view.Node { kind: .Col, look: "theme-page" })
+    bar(c.text, 44, mut b)
+    bar(c.muted, 56, mut b)
+    bar(c.muted, 36, mut b)
+    b.leaf(view.Node { kind: .Col, look: "theme-word", w: 28, h: 10, more: [run_to(t, .Accent, c.accent)] })
+    b.leave()
+    b.leave()
+}
+
+fn card(c: app.base.Core, t: model.Theme, own: bool, worn: bool, mut b: view.Build<Msg>) {
+    let name = theme_name(c, t)
+    let on = b.on(.Press, Msg.Try(t.id.clone()))
+    b.enter(view.Node { kind: .Col, look: "theme-card", key: view.key_of(t.id) })
+    b.enter(view.Node { kind: .Button, look: if worn { "theme-pick-on" } else { "theme-pick" }, label: if worn { "$name, ${c.t(lang.themes.IN_USE)}" } else { name.clone() }, flags: if worn { view.SELECTED } else { 0 }, on: [on] })
+    preview(t, mut b)
+    b.leave()
+    b.el(.Row, "theme-foot") { mut b =>
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Para, "theme-name", name)
+            if worn { b.words(.Para, "field-hint", c.t(lang.themes.IN_USE)) }
+        }
+        let key = view.mix(view.key_of(t.id), 5) | 1
+        kit.menu_button(mut b, kit.Button { label: lang.themes.more(c.language, name), tone: .Bare, icon: "more", words: false, small: true }, key) { mut b =>
+            if own { kit.menu_item(mut b, "edit", c.t(lang.themes.EDIT), false, Msg.Edit(t.id.clone())) }
+            kit.menu_item(mut b, "copy", c.t(lang.themes.COPY), false, Msg.Copy(t.id.clone()))
+            kit.menu_item(mut b, "download", c.t(lang.themes.EXPORT), false, Msg.Export(t.id.clone()))
+            if own { kit.menu_ask(mut b, "delete", c.t(lang.DELETE), key + 2, kit.Ask { title: lang.themes.drop(c.language, name), text: c.t(lang.themes.DROP_TEXT), yes: c.t(lang.DELETE) }, Msg.Drop(t.id.clone())) }
+        }
+    }
+    b.leave()
+}
+
+fn color(c: app.base.Core, e: Edit, at: Spot, label: lang.Text, mut b: view.Build<Msg>) {
+    let typed = match e.typed { .Some((of, text)) => if of == at { text.clone() } else { "" }, .None => "" }
+    let key: u64 = 100 + (match at {
+        .Background => 0, .Panel => 1, .Surface => 2, .Rail => 3, .Text => 4, .Muted => 5, .Accent => 6, .Border => 7, .SideText => 8, .SideMuted => 9
+        .Run(.Background) => 10, .Run(.Side) => 11, .Run(.Accent) => 12
+    })
+    let error = if typed.is_empty() || kit.color_of(typed).is_some() { "" } else { c.t(lang.themes.HEX_WRONG) }
+    kit.color_field(mut b, kit.ColorField { label: c.t(label), value: color_at(e.now, at), typed, key, dropper: c.dropper, error }, Msg.Hex { of: at, text: "" }, { axis => Msg.Turn { of: at, axis, to: "" } }, Msg.Dropper(at))
+}
+
+fn editor(s: State, e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
+    let t: view model.Theme = e.now
+    b.el(.Row, "theme-chips") { mut b =>
+        let back = kit.Button { label: c.t(lang.BACK), icon: "back" }
+        if draft(s) is .None { kit.button(mut b, back, Msg.CloseEdit) } else {
+            let on = b.opens(.Press, 90)
+            kit.button_on(mut b, back, [on])
+            kit.ask(mut b, 90, kit.Ask { title: c.t(lang.settings.LOSE), text: c.t(lang.settings.LOSE_TEXT), yes: c.t(lang.settings.LOSE_YES) }, Msg.CloseEdit)
+        }
+        kit.button(mut b, kit.Button { label: c.t(lang.themes.ROLL), icon: "dice" }, Msg.Roll)
+    }
+    let found = kit.issues(t)
+    if !found.is_empty() {
+        let words: Vec<str> = []
+        for i in found {
+            words.push(c.t(match i {
+                .Text => lang.themes.TEXT, .Muted => lang.themes.MUTED, .SideText => lang.themes.SIDE_TEXT, .SideMuted => lang.themes.SIDE_MUTED
+                .OnAccent => lang.themes.ON_ACCENT, .AccentText => lang.themes.ACCENT_TEXT, .Outline => lang.themes.OUTLINE
+            }))
+        }
+        let text = "${c.t(lang.themes.HARD)}${std.text.join(words, ", ")}."
+        if e.tried && !kit.may_keep(t) { text = "$text ${c.t(lang.themes.MUST_MEND)}" }
+        kit.notice(mut b, kit.Notice { text, inside: true, mood: if e.tried && !kit.may_keep(t) { .Danger } else { .Accent }, alert: e.tried }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.themes.MEND), small: true }, Msg.Mend) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.themes.NAME), everywhere: true }) { mut b =>
+        let long = kit.count(t.name.trim())
+        let wrong = e.tried && (long == 0 || long > model.THEME_NAME_MOST)
+        kit.field(mut b, kit.Field { label: c.t(lang.themes.NAME), value: t.name.clone(), limit: model.THEME_NAME_MOST, error: if wrong { .Some(c.t(lang.themes.NAME_WRONG)) } else { .None }, flags: view.AUTOFOCUS }, Msg.Name { text: "" })
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.themes.MODE) }) { mut b =>
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.themes.LIGHT) }, kit.Choice { label: c.t(lang.themes.DARK) }]
+        kit.radios(mut b, kit.Radios { label: c.t(lang.themes.MODE), of: move of, at: .Some(if t.dark { 1 } else { 0 }), shown: false }) { i => Msg.Dark(i == 1) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.themes.CORNERS) }) { mut b =>
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.themes.CLEAR) }, kit.Choice { label: c.t(lang.themes.SOFT) }, kit.Choice { label: c.t(lang.themes.TERMINAL) }]
+        let at: u64 = match t.corners { .Clear => 0, .Soft => 1, .Terminal => 2 }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.themes.CORNERS), of: move of, at: .Some(at), shown: false }) { i => Msg.Corners(match i { 1 => .Soft, 2 => .Terminal, _ => .Clear }) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.themes.COLORS) }) { mut b =>
+        color(c, e, .Background, lang.themes.BACKGROUND, mut b)
+        color(c, e, .Panel, lang.themes.PANEL, mut b)
+        color(c, e, .Surface, lang.themes.SURFACE, mut b)
+        color(c, e, .Rail, lang.themes.RAIL, mut b)
+        color(c, e, .Text, lang.themes.TEXT, mut b)
+        color(c, e, .Muted, lang.themes.MUTED, mut b)
+        color(c, e, .Accent, lang.themes.ACCENT, mut b)
+        color(c, e, .Border, lang.themes.BORDER, mut b)
+        kit.line(mut b)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.themes.SIDES), on: t.side.is_some() }, Msg.OwnSides)
+        if t.side.is_some() {
+            color(c, e, .SideText, lang.themes.SIDE_TEXT, mut b)
+            color(c, e, .SideMuted, lang.themes.SIDE_MUTED, mut b)
+        }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.themes.RUNS) }) { mut b =>
+        for of in [model.Theme.Area.Background, .Side, .Accent] {
+            let run: Option<model.Theme.Run> = .None
+            for r in t.runs { if r.of == of { run = .Some(r) } }
+            let name = match of { .Background => lang.themes.RUN_BACKGROUND, .Side => lang.themes.RUN_SIDE, .Accent => lang.themes.RUN_ACCENT }
+            kit.switch(mut b, kit.Switch { label: c.t(name), on: run.is_some() }, Msg.Run(of))
+            let .Some(r) = run else { continue }
+            color(c, e, .Run(of), lang.themes.SECOND, mut b)
+            let turns: Vec<kit.Choice> = []
+            let at: u64 = 0
+            for i in 0..model.ANGLES.len() {
+                turns.push(kit.Choice { label: "${model.ANGLES[i]}°" })
+                if model.ANGLES[i] == r.angle { at = i }
+            }
+            kit.select(mut b, kit.Select { label: c.t(lang.themes.ANGLE), of: move turns, at: .Some(at), key: match of { .Background => 81, .Side => 82, .Accent => 83 } }) { i => Msg.Angle { of, to: model.ANGLES[i] } }
+        }
+    }
+}
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "theme-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "theme-grid", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12 } }
+    kit.Look { name: "theme-none", is: kit.Style { w: .Fill, pad: kit.all(24), gap: 8, align: .Center, radius: .Lg, line: .Line } }
+    kit.Look { name: "theme-card", is: kit.Style { w: .Px(152), gap: 4 } }
+    kit.Look { name: "theme-pick", is: PICK }
+    kit.Look { name: "theme-pick-on", is: kit.Style { line: .Focus, ..PICK } }
+    kit.Look { name: "theme-foot", is: kit.Style { row: true, w: .Fill, gap: 4 } }
+    kit.Look { name: "theme-name", is: kit.Style { w: .Fill, text: .Label, ink: .Text } }
+    kit.Look { name: "theme-shot", is: kit.Style { row: true, w: .Fill, h: .Px(84), radius: .Md } }
+    kit.Look { name: "theme-rail", is: kit.Style { w: .Px(16), h: .Fill, pad: kit.sides(4, 8), gap: 6 } }
+    kit.Look { name: "theme-side", is: kit.Style { w: .Px(44), h: .Fill, pad: kit.all(8), gap: 6 } }
+    kit.Look { name: "theme-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(8), gap: 6 } }
+    kit.Look { name: "theme-word", is: kit.Style { radius: .Sm } }
+    kit.Look { name: "theme-dot", is: kit.Style { radius: .Full } }
+] }
+
+const PICK: kit.Style = kit.Style { w: .Fill, pad: kit.all(4), radius: .Lg, line: .Outline, hover: kit.Paint { bg: .Hover } }

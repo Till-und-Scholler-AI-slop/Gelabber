@@ -9,6 +9,8 @@ layer Files: System {
     fn paste() -> Option<str> { .None }
     fn choose() -> Vec<str> { [] }
     fn size(path: str) -> i64 { 0 }
+    fn read(path: str) -> str { "" }
+    fn write(path: str, text: str) -> bool { true }
     fn put(path: str) -> Put { .No }
     fn browse(href: str) -> bool { true }
     fn show(path: str) -> bool { true }

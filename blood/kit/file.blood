@@ -1,0 +1,86 @@
+/// Themes as files, in the format that today's app writes and reads: `*.gelabber-theme.json`.
+namespace kit
+
+pub const THEME_ENDING: str = ".gelabber-theme.json"
+pub const THEME_FILE_MOST: u64 = 65536
+
+@derive(Eq, Show)
+pub enum FileFault { Large, Wrong }
+
+priv fn corners_name(c: model.Theme.Corners) -> str { match c { .Clear => "clear", .Soft => "soft", .Terminal => "terminal" } }
+priv fn area_name(a: model.Theme.Area) -> str { match a { .Background => "background", .Side => "sidebar", .Accent => "accent" } }
+
+priv fn parts_of(t: model.Theme) -> Vec<(str, u32)> {
+    let c = t.colors
+    let out: Vec<(str, u32)> = [("background", c.background), ("panel", c.panel), ("surface", c.surface), ("rail", c.rail), ("text", c.text), ("muted", c.muted), ("accent", c.accent), ("border", c.border)]
+    if t.side is .Some(s) {
+        out.push(("sidebarText", s.text))
+        out.push(("sidebarMuted", s.muted))
+    }
+    out
+}
+
+/// What the file of a theme holds. `name` is the one that a person reads, also for a built-in theme.
+pub fn theme_file(t: model.Theme, name: str) -> str {
+    let colors: Vec<str> = []
+    for (k, v) in parts_of(t) { colors.push("    \"$k\": \"${hex(v)}\"") }
+    let runs: Vec<str> = []
+    for r in t.runs { runs.push("    \"${area_name(r.of)}\": { \"to\": \"${hex(r.to)}\", \"angle\": ${r.angle} }") }
+    let version: i64 = if t.side.is_some() || !t.runs.is_empty() { 2 } else { 1 }
+    let more = if runs.is_empty() { "" } else { ",\n  \"gradients\": {\n${std.text.join(runs, ",\n")}\n  }" }
+    let out = "{\n  \"version\": $version,\n  \"id\": ${std.json.encode<str>(t.id)},\n  \"name\": ${std.json.encode<str>(name)},\n  \"mode\": \"${if t.dark { "dark" } else { "light" }}\",\n"
+    out.push("  \"style\": \"${corners_name(t.corners)}\",\n  \"colors\": {\n${std.text.join(colors, ",\n")}\n  }$more\n}\n")
+    out
+}
+
+/// The name of the file: the theme's, with a dash for everything that a file system may not like.
+pub fn theme_file_name(name: str) -> str {
+    let out = ""
+    let gap = false
+    for c in name.chars() {
+        let good = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c > 0xbf
+        if good {
+            if gap && !out.is_empty() { out.push("-") }
+            std.text.push_char(mut out, c)
+        }
+        gap = !good
+    }
+    if out.is_empty() { "theme$THEME_ENDING" } else { "$out$THEME_ENDING" }
+}
+
+@derive(std.Json)
+struct FileColors { background: str, panel: str, surface: str, rail: str, text: str, muted: str, accent: str, border: str, sidebarText: str = "", sidebarMuted: str = "" }
+@derive(std.Json)
+struct FileRun { to: str, angle: u16 }
+@derive(std.Json)
+struct FileRuns { background: Option<FileRun> = .None, sidebar: Option<FileRun> = .None, accent: Option<FileRun> = .None }
+@derive(std.Json)
+struct FileTheme { version: i64, id: str, name: str, mode: str, style: str, colors: FileColors, gradients: FileRuns = FileRuns {} }
+
+priv fn read_color(text: str) -> u32 fails { FileFault } {
+    // The file format has only the long form.
+    if text.len() != 7 { fail .Wrong }
+    color_of(text) ?? fail .Wrong
+}
+
+/// The theme in a file. Its id is that of the file, so whoever keeps it gives it a new one.
+pub fn theme_in(text: str) -> model.Theme fails { FileFault } {
+    if text.len() > THEME_FILE_MOST { fail .Large }
+    let f = std.json.decode<FileTheme>(text) catch { _ => fail .Wrong }
+    if f.version != 1 && f.version != 2 { fail .Wrong }
+    if f.version == 1 && (!f.colors.sidebarText.is_empty() || !f.colors.sidebarMuted.is_empty()) { fail .Wrong }
+    let dark = match f.mode { "dark" => true, "light" => false, _ => fail .Wrong }
+    let corners = match f.style { "clear" => model.Theme.Corners.Clear, "soft" => model.Theme.Corners.Soft, "terminal" => model.Theme.Corners.Terminal, _ => fail .Wrong }
+    let c = f.colors.clone()
+    let colors = model.Theme.Colors {
+        background: read_color(c.background)?, panel: read_color(c.panel)?, surface: read_color(c.surface)?, rail: read_color(c.rail)?
+        text: read_color(c.text)?, muted: read_color(c.muted)?, accent: read_color(c.accent)?, border: read_color(c.border)?
+    }
+    let side: Option<model.Theme.Side> = if c.sidebarText.is_empty() && c.sidebarMuted.is_empty() { .None } else { .Some(model.Theme.Side { text: read_color(c.sidebarText)?, muted: read_color(c.sidebarMuted)? }) }
+    let runs: Vec<model.Theme.Run> = []
+    let given: Vec<(model.Theme.Area, Option<FileRun>)> = [(.Background, f.gradients.background.clone()), (.Side, f.gradients.sidebar.clone()), (.Accent, f.gradients.accent.clone())]
+    for (of, run) in given { if run is .Some(r) { runs.push(model.Theme.Run { of, to: read_color(r.to)?, angle: r.angle }) } }
+    let t = model.Theme { id: "own-0", name: f.name.trim().clone(), dark, corners, colors, side, runs: move runs }
+    t.check() catch { _ => fail .Wrong }
+    t
+}

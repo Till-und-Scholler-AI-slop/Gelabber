@@ -25,3 +25,25 @@ pub const DARK: lang.Text = lang.Text { de: "Dunkel", en: "Dark" }
 pub const LIGHT: lang.Text = lang.Text { de: "Hell", en: "Light" }
 pub const LANGUAGE: lang.Text = lang.Text { de: "Sprache und Zeit", en: "Language and time" }
 pub const TONGUE: lang.Text = lang.Text { de: "Sprache", en: "Language" }
+
+pub const SIZE: lang.Text = lang.Text { de: "Textgröße", en: "Text size" }
+pub const SIZE_TEXT: lang.Text = lang.Text { de: "Text, Symbole und Abstände werden zusammen größer.", en: "Text, icons and spacing grow together." }
+pub const LARGER: lang.Text = lang.Text { de: "Text größer", en: "Larger text" }
+pub const SMALLER: lang.Text = lang.Text { de: "Text kleiner", en: "Smaller text" }
+pub const USUAL: lang.Text = lang.Text { de: "Text in normaler Größe", en: "Text in its usual size" }
+pub const DENSE: lang.Text = lang.Text { de: "Dichte der Listen", en: "Density of lists" }
+pub const COMPACT: lang.Text = lang.Text { de: "Kompakt", en: "Compact" }
+pub const COMFORTABLE: lang.Text = lang.Text { de: "Normal", en: "Comfortable" }
+pub const SPACIOUS: lang.Text = lang.Text { de: "Luftig", en: "Spacious" }
+pub const BRIGHT: lang.Text = lang.Text { de: "Farbsättigung", en: "Colour saturation" }
+pub const BRIGHT_TEXT: lang.Text = lang.Text { de: "Bilder und Videos behalten ihre Farben.", en: "Pictures and videos keep their colours." }
+pub const MOTION: lang.Text = lang.Text { de: "Bewegung", en: "Motion" }
+pub const STILL: lang.Text = lang.Text { de: "Weniger Bewegung", en: "Less motion" }
+pub const FULL: lang.Text = lang.Text { de: "Alle Animationen", en: "All animations" }
+
+pub fn drawn(l: model.Language, size: str) -> str {
+    match l {
+        .German => "Das Fenster ist zu schmal dafür. Angezeigt werden $size."
+        .English => "The window is too narrow for this. It shows $size."
+    }
+}

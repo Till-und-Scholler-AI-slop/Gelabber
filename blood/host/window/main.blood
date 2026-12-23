@@ -9,6 +9,11 @@ layer System.Live(window: u64, system: app.base.System, folder: str, program: st
     fn paste() -> Option<str> { ui.engine.host_clipboard_read(window) }
     fn choose() -> Vec<str> { ((try ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true })).ok() ?? .None) ?? [] }
     fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
+    fn read(path: str) -> str { (try std.sys.Fs.read_text(path)).ok() ?? "" }
+    fn write(path: str, text: str) -> bool {
+        let _ = try std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")
+        (try std.sys.write_text(path, text)).is_ok()
+    }
     fn put(path: str) -> Put {
         let name = host.system.last_part(path)
         let asked = try ui.desktop.save_file(ui.desktop.SaveFileOptions { directory: .Some(downloads()), default_name: .Some(name.clone()) })

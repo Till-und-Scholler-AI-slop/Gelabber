@@ -1,0 +1,99 @@
+/// From a theme as a file holds it to every colour on the screen.
+namespace kit
+
+/// `c` with that many percent of its colour. Hue and lightness stay.
+pub fn fade(c: u32, percent: u32) -> u32 {
+    if percent >= 100 { return c }
+    let (r, g, b) = (channel(c, 16), channel(c, 8), channel(c, 0))
+    let grey = (std.num.max<f64>(r, std.num.max<f64>(g, b)) + std.num.min<f64>(r, std.num.min<f64>(g, b))) / 2.0
+    let k = percent.to_f64() / 100.0
+    rgb(grey + (r - grey) * k, grey + (g - grey) * k, grey + (b - grey) * k)
+}
+
+fn Palette.faded(p: Palette, percent: u32) -> Palette {
+    if percent >= 100 { return p }
+    Palette { dark: p.dark, background: fade(p.background, percent), panel: fade(p.panel, percent), surface: fade(p.surface, percent), rail: fade(p.rail, percent), text: fade(p.text, percent), muted: fade(p.muted, percent), accent: fade(p.accent, percent), border: fade(p.border, percent) }
+}
+
+/// `fill`, moved away from the ink on it until that has `ratio`.
+pub fn readable_fill(fill: u32, ratio: f64) -> u32 {
+    let on = ink([fill])
+    if contrast(on, fill) >= ratio { return fill }
+    let away: u32 = if on == WHITE { 0 } else { WHITE }
+    for step in 1..100 {
+        let next = mix(fill, away, step.to_f64() / 100.0)
+        if contrast(ink([next]), next) >= ratio { return next }
+    }
+    away
+}
+
+/// Whether a theme promises more contrast than others, told by its colours, so that a copy does too.
+pub fn is_strong(t: model.Theme) -> bool {
+    let c = t.colors
+    if t.side.is_some() { return false }
+    for on in [c.background, c.panel, c.surface, c.rail] {
+        if contrast(c.text, on) < 7.0 || contrast(c.muted, on) < 7.0 || contrast(c.border, on) < 4.5 { return false }
+    }
+    true
+}
+
+fn run_of(t: model.Theme, of: model.Theme.Area) -> Option<model.Theme.Run> {
+    // More contrast and a run do not go together.
+    if is_strong(t) { return .None }
+    for r in t.runs { if r.of == of { return .Some(r) } }
+    .None
+}
+
+/// Everything a host needs to draw in the colours of a theme.
+pub struct Dress {
+    main: Theme
+    /// The server rail and the panes beside the page, when they have colours of their own.
+    side: Option<Theme>
+    corners: model.Theme.Corners
+    /// The runs that are drawn. Text on them can be read at both ends.
+    runs: Vec<model.Theme.Run>
+}
+
+/// `accent` takes the place of the theme's own; `bright` is how much of the colour is left, in percent.
+pub fn dress(t: model.Theme, accent: Option<u32>, bright: u32) -> Dress {
+    let strong = is_strong(t)
+    let (text, edge): (f64, f64) = if strong { (7.0, 4.5) } else { (4.5, 3.0) }
+    let c = t.colors
+    c.accent = readable_fill(accent ?? c.accent, text)
+    let runs: Vec<model.Theme.Run> = []
+    for of in [model.Theme.Area.Background, .Side, .Accent] {
+        if of is .Accent && accent.is_some() { continue }
+        if run_of(t, of) is .Some(r) { runs.push(model.Theme.Run { to: fade(r.to, bright), ..r }) }
+    }
+    let page: Vec<u32> = []
+    let beside: Vec<u32> = []
+    for r in runs {
+        let from = match r.of { .Background => c.background, .Side => c.panel, .Accent => continue }
+        for x in [mix(from, r.to, 0.5), r.to] { if r.of is .Side { beside.push(x) } else { page.push(x) } }
+    }
+    let whole = Palette { dark: t.dark, background: c.background, panel: c.panel, surface: c.surface, rail: c.rail, text: c.text, muted: c.muted, accent: c.accent, border: c.border }
+    let .Some(own) = t.side else {
+        for x in beside { page.push(x) }
+        return Dress { main: derive_by(whole, Rules { text, edge, bright, ends: move page }), side: .None, corners: t.corners, runs: move runs }
+    }
+    // `panel` and `rail` belong to the sidebars then, and menus and cards take a tone between the page and its fields.
+    let main = Palette { panel: mix(c.background, c.surface, 1.0 / 3.0), rail: mix(c.background, c.surface, 2.0 / 3.0), ..whole }
+    let side = Palette { dark: ink([c.panel]) == WHITE, background: c.rail, surface: mix(c.panel, own.text, 0.05), text: own.text, muted: own.muted, border: mix(c.panel, own.text, 0.08), ..whole }
+    Dress { main: derive_by(main, Rules { text, edge, bright, ends: move page }), side: .Some(derive_by(side, Rules { text, edge, bright, ends: move beside })), corners: t.corners, runs: move runs }
+}
+
+/// The radius of a corner in a theme with these corners.
+pub fn Radius.at(r: Radius, c: model.Theme.Corners) -> u16 {
+    match (c, r) {
+        (_, .None) => 0
+        (_, .Full) => 999
+        (.Clear, _) => r.px()
+        (.Soft, .Sm) => 6
+        (.Soft, .Md) => 10
+        (.Soft, .Lg) => 14
+        (.Soft, .Xl) => 20
+        (.Terminal, .Sm) => 1
+        (.Terminal, .Xl) => 3
+        (.Terminal, _) => 2
+    }
+}

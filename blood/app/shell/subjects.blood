@@ -97,6 +97,7 @@ pub fn hear(mut s: State) {
             app.servers.hear(mut s.servers, n, mut s.core)
             app.messages.hear(mut s.messages, n, mut s.core)
             app.desktop.hear(mut s.desktop, n, mut s.core)
+            app.settings.hear(mut s.settings, n, mut s.core)
         }
     }
 }
@@ -123,7 +124,7 @@ fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build
 
 /// Whether anybody has something typed that is not stored.
 fn draft(s: State) -> app.base.Draft {
-    let all: Vec<app.base.Draft> = []
+    let all: Vec<app.base.Draft> = [app.settings.draft(s.settings)]
     for d in all { if !(d is .None) { return d } }
     .None
 }
@@ -131,7 +132,8 @@ fn draft(s: State) -> app.base.Draft {
 /// The shortcuts that work now. Of two with the same key the first one counts.
 pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     let out: Vec<app.base.Short<Msg>> = []
-    for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()) }) }
+    for x in app.settings.shortcuts(s.settings, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Settings(x.msg.clone()), anywhere: x.anywhere }) }
+    for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()), anywhere: x.anywhere }) }
     out
 }
 
@@ -141,6 +143,7 @@ fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_layers(s.servers, s.core, mut b) }
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_layers(s.messages, s.core, mut b) }
     b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_layers(s.desktop, s.core, mut b) }
+    b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_layers(s.settings, s.core, mut b) }
 }
 
 /// All looks, for the style sheet and for the desktop.
@@ -151,5 +154,6 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.servers.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
+    for l in app.settings.looks() { out.push(l.clone()) }
     out
 }

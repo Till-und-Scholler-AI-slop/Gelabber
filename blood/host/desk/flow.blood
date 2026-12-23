@@ -17,7 +17,9 @@ pub struct Flow {
     /// A finger points, so controls are larger and nothing waits for a hovering pointer.
     coarse: bool = false
     /// Icons that are drawn: name, size and colour.
-    icons: Set<(str, u32, kit.Color)> = Set.new()
+    icons: Set<(str, u32, kit.Color, bool)> = Set.new()
+    /// How much higher the rows of lists are than usual.
+    dense: i32 = 0
 }
 
 pub fn Flow.new(looks: Vec<kit.Look>) -> Flow {
@@ -50,6 +52,10 @@ fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
         s.h = if s.min_h > 0 { .Auto } else if s.h is .Px(h) && h > 44 { s.h } else { .Px(44) }
         if s.min_h > 0 { s.min_h = std.num.max(s.min_h, 44) }
     }
+    if s.dense {
+        if s.h is .Px(h) { s.h = .Px((h.to_i32() + f.dense).to_u16()) }
+        if s.min_h > 0 { s.min_h = (s.min_h.to_i32() + f.dense).to_u16() }
+    }
     // A picture keeps the size the client gave it unless its look says otherwise.
     let sized = n.kind is .Icon | .Col && n.w > 0 || n.kind is .Image && s.w is .Auto
     if sized {
@@ -69,7 +75,10 @@ fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
     if !(s.ink is .None) {
         e.ink = s.ink
         e.over = .None
+        e.tint = .None
     }
+    if s.apart { e.apart = true }
+    if n.tint().1 is .Some(rgb) { e.tint = .Some(rgb) }
     if !(s.hover.ink is .None) { e.over = s.hover.ink }
     if chosen(n) {
         if !(s.selected.ink is .None) { e.ink = s.selected.ink }
@@ -183,8 +192,8 @@ fn Flow.place(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) -> f32 needs {
     let least = std.num.max<f32>(0.0, s.min_h.to_f32() - t - b)
     let content: f32 = 0.0
     if n.kind is .Icon {
-        let _ = f.icons.insert((n.text.clone(), n.w, e.ink))
-        if !(e.over is .None) { let _ = f.icons.insert((n.text.clone(), n.w, e.over)) }
+        let _ = f.icons.insert((n.text.clone(), n.w, e.ink, e.apart))
+        if !(e.over is .None) { let _ = f.icons.insert((n.text.clone(), n.w, e.over, e.apart)) }
         return outer
     }
     if n.kind is .Image {

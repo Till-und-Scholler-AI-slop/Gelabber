@@ -101,6 +101,7 @@ fn ask_leave(c: app.base.Core, mut b: view.Build<Msg>) {
 fn notices(s: State, mut b: view.Build<Msg>) {
     let c = s.core
     b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_notices(s.desktop, c, mut b) }
+    b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_notices(s.settings, c, mut b) }
     if c.link.phase is .Outdated {
         b.el(.Row, "notice") { mut b =>
             kit.icon(mut b, "warning", 16)

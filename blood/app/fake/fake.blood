@@ -9,6 +9,7 @@ pub struct Fake {
     people: Vec<Person> = []
     /// Who holds the cookie of the client's browser.
     me: Option<model.Id<model.User>> = .None
+    look: model.Look.Doc = model.Look.Doc {}
     servers: Vec<model.Server> = []
     members: Vec<model.Server.Members> = []
     boards: Vec<model.Board> = []
@@ -16,6 +17,12 @@ pub struct Fake {
     invites: Vec<model.Invite> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
+    /// What is in the files that a person picks, by the name the host gives them.
+    texts: Map<str, str> = Map.new()
+    /// The files that the client offered, each with its name and its text.
+    offered: Vec<(str, str)> = []
+    /// What the dropper finds on the screen.
+    under: str = "#336699"
     /// Who put which emoji under which message, in the order in which they did.
     reactions: Vec<(model.Id<model.Message>, str, model.Id<model.User>)> = []
     /// How many people `@everyone` would call.
@@ -256,6 +263,12 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
             let (status, answer) = f.http(path, body)
             f.out.push(.Http { tag: tag.clone(), status, body: move answer })
         }
+        .Keep { name, text, .. } => f.offered.push((name.clone(), text.clone()))
+        .Read { tag, file } => {
+            let text = f.texts.remove(file)
+            f.out.push(.Http { tag: tag.clone(), status: if text.is_some() { 200 } else { 0 }, body: text ?? "" })
+        }
+        .Dropper { tag } => f.out.push(.Http { tag: tag.clone(), status: 200, body: f.under.clone() })
         .After { tag, ms } => {
             f.timers.retain { t => t.tag != tag }
             f.timers.push(Timer { tag: tag.clone(), at_ms: f.now_ms + ms })
@@ -366,7 +379,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
-    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
+    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(),
         public: PUBLIC.clone()
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members }
     } })
@@ -489,6 +502,13 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Message(.Crowd { .. }) => .Message(.Crowd(f.crowd))
         .Contact(_) | .Operator(_) => fail .Missing
         .File(c) => .File(f.file_act(c)?)
+        .Look(.Put { doc }) => {
+            doc.check()?
+            if doc.revision != f.look.revision { fail .Stale }
+            f.look = model.Look.Doc { revision: doc.revision + 1, ..doc.clone() }
+            f.tell(.Look(.Changed(f.look.clone())))
+            .Look(.Put(f.look.clone()))
+        }
     }
 }
 

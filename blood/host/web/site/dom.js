@@ -140,9 +140,10 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function hinted(el) { if (el._kind === AREA || el._typing === 'search') el.placeholder = el._hint ?? ''; else attr(el, 'aria-description', el._hint, el._hint) }
 
   // Everything of `More`, anew each time.
-  function more(el, u8, i32, str) {
+  function more(el, u8, i32, u32, str) {
     const tip = el._tip, had = el._typing
-    el._tip = el._drag = el._takes = el._range = el._typing = undefined
+    if (el._tinted) el.style.background = el.style.color = ''
+    el._tip = el._drag = el._takes = el._range = el._typing = el._tinted = undefined
     for (let n = u8(); n; n--) switch (u8()) {
       case 0: el._tip = [str(), str()]; break
       case 1: ranged(el, [i32(), i32(), i32(), i32()]); break
@@ -150,6 +151,13 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       case 3: el._takes = [str().split(' '), !!u8()]; break
       case 4: break
       case 5: el._typing = str(); break
+      case 6: {
+        const [fill, ink, to, angle] = [u32(), u32(), u32(), u32()], hex = n => `#${n.toString(16).padStart(6, '0')}`
+        el._tinted = true
+        if (fill !== 0xffffffff) el.style.background = to === 0xffffffff ? hex(fill) : `linear-gradient(${angle}deg, ${hex(fill)}, ${hex(to)})`
+        if (ink !== 0xffffffff) el.style.color = hex(ink)
+        break
+      }
     }
     if (tip || el._tip) {
       attr(el, 'aria-description', el._tip?.[0], el._tip?.[0].replaceAll('\n', '. '))
@@ -227,7 +235,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         }
         case 13: el._on = u32(); break
         case 14: size(el, u32(), u32()); break
-        case 15: more(el, u8, i32, str); break
+        case 15: more(el, u8, i32, u32, str); break
         default: throw Error(`unknown patch operation ${op}`)
       }
     }
@@ -238,7 +246,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function size(el, w, h) {
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    else { el.style.width = `${w}px`; el.style.height = `${h}px` }
+    // A picture keeps its own size, everything else follows the size that the person chose.
+    if (el._kind !== IMAGE && el._kind !== VIDEO) { el.style.width = `${w / 16}rem`; el.style.height = `${h / 16}rem` }
   }
 
   function forget(el) {
@@ -255,7 +264,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
     if (el._kind === MENU) for (const b of el.querySelectorAll('button')) if (b.role !== 'radio') b.role = b.role === 'checkbox' || b.role === 'switch' ? 'menuitemcheckbox' : 'menuitem'; else b.role = 'menuitemradio'
-    const sheet = innerWidth < 720 && !aside
+    const sheet = innerWidth / (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) < 720 && !aside
     if (sheet) el.dataset.sheet = ''
     // Everything outside of a modal dialog is dead, so what opens over one has to be modal as well.
     if (root.querySelector('dialog:modal')) { el.removeAttribute('popover'); el.showModal() } else el.showPopover()
@@ -396,13 +405,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   // ---- effects -----------------------------------------------------------------------------
   let socket = null
   const timers = new Map(), files = new Map(), sending = new Map()
-  const night = matchMedia('(prefers-color-scheme: dark)')
-  let chosen = null
-  const paint = () => {
-    const dark = chosen ?? night.matches
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--lr-bg'))
-  }
+  const asks = { dark: matchMedia('(prefers-color-scheme: dark)'), strong: matchMedia('(prefers-contrast: more)'), still: matchMedia('(prefers-reduced-motion: reduce)'), coarse: matchMedia('(pointer: coarse)') }
+  const wishes = () => Object.fromEntries(Object.entries(asks).map(([name, m]) => [name, m.matches]))
   const hang = () => { if (socket) { socket.onopen = socket.onclose = socket.onmessage = null; socket.close(); socket = null } }
   const effects = {
     Open() {
@@ -440,6 +444,23 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       r.send(f)
     },
     Forget({ file }) { const r = sending.get(file); if (r) { r.onload = r.onerror = null; r.abort(); sending.delete(file) } files.delete(file) },
+    Keep({ name, mime, text }) {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: mime })), download: name })
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+    },
+    async Read({ tag, file }) {
+      const f = files.get(file)
+      files.delete(file)
+      let body = '', status = 0
+      try { body = await f.text(); status = 200 } catch {}
+      tell({ Http: { tag, status, body } })
+    },
+    async Dropper({ tag }) {
+      let body = '', status = 0
+      try { body = (await new EyeDropper().open()).sRGBHex; status = 200 } catch {}
+      tell({ Http: { tag, status, body } })
+    },
     Save({ key, value }) { try { localStorage.setItem(`g.${key}`, value) } catch {} },
     async Copy({ text }) {
       try { await navigator.clipboard.writeText(text) } catch {
@@ -449,7 +470,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       }
     },
     Title({ text }) { document.title = text },
-    Look({ dark, language }) { chosen = dark ?? null; document.documentElement.lang = language; paint() },
+    Look({ dress, language }) { wear(dress, language) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
     Sight({ node }) {
@@ -645,12 +666,13 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     return true
   }
 
-  const coarse = matchMedia('(pointer: coarse)')
   let width = innerWidth
-  const sized = () => tell({ Sized: { width: innerWidth, coarse: coarse.matches, dark: night.matches } })
+  // A person who chose larger text in the browser has fewer points across, as if the window were smaller.
+  const own = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 / (parseFloat(document.documentElement.style.fontSize || '100') / 100)
+  const wide = () => Math.round(innerWidth / own)
+  const sized = () => tell({ Sized: { width: wide(), ...wishes() } })
   addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; sized() } })
-  coarse.addEventListener('change', sized)
-  night.addEventListener('change', () => { paint(); sized() })
+  for (const m of Object.values(asks)) m.addEventListener('change', sized)
   addEventListener('popstate', () => tell({ Went: { path: here() } }))
   addEventListener('offline', () => tell({ Network: { up: false } }))
   addEventListener('online', () => tell({ Network: { up: true } }))
@@ -662,8 +684,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   const [p, n] = put(JSON.stringify({
     // As far as a number goes in JSON.
     seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),
-    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width, coarse: coarse.matches,
-    dark: night.matches, language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, ...begin,
+    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width: wide(), ...wishes(), language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, dropper: 'EyeDropper' in window, ...begin,
   }))
   hands({ root, act, wants, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
   const handle = x.app_begin(p, n)

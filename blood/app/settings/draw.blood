@@ -1,20 +1,71 @@
 namespace app.settings
 
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
-    if key == "language" { language(c, mut b) } else { appearance(c, mut b) }
-}
-
-fn appearance(c: app.base.Core, mut b: view.Build<Msg>) {
-    kit.group(mut b, kit.Group { title: c.t(lang.settings.SCHEME), here: true, saved: c.is_done(SCHEME) }) { mut b =>
-        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.settings.SYSTEM) }, kit.Choice { label: c.t(lang.settings.DARK) }, kit.Choice { label: c.t(lang.settings.LIGHT) }]
-        let at: u64 = match c.dark { .None => 0, .Some(true) => 1, .Some(false) => 2 }
-        kit.radios(mut b, kit.Radios { label: c.t(lang.settings.SCHEME), of: move of, at: .Some(at), shown: false }) { i => Msg.Scheme(i) }
+    match key {
+        "language" => language(c, mut b)
+        "themes" => if s.edit is .Some(e) { editor(s, e, c, mut b) } else { themes(s, c, mut b) }
+        _ => appearance(s, c, mut b)
     }
 }
 
+/// A group that is one choice of a few.
+struct Pick { title: lang.Text, text: str = "", of: Vec<lang.Text>, at: u64, key: str, everywhere: bool = false }
+
+fn pick(c: app.base.Core, mut b: view.Build<Msg>, p: Pick, choose: (u64) -> Msg) {
+    kit.group(mut b, kit.Group { title: c.t(p.title), text: p.text.clone(), here: !p.everywhere, everywhere: p.everywhere, saved: c.is_done(p.key), mark: p.key.clone() }) { mut b =>
+        let of: Vec<kit.Choice> = []
+        for t in p.of { of.push(kit.Choice { label: c.t(t) }) }
+        kit.radios(mut b, kit.Radios { label: c.t(p.title), of: move of, at: .Some(p.at), shown: false }, choose)
+    }
+}
+
+fn appearance(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let d = s.doc()
+    let scheme: u64 = if d.active == model.SYSTEM_THEME { 0 } else if d.is_dark(d.active) == .Some(true) { 1 } else { 2 }
+    pick(c, mut b, Pick { title: lang.settings.SCHEME, of: [lang.settings.SYSTEM, lang.settings.DARK, lang.settings.LIGHT], at: scheme, key: SCHEME, everywhere: true }) { i => Msg.Scheme(i) }
+    kit.group(mut b, kit.Group { title: c.t(lang.settings.SIZE), text: c.t(lang.settings.SIZE_TEXT), here: true, saved: c.is_done(SIZE), mark: SIZE }) { mut b =>
+        let of: Vec<kit.Choice> = []
+        for x in SIZES { of.push(kit.Choice { label: percent(c, x) }) }
+        let now = drawn(c)
+        kit.select(mut b, kit.Select { label: c.t(lang.settings.SIZE), of: move of, at: .Some(place_of(wanted(c))), key: view.key_of(SIZE), shown: false, hint: if now == wanted(c) { "" } else { lang.settings.drawn(c.language, percent(c, now)) } }) { i => Msg.Size(i) }
+    }
+    let dense: u64 = match c.kept(DENSE) { .Some("-4") => 0, .Some("4") => 2, _ => 1 }
+    pick(c, mut b, Pick { title: lang.settings.DENSE, of: [lang.settings.COMPACT, lang.settings.COMFORTABLE, lang.settings.SPACIOUS], at: dense, key: DENSE }) { i => Msg.Dense(i) }
+    kit.group(mut b, kit.Group { title: c.t(lang.settings.BRIGHT), text: c.t(lang.settings.BRIGHT_TEXT), here: true, saved: c.is_done(BRIGHT), mark: BRIGHT }) { mut b =>
+        let of: Vec<kit.Choice> = []
+        let at: u64 = 0
+        for i in 0..BRIGHTS.len() {
+            of.push(kit.Choice { label: "${BRIGHTS[i]} %" })
+            if BRIGHTS[i] == brightness(c) { at = i }
+        }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.settings.BRIGHT), of: move of, at: .Some(at), shown: false }) { i => Msg.Bright(i) }
+    }
+    let motion: u64 = match c.kept(MOTION) { .Some("still") => 1, .Some("full") => 2, _ => 0 }
+    pick(c, mut b, Pick { title: lang.settings.MOTION, of: [lang.settings.SYSTEM, lang.settings.STILL, lang.settings.FULL], at: motion, key: MOTION }) { i => Msg.Motion(i) }
+}
+
 fn language(c: app.base.Core, mut b: view.Build<Msg>) {
-    kit.group(mut b, kit.Group { title: c.t(lang.settings.TONGUE), here: true, saved: c.is_done(LANGUAGE) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.settings.TONGUE), here: true, saved: c.is_done(LANGUAGE), mark: LANGUAGE }) { mut b =>
         let of: Vec<kit.Choice> = [kit.Choice { label: "Deutsch" }, kit.Choice { label: "English" }]
         kit.radios(mut b, kit.Radios { label: c.t(lang.settings.TONGUE), of: move of, at: .Some(if c.language is .German { 0 } else { 1 }), shown: false }) { i => Msg.Language(if i == 0 { .German } else { .English }) }
+    }
+}
+
+/// Over every page while somebody tries a theme on.
+pub fn draw_notices(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(t) = s.trying else { return }
+    b.el(.Row, "notice") { mut b =>
+        kit.icon(mut b, "palette", 16)
+        b.words(.Status, "grow", lang.themes.trying(c.language, theme_name(c, t)))
+        kit.button(mut b, kit.Button { label: c.t(lang.BACK), tone: .Bare, small: true }, Msg.Back)
+        kit.button(mut b, kit.Button { label: c.t(lang.themes.USE), tone: .Main, small: true }, Msg.Wear)
+    }
+}
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if !s.asks || !(c.session is .In) { return }
+    kit.dialog(mut b, c.shape is .Phone, c.t(lang.themes.STALE), Msg.Load) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.themes.STALE_TEXT))
+        kit.dialog_end(mut b, c.shape is .Phone, c.t(lang.themes.LOAD), Msg.Load, kit.Button { label: c.t(lang.themes.AGAIN), tone: .Main }, Msg.Again)
     }
 }

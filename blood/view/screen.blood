@@ -144,6 +144,11 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                 s.out.push_byte(5)
                 s.str(kind)
             }
+            .Tint { fill, ink, to, angle } => {
+                s.out.push_byte(6)
+                for x in [fill, ink, to] { s.out.push_u32_le(x ?? 0xffffffff) }
+                s.out.push_u32_le(angle.to_u32())
+            }
         }
     }
 }
