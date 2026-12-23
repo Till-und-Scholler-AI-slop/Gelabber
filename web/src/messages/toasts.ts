@@ -23,6 +23,9 @@ export type MessageToast = {
   authorId?: string | null;
   /** The author's picture, if they have one. */
   authorAvatar?: string | null;
+  /** Behind a content notice not confirmed yet (GEL-264): `author` says only
+   * that there is a message, so there is no picture. */
+  hidden?: boolean;
   /** The message mentions the user. */
   mentioned?: boolean;
   /** From a voice channel's chat: opening it opens the chat there. */

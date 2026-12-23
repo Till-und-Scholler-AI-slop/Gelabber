@@ -62,6 +62,7 @@ import { SearchIcon } from "../components/Icons.tsx";
 import { formatFull } from "../components/messageTime.ts";
 import { levelName } from "../components/notificationActions.ts";
 import { Badge } from "../components/ui/Badge.tsx";
+import { knowsWarnings } from "../servers/contentWarning.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
@@ -620,10 +621,27 @@ function GeneralSection({ server }: { server: ServerDetail }) {
         />
       </form>
       <WelcomeText server={server} />
+      {knowsWarnings(server) ? <AdultServer server={server} /> : null}
       <NotifyDefault server={server} />
       <AfkSettings server={server} />
       <WelcomeSettings server={server} />
     </Section>
+  );
+}
+
+/** An 18+ server (GEL-264); applies at once. */
+function AdultServer({ server }: { server: ServerDetail }) {
+  const t = useT(serverSettings);
+  const update = useUpdateServer(server.id);
+  return (
+    <div className="settings-form">
+      <Switch
+        label={t("adult.label")}
+        description={t("adult.hint")}
+        checked={server.adult ?? false}
+        onChange={(event) => update.mutate({ adult: event.target.checked })}
+      />
+    </div>
   );
 }
 

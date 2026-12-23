@@ -159,6 +159,7 @@ impl StarterLayout {
                             user_limit: None,
                             audio_quality: AudioQuality::default(),
                             topic: None,
+                            content_warning: None,
                             access: Access::default(),
                         }
                     })

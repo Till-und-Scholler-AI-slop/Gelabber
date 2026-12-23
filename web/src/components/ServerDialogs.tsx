@@ -53,12 +53,14 @@ import {
   sendAccessOf,
   type AccessSelection,
 } from "../servers/roles.ts";
+import { knowsWarnings } from "../servers/contentWarning.ts";
 import { knowsTopics, TOPIC_MAX } from "../servers/topic.ts";
 import type {
   Category,
   Channel,
   ChannelAudioQuality,
   ChannelKind,
+  ContentWarning,
   ServerDetail,
 } from "../servers/types.ts";
 import { ownOrigin } from "../messages/appLinks.ts";
@@ -669,11 +671,14 @@ function ChannelForm({
     voice?.quality ?? "standard",
   );
   const [savedTopic] = useState(source?.topic ?? "");
+  const savedWarning = source?.content_warning ?? "";
+  const [warning, setWarning] = useState<ContentWarning | "">(savedWarning);
   const topicChanged = () => clearField("topic");
   const topic = useMessageText(savedTopic, TOPIC_MAX, topicChanged);
   const dirty =
     name !== initialName ||
     topic.dirty ||
+    warning !== savedWarning ||
     !sameAccess(access, baseline.access) ||
     !sameAccess(send, baseline.send) ||
     (voice !== null && (limit !== voice.limit || quality !== voice.quality));
@@ -750,6 +755,9 @@ function ChannelForm({
       ...(topic.dirty
         ? { topic: topic.wire }
         : copied && savedTopic && { topic: savedTopic }),
+      ...((warning !== savedWarning || (copied && warning)) && {
+        contentWarning: warning,
+      }),
     });
     if (request.mode === "edit") {
       update.mutate({ id: request.id, patch: request.patch });
@@ -848,6 +856,26 @@ function ChannelForm({
             ))}
           </Select>
         </FormField>
+        {knowsWarnings(server) ? (
+          <FormField
+            id="channel-warning"
+            label={t("channel.warningLabel")}
+            hint={t("channel.warningHint")}
+          >
+            <Select
+              id="channel-warning"
+              aria-describedby="channel-warning-hint"
+              value={warning}
+              onChange={(event) =>
+                setWarning(event.target.value as ContentWarning | "")
+              }
+            >
+              <option value="">{t("channel.warning.none")}</option>
+              <option value="spoiler">{t("channel.warning.spoiler")}</option>
+              <option value="adult">{t("channel.warning.adult")}</option>
+            </Select>
+          </FormField>
+        ) : null}
         {voice ? (
           <>
             <Field

@@ -97,6 +97,7 @@ import {
   type CallRoom,
   type MissedCard,
 } from "../servers/overview.ts";
+import { contentNotice } from "../servers/contentWarning.ts";
 import { can } from "../servers/permissions.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
@@ -670,7 +671,8 @@ function useMissed(server: ServerDetail): MissedState {
             card.readOrder,
             count,
           ),
-        enabled: Boolean(userId),
+        enabled:
+          Boolean(userId) && contentNotice(server, card.channel.id) === null,
         staleTime: 30_000,
         retry: false,
         // The old messages stay until the new ones are there.
@@ -679,7 +681,11 @@ function useMissed(server: ServerDetail): MissedState {
     }),
   });
   const messages = new Map(
-    cards.map((card, n) => [card.channel.id, results[n]?.data]),
+    cards.map((card, n) => [
+      card.channel.id,
+      // Marked since they came: they go (GEL-264).
+      contentNotice(server, card.channel.id) ? undefined : results[n]?.data,
+    ]),
   );
   const shownMessages = new Set(
     [...messages.values()].flatMap((list) => (list ?? []).map((m) => m.id)),
@@ -803,6 +809,7 @@ export function MissedChannel({
   // which.
   const hold = useActiveHold(server);
   const { channel } = card;
+  const hidden = contentNotice(server, channel.id) !== null;
   const voice = channel.kind === "voice";
   // A voice channel's card leads to its chat, beside the stage (GEL-512).
   const to = {
@@ -862,7 +869,9 @@ export function MissedChannel({
           {name}
           {count}
           <span className="overview-card__preview">
-            {last ? (
+            {hidden ? (
+              t("contentNotice.hidden")
+            ) : last ? (
               <>
                 <span className="overview-card__preview-author">
                   {shown(last.author).name}:
@@ -892,6 +901,9 @@ export function MissedChannel({
         {count}
         {actions}
       </div>
+      {hidden ? (
+        <p className="overview-card__hidden">{t("contentNotice.hidden")}</p>
+      ) : null}
       {messages?.map((message) => (
         <OverviewMessage
           key={message.id}
@@ -908,7 +920,7 @@ export function MissedChannel({
           <ArrowRightIcon size={14} />
         </Link>
       ) : null}
-      {reply && !hold && can(server, "send_messages") ? (
+      {reply && !hidden && !hold && can(server, "send_messages") ? (
         <ReplyField
           channelId={channel.id}
           channelName={channelTag(channel)}
@@ -1115,7 +1127,11 @@ function Shared({
   });
   const blocked = useBlockedIds();
   const files = sharedShown(
-    (data ?? []).filter((file) => !blocked.has(file.author.id)),
+    (data ?? []).filter(
+      (file) =>
+        !blocked.has(file.author.id) &&
+        contentNotice(server, file.channel_id) === null,
+    ),
     shownMessages,
   );
   if (files.length === 0) return null;

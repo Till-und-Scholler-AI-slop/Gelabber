@@ -14,6 +14,7 @@ import {
   SpeakerIcon,
 } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
+import { ContentNotice } from "../components/ContentNotice.tsx";
 import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import { BanDialog } from "../components/MemberActions.tsx";
@@ -62,6 +63,7 @@ import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { nameStyle } from "../people/nameStyle.ts";
 import { channelTag, chatHash } from "../servers/overview.ts";
 import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
+import { contentNotice } from "../servers/contentWarning.ts";
 import { promptInvite } from "../servers/invitePrompt.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { usePreview } from "../servers/preview.ts";
@@ -121,6 +123,10 @@ export function ChannelPage() {
       <Redirect to="/s/$serverId" params={{ serverId }} />
     );
   }
+
+  const contentWarning = contentNotice(server, channel.id);
+  if (contentWarning)
+    return <ContentNotice server={server} notice={contentWarning} />;
 
   const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
 
@@ -368,6 +374,7 @@ function TextChat({
       const of = server.channels.find((c) => c.id === message.channel_id);
       return of ? channelTag(of) : "";
     },
+    hidden: (message) => contentNotice(server, message.channel_id) !== null,
     open: (message) =>
       void navigate({
         to: "/s/$serverId/c/$channelId",

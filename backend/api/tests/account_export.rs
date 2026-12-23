@@ -1076,6 +1076,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
             "limited": true,
             "role_ids": [role],
             "member_ids": [bob.user_id()],
+            "content_warning": "adult",
             "topic": format!("Nur **intern**, <@&{role}> fragt <@{}>", bob.user_id()),
         }),
     )
@@ -1114,6 +1115,14 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let template = res.body;
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/acknowledge"),
+            Some(json!({ "content_warning": "adult" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 
     request_parts(&mut ada, json!({})).await;
     assert_eq!(built(&state, ada_id).await, "ready");
@@ -1127,6 +1136,13 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
 
     // Her own links name the roles they give (GEL-127).
     let account = json_entry(&entries, "account.json");
+    // Which content notices she confirmed (GEL-264).
+    let confirmed = &account["content_acknowledgements"];
+    assert_eq!(confirmed.as_array().unwrap().len(), 1, "{confirmed}");
+    assert_eq!(confirmed[0]["channel_id"], channel.as_str());
+    assert_eq!(confirmed[0]["content_warning"], "adult");
+    assert!(confirmed[0]["server_id"].is_null(), "{confirmed}");
+    assert!(confirmed[0]["created_at"].is_string(), "{confirmed}");
     assert_eq!(account["invites"][0]["roles"], json!([]));
     assert_eq!(
         account["invites"][1]["roles"],
@@ -1199,6 +1215,8 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         leitung["topic"],
         format!("Nur **intern**, <@&{role}> fragt @…")
     );
+    assert_eq!(leitung["content_warning"], "adult");
+    assert_eq!(server["settings"]["adult"], false);
 
     let text = server.to_string();
     for private in ["bob@example.com", "Bobby", bob.user_id()] {

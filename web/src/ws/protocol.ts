@@ -245,6 +245,14 @@ export type AccountFrame =
       s: string;
     }
   | {
+      /** The account confirmed a content warning in server `s` on some
+       * device (GEL-264): that of channel `c`, or without `c` the 18+
+       * server's own. */
+      op: "ca";
+      s: string;
+      c?: string;
+    }
+  | {
       /** The account's request to join server `s`, named `n`, was declined;
        * `u` is when it may ask again (GEL-150, discover/joinNotices.ts). */
       op: "jd";
@@ -505,6 +513,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "jn" ||
     op === "jd" ||
     op === "ra" ||
+    op === "ca" ||
     op === "jq" ||
     op === "fl" ||
     op === "rh" ||

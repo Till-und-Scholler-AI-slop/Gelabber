@@ -414,6 +414,7 @@ async fn notify(
             state,
             message,
             heard.server,
+            author,
             heard.locale,
             heard.time_format,
         )

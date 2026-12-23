@@ -53,6 +53,10 @@ export type ReadState = {
   /** The server's setting ignores `@everyone` and `@here` (GEL-207):
    * only a personal mention counts (mentions.ts `countsAsMention`). */
   suppress_everyone: boolean;
+  /** The user has not confirmed the content warning of the channel or its
+   * server yet (GEL-264): previews leave its messages out. Absent from a
+   * v0.31 server (remove in v0.33). */
+  content_hidden?: boolean;
 };
 export const readKey = (stamp: ScopeStamp) =>
   ["user", stamp.userId, stamp.generation, "unread"] as const;

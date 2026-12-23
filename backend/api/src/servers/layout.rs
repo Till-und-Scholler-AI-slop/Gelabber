@@ -25,6 +25,7 @@ use crate::i18n::{Locale, Starter};
 use crate::messages::tokens::{self, Token};
 
 use super::channel::{self, AudioQuality, ChannelKind};
+use super::content_warning::ContentWarning;
 use super::permissions::{Permission, Permissions};
 use super::{ServerRow, roles, validate};
 
@@ -85,6 +86,10 @@ pub struct Channel {
     /// channel without a topic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// Missing from a snapshot of before v0.32 (GEL-264), as from one of a
+    /// channel without a warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_warning: Option<ContentWarning>,
     #[serde(flatten)]
     pub access: Access,
 }
@@ -182,6 +187,7 @@ impl Layout {
                     kind: channel.kind,
                     user_limit: channel.user_limit,
                     audio_quality: channel.audio_quality,
+                    content_warning: channel.content_warning,
                 })
                 .collect(),
             categories: categories
@@ -398,9 +404,10 @@ impl Layout {
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO channels \
                      (server_id, category_id, name, starter_key, kind, user_limit, \
-                      audio_quality, topic, limited, send_limited, position, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, \
-                         now() + $11 * interval '1 microsecond') \
+                      audio_quality, topic, content_warning, limited, send_limited, position, \
+                      created_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
+                         now() + $12 * interval '1 microsecond') \
                  RETURNING id",
             )
             .bind(server_id)
@@ -411,6 +418,7 @@ impl Layout {
             .bind(channel.user_limit)
             .bind(channel.audio_quality.name())
             .bind(&channel.topic)
+            .bind(channel.content_warning)
             .bind(channel.access.seen_by.is_some())
             .bind(channel.access.talk_by.is_some())
             .bind(place)
@@ -509,6 +517,7 @@ mod tests {
                   "seen_by": null, "talk_by": [0] },
                 { "name": "Runde", "kind": "voice", "category": null, "user_limit": 5,
                   "audio_quality": "music", "topic": "Freitags\n**ab acht**",
+                  "content_warning": "spoiler",
                   "seen_by": [0, 1], "talk_by": null }
             ]
         })
@@ -599,6 +608,7 @@ mod tests {
             ("/channels/1/user_limit", json!(100)),
             ("/channels/1/topic", json!("x".repeat(1025))),
             ("/channels/1/audio_quality", json!("lossless")),
+            ("/channels/1/content_warning", json!("gore")),
         ] {
             let mut snapshot = stored();
             *snapshot.pointer_mut(at).unwrap() = value.clone();

@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, Utc};
 use gelabber_client::{
-    ApiError, AudioQuality, Channel, ChannelKind, Invite, Message, SharedFile, StarterLayout,
+    ApiError, AudioQuality, Channel, ChannelKind, ContentWarning, Invite, Message, SharedFile,
+    StarterLayout,
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -267,6 +268,7 @@ pub enum Dialog {
         /// An edited voice channel's settings (GEL-158).
         voice_edit: Option<Box<VoiceEdit>>,
         topic: Box<TopicEdit>,
+        warning: WarningEdit,
         /// A new channel's lists show the chosen category's until the
         /// user edits one of them (GEL-95).
         follow: bool,
@@ -378,6 +380,14 @@ pub struct VoiceEdit {
     pub value: VoiceSettings,
     pub initial: VoiceSettings,
     pub error: bool,
+}
+
+/// The content warning in the channel dialog (GEL-264), and the one it
+/// opened with.
+#[derive(Clone, Copy)]
+pub struct WarningEdit {
+    pub value: Option<ContentWarning>,
+    pub initial: Option<ContentWarning>,
 }
 
 /// The topic field of the channel dialog (GEL-186).

@@ -14,13 +14,15 @@ import { dmKeys } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth as authTexts } from "../i18n/catalogs/auth.ts";
+import { servers as serverTexts } from "../i18n/catalogs/servers.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { isDmTopic } from "../messages/notify.ts";
 import { nicknamesOf } from "../people/nicknames.ts";
 import { queryClient } from "../queryClient.ts";
+import { contentNotice } from "../servers/contentWarning.ts";
 import { can } from "../servers/permissions.ts";
 import { previewing } from "../servers/preview.ts";
-import { readServer } from "../servers/queries.ts";
+import { acknowledgeContent, readServer } from "../servers/queries.ts";
 import { activeHold, holdSentence } from "../servers/timeout.ts";
 import type { Server } from "../servers/types.ts";
 import { useVoiceRoster } from "./roster.ts";
@@ -58,13 +60,14 @@ export function joinChannel(
 
 /**
  * A join the user asked for. A full channel (GEL-158) only says so, and a
- * running call stays where it is. Otherwise it asks first when someone the
- * user blocks is in the channel (GEL-155), then when it leaves the running
- * call for a conversation's or a conversation's for another (GEL-322), then
- * when the account sits in a voice channel on another device (GEL-304): move
- * the call here, join as well, or not at all. `joined` runs once it joined. A
- * rejoin nobody asked for (after a reload, a lost connection) calls
- * `joinVoice` and never asks.
+ * running call stays where it is. Otherwise it asks first for a content
+ * notice not confirmed yet (GEL-264), then when someone the user blocks is
+ * in the channel (GEL-155), then when it leaves the running call for a
+ * conversation's or a conversation's for another (GEL-322), then when the
+ * account sits in a voice channel on another device (GEL-304): move the call
+ * here, join as well, or not at all. `joined` runs once it joined. A rejoin
+ * nobody asked for (after a reload, a lost connection) calls `joinVoice` and
+ * never asks.
  */
 export function joinCall(input: CallInput, joined?: () => void): void {
   // A role preview sends nothing, a call included (GEL-110).
@@ -137,6 +140,26 @@ function offerJoin(input: CallInput, offer: Offer): void {
   const hold = server ? activeHold(server) : null;
   if (hold) {
     notify(holdSentence(hold));
+    return;
+  }
+  // The notice on the page of a marked channel or an 18+ server (GEL-264)
+  // comes before the call too, wherever it is joined from.
+  const notice = server ? contentNotice(server, input.channelId) : null;
+  if (notice) {
+    void confirmAction({
+      title: translate(serverTexts, `contentNotice.${notice.warning}`),
+      confirmLabel: translate(
+        serverTexts,
+        `contentNotice.${notice.warning}Confirm`,
+      ),
+      tone: "neutral",
+    }).then(async (confirmed) => {
+      if (
+        confirmed &&
+        (await acknowledgeContent(queryClient, input.serverId, notice))
+      )
+        offerJoin(input, offer);
+    });
     return;
   }
   const channel = server?.channels.find((c) => c.id === input.channelId);

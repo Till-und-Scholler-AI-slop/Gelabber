@@ -79,6 +79,13 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   out or changes the account, and after ten minutes; if the app is closed by
   then, when it next opens. The server gets them only when the person sends
   the message.
+- **Content notices:** a channel can warn of spoilers or adult content, and a
+  server can be marked "18+". When a person confirms such a notice, the
+  server stores which channel or server it was, what the notice warned of
+  and when. "I am 18 or older" is the person's own statement: the server asks
+  for no date of birth and checks nothing. Only the person sees their
+  confirmations. They stay until the channel, the server or the account is
+  deleted. The data export contains them.
 - **Nicknames for friends:** a person can store a name of their own for a
   friend. Only they see it; the friend is not told. The server stores it
   until the person removes it, also after the friendship ends, and deletes

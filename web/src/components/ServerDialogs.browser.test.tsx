@@ -352,6 +352,7 @@ describe("duplicating a channel (GEL-178)", () => {
     ...channel("leitung", "cat", ["r-mod"], ["r-reg"]),
     member_ids: ["u7"],
     topic: "Nur für **uns**",
+    content_warning: "spoiler",
   };
   const members = [{ user_id: "u7", name: "Ben", role_ids: [] } as never];
   const duplicate = (source: Channel, others: Channel[] = []) => {
@@ -394,6 +395,7 @@ describe("duplicating a channel (GEL-178)", () => {
         send_limited: true,
         send_role_ids: ["r-reg"],
         topic: "Nur für **uns**",
+        content_warning: "spoiler",
       }),
     );
     await vi.waitFor(() =>
@@ -610,6 +612,42 @@ describe("editing a channel", () => {
         category_id: "cat",
       }),
     );
+  });
+});
+
+describe("the content warning (GEL-264)", () => {
+  const open_ = async (server: ServerDetail) => {
+    const chat = { ...channel("chat", null, null), content_warning: null };
+    fixture.updateChannel.mockResolvedValue(chat);
+    return open(
+      <ChannelDialog
+        server={server}
+        state={{ mode: "edit", channel: chat }}
+        onClose={() => {}}
+      />,
+    );
+  };
+
+  it("sends what the channel warns of", async () => {
+    const { screen } = await open_({ ...server([]), adult: false });
+    const field = screen.getByLabelText("Inhaltswarnung");
+    await expect.element(field).toHaveValue("");
+    await userEvent.selectOptions(field, "18+");
+    await save(screen);
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("chat", {
+        name: "chat",
+        category_id: null,
+        content_warning: "adult",
+      }),
+    );
+  });
+
+  // remove in v0.33
+  it("is not offered on a v0.31 server, which knows none", async () => {
+    const { screen } = await open_(server([]));
+    await expect.element(screen.getByLabelText("Name")).toBeVisible();
+    expect(screen.getByLabelText("Inhaltswarnung").query()).toBeNull();
   });
 });
 

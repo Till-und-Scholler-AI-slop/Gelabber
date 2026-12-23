@@ -207,6 +207,11 @@ await jonas.call("PATCH", `/servers/${evening.id}`, {
     `3. Abgestimmt wird nur in <#${polls}>.`,
   ].join("\n"),
 });
+// Two marked channels (v0.32) that Lena has not confirmed.
+for (const [name, content_warning] of [["krimi", "spoiler"], ["nachtschicht", "adult"]])
+  await jonas.call("POST", `/servers/${evening.id}/channels`, {
+    name, kind: "text", category_id: "", content_warning,
+  });
 const poll = (client, question, answers, multiple = false) =>
   client.call("POST", `/channels/${polls}/messages`, {
     poll: { question, answers, multiple, duration_hours: 168 },

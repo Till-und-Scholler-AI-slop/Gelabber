@@ -527,6 +527,14 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO content_acknowledgements (user_id, server_id) \
+         SELECT $1, id FROM servers LIMIT 1",
+    )
+    .bind(ada_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query("INSERT INTO user_totp (user_id, secret_enc) VALUES ($1, '\\x00')")
         .bind(ada_id)
         .execute(&pool)
@@ -604,6 +612,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         (
             "SELECT COUNT(*) FROM bookmarks WHERE user_id = $1",
             "bookmarks",
+        ),
+        (
+            "SELECT COUNT(*) FROM content_acknowledgements WHERE user_id = $1",
+            "confirmed content notices",
         ),
         (
             "SELECT COUNT(*) FROM user_nicknames WHERE owner_id = $1 OR target_id = $1",

@@ -18,6 +18,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { servers as serverTexts } from "../i18n/catalogs/servers.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { useContentHidden } from "../messages/hiddenContent.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { mentionRoles, type MentionMember } from "../messages/mentions.ts";
 import { useMuteClock } from "../messages/notificationSettings.ts";
@@ -229,10 +230,12 @@ function MentionRow({
   dms: readonly Conversation[];
 }) {
   const t = useT(shell);
+  const ts = useT(serverTexts);
   const me = useUserId();
   const self = useSession((state) => state.user);
   const nameOf = useConversationName();
   const { message } = mention;
+  const hidden = useContentHidden(mention.server_id && message.channel_id);
   const dm =
     mention.server_id === null
       ? dms.find((row) => row.id === message.channel_id)
@@ -286,7 +289,12 @@ function MentionRow({
         </span>
       </span>
     );
-  const body = (
+  const body = hidden ? (
+    <>
+      {where}
+      <span className="inbox-mention__text">{ts("contentNotice.hidden")}</span>
+    </>
+  ) : (
     <>
       {where}
       <span className="inbox-mention__message">

@@ -9,6 +9,7 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use super::channel::{self, AudioQuality, Category, Channel, ChannelKind};
+use super::content_warning::ContentWarning;
 use super::permissions::Permissions;
 use super::roles::{self, Role};
 use super::rules::{self, Rules};
@@ -53,6 +54,8 @@ struct Settings {
     join_approval: bool,
     join_request_prompt: Option<String>,
     join_message_required: bool,
+    /// Marked "18+".
+    adult: bool,
     /// The entry in the directory; `null` when the form was never saved.
     directory: Option<Directory>,
 }
@@ -84,6 +87,7 @@ struct OwnedChannel {
     audio_quality: AudioQuality,
     /// Whom it mentions stands as "@…".
     topic: Option<String>,
+    content_warning: Option<ContentWarning>,
 }
 
 fn without_members(topic: &str) -> String {
@@ -108,6 +112,7 @@ impl From<Channel> for OwnedChannel {
             user_limit: channel.user_limit,
             audio_quality: channel.audio_quality,
             topic: channel.topic.as_deref().map(without_members),
+            content_warning: channel.content_warning,
         }
     }
 }
@@ -172,6 +177,7 @@ pub async fn load(
             join_approval: server.join_approval,
             join_request_prompt: server.join_request_prompt,
             join_message_required: server.join_message_required,
+            adult: server.adult,
             directory,
         },
         template: template::of_server(db, server_id).await?,

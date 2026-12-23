@@ -37,12 +37,16 @@ fn pictures(ctx: &egui::Context) -> Pictures {
 
 /// The picture of `user`'s Live in `channel`, for a place that shows it now:
 /// only that loads it. The one before stays until a newer one is decoded.
+/// None before a content notice not confirmed yet (GEL-264).
 pub fn texture(
     ctx: &egui::Context,
     client: &Client,
     (server, channel, user): Live,
 ) -> Option<TextureHandle> {
     let live = (server, channel, user);
+    if client.with_state(|s| s.content_hidden(server, channel)) {
+        return None;
+    }
     let picture = client.live_preview(server, channel, user)?;
     let pictures = pictures(ctx);
     let (texture, new) = {

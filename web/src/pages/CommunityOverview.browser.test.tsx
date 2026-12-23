@@ -130,7 +130,10 @@ describe("screen wake lock of a Live's card", () => {
 
 /** A busy channel's card, one line (GEL-75), or the only card with its
  * messages; with the real router. */
-async function mountMissedCard(messages?: Message[]) {
+async function mountMissedCard(
+  messages?: Message[],
+  server = { id: "s1" } as ServerDetail,
+) {
   const channel: Channel = {
     id: "c1",
     server_id: "s1",
@@ -151,7 +154,6 @@ async function mountMissedCard(messages?: Message[]) {
     readOrder: 0,
     busy: true,
   };
-  const server = { id: "s1" } as ServerDetail;
   const root = createRootRoute({
     component: () => (
       <MissedChannel
@@ -225,7 +227,10 @@ describe("the join requests card", () => {
       .toBeVisible();
     await expect
       .element(card.getByRole("link", { name: "Ansehen" }))
-      .toHaveAttribute("href", "/s/s1/settings#server-settings-beitrittsanfragen");
+      .toHaveAttribute(
+        "href",
+        "/s/s1/settings#server-settings-beitrittsanfragen",
+      );
     client.setQueryData(count, 0);
     await expect.element(card).not.toBeInTheDocument();
   });
@@ -263,6 +268,20 @@ describe("a missed channel's card", () => {
     await expect
       .element(page.getByText("Als gelesen markieren", { exact: true }))
       .not.toBeVisible();
+  });
+
+  // GEL-264
+  it("says that the messages are hidden before a content warning is confirmed", async () => {
+    await mountMissedCard(undefined, {
+      id: "s1",
+      channels: [{ id: "c1", content_warning: "spoiler" }],
+      channel_notices: ["c1"],
+    } as ServerDetail);
+    await expect
+      .element(
+        page.getByText("Wird erst angezeigt, wenn du den Kanal öffnest."),
+      )
+      .toBeVisible();
   });
 
   it("opens a text file whole, outside any conversation (GEL-128)", async () => {

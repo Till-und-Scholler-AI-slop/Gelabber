@@ -1325,11 +1325,31 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         ui.add_space(crate::theme::space::S5);
         s.welcome_text
             .show(ui, app, detail, &server_text::WELCOME, saved);
+        if let Some(adult) = detail.server.adult {
+            ui.add_space(crate::theme::space::S5);
+            adult_server(ui, app, &detail.server, adult);
+        }
         ui.add_space(crate::theme::space::S5);
         default_notifications(ui, app, s, &detail.server);
         afk_settings(ui, app, s, detail);
         welcome_settings(ui, app, s, detail);
     });
+}
+
+/// "18+-Server" (GEL-264), saved as it is switched; shown switched while
+/// that is on its way.
+fn adult_server(ui: &mut Ui, app: &mut AppCtx, server: &Server, saved: bool) {
+    let op = format!("adult:{}", server.id);
+    let saving = app
+        .client
+        .with_state(|st| matches!(st.op(&op), Some(OpState::Pending)));
+    let mut on = saved != saving;
+    let hint = Some(texts::adult_hint());
+    let label = texts::adult_label();
+    let disabled = saving || !server.can(Permission::ManageServer);
+    if controls::switch_row_open(ui, "server-adult", label, hint, &mut on, disabled) {
+        app.client.set_adult(server.id, on);
+    }
 }
 
 /// Whether a line in a text channel says who joined, and which channel

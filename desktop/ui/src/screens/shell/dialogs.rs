@@ -6,7 +6,7 @@
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
     ApiError, AudioQuality, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client,
-    Invite, NewChannel, OpState, ServerDetail, StarterLayout,
+    ContentWarning, Invite, NewChannel, OpState, ServerDetail, StarterLayout,
 };
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::collections::BTreeSet;
@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::access::{Edit, List, Selection};
 use super::common::{self, line, paint_mid};
+use super::content_notice;
 use super::invite_roles;
 use super::new_channel;
 use super::overlays::picker::{PickerState, Row, RowIcon};
@@ -24,7 +25,7 @@ pub use super::state::InviteState;
 use super::state::{
     self, AddStep, Created, Dialog, NewMessage, NewPicture, PickedPicture, Structure, Terms,
 };
-use super::state::{ChannelAccess, TopicEdit, VoiceEdit, VoiceSettings};
+use super::state::{ChannelAccess, TopicEdit, VoiceEdit, VoiceSettings, WarningEdit};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::route::Route;
@@ -143,6 +144,10 @@ fn show_channel_form(
                 saved: source.and_then(|c| c.topic.clone()?).unwrap_or_default(),
                 ..TopicEdit::default()
             }),
+            warning: WarningEdit {
+                value: source.and_then(|c| c.content_warning),
+                initial: source.and_then(|c| c.content_warning),
+            },
             follow: source.is_none(),
         });
     });
@@ -252,6 +257,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             access,
             voice_edit,
             topic,
+            warning,
             follow,
         } => channel_dialog(
             ui,
@@ -266,6 +272,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             access,
             voice_edit.as_deref_mut(),
             topic,
+            warning,
             follow,
         ),
         Dialog::Category {
@@ -1341,6 +1348,7 @@ fn channel_dialog(
     access: &mut ChannelAccess,
     voice_edit: Option<&mut VoiceEdit>,
     topic: &mut TopicEdit,
+    warning: &mut WarningEdit,
     follow: &mut bool,
 ) -> bool {
     let ctx = ui.ctx().clone();
@@ -1362,6 +1370,7 @@ fn channel_dialog(
     let access_id = Id::unique(("channel-access", server));
     let talk_id = Id::unique(("channel-talk", server));
     let quality_id = Id::unique(("channel-quality", server));
+    let warning_id = Id::unique(("channel-warning", server));
     let roles_href = crate::screens::server_settings::roles_href(&detail.server);
     // A new channel starts with the chosen category's lists (GEL-95).
     if *follow {
@@ -1369,7 +1378,7 @@ fn channel_dialog(
         access.value = chosen.and_then(|x| List::See.of_category(x));
         access.talk = chosen.and_then(|x| List::Talk.of_category(x));
     }
-    for list in [select_id, access_id, talk_id, quality_id] {
+    for list in [select_id, access_id, talk_id, quality_id, warning_id] {
         if ctx.data(|d| d.get_temp::<bool>(list)).unwrap_or(false)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
@@ -1380,6 +1389,7 @@ fn channel_dialog(
     let dirty = name.as_str() != initial_name
         || voice_edit.as_ref().is_some_and(|v| v.value != v.initial)
         || topic.text.dirty()
+        || warning.value != warning.initial
         || !*follow
             && (!super::access::same(&access.value, &access.initial)
                 || !super::access::same(&access.talk, &access.initial_talk));
@@ -1503,6 +1513,9 @@ fn channel_dialog(
                     category,
                 )
             });
+            if detail.knows_warnings() {
+                warning_field(ui, warning_id, &mut warning.value);
+            }
             let mut submit = field.submitted;
             // A copy that is made a text channel has none of them.
             let mut voice_edit = voice_edit.filter(|_| *voice);
@@ -1630,6 +1643,9 @@ fn channel_dialog(
                                         .filter(|v| v.value.quality != v.initial.quality)
                                         .map(|v| v.value.quality),
                                     topic,
+                                    content_warning: (warning.value != warning.initial)
+                                        .then(|| warning.value.map_or("", ContentWarning::code))
+                                        .map(str::to_owned),
                                 },
                             ),
                             None => {
@@ -1645,6 +1661,7 @@ fn channel_dialog(
                                     category: *category,
                                     lists,
                                     topic,
+                                    content_warning: warning.value,
                                     user_limit: settings
                                         .and_then(VoiceSettings::user_limit)
                                         .filter(|limit| *limit > 0),
@@ -1694,6 +1711,26 @@ fn topic_field(
             .show(ui, app.images, &look, me, &members, saved, None)
     })
     .inner
+}
+
+/// "Inhaltswarnung" (GEL-264), with what it does under it.
+fn warning_field(ui: &mut Ui, id: Id, value: &mut Option<ContentWarning>) {
+    let c = Theme::of(ui.ctx()).c;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let label = servers::channel_warning_label();
+        text::label(ui, label, text::UI, c.text);
+        let marks = [ContentWarning::Spoiler, ContentWarning::Adult];
+        let options: Vec<_> = std::iter::once((None, servers::channel_warning_none().to_owned()))
+            .chain(marks.map(|w| (Some(w), content_notice::label(w).to_owned())))
+            .collect();
+        let select = select(ui, id, label, &options, value);
+        let hint = servers::channel_warning_hint();
+        ui.ctx()
+            .accesskit_node_builder(select.id, |node| node.set_description(hint));
+        let hint = Block::wrapped(ui, hint, text::META, c.muted, ui.available_width());
+        text::show(ui, &hint);
+    });
 }
 
 /// "Benutzerlimit" and "Audioqualität" of a voice channel (GEL-158), with

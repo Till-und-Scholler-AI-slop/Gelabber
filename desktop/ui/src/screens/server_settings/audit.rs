@@ -429,6 +429,8 @@ enum Shape {
     Days,
     /// A voice channel's audio quality (GEL-158), read by its name.
     AudioQuality,
+    /// A channel's content warning (GEL-264), read by its label.
+    ContentWarning,
     /// Seconds read as minutes: the time until AFK (GEL-198).
     Seconds,
     /// Only that it changed, without its values (GEL-156).
@@ -437,7 +439,7 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 40] = [
+const FIELDS: [(&str, Text, Shape); 42] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
@@ -455,6 +457,12 @@ const FIELDS: [(&str, Text, Shape); 40] = [
         servers::channel_topic_label,
         Shape::Changed,
     ),
+    (
+        "content_warning",
+        servers::channel_warning_label,
+        Shape::ContentWarning,
+    ),
+    ("adult", texts::adult_label, Shape::Value),
     (
         "permissions",
         texts::audit_field_permissions,
@@ -670,7 +678,8 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
         | Shape::Days
         | Shape::Seconds
         | Shape::Changed
-        | Shape::AudioQuality => None,
+        | Shape::AudioQuality
+        | Shape::ContentWarning => None,
     };
     let amount = |v: &Option<AuditValue>| match v {
         Some(AuditValue::Other(n)) => n.as_u64().and_then(|n| u16::try_from(n).ok()),
@@ -683,6 +692,11 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
             .to_owned(),
         (Shape::NotifyLevel, Some(AuditValue::Text(level))) => notify_level_label(level),
         (Shape::AudioQuality, Some(AuditValue::Text(quality))) => audio_quality_label(quality),
+        (Shape::ContentWarning, Some(AuditValue::Text(warning))) => match warning.as_str() {
+            "spoiler" => servers::channel_warning_spoiler().to_owned(),
+            "adult" => servers::channel_warning_adult().to_owned(),
+            other => other.to_owned(),
+        },
         (Shape::Minutes, v) if let Some(name) = amount(v).and_then(super::safety::wait_name) => {
             name.to_owned()
         }
@@ -988,6 +1002,23 @@ mod tests {
             "changes": {"channel_topic": {"old": null, "new": null}}
         }));
         assert_eq!(describe(&e).changes, ["Thema geändert"]);
+    }
+
+    /// GEL-264: a channel's content warning by its label, an 18+ server as
+    /// switched.
+    #[test]
+    fn content_warnings_read_by_their_labels() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "channel.update",
+            "changes": {"content_warning": {"old": "spoiler", "new": "adult"}}
+        }));
+        assert_eq!(lines(&e).1, ["Inhaltswarnung: Spoiler → 18+"]);
+        let e = entry(json!({
+            "action": "server.update",
+            "changes": {"adult": {"old": false, "new": true}}
+        }));
+        assert_eq!(lines(&e).1, ["18+-Server: aus → an"]);
     }
 
     /// GEL-160: the rules' text likewise, the requirement by its state.

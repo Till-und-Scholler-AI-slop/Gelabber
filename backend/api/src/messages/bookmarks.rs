@@ -494,7 +494,15 @@ impl Due {
             channel: message.channel_id,
             server,
             voice_chat,
-            excerpt: push::excerpt(state, &message, server, self.locale, self.time_format).await?,
+            excerpt: push::excerpt(
+                state,
+                &message,
+                server,
+                self.user_id,
+                self.locale,
+                self.time_format,
+            )
+            .await?,
             from: message.author,
             at: Utc::now(),
         }))

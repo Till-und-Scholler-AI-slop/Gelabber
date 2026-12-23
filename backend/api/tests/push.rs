@@ -4836,3 +4836,74 @@ async fn the_start_of_an_event_pushes_to_those_going(pool: PgPool) {
     begin().await;
     assert!(hits.try_recv().is_err(), "a page in front");
 }
+
+/// GEL-264: until a person confirms the notice of a marked channel, or of a
+/// server marked "18+", its pushes say only where something was written.
+#[sqlx::test]
+async fn a_marked_channel_pushes_no_text_until_confirmed(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let write = async |client: &mut Client, method: Method, path: String, body: Value| {
+        let r = client.send(method, &path, Some(body)).await;
+        assert!(r.status.is_success(), "{path}: {}", r.body);
+    };
+    let channel_path = format!("/api/channels/{channel}");
+    let server_path = format!("/api/servers/{server}");
+    let secret = format!("<@{bob}> geheim");
+
+    let spoiler = json!({ "content_warning": "spoiler" });
+    write(&mut a, Method::PATCH, channel_path.clone(), spoiler.clone()).await;
+    post(&mut a, &channel, &secret).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Neue Nachricht in #allgemein · Chat");
+    assert_eq!(payload["body"], "");
+    assert_eq!(payload["many"], "Neue Nachrichten in #allgemein · Chat");
+    assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
+    let whole = payload.to_string();
+    assert!(
+        !whole.contains("geheim") && !whole.contains("Ada"),
+        "{whole}"
+    );
+
+    // Reactions to Bob's own message there quote nothing of it either.
+    let own = post(&mut b, &channel, "mein Geheimnis").await;
+    let all = json!({ "reactions": "all" });
+    write(&mut b, Method::PUT, "/api/notification-privacy".into(), all).await;
+    let react = format!(
+        "/api/messages/{}/reactions/%F0%9F%91%8D",
+        own["id"].as_str().unwrap()
+    );
+    let r = a.send(Method::PUT, &react, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["body"], "", "{payload}");
+
+    write(
+        &mut b,
+        Method::POST,
+        format!("{channel_path}/acknowledge"),
+        spoiler,
+    )
+    .await;
+    post(&mut a, &channel, &secret).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Ada hat dich erwähnt");
+    assert_eq!(payload["body"], "#allgemein · Chat\n@Bob geheim");
+
+    let adult = json!({ "adult": true });
+    write(&mut a, Method::PATCH, server_path.clone(), adult).await;
+    post(&mut a, &channel, &secret).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Neue Nachricht in #allgemein · Chat");
+    assert_eq!(payload["body"], "");
+}

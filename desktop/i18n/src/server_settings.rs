@@ -33,6 +33,9 @@ crate::strings! {
     general_notify_label = "Standard-Benachrichtigungen" | "Default notifications";
     general_notify_hint = "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe."
         | "For members without their own setting for this server: push, badges and pop-ups follow this level.";
+    adult_label = "18+-Server" | "18+ server";
+    adult_hint = "Vor dem ersten Öffnen bestätigt jeder, 18 oder älter zu sein. Der Server steht nicht im Verzeichnis."
+        | "Before they open it for the first time, everyone confirms they are 18 or older. The server is not in the directory.";
     afk_channel_label = "AFK-Kanal" | "AFK channel";
     afk_channel_hint = "Wer in einem anderen Sprachkanal so lange nichts eingibt und nicht spricht, wird hierher verschoben. In diesem Kanal kann niemand sprechen."
         | "Anyone in another voice channel who doesn’t type, click or speak for this long is moved here. Nobody can speak in this channel.";
@@ -392,6 +395,8 @@ crate::strings! {
         | "The listing couldn’t be loaded.";
     directory_delisted = "Der Betreiber hat diesen Server aus dem Verzeichnis genommen."
         | "The operator has removed this server from the directory.";
+    directory_adult = "Ein 18+-Server steht nicht im Verzeichnis. Schalte zuerst unter Allgemein „18+-Server“ aus."
+        | "An 18+ server is not in the directory. Turn off “18+ server” under General first.";
     directory_listed = "Im Verzeichnis zeigen" | "Show in the directory";
     directory_description = "Beschreibung" | "Description";
     directory_description_hint = "Dieselbe wie unter Allgemein." | "The same as under General.";

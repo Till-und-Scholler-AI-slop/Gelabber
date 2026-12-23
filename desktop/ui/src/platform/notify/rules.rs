@@ -354,7 +354,8 @@ pub struct NotificationText {
 /// its author alone, a channel's message by author and place, a mention by
 /// the person ("Anna hat dich erwähnt") with the place as the text's first
 /// line; several of a channel by place. `label`'s parts are cut already
-/// ([`title_part`]); a direct message's is not used.
+/// ([`title_part`]); a direct message's is not used. `unconfirmed`, behind a
+/// content notice the user has not confirmed (GEL-264), it says only where.
 pub fn notification_text(
     hide: bool,
     author: &str,
@@ -362,6 +363,7 @@ pub fn notification_text(
     mentioned: bool,
     label: &str,
     preview: &str,
+    unconfirmed: bool,
 ) -> NotificationText {
     let author = title_part(author);
     if hide {
@@ -369,6 +371,15 @@ pub fn notification_text(
             title: gelabber_i18n::app::notify_new_message_from(&author),
             body: String::new(),
             title_many: Some(gelabber_i18n::app::notify_new_messages_from(&author)),
+            body_many: None,
+            no_count: true,
+        };
+    }
+    if unconfirmed {
+        return NotificationText {
+            title: gelabber_i18n::app::notify_new_message_in(label),
+            body: String::new(),
+            title_many: Some(gelabber_i18n::app::notify_new_messages_in(label)),
             body_many: None,
             no_count: true,
         };
@@ -1555,7 +1566,15 @@ mod tests {
         // place the text's first line (F12); several of a channel are
         // titled by place, the author before the text (F13).
         assert_eq!(
-            notification_text(false, "Anna", false, true, "#allgemein · Runde", "hi"),
+            notification_text(
+                false,
+                "Anna",
+                false,
+                true,
+                "#allgemein · Runde",
+                "hi",
+                false
+            ),
             NotificationText {
                 title: "Anna hat dich erwähnt".into(),
                 body: "#allgemein · Runde\nhi".into(),
@@ -1565,7 +1584,15 @@ mod tests {
             }
         );
         assert_eq!(
-            notification_text(false, "Anna", false, false, "#allgemein · Runde", "hi"),
+            notification_text(
+                false,
+                "Anna",
+                false,
+                false,
+                "#allgemein · Runde",
+                "hi",
+                false
+            ),
             NotificationText {
                 title: "Anna · #allgemein · Runde".into(),
                 body: "hi".into(),
@@ -1576,7 +1603,7 @@ mod tests {
         );
         // A direct message: its author alone, also with a count.
         assert_eq!(
-            notification_text(false, "Anna", true, false, "Direktnachricht", "hi"),
+            notification_text(false, "Anna", true, false, "Direktnachricht", "hi", false),
             NotificationText {
                 title: "Anna".into(),
                 body: "hi".into(),
@@ -1588,7 +1615,7 @@ mod tests {
         // F14: hidden, only who wrote, no text and no count.
         for dm in [false, true] {
             assert_eq!(
-                notification_text(true, "Anna", dm, true, "#allgemein", "hi"),
+                notification_text(true, "Anna", dm, true, "#allgemein", "hi", false),
                 NotificationText {
                     title: "Neue Nachricht von Anna".into(),
                     body: String::new(),
@@ -1607,7 +1634,8 @@ mod tests {
                 false,
                 true,
                 "#allgemein",
-                "hi"
+                "hi",
+                false
             )
             .title,
             "Maximilian Alexander… hat dich erwähnt"

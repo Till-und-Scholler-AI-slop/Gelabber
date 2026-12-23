@@ -161,7 +161,9 @@ export const isServer: Check<Server> = (value): value is Server =>
     value.rail_folder,
     (folder) => folder === null || isRailFolder(folder),
   ) &&
-  absentOr(value.stats_since, text);
+  absentOr(value.stats_since, text) &&
+  absentOr(value.adult, flag) &&
+  absentOr(value.adult_notice, flag);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -191,7 +193,8 @@ export const isChannel: Check<Channel> = (value): value is Channel =>
   absentOr(value.send_role_ids, texts) &&
   (value.user_limit === null || count(value.user_limit)) &&
   text(value.audio_quality) &&
-  absentOr(value.topic, textOrNull);
+  absentOr(value.topic, textOrNull) &&
+  absentOr(value.content_warning, textOrNull);
 
 export const isMember: Check<Member> = (value): value is Member =>
   record(value) &&
@@ -276,6 +279,7 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole) &&
   listOf((value as Fields).emoji, isServerEmoji) &&
+  absentOr((value as Fields).channel_notices, texts) &&
   isWelcomeOrNull((value as Fields).welcome) &&
   isJoinModeOrNull((value as Fields).directory_join_mode) &&
   isRulesOrNull((value as Fields).rules);
@@ -421,7 +425,8 @@ export const isReadState: Check<ReadState> = (value): value is ReadState =>
   absentOr((value as Fields).level, text) &&
   absentOr((value as Fields).muted, flag) &&
   absentOr((value as Fields).muted_until, textOrNull) &&
-  flag((value as Fields).suppress_everyone);
+  flag((value as Fields).suppress_everyone) &&
+  absentOr((value as Fields).content_hidden, flag);
 
 /** A page of messages with its whole rows; the others are reported and left
  *  out. */

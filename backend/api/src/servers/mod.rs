@@ -13,6 +13,7 @@ pub mod access;
 pub mod afk;
 pub mod audit;
 pub mod channel;
+pub mod content_warning;
 pub mod emoji;
 pub mod events;
 pub mod export;
@@ -83,6 +84,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/servers/{id}/transfer", post(transfer_server))
         .merge(audit::router())
         .merge(channel::router())
+        .merge(content_warning::router())
         .merge(emoji::router())
         .merge(events::router())
         .merge(flags::router())
@@ -109,7 +111,7 @@ macro_rules! server_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.banner_url, \
          s.description, s.created_at, s.default_notify_level, s.afk_channel_id, s.afk_timeout_s, s.system_channel_id, \
-         s.join_approval, s.join_request_prompt, s.join_message_required, s.stats_since"
+         s.join_approval, s.join_request_prompt, s.join_message_required, s.stats_since, s.adult"
     };
 }
 pub(crate) use server_columns;
@@ -149,6 +151,9 @@ pub struct ServerRow {
     pub join_message_required: bool,
     /// Since when its statistics count (GEL-288, [`stats`]).
     pub stats_since: DateTime<Utc>,
+    /// Marked "18+" (GEL-264, [`content_warning`]). Such a server is never in
+    /// the directory.
+    pub adult: bool,
 }
 
 /// The notification level of a member without a setting of their own for
@@ -186,6 +191,11 @@ pub struct ServerView {
     pub join_approval: bool,
     pub join_request_prompt: Option<String>,
     pub join_message_required: bool,
+    /// The whole server is marked "18+" (GEL-264), and whether the caller
+    /// still has to confirm its notice. A server of v0.31 lacks both and takes
+    /// no change of the mark (remove in v0.33).
+    pub adult: bool,
+    pub adult_notice: bool,
     pub role: Role,
     /// The caller's effective flags, as their roles grant them: a timeout
     /// leaves them as they are.
@@ -245,6 +255,8 @@ impl From<Membership> for ServerView {
             join_approval: m.server.join_approval,
             join_request_prompt: m.server.join_request_prompt,
             join_message_required: m.server.join_message_required,
+            adult: m.server.adult,
+            adult_notice: m.adult_notice,
             role,
             permissions,
             member_permissions: m.server.member_permissions,
@@ -312,6 +324,9 @@ pub struct ServerDetail {
     pub directory_join_mode: Option<directory::validate::JoinMode>,
     /// The server's rules (GEL-160).
     pub rules: Option<Rules>,
+    /// Those of `channels` whose content warning the caller still has to
+    /// confirm (GEL-264).
+    pub channel_notices: Vec<Uuid>,
 }
 
 /// What `PATCH /api/servers/{id}` answers: the server with the settings that
@@ -365,6 +380,8 @@ pub struct UpdateServerBody {
     /// Whether members must accept the rules. Omitted, new rules are to be
     /// accepted.
     pub rules_required: Option<bool>,
+    /// Marks the server "18+" (GEL-264), which takes it out of the directory.
+    pub adult: Option<bool>,
 }
 
 /// A membership of the server list, with the block's reason and end.
@@ -476,7 +493,17 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
     let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
-    let (categories, channels, members, roles, emoji, welcome, directory_join_mode, rules) = tokio::try_join!(
+    let (
+        categories,
+        channels,
+        members,
+        roles,
+        emoji,
+        welcome,
+        directory_join_mode,
+        rules,
+        mut channel_notices,
+    ) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
         list_members(state, server_id, member.user_id),
@@ -485,8 +512,10 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         welcome::load(db, server_id),
         directory::shown_join_mode(state, server_id),
         rules::load(db, server_id),
+        content_warning::unconfirmed_channels(db, server_id, member.user_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
+    channel_notices.retain(|id| channels.iter().any(|channel| channel.id == *id));
     let moderates = member.can(Permission::ModerateMembers);
     let members = members
         .into_iter()
@@ -523,6 +552,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         welcome,
         directory_join_mode,
         rules,
+        channel_notices,
     })
 }
 
@@ -784,6 +814,7 @@ async fn update_server(
         && body.join_message_required.is_none()
         && rules_text.is_none()
         && body.rules_required.is_none()
+        && body.adult.is_none()
     {
         return Ok(Json(UpdatedServer {
             server: member.into(),
@@ -809,6 +840,7 @@ async fn update_server(
              join_approval = COALESCE($11, s.join_approval), \
              join_request_prompt = CASE WHEN $12 THEN $13 ELSE s.join_request_prompt END, \
              join_message_required = COALESCE($14, s.join_message_required), \
+             adult = COALESCE($15, s.adult), \
              updated_at = now() \
          WHERE s.id = $1 \
          RETURNING ",
@@ -828,6 +860,7 @@ async fn update_server(
     .bind(join_prompt.is_some())
     .bind(join_prompt.flatten())
     .bind(body.join_message_required)
+    .bind(body.adult)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -845,6 +878,7 @@ async fn update_server(
         // connection in it ends, and the next ticket has no microphone.
         crate::media::revoke_channel(&state.redis, channel).await?;
     }
+    let unlisted = server.adult && directory::unlist(&mut tx, server_id).await?;
     let welcome_changed = match &welcome_text {
         Some(text) => welcome::store(&mut tx, server_id, text).await?,
         None => false,
@@ -907,7 +941,9 @@ async fn update_server(
             "rules_required",
             rules_before.is_some_and(|rules| rules.required),
             required,
-        );
+        )
+        .field("adult", member.server.adult, server.adult)
+        .field("listed", unlisted, false);
     audit::record(
         &mut tx,
         server_id,

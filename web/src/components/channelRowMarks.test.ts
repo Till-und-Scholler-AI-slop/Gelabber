@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { trailingMarks } from "./channelRowMarks.ts";
 
 const nothing = { mention: false, live: false, draft: false, lock: false };
-const none = { ...nothing, seats: false };
+const none = { ...nothing, seats: false, warning: false };
 
 // Design review F25 (GEL-512): lock, "@" and "Live" together left a long
 // voice channel's name a few letters.
@@ -34,6 +34,11 @@ describe("the marks after a channel row's name", () => {
       lock: true,
     });
     expect(trailingMarks(none)).toEqual(nothing);
+  });
+  it("gives a content warning the room of one (GEL-264)", () => {
+    expect(
+      trailingMarks({ ...none, warning: true, mention: true, lock: true }),
+    ).toEqual({ ...nothing, mention: true });
   });
   it("gives how full a channel is the room of one (GEL-158)", () => {
     const seats = { ...none, seats: true };

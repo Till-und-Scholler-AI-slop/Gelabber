@@ -4,9 +4,10 @@
 //! anonymous route.
 //!
 //! An owner lists a server ([`settings`]). A listing is visible to a caller
-//! while it is `listed`, the operator neither delisted
-//! (`servers.delisted_at`) nor blocked (`servers.blocked_at`) the server, and
-//! the caller is not banned from it (`visible_listing_where!`).
+//! while it is `listed`, the server is not marked "18+" (`servers.adult`), the
+//! operator neither delisted (`servers.delisted_at`) nor blocked
+//! (`servers.blocked_at`) the server, and the caller is not banned from it
+//! (`visible_listing_where!`).
 //!
 //! Signed-in people search the visible listings, join an open server at
 //! once, or ask to join one in request mode. A request stays `pending`
@@ -82,11 +83,12 @@ pub fn router() -> Router<AppState> {
 }
 
 /// SQL: the listing `l` of server `s` is in the directory: its owner lists
-/// it, and the operator neither delisted nor blocked the server.
+/// it, the server is not marked "18+" (GEL-264), and the operator neither
+/// delisted nor blocked it.
 #[macro_export]
 macro_rules! listing_shown {
     () => {
-        "l.listed AND s.delisted_at IS NULL AND s.blocked_at IS NULL"
+        "l.listed AND NOT s.adult AND s.delisted_at IS NULL AND s.blocked_at IS NULL"
     };
 }
 
@@ -402,6 +404,22 @@ pub(crate) async fn is_listed(
     .bind(server_id)
     .fetch_one(conn)
     .await?)
+}
+
+/// Takes the server out of the directory: it is marked "18+" now (GEL-264).
+/// The listing's fields and the requests to join stay. Whether it was listed.
+pub(crate) async fn unlist(
+    conn: &mut sqlx::PgConnection,
+    server_id: Uuid,
+) -> Result<bool, ApiError> {
+    let unlisted = sqlx::query(
+        "UPDATE server_listings SET listed = false, updated_at = now() \
+         WHERE server_id = $1 AND listed",
+    )
+    .bind(server_id)
+    .execute(conn)
+    .await?;
+    Ok(unlisted.rows_affected() > 0)
 }
 
 /// How strangers get into server `server_id` through the directory, or `None`

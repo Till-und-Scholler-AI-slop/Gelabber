@@ -1010,6 +1010,14 @@ pub struct Server {
     /// server, which has none (remove in v0.33).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats_since: Option<Timestamp>,
+    /// An 18+ server (GEL-264). `None` from a v0.31 server, which keeps no
+    /// content warnings (remove in v0.33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adult: Option<bool>,
+    /// The caller still has to confirm the server's notice; read it through
+    /// [`crate::State::content_notice`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adult_notice: bool,
 }
 
 /// A folder of servers on the account's rail (GEL-192).
@@ -1238,6 +1246,10 @@ pub struct ServerDetail {
         skip_serializing_if = "Option::is_none"
     )]
     pub rules: Option<Rules>,
+    /// The marked channels whose warning the caller still has to confirm
+    /// (GEL-264).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channel_notices: Vec<Uuid>,
 }
 
 /// The rules of a server (GEL-160), in the formatting of messages.
@@ -1323,6 +1335,12 @@ pub fn same_reaction(a: &str, b: &str) -> bool {
 }
 
 impl ServerDetail {
+    /// Whether the server keeps content warnings (GEL-264); a v0.31 one
+    /// would drop what the dialogs send (remove in v0.33).
+    pub fn knows_warnings(&self) -> bool {
+        self.server.adult.is_some()
+    }
+
     /// Whether the server keeps channel topics (GEL-186); a v0.30 one would
     /// drop what a dialog sends (remove in v0.32).
     pub fn knows_topics(&self) -> bool {
@@ -1890,6 +1908,51 @@ pub struct Channel {
         skip_serializing_if = "Option::is_none"
     )]
     pub topic: Option<Option<String>>,
+    /// What a notice warns of before the channel (GEL-264); none also for a
+    /// warning this client does not know.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub content_warning: Option<ContentWarning>,
+}
+
+/// What a channel warns of (GEL-264).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContentWarning {
+    Spoiler,
+    /// 18+.
+    Adult,
+}
+
+impl ContentWarning {
+    /// Its name on the wire.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Spoiler => "spoiler",
+            Self::Adult => "adult",
+        }
+    }
+}
+
+/// A notice the user still has to confirm before what stands behind it
+/// (GEL-264).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentNotice {
+    /// An 18+ server's.
+    Server,
+    Channel(Uuid, ContentWarning),
+}
+
+impl ContentNotice {
+    pub fn warning(self) -> ContentWarning {
+        match self {
+            Self::Server => ContentWarning::Adult,
+            Self::Channel(_, warning) => warning,
+        }
+    }
 }
 
 impl Channel {
@@ -2368,6 +2431,10 @@ pub struct ServerPatch {
     pub rules_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rules_required: Option<bool>,
+    /// Needs `manage_server` (GEL-264); takes a listed server out of the
+    /// directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adult: Option<bool>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
@@ -2391,6 +2458,9 @@ pub struct ChannelPatch {
     /// `Some("")` for none (GEL-186).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// A [`ContentWarning`]'s code, `Some("")` for none (GEL-264).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_warning: Option<String>,
 }
 
 /// A channel to create: what `POST /api/servers/{id}/channels` takes, and a
@@ -2403,6 +2473,7 @@ pub struct NewChannel {
     /// Who sees it and who talks in it; a list left out is open.
     pub lists: ChannelLists,
     pub topic: Option<String>,
+    pub content_warning: Option<ContentWarning>,
     pub user_limit: Option<u8>,
     pub audio_quality: AudioQuality,
 }
@@ -4017,6 +4088,10 @@ pub struct ReadState {
     /// The flag of the channel's server setting (GEL-207): `@everyone` and
     /// `@here` alone are no mention.
     pub suppress_everyone: bool,
+    /// The user has not confirmed the channel's or its server's content
+    /// notice (GEL-264): its previews say nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub content_hidden: bool,
 }
 
 impl ReadState {
@@ -4528,6 +4603,9 @@ pub struct ListingSettings {
     pub request_prompt: Option<String>,
     /// Whether a request needs a message.
     pub message_required: bool,
+    /// An 18+ server cannot be listed (GEL-264).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adult: bool,
 }
 
 /// `PUT /api/servers/{id}/listing`: `listed`, `description`, `language` and
@@ -5984,6 +6062,14 @@ pub enum ServerFrame {
     /// The account accepted the rules of `s` on some device (GEL-160).
     #[serde(rename = "ra")]
     RulesAccepted { s: Uuid },
+    /// The account confirmed the content notice of `c`, or without it of
+    /// the server `s` itself, on some device (GEL-264).
+    #[serde(rename = "ca")]
+    ContentAcknowledged {
+        s: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        c: Option<Uuid>,
+    },
     /// The account's request to join `s`, named `n` with the picture `i`,
     /// was declined; it may ask again from `u` on (GEL-150).
     #[serde(rename = "jd")]

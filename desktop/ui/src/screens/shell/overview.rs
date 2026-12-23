@@ -124,6 +124,9 @@ pub struct Unread {
     pub mentions: i64,
     pub latest: Option<i64>,
     pub read: Option<i64>,
+    /// Behind a content notice not confirmed yet (GEL-264): the card says
+    /// only that.
+    pub hidden: bool,
 }
 
 /// The cards: channels with a mention first, then the newest message
@@ -237,6 +240,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             let fetched: Vec<Option<Vec<Message>>> = cards
                 .iter()
                 .map(|card| {
+                    if card.hidden {
+                        return None;
+                    }
                     let (count, _) = card_look(card.unread, card.mentions, single);
                     let page = missed_messages(ui, app, card.channel, card.latest)?;
                     // As the chat folds them: whoever the user blocks is
@@ -250,7 +256,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                 })
                 .collect();
             let mut files = shared_files(ui, app, &detail);
-            files.retain(|f| !app.client.with_state(|s| s.blocks_user(f.author.id)));
+            files.retain(|f| {
+                app.client.with_state(|s| {
+                    !s.blocks_user(f.author.id) && !s.content_hidden(server, f.channel_id)
+                })
+            });
             let shared = shared_shown(&files, &in_cards);
             let two = body.width() >= TWO_COLUMNS;
             let left_w = if two { width - SIDE - GAP } else { width };
@@ -1458,6 +1468,7 @@ fn unread_channels(app: &AppCtx, detail: &ServerDetail) -> Vec<Unread> {
                     mentions: badge.count,
                     latest: read.latest_order,
                     read: read.read_order,
+                    hidden: s.content_hidden(detail.server.id, ch.id),
                 })
             })
             .collect()
@@ -1712,6 +1723,18 @@ fn missed_card(
     paint_mid(ui.painter(), &new, x, cy);
     y += 42.0;
 
+    if card.hidden {
+        let words = servers::content_notice_hidden();
+        let width = inner_right - inner_left;
+        let block = Block::wrapped(ui, words, SMALL.weight(400.0), c.muted, width);
+        let rect = Rect::from_min_size(pos2(inner_left, y + 4.0), block.size());
+        block.paint(ui.painter(), rect.min);
+        let id = Id::unique(("overview-hidden", channel));
+        let line = ui.interact(rect, id, egui::Sense::hover());
+        crate::widgets::announce(&line, egui::Role::Label, words);
+        y = rect.bottom();
+    }
+
     // The messages, as the chat draws them.
     let shown = messages.map_or(0, |m| m.len().min(count));
     if let Some(messages) = messages {
@@ -1772,7 +1795,7 @@ fn missed_card(
     }
 
     // The first card answers in place: Enter sends.
-    if first {
+    if first && !card.hidden {
         y += 12.0;
         // Its people, roles, channels and emoji, as the chat names them: a
         // draft names people as the server does, never by the reader's own
@@ -2021,6 +2044,12 @@ fn missed_line(
     paint_mid(ui.painter(), &new, x, cy);
     let x = x + new.width() + 8.0;
     let preview_w = actions_left - 8.0 - x;
+    if card.hidden && preview_w > 40.0 {
+        let style = TextStyle::new(13.0, 400.0, 1.3);
+        let hidden = servers::content_notice_hidden();
+        let words = line(ui, hidden, style, c.muted, preview_w);
+        paint_mid(ui.painter(), &words, x, cy);
+    }
     if let Some(last) = messages.and_then(<[Message]>::last)
         && preview_w > 40.0
     {
@@ -2797,6 +2826,7 @@ mod tests {
             mentions,
             latest: Some(latest),
             read: Some(0),
+            hidden: false,
         }
     }
 

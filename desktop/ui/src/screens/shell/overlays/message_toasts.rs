@@ -147,6 +147,8 @@ impl Toast {
                 HEIGHT + ACTIONS
             }
             Source::JoinDeclined => HEIGHT + ACTIONS + text::BODY.line_px(),
+            // Without the line of its text.
+            Source::Hidden => HEIGHT - text::BODY.line_px(),
             _ => HEIGHT,
         }
     }
@@ -202,6 +204,9 @@ enum Source {
     /// A message in a channel or a DM, with its author's account name:
     /// the picture's initials keep it under a nickname (GEL-313).
     Message(String),
+    /// A message behind a content notice not confirmed yet (GEL-264): it
+    /// says only where, so there is no picture.
+    Hidden,
     /// An official message from the operators (GEL-191): their mark in
     /// place of a picture, and a click opens their conversation.
     Operator,
@@ -1064,6 +1069,22 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
                 (label, names)
             }
         };
+        // Behind a content notice not confirmed yet (GEL-264): only where.
+        if dm.is_none() && s.content_hidden(server, channel) {
+            return Some(Incoming {
+                channel,
+                server,
+                dm: false,
+                voice_chat,
+                label,
+                author: chat::notify_new_message().to_owned(),
+                avatar: None,
+                person: None,
+                mentioned: false,
+                preview: String::new(),
+                source: Source::Hidden,
+            });
+        }
         let preview = preview_text(
             &crate::screens::chat::poll::one_line(message, &names, &mentions::known_channels(s)),
             &message.attachments,
@@ -1299,9 +1320,10 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 let painter = ui.painter();
                 let fill = paint_card(painter, &theme, rect, hover, toast.mentioned);
                 let avatar = Rect::from_min_size(rect.min + Vec2::splat(13.0), Vec2::splat(32.0));
+                let hidden = matches!(toast.source, Source::Hidden);
                 if matches!(toast.source, Source::Operator) {
                     crate::screens::shell::operator_messages::paint_mark(ui, avatar);
-                } else {
+                } else if !hidden {
                     let name = match &toast.source {
                         Source::AtMessage(at) => &at.name,
                         Source::Message(account) | Source::Live(LiveToast { account, .. }) => {
@@ -1321,7 +1343,11 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                         fill,
                     );
                 }
-                let left = avatar.right() + 12.0;
+                let left = if hidden {
+                    avatar.left()
+                } else {
+                    avatar.right() + 12.0
+                };
                 let max = rect.right() - 41.0 - left;
                 let mut ty = rect.top() + 13.0;
                 let w = line(ui, &where_, text::META, c.muted, max);
