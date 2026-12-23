@@ -304,6 +304,26 @@ describe("a channel that goes away while it is open", () => {
     expect(useToasts.getState().toasts).toEqual([]);
   });
 
+  it("stays open when only the whiteboard was refused (GEL-284)", async () => {
+    const { router } = await mount("zweiter");
+
+    socket.frame({
+      op: "err",
+      e: "server_blocked",
+      r: "whiteboard",
+      s: "s1",
+    });
+    served = server(["allgemein", "zweiter"]);
+    served.channels[1]!.topic = "Danach";
+    socket.frame({ op: "e", t: "e", s: "s1", n: 1, d: { k: "a" } });
+
+    await expect
+      .element(page.getByTitle("Ganzes Thema anzeigen"))
+      .toHaveTextContent("Danach");
+    expect(router.state.location.pathname).toBe("/s/s1/c/zweiter");
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
   it("says nothing to someone reading another channel", async () => {
     await mount("zweiter");
 

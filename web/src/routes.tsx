@@ -60,6 +60,7 @@ import {
   UserSettingsPage,
 } from "./pages/UserSettingsPage.tsx";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage.tsx";
+import { WhiteboardPage } from "./whiteboard/WhiteboardPage.tsx";
 import { ConfirmEmailPage } from "./pages/ConfirmEmailPage.tsx";
 import { WorkspaceIndexPage } from "./pages/WorkspaceIndexPage.tsx";
 import { WorkspaceLayout } from "./pages/WorkspaceLayout.tsx";
@@ -413,6 +414,12 @@ const serverSettingsRoute = createRoute({
   ),
 });
 
+const whiteboardRoute = createRoute({
+  getParentRoute: () => workspaceLayout,
+  path: "/s/$serverId/whiteboard",
+  component: WhiteboardPage,
+});
+
 // Personal settings live in the workspace too: the rail stays, and the
 // sidebar becomes the list of settings areas.
 const userSettingsRoute = createRoute({
@@ -645,6 +652,7 @@ const routeTree = rootRoute.addChildren([
     serverRoute,
     channelRoute,
     serverSettingsRoute,
+    whiteboardRoute,
     userSettingsRoute,
     userSettingsAreaRoute,
     dmIndexRoute,

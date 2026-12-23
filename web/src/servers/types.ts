@@ -102,6 +102,9 @@ export type Server = {
   /** Since when the statistics count (GEL-288). Absent from a v0.31 server,
    * which has none (remove in v0.33). */
   stats_since?: string;
+  /** The server has a whiteboard (GEL-284). Absent from a v0.31 server, which
+   * has none (remove in v0.33). */
+  whiteboard?: boolean;
 };
 
 /** A folder of servers on the account's rail. */

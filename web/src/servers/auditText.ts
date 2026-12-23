@@ -256,6 +256,9 @@ const ACTIONS: Record<string, Action> = {
   "server.emoji_delete": { sentence: "audit.action.server.emojiDelete" },
   "server.transfer": { sentence: "audit.action.server.transfer" },
   "server.listing": { sentence: "audit.action.server.listing" },
+  "server.whiteboard_clear": {
+    sentence: "audit.action.server.whiteboardClear",
+  },
   "server.safety": { sentence: "audit.action.server.safety" },
   "message.reaction_remove": {
     sentence: "audit.action.message.reactionRemove",

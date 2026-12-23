@@ -22,6 +22,7 @@
     "measure:screen-sharpness": "node scripts/smoke-screen-sharpness.mjs",
     "test:lazy-parts-smoke": "node scripts/smoke-lazy-parts.mjs",
     "test:browser-smoke": "node scripts/smoke-two-browsers.mjs",
+    "test:whiteboard-smoke": "node scripts/smoke-whiteboard.mjs",
     "test:e2e-app": "node scripts/e2e/run.mjs",
     "test:e2e-harness": "node scripts/e2e/harness.checks.mjs",
     "test:checks": "node scripts/checks.mjs",

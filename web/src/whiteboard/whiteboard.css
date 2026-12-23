@@ -1,0 +1,225 @@
+/* The server's whiteboard (GEL-284, docs/native/ui-whiteboard.md). */
+.whiteboard {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--lr-bg);
+  container: whiteboard / inline-size;
+}
+.whiteboard-surface {
+  position: absolute;
+  inset: 0;
+  /* Not `hidden`: a focused note must not scroll the board under the canvas. */
+  overflow: clip;
+  outline: none;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.whiteboard-surface[data-tool="move"] {
+  cursor: grab;
+}
+.whiteboard-surface[data-tool="move"]:active {
+  cursor: grabbing;
+}
+.whiteboard-surface[data-tool="note"] {
+  cursor: copy;
+}
+.whiteboard-surface > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.whiteboard-notes {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+/* The canvas draws the note; this shows only its focus. */
+.whiteboard-note {
+  position: absolute;
+  width: 200px;
+  border-radius: 6px;
+}
+.whiteboard-note:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+}
+.whiteboard-note.is-written {
+  padding: 7px 9px 7px 10px;
+  border: 1px solid var(--lr-border-strong);
+  border-left: 4px solid;
+  background: var(--lr-elevated);
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+  cursor: auto;
+  pointer-events: auto;
+  user-select: text;
+}
+.whiteboard-note > textarea {
+  display: block;
+  width: 100%;
+  min-height: 20px;
+  padding: 0;
+  overflow: hidden;
+  color: var(--lr-text);
+  font: 400 14px / 20px var(--lr-font);
+  overflow-wrap: break-word;
+  resize: none;
+}
+.whiteboard-cursors {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+.whiteboard-cursors > li {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transition: translate 120ms linear;
+}
+.whiteboard-cursors svg {
+  display: block;
+  fill: currentColor;
+  stroke: var(--lr-bg);
+}
+.whiteboard-cursors span {
+  position: absolute;
+  top: 14px;
+  left: 12px;
+  max-width: 160px;
+  padding: 2px 8px;
+  overflow: hidden;
+  border-radius: var(--lr-radius-full);
+  background: currentColor;
+  font: var(--lr-type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.whiteboard-cursors b {
+  color: var(--lr-bg);
+  font-weight: inherit;
+}
+.whiteboard-bars {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: 8px;
+  pointer-events: none;
+  /* Toasts and the floating Live stay over the bars. */
+  anchor-name: --lr-composer;
+}
+.whiteboard-bars__middle {
+  display: flex;
+  grid-column: 2;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.whiteboard-bars > .whiteboard-bar {
+  justify-self: end;
+}
+.whiteboard-bar,
+.whiteboard-notice {
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-lg);
+  background: var(--lr-elevated);
+  box-shadow: var(--lr-shadow-1);
+  color: var(--lr-text);
+  pointer-events: auto;
+}
+.whiteboard-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+  padding: 5px;
+}
+.whiteboard-bar > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+}
+.whiteboard-bars > .whiteboard-bar {
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+.whiteboard-notice,
+.whiteboard-bar__reason {
+  font: var(--lr-type-ui);
+}
+.whiteboard-notice {
+  z-index: 1;
+  padding: 8px 12px;
+}
+.whiteboard-bar__reason {
+  padding-right: 8px;
+  color: var(--lr-muted);
+}
+/* A tapped button keeps the hover look on a phone; the tool in use has to
+   stay the marked one. */
+.whiteboard-bar [aria-pressed="true"] {
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+}
+.whiteboard-swatch[aria-pressed="true"],
+.whiteboard-stroke[aria-pressed="true"] {
+  border-color: var(--lr-text);
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
+.whiteboard-swatch > span {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--lr-radius-full);
+  box-shadow: inset 0 0 0 1px var(--lr-border);
+}
+.whiteboard-stroke > span {
+  width: 18px;
+  border-radius: var(--lr-radius-full);
+  background: currentColor;
+}
+.whiteboard-percent {
+  min-width: 52px;
+  height: var(--lr-control-sm);
+  border-radius: var(--lr-radius-sm);
+  font: var(--lr-type-ui);
+  font-variant-numeric: tabular-nums;
+}
+.whiteboard-percent:hover {
+  background: var(--lr-hover);
+}
+.whiteboard-percent:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+}
+@container whiteboard (max-width: 960px) {
+  /* No room beside the tools: the zoom goes over them. */
+  .whiteboard-bars {
+    grid-template-columns: 1fr;
+  }
+  .whiteboard-bars > .whiteboard-bar {
+    grid-row: 1;
+  }
+  .whiteboard-bars__middle {
+    grid-column: 1;
+  }
+  /* The board needs the room of what the tool has no use for. */
+  .whiteboard-bar [data-idle="true"] {
+    display: none;
+  }
+}

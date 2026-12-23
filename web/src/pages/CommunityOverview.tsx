@@ -122,6 +122,7 @@ import { useShownPerson } from "../people/shownPerson.ts";
 import { useFirstSteps } from "../servers/firstSteps.ts";
 import { FirstSteps } from "./FirstSteps.tsx";
 import { Welcome } from "./Welcome.tsx";
+import { WhiteboardLink } from "../whiteboard/WhiteboardLink.tsx";
 import "./overview.css";
 import { memberPicture } from "../people/displayName.ts";
 
@@ -150,6 +151,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
               {t("overview.label")}
             </span>
             <JumpField />
+            <WhiteboardLink server={server} />
             <MemberPanelToggle />
           </div>
           <div className="community-overview__body">
@@ -159,6 +161,10 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
               <Greeting server={server} missed={missed} />
               <Welcome server={server} />
               <RulesLink server={server} />
+              <WhiteboardLink
+                server={server}
+                className="overview-aside overview-whiteboard"
+              />
               <FirstSteps server={server} />
               <Calls server={server} />
               <Streams server={server} />

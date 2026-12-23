@@ -48,7 +48,7 @@ import {
 import { forgetVoiceServer } from "../voice/roster.ts";
 import { leaveVoice, useVoice } from "../voice/session.ts";
 import { getGateway, type GapRecovery, type Gateway } from "./client.ts";
-import type { ChatEvent } from "./protocol.ts";
+import { WHITEBOARD_REFUSED, type ChatEvent } from "./protocol.ts";
 import { shouldLeaveView } from "./leaveView.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -744,6 +744,7 @@ export function useRealtimeBridge(
       applyProfileFrame(client, userId, generation, frame);
     });
     const offErr = gateway.onErr((err) => {
+      if (err.r === WHITEBOARD_REFUSED) return;
       if ((err.e === "kicked" || err.e === "banned") && err.s && userId) {
         const server = cachedServerName(client, userId, generation, err.s);
         leave({ reason: err.e, server }, err.s);

@@ -1020,3 +1020,12 @@ html[data-density="compact"] .voice-room-participants {
   justify-content: flex-end;
   margin-top: -10px;
 }
+/* The bar has its link to the whiteboard; a phone shows no bar. */
+.overview-whiteboard {
+  display: none;
+}
+@container app (max-width: 800px) {
+  .overview-whiteboard {
+    display: inline-flex;
+  }
+}

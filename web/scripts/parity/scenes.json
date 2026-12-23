@@ -17,6 +17,11 @@
       "user": "lena"
     },
     {
+      "name": "whiteboard",
+      "path": "/s/{home}/whiteboard",
+      "user": "lena"
+    },
+    {
       "name": "channel-allgemein",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena"
