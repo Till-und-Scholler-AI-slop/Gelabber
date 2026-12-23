@@ -121,6 +121,9 @@ export class Gateway {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private lastServerAt = 0;
+  /** When a frame last came, on whichever socket: `lastServerAt` starts over
+   * with each new one. */
+  private heardAt = 0;
   private stopped = true;
   private inFront = false;
   private showing: string | null = null;
@@ -441,6 +444,15 @@ export class Gateway {
     };
   }
 
+  /**
+   * Nothing came from the server for as long as a silent socket counts as
+   * dead, also across reconnects until the next frame: the network was away,
+   * or the system paused the page. What only the old socket was told is lost.
+   */
+  silent(): boolean {
+    return this.opts.now() - this.heardAt >= this.opts.deadMs;
+  }
+
   private setStatus(status: GatewayStatus): void {
     this.currentStatus = status;
     this.opts.onStatus?.(status);
@@ -579,6 +591,7 @@ export class Gateway {
         this.connected();
         if (!live()) return;
       }
+      this.heardAt = this.lastServerAt;
       const frame = decode(event.data);
       if (frame) {
         this.onFrame(frame);
@@ -875,7 +888,13 @@ export class Gateway {
 
   /** Back online: a socket still waiting to (re)connect tries now. */
   private readonly onOnline = (): void => {
-    if (this.stopped || this.currentStatus === "open") return;
+    if (this.currentStatus !== "open") this.reconnect();
+  };
+
+  /** A new socket now, without waiting for the old one's deadline or for the
+   * backoff. */
+  reconnect(): void {
+    if (this.stopped) return;
     const socket = this.socket;
     this.unbindSocket();
     this.socket = null;
@@ -885,7 +904,7 @@ export class Gateway {
       // Already gone.
     }
     this.open();
-  };
+  }
 
   private scheduleReconnect(): void {
     // First drop (of a session, or of a socket that stayed up): reconnect

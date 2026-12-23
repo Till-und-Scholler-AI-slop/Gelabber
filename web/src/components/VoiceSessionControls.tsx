@@ -16,7 +16,7 @@ import {
   type VoiceState,
 } from "../voice/session.ts";
 import { retryCall } from "../voice/joinChannel.ts";
-import { hasActiveMedia, showsMuted } from "../voice/voiceStore.ts";
+import { hasActiveMedia } from "../voice/voiceStore.ts";
 import { HoldToTalk, VoiceControls } from "./VoiceControls.tsx";
 import {
   CheckIcon,
@@ -33,7 +33,9 @@ import { useLastOpen, usePresence } from "./ui/usePresence.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { UserVolumeControl } from "./UserVolumeControl.tsx";
 import { useCapabilities } from "../voice/capabilities.ts";
+import { useCallPeople } from "../voice/callPeople.ts";
 import { useCallPlace } from "../voice/callPlace.ts";
+import { CallScreenButton } from "../voice/CallScreen.tsx";
 import { useCallShortcuts } from "../voice/callShortcuts.ts";
 import { ConnectionStatus } from "../voice/ConnectionStatus.tsx";
 import { directionTotal } from "../voice/connectionSummary.ts";
@@ -44,11 +46,8 @@ import {
   useVoiceDiagnostics,
 } from "../voice/diagnostics.ts";
 import { usePushToTalk } from "../voice/pushToTalk.ts";
-import { EMPTY_OCCUPANCY, useVoiceRoster } from "../voice/roster.ts";
-import { useSpeakingUsers } from "../voice/speaking.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
-import { useUserId } from "../auth/scope.ts";
 import { lostCallDiagnosable } from "../voice/media.ts";
 import { useOpenMediaSettings } from "../voice/mediaSettingsLink.ts";
 import {
@@ -68,9 +67,7 @@ import {
 import { closeLiveHint, OWN_LIVE } from "../voice/liveCauses.ts";
 import { dismissSilentMic, useSilentMic } from "../voice/silentMic.ts";
 import { InServer } from "../people/InServer.tsx";
-import { useShownPerson } from "../people/shownPerson.ts";
 import "../voice/room.css";
-import { memberPicture } from "../people/displayName.ts";
 
 /** Active sessions stay controllable independently of the currently open
  * route: one bar at the bottom edge, after the sidebar on wide workspaces
@@ -168,6 +165,11 @@ export function VoiceSessionControls() {
             {/* The call's server names its people, wherever the user is. */}
             <InServer server={server ?? NO_SERVER}>
               <CallPeople
+                server={server}
+                serverId={joined.serverId}
+                channelId={joined.channelId}
+              />
+              <CallScreenButton
                 server={server}
                 serverId={joined.serverId}
                 channelId={joined.channelId}
@@ -551,36 +553,9 @@ function CallPeople({
   channelId: string;
 }) {
   const t = useT(texts);
-  const voice = useVoice();
-  const self = useUserId();
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
-  const occupancy = useVoiceRoster(
-    (s) => s.byServer[serverId] ?? EMPTY_OCCUPANCY,
-  );
-  const speaking = useSpeakingUsers(serverId, channelId);
-  const shownPerson = useShownPerson();
-  const members = new Map(
-    (server?.members ?? []).map((member) => [member.user_id, member]),
-  );
-  const people = Object.entries(occupancy)
-    .filter(([, flags]) => flags.channelId === channelId)
-    .map(([id, flags]) => {
-      const silenced =
-        id === self
-          ? showsMuted(voice) || voice.deafened
-          : flags.muted || flags.deafened;
-      const member = members.get(id);
-      const account = member?.name ?? t("people.someone");
-      return {
-        id,
-        name: shownPerson({ id, name: account }).name,
-        initials: account,
-        url: member ? memberPicture(member) : null,
-        speaking: speaking[id] === true && !silenced,
-      };
-    })
-    .sort((a, b) => compareNames(a.name, b.name));
+  const people = useCallPeople(server, serverId, channelId);
   const names = people.map((person) => person.name).join(", ");
   const tip = useTooltip({ label: names, disabled: open });
   if (people.length === 0) return null;
@@ -640,13 +615,13 @@ function CallPeople({
                   className={person.speaking ? "is-speaking" : ""}
                 />
                 <strong>
-                  {person.id === self
+                  {person.own
                     ? t("people.you", { name: person.name })
                     : person.name}
                 </strong>
                 {person.speaking ? <small>{t("people.speaking")}</small> : null}
               </div>
-              {person.id !== self ? (
+              {!person.own ? (
                 <UserVolumeControl userId={person.id} name={person.name} />
               ) : null}
             </li>

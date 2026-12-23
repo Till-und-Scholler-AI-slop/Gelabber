@@ -35,6 +35,7 @@ import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { PopoutHost } from "../voice/PopoutHost.tsx";
 import { useVoice } from "../voice/session.ts";
 import { hasActiveMedia } from "../voice/voiceStore.ts";
+import { useCallMediaMetadata } from "../voice/useCallMediaMetadata.ts";
 import { useLiveNotices } from "../voice/useLiveNotices.ts";
 import { useRingNotices } from "../voice/useRingNotices.ts";
 import { useCallWakeLock } from "../voice/wakeLock.ts";
@@ -133,6 +134,7 @@ export function AppShell() {
   useRingNotices();
   useWhatsNewNotice(user?.id ?? null);
   useCallWakeLock(useVoice((state) => state.status === "joined"));
+  useCallMediaMetadata();
   // On a phone the offer sits at the bottom, with the toasts (GEL-514).
   const offerAtBottom = useOfferAtBottom();
   const offer = user ? <NotificationOffer userId={user.id} /> : null;

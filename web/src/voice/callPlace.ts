@@ -58,6 +58,8 @@ export function conversationPlace(
   return {
     id,
     name,
+    icon_url:
+      conversation.kind === "group" ? null : conversation.peer.avatar_url,
     owner_id: "",
     created_at,
     role: "member",
