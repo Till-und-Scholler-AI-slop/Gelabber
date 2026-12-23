@@ -267,6 +267,18 @@ body,
   min-height: 100%;
   background: var(--lr-bg);
 }
+/* A theme's gradients (GEL-229) are images, which this mode would keep under
+   its own text colours. The theme sets them on the page, on the sidebars and
+   on each small preview. */
+@media (forced-colors: active) {
+  *,
+  ::before {
+    --lr-bg-image: initial !important;
+    --lr-panel-image: initial !important;
+    --lr-accent-image: initial !important;
+    --lr-page: initial !important;
+  }
+}
 /* Pulling down must neither reload the app, which would drop a call, nor
    stretch its chrome. A browser keeps it whatever its pointers are, touch
    laptops included. */
@@ -357,7 +369,7 @@ summary {
   /* The bottom inset is added where content ends, so the call dock and the
      drawers still reach the screen edge. */
   padding: var(--lr-safe-top) var(--lr-safe-right) 0 var(--lr-safe-left);
-  background: var(--lr-bg);
+  background: var(--lr-bg-image, var(--lr-bg));
   color: var(--lr-text);
 }
 .app-header {
@@ -380,7 +392,7 @@ summary {
   z-index: 100;
   left: 12px;
   top: -100px;
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
   padding: 12px 18px;
   border-radius: var(--lr-radius);
@@ -544,7 +556,7 @@ summary {
   flex-shrink: 0;
   height: var(--lr-header-height);
   border-bottom: 1px solid var(--lr-border);
-  background: var(--lr-bg);
+  background: var(--lr-page, var(--lr-bg));
 }
 @container app (max-width: 800px) {
   .page-header-line {
@@ -839,7 +851,7 @@ summary {
   transition: filter var(--lr-dur-micro) var(--lr-ease-standard);
 }
 .server-rail-jump.is-mention .server-rail-jump-face {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 .server-rail-jump.is-live .server-rail-jump-face {
@@ -1231,7 +1243,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   overflow-y: auto;
   scrollbar-width: thin;
   border-right: 1px solid var(--lr-border);
-  background: var(--lr-panel);
+  background: var(--lr-panel-image, var(--lr-panel));
 }
 /* Every column starts with the same 52 px header line. */
 .sidebar-brand,
@@ -1425,7 +1437,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   bottom: 4px;
 }
 .sidebar-edge-bar.is-mention {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 .sidebar-edge-bar:hover {
@@ -2318,7 +2330,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   min-height: 0;
   min-width: 0;
   border-left: 1px solid var(--lr-border);
-  background: var(--lr-panel);
+  background: var(--lr-panel-image, var(--lr-panel));
 }
 .member-panel-heading {
   display: flex;
@@ -2496,7 +2508,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
 .living-room-page {
   min-width: 0;
   color: var(--lr-text);
-  background: var(--lr-bg);
+  background: var(--lr-page, var(--lr-bg));
 }
 .living-room-topbar {
   min-height: 68px;
@@ -2534,7 +2546,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   border-radius: var(--lr-radius);
 }
 .living-room-primary {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
   border: 1px solid transparent;
 }
@@ -2785,7 +2797,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
     height: 18px;
     padding: 0 5px;
     border-radius: var(--lr-radius-full);
-    background: var(--lr-accent);
+    background: var(--lr-accent-image, var(--lr-accent));
     color: var(--lr-accent-ink);
     box-shadow: 0 0 0 2px var(--lr-bg);
     font: 700 11px / 1 var(--lr-font);

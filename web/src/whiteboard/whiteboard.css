@@ -3,7 +3,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  background: var(--lr-bg);
+  background: var(--lr-page, var(--lr-bg));
   container: whiteboard / inline-size;
 }
 .whiteboard-surface {
@@ -173,7 +173,7 @@
 /* A tapped button keeps the hover look on a phone; the tool in use has to
    stay the marked one. */
 .whiteboard-bar [aria-pressed="true"] {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 .whiteboard-swatch[aria-pressed="true"],

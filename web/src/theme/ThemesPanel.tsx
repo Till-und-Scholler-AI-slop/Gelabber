@@ -22,15 +22,24 @@ import {
   themeTitle,
 } from "./presets.ts";
 import {
+  canSave,
   COLOR_KEYS,
   contrastIssues,
+  firstGradient,
   fixContrast,
+  GRADIENT_ANGLES,
+  GRADIENT_FROM,
+  GRADIENT_KEYS,
   importTheme,
+  isHighContrast,
   MAX_IMPORT_BYTES,
   MAX_THEMES,
   randomColors,
   SIDEBAR_COLOR_KEYS,
+  withGradient,
   withSidebarColors,
+  type Gradient,
+  type GradientKey,
   type ThemeDefinition,
   type ThemeMode,
 } from "./model.ts";
@@ -198,6 +207,53 @@ export function ThemesPanel() {
         }
       />
     ) : null;
+  };
+  const gradientFields = (theme: ThemeDefinition, key: GradientKey) => {
+    const flat = isHighContrast(theme);
+    const gradient = flat ? undefined : theme.gradients?.[key];
+    const name = t(`color.${GRADIENT_FROM[key]}`);
+    const edit = (next: Gradient | null) =>
+      editDraft(withGradient(theme, key, next));
+    return (
+      <div key={key}>
+        <Switch
+          label={t(`gradient.${key}`)}
+          description={flat ? t("gradient.highContrast") : undefined}
+          disabled={flat}
+          checked={gradient !== undefined}
+          onChange={(e) =>
+            edit(e.target.checked ? firstGradient(theme, key) : null)
+          }
+        />
+        {gradient && (
+          <div className="theme-color-grid theme-more-colors">
+            <ColorField
+              name={t("gradient.to", { name })}
+              value={gradient.to}
+              onChange={(to) => edit({ ...gradient, to })}
+            />
+            <label>
+              {t("gradient.angle", { name })}
+              <Select
+                value={gradient.angle}
+                onChange={(e) =>
+                  edit({
+                    ...gradient,
+                    angle: Number(e.target.value) as Gradient["angle"],
+                  })
+                }
+              >
+                {GRADIENT_ANGLES.map((angle) => (
+                  <option key={angle} value={angle}>
+                    {t(`gradient.angle${angle}`)}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          </div>
+        )}
+      </div>
+    );
   };
   return (
     <div className="themes-panel">
@@ -435,6 +491,7 @@ export function ThemesPanel() {
                 {issues.map((issue) => (
                   <p key={issue}>{issue}</p>
                 ))}
+                {draft && !canSave(draft) && <p>{t("gradient.blocked")}</p>}
                 {draft && (
                   <Button
                     size="sm"
@@ -526,16 +583,17 @@ export function ThemesPanel() {
                   }
                 />
                 {draft.colors.sidebarText && (
-                  <div className="theme-color-grid theme-sidebar-colors">
+                  <div className="theme-color-grid theme-more-colors">
                     {SIDEBAR_COLOR_KEYS.map(colorField)}
                   </div>
                 )}
+                {GRADIENT_KEYS.map((key) => gradientFields(draft, key))}
               </fieldset>
               <div className="themes-actions">
                 <Button
                   variant="primary"
                   type="submit"
-                  disabled={blocked || !draft.name.trim()}
+                  disabled={blocked || !draft.name.trim() || !canSave(draft)}
                 >
                   {t("editor.save")}
                 </Button>
