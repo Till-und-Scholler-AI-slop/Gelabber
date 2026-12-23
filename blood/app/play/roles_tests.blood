@@ -1,0 +1,354 @@
+namespace app.play
+
+fn open_roles(width: i64) -> (Play, Roles) {
+    let s = sample()
+    let r = s.roles()
+    open_with(move s, move r, width)
+}
+
+fn open_with(move s: Sample, move r: Roles, width: i64) -> (Play, Roles) {
+    (Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/settings/roles", width, coarse: width < 720, ..begin_wide() }), move r)
+}
+
+fn Play.role(p: Play, id: model.Id<model.Role>) -> model.Role {
+    let server = p.app.s.core.server ?? model.Id<model.Server> { n: 0 }
+    p.app.s.core.role(server, id) ?? model.Role { id, server, name: "", flags: model.Flags.none() }
+}
+
+/// Presses a tab, also when something else on the screen has the same name.
+fn Play.tab(mut p: Play, name: str) { p.at(p.app.screen.root.find(.Tab, name), .Press, "") }
+
+fn Play.is_on(p: Play, name: str) -> bool { match p.app.screen.root.at(p.control(name)) { .Some(n) => n.has(view.CHECKED), .None => false } }
+
+test "SRV-099 a manager creates a role, and its name is checked before it is sent" {
+    let (p, _) = open_roles(1280)
+    p.press("Rolle erstellen")
+    p.type_into("Name", "moderation")
+    p.press("Erstellen")
+    assert p.hint("Name") == "Diesen Namen gibt es schon."
+    p.type_into("Name", "Besitzer")
+    p.press("Erstellen")
+    assert !p.hint("Name").is_empty()
+    p.type_into("Name", "Kochen")
+    p.press("Erstellen")
+    assert p.has("Kochen, 0 Mitglieder")
+    // The page shows the new role, so that it can be set up at once.
+    assert p.app.screen.root.find(.Tabs, "Kochen") != 0
+}
+
+test "SRV-100 a name and a description wait for the button, and can be reset" {
+    let (p, r) = open_roles(1280)
+    p.press("Musik, 0 Mitglieder")
+    p.type_into("Name", "Band")
+    p.type_into("Beschreibung", "Spielt am Freitag.")
+    assert p.says("Ungespeicherte Änderungen")
+    assert p.role(r.music).name == "Musik"
+    p.press("Zurücksetzen")
+    assert !p.says("Ungespeicherte Änderungen")
+    p.type_into("Name", "Moderation")
+    p.press("Speichern")
+    assert p.hint("Name") == "Diesen Namen gibt es schon."
+    p.type_into("Name", "Band")
+    p.type_into("Beschreibung", "Spielt am Freitag.")
+    p.press("Speichern")
+    assert !p.says("Ungespeicherte Änderungen")
+    assert p.role(r.music).name == "Band" && p.role(r.music).about == "Spielt am Freitag."
+}
+
+test "SRV-101 a colour is chosen at once, and the second one is never the first" {
+    let (p, r) = open_roles(1280)
+    p.press("Musik, 0 Mitglieder")
+    p.press("Violett")
+    assert p.role(r.music).colour == 5 && p.role(r.music).second == 0
+    let second = p.app.screen.root.find(.Group, "Zweite Farbe")
+    assert second != 0
+    let group = p.app.screen.root.at(second) ?? view.Node.gone()
+    assert group.find(.Radio, "Violett") == 0
+    assert p.act(group.find(.Radio, "Grün"), .Press, "")
+    assert p.role(r.music).colour == 5 && p.role(r.music).second == 3
+    p.press("Keine Farbe")
+    assert p.role(r.music).colour == 0 && p.role(r.music).second == 0
+}
+
+test "SRV-106 a switch gives a right at once and says that it was saved" {
+    let (p, r) = open_roles(1280)
+    p.press("Musik, 0 Mitglieder")
+    p.press("Rechte")
+    p.press("Nachrichten anheften")
+    assert p.role(r.music).flags.has(.PinMessages)
+    assert p.is_on("Nachrichten anheften")
+    assert p.says("Gespeichert")
+    p.wait(2_100)
+    assert !p.says("Gespeichert")
+}
+
+test "SRV-106 a refused switch goes back and says why" {
+    let (p, r) = open_roles(1280)
+    p.press("Musik, 0 Mitglieder")
+    p.press("Rechte")
+    p.fake.refuse = .Some(.Denied(.Rank))
+    p.press("Nachrichten anheften")
+    assert !p.role(r.music).flags.has(.PinMessages)
+    assert !p.is_on("Nachrichten anheften")
+    assert p.says(lang.refusal(.German, .Denied(.Rank)))
+}
+
+test "SRV-105 a role with a right cannot be offered for picking, and says why" {
+    let (p, r) = open_roles(1280)
+    p.press("Moderation, 1 Mitglied")
+    p.press_disabled("Mitglieder können diese Rolle selbst wählen")
+    p.press("Musik, 0 Mitglieder")
+    p.press("Mitglieder können diese Rolle selbst wählen")
+    assert p.role(r.music).self_assignable
+    p.press("Rechte")
+    p.press_disabled("Sprechen")
+}
+
+test "a right with consequences asks first, and every change can be taken back for ten seconds" {
+    let (p, r) = open_roles(1280)
+    p.press("Alle Mitglieder, 5 Mitglieder")
+    p.press("Kanäle sehen")
+    assert p.says("Mitglieder ohne eine Rolle mit „Kanäle sehen“")
+    p.press("Abbrechen")
+    assert p.is_on("Kanäle sehen")
+    p.press("Kanäle sehen")
+    p.press("Ausschalten")
+    assert !p.is_on("Kanäle sehen")
+    p.press("Rückgängig")
+    assert p.is_on("Kanäle sehen")
+
+    p.press("Musik, 0 Mitglieder")
+    p.press("Rechte")
+    p.press("Administrator")
+    assert p.says("„Musik“ zum Administrator machen?")
+    p.press("Administrator geben")
+    assert p.role(r.music).flags.has(.Administrator)
+    assert p.has("Rückgängig")
+    p.wait(10_100)
+    assert !p.has("Rückgängig")
+}
+
+test "SRV-108 a copy of a role stands below it and opens" {
+    let (p, r) = open_roles(1280)
+    p.press("Mehr zu „Spielleitung“")
+    p.press("Duplizieren")
+    let roles = app.roles.roles_of(p.app.s.core)
+    assert roles[1].id == r.games && roles[2].name == "Spielleitung 2"
+    assert p.app.screen.root.find(.Tabs, "Spielleitung 2") != 0
+}
+
+test "SRV-109 deleting a role asks first and leaves the page with what every member may do" {
+    let (p, _) = open_roles(1280)
+    p.press("Musik, 0 Mitglieder")
+    p.press("Mehr zu „Musik“")
+    p.press("Rolle löschen")
+    assert p.has("Musik, 0 Mitglieder")
+    p.press("Löschen")
+    assert !p.has("Musik, 0 Mitglieder")
+    assert p.says("Was hier an ist, darf jedes Mitglied")
+}
+
+fn Play.order(p: Play) -> str {
+    let out: Vec<str> = []
+    for r in app.roles.roles_of(p.app.s.core) { out.push(r.name.clone()) }
+    std.text.join(out, " ")
+}
+
+test "SRV-110 roles move by the menu, by the keyboard and by dragging" {
+    let (p, r) = open_roles(1280)
+    p.press("Mehr zu „Musik“")
+    p.press("Nach oben")
+    assert p.order() == "Moderation Musik Spielleitung Neuigkeiten"
+    p.at(p.control("Musik, 0 Mitglieder"), .Nudge, "1")
+    assert p.order() == "Moderation Spielleitung Musik Neuigkeiten"
+    p.at(p.control("Moderation, 1 Mitglied"), .Drop, "role:${r.news.n} before")
+    assert p.order() == "Neuigkeiten Moderation Spielleitung Musik"
+}
+
+test "SRV-112 several members get a role at once and lose it again" {
+    for width in [1280i64, 390i64] {
+        let (p, r) = open_roles(width)
+        p.press("Musik, 0 Mitglieder")
+        p.tab("Mitglieder")
+        p.press("Mitglieder hinzufügen")
+        assert !p.has("Rafi")
+        p.type_into("Mitglieder suchen", "ADA")
+        assert !p.has("Till")
+        p.press("Ada")
+        p.type_into("Mitglieder suchen", "")
+        p.press("Till")
+        p.press("2 hinzufügen")
+        assert app.roles.holders(p.app.s.core, r.music).len() == 2
+        p.press("Ada")
+        p.press("Till")
+        p.press("2 entfernen")
+        assert app.roles.holders(p.app.s.core, r.music).is_empty()
+        assert p.says("Noch niemand hat diese Rolle.")
+    }
+}
+
+test "SRV-113 the page of a role says what its holders see, write and speak in" {
+    let (p, _) = open_roles(1280)
+    p.press("Spielleitung, 2 Mitglieder")
+    p.press("Sichtbarkeit")
+    let words = p.app.screen.root.words()
+    assert words.contains("leitungSchaltet freiLiest nur")
+    assert words.contains("pläneSiehtDarf schreiben")
+    assert words.contains("BühneSiehtHört nur zu")
+    p.press("Musik, 0 Mitglieder")
+    let other = p.app.screen.root.words()
+    assert !other.contains("leitungSchaltet frei")
+    assert other.contains("BühneSiehtDarf sprechen")
+}
+
+test "SRV-114 looking at the server as a role shows its channels and lets nothing happen" {
+    let (p, r) = open_roles(1280)
+    p.app.s.core.view_as(p.app.s.core.server ?? model.Id<model.Server> { n: 0 }, r.music)
+    p.tell(.Timer { tag: "" })
+    assert p.says("Du siehst den Server als „Musik“.")
+    assert !p.has("leitung")
+    assert p.has("pläne")
+    let before = p.fake.messages.len()
+    p.app.s.core.ask(.Message(.Send { key: "x", room: r.rest, text: "Hallo" }))
+    p.tell(.Timer { tag: "" })
+    assert p.fake.messages.len() == before
+    assert !p.app.s.core.may(r.rest, .Write(rights.Letter {}))
+    p.press("Beenden")
+    assert p.has("leitung")
+    assert !p.says("Du siehst den Server als")
+
+    // It ends by itself with the role.
+    p.app.s.core.view_as(p.app.s.core.server ?? model.Id<model.Server> { n: 0 }, r.music)
+    let me = p.app.s.core.me
+    let _ = p.fake.role(me, .Delete { server: p.app.s.core.server ?? model.Id<model.Server> { n: 0 }, role: r.music })?
+    p.tell(.Timer { tag: "" })
+    assert p.app.s.core.viewed_as.is_none()
+    assert p.has("leitung")
+}
+
+test "the page of the roles names every control and draws only icons that exist" {
+    for width in [1280i64, 390i64] {
+        for tab in ["Anzeige", "Rechte", "Mitglieder, 2", "Sichtbarkeit"] {
+            let (p, _) = open_roles(width)
+            p.press("Spielleitung, 2 Mitglieder")
+            p.press(tab)
+            assert p.app.screen.root.unnamed() == []
+            assert strange_icons(p.app.screen.root) == []
+        }
+    }
+}
+
+test "a typed name is not lost by opening another role" {
+    for width in [1280i64, 390i64] {
+        let (p, r) = open_roles(width)
+        p.press("Musik, 0 Mitglieder")
+        p.type_into("Name", "Band")
+        if width == 390 { p.press("Zurück") } else { p.press("Moderation, 1 Mitglied") }
+        p.tell(.Timer { tag: "" })
+        assert p.says("Änderungen verwerfen?")
+        p.press("Verwerfen")
+        assert p.role(r.music).name == "Musik"
+        assert !p.says("Ungespeicherte Änderungen")
+    }
+}
+
+fn Play.draws_access(mut p: Play, room: model.Id<model.Room>) {
+    let server = p.app.s.core.server ?? model.Id<model.Server> { n: 0 }
+    p.app.s.core.go(.Settings { of: .Room { server, room }, section: "access" })
+    p.tell(.Timer { tag: "" })
+}
+
+test "SRV-062 a manager limits who sees a channel, and nothing applies before it is saved" {
+    for width in [1280i64, 390i64] {
+        let (p, r) = open_roles(width)
+        let plans = p.room("pläne")
+        p.draws_access(plans)
+        assert p.says("Das sehen 5 Mitglieder")
+        p.in_group("Wer sieht den Kanal", "Nur bestimmte")
+        assert p.says("Ohne Auswahl sind es nur der Inhaber und Administratoren.")
+        assert p.says("Das sieht 1 Mitglied")
+        p.press("Hinzufügen")
+        p.type_into("Rollen und Mitglieder suchen", "spiel")
+        assert !p.has("Musik")
+        p.press("Spielleitung")
+        p.type_into("Rollen und Mitglieder suchen", "ada")
+        p.press("Ada")
+        assert p.says("Das sehen 4 Mitglieder")
+        assert p.app.s.core.room_at(plans) is .Some(x) && x.seen_by.is_none()
+        p.press("Speichern")
+        assert p.app.s.core.room_at(plans) is .Some(y) && y.seen_by is .Some(a) && a.roles == [r.games].to_vec() && a.people.len() == 1
+        assert !p.says("Ungespeicherte Änderungen")
+        p.press("Ada entfernen")
+        p.press("Zurücksetzen")
+        assert p.has("Ada entfernen")
+        assert p.app.screen.root.unnamed() == []
+    }
+}
+
+test "SRV-064 writing in a channel is limited to roles, and members cannot be chosen for it" {
+    let (p, r) = open_roles(1280)
+    let plans = p.room("pläne")
+    p.draws_access(plans)
+    p.in_group("Wer schreibt", "Nur bestimmte")
+    p.press("Hinzufügen")
+    assert !p.has("Ada")
+    p.press("Moderation")
+    p.press("Speichern")
+    assert p.app.s.core.room_at(plans) is .Some(x) && x.used_by is .Some(a) && a.roles == [r.moderation].to_vec()
+    // The owner still writes there.
+    assert p.app.s.core.may(plans, .Write(rights.Letter {}))
+}
+
+fn Play.room(p: Play, name: str) -> model.Id<model.Room> {
+    for r in p.app.s.core.rooms { if r.name == name { return r.id } }
+    model.Id<model.Room> { n: 0 }
+}
+
+/// Presses a choice of the group with this name.
+fn Play.in_group(mut p: Play, group: str, choice: str) {
+    let id = p.app.screen.root.find(.Group, group)
+    assert id != 0
+    let g = p.app.screen.root.at(id) ?? view.Node.gone()
+    p.at(g.find(.Radio, choice), .Press, "")
+}
+
+fn Play.watchers(p: Play, room: model.Id<model.Room>, seen_by: Option<model.Admits>) -> Vec<model.Id<model.User>> {
+    let .Some(r) = p.app.s.core.room_at(room) else { return [] }
+    app.roles.who_sees(p.app.s.core, model.Room { seen_by: seen_by.clone(), ..r })
+}
+
+test "SRV-063 the page of a channel lists who sees it, the owner and the administrators first" {
+    let s = sample()
+    let r = s.roles()
+    for i in 0..12 {
+        let guest = s.fake.add_person("Aaron ${i + 10}", "gast$i")
+        s.fake.join(guest, s.sofa)
+    }
+    let _ = s.role("Leitung", [.Allow { flag: .Administrator, on: true }], [s.till])
+    let (p, _) = open_with(move s, r.clone(), 1280)
+    let plans = p.room("pläne")
+    p.draws_access(plans)
+    let seen = p.watchers(plans, .None)
+    assert seen.len() == 17 && seen[0] == p.app.s.core.me && seen[1] == p.fake.person("till")
+    assert p.app.s.core.person(seen[2]) == "Aaron 10"
+    assert p.says("Das sehen 17 Mitglieder") && p.says("und 5 weitere")
+    p.in_group("Wer sieht den Kanal", "Nur bestimmte")
+    assert p.says("Das sehen 2 Mitglieder")
+    p.press("Hinzufügen")
+    p.press("Spielleitung")
+    // Mira and Till hold the role, and Till sees everything anyway.
+    assert p.says("Das sehen 3 Mitglieder")
+}
+
+test "SRV-101 SRV-102 a name in a conversation has the colour and the icon of the highest role that has one" {
+    let (p, r) = open_roles(1280)
+    let mira = p.fake.person("mira")
+    // Mira moderates and leads the games: the first gives the colour, the second the icon.
+    assert p.app.s.core.tint(mira) == kit.Tint { first: 2, second: 0, icon: "🎲" }
+    assert p.app.s.core.tint(p.fake.person("till")) == kit.Tint { first: 3, second: 10, icon: "🎲" }
+    assert p.app.s.core.tint(p.fake.person("ada")) == kit.Tint {}
+    p.app.s.core.go(.Room { server: p.app.s.core.server ?? model.Id<model.Server> { n: 0 }, room: p.room("allgemein") })
+    p.tell(.Timer { tag: "" })
+    assert p.app.screen.root.find(.Heading, "Till 🎲") != 0 && p.app.screen.root.find(.Heading, "Ada") != 0
+    assert r.games != r.moderation
+}

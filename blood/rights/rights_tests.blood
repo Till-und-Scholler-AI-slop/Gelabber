@@ -408,11 +408,12 @@ test "moderating needs the right, a higher rank and somebody else" {
 
 test "clearing out inactive members spares bots, equals, the owner and, unless asked, roles" {
     let mod = a_member(3, [12])
-    assert mod.may_prune(a_member(2, []), false, NOW)
-    assert !mod.may_prune(a_member(2, [13]), false, NOW) && mod.may_prune(a_member(2, [13]), true, NOW)
-    assert !mod.may_prune(a_member(2, [11]), true, NOW) && !mod.may_prune(mod, true, NOW)
-    assert !mod.may_prune(a_member(1, []), true, NOW)
-    assert !mod.may_prune(a_server().member(MemberFacts { bot: true, ..a_facts(9, []) }), true, NOW)
+    let s = a_server()
+    assert s.may_prune(mod, a_member(2, []), false, NOW)
+    assert !s.may_prune(mod, a_member(2, [13]), false, NOW) && s.may_prune(mod, a_member(2, [13]), true, NOW)
+    assert !s.may_prune(mod, a_member(2, [11]), true, NOW) && !s.may_prune(mod, mod, true, NOW)
+    assert !s.may_prune(mod, a_member(1, []), true, NOW)
+    assert !s.may_prune(mod, a_server().member(MemberFacts { bot: true, ..a_facts(9, []) }), true, NOW)
 }
 
 test "each part of managing a server has its right" {

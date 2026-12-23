@@ -111,8 +111,12 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), laws: 0, rules: Map.new(), stale: [], seats: Seats {}, meters: Meters.new(), setup: Map.new(), proxy_silent: false, legal: Map.new(), notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
-        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None, last_id: 0, kept_id: 0, touched: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new()
+        laws: 0, rules: Map.new(), stale: [], setup: Map.new(), proxy_silent: false, legal: Map.new()
+        meters: Meters.new(), notes: [], seats: Seats {}
+        sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
+        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
+        last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w

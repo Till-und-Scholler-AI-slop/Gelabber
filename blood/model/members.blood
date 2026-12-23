@@ -1,0 +1,141 @@
+/// What people do with their own membership, and moderators with that of others.
+namespace model
+
+pub const MEMBERS_AT_ONCE: u64 = 50
+pub const SERVER_ABOUT_MOST: u64 = 300
+pub const PRONOUNS_MOST: u64 = 40
+pub const BLOCKED_WORDS_MOST: u64 = 100
+pub const BLOCKED_WORD_MOST: u64 = 32
+
+priv const MINUTE: i64 = 60_000
+priv const HOUR: i64 = 3_600_000
+priv const DAY: i64 = 86_400_000
+
+/// What a moderator can choose from. Zero is "off" or "nothing" where that is a choice.
+pub const TIMEOUTS: [i64; 6] = [MINUTE, 5 * MINUTE, 10 * MINUTE, HOUR, DAY, 7 * DAY]
+pub const WAITS: [i64; 5] = [0, 5 * MINUTE, 10 * MINUTE, HOUR, DAY]
+pub const ACCOUNT_AGES: [i64; 3] = [0, DAY, 7 * DAY]
+pub const WIPES: [i64; 4] = [0, HOUR, DAY, 7 * DAY]
+/// Zero lasts until somebody ends it.
+pub const PAUSES: [i64; 4] = [HOUR, 6 * HOUR, DAY, 0]
+pub const PRUNES: [i64; 3] = [7 * DAY, 30 * DAY, 90 * DAY]
+pub const MENTIONS_LEAST: i64 = 5
+pub const MENTIONS_MOST: i64 = 100
+
+/// Refuses what no menu offers.
+pub fn check_choice(offered: [i64], x: i64) fails { Refusal } {
+    for o in offered { if o == x { return } }
+    fail .Bad { field: .Choice, why: .Wrong }
+}
+
+/// How somebody became a member. For moderators only.
+@derive(Eq, Show, std.Json)
+pub enum Came {
+    /// From before this was kept.
+    Unknown
+    Founder
+    /// The one who made the link, as long as they have an account.
+    Link { code: str, by: Option<Id<User>> }
+    Directory
+    Asked
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CameIn { user: Id<User>, came: Came }
+
+@derive(Eq, Show, std.Json)
+pub struct Ban {
+    user: Id<User>
+    by: Id<User>
+    at_ms: i64
+    reason: str
+}
+
+/// What somebody shows on one server in place of their account's.
+@derive(Eq, Show, std.Json)
+pub struct Member.Card { about: str = "", pronouns: str = "", banner: Option<Id<File>> = .None }
+
+@derive(Eq, Show, std.Json)
+pub enum Member.Command {
+    /// The person's own name on a server. Empty goes back to that of the account.
+    Name { server: Id<Server>, name: str }
+    Card { server: Id<Server>, card: Member.Card }
+    ReadCard { server: Id<Server>, user: Id<User> }
+
+    ResetName { server: Id<Server>, user: Id<User> }
+    Remove { server: Id<Server>, users: Vec<Id<User>>, reason: str }
+    /// Also people who are no members. What they wrote in the last `wipe_ms` goes too.
+    Ban { server: Id<Server>, users: Vec<Id<User>>, reason: str, wipe_ms: i64 }
+    LiftBan { server: Id<Server>, user: Id<User> }
+    Bans { server: Id<Server> }
+    /// Zero ends a timeout early.
+    TimeOut { server: Id<Server>, user: Id<User>, for_ms: i64, reason: str }
+    /// How everybody came in.
+    Came { server: Id<Server> }
+    /// Those who did nothing for so long. `really` removes them, without it they are only counted.
+    Prune { server: Id<Server>, idle_ms: i64, with_roles: bool, really: bool }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Member.Reply {
+    Card(Member.Card)
+    /// Those it was not done to, because they stand too high.
+    Spared(Vec<Id<User>>)
+    /// `people` are the banned ones and those who banned them.
+    Bans { bans: Vec<Ban>, people: Vec<User> }
+    Came(Vec<CameIn>)
+    Pruned(u64)
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Safety.Command {
+    Set { server: Id<Server>, wait_ms: i64, account_age_ms: i64, mentions_most: i64 }
+    /// Words that no name on the server may hold. Only managers and moderators see them.
+    Words { server: Id<Server> }
+    SetWords { server: Id<Server>, words: Vec<str> }
+    /// Nobody comes in for a while.
+    Pause { server: Id<Server>, for_ms: i64, talks: bool }
+    Resume { server: Id<Server> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Safety.Reply { Words(Vec<str>) }
+
+/// Whether joins are paused now.
+pub fn Safety.is_paused(s: Safety, now_ms: i64) -> bool { s.paused_until_ms > now_ms }
+
+/// Small letters, each word once, none empty.
+pub fn Safety.clean_words(words: Vec<str>) -> Vec<str> fails { Refusal } {
+    let out: Vec<str> = []
+    for w in words {
+        let one = std.text.lower(w.trim())
+        if one.is_empty() || out.contains(one) { continue }
+        check_line(.Word, one, BLOCKED_WORD_MOST)?
+        out.push(one)
+    }
+    if out.len() > BLOCKED_WORDS_MOST { fail .Bad { field: .Word, why: .Long } }
+    out
+}
+
+/// Whether a name holds one of these words, whatever the case, also inside a longer word.
+pub fn Safety.blocks(words: Vec<str>, name: str) -> bool {
+    let small = std.text.lower(name)
+    for w in words { if small.contains(w) { return true } }
+    false
+}
+
+/// A name for one server. Empty is none.
+pub fn Member.clean_name(name: str) -> Option<str> fails { Refusal } {
+    let out = name.trim().clone()
+    if out.is_empty() { return .None }
+    check_line(.Name, out, NICKNAME_MOST)?
+    let small = std.text.lower(out)
+    // An operator of the installation carries this mark, and nobody else may.
+    if small.ends_with("(operator)") || small.ends_with("(betreiber)") { fail .Bad { field: .Name, why: .Taken } }
+    .Some(out)
+}
+
+pub fn Member.Card.clean(c: Member.Card) -> Member.Card fails { Refusal } {
+    let about = clean_text(c.about, SERVER_ABOUT_MOST)?
+    Member.Card { about, pronouns: clean_line(.Pronouns, c.pronouns, PRONOUNS_MOST)?, banner: c.banner }
+}

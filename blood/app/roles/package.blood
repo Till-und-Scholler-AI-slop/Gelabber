@@ -1,0 +1,13 @@
+/// The roles of a server: their page in the settings, who sees and uses a channel, the look at a server
+/// as the holder of a role, and the step in which members pick roles.
+Package {
+    name: "app.roles"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

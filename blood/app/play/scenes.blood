@@ -79,6 +79,33 @@ pub fn scenes() -> Vec<str> {
         "operator-feedback"
         "operator-entry"
         "operator-config"
+        "roles"
+        "roles-look"
+        "roles-rights"
+        "roles-members"
+        "roles-rooms"
+        "roles-add"
+        "roles-pick"
+        "roles-view"
+        "access"
+        "mod-members"
+        "mod-ticked"
+        "mod-menu"
+        "mod-ban"
+        "mod-timeout"
+        "mod-prune"
+        "mod-bans"
+        "mod-safety"
+        "mod-pause"
+        "mod-audit"
+        "report"
+        "report-flag"
+        "flags"
+        "flags-none"
+        "notices"
+        "server-menu"
+        "held"
+        "held-list"
         "unread"
     ]
 }
@@ -140,6 +167,19 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "official" { officials(mut s.fake) }
     if name.starts_with("feedback") || name.starts_with("operator") { busy_office(mut s.fake, name) }
     let code = if name == "join-card" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
+    if name.starts_with("roles") { let _ = s.roles() }
+    if name == "flags" || name == "notices" || name == "server-menu" { let _ = s.reported() }
+    if name == "held" {
+        let _ = s.moderation()
+        s.fake.me = .Some(s.fake.person("lea"))
+    }
+    if name == "held-list" {
+        let r = s.roles()
+        let _ = try s.fake.role(s.rafi, .Access { room: s.general, seen_by: .None, used_by: .Some(model.Admits { roles: [r.moderation, r.news] }) })
+        s.fake.me = .Some(s.till)
+    }
+    let limited = if name == "access" { s.roles().rest } else { s.plans }
+    if name.starts_with("mod-") { let _ = s.moderation() }
     let steps: Vec<Step> = match name {
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
         "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]
@@ -171,13 +211,40 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "call-person" => [.Press { name: "Mira Lang: Lautstärke und mehr" }]
         "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
         "call-test" => [.Press { name: "Mikrofon testen" }]
+        "roles-look" => [.Press { name: "Spielleitung, 2 Mitglieder" }]
+        "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
+        "roles-members" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Mitglieder, 2" }]
+        "roles-rooms" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Sichtbarkeit" }]
+        "roles-add" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Mitglieder, 1" }, .Press { name: "Mitglieder hinzufügen" }, .Press { name: "Till" }]
+        "roles-view" => [.Press { name: "Mehr zu „Spielleitung“" }, .Press { name: "Als diese Rolle ansehen" }]
+        "access" => [.Press { name: "Hinzufügen" }]
+        "mod-ticked" => [.Press { name: "Till auswählen" }, .Press { name: "Zugfahrerin auswählen" }]
+        "mod-menu" => [.Press { name: "Aktionen für Till" }]
+        "mod-ban" => [.Press { name: "Aktionen für Till" }, .Press { name: "Sperren …" }]
+        "mod-timeout" => [.Press { name: "Aktionen für Till" }, .Press { name: "Auszeit geben …" }]
+        "mod-prune" => [.Press { name: "Inaktive entfernen" }]
+        "mod-pause" => [.Press { name: "Beitritte pausieren …" }]
+        "report" => [.Menu { on: "Zug ab Hauptbahnhof" }, .Press { name: "Melden …" }]
+        "report-flag" => [.Menu { on: "Zug ab Hauptbahnhof" }, .Press { name: "An Moderation melden …" }, .Press { name: "Sonstiges" }, .Press { name: "Melden" }]
+        "server-menu" => [.Press { name: "Servermenü" }]
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
-    let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "finder", "finder-none", "no-server", "invite", "join", "join-card"]
+    let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "finder", "finder-none", "no-server", "invite", "join", "join-card", "server-menu"]
     let phone = b.width < 720
     let entry = if s.fake.feedback.len() > 1 { s.fake.feedback[1].id.n } else { 0 }
-    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: name == "app-offer", path: address(name, entry), ..b.clone() })
+    let home = "/s/${s.sofa.n}"
+    let path = match name {
+        "access" => "$home/c/${limited.n}/settings/access"
+        "mod-members" | "mod-ticked" | "mod-menu" | "mod-ban" | "mod-timeout" | "mod-prune" => "$home/settings/members"
+        "mod-bans" => "$home/settings/bans"
+        "mod-safety" | "mod-pause" => "$home/settings/safety"
+        "flags" | "flags-none" => "$home/settings/flags"
+        "mod-audit" => "$home/settings/audit"
+        "roles-pick" => "/"
+        _ => if name.starts_with("roles") { "$home/settings/roles" } else { address(name, entry) }
+    }
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: name == "app-offer", path, ..b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && !name.starts_with("call") && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
     if name.starts_with("call") && name != "call-test" {
         p.press(if name == "call-many" { "Wohnzimmer, 10/12" } else { "Wohnzimmer" })

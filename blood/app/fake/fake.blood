@@ -47,6 +47,17 @@ pub struct Fake {
     reactions: Vec<(model.Id<model.Message>, str, model.Id<model.User>)> = []
     /// How many people `@everyone` would call.
     crowd: i64 = 4
+    bans: Vec<(model.Id<model.Server>, model.Ban)> = []
+    came: Vec<(model.Id<model.Server>, model.CameIn)> = []
+    /// Members who did nothing for a long time.
+    idle: Vec<model.Id<model.User>> = []
+    words: Vec<(model.Id<model.Server>, Vec<str>)> = []
+    /// What was done on the servers, the newest last.
+    audit: Vec<(model.Id<model.Server>, model.Audit)> = []
+    /// Reports to the operator as they came.
+    reports: Vec<model.Report.Command> = []
+    flags: Vec<(model.Id<model.Server>, model.Report.Flag)> = []
+    notices: Vec<model.Report.Notice> = []
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
@@ -413,7 +424,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     for i in 0..f.servers.len() {
         if !f.members[i].members.any({ m => m.user == me }) { continue }
         mine.push(f.servers[i].clone())
-        members.push(f.members[i].clone())
+        members.push(model.Server.Members { server: f.servers[i].id, members: f.members[i].members.clone(), holds: f.told_holds(i) })
         boards.push(f.boards[i].clone())
         for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
@@ -430,6 +441,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
 fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal } {
     let key = match c {
         .Server(.Create { key, .. } | .AddRoom { key, .. }) => key.clone()
+        .Role(.Add { key, .. } | .Copy { key, .. }) => key.clone()
         .Invite(.Make { key, .. }) => key.clone()
         .Contact(.Feedback(.Send { key, .. })) => key.clone()
         .Message(.Send { key, .. } | .Forward { key, .. }) => key.clone()
@@ -469,9 +481,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             for i in 0..f.servers.len() {
                 if f.servers[i].id != server { continue }
                 if f.servers[i].owner == me { fail .Denied(.TheOwner) }
-                let rest = std.mem.replace(mut f.members[i].members, [])
-                rest.retain { m => m.user != me }
-                f.members[i].members = move rest
+                let at = f.members[i].members.find_index({ m => m.user == me }) ?? fail model.Refusal.Missing
+                let _ = try f.members[i].members.remove(at)
                 f.tell(.Server(.Left(server)))
                 return .Done
             }
@@ -500,6 +511,11 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             .Done
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
+        .Role(r) => f.role(me, r)?
+        .Audit(.Read { server, by, kind, before }) => f.read_log(me, server, by, kind, before)?
+        .Member(x) => f.member(me, x)?
+        .Safety(x) => f.safety(me, x)?
+        .Report(x) => f.report(me, x)?
         .Notify(x) => f.notify(me, x)?
         .Search(.Find(q)) => .Search(f.find(q)?)
         .Message(.Forward { key, id, room }) => {
@@ -632,4 +648,10 @@ fn Fake.card(f: Fake, me: model.Id<model.User>, code: str) -> model.Invite.Card 
         }
     }
     fail .Missing
+}
+
+/// The person with this username, who must be there.
+pub fn Fake.person(f: Fake, username: str) -> model.Id<model.User> {
+    for u in f.people { if u.user.username == username { return u.user.id } }
+    model.Id<model.User> { n: 0 }
 }
