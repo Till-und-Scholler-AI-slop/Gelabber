@@ -74,6 +74,7 @@ pub fn tables() -> store.Tables {
             ) WITHOUT ROWID;
             CREATE INDEX timeouts_user ON timeouts(user);
             """
+            "ALTER TABLE people ADD COLUMN state INTEGER NOT NULL DEFAULT 0;"
             """
             ALTER TABLE rooms ADD COLUMN most INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE rooms ADD COLUMN quality INTEGER NOT NULL DEFAULT 128000;
@@ -147,7 +148,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     w.servers = Map.new()
     w.rooms = Map.new()
     w.rules = Map.new()
-    for u in move sql"SELECT id, name, username, picture, bot FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
+    for u in move sql"SELECT id, name, username, picture, bot, state FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
     for s in move sql"SELECT id, name, owner, picture FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, empty(s)) }
     for b in sql"SELECT server, base, wait_ms, account_age_ms, mentions_most, paused_until_ms, talks_paused, has_rules, closed, away, away_after FROM boards".query_as<BoardRow>()? {
         let safety = model.Safety {
@@ -213,7 +214,7 @@ priv fn World.is_bot(w: World, user: model.Id<model.User>) -> bool {
 
 /// Adds a person or changes what others see of them. A username in use fails with `UniqueViolation`.
 pub fn World.put_person(mut w: World, u: model.User) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO people(id, name, username, picture, bot) VALUES(${u.id}, ${u.name}, ${u.username}, ${u.picture}, ${u.bot}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture".exec()?
+    let _ = sql"INSERT INTO people(id, name, username, picture, bot, state) VALUES(${u.id}, ${u.name}, ${u.username}, ${u.picture}, ${u.bot}, ${u.state}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture, state = excluded.state".exec()?
     w.touched = true
     w.people.insert(u.id, u.clone())
 }
