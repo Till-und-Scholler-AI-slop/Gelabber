@@ -53,7 +53,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
         }
         .Typing { room } => {
             let _ = srv.live.need_room(w, who, room, .Write(rights.Letter {}))?
-            w.tell_now(.Room(room), .Message(.Typing { room, user: who.user, for_ms: w.settings.typing_ms }))
+            w.tell_now(.Room(room), .Message(.Typing { room, user: who.user, for_ms: w.number(.TypingSeconds) * 1000 }))
         }
     }
     .Yes(.Done)

@@ -1,0 +1,77 @@
+/// What the operators of a server and its people say to each other.
+namespace model
+
+pub const NOTICE_MOST: u64 = 500
+pub const OFFICIAL_MOST: u64 = 2000
+/// Older official messages are not shown.
+pub const OFFICIAL_PAGE: i64 = 100
+
+/// Stands above the app for everybody who is signed in. A changed one is a new one, so whoever closed the
+/// old one sees it.
+@derive(Eq, Show, std.Json)
+pub struct Notice {
+    id: Id<Notice>
+    kind: Notice.Kind
+    german: str
+    english: str
+    starts_ms: Option<i64> = .None
+    ends_ms: Option<i64> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Notice.Kind { Maintenance, Outage }
+
+/// A message in the name of the server. Its reader never learns which operator wrote it.
+@derive(Eq, Show, std.Json)
+pub struct Official { id: Id<Official>, text: str, made_ms: i64 }
+
+/// The part of the first picture that shows what operators have to say.
+@derive(Eq, Show, std.Json)
+pub struct Contact.Start {
+    /// The name of this server in official messages: its host.
+    instance: str = ""
+    /// Where to turn to: an address or a link. Empty: the imprint has to do.
+    reach: str = ""
+    notice: Option<Notice> = .None
+    /// The newest official message, for the list of conversations.
+    official: Option<Official> = .None
+    /// How many of them this person has not seen.
+    unread: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Contact.Command {
+    /// All official messages, oldest first.
+    Official
+    OfficialSeen
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Contact.Reply { Official(Vec<Official>) }
+
+@derive(Eq, Show, std.Json)
+pub enum Contact.Event {
+    /// None: it is over.
+    Notice(Option<Notice>)
+    Official(Official)
+    /// On another device of the same person.
+    OfficialSeen
+    Reach(str)
+}
+
+pub fn Notice.over(n: Notice, now_ms: i64) -> bool { match n.ends_ms { .Some(end) => end <= now_ms, .None => false } }
+
+/// As it is stored. Both languages have to be there, and an end lies ahead.
+pub fn Notice.clean(n: Notice, now_ms: i64) -> Notice fails { Refusal } {
+    let german = clean_text(n.german, NOTICE_MOST)?
+    let english = clean_text(n.english, NOTICE_MOST)?
+    if german.is_empty() || english.is_empty() { fail .Bad { field: .Text, why: .Empty } }
+    if n.over(now_ms) || (n.starts_ms is .Some(start) && n.ends_ms is .Some(end) && end <= start) { fail .Bad { field: .End, why: .Wrong } }
+    Notice { german, english, ..n }
+}
+
+pub fn Official.clean(text: str) -> str fails { Refusal } {
+    let out = clean_text(text, OFFICIAL_MOST)?
+    if out.is_empty() { fail .Bad { field: .Text, why: .Empty } }
+    out
+}

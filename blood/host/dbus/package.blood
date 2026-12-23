@@ -1,0 +1,6 @@
+/// D-Bus, the way programs of a Linux desktop talk: messages as bytes, and a connection to the bus of
+/// the session. The messages are plain functions and are tested on every system.
+Package {
+    name: "host.dbus"
+    caps: [.Clock, .Net]
+}
