@@ -1,0 +1,19 @@
+/// Files, pictures, sound and films in conversations.
+namespace lang.files
+
+pub fn problem(l: model.Language, p: model.File.Problem) -> str {
+    match p {
+        .Empty => lang.Text { de: "Die Datei ist leer.", en: "The file is empty." }.to(l)
+        .TooLarge { most } => match l { .German => "Die Datei ist zu groß. Höchstens ${lang.size(l, most)}.", .English => "The file is too large. At most ${lang.size(l, most)}." }
+        .TooLargeTogether { most } => match l {
+            .German => "Die Dateien sind zusammen zu groß. Höchstens ${lang.size(l, most)} pro Nachricht."
+            .English => "The files are too large together. At most ${lang.size(l, most)} per message."
+        }
+        .TooManyPoints => lang.Text { de: "Das Bild ist zu groß. Höchstens 16.384 Pixel pro Seite und 67 Millionen insgesamt.", en: "The picture is too large. At most 16,384 pixels per side and 67 million in total." }.to(l)
+        .NotWhatItSays => lang.Text { de: "Der Inhalt der Datei passt nicht zu ihrem Typ, oder sie ist beschädigt.", en: "The content of the file does not match its type, or it is damaged." }.to(l)
+        .UsedUp { .. } => lang.Text { de: "Dein Tageslimit für Uploads ist aufgebraucht. Es beginnt um Mitternacht (UTC) neu.", en: "Your upload limit for today is used up. It starts anew at midnight (UTC)." }.to(l)
+        .VoiceTooShort => lang.Text { de: "Die Aufnahme ist zu kurz.", en: "The recording is too short." }.to(l)
+        .VoiceTooLong => lang.Text { de: "Eine Sprachnachricht darf höchstens 10 Minuten lang sein.", en: "A voice message may be at most 10 minutes long." }.to(l)
+        .VoiceAlone => lang.Text { de: "Eine Sprachnachricht steht allein, ohne Text und andere Dateien.", en: "A voice message stands alone, without text or other files." }.to(l)
+    }
+}
