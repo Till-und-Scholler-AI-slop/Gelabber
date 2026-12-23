@@ -34,11 +34,12 @@ test "MSG-071 OPS-151 an upload is looked into first, then only its owner sees i
     }
 }
 
-test "an upload is refused before its body when nobody is signed in or it is too large" {
+test "OPS-224 an upload is refused before its body when nobody is signed in or it is too large" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.links.tables()])?
         let rafi = s.rafi.clone()
-        let most = s.world.settings.upload_most
+        s.world.set(.UploadMb, "2")?
+        let most: u64 = 2_097_152
         let r = upload(1)
         assert (planned(mut s, .None, r)) == .Err(.SignedOut)
         for (length, why) in [(most + 1, model.File.Problem.TooLarge { most: most.to_i64() }), (0, .Empty)] {
@@ -185,32 +186,32 @@ test "MSG-083 the files of a conversation come in pages, the newest first, pictu
     }
 }
 
-test "OPS-113 MSG-070 a day holds so many bytes, uploads on their way count, and midnight in UTC starts anew" {
+test "OPS-113 OPS-223 MSG-070 a day holds so many bytes, uploads on their way count, and midnight in UTC starts anew" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
         let s = srv.live.Stage.open([srv.links.tables()])?
         let rafi = s.rafi.clone()
-        s.world.settings.upload_day_most = 100
+        s.world.set(.UploadDayMb, "1")?
         let now = srv.live.now_ms()
         let end = (now / 86_400_000 + 1) * 86_400_000
-        let sixty = srv.live.Request { length: 60, stored: .None, ..upload(1) }
+        let sixty = srv.live.Request { length: 600_000, stored: .None, ..upload(1) }
         let .Ok(.Some(.Store { id, .. })) = planned(mut s, .Some(rafi.clone()), sixty) else { fail model.Refusal.Broken }
         let full: model.Refusal = .File(.UsedUp { until_ms: end })
         assert (planned(mut s, .Some(rafi.clone()), sixty)) == .Err(full.clone())
         let kept = jobs.Done.Kept(jobs.Kept { look: upload.Look { mime: "image/png", width: 2, height: 1 }, size: 50 })
         let _ = ask(mut s, .Some(rafi.clone()), srv.live.Request { stored: .Some(id), ..sixty.clone() }, .Some(kept))
         let left = tell(mut s, rafi, .Allowance)?
-        assert left == .Ok(.Allowance(model.File.Allowance { file_most: 26_214_400, message_most: 104_857_600, used: 60, most: .Some(100), until_ms: end }))
+        assert left == .Ok(.Allowance(model.File.Allowance { file_most: 26_214_400, message_most: 104_857_600, used: 600_000, most: .Some(1_048_576), until_ms: end }))
         // Deleting gives nothing back.
         store.drop_file(id)?
         assert (planned(mut s, .Some(rafi.clone()), sixty)) == .Err(full.clone())
         // An upload that never arrives gives its part back after an hour.
-        assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { length: 40, ..sixty.clone() })) is .Ok(_)
+        assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { length: 440_000, ..sixty.clone() })) is .Ok(_)
         std.sys.Clock.Test.advance(std.time.nanos(3_601_000_000_000))
-        assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { length: 40, ..sixty.clone() })) is .Ok(_)
+        assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { length: 440_000, ..sixty.clone() })) is .Ok(_)
         std.sys.Clock.Test.advance(std.time.nanos(86_400_000_000_000))
         assert (planned(mut s, .Some(rafi.clone()), sixty)) is .Ok(_)
-        s.world.settings.upload_day_most = 0
+        s.world.set(.UploadDayMb, "0")?
         assert (planned(mut s, .Some(rafi.clone()), sixty)) is .Ok(_)
         assert tell(mut s, rafi, .Allowance)? is .Ok(.Allowance(a)) && a.most is .None
     }
@@ -221,7 +222,7 @@ test "OPS-222 nobody uploads more often in an hour than the operator allows" {
         std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
         let s = srv.live.Stage.open([srv.links.tables()])?
         let (rafi, till) = (s.rafi.clone(), s.till.clone())
-        s.world.settings.uploads_an_hour = 3
+        s.world.set(.UploadsPerHour, "3")?
         for i in 0..5 {
             let got = planned(mut s, .Some(rafi.clone()), upload(1))
             assert if i < 3 { got is .Ok(_) } else { got is .Err(.TooOften { .. }) }
@@ -293,5 +294,19 @@ test "a picture of a person is seen by everybody who is signed in, and only its 
         assert ask(mut s, .Some(eva), load(1), .None) is .Some(_) && ask(mut s, .None, load(1), .None) is .None
         // It is no attachment any more.
         assert !sent(s.text, rafi.user)
+    }
+}
+
+test "nobody looks through more than 120 pages of files and links in a minute" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.links.tables()])?
+        let (rafi, room) = (s.rafi.clone(), s.text)
+        for i in 0..120 {
+            let page: model.File.Command = if i % 2 == 0 { .Links { room, before: .None } } else { .Shared { room, kind: .Others, before: .None } }
+            assert tell(mut s, rafi, page)? is .Ok(_)
+        }
+        assert tell(mut s, rafi, .Links { room, before: .None })? is .Err(.TooOften { .. })
+        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        assert tell(mut s, rafi, .Links { room, before: .None })? is .Ok(_)
     }
 }

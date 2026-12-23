@@ -55,7 +55,7 @@ test "MSG-105 OPS-235 without the right or with cards switched off a link stays 
         let m = message(s, 5, "https://a.example")
         let _ = s.world.act<Vec<model.Card>>(.None) { mut w => follow(mut w, m, false)? }?
         assert ask(mut s, page("P"))?.is_empty()
-        s.world.settings.cards = false
+        s.world.set(.LinkCards, "no")?
         let _ = follow_it(mut s, m)?
         assert ask(mut s, page("P"))?.is_empty()
         // It is still in the list of links.
@@ -107,7 +107,7 @@ test "MSG-110 removed cards stay away, also after an edit" {
 test "MSG-111 OPS-236 OPS-237 a person makes the server ask ten pages a minute, and never a site that is excluded or dead" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        s.world.settings.cards_closed = ["shut.example"]
+        s.world.set(.LinkCardsClosed, "other.example, Shut.example")?
         let _ = follow_it(mut s, message(s, 1, "https://www.shut.example https://dead.example/1"))?
         assert ask(mut s, .None, "dead.example")? == ["https://dead.example/1"]
         let _ = follow_it(mut s, message(s, 2, "https://dead.example/2"))?
@@ -123,7 +123,7 @@ test "MSG-111 OPS-236 OPS-237 a person makes the server ask ten pages a minute, 
             asked += n
         }
         assert asked == 9
-        s.world.settings.cards_a_minute = 0
+        s.world.set(.LinkCardsPerMinute, "0")?
         let _ = follow_it(mut s, message(s, 40, "https://free.example"))?
         assert ask(mut s, page("P"))?.len() == 1
     }

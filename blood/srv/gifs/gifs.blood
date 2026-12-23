@@ -44,8 +44,14 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Gif.Co
     }
 }
 
+/// How strictly the service sorts out.
+priv fn filter(w: srv.live.World) -> str {
+    let chosen = w.line(.GifFilter)
+    if chosen.is_empty() { "medium" } else { chosen }
+}
+
 priv fn count(mut w: srv.live.World, who: srv.live.Actor) needs { std.sys.Clock } fails { model.Refusal } {
-    let most = w.settings.gifs_a_minute
+    let most = w.number(.GifsPerMinute).to_u64()
     if most > 0 { w.limit("gifs", "${who.user.n}", srv.live.Rate { most, per_ms: srv.live.MINUTE_MS })? }
 }
 
@@ -90,7 +96,7 @@ priv fn search(mut w: srv.live.World, who: srv.live.Actor, text: str, page: u32)
     count(mut w, who)?
     let now = srv.live.now_ms()
     // Another filter gives other answers.
-    let name = "${w.settings.gif_filter} $page $text"
+    let name = "${filter(w)} $page $text"
     let old = sql"SELECT body FROM gif_answers WHERE question = $name AND until_ms > $now".scalar_opt<str>()?
     if old is .Some(body) {
         let kept: Option<Stored> = try std.json.decode<Stored>(body)
@@ -101,15 +107,16 @@ priv fn search(mut w: srv.live.World, who: srv.live.Actor, text: str, page: u32)
         let gifs: Vec<model.Gif> = []
         for f in a.all { gifs.push(f.gif.clone()) }
         let more = a.more && page < model.GIF_PAGES_MOST
-        if w.settings.gif_kept_ms > 0 {
+        let kept_ms = w.number(.GifKeptMinutes) * srv.live.MINUTE_MS
+        if kept_ms > 0 {
             let body = std.json.encode(Stored { gifs: gifs.clone(), more })
-            let until = now + w.settings.gif_kept_ms
+            let until = now + kept_ms
             let _ = sql"INSERT INTO gif_answers(question, body, until_ms) VALUES($name, $body, $until) ON CONFLICT(question) DO UPDATE SET body = excluded.body, until_ms = excluded.until_ms".exec()?
         }
         return .Yes(.Gif(.Page { gifs, more }))
     }
     check_pause(w)?
-    let values: Vec<(str, str)> = [("page", "$page"), ("per_page", "$PER_PAGE"), ("customer_id", stranger(w, who)), ("content_filter", w.settings.gif_filter.clone())]
+    let values: Vec<(str, str)> = [("page", "$page"), ("per_page", "$PER_PAGE"), ("customer_id", stranger(w, who)), ("content_filter", filter(w))]
     if !text.is_empty() { values.push(("q", text.clone())) }
     .Later(.Ask(question(w, if text.is_empty() { "trending" } else { "search" }, values)))
 }
@@ -205,7 +212,7 @@ pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.R
     let .Some(me) = who else { fail .SignedOut }
     let path = r.path[cards.GIF_PATH.len()..].clone()
     if !is_on(w) || !cards.is_gif_path(path) { fail .Missing }
-    let most = w.settings.gif_pictures_a_minute
+    let most = w.number(.GifPicturesPerMinute).to_u64()
     if most > 0 { w.limit("gif pictures", "${me.user.n}", srv.live.Rate { most, per_ms: srv.live.MINUTE_MS })? }
     if w.job_done() is .Some(.Told(told)) {
         let .Some(a) = told else { fail .Gif(.Down) }

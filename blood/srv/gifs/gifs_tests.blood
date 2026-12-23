@@ -49,7 +49,7 @@ priv fn later(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.
 priv fn search_for(text: str, page: u32 = 1) -> model.Gif.Command { .Search { text: text.clone(), page } }
 priv fn url_of(j: Option<jobs.Job>) -> str { if j is .Some(.Ask(f)) { f.url.clone() } else { "" } }
 
-test "the operator's key, filter and limit rule the search, and the key stays on the server" {
+test "OPS-227 OPS-230 the operator's key, filter and limit rule the search, and the key stays on the server" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let (rafi, till) = (s.rafi.clone(), s.till.clone())
@@ -57,8 +57,8 @@ test "the operator's key, filter and limit rule the search, and the key stays on
         assert !start(s.world).on
         assert (try run(mut s, rafi, .Trending { page: 1 }, told("a"))) is .Err(.Missing)
         s.world.settings.gif_key = KEY.clone()
-        s.world.settings.gif_filter = "high"
-        s.world.settings.gifs_a_minute = 2
+        s.world.set(.GifFilter, "high")?
+        s.world.set(.GifsPerMinute, "2")?
         assert start(s.world).on
         let (r, job) = run(mut s, rafi, search_for("  Hello   THERE "), told("a"))?
         let url = url_of(job)
@@ -97,7 +97,7 @@ test "MSG-091 OPS-231 an answer serves everybody for ten minutes, and a tired se
             assert (try run(mut s, rafi, search_for("dog"), too_many(said))) == .Err(.Gif(.Paused { wait_ms }))
             later(3_600_000)
         }
-        s.world.settings.gif_kept_ms = 0
+        s.world.set(.GifKeptMinutes, "0")?
         let _ = run(mut s, rafi, search_for("fox"), told("a"))?
         assert run(mut s, rafi, search_for("fox"), told("a"))?.1 is .Some(_)
         s.world.act<()>(.None) { mut w => tick(mut w)? }?
@@ -132,7 +132,7 @@ test "a GIF is loaded once and then belongs to whoever sends it" {
 test "a person keeps up to a hundred favourites on all devices" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
-        s.world.settings.gifs_a_minute = 0
+        s.world.set(.GifsPerMinute, "0")?
         let rafi = s.rafi.clone()
         let _ = run(mut s, rafi, .Keep { slug: "a" }, told("a"))?
         let (r, _) = run(mut s, rafi, .Keep { slug: "b--1x" }, told("b"))?
@@ -149,7 +149,7 @@ test "a person keeps up to a hundred favourites on all devices" {
 test "OPS-228 pictures of the search come through this server, only pictures, and only so many" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
-        s.world.settings.gif_pictures_a_minute = 3
+        s.world.set(.GifPicturesPerMinute, "3")?
         let me: Option<srv.live.Actor> = .Some(s.rafi.clone())
         let path = "/api/gifs/ii/a.webp"
         assert see(mut s, me, path)? is .Later(.Ask(f)) && f.url == "https://static.klipy.com/ii/a.webp" && !f.private

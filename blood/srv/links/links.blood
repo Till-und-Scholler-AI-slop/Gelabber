@@ -69,12 +69,12 @@ pub fn follow(mut w: srv.live.World, m: model.Message, may: bool) -> Vec<model.C
         if !links[i].address.starts_with("http") { continue }
         let _ = sql"INSERT INTO links(room, message, author, pos, url) VALUES(${m.room}, ${m.id}, ${m.author}, ${m.id.n * 16 + 15 - i.to_i64()}, ${links[i].address})".exec()?
     }
-    if bare || !may || !w.settings.cards { return [] }
+    if bare || !may || !w.is_on(.LinkCards) { return [] }
     let now = srv.live.now_ms()
     let place: i64 = 0
     for l in doc.previews(m.text) {
         place += 1
-        let .Some(u) = cards.allowed(l.address, w.settings.cards_closed) else { continue }
+        let .Some(u) = cards.allowed(l.address, closed(w)) else { continue }
         if cards.host_of(u) == own_host(w.settings) { continue }
         let page = page_of(u)
         // An edit does not change what the message already shows.
@@ -100,6 +100,13 @@ pub fn follow(mut w: srv.live.World, m: model.Message, may: bool) -> Vec<model.C
     out
 }
 
+/// Hosts whose pages the operator does not want to be asked.
+priv fn closed(w: srv.live.World) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in w.line(.LinkCardsClosed).split(",") { if !part.trim().is_empty() { out.push(std.text.lower(part.trim())) } }
+    out
+}
+
 /// The host of the instance itself. Its pages need a sign-in, so there is nothing to show.
 priv fn own_host(s: srv.live.Settings) -> str {
     let u: Option<std.url.Url> = try std.url.parse(s.public)
@@ -109,7 +116,7 @@ priv fn own_host(s: srv.live.Settings) -> str {
 /// Over a limit the message simply has no card.
 priv fn within_limits(mut w: srv.live.World, m: model.Message, host: str) -> bool needs { std.sys.Clock } {
     if w.is_limited("site", host, PAUSE) { return false }
-    let most = w.settings.cards_a_minute
+    let most = w.number(.LinkCardsPerMinute).to_u64()
     if most == 0 { return true }
     let where = if w.rooms.get_view(m.room) is .Some(r) && r.server is .Some(s) { s.n } else { m.room.n }
     let all: Option<()> = try w.limit("cards of a server", "$where", srv.live.Rate { most: most * SERVER_FACTOR, per_ms: srv.live.MINUTE_MS })

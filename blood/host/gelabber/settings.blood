@@ -64,7 +64,33 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let gif_key = of(vars, "GELABBER_GIF_KEY") ?? ""
     // It becomes a part of an address.
     if !gif_key.is_empty() && !model.Gif.is_slug(gif_key) { fail Wrong { name: "GELABBER_GIF_KEY", advice: "copy the key as Klipy shows it: letters, digits, - and _" } }
-    Settings { address: at, data, web: of(vars, "GELABBER_WEB") ?? "", proxies, live: srv.live.Settings { log, operators, mail, mail_from, gif_key, ..live } }
+    let web = of(vars, "GELABBER_WEB") ?? ""
+    let fixed: Vec<model.Operator.Fixed> = []
+    for name in NAMES {
+        let value = match name {
+            "GELABBER_ADDRESS" => at.text()
+            "GELABBER_DATA" => data.clone()
+            "GELABBER_PUBLIC" => url.clone()
+            "GELABBER_WEB" => web.clone()
+            "GELABBER_PROXIES" => of(vars, name) ?? "private_ranges"
+            "GELABBER_LOG" => log.word()
+            "GELABBER_OPERATORS" => std.text.join(operators, ", ")
+            "GELABBER_MAIL" => plain_office(mail)
+            "GELABBER_GIF_KEY" => ""
+            _ => mail_from.clone()
+        }
+        fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_), hidden: name == "GELABBER_GIF_KEY" })
+    }
+    Settings { address: at, data, web, proxies, live: srv.live.Settings { log, operators, mail, mail_from, gif_key, fixed, ..live } }
+}
+
+/// Where mail goes, without the name and the password.
+priv fn plain_office(m: Option<jobs.Office>) -> str {
+    match m {
+        .None => ""
+        .Some(.Folder { path }) => "folder:$path"
+        .Some(.Smtp(s)) => "${s.host}:${s.port}"
+    }
 }
 
 /// A name with or without a port, and nothing after it.

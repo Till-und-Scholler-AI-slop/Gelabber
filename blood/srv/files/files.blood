@@ -4,21 +4,22 @@ namespace srv.files
 /// An upload that nobody sends is kept this long.
 pub const UNSENT_MS: i64 = 3_600_000
 priv const HOUR_MS: i64 = 3_600_000
+priv const PAGES_A_MINUTE: u64 = 120
 
 /// Refuses before the first byte of the body is read.
 pub fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Plan> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     if r.path != "/api/files" || !(r.method is .Post) { return .None }
     let .Some(me) = who else { fail .SignedOut }
     if r.length == 0 { fail .File(.Empty) }
-    if r.length > w.settings.upload_most { fail .File(.TooLarge { most: w.settings.upload_most.to_i64() }) }
+    if r.length > w.upload_most() { fail .File(.TooLarge { most: w.upload_most().to_i64() }) }
     let _ = voice_of(r)?
     let now = srv.live.now_ms()
-    let (often, day) = (w.settings.uploads_an_hour, w.settings.upload_day_most)
+    let (often, day) = (w.number(.UploadsPerHour).to_u64(), w.upload_day_most())
     if often > 0 && store.uploads_since(me.user, now - HOUR_MS)?.to_u64() >= often { fail .TooOften { wait_ms: 60_000 } }
     if day > 0 && store.used_today(me.user, now)?.to_u64() + r.length > day { fail .File(.UsedUp { until_ms: store.day_end(now) }) }
     let id: model.Id<model.File> = w.new_id()
     store.plan_upload(id, me.user, r.length.to_i64(), now)?
-    .Some(.Store { id, most: w.settings.upload_most })
+    .Some(.Store { id, most: w.upload_most() })
 }
 
 pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -111,8 +112,12 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.C
             let held = own(w, who, id)?
             changed(mut w, held, model.File { spoiler, ..held.file.clone() })?
         }
-        .Shared { room, kind, before } => .Yes(.File(shared(w, who, room, kind, before ?? std.i64.MAX)?))
+        .Shared { room, kind, before } => {
+            count_page(mut w, who)?
+            .Yes(.File(shared(w, who, room, kind, before ?? std.i64.MAX)?))
+        }
         .Links { room, before } => {
+            count_page(mut w, who)?
             srv.live.need(w, who, .See, .Room(room))?
             let links = srv.links.listed(room, before ?? std.i64.MAX, model.Id<model.Message> { n: 0 }, model.SHARED_PAGE + 1)?
             let more = links.len() > model.SHARED_PAGE.to_u64()
@@ -123,13 +128,18 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.C
         }
         .Allowance => {
             let now = srv.live.now_ms()
-            let day = w.settings.upload_day_most
+            let day = w.upload_day_most()
             .Yes(.File(.Allowance(model.File.Allowance {
-                file_most: w.settings.upload_most.to_i64(), message_most: w.settings.message_most().to_i64(), used: store.used_today(who.user, now)?
+                file_most: w.upload_most().to_i64(), message_most: w.message_most().to_i64(), used: store.used_today(who.user, now)?
                 most: if day > 0 { .Some(day.to_i64()) } else { .None }, until_ms: store.day_end(now)
             })))
         }
     }
+}
+
+/// Somebody who scrolls reads a few pages a minute, somebody who copies everything many more.
+priv fn count_page(mut w: srv.live.World, who: srv.live.Actor) needs { std.sys.Clock } fails { model.Refusal } {
+    w.limit("shared files", "${who.user.n}", srv.live.Rate { most: PAGES_A_MINUTE, per_ms: srv.live.MINUTE_MS })?
 }
 
 /// A file this person uploaded and still sees.

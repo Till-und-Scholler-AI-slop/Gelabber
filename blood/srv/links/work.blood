@@ -18,7 +18,7 @@ pub fn due(mut w: srv.live.World) -> Vec<(str, jobs.Job)> needs { sql.Db, std.sy
         for id in store.ids<model.Card>(sql"SELECT id FROM card_work WHERE page = ${n.page}")? { let _ = sql"UPDATE card_work SET free_ms = ${now + LOST_MS} WHERE id = $id".exec()? }
         let ids: Vec<i64> = []
         for _ in 0..cards.PICTURES_MOST { ids.push(w.new_id<model.File>().n) }
-        out.push((n.page.clone(), .Unfold(jobs.Link { url: n.page.clone(), closed: w.settings.cards_closed.clone(), files: w.settings.files.clone(), ids })))
+        out.push((n.page.clone(), .Unfold(jobs.Link { url: n.page.clone(), closed: closed(w), files: w.settings.files.clone(), ids })))
     }
     if next.is_empty() { w.rest("cards") }
     out
@@ -58,7 +58,7 @@ priv fn card_of(mut w: srv.live.World, f: jobs.Found, payer: Option<model.Id<mod
             width: k.look.width, height: k.look.height, moves: k.look.moves, small: k.small, colour: k.look.colour
         }
         store.add_file(file, nobody, now, k.small_mime)?
-        let day = w.settings.upload_day_most.to_i64()
+        let day = w.upload_day_most().to_i64()
         let fits = payer is .Some(who) && (day == 0 || store.used_today(who, now)? + k.size <= day)
         if fits && store.publish(file.id, nobody)? && payer is .Some(who) {
             store.count_upload(file.id, who, k.size, now)?
