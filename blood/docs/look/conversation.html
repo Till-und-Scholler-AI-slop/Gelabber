@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<title>Gelabber: #allgemein</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="icons.css"><link rel="stylesheet" href="parts.css">
+<div class="frame with-side">
+  <div data-fill="rail:wo"></div>
+  <div data-fill="server:allgemein"></div>
+  <main class="page tall">
+    <header class="header">
+      <i class="i i-hash muted"></i><b class="head">allgemein</b><span class="topic cut grow">Alles, was sonst nirgends hinpasst</span>
+      <span class="input search"><i class="i sm i-search muted"></i><span class="ph grow">Suchen</span><kbd class="small muted">⌘F</kbd></span>
+      <span class="btn bare icon"><i class="i i-inbox"></i></span>
+      <span class="btn bare icon"><i class="i i-pin"></i></span>
+      <span class="btn bare icon is-on"><i class="i i-users"></i></span>
+    </header>
+    <div class="notice live"><i class="i sm i-live"></i><span class="grow"><b>Jonas</b> ist live in Sofa</span><span class="btn quiet sm">Zuschauen</span></div>
+    <div class="feed">
+      <div class="day">Heute</div>
+      <article class="msg"><span data-av="mira:s40"></span><div class="who"><b>Mira</b><time>19:52</time></div>
+        <p class="text">Ich bin dabei. <b>Film oder Spiel?</b></p></article>
+      <article class="msg"><span data-av="tom:s40"></span><div class="who"><b>Tom</b><time>19:53</time></div>
+        <p class="text">Spiel! Ich hätte Lust auf <i>Brettspiele</i> oder etwas Kooperatives.</p>
+        <div class="reactions"><span class="react mine"><span class="e">👍</span>3</span><span class="react"><span class="e">🎲</span>1</span><span class="react"><i class="i sm i-smile"></i></span></div></article>
+      <div class="day new">Neu</div>
+      <article class="msg mention"><span data-av="jonas:s40"></span>
+        <div class="replyto"><i class="i sm i-reply"></i><span data-av="mira:s16"></span><b>Mira</b><span class="cut">Ich bin dabei. Film oder Spiel?</span></div>
+        <div class="who"><b>Jonas</b><time>19:55</time></div>
+        <p class="text">Klar. <span class="at">@Lena</span>, bringst du die Karten mit? Ich zeige gleich im Sofa, wie weit die Punkteliste ist.</p></article>
+      <article class="msg hovered"><span data-av="ada:s40"></span><div class="who"><b>Ada</b><time>19:56</time></div>
+        <p class="text">Die Regeln habe ich schon herausgesucht:</p>
+        <div class="quote"><div>Die jüngste Person fängt an.<br>Wer zuerst zehn Punkte hat, gewinnt.</div></div>
+        <div class="acts"><span class="btn bare icon sm"><i class="i sm i-smile"></i></span><span class="btn bare icon sm"><i class="i sm i-reply"></i></span><span class="btn bare icon sm"><i class="i sm i-pin"></i></span><span class="btn bare icon sm"><i class="i sm i-more"></i></span></div></article>
+      <article class="msg joined"><p class="text">Und hier die Liste vom letzten Mal.</p>
+        <div class="filecard"><i class="i lg i-file muted"></i><span class="grow"><b class="cut">punkte-dezember.pdf</b><span class="small muted">184 KB</span></span><span class="btn bare icon"><i class="i i-download"></i></span></div></article>
+      <article class="msg"><span data-av="tom:s40"></span><div class="who"><b>Tom</b><time>19:58</time></div>
+        <p class="text">Perfekt, dann treffen wir uns um <code>20:00</code> im Sofa.</p></article>
+    </div>
+    <div class="composer"><div class="line"><span class="btn bare icon"><i class="i i-plus"></i></span><span class="ph">Nachricht an #allgemein</span><span class="btn bare icon"><i class="i i-smile"></i></span><span class="btn bare icon" disabled><i class="i i-send"></i></span></div></div>
+    <div class="typing"><b>Mira</b> schreibt…</div>
+  </main>
+  <aside class="side tall on-panel">
+    <div class="header"><b class="head grow">Mitglieder</b><span class="small muted num">5</span><span class="btn bare icon sm"><i class="i sm i-x"></i></span></div>
+    <div class="group"><span class="caps">Online · 3</span></div>
+    <ul class="list">
+      <li class="row person"><span data-av="jonas::online"></span><span class="two grow"><b class="cut">Jonas</b><span class="cut" style="color:var(--lr-live-text)">Live in Sofa</span></span><i class="i sm i-crown"></i></li>
+      <li class="row person hovered"><span data-av="lena::online"></span><span class="two grow"><b class="cut">Lena</b><span class="cut">du</span></span></li>
+      <li class="row person"><span data-av="tom::busy"></span><span class="two grow"><b class="cut">Tom</b><span class="cut">Nicht stören</span></span></li>
+    </ul>
+    <div class="group"><span class="caps">Abwesend · 1</span></div>
+    <ul class="list"><li class="row person"><span data-av="mira::idle"></span><span class="two grow"><b class="cut">Mira</b><span class="cut">Gleich zurück</span></span></li></ul>
+    <div class="group"><span class="caps">Offline · 1</span></div>
+    <ul class="list"><li class="row person"><span data-av="ada::offline"></span><span class="two grow"><b class="cut">Ada</b></span></li></ul>
+  </aside>
+  <div data-fill="user:Online"></div>
+</div>
+<script src="frame.js"></script>

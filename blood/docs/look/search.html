@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="de">
+<title>Gelabber: Suche</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="icons.css"><link rel="stylesheet" href="parts.css">
+<style>
+  .hit { margin: 0 var(--s3); padding: var(--s3); border-radius: var(--r-md); display: grid; gap: var(--s2); }
+  .hit.hovered { background: var(--lr-hover); }
+  .hit .place { display: flex; align-items: center; gap: var(--s2); font: var(--small); color: var(--lr-muted); }
+  .hit .who { display: flex; align-items: center; gap: var(--s3); } .hit .who b { font: var(--body); font-weight: 600; }
+  .hit p { font: var(--body); } .hit mark { background: var(--lr-selected); color: var(--lr-text); border-radius: 2px; padding: 0 1px; font-weight: 600; }
+  .filters { display: flex; flex-wrap: wrap; gap: var(--s3); padding: var(--s4) var(--s5); align-items: center; }
+</style>
+<div class="frame with-side">
+  <div data-fill="rail:wo"></div>
+  <div data-fill="server:allgemein"></div>
+  <main class="page tall">
+    <header class="header">
+      <i class="i i-hash muted"></i><b class="head">allgemein</b><span class="topic cut grow">Alles, was sonst nirgends hinpasst</span>
+      <span class="input search focused" style="padding:0 11px"><i class="i sm i-search muted"></i><span class="grow">punkte</span><span class="btn bare icon sm" style="margin-right:-8px"><i class="i sm i-x"></i></span></span>
+      <span class="btn bare icon"><i class="i i-inbox"></i></span>
+      <span class="btn bare icon"><i class="i i-pin"></i></span>
+      <span class="btn bare icon"><i class="i i-users"></i></span>
+    </header>
+    <div class="feed">
+      <div class="day">12. Dezember</div>
+      <article class="msg"><span data-av="mira:s40"></span><div class="who"><b>Mira</b><time>21:02</time></div><p class="text">Wer führt heute eigentlich die Liste? Beim letzten Mal haben wir am Ende geschätzt.</p>
+        <div class="reactions"><span class="react"><span class="e">😅</span>2</span></div></article>
+      <article class="msg"><span data-av="jonas:s40"></span><div class="who"><b>Jonas</b><time>21:14</time></div><p class="text">Hat noch jemand die Tabelle vom letzten Mal?</p></article>
+      <article class="msg mention" style="background:var(--lr-selected)"><span data-av="tom:s40"></span><div class="who"><b>Tom</b><time>21:17</time></div>
+        <p class="text">Für die Punkte habe ich ein kleines Skript geschrieben, das zählt jede Runde mit.</p>
+        <pre>fn punkte(karten: [u8]) -> u32 {
+    karten.sum()
+}</pre></article>
+      <article class="msg"><span data-av="ada:s40"></span><div class="who"><b>Ada</b><time>21:20</time></div><p class="text">Sehr gut. Dann muss niemand mehr mitschreiben.</p></article>
+    </div>
+    <div style="display:flex;justify-content:center;margin-bottom:var(--s4)"><span class="toast" style="padding:var(--s3) var(--s3) var(--s3) var(--s5)">Du liest Nachrichten vom 12. Dezember<span class="btn quiet sm">Zu den neuesten</span></span></div>
+    <div class="composer"><div class="line"><span class="btn bare icon"><i class="i i-plus"></i></span><span class="ph">Nachricht an #allgemein</span><span class="btn bare icon"><i class="i i-smile"></i></span><span class="btn bare icon" disabled><i class="i i-send"></i></span></div></div>
+    <div class="typing"></div>
+  </main>
+  <aside class="side tall on-panel">
+    <div class="header"><b class="head grow">Suche</b><span class="btn bare icon sm"><i class="i sm i-x"></i></span></div>
+    <div class="tabs"><span class="tab">Dieser Kanal</span><span class="tab current">Server</span><span class="tab">Direkt</span></div>
+    <div class="filters"><span class="chip">von: Tom<i class="i sm i-x"></i></span><span class="btn bare sm"><i class="i sm i-plus"></i>Filter</span></div>
+    <div style="display:flex;align-items:center;padding:0 var(--s5) var(--s3)"><span class="small muted grow num">3 Treffer</span><span class="btn bare sm">Neueste zuerst<i class="i sm i-down"></i></span></div>
+    <div class="hit hovered"><div class="place"><i class="i sm i-hash"></i>allgemein · 12. Dez., 21:17</div><div class="who"><span data-av="tom:s24"></span><b>Tom</b></div><p>Für die <mark>Punkte</mark> habe ich ein kleines Skript geschrieben, das zählt jede Runde mit.</p></div>
+    <div class="hit"><div class="place"><i class="i sm i-hash"></i>spiele · 3. Dez., 18:02</div><div class="who"><span data-av="tom:s24"></span><b>Tom</b></div><p>Zehn <mark>Punkte</mark> reichen, sonst dauert es ewig.</p></div>
+    <div class="hit"><div class="place"><i class="i sm i-forum"></i>ideen › Turnierabend · 28. Nov.</div><div class="who"><span data-av="tom:s24"></span><b>Tom</b></div><p>Wir könnten die <mark>Punkte</mark> über mehrere Abende sammeln.</p></div>
+  </aside>
+  <div data-fill="user:Online"></div>
+</div>
+<script src="frame.js"></script>

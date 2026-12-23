@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="de">
+<title>Gelabber: Anmelden</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="icons.css"><link rel="stylesheet" href="parts.css">
+<style>
+  .out { height: 100%; display: grid; grid-template-rows: 1fr auto; justify-items: center; padding: var(--s6); }
+  .card { width: 400px; align-self: center; display: grid; gap: var(--s5); }
+  .brand { display: flex; align-items: center; gap: var(--s4); margin-bottom: var(--s3); }
+  .brand img { width: 44px; height: 44px; border-radius: var(--r-lg); }
+  .or { display: flex; align-items: center; gap: var(--s4); font: var(--small); color: var(--lr-muted); }
+  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--lr-line); }
+  .ways { display: grid; gap: var(--s3); }
+  .foot { display: flex; gap: var(--s5); font: var(--small); color: var(--lr-muted); }
+  .foot b { color: var(--lr-text); font-weight: 500; }
+</style>
+<div class="out">
+  <form class="card">
+    <div class="brand"><img src="../../../web/public/icons/icon-192.png" alt=""><h1 class="display">Gelabber</h1></div>
+    <div class="notice boxed"><i class="i sm i-info muted"></i><span>Deine Sitzung ist abgelaufen. Melde dich erneut an.</span></div>
+    <div class="field"><label>E-Mail-Adresse</label><span class="input lg focused" style="padding:0 11px">lena@example.org</span></div>
+    <div class="field"><label>Passwort</label><span class="input lg"><span class="grow">••••••••••••</span><span class="btn bare icon sm"><i class="i sm i-eye"></i></span></span>
+      <span class="hint"><a>Passwort vergessen?</a></span></div>
+    <span class="btn main lg wide">Anmelden</span>
+    <div class="or">oder</div>
+    <div class="ways">
+      <span class="btn quiet wide"><i class="i i-key"></i>Mit Passkey anmelden</span>
+      <span class="btn quiet wide"><i class="i i-globe"></i>Mit Google anmelden</span>
+      <span class="btn quiet wide"><i class="i i-screen"></i>Mit einem anderen Gerät anmelden</span>
+    </div>
+    <p class="muted" style="text-align:center">Noch kein Konto? <a>Konto erstellen</a></p>
+  </form>
+  <div class="foot"><b>Deutsch</b><span>English</span><span>Impressum</span><span>Datenschutz</span><span>Nutzungsbedingungen</span><span>Desktop-App</span></div>
+</div>

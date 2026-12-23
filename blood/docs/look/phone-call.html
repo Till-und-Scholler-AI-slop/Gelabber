@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="de">
+<title>Gelabber am Telefon: Anruf in Sofa</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="icons.css"><link rel="stylesheet" href="parts.css">
+<style>
+  .phone { height: 100%; display: flex; flex-direction: column; position: relative; }
+  .phone .header { padding: 0 var(--s2); gap: var(--s1); }
+  .big { margin: var(--s3) var(--s3) 0; }
+  .others { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); padding: var(--s3); }
+  .people { flex: 1; min-height: 0; overflow: hidden; }
+  .people .row { height: 44px; }
+  .controls { display: grid; grid-template-columns: repeat(4, 1fr); justify-items: center; gap: var(--s3); }
+  .round { display: grid; justify-items: center; gap: var(--s2); font: var(--small); color: var(--lr-muted); }
+  .round > span { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--lr-outline); color: var(--lr-text); }
+  .round > span.off { background: var(--lr-tint-danger); color: var(--lr-danger-text); border-color: transparent; }
+  .round > span.danger { background: var(--lr-danger); color: var(--lr-on-danger); border-color: transparent; }
+  .sheet { position: static; flex: none; }
+  .editor { background: #15181c; display: grid; grid-template-columns: 64px 1fr; }
+  .editor .tree { background: #101215; padding: 12px 8px; display: grid; gap: 6px; align-content: start; }
+  .editor .code { padding: 12px 14px; display: grid; gap: 6px; align-content: start; }
+  .editor i { display: block; height: 4px; border-radius: 2px; background: #3b4350; }
+  .editor .k { background: #c98a5a; } .editor .s { background: #7fae7b; } .editor .f { background: #6f9ad0; }
+  .game { background: linear-gradient(#1c2740 0 46%, #e58a4e 46% 52%, #2b2f2a 52%); }
+</style>
+<div class="phone">
+  <header class="header">
+    <span class="btn bare icon lg"><i class="i i-back"></i></span>
+    <span class="grow" style="display:grid;min-width:0"><b class="head cut" style="line-height:20px">Sofa</b><span class="small muted num">Wohnzimmer · 42:07</span></span>
+    <span class="btn bare icon lg"><i class="i i-users"></i></span>
+    <span class="btn bare icon lg" style="position:relative"><i class="i i-chat"></i><span class="badge" style="position:absolute;right:2px;top:4px">2</span></span>
+  </header>
+  <div class="tile big speaking"><div class="fill editor"><div class="tree"><i style="width:60%"></i><i style="width:80%"></i><i style="width:50%"></i><i style="width:70%"></i></div>
+    <div class="code"><i class="k" style="width:22%"></i><i style="width:58%"></i><i class="f" style="width:44%"></i><i class="s" style="width:66%"></i><i style="width:30%"></i><i class="k" style="width:18%"></i><i class="f" style="width:52%"></i><i style="width:74%"></i></div></div>
+    <div class="top"><span class="q num">1080p 60</span><span class="badge live">LIVE</span></div>
+    <div class="name"><i class="i sm i-live"></i>Jonas</div></div>
+  <div class="others">
+    <div class="tile"><div class="fill game"></div><div class="top"><span class="badge live">LIVE</span></div><div class="name"><i class="i sm i-live"></i>Tom</div></div>
+    <div class="tile" style="background:var(--lr-panel)"><span class="btn main sm" style="margin-bottom:var(--s5)">Zuschauen</span><div class="top"><span class="badge live">LIVE</span></div><div class="name"><i class="i sm i-live"></i>Ada</div></div>
+  </div>
+  <div class="people">
+    <div class="group" style="padding-top:var(--s3)"><span class="caps">Im Anruf · 5</span></div>
+    <ul class="list">
+      <li class="row person"><span data-av="jonas:::speaking"></span><span class="two grow"><b class="cut">Jonas</b><span class="cut" style="color:var(--lr-success-text)">spricht</span></span><i class="i sm i-live" style="color:var(--lr-live-text)"></i></li>
+      <li class="row person"><span data-av="mira"></span><span class="two grow"><b class="cut">Mira</b><span class="cut">stumm</span></span><i class="i sm i-mic-off" style="color:var(--lr-danger-text)"></i></li>
+      <li class="row person"><span data-av="tom"></span><span class="two grow"><b class="cut">Tom</b></span><i class="i sm i-live" style="color:var(--lr-live-text)"></i></li>
+      <li class="row person"><span data-av="lena"></span><span class="two grow"><b class="cut">Lena</b><span class="cut">du</span></span></li>
+    </ul>
+  </div>
+  <div class="sheet">
+    <div class="grip"></div>
+    <div class="controls">
+      <div class="round"><span><i class="i lg i-mic"></i></span>Mikrofon</div>
+      <div class="round"><span><i class="i lg i-speaker"></i></span>Lautsprecher</div>
+      <div class="round"><span class="off"><i class="i lg i-video-off"></i></span>Kamera aus</div>
+      <div class="round"><span class="danger"><i class="i lg i-leave"></i></span>Verlassen</div>
+    </div>
+  </div>
+</div>
+<script src="frame.js"></script>
