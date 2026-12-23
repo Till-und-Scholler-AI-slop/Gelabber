@@ -1010,6 +1010,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
             Some(json!({
                 "system_channel_id": starter,
                 "description": "Unser Team",
+                "accent": "#3AA89F",
                 "welcome_text": "**Hallo**",
                 "rules_text": "Seid nett.",
             })),
@@ -1238,6 +1239,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     );
     assert_eq!(leitung["content_warning"], "adult");
     assert_eq!(server["settings"]["adult"], false);
+    assert_eq!(server["settings"]["accent"], "#3aa89f");
 
     let text = server.to_string();
     for private in ["bob@example.com", "Bobby", bob.user_id()] {

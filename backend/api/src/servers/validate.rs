@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 pub use crate::auth::validate::finish;
 use crate::error::FieldErrors;
-use crate::messages;
+use crate::{messages, themes};
 
 use super::channel::{AudioQuality, ChannelKind};
 use super::content_warning::ContentWarning;
@@ -68,6 +68,19 @@ pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
 /// directory: one line of at most [`DESCRIPTION_MAX`] characters, or none.
 pub fn description(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     line("description", raw, DESCRIPTION_MAX, errors)
+}
+
+/// The accent colour a server suggests (GEL-232): `#rrggbb`, kept in lower
+/// case, or `Some(None)` for none.
+pub fn accent(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    if raw.is_empty() {
+        return Some(None);
+    }
+    if !themes::is_color(raw) {
+        errors.insert("accent", "invalid");
+        return None;
+    }
+    Some(Some(raw.to_ascii_lowercase()))
 }
 
 /// One line of text a person typed: trimmed, no control characters (which

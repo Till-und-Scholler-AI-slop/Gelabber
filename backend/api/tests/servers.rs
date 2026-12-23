@@ -952,6 +952,62 @@ async fn a_channel_topic_reaches_every_member(pool: PgPool) {
     assert_eq!(changes, [&topic, &name, &topic, &topic], "{log:?}");
 }
 
+/// The accent colour a server suggests (GEL-232): set and taken away with
+/// `manage_server`, read by every member, announced to open clients.
+#[sqlx::test]
+async fn a_servers_accent_reaches_every_member(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let mut owner = Client::with_state(state.clone());
+    let mut member = Client::with_state(state.clone());
+    for (client, email) in [
+        (&mut owner, "owner@example.com"),
+        (&mut member, "member@example.com"),
+    ] {
+        client.bootstrap().await;
+        let res = client.register(email, "test-pass-123", "Ada").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+    let server = server_with_member(&mut owner, &mut member).await;
+    assert_eq!(server["accent"], Value::Null, "{server}");
+    let path = format!("/api/servers/{}", id_of(&server));
+    let accent = |color: &str| Some(json!({ "accent": color }));
+
+    let res = member.send(Method::PATCH, &path, accent("#3aa89f")).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    for bad in ["3aa89f", "#3aa", "#3aa89g", "red", " ", "#3aa89f;}"] {
+        let res = owner.send(Method::PATCH, &path, accent(bad)).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(res.body["fields"]["accent"], "invalid", "{}", res.body);
+    }
+
+    let mut ws = ws::connect(addr, &member).await;
+    ws::send(&mut ws, json!({ "op": "s", "s": server["id"] })).await;
+    until(&mut ws, |f| f["op"] == "ok").await;
+    let res = owner.send(Method::PATCH, &path, accent("#3AA89F")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["accent"], "#3aa89f");
+    until(&mut ws, |f| f["d"]["k"] == "a").await;
+    let seen = member.send(Method::GET, &path, None).await.body;
+    assert_eq!(seen["accent"], "#3aa89f", "{seen}");
+    let list = member.send(Method::GET, "/api/servers", None).await.body;
+    assert_eq!(list[0]["accent"], "#3aa89f", "{list}");
+
+    // Another setting leaves it; an empty one takes it away.
+    let rename = Some(json!({ "name": "Renamed" }));
+    let res = owner.send(Method::PATCH, &path, rename).await;
+    assert_eq!(res.body["accent"], "#3aa89f", "{}", res.body);
+    let res = owner.send(Method::PATCH, &path, accent("")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["accent"], Value::Null);
+
+    let log = crate::server_audit::entries(&mut owner, &id_of(&server), "server").await;
+    assert_eq!(
+        log[2]["changes"],
+        json!({ "accent": { "old": null, "new": "#3aa89f" } }),
+        "{log:?}"
+    );
+}
+
 /// GEL-158: the user limit and audio quality of a voice channel.
 #[sqlx::test]
 async fn a_voice_channel_takes_a_user_limit_and_an_audio_quality(pool: PgPool) {

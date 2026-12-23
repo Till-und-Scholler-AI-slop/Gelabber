@@ -116,7 +116,7 @@ macro_rules! server_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.banner_url, \
          s.description, s.created_at, s.default_notify_level, s.afk_channel_id, s.afk_timeout_s, s.system_channel_id, \
-         s.join_approval, s.join_request_prompt, s.join_message_required, s.stats_since, s.adult"
+         s.join_approval, s.join_request_prompt, s.join_message_required, s.stats_since, s.adult, s.accent"
     };
 }
 pub(crate) use server_columns;
@@ -159,6 +159,9 @@ pub struct ServerRow {
     /// Marked "18+" (GEL-264, [`content_warning`]). Such a server is never in
     /// the directory.
     pub adult: bool,
+    /// The accent colour it suggests to its members (GEL-232), `#rrggbb` in
+    /// lower case.
+    pub accent: Option<String>,
 }
 
 /// The notification level of a member without a setting of their own for
@@ -201,6 +204,11 @@ pub struct ServerView {
     /// no change of the mark (remove in v0.33).
     pub adult: bool,
     pub adult_notice: bool,
+    /// The accent colour clients show in the server in place of that of the
+    /// caller's theme (GEL-232), unless the caller switched it off
+    /// ([`crate::themes`]). A server of v0.31 lacks the field and takes none
+    /// (remove in v0.33).
+    pub accent: Option<String>,
     pub role: Role,
     /// The caller's effective flags, as their roles grant them: a timeout
     /// leaves them as they are.
@@ -265,6 +273,7 @@ impl From<Membership> for ServerView {
             join_message_required: m.server.join_message_required,
             adult: m.server.adult,
             adult_notice: m.adult_notice,
+            accent: m.server.accent,
             role,
             permissions,
             member_permissions: m.server.member_permissions,
@@ -399,6 +408,8 @@ pub struct UpdateServerBody {
     pub rules_required: Option<bool>,
     /// Marks the server "18+" (GEL-264), which takes it out of the directory.
     pub adult: Option<bool>,
+    /// `#rrggbb`, or empty for none (GEL-232).
+    pub accent: Option<String>,
 }
 
 /// A membership of the server list, with the block's reason and end.
@@ -819,6 +830,9 @@ async fn update_server(
     let rules_text = body
         .rules_text
         .and_then(|raw| messages::validate::text("rules_text", &raw, rules::TEXT_MAX, &mut errors));
+    let accent = body
+        .accent
+        .and_then(|raw| validate::accent(&raw, &mut errors));
     let rules_before = rules::load(&mut *tx, server_id).await?;
     if body.rules_required == Some(true) && rules_text.is_none() && rules_before.is_none() {
         errors.insert("rules_required", "invalid");
@@ -842,6 +856,7 @@ async fn update_server(
         && rules_text.is_none()
         && body.rules_required.is_none()
         && body.adult.is_none()
+        && accent.is_none()
     {
         return Ok(Json(UpdatedServer {
             server: member.into(),
@@ -868,6 +883,7 @@ async fn update_server(
              join_request_prompt = CASE WHEN $12 THEN $13 ELSE s.join_request_prompt END, \
              join_message_required = COALESCE($14, s.join_message_required), \
              adult = COALESCE($15, s.adult), \
+             accent = CASE WHEN $16 THEN $17 ELSE s.accent END, \
              updated_at = now() \
          WHERE s.id = $1 \
          RETURNING ",
@@ -888,6 +904,8 @@ async fn update_server(
     .bind(join_prompt.flatten())
     .bind(body.join_message_required)
     .bind(body.adult)
+    .bind(accent.is_some())
+    .bind(accent.flatten())
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -970,6 +988,7 @@ async fn update_server(
             required,
         )
         .field("adult", member.server.adult, server.adult)
+        .field("accent", &member.server.accent, &server.accent)
         .field("listed", unlisted, false);
     audit::record(
         &mut tx,
