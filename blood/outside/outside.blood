@@ -1,0 +1,25 @@
+namespace outside
+
+pub bundle Reach = { std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots }
+
+/// The real network. Every call waits, so only a thread for jobs may use it.
+pub layer Internet: jobs.Outside needs { Reach } {
+    fn mail(by: jobs.Smtp, l: jobs.Letter) fails { jobs.Undelivered } { post(by, l)? }
+    fn fetch(f: jobs.Fetch) -> Option<jobs.Fetched> { load(f) }
+}
+
+/// Addresses inside our own network are refused by `http` itself, after the name was looked up.
+priv fn load(f: jobs.Fetch) -> Option<jobs.Fetched> needs { Reach } {
+    let r = http.ClientRequest.new(if f.post { .Post } else { .Get }, f.url).with_max_response_bytes(f.most)
+        .with_timeout(http.ClientTimeout { connect_ms: f.wait_ms, headers_ms: f.wait_ms, total_ms: f.wait_ms, idle_ms: f.wait_ms })
+    if f.post { r = r.with_bytes_body(f.body.clone()) }
+    for (name, value) in f.headers {
+        let with = try r.clone().with_header(name, value)
+        let .Ok(good) = move with else { return .None }
+        r = move good
+    }
+    let policy = http.ClientFetchConfig { allow_http: f.private, allow_private_ips: f.private }
+    let got = provide { http.DnsLookup, http.ClientFetch(policy) } { try http.Client.execute(r) }
+    let .Ok(a) = move got else { return .None }
+    .Some(jobs.Fetched { status: a.status, kind: a.header("Content-Type") ?? "", to: a.header("Location") ?? "", body: a.bytes().to_vec() })
+}

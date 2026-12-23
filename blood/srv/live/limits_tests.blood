@@ -1,0 +1,43 @@
+namespace srv.live
+
+priv fn tries(mut w: World, whose: str) -> bool needs { std.sys.Clock } { (try w.limit("x", whose, Rate { most: 3, per_ms: MINUTE_MS })).is_ok() }
+
+test "OPS-077 something may happen so often, then it names the wait, and time or a success frees it" {
+    provide { std.sys.Clock.Test, Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        for _ in 0..3 { assert tries(mut s.world, "anna") }
+        std.sys.Clock.Test.advance(std.time.nanos(20_000_000_000))
+        assert (try s.world.limit("x", "anna", Rate { most: 3, per_ms: MINUTE_MS })) is .Err(.TooOften { wait_ms: 40_000 })
+        assert s.world.meters.text([]).contains("gelabber_rate_limited_total{bucket=\"x\"} 1\n")
+        assert tries(mut s.world, "bert")
+        s.world.unlimit("x", "anna")
+        assert tries(mut s.world, "anna") && !tries(mut s.world, "anna")
+        std.sys.Clock.Test.advance(std.time.nanos(40_000_000_000))
+        s.world.forget_limits()
+        assert tries(mut s.world, "anna")
+    }
+}
+
+test "a refused command keeps its count, and one that waited for a job is counted once" {
+    provide { std.sys.Clock.Test, Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let rate = Rate { most: 1, per_ms: MINUTE_MS }
+        let done: Option<jobs.Done> = .None
+        for _ in 0..2 {
+            let got: Option<()> = try s.world.act<()>(done) { mut w =>
+                w.limit("x", "anna", rate)?
+                fail model.Refusal.Missing
+            }
+            assert got is .None
+            done = .Some(.Hashed(""))
+        }
+        assert (try s.world.limit("x", "anna", rate)) is .Err(.TooOften { .. })
+    }
+}
+
+test "one home counts as one network" {
+    assert network_of("203.0.113.7") == "203.0.113.7" && network_of("::ffff:203.0.113.7") == "203.0.113.7"
+    assert network_of("2001:DB8:1:2:3:4:5:6") == network_of("2001:db8:1:2::9")
+    assert network_of("2001:db8:1:3::9") != network_of("2001:db8:1:2::9")
+    assert network_of("2001:db8::1") == "2001:db8:0:0:"
+}

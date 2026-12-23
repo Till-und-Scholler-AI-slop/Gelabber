@@ -1,0 +1,24 @@
+/// The mails about an account: who gets them, and what happens once they arrived.
+namespace srv.accounts
+
+@derive(sql.Row)
+priv struct Reach { email: str, language: str }
+
+/// The mail as the mail server takes it, in the language of the person. None when the account is gone.
+pub fn address(w: srv.live.World, p: srv.live.Posted) -> Option<jobs.Letter> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let to = Reach { email: p.address.clone(), language: p.language.clone() }
+    if p.user is .Some(user) {
+        let got = sql"SELECT email, language FROM accounts WHERE user = $user".query_opt<Reach>()?
+        let .Some(r) = got else { return .None }
+        to = r.clone()
+    }
+    if to.email.is_empty() { return .None }
+    let english = model.Language.read(to.language) is .English
+    .Some(jobs.Letter {
+        id: "${p.id.n}", from: w.settings.mail_from.clone(), to: to.email.clone(), reply_to: p.reply_to.clone()
+        title: if english { p.title_en.clone() } else { p.title_de.clone() }, body: if english { p.body_en.clone() } else { p.body_de.clone() }, at_ms: srv.live.now_ms()
+    })
+}
+
+/// The mail server took the mail that carries `link`.
+pub fn arrived(link: i64) needs { sql.Db } fails { sql.Error } {}

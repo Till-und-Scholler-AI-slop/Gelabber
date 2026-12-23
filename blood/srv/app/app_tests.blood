@@ -1,6 +1,6 @@
 namespace srv.app
 
-priv fn open() -> App needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Fs } fails { sql.Error, store.Mismatch, std.sys.IoError } { App.open(srv.live.Settings {})? }
+priv fn open() -> App needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { sql.Error, store.Mismatch, std.sys.IoError } { App.open(srv.live.Settings {})? }
 
 /// Sends a request and does its jobs.
 priv fn post(mut a: App, path: str, token: str, body: str) -> (u16, str, str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
@@ -122,4 +122,68 @@ test "a path that belongs to nobody is missing" {
 test "every subject counts its own tables, and no two share a name" {
     let seen: Set<str> = Set.new()
     for t in tables() { assert seen.insert(t.subject.clone()) }
+}
+
+test "a command that breaks the server gives its person a number that the operator finds in the log" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        let .Some(who) = a.who(token)? else { assert false }
+        a.connect(7, who.clone())
+        a.hear(7, hello(.None))
+        let _ = heard(mut a, 7)
+        let _ = a.world.take_notes()
+        sql.exec_script("DROP TABLE messages")?
+        a.hear(7, asked(5, .Message(.Edit { id: model.Id<model.Message> { n: 1 }, text: "private words" })))
+        let got = heard(mut a, 7)
+        let .No { refusal, reference, .. } = std.json.decode<model.FromServer>(got[0])? else { assert false }
+        assert refusal == .Broken && reference.len() == 16
+        let lines = a.world.take_notes()
+        assert lines.len() == 1 && lines[0].contains("\"id\":\"$reference\",\"command\":\"Message.Edit\"") && !lines[0].contains("private")
+    }
+}
+
+/// The mails that went out, the title and text of each.
+priv fn sent(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    if !std.sys.Fs.exists(folder)? { return out }
+    for e in std.sys.Fs.list(folder)? { out.push(std.sys.Fs.read_text("$folder/${e.name}")?) }
+    out
+}
+
+test "a mail goes out once its command is kept, in the language of its person" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = App.open(srv.live.Settings { mail: .Some(.Folder { path: "/mail" }) })?
+        let token = register(mut a, "anna")
+        let .Some(who) = a.who(token)? else { assert false }
+        let letter = lang.Letter.named("Titel", "Title", "Text", "Words")
+        a.world.act<()>(.None) { mut w => w.mail(.Person(who.user), letter)? }?
+        let taken: Option<()> = try a.world.act<()>(.None) { mut w =>
+            w.mail(.Person(who.user), letter)?
+            fail model.Refusal.Missing
+        }
+        assert taken is .None
+        a.world.act<()>(.None) { mut w => w.mail(.Address { address: "bert@example.org", language: .English }, letter)? }?
+        for _ in 0..3 { a.work_off() }
+        let mails = sent("/mail")?
+        assert mails.len() == 2
+        assert mails.any({ m => m.contains("To: <anna@example.org>") && m.contains("Subject: Titel\r\n") })
+        assert mails.any({ m => m.contains("To: <bert@example.org>") && m.contains("Subject: Title\r\n") })
+        assert sql"SELECT count(*) FROM mails".scalar<i64>()? == 0
+    }
+}
+
+test "OPS-079 a mail that nobody takes is tried again later, and in the end given up" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let smtp = jobs.Smtp { host: "mail.example.org", port: 465, safety: .Tls, hello: "x" }
+        let a = App.open(srv.live.Settings { mail: .Some(.Smtp(smtp)) })?
+        a.world.act<()>(.None) { mut w => w.mail(.Address { address: "bert@example.org", language: .English }, lang.Letter.named("a", "a", "a", "a"))? }?
+        for _ in 0..3 { a.work_off() }
+        assert a.world.meters.sum("gelabber_mail_failed_total") == 1 && a.world.mail_broke_ms is .Some(_)
+        for _ in 0..100 {
+            std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
+            for _ in 0..3 { a.work_off() }
+        }
+        assert a.world.meters.of("gelabber_mail_failed_total{given_up=\"no\"}") == 6 && a.world.meters.of("gelabber_mail_failed_total{given_up=\"yes\"}") == 1 && sql"SELECT count(*) FROM mails".scalar<i64>()? == 0
+    }
 }

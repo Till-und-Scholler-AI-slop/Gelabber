@@ -1,0 +1,43 @@
+namespace jobs
+
+priv fn office(safety: Safety) -> Smtp { Smtp { host: "mail.example.org", port: 587, safety, user: "chat", password: "s3cret", hello: "chat.example.org" } }
+priv fn letter() -> Letter { Letter { id: "7", from: "Gelabber <noreply@example.org>", to: "anna@example.org", title: "Bestätige deine Adresse", body: "Hallo,\n\nöffne das hier.\n", at_ms: 1_798_032_000_000 } }
+
+/// Plays a mail server that answers with these lines. Gives everything it was told.
+priv fn play(safety: Safety, lines: [str]) -> Vec<str> fails { Undelivered } {
+    let t = Talk.new(office(safety), letter())
+    let said: Vec<str> = []
+    for l in lines {
+        match t.hear(l)? {
+            .Say(s) => said.push(s)
+            .Secure => {
+                said.push("(tls)")
+                if t.secured() is .Say(s) { said.push(s) }
+            }
+            .Listen => {}
+            .Done => said.push("(done)")
+        }
+    }
+    said
+}
+
+test "a mail is handed over, and the password only after the encryption" {
+    let said = play(.StartTls, ["220 hi", "250-mail", "250 STARTTLS", "220 go", "250-mail", "250 AUTH PLAIN", "235 ok", "250 ok", "250 ok", "354 go", "250 taken"])?
+    assert said.len() == 10 && said[9] == "(done)"
+    assert said.slice(0, 7) == ["EHLO chat.example.org\r\n", "STARTTLS\r\n", "(tls)", "EHLO chat.example.org\r\n", "AUTH PLAIN AGNoYXQAczNjcmV0\r\n", "MAIL FROM:<noreply@example.org>\r\n", "RCPT TO:<anna@example.org>\r\n"]
+    assert said[7] == "DATA\r\n" && said[8].ends_with("\r\n.\r\n")
+}
+
+test "without encryption the password stays here, and a refusal says whether trying again helps" {
+    assert (try play(.StartTls, ["220 hi", "250 mail"])) is .Err(e) && !e.again
+    assert (try play(.Tls, ["220 hi", "250 mail", "235 ok", "250 ok", "450 later"])) is .Err(e) && e.again && e.why == "450 later"
+    assert (try play(.Tls, ["220 hi", "250 mail", "535 wrong password"])) is .Err(e) && !e.again
+}
+
+test "a mail names its parts and cannot smuggle a field or an end" {
+    let text = letter().text()
+    assert text.contains("Subject: =?utf-8?B?QmVzdMOkdGlnZSBkZWluZSBBZHJlc3Nl?=\r\n") && text.contains("Date: Wed, 23 Dec 2026 13:20:00 +0000\r\n")
+    assert text.contains("From: Gelabber <noreply@example.org>\r\nTo: <anna@example.org>\r\n")
+    let evil = Letter { title: "x\r\nBcc: all@example.org", body: "a\n.\nb", ..letter() }
+    assert !evil.text().contains("\r\nBcc:") && !evil.text().contains("\r\n.\r\n")
+}

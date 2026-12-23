@@ -1,0 +1,95 @@
+/// What the operator sees of the server from outside: health, numbers, the log, and the headers that
+/// protect the people who use it.
+namespace edge
+
+priv const JSON: str = "application/json"
+/// An answer about the state is good for this long, so that asking costs nothing.
+priv const READY_MS: u64 = 1_000
+priv const WARN_EVERY_MS: u64 = 600_000
+
+/// Answers `/health`, `/ready` and `/metrics`. False for every other path.
+priv fn watch(mut e: Edge, i: u64, r: Incoming) -> bool needs { sql.Db, std.sys.Clock, std.sys.Fs } {
+    if r.request.path != "/health" && r.request.path != "/ready" && r.request.path != "/metrics" { return false }
+    e.peers[i].keep = e.peers[i].keep && r.request.length == 0
+    if !(r.request.method is .Get) || (r.request.path == "/metrics" && !is_inside(e, i, r)) {
+        reply(mut e, i, srv.app.refused(.Missing))
+        return true
+    }
+    if r.request.path == "/health" { plain(mut e, i, 200, JSON, "{\"status\":\"ok\"}") }
+    else if r.request.path == "/metrics" { plain(mut e, i, 200, "text/plain; version=0.0.4", e.app.world.meters.text(gauges(e))) }
+    else {
+        if !(e.is_ready is .Some(r) && e.now.ms - r.0 < READY_MS) { e.is_ready = .Some(look_around(mut e)) }
+        let (_, status, body) = e.is_ready ?? (0, 503, "{}")
+        plain(mut e, i, status, JSON, body)
+    }
+    true
+}
+
+/// The numbers are for programs on this machine or in its network that ask directly. Whoever comes through
+/// the proxy uses the public name, or the proxy says whom it speaks for.
+priv fn is_inside(e: Edge, i: u64, r: Incoming) -> bool {
+    let public = e.app.world.settings.public
+    let name = public[(public.find("//") ?? 0) + 2..]
+    r.forwarded.is_empty() && Proxies.private().has(plain_ip(e.peers[i].caller)) && (r.host != name || e.app.world.settings.is_local())
+}
+
+priv fn gauges(e: Edge) -> Vec<(str, u64)> {
+    [("gelabber_live_connections", e.sockets()), ("gelabber_people", e.app.world.people.len()), ("gelabber_servers", e.app.world.servers.len()), ("gelabber_jobs_waiting", e.app.jobs_waiting())].to_vec()
+}
+
+/// Whether the database answers and an upload could be written. The reason is a word here and a
+/// sentence in the log, because everybody may ask.
+priv fn look_around(mut e: Edge) -> (u64, u16, str) needs { sql.Db, std.sys.Clock, std.sys.Fs } {
+    let asked = try sql"SELECT id FROM last_id WHERE one = 1".scalar<i64>()
+    let database = match asked {
+        .Ok(_n) => "ok"
+        .Err(.Busy | .Timeout) => "timed_out"
+        .Err(_) => "unavailable"
+    }
+    let probe = "${e.app.world.settings.files}/ready.part"
+    let written: Option<()> = try {
+        std.sys.write_text(probe, "ready")?
+        std.sys.Fs.remove(probe)?
+    }
+    let files = if written is .Some(_) { "ok" } else { "unavailable" }
+    let fine = database == "ok" && files == "ok"
+    if !fine { e.app.world.note(.Error, "not ready", [("database", database.clone()), ("files", files.clone())].to_vec()) }
+    (e.now.ms, if fine { 200 } else { 503 }, "{\"status\":\"${if fine { "ready" } else { "not_ready" }}\",\"database\":\"$database\",\"files\":\"$files\"}")
+}
+
+/// One line in the log and one count for an answer.
+priv fn note_answer(mut e: Edge, i: u64, status: u16) needs { std.sys.Clock } {
+    let a = e.peers[i].asked.clone()
+    if a.id.is_empty() { return }
+    let us = (std.sys.Clock.now() - a.at_ns) / 1000
+    e.app.world.meters.count("gelabber_http_requests_total{method=\"${a.method}\",status=\"$status\"}")
+    e.app.world.meters.took("gelabber_http_request_duration_seconds", us)
+    // Whoever watches asks every few seconds.
+    let level: srv.live.Level = if status >= 500 { .Error } else if a.path == "/health" || a.path == "/ready" || a.path == "/metrics" { .Debug } else { .Info }
+    e.app.world.note(level, "request", [("id", a.id), ("method", a.method), ("path", a.path), ("status", "$status"), ("ms", "${us / 1000}")].to_vec())
+}
+
+/// Behind a proxy that does not say for whom it asks, all people share the limits of one address.
+priv fn warn_of_proxy(mut e: Edge, i: u64, r: Incoming) needs { std.sys.Clock } {
+    if !r.forwarded.is_empty() || e.app.world.settings.is_local() || !e.proxies.has(plain_ip(e.peers[i].caller)) || !r.request.path.starts_with("/api/") { return }
+    let quiet = match e.warned_at { .Some(at) => e.now.ms - at < WARN_EVERY_MS, .None => false }
+    if quiet { return }
+    e.warned_at = .Some(e.now.ms)
+    e.app.world.note(.Warn, "the proxy does not send X-Forwarded-For, so limits count everybody as one", [("proxy", plain_ip(e.peers[i].caller).text())].to_vec())
+}
+
+/// Browsers guess no types, show us in no frame, tell no other site where a person was, and give no
+/// page of ours a sensor it never uses.
+priv fn common_fields(s: srv.live.Settings) -> str {
+    let out = "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: same-origin\r\nPermissions-Policy: geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=()\r\n"
+    if s.public.starts_with("https://") { out.push("Strict-Transport-Security: max-age=31536000\r\n") }
+    out
+}
+
+/// Calls go to another port of the same host, pictures in link previews come from anywhere.
+priv fn policy_of(s: srv.live.Settings) -> str {
+    let host = s.public[(s.public.find("//") ?? 0) + 2..].clone()
+    let name = host[..host.find_from(":", host.find("]") ?? 0) ?? host.len()]
+    let calls = if s.is_local() { "http://$name:* ws://$name:* https://$name:* wss://$name:*" } else { "https://$name:* wss://$name:*" }
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; connect-src 'self' $calls; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
