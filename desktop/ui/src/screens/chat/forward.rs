@@ -395,7 +395,7 @@ impl ForwardDialog {
 /// The conversations the user writes in, and sends files in if `files`, the
 /// one with the newest message first; also the servers whose details are
 /// missing.
-fn conversations(
+pub(crate) fn conversations(
     s: &State,
     files: bool,
     text_only: bool,

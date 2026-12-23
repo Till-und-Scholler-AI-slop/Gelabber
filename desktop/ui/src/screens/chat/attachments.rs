@@ -35,6 +35,7 @@ use crate::widgets::tooltip::{Side, Tooltip};
 use super::pictures::{self, PICTURE_BOX, UNKNOWN_BOX_HEIGHT};
 use super::player::{self, AudioAction, FilePlayer, VoiceRow};
 use super::text_file::{self, TextCard};
+use super::theme_card::ThemeCard;
 use super::video_player::{self, VideoRow};
 
 /// `DOWNLOAD_STARTED_MS`.
@@ -187,16 +188,25 @@ pub enum MediaAction {
     /// Open in the browser (a link preview).
     External(String),
     /// Fetch through the app's session and save where the user says, as `name`.
-    Download { url: String, name: String },
+    Download {
+        url: String,
+        name: String,
+    },
     /// Fetch into the media cache and open in the system's program for it
     /// ([`open_outside`], GEL-271).
-    OpenOutside { id: Uuid, name: String },
+    OpenOutside {
+        id: Uuid,
+        name: String,
+    },
     /// Play, pause or go through an audio file.
     Audio(Uuid, AudioAction),
     /// Show more of a text file's lines in its card, or fewer again.
     ExpandText(Uuid, bool),
     /// Open a text file large.
     OpenText(Box<Attachment>),
+    /// Show the app in the theme of a file, or keep that theme (GEL-224).
+    TryTheme(Box<gelabber_client::Theme>),
+    KeepTheme(Box<gelabber_client::Theme>),
     /// Take every link preview off this message, for good.
     RemovePreviews(Uuid),
 }
@@ -603,6 +613,7 @@ enum Piece {
     Voice(Box<VoiceRow>),
     Video(Box<VideoRow>),
     Text(Box<TextCard>),
+    Theme(Box<ThemeCard>),
 }
 
 struct Cell {
@@ -885,6 +896,10 @@ pub fn layout(
         if !small && video_player::plays(ui.ctx(), call, a) {
             let row = VideoRow::layout(ui, call, a, width);
             push(&mut pieces, row.height(), Piece::Video(Box::new(row)));
+            continue;
+        }
+        if !small && let Some(card) = ThemeCard::layout(ui, images, a, width) {
+            push(&mut pieces, card.size().y, Piece::Theme(Box::new(card)));
             continue;
         }
         if !small && text_file::previews(a) {
@@ -1839,6 +1854,12 @@ impl Media {
                     }
                     let rect = Rect::from_min_size(at, card.size());
                     action = file_menu(ui, rect, card.att()).or(action);
+                }
+                Piece::Theme(card) => {
+                    let at = pos2(origin.x, top);
+                    let rect = Rect::from_min_size(at, card.size());
+                    let asked = card.paint(ui, at, id.with(("theme", n)));
+                    action = file_menu(ui, rect, card.att()).or(asked).or(action);
                 }
             }
         }
@@ -3342,6 +3363,47 @@ mod tests {
     fn serve_attachment(id: Uuid, bytes: Vec<u8>) -> String {
         let path: &'static str = attachment_url(id).leak();
         crate::images::tests::serve(vec![(path, bytes)])
+    }
+
+    /// A theme file shows the theme (GEL-224) in the room its text had while
+    /// it loaded; one that is none, or is only called something else, stays
+    /// a text file.
+    #[test]
+    fn a_theme_file_shows_the_theme() {
+        const THEME: &str = r##"{"version":1,"id":"custom-1","name":"Strand","mode":"light",
+            "style":"soft","colors":{"background":"#fdf6e3","panel":"#f5ecd2",
+            "surface":"#ebe0c2","rail":"#e5d9b8","text":"#2b2a26","muted":"#5c5747",
+            "accent":"#0b6e99","border":"#cfc3a0"}}"##;
+        // Takes the request and never answers.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let silent = format!("http://{}", listener.local_addr().expect("its address"));
+        let card = "Theme „Strand“";
+        for (name, text, shown) in [
+            ("Strand.gelabber-theme.json", THEME, true),
+            ("Strand.Gelabber-Theme.JSON", THEME, true),
+            ("Strand.gelabber-theme.json", r#"{"name":"Strand"}"#, false),
+            ("Strand.json", THEME, false),
+        ] {
+            let theme = attachment(1, name, "application/json");
+            let origin = serve_attachment(theme.id, text.into());
+            // Where the file under it starts tells how high it is.
+            let files = vec![theme, attachment(2, "danach.zip", "application/zip")];
+            let under = |h: &egui_kittest::Harness<'_>| {
+                let label = format!("danach.zip {}", format_size(2048));
+                h.get_by_label(&label).rect().top()
+            };
+            let (loading, _) = served_harness(files.clone(), None, &silent);
+            assert!(loading.query_by_label(card).is_none());
+            let (mut harness, images) = served_harness(files, None, &origin);
+            settle(&mut harness, &images);
+            assert_eq!(harness.query_by_label(card).is_some(), shown, "{name}");
+            let open = format!("Öffnen: {name}");
+            assert_eq!(harness.query_by_label(&open).is_none(), shown, "{name}");
+            if shown {
+                let moved = under(&harness) - under(&loading);
+                assert!(moved.abs() < 0.5, "{name} moves by {moved}");
+            }
+        }
     }
 
     fn two_frames() -> Vec<u8> {
