@@ -172,6 +172,12 @@ operator opens one UDP port.
   the ticket to join. The operator configures nothing. The ticket is signed and names person, channel
   and rights, so a change of rights changes the running seat instead of ending the call.
 
+- **Who does what:** `media.edge` runs in a thread of its own inside `gelabber`, on the port of the
+  website over UDP or on the one `GELABBER_CALLS` names. `srv.calls` decides who may sit where, signs
+  tickets and tells everybody who sits in which channel; the thread only knows seats and rights. In the client
+  `app.calls` asks for a ticket and gives it to its host as a `CallOrder`, and the host answers with
+  `CallTold` (`app/base/call_fx.blood`). `host/web/site/call.js` and `host.call` are the two hosts.
+
 `sfu` and `call` are state machines: packets and the time go in, packets and the next deadline come
 out. The prototype plays 23 seconds of a call on a bad network in 1.3 seconds and repeats it exactly
 under its seed.

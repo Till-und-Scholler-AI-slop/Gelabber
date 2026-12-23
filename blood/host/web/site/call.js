@@ -36,7 +36,11 @@ export function calls(tell) {
         // The person may have left while the engine was loading.
         if (mine !== turn) return void fresh.leave()
         call = fresh
-        if (synthetic) globalThis.gelabberCall = fresh
+        if (synthetic) {
+          globalThis.gelabberCall = fresh
+          // A steady tone is what every filter takes away.
+          call.tune({ filter: 'System', system_filter: false, gate: 'Always', even_out: false })
+        }
         call.set(wants)
         if (!synthetic) call.openSound({ microphone: {}, speaker: '' })
       } catch (e) {
