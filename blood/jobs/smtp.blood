@@ -1,0 +1,137 @@
+/// The conversation with a mail server (RFC 5321) without a connection: its lines go in, ours come out.
+namespace jobs
+
+/// What the connection does next.
+@derive(Eq, Show)
+pub enum Turn {
+    /// Send this, line breaks included.
+    Say(str)
+    /// Begin TLS on the same connection, then call `Talk.secured`.
+    Secure
+    /// Nothing yet: more lines of the same answer follow.
+    Listen
+    Done
+}
+
+@derive(Copy, Eq)
+priv enum Waits { Greeting, Hello, Tls, Login, Sender, Receiver, Data, Taken }
+
+pub struct Talk { priv by: Smtp, priv letter: Letter, priv waits: Waits = .Greeting, priv can: Vec<str> = [], priv safe: bool }
+
+pub fn Talk.new(by: Smtp, l: Letter) -> Talk { Talk { by: by.clone(), letter: l.clone(), safe: by.safety is .Tls } }
+
+priv fn Talk.say(mut t: Talk, move line: str, waits: Waits) -> Turn {
+    t.waits = waits
+    .Say("$line\r\n")
+}
+
+/// The first words, and again after TLS: what a server said before could come from somebody in between.
+priv fn Talk.hello(mut t: Talk) -> Turn {
+    t.can = []
+    t.say("EHLO ${t.by.hello}", .Hello)
+}
+
+pub fn Talk.secured(mut t: Talk) -> Turn {
+    t.safe = true
+    t.hello()
+}
+
+/// One line of the server, without its line break.
+pub fn Talk.hear(mut t: Talk, line: str) -> Turn fails { Undelivered } {
+    if line.len() < 3 { fail Undelivered { why: "not a mail server", again: true } }
+    let more = line.len() > 3 && line.byte(3) == '-'
+    let good = match t.waits { .Data => line.starts_with("354"), _ => line.starts_with("2") }
+    // 4xx passes with time, for example greylisting; 5xx does not.
+    if !good { fail Undelivered { why: line.clone(), again: !line.starts_with("5") } }
+    if t.waits is .Hello && line.len() > 4 { t.can.push(std.text.ascii_upper_str(line[4..].clone())) }
+    if more { return .Listen }
+    match t.waits {
+        .Greeting => t.hello()
+        .Hello => {
+            if t.by.safety is .StartTls && !t.safe {
+                if !t.can.contains("STARTTLS") { fail Undelivered { why: "the mail server offers no encryption", again: false } }
+                return t.say("STARTTLS", .Tls)
+            }
+            if t.by.user.is_empty() { return t.sender() }
+            let secret = std.enc.base64_str(std.bytes.of_str("\0${t.by.user}\0${t.by.password}"), .Standard)
+            t.say("AUTH PLAIN $secret", .Login)
+        }
+        .Tls => {
+            t.waits = .Greeting
+            .Secure
+        }
+        .Login => t.sender()
+        .Sender => t.say("RCPT TO:<${t.letter.to}>", .Receiver)
+        .Receiver => t.say("DATA", .Data)
+        .Data => {
+            // A line that is only a dot would end the mail. Ours are base64 after the head, but the head is not.
+            let text = t.letter.text().replace("\r\n.", "\r\n..")
+            t.say("$text\r\n.", .Taken)
+        }
+        .Taken => .Done
+    }
+}
+
+priv fn Talk.sender(mut t: Talk) -> Turn { t.say("MAIL FROM:<${bare(t.letter.from)}>", .Sender) }
+
+/// The address in `Name <address>`.
+pub fn bare(from: str) -> str {
+    let a = from.find("<") ?? from.len()
+    let b = from.find(">") ?? from.len()
+    if a == from.len() { return from.trim() }
+    if b <= a { "" } else { from[a + 1..b].trim() }
+}
+
+/// A value of the head: no line break may start a field of its own, and other letters than ASCII are packed (RFC 2047).
+priv fn head_text(s: str) -> str {
+    let plain = true
+    for i in 0..s.len() { if s.byte(i) < 32 || s.byte(i) > 126 { plain = false } }
+    if plain { return s.clone() }
+    let out: Vec<str> = []
+    let part = ""
+    for c in s.chars() {
+        if c < 32 { part.push(" ") } else { std.text.push_char(mut part, c) }
+        if part.len() > 40 {
+            out.push("=?utf-8?B?${std.enc.base64_str(std.bytes.of_str(part), .Standard)}?=")
+            part = ""
+        }
+    }
+    if !part.is_empty() { out.push("=?utf-8?B?${std.enc.base64_str(std.bytes.of_str(part), .Standard)}?=") }
+    std.text.join(out, "\r\n ")
+}
+
+/// The mail as it goes over the wire.
+pub fn Letter.text(l: Letter) -> str {
+    let address = bare(l.from)
+    let name = if l.from.contains("<") { l.from[..l.from.find("<") ?? 0].trim() } else { "" }
+    let from = if name.is_empty() { "<$address>" } else { "${head_text(name)} <$address>" }
+    let host = address[std.num.min((address.find("@") ?? 0) + 1, address.len())..].clone()
+    let lines = [
+        "From: $from", "To: <${l.to}>", "Subject: ${head_text(l.title)}", "Date: ${mail_date(l.at_ms)}", "Message-ID: <${l.id}@$host>"
+        "MIME-Version: 1.0", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64"
+        // Keeps a holiday notice from answering.
+        "Auto-Submitted: auto-generated"
+    ].to_vec()
+    if !l.reply_to.is_empty() { lines.push("Reply-To: <${l.reply_to}>") }
+    lines.push("")
+    let packed = std.enc.base64_str(std.bytes.of_str(l.body.replace("\n", "\r\n")), .Standard)
+    let at: u64 = 0
+    while at < packed.len() {
+        let end = std.num.min(at + 76, packed.len())
+        lines.push(packed[at..end].clone())
+        at = end
+    }
+    std.text.join(lines, "\r\n")
+}
+
+/// `Wed, 23 Dec 2026 13:20:00 +0000`
+priv fn mail_date(ms: i64) -> str {
+    let days = ms / 86_400_000
+    let d = std.time.civil_from_days(days)
+    let names: [str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+    let months: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let s = ms / 1000 % 86_400
+    "${names[(days % 7).to_u64()]}, ${d.day.to_i64()} ${months[d.month.to_u64() - 1]} ${d.year} ${pair(s / 3600)}:${pair(s / 60 % 60)}:${pair(s % 60)} +0000"
+}
+
+priv fn pair(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
