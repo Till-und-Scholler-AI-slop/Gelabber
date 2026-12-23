@@ -69,8 +69,8 @@ pub fn Room.clean_name(kind: RoomKind, name: str) -> str fails { Refusal } {
 pub enum Server.Command {
     /// The first rooms are named in this language.
     Create { key: str, name: str, language: Language = .German }
-    /// Every signed-in person may. Joining again changes nothing.
-    Join { server: Id<Server> }
+    /// Members leave, the owner hands the server over or deletes it.
+    Leave { server: Id<Server> }
     AddRoom { key: str, server: Id<Server>, kind: RoomKind, name: str, parent: Option<Id<Room>> }
 }
 
@@ -85,6 +85,8 @@ pub enum Server.Event {
     Room(Room)
     RoomGone(Id<Room>)
     Arrived { server: Id<Server>, user: User }
+    /// Somebody else is no member any more.
+    Gone { server: Id<Server>, user: Id<User> }
 }
 
 @derive(Eq, Show, std.Json)

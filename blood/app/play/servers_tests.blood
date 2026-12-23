@@ -28,23 +28,6 @@ test "pressing twice or losing the answer makes one server" {
     assert !p.has("Name des Servers")
 }
 
-test "somebody joins a server with its number" {
-    let s = sample()
-    let number = s.sofa.n
-    let jule = s.fake.add_person("Jule", "jule")
-    s.fake.me = .Some(jule)
-    let p = Play.start(move s.fake, begin_wide())
-    p.press("Server hinzufügen")
-    p.press("Beitreten")
-    p.type_into("Nummer des Servers", "12")
-    p.submit("Nummer des Servers")
-    assert p.hint("Nummer des Servers") == "Einen Server mit dieser Nummer gibt es nicht."
-    p.type_into("Nummer des Servers", "$number")
-    p.submit("Nummer des Servers")
-    assert p.says("Wer kommt am Samstag")
-    assert p.says("6 Mitglieder")
-}
-
 test "an owner makes a channel, and its name is written small" {
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())
