@@ -42,6 +42,14 @@ pub fn fetch(at: Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<
     }
 }
 
+/// A public file of the server, or nothing when it does not have it.
+pub fn get(at: Place, path: str, most: u64) -> Option<Vec<u8>> needs { Reach } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: !at.secure, allow_private_ips: true }) } {
+        let got = try http.Client.execute(request(at, .Get, path, "").with_max_response_bytes(most).with_timeout(PATIENCE))
+        match move got { .Ok(a) => if a.status == 200 { .Some(a.body.clone()) } else { .None }, .Err(_) => .None }
+    }
+}
+
 fn request(at: Place, method: http.Method, path: str, token: str) -> http.ClientRequest {
     let r = http.ClientRequest.new(method, "${at.address()}$path")
     if token.is_empty() { return r }

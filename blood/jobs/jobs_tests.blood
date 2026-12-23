@@ -44,11 +44,11 @@ test "an upload gets its name once it is whole" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/files")?
         std.sys.Fs.write("/files/7.part", gif()?)?
-        let kept = run(.Keep { part: "/files/7.part", path: "/files/7", claimed: "image/gif" }, 64)
+        let kept = alone(.Keep { part: "/files/7.part", path: "/files/7", claimed: "image/gif" })
         assert kept == .Kept(Look { mime: "image/gif", width: 3, height: 2 })
         assert std.sys.Fs.read("/files/7")? == gif()?
         assert !std.sys.Fs.exists("/files/7.part")?
-        let gone = run(.Keep { part: "/files/8.part", path: "/files/8", claimed: "" }, 64)
+        let gone = alone(.Keep { part: "/files/8.part", path: "/files/8", claimed: "" })
         assert gone == .Refused(.Broken)
     }
 }

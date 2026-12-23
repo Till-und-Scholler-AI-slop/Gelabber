@@ -26,6 +26,7 @@ pub struct Here {
     people: Vec<media.wire.Person> = []
     /// Our own microphone hears somebody speak.
     loud: bool = false
+    cleaning: CallCleaning = CallCleaning {}
 }
 
 pub fn Calls.at(c: Calls, room: model.Id<model.Room>) -> Option<model.Call> {
@@ -89,6 +90,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
             for p in mut h.people { if p.seat == seat { p.speaks = on } }
         }
         .Rights { rights } => h.rights = rights
+        .Cleaning { cleaning } => h.cleaning = cleaning
         .Broken => {
             h.reach = .Broken
             h.loud = false

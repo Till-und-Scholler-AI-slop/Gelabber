@@ -2,15 +2,17 @@
 /// its data there.
 namespace gelabber
 
-priv bundle Machine = { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio }
+priv bundle Machine = { std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.sys.TlsRoots }
 
 priv const DRAIN_MS: u64 = 5_000
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, quic.Native, media.edge.Crypto } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, quic.Native, media.edge.Crypto, Callers } {
         let args = std.os.args()
+        let vars: Map<str, str> = Map.new()
+        for name in NAMES { if std.sys.Env.var(name) is .Some(v) { vars.insert(name.clone(), v) } }
         try {
-            let s = read(std.sys.Env.var("GELABBER_ADDRESS"), std.sys.Env.var("GELABBER_DATA"), std.sys.Env.var("GELABBER_PUBLIC"), std.sys.Env.var("GELABBER_WEB"), std.sys.Env.var("GELABBER_CALLS"))?
+            let s = read(vars)?
             if args.is_empty() { return serve(s)? }
             if args.len() == 2 && args[0] == "backup" { return ask_for_backup(s, args[1])? }
             say("usage: gelabber | gelabber backup FOLDER")
@@ -48,7 +50,7 @@ priv fn is_free(lock: std.os.Fd) -> bool needs { std.sys.Fs } {
     got is .Some(_)
 }
 
-priv fn serve(s: Settings) -> u8 needs { Machine, quic.Native, media.edge.Crypto, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError, NoCalls } {
+priv fn serve(s: Settings) -> u8 needs { edge.Callers, Machine, quic.Native, media.edge.Crypto, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError, NoCalls } {
     if !std.sys.Fs.exists(s.data)? { std.sys.Fs.create_dir_mode(s.data, 0o700)? }
     let lock = std.sys.Fs.open("${s.data}/lock", .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move lock)
@@ -60,16 +62,16 @@ priv fn serve(s: Settings) -> u8 needs { Machine, quic.Native, media.edge.Crypto
     defer std.sync.Channel.release(move todo)
     let done = std.sync.Channel.new<(u64, jobs.Done)>(0)
     defer std.sync.Channel.release(move done)
-    provide { sql.sqlite.Open("${s.data}/gelabber.db", trusted: true), store.Reported, store.Single, jobs.Jobs.Threads(todo, done) } {
+    provide { sql.sqlite.Open("${s.data}/gelabber.db", trusted: true), store.Reported, store.Single, jobs.Jobs.Threads(todo, done), outside.Internet } {
         run(s, todo, done)?
     }
     0
 }
 
-priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, done: std.sync.Channel<(u64, jobs.Done)>) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, quic.Native, media.edge.Crypto, Machine, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError, NoCalls } {
-    let app = srv.app.App.open(srv.live.Settings { public: s.public.clone(), files: "${s.data}/files" })?
+priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, done: std.sync.Channel<(u64, jobs.Done)>) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, jobs.Outside, edge.Callers, Machine, quic.Native, media.edge.Crypto, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError, NoCalls } {
+    let app = srv.app.App.open(s.live.clone())?
     let web = if s.web.is_empty() { edge.Assets.none() } else { edge.Assets.load(s.web)? }
-    let e = edge.Edge.open(move app, move web, edge.Options { address: s.address, media: true })?
+    let e = edge.Edge.open(move app, move web, edge.Options { address: s.address, media: true, proxies: s.proxies.clone() })?
     defer e.close()
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer { let _ = try signals.close() }
@@ -78,7 +80,7 @@ priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, done: std.sync
     let (calls, worker) = open_calls(s.calls, e.waker()?)?
     defer calls.close()
     defer worker.close_drain() { move w => w.close() }
-    say("listening on port ${e.port()?}, calls on UDP port ${calls.port()}, public address ${s.public}")
+    say("listening on port ${e.port()?}, calls on UDP port ${calls.port()}, public address ${s.live.public}")
     scope {
         let first = fork { jobs.work(todo, done, waker) }
         let second = fork { jobs.work(todo, done, waker) }
@@ -95,8 +97,16 @@ priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, done: std.sync
     say("stopped, ${e.stats}")
 }
 
+/// The log goes to standard output, where Docker and systemd take it from.
+priv fn write_log(mut e: edge.Edge) needs { std.sys.Stdio } {
+    let lines = ""
+    for line in e.app.world.take_notes() { lines.push("$line\n") }
+    // A full disk or a closed pipe must not stop the server.
+    if !lines.is_empty() { let _: Option<()> = try std.sys.Stdio.write_out(lines) }
+}
+
 /// A backup is done in small pieces between two turns, so nobody notices it.
-priv fn loop_until_stopped(mut e: edge.Edge, mut calls: media.edge.Calls, s: Settings, signals: std.sys.SignalWatcher) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, media.edge.Crypto, Machine } fails { sql.Error, std.sys.IoError, NoCalls } {
+priv fn loop_until_stopped(mut e: edge.Edge, mut calls: media.edge.Calls, s: Settings, signals: std.sys.SignalWatcher) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, edge.Callers, media.edge.Crypto, Machine } fails { sql.Error, std.sys.IoError, NoCalls } {
     let desk = new_desk(s.data)
     defer close_desk(move desk)
     e.app.world.seats.door = .Some(calls.door())
@@ -105,6 +115,7 @@ priv fn loop_until_stopped(mut e: edge.Edge, mut calls: media.edge.Calls, s: Set
         e.turn(if e.app.backing_up { 0 } else { 1000 })?
         serve_calls(mut e, calls)
         e.app.backing_up = work(mut desk)
+        write_log(mut e)
         if std.sys.Signals.try_recv(signals)? is .Some(_) {
             say("stopping")
             calls.stop()

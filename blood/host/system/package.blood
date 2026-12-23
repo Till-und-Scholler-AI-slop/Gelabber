@@ -1,0 +1,9 @@
+/// What the desktop program decides about the system around it: the tray's picture, keys that work
+/// everywhere, the window's place. Plain functions; `host.outside` carries them out.
+Package {
+    name: "host.system"
+    deps: [
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "svg", source: .Blood }
+    ]
+}

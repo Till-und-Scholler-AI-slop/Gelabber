@@ -23,11 +23,29 @@ pub enum CallTold {
     Gone { seat: u16 }
     Speaks { seat: u16, on: bool }
     Rights { rights: model.Call.Rights }
+    /// Another noise filter runs than before, or the one that was chosen cannot.
+    Cleaning { cleaning: CallCleaning }
     /// The connection broke. The engine tries to get it back.
     Broken
     Ended { why: model.Call.Why }
     Trouble { what: CallPart, why: str }
 }
+
+/// What cleans the microphone right now.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallCleaning {
+    /// `.None`: no filter.
+    runs: Option<CallFilter> = .None
+    /// Set while that is not what was chosen.
+    why: Option<CallWithout> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallFilter { Standard, Strong }
+
+/// Why the filter that was chosen does not run.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallWithout { Loading, NotLoaded, Damaged, Slow }
 
 /// The part of a call that does not work, while the rest goes on.
 @derive(Copy, Eq, Show, std.Json)

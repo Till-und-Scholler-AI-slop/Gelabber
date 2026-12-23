@@ -25,6 +25,8 @@ pub enum Do {
     Decode {
         seat: u16, source: media.wire.Source, slot: media.wire.Slot, fresh: bool, codec: media.wire.Codec, key: bool, time_us: u64, show_at: Option<i64>, object: std.bytes.Bytes
     }
+    /// Fetch this file and hand it to `loaded`.
+    Load { model: Model }
     /// No more pictures come from there.
     Blank { seat: u16, source: media.wire.Source }
     Tell(Event)
@@ -40,6 +42,8 @@ pub enum Event {
     /// Also with the own seat.
     Speaks { seat: u16, on: bool }
     Rights(model.Call.Rights)
+    /// Another noise filter runs than before, or the one that was chosen cannot.
+    Cleaning(Cleaning)
     /// The connection broke, and the engine tries to get it back.
     Broken
     /// Over. With `Ticket` and `Lost` a new ticket opens a new call.
@@ -65,11 +69,21 @@ pub linear struct Engine {
     priv people: Vec<media.wire.Person>
     priv mic: Mic
     priv live_sound: Sender
+    priv cleaning: Cleaning
     priv muted: bool
     priv deafened: bool
     priv repeats: bool
     priv ears: Vec<Ear>
+    /// What the person set for the voice and the Live of others, by user.
     priv gains: Map<i64, f32>
+    priv live_gains: Map<i64, f32>
+    priv settings: model.Voice.Settings
+    priv ducker: dsp.Ducker
+    /// Where people are on the screen, by seat, from -1 at the left to 1.
+    priv places: Map<u16, f32>
+    /// Sounds of the program itself that wait to be played.
+    priv chime: Vec<f32>
+    priv chimed: u64
     priv mixer: dsp.Mixer
     priv out_delay: i64
     priv tiles: Vec<Tile>
@@ -87,11 +101,11 @@ pub linear struct Engine {
 pub fn Engine.open(ticket: str, now_us: i64) -> Engine needs { opus.Native } fails { opus.Error } {
     let mic = Mic.open()?
     errdefer mic.close()
-    let live_sound = Sender.open(2)?
+    let live_sound = Sender.open(Sort { music: true, channels: 2 }, LIVE_BITS)?
     Engine {
         ticket: ticket.clone(), main: Path { link: .Opening, ordered: media.wire.InOrder.new() }, sound: Path { link: .Opening, ordered: media.wire.InOrder.new() }
         seat: 0, rights: model.Call.Rights { hear: false, speak: false, camera: false, live: false }, ended: false, people: [], mic: move mic
-        live_sound: move live_sound, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), mixer: dsp.Mixer.new()
+        live_sound: move live_sound, cleaning: Cleaning {}, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), live_gains: Map.new(), settings: model.Voice.Settings {}, ducker: dsp.Ducker.new(), places: Map.new(), chime: [], chimed: 0, mixer: dsp.Mixer.new()
         out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), uplink: Uplink.new(), next_tick: now_us + TICK, stood_until: 0
         todo: [.Connect { lane: .Main }, .Connect { lane: .Sound }]
     }
@@ -146,16 +160,64 @@ pub fn Engine.set(mut e: Engine, muted: bool, deafened: bool) {
     e.say(.Set { muted, deafened })
 }
 
-pub fn Engine.gate(mut e: Engine, mode: dsp.Threshold) { e.mic.gate.set(mode) }
-
-/// The noise filter. `weights` is `dsp/rnnoise.weights`, and is needed once.
-pub fn Engine.filter(mut e: Engine, on: bool, weights: Option<Vec<u8>>) fails { std.Malformed } {
-    if weights is .Some(w) { e.mic.filter = .Some(dsp.NoiseModel.parse(w)?) }
-    e.mic.filtering = on && e.mic.filter.is_some()
+/// Follows the settings of this device, from the next block on.
+pub fn Engine.tune(mut e: Engine, settings: model.Voice.Settings) {
+    e.settings = settings.tidy()
+    e.mic.tune(e.settings)
+    e.arrange()
 }
 
-/// How loud a person is for this client, 1 as they are. It holds for all their devices.
+/// The key of push-to-talk went down or up. It counts only while `Settings.by_key` is on.
+pub fn Engine.talk(mut e: Engine, down: bool, now_us: i64) { e.mic.talk(down, now_us) }
+
+/// Most bits per second that the channel allows a microphone.
+pub fn Engine.voice_most(mut e: Engine, bits: u32) { e.mic.most = std.num.clamp(bits, 16_000, 510_000).to_i32() }
+
+/// The host fetched a model it was asked for with `Do.Load`, or could not.
+pub fn Engine.loaded(mut e: Engine, model: Model, move bytes: Option<Vec<u8>>, now_us: i64) {
+    e.mic.loaded(model, move bytes, now_us)
+    e.say_cleaning()
+}
+
+/// How long the last 10 ms of the microphone kept this device busy. The strong filter gives way when
+/// that is too much for a second.
+pub fn Engine.took(mut e: Engine, us: u64) {
+    e.mic.took(us)
+    e.say_cleaning()
+}
+
+/// Tries again to load what is missing, or to run what was too slow.
+pub fn Engine.retry_filter(mut e: Engine) { e.mic.again() }
+
+/// Which noise filter runs, and why not the one that was chosen.
+pub fn Engine.cleaning(e: Engine) -> Cleaning { e.cleaning }
+
+fn Engine.say_cleaning(mut e: Engine) {
+    let now = e.mic.cleaning()
+    if now == e.cleaning { return }
+    e.cleaning = now
+    e.todo.push(.Tell(.Cleaning(now)))
+}
+
+/// How loud a person's voice is for this client, 1 as it is and 0 for not at all. It holds for all
+/// their devices.
 pub fn Engine.volume(mut e: Engine, user: model.Id<model.User>, gain: f32) { e.gains.insert(user.n, std.num.clamp(gain, 0.0, 4.0)) }
+
+/// The same for the sound of a person's Lives.
+pub fn Engine.live_volume(mut e: Engine, user: model.Id<model.User>, gain: f32) { e.live_gains.insert(user.n, std.num.clamp(gain, 0.0, 4.0)) }
+
+/// Where the people are on the screen, from -1 at the left to 1. Whoever is missing is in the middle.
+pub fn Engine.place(mut e: Engine, places: Vec<(u16, f32)>) {
+    e.places.clear()
+    for p in places { e.places.insert(p.0, p.1) }
+}
+
+/// Plays a sound of the program, one channel, into the call, so that it is part of what the echo
+/// cancellation knows.
+pub fn Engine.chime(mut e: Engine, move pcm: Vec<f32>) {
+    e.chime = move pcm
+    e.chimed = 0
+}
 
 /// How long the system takes from `play` until it sounds.
 pub fn Engine.speaker_delay(mut e: Engine, us: i64) { e.out_delay = std.num.clamp(us, 0, 500 * MS) }
@@ -372,6 +434,8 @@ pub fn Engine.next_deadline(e: Engine) -> i64 { if e.ended { std.i64.MAX } else 
 pub fn Engine.on_time(mut e: Engine, now_us: i64) {
     if e.ended || now_us < e.next_tick { return }
     e.next_tick = now_us + TICK
+    for m in e.mic.wants(now_us) { e.todo.push(.Load { model: m }) }
+    e.say_cleaning()
     if e.main.link is .Waits(at) && now_us >= at {
         e.main.link = .Opening
         e.todo.push(.Connect { lane: .Main })

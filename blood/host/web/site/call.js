@@ -12,7 +12,7 @@ export function calls(tell) {
   const PARTS = { microphone: 'Microphone', sound: 'Sound', encoder: 'Pictures', decoder: 'Pictures' }
   const told = {
     Joined: ({ seat }) => ({ seat }), Changed: ({ person }) => ({ person }), Gone: ({ seat }) => ({ seat }), Speaks: ({ seat, on }) => ({ seat, on }),
-    Rights: rights => ({ rights }), Broken: () => ({}), Ended: ({ why }) => ({ why }), Trouble: ({ what, why }) => ({ what: PARTS[what] ?? 'Engine', why: String(why) }),
+    Rights: rights => ({ rights }), Cleaning: cleaning => ({ cleaning }), Broken: () => ({}), Ended: ({ why }) => ({ why }), Trouble: ({ what, why }) => ({ what: PARTS[what] ?? 'Engine', why: String(why) }),
   }
 
   async function leave() {

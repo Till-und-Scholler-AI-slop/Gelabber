@@ -67,6 +67,8 @@ const DO = {
   },
   Key({ slot }) { const c = coders.get(slot); if (c) c.key = true; },
   Stop({ slot }) { coders.get(slot)?.shut(); coders.delete(slot); },
+  Unknown: ({ wish }) => tell("Trouble", { what: "wish", why: wish }),
+  Load: ({ model }) => void load(model),
   Decode: (a, data) => tile(a.seat, a.source).decode(a, data),
   Blank({ seat, source }) { tiles.get(`${seat} ${source}`)?.shut(); tell("Blank", { seat, source }); },
   Tell({ event }) {
@@ -75,9 +77,19 @@ const DO = {
     if (name === "Ended") end();
     // The server has ended what is not allowed any more; the devices have to go dark too.
     if (name === "Rights") { const r = fields[0]; if (!r.camera) drop("Camera"); if (!r.live) drop("Live"); }
-    tell(name, name === "Rights" ? fields[0] : fields);
+    tell(name, name === "Rights" || name === "Cleaning" ? fields[0] : fields);
   },
 };
+
+async function load(model) {
+  let bytes = new Uint8Array(0);
+  // The engine gives up after 8 s and asks again later; the browser keeps what it has.
+  try {
+    const answer = await fetch(new URL(`./${model.toLowerCase()}.weights`, import.meta.url), { signal: AbortSignal.timeout(20_000) });
+    if (answer.ok) bytes = new Uint8Array(await answer.arrayBuffer());
+  } catch {}
+  if (engine) obey(engine.loaded(model, bytes));
+}
 
 function tile(seat, source) {
   const key = `${seat} ${source}`;
@@ -141,7 +153,6 @@ const HEAR = {
     if (wish.Share && !wish.Share.width) drop(wish.Share.source);
     obey(engine.wish(wish));
   },
-  Weights({ bytes }) { if (!engine.weights(new Uint8Array(bytes))) tell("Trouble", { what: "filter", why: "the weights are damaged" }); },
   Canvas({ seat, source, canvas }) { tile(seat, source).canvas = canvas; },
   // Ports of the sound worklets: samples of 10 ms come and go.
   Microphone({ port }) { port.onmessage = ({ data }) => { if (engine) obey(engine.microphone(data)); }; },

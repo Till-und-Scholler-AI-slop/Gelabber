@@ -9,6 +9,13 @@ pub struct Settings {
     upload_most: u64 = 26_214_400
     /// A sign-in ends after this long without use.
     idle_ms: i64 = 1_209_600_000
+    log: Level = .Info
+    /// The addresses of the accounts that may use the operator area, written small.
+    operators: Vec<str> = []
+    /// None: this server sends no mail.
+    mail: Option<jobs.Office> = .None
+    /// `Name <address>`
+    mail_from: str = "Gelabber <noreply@localhost>"
 }
 
 /// Who asks. `sign_in` is one device or browser of a person.
@@ -45,11 +52,22 @@ pub struct World {
     servers: Map<model.Id<model.Server>, Community>
     rooms: Map<model.Id<model.Room>, model.Room>
     seats: Seats
+    meters: Meters
+    priv notes: Vec<str>
     priv sessions: Vec<Session>
     priv texts: Tail<str>
     priv out: Vec<Out>
     priv told: Vec<Told>
     priv done: Option<jobs.Done>
+    /// This run of a command follows one that waited for a job.
+    priv again: bool
+    priv limits: Limits
+    /// Mails that a thread sends right now.
+    priv mailing: Set<model.Id<Posted>>
+    /// Nothing has to go out before.
+    priv mail_at: i64
+    /// When a mail last could not be sent, since the start.
+    mail_broke_ms: Option<i64>
     priv last_id: i64
     /// The one of `last_id` that is in the database.
     priv kept_id: i64
@@ -58,9 +76,10 @@ pub struct World {
 }
 
 /// The server as the database knows it. Its tables have to be there already.
-pub fn World.open(move settings: Settings) -> World needs { sql.Db } fails { sql.Error } {
+pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), seats: Seats {}, sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, kept_id: 0, touched: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), seats: Seats {}, meters: Meters.new(), notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
+        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w
@@ -88,6 +107,7 @@ pub fn World.job_done(mut w: World) -> Option<jobs.Done> { std.mem.replace(mut w
 pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails E) -> T needs { sql.Db, std.sys.Clock } fails { sql.Error, E } {
     let kept = false
     w.done = done.clone()
+    w.again = done.is_some()
     defer { if !kept { forget(mut w) } }
     let out = store.whole<T>() { =>
         let got = work(mut w)?
@@ -97,6 +117,7 @@ pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> 
     }?
     kept = true
     w.done = .None
+    w.again = false
     w.touched = false
     w.kept_id = w.last_id
     settle_seats(mut w)
@@ -106,6 +127,7 @@ pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> 
 
 priv fn forget(mut w: World) needs { sql.Db } {
     w.done = .None
+    w.again = false
     w.told.clear()
     w.seats.changes.clear()
     if !w.touched { return }

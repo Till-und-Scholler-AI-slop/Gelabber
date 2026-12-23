@@ -12,7 +12,8 @@ pub struct Microphone {
     pub echo_cancellation: bool = true
     /// Our own filter does better, so the browser's is off unless somebody asks.
     pub noise_suppression: bool = false
-    pub gain_control: bool = true
+    /// For music. A voice needs one channel.
+    pub stereo: bool = false
 }
 
 @derive(std.Json)
@@ -26,9 +27,10 @@ priv fn quoted(s: str) -> str { std.json.encode(s) }
 
 priv fn device(id: str) -> str { if id.is_empty() { "" } else { "\"deviceId\":{\"exact\":${quoted(id)}}," } }
 
-/// The argument of `getUserMedia` for a microphone. One channel is all a voice needs.
+/// The argument of `getUserMedia` for a microphone. The browser leaves the level alone, because
+/// the engine evens it out.
 pub fn Microphone.constraints(m: Microphone) -> str {
-    "{\"audio\":{${device(m.device)}\"channelCount\":1,\"echoCancellation\":${m.echo_cancellation},\"noiseSuppression\":${m.noise_suppression},\"autoGainControl\":${m.gain_control}},\"video\":false}"
+    "{\"audio\":{${device(m.device)}\"channelCount\":${if m.stereo { "2" } else { "1" }},\"echoCancellation\":${m.echo_cancellation},\"noiseSuppression\":${m.noise_suppression},\"autoGainControl\":false},\"video\":false}"
 }
 
 /// The argument of `getUserMedia` for a camera. It never includes sound.

@@ -1,7 +1,11 @@
 namespace host.call
 
-/// `turn` counts the calls, so that nothing is heard of an old one.
-pub struct Order { pub turn: u64, pub what: app.base.CallOrder }
+pub enum Order {
+    /// `turn` counts the calls, so that nothing is heard of an old one.
+    Do { turn: u64, what: app.base.CallOrder }
+    /// The file of a noise filter came, or did not.
+    Loaded { model: call.Model, bytes: Option<Vec<u8>> }
+}
 pub struct News { pub turn: u64, pub what: app.base.CallTold }
 
 /// What the thread needs of the machine.
@@ -11,6 +15,7 @@ const MAIN: u64 = 0
 const SOUND: u64 = 1
 const ORDERS: u64 = 2
 const MS: u64 = 1_000_000
+const MODEL_MOST: u64 = 16 * 1024 * 1024
 
 linear struct Running { turn: u64, client: media.client.Client, main: quic.UdpSocket, sound: quic.UdpSocket, server: std.sys.SocketAddr }
 
@@ -19,7 +24,29 @@ linear struct Running { turn: u64, client: media.client.Client, main: quic.UdpSo
 pub struct Bells { pub orders: host.net.Bell, pub news: host.net.Bell }
 
 /// Runs until `orders` closes. `bells.orders` rings after an order was sent.
-pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: Bells) needs { Machine } {
+pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: Bells) needs { Machine, std.tasks.Tasks } {
+    let wants: std.sync.Channel<call.Model> = std.sync.Channel.new(0)
+    scope {
+        let library = fork { fetch(at, wants, orders, bells) }
+        run(at, orders, wants, news, bells)
+        std.sync.Channel.close(wants)
+        std.tasks.Task.join_ok(move library)
+    }
+    std.sync.Channel.release(move wants)
+}
+
+/// Fetches the files of the noise filters from the server, so that the call does not wait for them.
+fn fetch(at: host.net.Place, wants: std.sync.Channel<call.Model>, orders: std.sync.Channel<Order>, bells: Bells) needs { host.net.Reach } {
+    while true {
+        let got = try wants.recv()
+        let .Ok(model) = move got else { return }
+        let bytes = host.net.get(at, match model { .Standard => "/calls/standard.weights", .Strong => "/calls/strong.weights" }, MODEL_MOST)
+        let _ = orders.try_send(.Loaded { model, bytes: move bytes })
+        bells.orders.ring()
+    }
+}
+
+fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) needs { Machine } {
     let opened = try std.sys.Poll.open()
     let .Ok(poller) = move opened else { return refuse(orders, news, bells) }
     defer { let _ = try std.sys.Poll.close(mut poller) }
@@ -34,13 +61,13 @@ pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.
                 o
             }
         }
-        if o.what is .Join { join, muted, deafened } {
-            let begun = try begin(at, join, o.turn, mut poller)
+        if o is .Do { turn, what: .Join { join, muted, deafened } } {
+            let begun = try begin(at, join, turn, mut poller)
             match move begun {
-                .Err(why) => give_up(news, bells, o.turn, why.why)
+                .Err(why) => give_up(news, bells, turn, why.why)
                 .Ok(c) => {
                     c.client.engine.set(muted, deafened)
-                    let run = try serve(mut c, mut poller, orders, news, bells)
+                    let run = try serve(mut c, mut poller, orders, wants, news, bells)
                     match move run {
                         .Ok(o) => next = move o
                         .Err(why) => give_up(news, bells, c.turn, "$why")
@@ -67,7 +94,7 @@ fn refuse(orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: 
     while true {
         let got = try orders.recv()
         let .Ok(o) = move got else { return }
-        if o.what is .Join { .. } { give_up(news, bells, o.turn, "the system has no more files to give") }
+        if o is .Do { turn, what: .Join { .. } } { give_up(news, bells, turn, "the system has no more files to give") }
     }
 }
 
@@ -97,7 +124,7 @@ fn end(move c: Running) needs { Machine } {
 }
 
 /// The call from its start to its end. Answers an order that came in between and is not for it.
-fn serve(mut c: Running, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
+fn serve(mut c: Running, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
     // The connections start first, as the devices may take a while to open.
     c.client.on_time(std.sys.Clock.now())?
     c.write()
@@ -110,13 +137,11 @@ fn serve(mut c: Running, mut poller: std.sys.Poller, orders: std.sync.Channel<Or
         while true {
             let got = orders.try_recv()
             match move got {
+                .Ok(.Loaded { model, bytes }) => c.client.engine.loaded(model, bytes.clone(), (std.sys.Clock.now() / 1_000).to_i64())
+                .Ok(.Do { what: .Set { muted, deafened }, .. }) => c.client.engine.set(muted, deafened)
                 .Ok(o) => {
-                    if o.what is .Set { muted, deafened } {
-                        c.client.engine.set(muted, deafened)
-                        continue
-                    }
                     c.leave()?
-                    return if o.what is .Leave { .None } else { .Some(o.clone()) }
+                    return if o is .Do { what: .Leave, .. } { .None } else { .Some(o.clone()) }
                 }
                 .Err(.Empty) => break
                 .Err(.Closed) => {
@@ -127,6 +152,7 @@ fn serve(mut c: Running, mut poller: std.sys.Poller, orders: std.sync.Channel<Or
         }
         c.client.tick(std.sys.Clock.now())?
         c.write()
+        for m in c.client.loads() { let _ = wants.try_send(m) }
         if c.client.trouble() != trouble {
             trouble = c.client.trouble()
             if trouble is .Some(t) { tell(news, bells, c.turn, .Trouble { what: .Sound, why: "$t" }) }
@@ -152,9 +178,18 @@ fn told(e: call.Event) -> app.base.CallTold {
         .Gone { seat } => .Gone { seat }
         .Speaks { seat, on } => .Speaks { seat, on }
         .Rights(rights) => .Rights { rights }
+        .Cleaning(c) => .Cleaning { cleaning: app.base.CallCleaning { runs: filter(c.runs), why: without(c.why) } }
         .Broken => .Broken
         .Ended { why } => .Ended { why }
     }
+}
+
+fn filter(m: Option<call.Model>) -> Option<app.base.CallFilter> {
+    match m { .Some(.Standard) => .Some(.Standard), .Some(.Strong) => .Some(.Strong), .None => .None }
+}
+
+fn without(w: Option<call.Without>) -> Option<app.base.CallWithout> {
+    match w { .Some(.Loading) => .Some(.Loading), .Some(.NotLoaded) => .Some(.NotLoaded), .Some(.Damaged) => .Some(.Damaged), .Some(.Slow) => .Some(.Slow), .None => .None }
 }
 
 /// Takes the packets of the sockets that `events` names.
