@@ -19,6 +19,3 @@ pub fn address(w: srv.live.World, p: srv.live.Posted) -> Option<jobs.Letter> nee
         title: if english { p.title_en.clone() } else { p.title_de.clone() }, body: if english { p.body_en.clone() } else { p.body_de.clone() }, at_ms: srv.live.now_ms()
     })
 }
-
-/// The mail server took the mail that carries `link`.
-pub fn arrived(link: i64) needs { sql.Db } fails { sql.Error } {}

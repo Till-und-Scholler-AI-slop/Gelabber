@@ -1,0 +1,103 @@
+/// The second factor: codes of an app (RFC 6238, as every such app makes them) and spare codes on paper.
+namespace srv.accounts
+
+priv const CODE_EVERY_S: i64 = 30
+/// Wrong codes in a row.
+priv const CODES_RATE: srv.live.Rate = srv.live.Rate { most: 5, per_ms: 900_000 }
+
+/// The code of an app for one step of time.
+priv fn code_at(secret: [u8], step: i64) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_u64_be(step.to_u64())
+    let mac = std.crypto.hmac_sha1(secret, b)
+    let at = (mac[19] & 15).to_u64()
+    let n = ((mac[at] & 127).to_u64() << 24) | (mac[at + 1].to_u64() << 16) | (mac[at + 2].to_u64() << 8) | mac[at + 3].to_u64()
+    let text = "${1_000_000 + n % 1_000_000}"
+    text[1..].clone()
+}
+
+priv fn key_of(w: srv.live.World) -> [u8; 32] { std.crypto.sha256("second factor ${std.enc.hex_str(w.settings.accounts.key)}") }
+
+priv fn to_nonce(b: [u8]) -> [u8; 12] {
+    let out: [u8; 12] = [0; 12]
+    for i in 0..std.num.min(b.len, 12) { out[i] = b[i] }
+    out
+}
+
+/// The secret as it lies in the database: encrypted, and worth nothing in another account.
+priv fn seal(w: srv.live.World, user: model.Id<model.User>, secret: [u8]) -> str needs { std.sys.Random } fails { model.Refusal } {
+    let nonce = srv.live.random(12)
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(nonce)
+    std.crypto.chacha20_poly1305_seal(key_of(w), to_nonce(nonce), "${user.n}", secret, mut out) catch { _ => fail .Broken }
+    std.enc.base64_str(out, .UrlNoPad)
+}
+
+/// Fails when the operator's key is another one than back then.
+priv fn unseal(w: srv.live.World, user: model.Id<model.User>, sealed: str) -> Vec<u8> fails { model.Refusal } {
+    let all = std.enc.base64_decode_vec(sealed, .UrlNoPad) catch { std.Malformed { .. } => fail .Broken }
+    if all.len() < 12 { fail .Broken }
+    let out = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_open(key_of(w), to_nonce(all[..12]), "${user.n}", all[12..], mut out) catch { _ => fail .Broken }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Uses up a code of the app or, if `spare`, one from paper. False when it is wrong or was used.
+priv fn take_code(w: srv.live.World, a: Holder, typed: str, spare: bool) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let code = std.text.ascii_upper_str(typed.replace("-", "").replace(" ", ""))
+    if code.len() == 6 {
+        let .Some(step) = matching_step(unseal(w, a.user, a.second)?, code, a.second_step) else { return false }
+        let _ = sql"UPDATE accounts SET second_step = $step WHERE user = ${a.user}".exec()?
+        return true
+    }
+    if !spare { return false }
+    let .Some(id) = store.ids<model.Account.Second>(sql"SELECT id FROM spare_codes WHERE user = ${a.user} AND hash = ${stamp("${a.user.n} $code")}")?.get_cloned(0) else { return false }
+    let _ = sql"DELETE FROM spare_codes WHERE id = $id".exec()?
+    true
+}
+
+/// Clocks differ, so the step before and the step after this one count as well.
+priv fn matching_step(secret: [u8], code: str, after: i64) -> Option<i64> needs { std.sys.Clock } {
+    let now = srv.live.now_ms() / 1000 / CODE_EVERY_S
+    for step in now - 1..=now + 1 { if step > after && std.crypto.ct_eq(code_at(secret, step), code) { return .Some(step) } }
+    .None
+}
+
+/// As `take_code`, and blocks for a while after too many wrong ones.
+priv fn ask_code(mut w: srv.live.World, a: Holder, typed: str, spare: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    w.limit("code", "${a.user.n}", CODES_RATE)?
+    if !take_code(w, a, typed, spare)? { fail .Bad { field: .Code, why: .Wrong } }
+    w.clear_limit("code", "${a.user.n}")
+}
+
+/// New spare codes in place of the old ones.
+priv fn new_spares(mut w: srv.live.World, user: model.Id<model.User>) -> Vec<str> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    drop_spares(user)?
+    let out: Vec<str> = []
+    for _ in 0..model.CODES {
+        let code = letters(16)
+        let id: model.Id<model.Account.Second> = w.new_id()
+        let _ = sql"INSERT INTO spare_codes(id, user, hash) VALUES($id, $user, ${stamp("${user.n} $code")})".exec()?
+        out.push("${code[..4]}-${code[4..8]}-${code[8..12]}-${code[12..]}")
+    }
+    out
+}
+
+priv fn drop_spares(user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    for id in store.ids<model.Account.Second>(sql"SELECT id FROM spare_codes WHERE user = $user")? { let _ = sql"DELETE FROM spare_codes WHERE id = $id".exec()? }
+}
+
+/// Random letters and digits that nobody confuses when reading them out.
+priv fn letters(n: u64) -> str needs { std.sys.Random } {
+    let all = model.DEVICE_LETTERS
+    let most = 256 - 256 % all.len()
+    let out = ""
+    while out.len() < n {
+        for b in srv.live.random(n) {
+            let at = b.to_u64()
+            // The rest would make some letters more likely than others.
+            if at < most && out.len() < n { out.push(all[at % all.len()..at % all.len() + 1]) }
+        }
+    }
+    out
+}

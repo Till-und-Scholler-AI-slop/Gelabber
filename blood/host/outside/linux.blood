@@ -1,0 +1,107 @@
+/// `host.system.Outside` on a Linux desktop. The window manager is asked at once; everything on the bus
+/// is another thread's work, and its answers come as signs.
+namespace host.outside
+
+/// The person as the bus wants them, and how this program is kept.
+@derive(Eq, Show)
+pub struct Who { uid: u32, flatpak: bool, bus: str, home: str }
+
+fn dial(who: Who) -> Option<host.dbus.Bus> needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    host.dbus.Bus.open(who.bus, who.uid)
+}
+
+/// Carries messages until `asks` is closed; `wake` rings when something was put there. Without a bus it says that there is nothing.
+pub fn keep_talking(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, window: host.net.Bell, who: Who) needs { Native, host.net.Pipes, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    let dialed = dial(who)
+    if move dialed is .Some(b) {
+        let t = Talk.begin(b.name, who.flatpak)
+        talk(asks, signs, wake, mut b, mut t, window)
+        b.close()
+        let _ = signs.try_send(.TrayGone)
+        t.let_go()
+        for s in t.signs { let _ = signs.try_send(s.clone()) }
+        window.ring()
+    }
+    while true {
+        let asked = try asks.recv()
+        let .Ok(a) = move asked else { return }
+        let nothing: Option<host.system.Sign> = match move a {
+            .Tray { .. } => .Some(.TrayGone)
+            .Launcher { .. } => .None
+            .Hotkeys(keys) => {
+                let t = Talk { name: "", flatpak: who.flatpak, keys: move keys }
+                t.no_keys(.Unsupported)
+                t.signs.try_remove(0)
+            }
+            .Reveal { path } => {
+                let _ = open_file(std.path.parent(path) ?? "/")
+                .None
+            }
+            .AutoStart { .. } => .Some(.AutoStart { on: .None })
+        }
+        if move nothing is .Some(s) {
+            let _ = signs.try_send(move s)
+            window.ring()
+        }
+    }
+}
+
+fn talk(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, mut b: host.dbus.Bus, mut t: Talk, window: host.net.Bell) needs { Native, host.net.Pipes, std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    while true {
+        wake.quiet()
+        while true {
+            let asked = asks.try_recv()
+            match move asked {
+                .Ok(a) => t.ask(move a)
+                .Err(why) => {
+                    if why is .Closed { return }
+                    break
+                }
+            }
+        }
+        while b.take() is .Some(m) { t.hear(m) }
+        for m in std.mem.replace(mut t.out, []) { if !b.post(m) { return } }
+        for p in std.mem.replace(mut t.opens, []) { let _ = open_file(p) }
+        if !t.signs.is_empty() {
+            for s in std.mem.replace(mut t.signs, []) { let _ = signs.try_send(s.clone()) }
+            window.ring()
+        }
+        if !b.wait_with(wake.hears) || !b.read() { return }
+    }
+}
+
+pub layer Linux(asks: std.sync.Channel<Ask>, picks: std.sync.Channel<Pick>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, who: Who): host.system.Outside needs { Native, host.net.Pipes, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    fn next() -> Option<host.system.Sign> { signs.try_recv().ok() }
+    fn attach(window: u64) { Native.attach(window) }
+    fn tray(icon: host.system.Icon, tip: str, items: Vec<app.base.TrayItem>) -> Option<bool> {
+        tell(asks, wake, .Tray { icon: icon.clone(), tip: tip.clone(), items: items.clone() })
+        .None
+    }
+    fn badge(text: str) { tell(asks, wake, .Launcher { count: std.text.parse_i64(text.replace("+", "")) ?? 0, urgent: false }) }
+    fn flash() { Native.flash() }
+    fn raise() { Native.raise() }
+    fn place() -> Option<host.system.Place> { place_of() }
+    fn move_to(p: host.system.Place) { move_window(p) }
+    fn screens() -> Vec<host.system.Rect> { all_screens() }
+    fn secret(name: str) -> host.system.Secret { look_up(who, name) }
+    fn keep_secret(name: str, text: str) -> bool { store(who, name, text) }
+    fn hotkeys(keys: Vec<app.base.Hotkey>) -> Option<Vec<app.base.Bound>> {
+        tell(asks, wake, .Hotkeys(keys.clone()))
+        .None
+    }
+    fn choose(title: str, save_as: str) -> bool { picks.try_send(Pick { title: title.clone(), save_as: save_as.clone() }).is_ok() }
+    fn reveal(path: str) -> bool {
+        tell(asks, wake, .Reveal { path: path.clone() })
+        true
+    }
+    fn start_with(on: bool, reason: str) -> bool {
+        if !who.flatpak { return false }
+        tell(asks, wake, .AutoStart { on, reason: reason.clone() })
+        true
+    }
+}
+
+fn tell(asks: std.sync.Channel<Ask>, wake: host.net.Bell, move a: Ask) needs { host.net.Pipes } {
+    let _ = asks.try_send(move a)
+    wake.ring()
+}
