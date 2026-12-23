@@ -203,8 +203,10 @@ pub fn Core.bring(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list, 
 pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
 
 /// The name under which people see somebody here: on a server the one they chose for it.
-pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
-    if c.server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
+pub fn Core.person(c: Core, id: model.Id<model.User>) -> str { c.person_in(c.server, id) }
+
+pub fn Core.person_in(c: Core, server: Option<model.Id<model.Server>>, id: model.Id<model.User>) -> str {
+    if server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
 }
 

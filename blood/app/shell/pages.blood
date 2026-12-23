@@ -52,6 +52,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
+    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
 }
 
@@ -85,6 +86,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
     line(mut b)
     match c.side ?? app.base.Side.Members {
         .Members => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people(c, mut b) }
+        .Inbox => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox(s.notify, c, mut b) }
         _ => b.el(.Col, "state") { mut b => kit.message(mut b, "info", c.t(lang.shell.MISSING), c.t(lang.shell.MISSING_TEXT)) }
     }
 }

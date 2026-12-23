@@ -37,6 +37,15 @@ pub fn marked(l: model.Language, rooms: u64) -> str {
     }
 }
 
+pub const OPEN_INBOX: lang.Text = lang.Text { de: "Eingang öffnen", en: "Open the inbox" }
+pub const CLOSE_INBOX: lang.Text = lang.Text { de: "Eingang schließen", en: "Close the inbox" }
+pub const TAB_UNREAD: lang.Text = lang.Text { de: "Ungelesen", en: "Unread" }
+pub const ALL_READ: lang.Text = lang.Text { de: "Alles gelesen.", en: "All read." }
+pub const NO_MENTIONS: lang.Text = lang.Text { de: "Niemand hat dich in den letzten 30 Tagen erwähnt.", en: "Nobody mentioned you in the last 30 days." }
+pub const ALL_PLACES: lang.Text = lang.Text { de: "Alle Unterhaltungen", en: "All conversations" }
+pub const SHOWN: lang.Text = lang.Text { de: "Angezeigt", en: "Shown" }
+pub const OLDER: lang.Text = lang.Text { de: "Ältere laden", en: "Load older ones" }
+pub fn read_place(l: model.Language, place: str) -> str { match l { .German => "$place als gelesen markieren", .English => "Mark $place as read" } }
 pub const TITLE: lang.Text = lang.Text { de: "Benachrichtigungen", en: "Notifications" }
 pub const MORE: lang.Text = lang.Text { de: "Benachrichtigungen…", en: "Notifications…" }
 pub const MUTE: lang.Text = lang.Text { de: "Stummschalten", en: "Mute" }

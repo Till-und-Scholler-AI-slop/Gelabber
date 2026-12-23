@@ -17,6 +17,7 @@ pub struct State {
     marks: Vec<model.Notify.Mark> = []
     /// The place whose settings are open in a dialog.
     open: Option<model.Notify.Place> = .None
+    inbox: Inbox = Inbox {}
     /// The setting that is on its way to the server.
     saving: str = ""
 }
@@ -52,6 +53,7 @@ pub enum Msg {
     Shut
     /// The page with all of them.
     Settings
+    Inbox(InboxMsg)
     Hide
     Reactions(u64)
     Lives
@@ -95,6 +97,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.open = .None
             c.go(.Settings { of: .You, section: SECTION.clone() })
         }
+        .Inbox(x) => on_inbox(mut s.inbox, x, mut c)
         .Hide => prefer(mut s, HIDE, mut c) { mut p => p.hide = !p.hide }
         .Reactions(i) => prefer(mut s, REACTIONS, mut c) { mut p => p.reactions = REACT[i] }
         .Lives => prefer(mut s, LIVES, mut c) { mut p => p.lives = !p.lives }
@@ -106,6 +109,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    hear_inbox(mut s.inbox, news, mut c)
     match news {
         .Started | .Opened(_) => {
             s.told = .None
@@ -173,6 +177,7 @@ fn prefer(mut s: State, key: str, mut c: app.base.Core, how: (mut model.Notify.P
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
     let out: Vec<app.base.Short<Msg>> = []
     if c.place.is_settings() { return out }
+    out.push(app.base.Short<Msg> { key: c.combo("i", false), what: c.t(lang.notify.OPEN_INBOX), msg: .Inbox(.Flip) })
     if c.room is .Some(room) && c.unread.contains(room) {
         if c.line.is_some() { out.push(app.base.Short<Msg> { key: app.base.Key { key: "PageUp", shift: true }, what: c.t(lang.notify.TO_FIRST), msg: .ToFirst }) }
         if !c.is_reading() { out.push(app.base.Short<Msg> { key: app.base.Key { key: "Escape" }, what: c.t(lang.notify.MARK_READ), msg: .Read(.Room(room)) }) }

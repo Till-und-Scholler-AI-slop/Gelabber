@@ -20,7 +20,7 @@ pub fn scenes() -> Vec<str> {
         "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete", "picture", "offline"
         "settings", "settings-list", "members", "lost"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
-        "unread", "unread-many", "notify", "notify-menu", "settings-notify"
+        "unread", "unread-many", "notify", "notify-menu", "settings-notify", "inbox", "inbox-mentions"
     ]
 }
 
@@ -33,7 +33,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
-    if name == "unread" || name == "settings-notify" { s.leave_unread() }
+    if name == "unread" || name == "settings-notify" || name.starts_with("inbox") { s.leave_unread() }
     if name == "unread-many" {
         s.fill(200)
         s.fake.read(s.plans, s.fake.messages[s.fake.messages.len() - 60].id)
@@ -70,10 +70,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "unread-many" => [.Press { name: "pläne, ungelesen" }]
         "notify" => [.Press { name: "Servermenü" }, .Press { name: "Benachrichtigungen…" }]
         "notify-menu" => [.Press { name: "Servermenü" }, .Press { name: "Stummschalten" }]
+        "inbox" => [.Press { name: "Eingang öffnen" }]
+        "inbox-mentions" => [.Press { name: "Eingang öffnen" }, .Press { name: "Erwähnungen" }]
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
-    let on_lists: Vec<str> = ["settings-list", "unread-many", "notify", "notify-menu", "new-server", "new-room", "account", "no-server", "invite", "join", "join-card"]
+    let on_lists: Vec<str> = ["settings-list", "unread-many", "notify", "notify-menu", "inbox", "inbox-mentions", "new-server", "new-room", "account", "no-server", "invite", "join", "join-card"]
     let phone = b.width < 720
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: if name.starts_with("parts") { "/parts" } else { match name { "settings" => "/settings/appearance", "settings-list" => "/settings", "settings-notify" => "/settings/notifications", "lost" => "/quatsch", _ => "/" } }, ..b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
