@@ -36,6 +36,8 @@ pub enum Msg {
     /// For the program around the window: something came from another thread, or a timer went off.
     Bell
     Timer { tag: str }
+    /// Somebody closes the window.
+    Closing
 }
 
 /// What the window asks of the system around it.
@@ -379,7 +381,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.opener = d.flow.feed ?? 0
             let _ = a.act(now, hit, .Context, "")
         }
-        .Bell | .Timer { .. } => return
+        .Bell | .Closing | .Timer { .. } => return
         .Choose { by } => d.choose(a.screen.root, by)
         .ChooseEnd { last } => d.choose_end(a.screen.root, last)
         .Files { id, json } => {

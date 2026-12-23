@@ -1,0 +1,159 @@
+namespace host.outside
+
+pub extern service Native {
+    priv fn log(path: [u8]) -> u32 = "gab_desk_log"
+    priv fn open(path: [u8]) -> u32 = "gab_desk_open"
+    priv fn run(path: [u8], line: [u8]) -> u32 = "gab_desk_run"
+    priv fn alert(title: [u8], text: [u8]) = "gab_desk_alert"
+    priv fn can_hide() -> u32 = "gab_desk_can_hide"
+    priv fn can_draw_alone() -> u32 = "gab_desk_can_draw_alone"
+    priv fn draw_alone() = "gab_desk_draw_alone"
+    priv fn begin(bell: i32) = "gab_desk_begin"
+    priv fn attach(window: u64) = "gab_desk_attach"
+    priv fn take(mut out: [u8], mut len: u64) -> u32 = "gab_desk_take"
+    priv fn tray(rgba: [u8], size: u32, tip: [u8], items: [u8]) -> u32 = "gab_desk_tray"
+    priv fn badge(text: [u8]) = "gab_desk_badge"
+    priv fn flash() = "gab_desk_flash"
+    priv fn raise() = "gab_desk_raise"
+    priv fn place(mut out: [f32]) -> u32 = "gab_desk_place"
+    priv fn move_to(x: f32, y: f32, w: f32, h: f32, maximised: u32) = "gab_desk_move"
+    priv fn screens(mut out: [f32]) -> u32 = "gab_desk_screens"
+    priv fn secret_get(name: [u8], mut out: [u8], mut len: u64) -> i32 = "gab_desk_secret_get"
+    priv fn secret_set(name: [u8], secret: [u8]) -> i32 = "gab_desk_secret_set"
+    priv fn keys(lines: [u8], mut out: [u8]) -> u32 = "gab_desk_keys"
+}
+
+/// `bell` is the socket that wakes the window; it gets a byte for every sign.
+pub fn begin(bell: i32) needs { Native } { Native.begin(bell) }
+
+/// Everything that goes to stderr, a crash too, lands at the end of this file from now on.
+pub fn log_to(file: str) -> bool needs { Native } { Native.log(std.bytes.of_str(file).view_of()) == 1 }
+
+/// Opens a file in the program that the system has for it.
+pub fn open_file(path: str) -> bool needs { Native } { Native.open(std.bytes.of_str(path).view_of()) == 1 }
+
+/// Starts a program with a command line of its own kind, and does not wait for it.
+pub fn run(path: str, line: str) -> bool needs { Native } { Native.run(std.bytes.of_str(path).view_of(), std.bytes.of_str(line).view_of()) == 1 }
+
+/// Says something before there is a window.
+pub fn alert(title: str, text: str) needs { Native } { Native.alert(std.bytes.of_str(title).view_of(), std.bytes.of_str(text).view_of()) }
+
+/// The window can leave the screen and come back.
+pub fn can_hide() -> bool needs { Native } { Native.can_hide() == 1 }
+
+/// There is a program that draws without a graphics card.
+pub fn can_draw_alone() -> bool needs { Native } { Native.can_draw_alone() == 1 }
+
+/// Has to come before the window.
+pub fn draw_alone() needs { Native } { Native.draw_alone() }
+
+const TEXT_MOST: u64 = 65536
+
+pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
+    fn next() -> Option<host.system.Sign> {
+        let buf = Vec.filled<u8>(TEXT_MOST, 0)
+        let len: u64 = 0
+        while true {
+            let kind = Native.take(mut buf, mut len)
+            if kind == 0 { return .None }
+            if sign(kind, std.text.from_utf8_lossy(buf[..len])) is .Some(s) { return .Some(s) }
+        }
+        .None
+    }
+    fn attach(window: u64) { Native.attach(window) }
+    fn tray(icon: host.system.Icon, tip: str, items: Vec<app.base.TrayItem>) -> bool {
+        Native.tray(icon.rgba.view_of(), icon.size, std.bytes.of_str(tip).view_of(), std.bytes.of_str(lines_of(items)).view_of()) == 1
+    }
+    fn badge(text: str) { Native.badge(std.bytes.of_str(text).view_of()) }
+    fn flash() { Native.flash() }
+    fn raise() { Native.raise() }
+    fn place() -> Option<host.system.Place> {
+        let p: [f32; 5] = [0.0; 5]
+        if Native.place(mut p) != 5 { return .None }
+        .Some(host.system.Place { x: p[0], y: p[1], w: p[2], h: p[3], maximised: p[4] != 0.0 })
+    }
+    fn move_to(p: host.system.Place) { Native.move_to(p.x, p.y, p.w, p.h, if p.maximised { 1 } else { 0 }) }
+    fn screens() -> Vec<host.system.Rect> {
+        let r: [f32; 64] = [0.0; 64]
+        let n = Native.screens(mut r).to_u64() / 4
+        let all: Vec<host.system.Rect> = []
+        for i in 0..n { all.push(host.system.Rect { x: r[i * 4], y: r[i * 4 + 1], w: r[i * 4 + 2], h: r[i * 4 + 3] }) }
+        all
+    }
+    fn secret(name: str) -> host.system.Secret {
+        let buf: [u8; 4096] = [0; 4096]
+        let len: u64 = 0
+        match Native.secret_get(std.bytes.of_str(name).view_of(), mut buf, mut len) {
+            1 => .Has { text: std.text.from_utf8_lossy(buf[..len]) }
+            0 => .Empty
+            _ => .Closed
+        }
+    }
+    fn keep_secret(name: str, text: str) -> bool { Native.secret_set(std.bytes.of_str(name).view_of(), std.bytes.of_str(text).view_of()) == 1 }
+    fn hotkeys(keys: Vec<app.base.Hotkey>) -> Vec<app.base.Bound> {
+        let out: [u8; 64] = [0; 64]
+        let _ = Native.keys(std.bytes.of_str(key_lines(system, keys)).view_of(), mut out)
+        let all: Vec<app.base.Bound> = []
+        for i in 0..keys.len() {
+            let wrong: Option<app.base.Unbound> = match if i < 64 { out[i] } else { 0 } { '1' => .None, '2' => .Some(.Taken), _ => .Some(.Unsupported) }
+            all.push(app.base.Bound { act: keys[i].act.clone(), shown: keys[i].keys.clone(), wrong })
+        }
+        all
+    }
+}
+
+fn sign(kind: u32, text: str) -> Option<host.system.Sign> {
+    match kind {
+        1 => { let n: Option<i64> = try std.text.parse_i64(text); if n is .Some(line) { .Some(.Tray { line }) } else { .None } }
+        2 => .Some(.Link { href: text.clone() })
+        3 => dropped(text)
+        4 => .Some(.Reopen)
+        5 => if text.len() > 2 { .Some(.Hotkey { act: text[2..].clone(), down: text.starts_with("1") }) } else { .None }
+        6 => .Some(.TrayGone)
+        7 => .Some(.TrayHere)
+        _ => .None
+    }
+}
+
+/// "x\ty", then one path per line.
+fn dropped(text: str) -> Option<host.system.Sign> {
+    let lines = text.split("\n")
+    let at = lines[0].split("\t")
+    if at.len() != 2 || lines.len() < 2 { return .None }
+    let x: Option<i64> = try std.text.parse_i64(at[0])
+    let y: Option<i64> = try std.text.parse_i64(at[1])
+    let paths: Vec<str> = []
+    for i in 1..lines.len() { paths.push(lines[i].clone()) }
+    .Some(.Dropped { x: (x ?? 0).to_f32(), y: (y ?? 0).to_f32(), paths })
+}
+
+/// A line per item: 1 can be picked, 2 is on, 4 is a heading.
+fn lines_of(items: Vec<app.base.TrayItem>) -> str {
+    let out = ""
+    for i in items {
+        let flags: u8 = (if i.can && i.act.is_some() { 1 } else { 0 }) + (if i.on { 2 } else { 0 }) + (if i.act is .None { 4 } else { 0 })
+        out.push("$flags ${i.label.replace("\n", " ")}\n")
+    }
+    out
+}
+
+fn key_lines(system: app.base.System, keys: Vec<app.base.Hotkey>) -> str {
+    let out = ""
+    for k in keys {
+        if host.system.Key.read(k.keys) is .Some(key) { out.push("${k.act}\t${key.mods}\t${key.code(system)}\n") } else { out.push("${k.act}\t0\t-1\n") }
+    }
+    out
+}
+
+test "what comes from the system is read, and nonsense is skipped" {
+    assert sign(1, "-1") == .Some(.Tray { line: -1 })
+    assert sign(1, "x") is .None
+    assert sign(3, "12\t-4\n/a b/c.png\n/d") == .Some(.Dropped { x: 12.0, y: -4.0, paths: ["/a b/c.png", "/d"] })
+    assert sign(3, "12") is .None
+    assert sign(5, "0\tptt") == .Some(.Hotkey { act: "ptt", down: false })
+    assert sign(99, "") is .None
+}
+
+test "the tray's menu keeps headings and locked lines apart" {
+    assert lines_of([app.base.TrayItem { act: .None, label: "Lounge\n2", can: false }, app.base.TrayItem { act: .Some(.Mute), label: "Mute", on: true }, app.base.TrayItem { act: .Some(.Deafen), label: "No", can: false }]) == "4 Lounge 2\n3 Mute\n0 No\n"
+}

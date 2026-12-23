@@ -1,0 +1,53 @@
+/// What operators say to everybody or to one person. Whether somebody is an operator is not asked here;
+/// `srv.operator` does that before it calls these functions.
+namespace srv.contact
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "contact"
+        steps: [
+            """
+            CREATE TABLE notices(
+                id INTEGER PRIMARY KEY, kind TEXT NOT NULL, german TEXT NOT NULL, english TEXT NOT NULL, starts_ms INTEGER, ends_ms INTEGER
+            );
+            CREATE TABLE officials(
+                id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, text TEXT NOT NULL,
+                sent_by TEXT, made_ms INTEGER NOT NULL, seen_ms INTEGER
+            );
+            CREATE INDEX officials_user ON officials(user, seen_ms);
+            """
+        ]
+    }
+}
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Contact.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Official => {
+            let all: Vec<model.Official> = []
+            for r in officials(who.user)? { all.push(message(r)) }
+            .Yes(.Contact(.Official(all)))
+        }
+        .OfficialSeen => {
+            see(mut w, who.user)?
+            .Yes(.Done)
+        }
+    }
+}
+
+pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Contact.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let newest = sql"SELECT id, text, sent_by, made_ms, seen_ms FROM officials WHERE user = ${who.user} ORDER BY id DESC LIMIT 1".query_opt<Row>()?
+    model.Contact.Start {
+        instance: w.settings.instance(), reach: w.line(.Contact), notice: notice()?
+        official: if newest is .Some(r) { .Some(message(r)) } else { .None }
+        unread: sql"SELECT COUNT(*) FROM officials WHERE user = ${who.user} AND seen_ms IS NULL".scalar<i64>()?
+    }
+}
+
+/// Takes down what is over.
+pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    for id in store.ids<model.Notice>(sql"SELECT id FROM notices WHERE ends_ms <= $now")? {
+        let _ = sql"DELETE FROM notices WHERE id = $id".exec()?
+        w.tell(.Everyone, .Contact(.Notice(.None)))
+    }
+}

@@ -1,0 +1,37 @@
+/// The notice about maintenance or an outage. There is one at most.
+namespace srv.contact
+
+@derive(sql.Row)
+priv struct NoticeRow { id: model.Id<model.Notice>, kind: str, german: str, english: str, starts_ms: Option<i64>, ends_ms: Option<i64> }
+
+priv fn notice() -> Option<model.Notice> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(r) = sql"SELECT id, kind, german, english, starts_ms, ends_ms FROM notices ORDER BY id DESC LIMIT 1".query_opt<NoticeRow>()? else { return .None }
+    let kind: model.Notice.Kind = if r.kind == "outage" { .Outage } else { .Maintenance }
+    let n = model.Notice { id: r.id, kind, german: r.german.clone(), english: r.english.clone(), starts_ms: r.starts_ms, ends_ms: r.ends_ms }
+    if n.over(srv.live.now_ms()) { .None } else { .Some(n) }
+}
+
+pub fn put_notice(mut w: srv.live.World, wanted: model.Notice) -> model.Id<model.Notice> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let n = model.Notice { id: w.new_id(), ..wanted.clean(srv.live.now_ms())? }
+    let _ = drop_rows()?
+    let kind = match n.kind { .Outage => "outage", .Maintenance => "maintenance" }
+    let _ = sql"INSERT INTO notices(id, kind, german, english, starts_ms, ends_ms) VALUES(${n.id}, $kind, ${n.german}, ${n.english}, ${n.starts_ms}, ${n.ends_ms})".exec()?
+    w.tell(.Everyone, .Contact(.Notice(.Some(n.clone()))))
+    n.id
+}
+
+/// The one that was there.
+pub fn drop_notice(mut w: srv.live.World) -> Option<model.Id<model.Notice>> needs { sql.Db } fails { sql.Error } {
+    let old = drop_rows()?
+    if old is .Some(_) { w.tell(.Everyone, .Contact(.Notice(.None))) }
+    old
+}
+
+priv fn drop_rows() -> Option<model.Id<model.Notice>> needs { sql.Db } fails { sql.Error } {
+    let last: Option<model.Id<model.Notice>> = .None
+    for id in store.ids<model.Notice>(sql"SELECT id FROM notices")? {
+        let _ = sql"DELETE FROM notices WHERE id = $id".exec()?
+        last = .Some(id)
+    }
+    last
+}
