@@ -50,11 +50,6 @@
     translate: 0 -6px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .gel-notice {
-    transition: none;
-  }
-}
 /* Says the title once to a screen reader, without the button. */
 .gel-notice__announce {
   position: absolute;

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
   chosen: "compact",
+  motion: "system",
   /** Null draws the chosen text size. */
   drawn: null as string | null,
   themes: {
@@ -26,7 +27,10 @@ vi.mock("../interface/preferences.ts", async (actual) => {
   return {
     ...module,
     useInterfacePreferences: () => ({
-      ...module.parsePreferences({ uiScale: fixture.chosen }),
+      ...module.parsePreferences({
+        uiScale: fixture.chosen,
+        motion: fixture.motion,
+      }),
       patch: vi.fn(),
     }),
   };
@@ -85,6 +89,23 @@ describe("appearance settings", () => {
       }
     },
   );
+
+  it.each([
+    ["system", "Dem System folgen", "nach der Einstellung deines Geräts"],
+    ["reduce", "Reduzieren", "auch wenn dein Gerät sie erlaubt"],
+    ["full", "Nicht reduzieren", "auch wenn dein Gerät sie reduziert"],
+  ])("says what the motion choice %s does (GEL-252)", (motion, name, hint) => {
+    fixture.motion = motion;
+    try {
+      const html = renderToStaticMarkup(<AppearanceSettings />);
+      expect(html).toContain(`selected="">${name}</option>`);
+      expect(html).toMatch(
+        new RegExp(`Bewegung reduzieren<small>[^<]*${hint}`),
+      );
+    } finally {
+      fixture.motion = "system";
+    }
+  });
 
   it("names the Gelabber presets in the interface language", () => {
     const de = renderToStaticMarkup(<AppearanceSettings />);

@@ -48,6 +48,21 @@ describe("interface preferences", () => {
     );
   });
 
+  it("follows the system's motion until another choice is made (GEL-252)", () => {
+    expect(parsePreferences(null).motion).toBe("system");
+    expect(parsePreferences({ motion: "reduce" }).motion).toBe("reduce");
+    expect(parsePreferences({ motion: "full" }).motion).toBe("full");
+    expect(parsePreferences({ motion: "slow" }).motion).toBe("system");
+  });
+
+  it("takes over the older switch for reduced motion (GEL-252)", () => {
+    expect(parsePreferences({ reducedMotion: true }).motion).toBe("reduce");
+    expect(parsePreferences({ reducedMotion: false }).motion).toBe("system");
+    expect(
+      parsePreferences({ motion: "full", reducedMotion: true }).motion,
+    ).toBe("full");
+  });
+
   it("shortens busy voice channels until names are asked for (GEL-165)", () => {
     expect(parsePreferences({ compactRooms: true }).participantNames).toBe(
       false,

@@ -146,9 +146,11 @@ pub(super) fn icon_tile(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail) {
     let theme = Theme::of(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
     let id = Id::unique(("gelabber-settings-tile", detail.server.id));
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id, response.hovered(), crate::theme::motion::FAST);
+    let t = ui.ctx().animate_bool_with_time(
+        id,
+        response.hovered(),
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+    );
     let radius = 22.0 + (10.0 - 22.0) * t;
     let painter = ui.painter();
     // The rail's hover pill, 10px left of the tile.

@@ -144,6 +144,24 @@ fn without_a_microphone_the_bar_says_why_and_retries() {
     assert!(h.query_by_label("Kein Mikrofon").is_none());
 }
 
+/// GEL-252: the mark beside "Verbinden…" pulses, and stands still under
+/// reduced motion.
+#[test]
+fn the_connecting_mark_stands_still_under_reduced_motion() {
+    let _config = crate::platform::paths::testing::TempConfig::new("connecting-still");
+    let (client, call) = offline();
+    call.set_state(CallState {
+        status: CallStatus::Connecting,
+        ..in_sofa(MicStatus::Live)
+    });
+    let mut h = harness(client, call, bar);
+    for (motion, moves) in [(prefs::Motion::Full, true), (prefs::Motion::Reduce, false)] {
+        prefs::update(&h.ctx, |p| p.motion = motion);
+        h.run_steps(6);
+        assert_eq!(h.ctx.has_requested_repaint(), moves, "{motion:?}");
+    }
+}
+
 /// Push-to-talk on `KeyA`, the call following the device settings.
 fn push_to_talk_on(ctx: &egui::Context, call: &Call) {
     prefs::update(ctx, |p| {

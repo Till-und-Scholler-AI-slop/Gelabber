@@ -583,7 +583,7 @@ pub fn card(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
         let t = ui.ctx().animate_bool_with_time(
             id.with("more"),
             hover || open,
-            crate::theme::motion::FAST,
+            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
         );
         if more_button(ui, more, id.with("more-button"), &p.name, t, false).clicked() {
             open_menu(ui.ctx(), p.id, more);
@@ -1192,7 +1192,7 @@ pub fn person_tile(
         let t = ui.ctx().animate_bool_with_time(
             id.with("more"),
             hover || open,
-            crate::theme::motion::FAST,
+            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
         );
         if more_button(ui, more, id.with("more-button"), &p.name, t, false).clicked() {
             open_menu(ui.ctx(), p.id, more);
@@ -1593,7 +1593,7 @@ pub fn picture(
     let actions_t = ui.ctx().animate_bool_with_time(
         id.with("actions"),
         show_actions,
-        crate::theme::motion::FAST,
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
     );
     let (size, gap, top, right) = match place {
         Place::KinoFocus => (34.0, 6.0, 12.0, 16.0),
@@ -1978,8 +1978,15 @@ fn placeholder(
         }
         return false;
     }
+    let still = crate::theme::motion::reduced(ui.ctx());
     let text = if waited < stage::FRAME_STALLED {
-        ui.ctx().request_repaint();
+        if still {
+            let left = stage::FRAME_STALLED - waited;
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(left));
+        } else {
+            ui.ctx().request_repaint();
+        }
         texts::tile_loading()
     } else {
         texts::tile_no_picture()
@@ -2018,7 +2025,8 @@ fn placeholder(
     {
         let center = pos2(rect.center().x, top + 8.0);
         painter.circle_stroke(center, 7.0, Stroke::new(2.0, Color32::from_white_alpha(64)));
-        let a = (now as f32 / 0.9).fract() * std::f32::consts::TAU;
+        let turn = if still { 0.0 } else { now as f32 / 0.9 };
+        let a = turn.fract() * std::f32::consts::TAU;
         let points: Vec<egui::Pos2> = (0..=8)
             .map(|k| {
                 let t = a + k as f32 / 8.0 * std::f32::consts::FRAC_PI_2;

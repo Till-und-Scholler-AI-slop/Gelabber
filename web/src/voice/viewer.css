@@ -445,11 +445,6 @@
     --corner-top: 60px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .voice-video-spinner {
-    animation: none;
-  }
-}
 html[data-reduced-motion="true"] .voice-video-spinner {
   animation: none;
 }

@@ -1552,7 +1552,9 @@ fn status(
             } else {
                 c.muted
             };
-            let alpha = if *other == CallStatus::Connecting {
+            let pulses =
+                *other == CallStatus::Connecting && !crate::theme::motion::reduced(ui.ctx());
+            let alpha = if pulses {
                 let t = ui.input(|i| i.time) as f32;
                 ui.ctx().request_repaint();
                 let phase = (t / 1.2).fract();

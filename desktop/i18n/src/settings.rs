@@ -122,8 +122,17 @@ crate::strings! {
     appearance_participant_names_hint = "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare."
         | "Otherwise the channel list shows only avatars once a voice channel has 9 people.";
     appearance_reduced_motion = "Bewegung reduzieren" | "Reduce motion";
-    appearance_reduced_motion_hint = "Berücksichtigt auch die Einstellung deines Geräts."
-        | "Also follows your device’s setting.";
+    appearance_motion_system = "Dem System folgen" | "Follow system";
+    appearance_motion_reduce = "Reduzieren" | "Reduce";
+    appearance_motion_full = "Nicht reduzieren" | "Don’t reduce";
+    appearance_motion_system_hint = "Animationen richten sich nach der Einstellung deines Geräts."
+        | "Animations follow your device’s setting.";
+    appearance_motion_system_unknown_hint = "Gelabber kann die Einstellung deines Geräts hier nicht lesen, deshalb laufen Animationen."
+        | "Gelabber can’t read your device’s setting here, so animations play.";
+    appearance_motion_reduce_hint = "Animationen stehen still, auch wenn dein Gerät sie erlaubt."
+        | "Animations stay still, even if your device allows them.";
+    appearance_motion_full_hint = "Animationen laufen, auch wenn dein Gerät sie reduziert."
+        | "Animations play, even if your device reduces them.";
     appearance_dm_preview = "Nachrichtenvorschau in der DM-Liste" | "Message preview in the DM list";
     appearance_dm_preview_hint = "Ohne sie zeigt die Liste unter dem Namen den Status der Person."
         | "Without it the list shows the person’s status under their name.";

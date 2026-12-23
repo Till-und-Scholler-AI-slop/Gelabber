@@ -1865,7 +1865,7 @@ fn gif_chip(
     let r = Rect::from_min_size(min, vec2(w, 56.0));
     ui.painter().rect_filled(r, corner(7.0), c.surface);
     let thumb = Rect::from_min_size(r.min + Vec2::splat(8.0), Vec2::splat(40.0));
-    let playing = !crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+    let playing = !crate::theme::motion::reduced(ui.ctx());
     super::gif::paint_picture(ui, images, &picked.gif, thumb, 5.0, playing, Color32::WHITE);
     let close = Rect::from_min_size(
         pos2(r.right() - 12.0 - 26.0, r.center().y - 13.0),

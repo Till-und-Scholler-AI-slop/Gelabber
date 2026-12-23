@@ -770,6 +770,23 @@ pub mod motion {
     pub const EXIT: f32 = 0.130;
     pub const LARGE_EXIT: f32 = 0.170;
     pub const PRESS_SCALE: f32 = 0.97;
+
+    /// How long an animation of `seconds` takes: no time under reduced
+    /// motion, so it is at its end at once (the web's `--lr-dur-…: 0ms`).
+    pub fn time(ctx: &egui::Context, seconds: f32) -> f32 {
+        if reduced(ctx) { 0.0 } else { seconds }
+    }
+
+    /// The size of a button while it is held (`--lr-press-scale`).
+    pub fn press_scale(ctx: &egui::Context) -> f32 {
+        if reduced(ctx) { 1.0 } else { PRESS_SCALE }
+    }
+
+    /// Whether animations stand still (GEL-252). Every one asks this or
+    /// [`time`]: "Bewegung reduzieren" stops them all.
+    pub fn reduced(ctx: &egui::Context) -> bool {
+        crate::screens::settings::prefs::motion(ctx).reduced(ctx)
+    }
 }
 
 /// A name's colour in a theme ([`Theme::name_ink`]).

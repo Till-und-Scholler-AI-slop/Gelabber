@@ -215,10 +215,10 @@ describe("the room view", () => {
   });
 
   it.each([
-    { reducedMotion: false, gliding: 1 },
-    { reducedMotion: true, gliding: 0 },
-  ])("moves people as motion is wanted: %o", async (each) => {
-    useInterfacePreferences.setState({ reducedMotion: each.reducedMotion });
+    { motion: "system", gliding: 1 },
+    { motion: "reduce", gliding: 0 },
+  ] as const)("moves people as motion is wanted: %o", async (each) => {
+    useInterfacePreferences.setState({ motion: each.motion });
     await show(1000);
     await page.getByRole("radio", { name: "Raum" }).click();
     let gliding = 0;

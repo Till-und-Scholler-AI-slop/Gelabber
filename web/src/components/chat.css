@@ -793,11 +793,6 @@ button.lr-poll-count:focus-visible {
     rotate: 1turn;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .lr-message-spinner {
-    animation: none;
-  }
-}
 html[data-reduced-motion="true"] .lr-message-spinner {
   animation: none;
 }
@@ -2021,14 +2016,6 @@ video.lr-preview-media {
   font-variant-numeric: tabular-nums;
   color: rgb(255 255 255 / 0.75);
 }
-@media (prefers-reduced-motion: reduce) {
-  .lr-lightbox,
-  .lr-lightbox::backdrop,
-  .lr-lightbox-stage > img,
-  .lr-lightbox-stage > img:not(.is-dragging) {
-    transition: none;
-  }
-}
 .lr-lightbox-bar {
   position: fixed;
   inset: 0 0 auto;
@@ -2286,11 +2273,6 @@ video.lr-preview-media {
   height: 3px;
   background: var(--lr-accent);
   transition: width 120ms linear;
-}
-@media (prefers-reduced-motion: reduce) {
-  .lr-attachment-progress {
-    transition: none;
-  }
 }
 .lr-attachment-media {
   display: flex;
@@ -3999,11 +3981,6 @@ button.lr-md-time:hover {
 }
 .lr-alt-count.is-over {
   color: var(--lr-danger);
-}
-@media (prefers-reduced-motion: reduce) {
-  .lr-picture > .lr-alt-badge.is-empty {
-    transition: none;
-  }
 }
 
 /* The chat of a voice channel (GEL-211, VoiceChat.tsx): a column beside

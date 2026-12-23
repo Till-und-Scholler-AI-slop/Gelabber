@@ -10,7 +10,6 @@ use uuid::Uuid;
 use super::session::{Person, Room};
 use super::{look, stage, tile};
 use crate::app::AppCtx;
-use crate::screens::settings::prefs;
 use crate::screens::shell::common;
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, motion};
@@ -192,7 +191,7 @@ fn glide(ctx: &egui::Context, p: &Person, seat: usize, rect: Rect) -> Rect {
         (seen.seat, seen.from, seen.moved) = (seat, seen.at, now);
     }
     let t = ((now - seen.moved) / f64::from(motion::LARGE)).min(1.0) as f32;
-    seen.at = if t >= 1.0 || prefs::get(ctx).reduced_motion {
+    seen.at = if t >= 1.0 || crate::theme::motion::reduced(ctx) {
         rect.min
     } else {
         ctx.request_repaint();

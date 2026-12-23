@@ -238,7 +238,7 @@ pub fn show(
     let turn = ui.ctx().animate_bool_with_time(
         Id::unique("server-menu-turn"),
         menu_open,
-        crate::theme::motion::FAST,
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
     );
     if turn > 0.5 {
         icons::paint_rotated(&painter, Icon::Chevron, chevron, 16.0, ink.muted);
@@ -545,16 +545,10 @@ pub fn show(
                     Row::Channel(_) | Row::Category(..) if !within => stop.map(|_| 0),
                     _ => stop,
                 };
-                // Smooth unless reduced motion, as the rail's pills.
                 if let Row::Channel(ch) = row
                     && reveal == Some(ch.id)
                 {
-                    let glide = if crate::screens::settings::prefs::get(ui.ctx()).reduced_motion {
-                        egui::style::ScrollAnimation::none()
-                    } else {
-                        ui.style().scroll_animation
-                    };
-                    ui.scroll_to_rect_animation(slot, Some(egui::Align::Center), glide);
+                    ui.scroll_to_rect(slot, Some(egui::Align::Center));
                 }
                 // The stop and the focused row stay in the frame off screen
                 // too: egui drops focus from a widget it does not see.
@@ -1695,7 +1689,7 @@ const SPEAKING_BARS_WIDTH: f32 = 13.0;
 /// told by the green ring alone. Each scales 35 % → 100 % and back over
 /// 0.9s, 0.3s apart; with less motion they rest at 50, 100 and 70 %.
 fn speaking_bars(ui: &Ui, painter: &egui::Painter, theme: &Theme, left_mid: egui::Pos2) {
-    let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+    let reduced = crate::theme::motion::reduced(ui.ctx());
     let time = ui.input(|i| i.time);
     for (i, rest) in [0.5_f32, 1.0, 0.7].into_iter().enumerate() {
         let scale = if reduced {
@@ -2069,9 +2063,7 @@ pub fn placeholder(
     );
     match failure {
         None => {
-            let t = ui.input(|i| i.time) as f32;
-            // Tailwind animate-pulse: 1 → .5 → 1 over 2s.
-            let k = 0.75 + 0.25 * (t * std::f32::consts::PI).cos();
+            let k = crate::widgets::skeleton::pulse(ui);
             for i in 0..4 {
                 let bar = Rect::from_min_size(
                     pos2(
@@ -2082,7 +2074,6 @@ pub fn placeholder(
                 );
                 painter.rect_filled(bar, corner(theme.radius.md), c.surface.gamma_multiply(k));
             }
-            ui.ctx().request_repaint();
         }
         Some(message) => {
             let block = Block::wrapped(

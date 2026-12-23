@@ -10,7 +10,7 @@ pub const TYPING_DOTS: Vec2 = Vec2::new(18.0, 4.0);
 /// Paints the dots from `left`, the middle of their left edge. With "Reduce
 /// motion" every style stands still at full opacity.
 pub fn typing_dots(ui: &Ui, left: Pos2, style: TypingStyle, color: Color32) {
-    let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+    let reduced = crate::theme::motion::reduced(ui.ctx());
     let style = if reduced { TypingStyle::Still } else { style };
     let t = ui.input(|i| i.time);
     for i in 0..3_u8 {
@@ -99,7 +99,7 @@ mod tests {
     fn reduced_motion_draws_every_style_still() {
         let _config = TempConfig::new("typing-dots-reduced");
         let ctx = egui::Context::default();
-        prefs::update(&ctx, |p| p.reduced_motion = true);
+        prefs::update(&ctx, |p| p.motion = prefs::Motion::Reduce);
         let still = drawn(&ctx, TypingStyle::Still, 20.0);
         assert_eq!(still.len(), 3);
         assert!(still.iter().all(|dot| dot.1 == 255), "{still:?}");

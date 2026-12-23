@@ -83,8 +83,15 @@ export const settings = defineCatalog(
     "appearance.dmPreviewHint":
       "Zeigt unter jedem Namen den Anfang der letzten Nachricht, sonst den Status.",
     "appearance.reducedMotion": "Bewegung reduzieren",
-    "appearance.reducedMotionHint":
-      "Berücksichtigt auch die Einstellung deines Geräts.",
+    "appearance.motion.system": "Dem System folgen",
+    "appearance.motion.reduce": "Reduzieren",
+    "appearance.motion.full": "Nicht reduzieren",
+    "appearance.motion.systemHint":
+      "Animationen richten sich nach der Einstellung deines Geräts.",
+    "appearance.motion.reduceHint":
+      "Animationen stehen still, auch wenn dein Gerät sie erlaubt.",
+    "appearance.motion.fullHint":
+      "Animationen laufen, auch wenn dein Gerät sie reduziert.",
 
     "chat.writing": "Beim Schreiben",
     "chat.emoticons": "Emoticons wie :) in Emojis umwandeln",
@@ -476,7 +483,14 @@ export const settings = defineCatalog(
     "appearance.dmPreviewHint":
       "Shows the start of the last message below each name, otherwise the status.",
     "appearance.reducedMotion": "Reduce motion",
-    "appearance.reducedMotionHint": "Also follows your device’s setting.",
+    "appearance.motion.system": "Follow system",
+    "appearance.motion.reduce": "Reduce",
+    "appearance.motion.full": "Don’t reduce",
+    "appearance.motion.systemHint": "Animations follow your device’s setting.",
+    "appearance.motion.reduceHint":
+      "Animations stay still, even if your device allows them.",
+    "appearance.motion.fullHint":
+      "Animations play, even if your device reduces them.",
 
     "chat.writing": "While writing",
     "chat.emoticons": "Convert emoticons like :) to emoji",

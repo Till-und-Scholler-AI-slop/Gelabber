@@ -329,8 +329,12 @@ impl Widget for Button<'_> {
         let pressed = enabled && response.is_pointer_button_down_on();
         let scale = ui.ctx().animate_value_with_time(
             response.id.with("press"),
-            if pressed { motion::PRESS_SCALE } else { 1.0 },
-            motion::MICRO,
+            if pressed {
+                motion::press_scale(ui.ctx())
+            } else {
+                1.0
+            },
+            motion::time(ui.ctx(), motion::MICRO),
         );
         let shown = Rect::from_center_size(rect.center(), rect.size() * scale);
         let painter = ui.painter();
@@ -522,8 +526,12 @@ impl Widget for IconButton<'_> {
         let pressed = !self.disabled && response.is_pointer_button_down_on();
         let scale = ui.ctx().animate_value_with_time(
             response.id.with("press"),
-            if pressed { motion::PRESS_SCALE } else { 1.0 },
-            motion::MICRO,
+            if pressed {
+                motion::press_scale(ui.ctx())
+            } else {
+                1.0
+            },
+            motion::time(ui.ctx(), motion::MICRO),
         );
         let shown = snap(
             ui.ctx(),

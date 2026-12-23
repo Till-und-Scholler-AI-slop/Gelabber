@@ -456,8 +456,11 @@ pub fn show(
         }
     } else {
         let open = 260f32.min(right - 10.0 - out.title_right);
-        ui.ctx()
-            .animate_value_with_time(id.with("width"), if wide { open } else { 200.0 }, 0.1)
+        ui.ctx().animate_value_with_time(
+            id.with("width"),
+            if wide { open } else { 200.0 },
+            crate::theme::motion::time(ui.ctx(), 0.1),
+        )
     };
     let closed = narrow && !wide;
     let field = Rect::from_min_size(pos2(right - width, mid - 15.0), vec2(width, 30.0));

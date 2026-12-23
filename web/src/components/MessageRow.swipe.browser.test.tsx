@@ -60,7 +60,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
-  useInterfacePreferences.setState({ reducedMotion: false });
+  useInterfacePreferences.setState({ motion: "system" });
   delete document.documentElement.dataset.reducedMotion;
   document.documentElement.style.removeProperty("--lr-ui-scale");
   await page.viewport(1280, 800);
@@ -185,7 +185,7 @@ describe("swiping a message to the left", () => {
   });
 
   it("goes back at once with reduced motion", async () => {
-    useInterfacePreferences.setState({ reducedMotion: true });
+    useInterfacePreferences.setState({ motion: "reduce" });
     document.documentElement.dataset.reducedMotion = "true";
     const { row, left } = await renderRow();
     const touch = finger(row);

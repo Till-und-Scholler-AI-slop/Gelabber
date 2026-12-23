@@ -79,13 +79,11 @@ describe("the primitives' stylesheet", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("still shows a skeleton when the motion kill switches drop animations", () => {
-    for (const scope of [
-      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.ui-skeleton\s*\{([^}]*)\}/,
-      /html\[data-reduced-motion="true"\] \.ui-skeleton\s*\{([^}]*)\}/,
-    ]) {
-      const body = scope.exec(ui)?.[1] ?? "";
-      expect(body).toMatch(/animation:\s*ui-skeleton-in\b[^;]*!important/);
-    }
+  it("still shows a skeleton when the motion kill switch drops animations", () => {
+    const body =
+      /html\[data-reduced-motion="true"\] \.ui-skeleton\s*\{([^}]*)\}/.exec(
+        ui,
+      )?.[1] ?? "";
+    expect(body).toMatch(/animation:\s*ui-skeleton-in\b[^;]*!important/);
   });
 });

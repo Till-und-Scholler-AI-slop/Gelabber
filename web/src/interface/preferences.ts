@@ -51,6 +51,13 @@ export function drawnScale(chosen: UiScale, windowWidth: number): UiScale {
 export const SPOILER_CHOICES = ["click", "moderated", "always"] as const;
 export type SpoilerChoice = (typeof SPOILER_CHOICES)[number];
 
+/**
+ * Whether animations play (GEL-252). `system` follows the device, `reduce`
+ * stops them all, `full` plays them even where the device asks for less.
+ */
+export const MOTION_CHOICES = ["system", "reduce", "full"] as const;
+export type MotionChoice = (typeof MOTION_CHOICES)[number];
+
 type Preferences = {
   compactRooms: boolean;
   /** What a double tap on a message reacts with (GEL-100). */
@@ -60,9 +67,9 @@ type Preferences = {
   dmPreview: boolean;
   /** ":)" and its like are sent as emoji (GEL-344). */
   emoticons: boolean;
+  motion: MotionChoice;
   /** The channel list names everyone in a busy voice channel too (GEL-165). */
   participantNames: boolean;
-  reducedMotion: boolean;
   spoilers: SpoilerChoice;
   uiScale: UiScale;
 };
@@ -71,14 +78,28 @@ const defaults: Preferences = {
   defaultReaction: "👍",
   dmPreview: true,
   emoticons: false,
+  motion: "system",
   participantNames: false,
-  reducedMotion: false,
   spoilers: "click",
   uiScale: "compact",
 };
 
 export function isUiScale(value: unknown): value is UiScale {
   return UI_SCALES.some((step) => step.key === value);
+}
+
+export function isMotionChoice(value: unknown): value is MotionChoice {
+  return MOTION_CHOICES.some((choice) => choice === value);
+}
+
+/** The stored choice. Up to v0.30 it was the switch `reducedMotion`, which
+ * the inline script in index.html reads the same way. */
+function savedMotion(saved: object): MotionChoice {
+  if ("motion" in saved)
+    return isMotionChoice(saved.motion) ? saved.motion : defaults.motion;
+  return "reducedMotion" in saved && saved.reducedMotion === true
+    ? "reduce"
+    : defaults.motion;
 }
 
 export function parsePreferences(saved: unknown): Preferences {
@@ -93,9 +114,9 @@ export function parsePreferences(saved: unknown): Preferences {
         : defaults.defaultReaction,
     dmPreview: !("dmPreview" in saved && saved.dmPreview === false),
     emoticons: "emoticons" in saved && saved.emoticons === true,
+    motion: savedMotion(saved),
     participantNames:
       "participantNames" in saved && saved.participantNames === true,
-    reducedMotion: "reducedMotion" in saved && saved.reducedMotion === true,
     spoilers:
       ("spoilers" in saved &&
         SPOILER_CHOICES.find((choice) => choice === saved.spoilers)) ||
@@ -128,8 +149,8 @@ export const useInterfacePreferences = create<
         defaultReaction: next.defaultReaction ?? current.defaultReaction,
         dmPreview: next.dmPreview ?? current.dmPreview,
         emoticons: next.emoticons ?? current.emoticons,
+        motion: next.motion ?? current.motion,
         participantNames: next.participantNames ?? current.participantNames,
-        reducedMotion: next.reducedMotion ?? current.reducedMotion,
         spoilers: next.spoilers ?? current.spoilers,
         uiScale: next.uiScale ?? current.uiScale,
       };

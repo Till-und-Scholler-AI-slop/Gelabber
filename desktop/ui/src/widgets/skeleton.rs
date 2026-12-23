@@ -17,6 +17,17 @@ pub enum Kind {
 const LINE_WIDTHS: [f32; 6] = [0.38, 0.86, 0.62, 0.74, 0.48, 0.92];
 const DELAY: f64 = 0.150;
 
+/// Tailwind's `animate-pulse`: how opaque a placeholder is now, 1 → .5 → 1
+/// over 2s; 1 throughout under reduced motion.
+pub fn pulse(ui: &Ui) -> f32 {
+    if motion::reduced(ui.ctx()) {
+        return 1.0;
+    }
+    ui.ctx().request_repaint();
+    let t = ui.input(|i| i.time) as f32;
+    0.75 + 0.25 * (t * std::f32::consts::PI).cos()
+}
+
 /// Paints the skeleton into `rect` (padding 24, gap 24).
 pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
     let ctx = ui.ctx();
@@ -36,11 +47,19 @@ pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
         gelabber_i18n::common::loading(),
     );
     let shown = now - since - DELAY;
-    ctx.request_repaint();
+    let reduced = motion::reduced(ctx);
+    if !reduced {
+        ctx.request_repaint();
+    }
     if shown <= 0.0 {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(-shown));
         return;
     }
-    let alpha = ((shown as f32) / motion::STANDARD).clamp(0.0, 1.0);
+    let alpha = if reduced {
+        1.0
+    } else {
+        ((shown as f32) / motion::STANDARD).clamp(0.0, 1.0)
+    };
     let theme = Theme::of(ctx);
     let fill = theme.c.surface.gamma_multiply(alpha);
     let inner = rect.shrink(space::S6);

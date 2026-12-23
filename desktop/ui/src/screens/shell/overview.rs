@@ -2691,8 +2691,7 @@ fn load_error(ui: &mut Ui, app: &AppCtx, rect: Rect, server: Uuid) -> bool {
 /// `MainSkeleton kind="overview"` while the server loads: a few quiet bars.
 fn skeleton(ui: &Ui, rect: Rect) {
     let theme = Theme::of(ui.ctx());
-    let t = ui.input(|i| i.time) as f32;
-    let k = 0.75 + 0.25 * (t * std::f32::consts::PI).cos();
+    let k = crate::widgets::skeleton::pulse(ui);
     let left = rect.left() + 32.0;
     let bars = [
         (84.0, 260.0, 32.0),
@@ -2707,7 +2706,6 @@ fn skeleton(ui: &Ui, rect: Rect) {
             theme.c.surface.gamma_multiply(k),
         );
     }
-    ui.ctx().request_repaint();
 }
 
 #[cfg(test)]

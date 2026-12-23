@@ -677,7 +677,7 @@ Group **"Ansicht"** [NUR DIESES GERÄT] (groups sit directly in `.settings-area`
 - Desktop app: Strg+Plus (or Strg+=), Strg+Minus and Strg+0, on the keypad too, step the same setting up, down and back to Normal on every page, but not while a key is being recorded; the image viewer keeps plain + − 0 for its picture. Screen readers hear "Textgröße: {size}" / "Text size: {size}". The shortcut overview lists them as "Text größer", "Text kleiner" and "Text in normaler Größe (100 %)".
 - Switch row **"Kompakte Sprachkanäle"** / "Kleinere Avatare und weniger Abstand."
 - Switch row **"Teilnehmernamen immer anzeigen"** / "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare." (v0.25, GEL-165)
-- Switch row **"Bewegung reduzieren"** / "Berücksichtigt auch die Einstellung deines Geräts."
+- Stacked row **"Bewegung reduzieren"**: a select with **"Dem System folgen"** (default), **"Reduzieren"**, **"Nicht reduzieren"**; stored under `motion` as `system`, `reduce`, `full` (GEL-252). Without `motion`, the older switch `reducedMotion: true` reads as `reduce`. The small text says what the chosen option does: "Animationen richten sich nach der Einstellung deines Geräts." / "Animationen stehen still, auch wenn dein Gerät sie erlaubt." / "Animationen laufen, auch wenn dein Gerät sie reduziert." Desktop app, where the system's setting cannot be read (macOS, a Linux desktop whose settings portal does not tell): "Gelabber kann die Einstellung deines Geräts hier nicht lesen, deshalb laufen Animationen."
 
 ### 6.5 Themes (`theme/ThemesPanel.tsx:118-604`, `theme/themes.css`, `theme/ThemePreview.tsx`)
 
