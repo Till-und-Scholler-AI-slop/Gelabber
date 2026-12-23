@@ -49,6 +49,7 @@ pub fn scenes() -> Vec<str> {
         "theme-try"
         "finder"
         "finder-none"
+        "finder-unread"
         "keys"
         "advanced"
         "folded"
@@ -107,7 +108,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
-    if name == "unread" { s.leave_unread() }
+    if name == "unread" || name == "finder-unread" { s.leave_unread() }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)
@@ -140,6 +141,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "theme-color" => [.Press { name: "Neues Theme" }, .Press { name: "Akzent: Farbe einstellen" }]
         "theme-try" => [.Press { name: "Catppuccin Latte" }]
         "finder" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }, .Type { into: "Wohin?", text: "a" }]
+        "finder-unread" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }]
         "finder-none" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }, .Type { into: "Wohin?", text: "xyz" }]
         "folded" => if b.width < 720 { [] } else { [.Press { name: "Kanalliste einklappen" }] }
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
@@ -147,7 +149,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
-    let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "finder", "finder-none", "no-server", "invite", "join", "join-card"]
+    let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "finder", "finder-none", "finder-unread", "no-server", "invite", "join", "join-card"]
     let phone = b.width < 720
     let entry = if s.fake.feedback.len() > 1 { s.fake.feedback[1].id.n } else { 0 }
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: name == "app-offer", path: address(name, entry), ..b.clone() })

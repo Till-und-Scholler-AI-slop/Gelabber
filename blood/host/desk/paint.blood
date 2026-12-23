@@ -102,6 +102,7 @@ pub fn Desk.draw(d: Desk, a: app.shell.App, mut v: ui.View<Msg>) {
     // Before the window told its size nothing is laid out.
     if !d.flow.at.is_empty() {
         v.key(.Escape, ui.Mods {}, .Escape)
+        v.key(.Escape, ui.Mods { shift: true }, .Short { key: app.base.Key { key: "Escape", shift: true } })
         d.shortcuts(a, mut v)
         d.marks(root, Ctx {}, mut v)
         d.nodes(root, Ctx {}, mut v)

@@ -151,6 +151,12 @@ pub fn App.key(mut a: App, now: i64, k: app.base.Key) -> bool {
         a.show()
         return true
     }
+    // The last thing that Escape can mean.
+    if k.key == "Escape" && !(k.repeat || k.ctrl || k.meta || k.alt) && a.s.core.place is .Room { .. } | .Talk(_) {
+        update(mut a.s, if k.shift { .ReadServer } else { .ReadRoom })
+        a.show()
+        return true
+    }
     false
 }
 
