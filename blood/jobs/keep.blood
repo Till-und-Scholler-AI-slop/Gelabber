@@ -1,69 +1,39 @@
-/// Takes in an upload: what it is, by its own bytes, and safe on the disk.
+/// Takes in an upload: what it is, cleaned, with its smaller versions, and safe on the disk.
 namespace jobs
 
-pub const PICTURE_SIDE_MOST: u32 = 16384
-pub const PICTURE_PIXELS_MOST: u64 = 67_000_000
-
-/// What the bytes of a file say. Width and height are zero for everything but pictures.
+/// `size` is what is left of the file on the disk, `small` how many smaller versions of the type `small_mime` lie
+/// beside it.
 @derive(Eq, Show)
-pub struct Look { mime: str, width: i64 = 0, height: i64 = 0 }
+pub struct Kept { look: upload.Look, size: i64, small: u8 = 0, small_mime: str = "" }
 
-priv struct Mark { at: u64, bytes: str, mime: str }
+/// Where the smaller version `n` of the file at `path` lies.
+pub fn small_path(path: str, n: u8) -> str { "$path.$n" }
 
-/// First bytes of what a browser can show or play. Everything else is only ever a download.
-priv const MARKS: [Mark; 14] = [
-    Mark { at: 0, bytes: "89504e470d0a1a0a", mime: "image/png" }
-    Mark { at: 0, bytes: "ffd8ff", mime: "image/jpeg" }
-    Mark { at: 0, bytes: "47494638", mime: "image/gif" }
-    Mark { at: 8, bytes: "57454250", mime: "image/webp" }
-    Mark { at: 4, bytes: "6674797061766966", mime: "image/avif" }
-    Mark { at: 4, bytes: "667479704d3441", mime: "audio/mp4" }
-    Mark { at: 4, bytes: "66747970", mime: "video/mp4" }
-    Mark { at: 0, bytes: "1a45dfa3", mime: "video/webm" }
-    Mark { at: 0, bytes: "4f676753", mime: "audio/ogg" }
-    Mark { at: 8, bytes: "57415645", mime: "audio/wav" }
-    Mark { at: 0, bytes: "664c6143", mime: "audio/flac" }
-    Mark { at: 0, bytes: "494433", mime: "audio/mpeg" }
-    Mark { at: 0, bytes: "fffb", mime: "audio/mpeg" }
-    Mark { at: 0, bytes: "25504446", mime: "application/pdf" }
-]
-
-priv fn no(why: model.Why) -> model.Refusal { .Bad { field: .Files, why } }
-
-/// The type a file has by its first bytes.
-priv fn mark_of(head: [u8]) -> Option<str> {
-    let hex = std.enc.hex_str(head[0..std.num.min(head.len(), 32)])
-    for m in MARKS { if hex.len() >= m.at * 2 && hex[m.at * 2..].starts_with(m.bytes) { return .Some(m.mime.clone()) } }
-    .None
-}
-
-/// Refuses a file that claims a type it does not have, and pictures no browser could open.
-pub fn look(bytes: [u8], claimed: str) -> Look fails { model.Refusal } {
-    let mime = mark_of(bytes) ?? "application/octet-stream"
-    if claimed.starts_with("image/") && claimed != "image/svg+xml" && !mime.starts_with("image/") { fail no(.Wrong) }
-    if !mime.starts_with("image/") || mime == "image/avif" { return Look { mime } }
-    let head = image.inspect(bytes, image.Caps { max_pixels: PICTURE_PIXELS_MOST }) catch {
-        image.Error.PixelLimit { .. } => fail no(.Long)
-        _ => fail no(.Wrong)
-    }
-    if head.w > PICTURE_SIDE_MOST || head.h > PICTURE_SIDE_MOST { fail no(.Long) }
-    Look { mime, width: head.w.to_i64(), height: head.h.to_i64() }
-}
-
-/// The file has its final name only once all of it is on the disk, so a crash leaves a `part`.
-priv fn keep(part: str, path: str, claimed: str) -> Look needs { std.sys.Fs } fails { model.Refusal } {
+/// The file has its final name only once all of it is on the disk, so a crash leaves a `part` or a
+/// smaller version without its file. The next start clears both.
+priv fn keep(part: str, path: str, claimed: str) -> Kept needs { std.sys.Fs } fails { model.Refusal } {
     try {
         let bytes = std.sys.Fs.read(part)?
-        if bytes.is_empty() { fail no(.Empty) }
-        let seen = look(bytes, claimed)?
-        let fd = std.sys.Fs.open(part, .Read)?
-        defer std.sys.Fs.close_quiet(move fd)
-        std.sys.Fs.sync(fd, .Stable)?
+        let got = upload.take(bytes, claimed)?
+        for i in 0..got.small.len() { write(small_path(path, i.to_u8()), got.small[i])? }
+        // Most files are as they were. Those are not written a second time.
+        if got.bytes == bytes { sync(part)? } else { write(part, got.bytes)? }
         std.sys.Fs.rename(part, path)?
         std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(path) ?? "."))?
-        seen
+        Kept { look: got.look.clone(), size: got.bytes.len().to_i64(), small: got.small.len().to_u8(), small_mime: if got.small.is_empty() { "" } else { upload.mime_of(got.small[0]) } }
     } catch {
         std.sys.IoError { .. } => fail model.Refusal.Broken
         r => fail r
     }
+}
+
+priv fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, bytes)?
+    sync(path)?
+}
+
+priv fn sync(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd, .Stable)?
 }

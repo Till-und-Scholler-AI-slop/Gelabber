@@ -1,0 +1,82 @@
+/// Reading numbers and names out of bytes that anybody may have made.
+namespace upload
+
+/// The bytes do not follow the format they claim.
+@derive(Copy, Eq, Show)
+pub struct Odd {}
+
+/// `n` bytes from `at` on, or a failure when the file ends before.
+priv fn part(b: [u8], at: u64, n: u64) -> [u8] from { b } fails { Odd } {
+    if at > b.len() || n > b.len() - at { fail Odd {} }
+    b[at..at + n]
+}
+
+priv fn byte(b: [u8], at: u64) -> u64 fails { Odd } {
+    if at >= b.len() { fail Odd {} }
+    b[at].to_u64()
+}
+
+/// A number of up to 8 bytes, the largest digit first.
+priv fn big(b: [u8], at: u64, n: u64) -> u64 fails { Odd } {
+    let v: u64 = 0
+    for x in part(b, at, n)? { v = (v << 8) | x.to_u64() }
+    v
+}
+
+/// The same with the smallest digit first.
+priv fn little(b: [u8], at: u64, n: u64) -> u64 fails { Odd } {
+    let p = part(b, at, n)?
+    let v: u64 = 0
+    for i in 0..n { v |= p[i].to_u64() << (8 * i) }
+    v
+}
+
+priv fn is_at(b: [u8], at: u64, s: str) -> bool {
+    if at > b.len() || s.len() > b.len() - at { return false }
+    for i in 0..s.len() { if b[at + i] != s.byte(i) { return false } }
+    true
+}
+
+/// Whether the four letters at `at` are one of `names`, which stand one after the other.
+priv fn is_one_of(b: [u8], at: u64, names: str) -> bool {
+    let i: u64 = 0
+    while i + 4 <= names.len() {
+        if is_at(b, at, names[i..i + 4]) { return true }
+        i += 4
+    }
+    false
+}
+
+/// How a camera was held, from the block that cameras write (EXIF): 1 to 8, and 1 when it does not say.
+priv fn turn_of(t: [u8]) -> u64 {
+    let got: Option<u64> = try {
+        let small = is_at(t, 0, "II*\0")
+        if !small && !is_at(t, 0, "MM\0*") { fail Odd {} }
+        let at = num(t, 4, 4, small)?
+        let turn: u64 = 1
+        for i in 0..std.num.min(num(t, at, 2, small)?, 512) {
+            let e = at + 2 + i * 12
+            if num(t, e, 2, small)? == 0x112 && num(t, e + 2, 2, small)? == 3 { turn = num(t, e + 8, 2, small)? }
+        }
+        turn
+    }
+    let turn = got ?? 1
+    if turn >= 1 && turn <= 8 { turn } else { 1 }
+}
+
+priv fn num(b: [u8], at: u64, n: u64, small: bool) -> u64 fails { Odd } { if small { little(b, at, n)? } else { big(b, at, n)? } }
+
+/// Such a block that says nothing but the turn.
+priv fn push_turn(mut out: std.bytes.Bytes, turn: u64) {
+    out.push_str("II*\0")
+    out.push_u32_le(8)
+    out.push_u16_le(1)
+    out.push_u16_le(0x112)
+    out.push_u16_le(3)
+    out.push_u32_le(1)
+    out.push_u32_le(turn.to_u32())
+    out.push_u32_le(0)
+}
+
+/// The length of what `push_turn` writes.
+priv const TURN_LEN: u64 = 26

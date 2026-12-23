@@ -1,8 +1,19 @@
-/// Uploads. The bytes travel over HTTP: `POST /api/files` answers a `File`, `GET /api/files/<id>`
-/// gives them back.
+/// Uploads. The bytes travel over HTTP: `POST /api/files?name=…` answers a `File`, `GET /api/files/<id>` gives
+/// them back, `?small=0` and `?small=1` a smaller version of a picture.
 namespace model
 
-@derive(Eq, Show, std.Json, sql.Row)
+/// The longest sides of the smaller versions.
+pub const SMALL_SIDES: [u64; 2] = [400, 800]
+pub const FILE_NAME_MOST: u64 = 255
+pub const ALT_MOST: u64 = 1000
+/// Files of a conversation per page.
+pub const SHARED_PAGE: i64 = 30
+pub const VOICE_MS_LEAST: i64 = 300
+pub const VOICE_MS_MOST: i64 = 600_000
+/// Loudness of a voice message from its start to its end, one hex digit each.
+pub const VOICE_BARS: u64 = 100
+
+@derive(Eq, Show, std.Json)
 pub struct File {
     id: Id<File>
     name: str
@@ -11,4 +22,121 @@ pub struct File {
     /// Zero for everything that is not a picture or a video.
     width: i64 = 0
     height: i64 = 0
+    /// What a picture shows, in the words of who sent it.
+    alt: str = ""
+    /// Covered until somebody opens it.
+    spoiler: bool = false
+    /// A picture of several frames.
+    moves: bool = false
+    /// How many of `SMALL_SIDES` there are.
+    small: u8 = 0
+    /// Average colour of a picture as 0xRRGGBB.
+    colour: Option<u32> = .None
+    voice: Option<Voice> = .None
+}
+
+/// What makes a sound file a voice message.
+@derive(Eq, Show, std.Json)
+pub struct Voice { ms: i64, bars: str }
+
+/// What a tab of the files of a conversation holds.
+@derive(Copy, Eq, Show, std.Json)
+pub enum File.Kind { Pictures, Others }
+
+@derive(Eq, Show, std.Json)
+pub enum File.Command {
+    /// Only before it is sent. The ending stays as it is.
+    Rename { id: Id<File>, name: str }
+    /// Before it is sent or later; the message does not count as edited.
+    Describe { id: Id<File>, alt: str }
+    Cover { id: Id<File>, spoiler: bool }
+    /// The newest first. `before` is the `at` of the last one that is known.
+    Shared { room: Id<Room>, kind: File.Kind, before: Option<i64> }
+    /// How much this person may still upload today.
+    Allowance
+}
+
+@derive(Eq, Show, std.Json)
+pub enum File.Reply {
+    File(File)
+    Shared { files: Vec<File.Shared>, people: Vec<User>, more: bool }
+    Allowance(File.Allowance)
+}
+
+/// A file in the list of a conversation.
+@derive(Eq, Show, std.Json)
+pub struct File.Shared { file: File, message: Id<Message>, author: Id<User>, made_ms: i64, at: i64 }
+
+@derive(Eq, Show, std.Json)
+pub enum File.Event { Changed { room: Id<Room>, message: Id<Message>, file: File } }
+
+/// Largest file, largest sum of one message, and what is left of the day. The day starts anew at `until_ms`.
+@derive(Eq, Show, std.Json)
+pub struct File.Allowance { file_most: i64, message_most: i64, used: i64, most: Option<i64>, until_ms: i64 }
+
+/// Why a file, or a message with files, is not taken.
+@derive(Copy, Eq, Show, std.Json)
+pub enum File.Problem {
+    Empty
+    TooLarge { most: i64 }
+    /// All files of one message.
+    TooLargeTogether { most: i64 }
+    /// A picture of so many points that showing it would fill the memory.
+    TooManyPoints
+    /// Its bytes are not of the type it claims, or no picture at all.
+    NotWhatItSays
+    /// Nothing more can be uploaded until the next day starts.
+    UsedUp { until_ms: i64 }
+    VoiceTooShort
+    VoiceTooLong
+    /// A voice message comes without text and without other files.
+    VoiceAlone
+}
+
+/// `.png` of `Cat.png`; empty when there is none.
+pub fn File.ending(name: str) -> str {
+    let at: Option<u64> = .None
+    for i in 1..name.len() { if name.byte(i) == '.' { at = .Some(i) } }
+    match at {
+        .Some(i) if name.len() - i <= 12 && !name[i..].contains(" ") => name[i..].clone()
+        _ => ""
+    }
+}
+
+/// The new name of a file, with the ending of its old one.
+pub fn File.renamed(old: str, new: str) -> str fails { Refusal } {
+    let end = File.ending(old)
+    let out = new.trim().replace("/", "_").replace("\\", "_")
+    if !end.is_empty() && out.ends_with(end) { out = out[0..out.len() - end.len()].trim().clone() }
+    if out.is_empty() { fail .Bad { field: .Name, why: .Empty } }
+    out.push(end)
+    check_line(.Name, out, FILE_NAME_MOST)?
+    out
+}
+
+pub fn File.clean_alt(s: str) -> str fails { Refusal } { clean_text(s, ALT_MOST) catch {
+        Refusal.Bad { why, .. } => fail .Bad { field: .Alt, why }
+        no => fail no
+    } }
+
+/// What a recorder says about a voice message.
+pub fn Voice.check(v: Voice) fails { Refusal } {
+    if v.ms < VOICE_MS_LEAST { fail .File(.VoiceTooShort) }
+    if v.ms > VOICE_MS_MOST { fail .File(.VoiceTooLong) }
+    if v.bars.len() != VOICE_BARS { fail .Bad { field: .Files, why: .Wrong } }
+    for i in 0..v.bars.len() {
+        let c = v.bars.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { fail .Bad { field: .Files, why: .Wrong } }
+    }
+}
+
+/// Files that go together: at most ten and `most` bytes, a voice message stands alone.
+pub fn File.check_together(files: Vec<File>, text: str, most: i64) fails { Refusal } {
+    if files.len() > MESSAGE_FILES_MOST { fail .Bad { field: .Files, why: .Long } }
+    let sum: i64 = 0
+    for f in files { sum += f.size }
+    if sum > most { fail .File(.TooLargeTogether { most }) }
+    let voices: u64 = 0
+    for f in files { if f.voice is .Some(_) { voices += 1 } }
+    if voices > 0 && (files.len() > 1 || !text.is_empty()) { fail .File(.VoiceAlone) }
 }
