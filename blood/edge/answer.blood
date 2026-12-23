@@ -35,7 +35,7 @@ priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs, std
 /// The browser keeps the cookie for a year; the server decides how long it is worth something.
 priv fn cookie_of(s: srv.live.Settings, token: str) -> str {
     let age: u64 = if token.is_empty() { 0 } else { 31_536_000 }
-    let secure = if s.is_local() { "" } else { "; Secure" }
+    let secure = if s.public.starts_with("https://") { "; Secure" } else { "" }
     "sid=$token; Path=/; Max-Age=$age; HttpOnly; SameSite=Lax$secure"
 }
 

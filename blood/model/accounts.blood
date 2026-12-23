@@ -15,6 +15,22 @@ pub struct User {
     name: str
     username: str
     picture: Option<Id<File>> = .None
+    state: User.State = .Here
+}
+
+/// Whether the account can be reached. A gone one has no name any more; it stands under what it wrote.
+@derive(Copy, Eq, Show, std.Json)
+pub enum User.State { Here, Resting, Gone }
+
+impl sql.Param for User.State {
+    fn write_sql(x: User.State, mut b: sql.QueryBuilder) { b.push_val(.Int(match x { .Here => 0, .Resting => 1, .Gone => 2 })) }
+}
+
+impl sql.FromVal for User.State {
+    fn from_val(v: sql.Val) -> User.State fails { sql.Error } {
+        let n: i64 = sql.FromVal.from_val(v)?
+        match n { 0 => .Here, 1 => .Resting, 2 => .Gone, _ => fail .Decode }
+    }
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -25,9 +41,9 @@ pub fn Language.code(l: Language) -> str { match l { .German => "de", .English =
 /// Also takes `en-GB`. Everything else is German.
 pub fn Language.read(code: str) -> Language { if code.starts_with("en") { .English } else { .German } }
 
-/// Body of `POST /api/register`. Signing in and up are plain HTTP, because they set the cookie.
+/// Body of `POST /api/register`. `adult` says that the person has the age this server asks for.
 @derive(Eq, Show, std.Json)
-pub struct Account.Register { email: str, password: str, name: str, username: str, language: Language = .German }
+pub struct Account.Register { email: str, password: str, name: str, username: str, language: Language = .German, invite: str = "", adult: bool = false }
 
 /// Body of `POST /api/sign-in`.
 @derive(Eq, Show, std.Json)
@@ -36,34 +52,85 @@ pub struct Account.SignIn { email: str, password: str }
 @derive(Eq, Show, std.Json)
 pub enum Account.Command {
     Rename { name: str }
-    /// Ends every other sign-in of the account.
-    ChangePassword { old: str, new: str }
+    /// The language of mails and notices.
+    Speak { language: Language }
+    /// Everything the page about security shows.
+    Look
+    /// Ends every other sign-in of the account. Also gives a password to an account that has none.
+    ChangePassword { proof: Account.Proof, new: str }
+    ChangeEmail { proof: Account.Proof, email: str }
+    /// Makes a secret for an app that makes codes. It counts from `CodesOn` on.
+    CodesStart { proof: Account.Proof }
+    CodesOn { code: str }
+    CodesOff { code: str }
+    /// New recovery codes in place of the old ones.
+    CodesAfresh { code: str }
+    SignOutDevice { proof: Account.Proof, id: Id<Account.SignIn> }
+    SignOutOthers { proof: Account.Proof }
+    /// Shows a new device that shows this code.
+    Stranger { code: str }
+    /// Lets it in.
+    LetIn { code: str, proof: Account.Proof }
+    /// Everybody sees the account as gone until its person signs in and restores it.
+    Rest { proof: Account.Proof }
+    /// Without a password `email` is typed in full.
+    Delete { proof: Account.Proof, email: str, keep_messages: bool }
 }
 
 @derive(Eq, Show, std.Json)
-pub enum Account.Event { Changed(User) }
+pub enum Account.Event {
+    Changed(User)
+    /// Something on the page about security is not as it was. Only this person hears it.
+    Security
+}
 
 /// `people` are all whose names the first screen can show.
 @derive(Eq, Show, std.Json)
 pub struct Account.Start { me: Id<User>, people: Vec<User> }
 
-/// The parts of an address that two spellings of it share.
+/// The parts of an address that two spellings of it share. The server also writes foreign letters of the
+/// domain its own way, see `srv.live.plain_email`.
 pub fn Account.plain_email(s: str) -> str { std.text.ascii_lower_str(s.trim()) }
+
+/// `l•••@example.org`, for a screen that others may see and for a mail that may reach somebody else.
+pub fn Account.masked(email: str) -> str {
+    let at = email.find("@") ?? return "•••"
+    if at == 0 { return "•••" }
+    "${email[..email.floor_char_boundary(std.text.decode_char(email, 0).len)]}•••${email[at..]}"
+}
 
 /// All problems a form can name before it is sent. The server checks the same again.
 pub fn Account.check(r: Account.Register) fails { Refusal } {
-    Account.check_email(Account.plain_email(r.email))?
+    Account.check_email(r.email)?
     Account.check_password(r.password)?
-    check_line(.Name, r.name, PERSON_NAME_MOST)?
+    Account.check_name(r.name)?
     Account.check_username(r.username)?
 }
 
-/// For an address that went through `plain_email`.
-pub fn Account.check_email(email: str) fails { Refusal } {
+pub fn Account.check_email(typed: str) fails { Refusal } {
+    let email = Account.plain_email(typed)
     if email.is_empty() { fail .Bad { field: .Email, why: .Empty } }
     if email.len() > EMAIL_MOST { fail .Bad { field: .Email, why: .Long } }
     let at = email.find("@") catch { _ => fail .Bad { field: .Email, why: .Letters } }
-    if at == 0 || at + 1 == email.len() || email.contains(" ") { fail .Bad { field: .Email, why: .Letters } }
+    if at == 0 || at + 1 == email.len() || !plain_letters(email) { fail .Bad { field: .Email, why: .Letters } }
+}
+
+/// Nothing that means something to a mail server besides the one `@`.
+priv fn plain_letters(email: str) -> bool {
+    let ats: u64 = 0
+    for i in 0..email.len() {
+        let c = email.byte(i)
+        if c <= 32 || c == 127 || c == '<' || c == '>' || c == '(' || c == ')' || c == ',' || c == ';' || c == ':' || c == '"' || c == '[' || c == ']' { return false }
+        if c == '@' { ats += 1 }
+    }
+    ats == 1
+}
+
+/// A display name. It must not end like the mark of an operator.
+pub fn Account.check_name(name: str) fails { Refusal } {
+    check_line(.Name, name, PERSON_NAME_MOST)?
+    let low = std.text.lower(name.trim())
+    if low.ends_with("(operator)") || low.ends_with("(betreiber)") { fail .Bad { field: .Name, why: .Taken } }
 }
 
 pub fn Account.check_password(s: str) fails { Refusal } {

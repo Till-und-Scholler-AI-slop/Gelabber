@@ -19,6 +19,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
             let s = (wait_ms + 999) / 1000
             match l { .German => "Das war zu oft. Warte $s s.", .English => "That was too often. Wait $s s." }
         }
+        .Account(no) => account(l, no)
         .Bad { field, why } => bad(field, why).to(l)
         .Broken => BROKEN.to(l)
     }
@@ -37,7 +38,7 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Password, _) => Text { de: "Adresse oder Passwort stimmt nicht.", en: "The address or the password is wrong." }
         (.Name, .Empty) => Text { de: "Gib einen Namen ein.", en: "Enter a name." }
         (.Name, .Long) => Text { de: "Der Name ist zu lang.", en: "The name is too long." }
-        (.Name, .Taken) => Text { de: "Diesen Namen gibt es schon.", en: "This name is already taken." }
+        (.Name, .Taken) => Text { de: "Diesen Namen kannst du nicht verwenden.", en: "You cannot use this name." }
         (.Name, _) => Text { de: "Der Name enthält Zeichen, die nicht erlaubt sind.", en: "The name contains characters that are not allowed." }
         (.Username, .Empty | .Short) => Text { de: "Der Benutzername braucht mindestens 2 Zeichen.", en: "The username needs at least 2 characters." }
         (.Username, .Long) => Text { de: "Der Benutzername darf höchstens 32 Zeichen haben.", en: "The username may have at most 32 characters." }
@@ -50,5 +51,38 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Files, _) => Text { de: "Diese Datei kann nicht angehängt werden.", en: "This file cannot be attached." }
         (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
         (.Key, _) => BROKEN
+        (.Code, _) => Text { de: "Der Code stimmt nicht.", en: "The code is wrong." }
+    }
+}
+
+fn account(l: model.Language, no: model.Account.No) -> str {
+    let t = match no {
+        .Unconfirmed => Text { de: "Deine E-Mail-Adresse ist noch nicht bestätigt. Wir haben dir einen neuen Link geschickt.", en: "Your email address is not confirmed yet. We sent you a new link." }
+        .InviteNeeded => Text { de: "Für ein Konto brauchst du hier eine Einladung.", en: "You need an invitation to create an account here." }
+        .InviteBad => Text { de: "Diese Einladung gilt nicht oder nicht mehr.", en: "This invitation is not valid, or no longer valid." }
+        .TooYoung => Text { de: "Bestätige, dass du alt genug bist.", en: "Confirm that you are old enough." }
+        .Old => Text { de: "Das ist abgelaufen oder wurde schon benutzt. Fang noch einmal an.", en: "This has expired or was already used. Start again." }
+        .Ended(why) => ended(why)
+        .CodeNeeded => Text { de: "Gib einen Code aus deiner Authenticator-App oder einen Wiederherstellungscode ein.", en: "Enter a code from your authenticator app or a recovery code." }
+        .Recent => Text { de: "Dafür musst du dich gerade erst angemeldet haben. Melde dich neu an.", en: "For this you must have signed in just now. Sign in again." }
+        .LastWay => Text { de: "Das ist dein einziger Weg, dich anzumelden. Lege vorher ein Passwort fest.", en: "This is your only way to sign in. Set a password first." }
+        .Owner { .. } => Text { de: "Dir gehören noch Server. Übergib oder lösche sie vorher.", en: "You still own servers. Hand them over or delete them first." }
+        .Full => Text { de: "Hier sind schon fünf Konten angemeldet. Melde vorher eins ab.", en: "Five accounts are already signed in here. Sign one out first." }
+        .SameAddress => Text { de: "Das ist schon deine Adresse.", en: "This is already your address." }
+        .NoMail => Text { de: "Dieser Server verschickt keine Mails. Wende dich an die Person, die ihn betreibt.", en: "This server sends no email. Ask the person who runs it." }
+        .Open => Text { de: "Die Verbindung ist nicht verschlüsselt. Öffne die Adresse mit https.", en: "The connection is not encrypted. Open the address with https." }
+    }
+    t.to(l)
+}
+
+/// Why somebody is signed out.
+pub fn ended(why: model.Account.End) -> Text {
+    match why {
+        .Unused => Text { de: "Deine Anmeldung ist abgelaufen.", en: "Your sign-in has expired." }
+        .SignedOut => Text { de: "Du wurdest auf einem anderen Gerät abgemeldet.", en: "You were signed out from another device." }
+        .Password => Text { de: "Dein Passwort wurde geändert. Melde dich mit dem neuen an.", en: "Your password was changed. Sign in with the new one." }
+        .Disabled => Text { de: "Dieses Konto ist gesperrt.", en: "This account is disabled." }
+        .Deleted => Text { de: "Dein Konto wird gelöscht. Melde dich an, wenn du es behalten willst.", en: "Your account will be deleted. Sign in if you want to keep it." }
+        .Resting => Text { de: "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.", en: "Your account is deactivated. Sign in to restore it." }
     }
 }

@@ -23,6 +23,8 @@ pub struct Request {
     from: str = ""
     /// The name the client's program gives itself.
     agent: str = ""
+    /// The proxy in front of us got it without encryption.
+    open: bool = false
 }
 
 /// What to do with a body, decided from the head alone. So nobody sends a large file in vain.
@@ -96,6 +98,9 @@ pub fn status_of(r: model.Refusal) -> u16 {
         .Bad { why: .Taken, .. } => 409
         .Bad { .. } => 422
         .TooOften { .. } => 429
+        .Account(.Old | .Ended(_) | .InviteBad) => 410
+        .Account(.Owner { .. } | .LastWay | .Full | .SameAddress) => 409
+        .Account(_) => 403
         .Broken => 500
     }
 }

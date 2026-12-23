@@ -16,6 +16,7 @@ pub struct Settings {
     mail: Option<jobs.Office> = .None
     /// `Name <address>`
     mail_from: str = "Gelabber <noreply@localhost>"
+    accounts: Rules = Rules {}
 }
 
 /// Who asks. `sign_in` is one device or browser of a person.

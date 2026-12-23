@@ -1,0 +1,55 @@
+/// What the operator decides about accounts.
+namespace gelabber
+
+/// The rules out of the environment. Without `GELABBER_SECRET` the key is missing; `own_secret` has one.
+priv fn rules(vars: Map<str, str>) -> srv.live.Rules fails { Wrong } {
+    let contact = of(vars, "GELABBER_CONTACT") ?? ""
+    if !contact.is_empty() && !contact.starts_with("https://") && !(contact.starts_with("mailto:") && contact.contains("@")) {
+        fail Wrong { name: "GELABBER_CONTACT", advice: "write a link, such as mailto:help@example.org or https://example.org/help" }
+    }
+    let invited_only = match of(vars, "GELABBER_REGISTRATION") {
+        .None | .Some("open") => false
+        .Some("invitation") => true
+        _ => fail Wrong { name: "GELABBER_REGISTRATION", advice: "write open or invitation" }
+    }
+    let secret = of(vars, "GELABBER_SECRET") ?? ""
+    if !secret.is_empty() && secret.len() < 32 { fail Wrong { name: "GELABBER_SECRET", advice: "write at least 32 random characters, such as the output of: openssl rand -hex 32" } }
+    srv.live.Rules {
+        invited_only, contact, key: std.bytes.of_str(secret), plain_http: may_be_plain(vars)?
+        least_age: number(vars, "GELABBER_LEAST_AGE", 0, 1, 99)?
+        wrong_here: number(vars, "GELABBER_WRONG_PASSWORDS", 10, 1, 10_000)?.to_u64()
+        wrong_everywhere: number(vars, "GELABBER_WRONG_PASSWORDS_ALL", 100, 1, 1_000_000)?.to_u64()
+        fixed_ms: number(vars, "GELABBER_SIGN_IN_ENDS_HOURS", 0, 1, 87_600)? * srv.live.HOUR_MS
+        grace_days: number(vars, "GELABBER_DELETE_DAYS", 14, 0, 365)?
+    }
+}
+
+/// After how long without use a sign-in ends. It cannot outlast the end that every sign-in has.
+priv fn idle_ms(vars: Map<str, str>) -> i64 fails { Wrong } {
+    let end = number(vars, "GELABBER_SIGN_IN_ENDS_HOURS", 87_600, 1, 87_600)?
+    number(vars, "GELABBER_SIGN_IN_HOURS", std.num.min(336, end), 1, end)? * srv.live.HOUR_MS
+}
+
+/// Plain http lets everybody on the way read passwords. Only somebody who says so gets it.
+priv fn may_be_plain(vars: Map<str, str>) -> bool fails { Wrong } {
+    match of(vars, "GELABBER_PLAIN_HTTP") { .None | .Some("no") => false, .Some("yes") => true, _ => fail Wrong { name: "GELABBER_PLAIN_HTTP", advice: "write yes or no" } }
+}
+
+priv fn number(vars: Map<str, str>, name: str, usual: i64, least: i64, most: i64) -> i64 fails { Wrong } {
+    let .Some(text) = of(vars, name) else { return usual }
+    let n: Option<i64> = try std.num.parse_i64(text)
+    if n is .Some(x) && x >= least && x <= most { return x }
+    fail Wrong { name: name.clone(), advice: "write a number from $least to $most" }
+}
+
+/// The key of a server whose operator set none. It is made at the first start and stays in the data
+/// folder, outside of every backup: whoever has only the backup cannot read the second factors.
+priv fn own_secret(data: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let path = "$data/secret"
+    if !std.sys.Fs.exists(path)? {
+        // Written under another name first, so that a crash leaves no half key behind.
+        std.sys.write_text("$path.new", std.enc.hex_str(srv.live.random(32)))?
+        std.sys.Fs.rename("$path.new", path)?
+    }
+    std.sys.Fs.read(path)?
+}

@@ -215,7 +215,10 @@ priv fn request_of(rx: [u8], head: http.RequestHead) -> Incoming {
     }
     let method: srv.live.Method = match head.method { .Get | .Head => .Get, .Post => .Post, .Put => .Put, .Delete => .Delete, _ => .Other }
     Incoming {
-        request: srv.live.Request { method, path: http.path(rx, head), query: http.query_text(rx, head), token, kind: text_of(rx, head, "content-type"), length: head.content_length, agent: text_of(rx, head, "user-agent") }
+        request: srv.live.Request {
+            method, path: http.path(rx, head), query: http.query_text(rx, head), token, kind: text_of(rx, head, "content-type"), length: head.content_length
+            agent: text_of(rx, head, "user-agent"), open: text_of(rx, head, "x-forwarded-proto") == "http"
+        }
         host: text_of(rx, head, "host"), forwarded: all_of(rx, head, "x-forwarded-for"), gzip: text_of(rx, head, "accept-encoding").contains("gzip")
         origin: text_of(rx, head, "origin"), range: text_of(rx, head, "range"), if_none_match: text_of(rx, head, "if-none-match"), socket_key: text_of(rx, head, "sec-websocket-key")
     }
@@ -294,13 +297,12 @@ priv fn open_socket(mut e: Edge, i: u64, r: Incoming) needs { sql.Db, std.sys.Cl
     note_answer(mut e, i, 101)
     let who = try e.app.who(r.request.token)
     let no: model.Refusal = match who {
-        .Ok(.Some(actor)) => {
+        .Ok(actor) => {
             e.peers[i].mode = .Socket { pinged: false }
             e.peers[i].until = e.now.ms + PING_MS
             e.app.connect(number(i, e.peers[i].gen), actor)
             return
         }
-        .Ok(.None) => .SignedOut
         .Err(why) => why.clone()
     }
     http.ws_encode_frame_into(mut e.peers[i].tx, true, TEXT, std.json.encode(model.FromServer.No { id: 0, refusal: no }), .None)

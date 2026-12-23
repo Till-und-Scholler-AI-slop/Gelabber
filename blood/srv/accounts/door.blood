@@ -1,0 +1,360 @@
+/// Everything on the way in, from registering to the session cookie. See `model/door.blood`.
+namespace srv.accounts
+
+/// How sure the server is after what a person showed.
+@derive(Copy, Eq)
+priv enum Shown {
+    /// The password, and nothing about the mailbox.
+    Password
+    /// A link from a mail, or a provider that vouches for the address.
+    Mailbox
+    /// Two factors: a code after the password, a passkey, or a device that is signed in already.
+    Both
+}
+
+/// The code that somebody who registers came with. It may be an invite to a server, which this package
+/// cannot tell.
+pub fn code_in(r: srv.live.Request) -> Option<str> {
+    if r.path != "/api/register" { return .None }
+    let a: Option<model.Account.Register> = try r.read<model.Account.Register>()
+    if a is .Some(x) { .Some(x.invite.trim()) } else { .None }
+}
+
+/// `guest`: `code_in` is a valid invite to one of the servers here.
+pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request, guest: bool) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    if !(r.method is .Post) { return .None }
+    let ours = r.path == "/api/register" || r.path == "/api/sign-in" || r.path == "/api/sign-out" || r.path == "/api/door"
+    if !ours { return .None }
+    if r.path == "/api/sign-out" { return .Some(sign_out(mut w, who, r)?) }
+    if r.open && !w.settings.accounts.plain_http && !w.settings.is_local() { fail .Account(.Open) }
+    if r.path == "/api/register" { return .Some(register(mut w, r, r.read<model.Account.Register>()?, guest)?) }
+    if r.path == "/api/sign-in" { return .Some(sign_in(mut w, r, r.read<model.Account.SignIn>()?)?) }
+    .Some(ask(mut w, r, r.read<model.Door.Ask>()?)?)
+}
+
+priv fn ask(mut w: srv.live.World, r: srv.live.Request, a: model.Door.Ask) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    match a {
+        .Look => look(w, r)?
+        .Again { email } => again(mut w, r, email)?
+        .Confirm { link, password, username } => confirm(mut w, r, link, password, username)?
+        .Forgot { email } => forgot(mut w, r, email)?
+        .Reset { link, password } => reset(mut w, r, link, password)?
+        .Move { link } => move_address(mut w, r, link)?
+        .Code { step, code } => second_step(mut w, r, step, code)?
+        .Restore { step } => restore(mut w, r, step)?
+        .NewDevice => new_device(mut w, r)?
+        .Wait { wait } => wait_for(mut w, r, wait)?
+        .Switch { user } => switch(w, r, user)?
+        .SignOutAll => {
+            for (_, who) in keepers(w, r.token)?.1 { end(mut w, who.sign_in, .SignedOut)? }
+            answer(200, .Done, .Some(""))
+        }
+    }
+}
+
+priv fn answer(status: u16, a: model.Door.Reply, move cookie: Option<str>) -> srv.live.Response { .Json { status, body: std.json.encode(a), cookie } }
+
+/// A refusal that keeps what the request did, for example the mail it sent.
+priv fn but_kept(no: model.Refusal) -> srv.live.Response { .Json { status: srv.live.status_of(no), body: std.json.encode(no) } }
+
+/// Slows down whoever tries many things from one place.
+priv fn knock(mut w: srv.live.World, r: srv.live.Request) needs { std.sys.Clock } fails { model.Refusal } {
+    // Everybody seems to call from here when a proxy on this computer does not say who they are.
+    if r.from.is_empty() || r.from == "127.0.0.1" || r.from == "::1" { return }
+    w.limit("door", srv.live.network_of(r.from), srv.live.Rate { most: w.settings.accounts.door_per_minute, per_ms: srv.live.MINUTE_MS })?
+}
+
+/// The same for every address, so that it tells nothing about any of them.
+priv fn limit_mail(mut w: srv.live.World, email: str) needs { std.sys.Clock } fails { model.Refusal } {
+    w.limit("mail to", email, srv.live.Rate { most: 6, per_ms: srv.live.HOUR_MS })?
+}
+
+priv fn look(w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let ids: Vec<model.Id<model.User>> = []
+    for (_, who) in keepers(w, r.token)?.1 { ids.push(who.user) }
+    let a = w.settings.accounts
+    answer(200, .Sight(model.Door.Sight { invited_only: a.invited_only, least_age: a.least_age, mail: w.sends_mail(), contact: a.contact.clone(), here: w.people_of(ids) }), .None)
+}
+
+priv fn sign_out(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if who is .Some(me) { end(mut w, me.sign_in, .SignedOut)? }
+    let (_, left) = keepers(w, r.token)?
+    let cookie = ""
+    for (token, _) in left { cookie.push(".$token") }
+    answer(200, .Done, .Some(cookie))
+}
+
+priv fn switch(w: srv.live.World, r: srv.live.Request, user: model.Id<model.User>) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let front = ""
+    let rest = ""
+    for (token, who) in keepers(w, r.token)?.1 { if who.user == user { front = token.clone() } else { rest.push(".$token") } }
+    if front.is_empty() { fail .SignedOut }
+    answer(200, .In { id: user }, .Some("$front$rest"))
+}
+
+// Registering
+
+priv fn register(mut w: srv.live.World, r: srv.live.Request, a: model.Account.Register, guest: bool) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    model.Account.check(a)?
+    check_new_password(a.password)?
+    if w.settings.accounts.least_age > 0 && !a.adult { fail .Account(.TooYoung) }
+    let email = srv.live.plain_email(a.email)
+    check_invite(w, a.invite, email, guest)?
+    check_username_free(a.username)?
+    let known = account_at(email)? is .Some(_)
+    if known && !w.sends_mail() { fail .Bad { field: .Email, why: .Taken } }
+    if w.sends_mail() { limit_mail(mut w, email)? }
+    let .Some(.Hashed(hash)) = w.job_done() else { return .Later(.Hash { password: a.password.clone(), salt: srv.live.random(16) }) }
+    let now = srv.live.now_ms()
+    let adult_ms: Option<i64> = if a.adult { .Some(now) } else { .None }
+    let new = Waiting {
+        id: w.new_id(), email: email.clone(), password: hash.clone(), language: a.language.code(), name: a.name.trim(), username: a.username.clone()
+        invite: a.invite.trim(), adult_ms, terms_ms: .Some(now)
+    }
+    if !w.sends_mail() {
+        let user = settle(mut w, new, false)?
+        return sign_in_here(mut w, r, 201, user, [])?
+    }
+    if known {
+        w.mail(.Address { address: email.clone(), language: a.language }, lang.mail.known_already(w.settings.public, w.settings.instance()))?
+        return answer(202, .Mailed, .None)
+    }
+    if waiting_at(email)? is .Some(old) { let _ = sql"DELETE FROM waiting WHERE id = ${old.id}".exec()? }
+    let _ = sql"INSERT INTO waiting(id, email, password, language, name, username, invite, adult_ms, terms_ms, made_ms) VALUES(${new.id}, $email, $hash, ${new.language}, ${new.name}, ${new.username}, ${new.invite}, $adult_ms, $now, $now)".exec()?
+    mail_confirm(mut w, .Waiting(new.id), email, a.language)?
+    answer(202, .Mailed, .None)
+}
+
+priv fn check_username_free(username: str) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    if sql"SELECT id FROM people WHERE username = $username".scalar_opt<i64>()? is .Some(_) { fail .Bad { field: .Username, why: .Taken } }
+}
+
+/// Makes an account out of a registration.
+priv fn settle(mut w: srv.live.World, p: Waiting, confirmed: bool) -> model.Id<model.User> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    check_username_free(p.username)?
+    let now = srv.live.now_ms()
+    let user: model.Id<model.User> = w.new_id()
+    let confirmed_ms: Option<i64> = if confirmed { .Some(now) } else { .None }
+    w.put_person(model.User { id: user, name: p.name.clone(), username: p.username.clone() })?
+    let _ = sql"INSERT INTO accounts(user, email, password, language, made_ms, confirmed_ms, adult_ms, terms_ms) VALUES($user, ${p.email}, ${p.password}, ${p.language}, $now, $confirmed_ms, ${p.adult_ms}, ${p.terms_ms})".exec()?
+    spend_invite(w, p.invite, user)?
+    let _ = sql"DELETE FROM waiting WHERE id = ${p.id}".exec()?
+    user
+}
+
+priv fn mail_confirm(mut w: srv.live.World, to: Target, email: str, language: model.Language) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let (id, link) = new_link(mut w, "confirm", to, email, 24)?
+    w.mail_with(.Address { address: email.clone(), language }, lang.mail.confirm(w.settings.public, w.settings.instance(), link), "", id)?
+}
+
+priv fn again(mut w: srv.live.World, r: srv.live.Request, typed: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    if !w.sends_mail() { fail .Account(.NoMail) }
+    model.Account.check_email(typed)?
+    let email = srv.live.plain_email(typed)
+    limit_mail(mut w, email)?
+    if account_at(email)? is .Some(a) {
+        if a.confirmed_ms is .None { mail_confirm(mut w, .Person(a.user), email, model.Language.read(a.language))? }
+    } else if waiting_at(email)? is .Some(p) { mail_confirm(mut w, .Waiting(p.id), email, model.Language.read(p.language))? }
+    answer(200, .Mailed, .None)
+}
+
+/// Opening the link alone does nothing, because programs that check mails open links too.
+priv fn confirm(mut w: srv.live.World, r: srv.live.Request, link: str, password: str, username: Option<str>) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    let l = follow("confirm", link)?
+    let known: Option<Holder> = if l.user is .Some(user) { account(user)? } else { .None }
+    let new: Option<Waiting> = if l.waiting is .Some(id) { waiting(id)? } else { .None }
+    let stored = if known is .Some(a) { a.password.clone() } else if new is .Some(p) { p.password.clone() } else { fail .Account(.Old) }
+    count_guess(mut w, l.email, l.user, r.from)?
+    let right = match compare(mut w, password, stored)? { .Later(job) => return .Later(job), .Is(yes) => yes }
+    if !right { fail WRONG }
+    forgive(mut w, l.email, r.from)
+    if new is .Some(p) {
+        if username is .Some(other) {
+            model.Account.check_username(other)?
+            p.username = other.clone()
+        }
+        let user = settle(mut w, p, true)?
+        return sign_in_here(mut w, r, 201, user, [])?
+    }
+    let .Some(a) = known else { fail .Account(.Old) }
+    let _ = sql"UPDATE accounts SET confirmed_ms = ${srv.live.now_ms()} WHERE user = ${a.user}".exec()?
+    drop_links(a.user)?
+    go_in(mut w, r, account(a.user)? ?? fail .Account(.Old), .Mailbox, [])?
+}
+
+// Signing in
+
+priv const WRONG: model.Refusal = model.Refusal.Bad { field: .Password, why: .Wrong }
+priv const GUESSES_MS: i64 = 900_000
+
+/// Counts a password that may be wrong. `forgive` takes it back.
+priv fn count_guess(mut w: srv.live.World, email: str, user: Option<model.Id<model.User>>, from: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let rules = w.settings.accounts
+    let here = rules.wrong_here
+    let everywhere = rules.wrong_everywhere
+    w.limit("password", "$email ${srv.live.network_of(from)}", srv.live.Rate { most: here, per_ms: GUESSES_MS })?
+    if user is .Some(u) && is_home(u, from, srv.live.now_ms())? { return }
+    w.limit("password everywhere", email, srv.live.Rate { most: everywhere, per_ms: GUESSES_MS })?
+}
+
+priv fn forgive(mut w: srv.live.World, email: str, from: str) {
+    w.unlimit("password", "$email ${srv.live.network_of(from)}")
+    w.unlimit("password everywhere", email)
+}
+
+priv enum Compared { Later(jobs.Job), Is(bool) }
+
+/// Whether this is the password behind `stored`. An unknown address takes as long as a wrong password.
+priv fn compare(mut w: srv.live.World, password: str, stored: str) -> Compared fails { model.Refusal } {
+    if model.length(password) > model.PASSWORD_MOST { fail WRONG }
+    if w.job_done() is .Some(.Checked { stored: compared, right }) && compared == stored { return .Is(right) }
+    .Later(.Check { password: password.clone(), stored: stored.clone() })
+}
+
+priv fn sign_in(mut w: srv.live.World, r: srv.live.Request, s: model.Account.SignIn) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    let email = srv.live.plain_email(s.email)
+    let known = account_at(email)?
+    let new: Option<Waiting> = if known is .None { waiting_at(email)? } else { .None }
+    let stored = jobs.NOBODY.clone()
+    if known is .Some(a) && !a.password.is_empty() { stored = a.password.clone() }
+    if new is .Some(p) { stored = p.password.clone() }
+    count_guess(mut w, email, if known is .Some(a) { .Some(a.user) } else { .None }, r.from)?
+    let right = match compare(mut w, s.password, stored)? { .Later(job) => return .Later(job), .Is(yes) => yes }
+    if !right { fail WRONG }
+    forgive(mut w, email, r.from)
+    if known is .Some(a) { return go_in(mut w, r, a, .Password, [])? }
+    let .Some(p) = new else { fail WRONG }
+    remind(mut w, .Waiting(p.id), email, p.language)?
+}
+
+/// The password was right, but nobody showed that the address is theirs. That takes a new mail.
+priv fn remind(mut w: srv.live.World, to: Target, email: str, language: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    if !w.is_limited("reminder", email, srv.live.Rate { most: 6, per_ms: srv.live.HOUR_MS }) { mail_confirm(mut w, to, email, model.Language.read(language))? }
+    but_kept(.Account(.Unconfirmed))
+}
+
+/// The way in once somebody showed who they are. `lost` are providers that were cut off on the way.
+priv fn go_in(mut w: srv.live.World, r: srv.live.Request, a: Holder, shown: Shown, lost: Vec<str>) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    if shut(a, srv.live.now_ms()) is .Some(no) { fail no }
+    if a.confirmed_ms is .None && w.sends_mail() && shown is .Password { return remind(mut w, .Person(a.user), a.email, a.language)? }
+    if !a.second.is_empty() && shown != .Both { return answer(200, .Second { step: new_step(mut w, "code", a.user)? }, .None) }
+    if !a.away.is_empty() { return answer(200, .Leaving { step: new_step(mut w, "restore", a.user)?, gone_ms: a.gone_ms }, .None) }
+    sign_in_here(mut w, r, 200, a.user, lost)?
+}
+
+priv fn second_step(mut w: srv.live.World, r: srv.live.Request, secret: str, code: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let s = step("code", secret)?
+    let a = account(s.user)? ?? fail .Account(.Old)
+    // It may have been switched off on another device meanwhile.
+    if !a.second.is_empty() { ask_code(mut w, a, code, true)? }
+    drop_step(s)?
+    go_in(mut w, r, a, .Both, [])?
+}
+
+// Links in mails
+
+priv fn forgot(mut w: srv.live.World, r: srv.live.Request, typed: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    if !w.sends_mail() { fail .Account(.NoMail) }
+    model.Account.check_email(typed)?
+    let email = srv.live.plain_email(typed)
+    limit_mail(mut w, email)?
+    let to: Option<(Target, str)> = if account_at(email)? is .Some(a) { .Some((.Person(a.user), a.language.clone())) } else if waiting_at(email)? is .Some(p) { .Some((.Waiting(p.id), p.language.clone())) } else { .None }
+    if to is .Some((target, language)) {
+        let (id, link) = new_link(mut w, "reset", target, email, 1)?
+        w.mail_with(.Address { address: email.clone(), language: model.Language.read(language) }, lang.mail.reset(w.settings.public, w.settings.instance(), link), "", id)?
+    }
+    answer(200, .Mailed, .None)
+}
+
+priv fn reset(mut w: srv.live.World, r: srv.live.Request, link: str, password: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    let l = follow("reset", link)?
+    check_new_password(password)?
+    if l.user is .Some(user) && account(user)? is .Some(a) && shut(a, srv.live.now_ms()) is .Some(no) { fail no }
+    let .Some(.Hashed(hash)) = w.job_done() else { return .Later(.Hash { password: password.clone(), salt: srv.live.random(16) }) }
+    if l.waiting is .Some(id) {
+        let p = waiting(id)? ?? fail .Account(.Old)
+        p.password = hash.clone()
+        let user = settle(mut w, p, true)?
+        return sign_in_here(mut w, r, 201, user, [])?
+    }
+    let a = if l.user is .Some(user) { account(user)? ?? fail .Account(.Old) } else { fail .Account(.Old) }
+    let _ = sql"UPDATE accounts SET password = $hash, confirmed_ms = ${srv.live.now_ms()} WHERE user = ${a.user}".exec()?
+    end_all(mut w, a.user, .None, .Password)?
+    drop_open(a.user)?
+    forgive_all(mut w, a.email)
+    go_in(mut w, r, account(a.user)? ?? fail .Account(.Old), .Mailbox, [])?
+}
+
+/// Whoever reads the mailbox is the owner, whatever others guessed before.
+priv fn forgive_all(mut w: srv.live.World, email: str) { w.clear_limit("password everywhere", email) }
+
+priv fn move_address(mut w: srv.live.World, r: srv.live.Request, link: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    let l = follow("move", link)?
+    let a = if l.user is .Some(user) { account(user)? ?? fail .Account(.Old) } else { fail .Account(.Old) }
+    if account_at(l.email)? is .Some(other) && other.user != a.user { fail .Bad { field: .Email, why: .Taken } }
+    if a.confirmed_ms is .Some(_) { mail_moved(mut w, a, l.email)? }
+    let _ = sql"UPDATE accounts SET email = ${l.email}, confirmed_ms = ${srv.live.now_ms()} WHERE user = ${a.user}".exec()?
+    if waiting_at(l.email)? is .Some(p) { let _ = sql"DELETE FROM waiting WHERE id = ${p.id}".exec()? }
+    // A link to a new password that lies in the old mailbox must not open the account any more.
+    drop_links(a.user)?
+    w.tell(.User(a.user), .Account(.Security))
+    answer(200, .Done, .None)
+}
+
+priv fn mail_moved(mut w: srv.live.World, a: Holder, to: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let contact = if w.settings.accounts.contact.is_empty() { "${w.settings.public}/imprint" } else { w.settings.accounts.contact.clone() }
+    w.mail(.Address { address: a.email.clone(), language: model.Language.read(a.language) }, lang.mail.moved(w.settings.public, w.settings.instance(), model.Account.masked(to), contact))?
+}
+
+// A device that shows a code
+
+priv struct Newcomer {}
+@derive(sql.Row)
+priv struct Waits { id: model.Id<Newcomer>, user: Option<model.Id<model.User>> }
+
+priv const CODE_SHOWN_MS: i64 = 120_000
+priv const PICK_UP_MS: i64 = 60_000
+
+priv fn new_device(mut w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    knock(mut w, r)?
+    let now = srv.live.now_ms()
+    let id: model.Id<Newcomer> = w.new_id()
+    let code = letters(8)
+    let wait = srv.live.secret()
+    let (program, system, version) = model.Account.Device.kind(r.agent)
+    let _ = sql"INSERT INTO new_devices(id, code, wait, program, system, version, made_ms, until_ms) VALUES($id, ${stamp(code)}, ${stamp(wait)}, ${word(program)}, ${word(system)}, $version, $now, ${now + CODE_SHOWN_MS})".exec()?
+    answer(200, .Shown { code, wait, until_ms: now + CODE_SHOWN_MS }, .None)
+}
+
+priv fn wait_for(mut w: srv.live.World, r: srv.live.Request, wait: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let now = srv.live.now_ms()
+    let d = sql"SELECT id, user FROM new_devices WHERE wait = ${stamp(wait)} AND until_ms > $now".query_opt<Waits>()? ?? fail .Account(.Old)
+    let .Some(user) = d.user else { return answer(200, .Waiting, .None) }
+    let _ = sql"DELETE FROM new_devices WHERE id = ${d.id}".exec()?
+    go_in(mut w, r, account(user)? ?? fail .Account(.Old), .Both, [])?
+}
+
+// Coming back
+
+priv fn restore(mut w: srv.live.World, r: srv.live.Request, secret: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let s = step("restore", secret)?
+    let a = account(s.user)? ?? fail .Account(.Old)
+    drop_step(s)?
+    if shut(a, srv.live.now_ms()) is .Some(no) { fail no }
+    let _ = sql"UPDATE accounts SET away = '', gone_ms = NULL WHERE user = ${a.user}".exec()?
+    show_away(mut w, a.user, .Here)?
+    sign_in_here(mut w, r, 200, a.user, [])?
+}
+
+priv fn show_away(mut w: srv.live.World, user: model.Id<model.User>, state: model.User.State) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let me = model.User { state, ..w.people.get_cloned(user) ?? fail .Missing }
+    w.put_person(me)?
+    w.tell(.Near(user), .Account(.Changed(me)))
+}

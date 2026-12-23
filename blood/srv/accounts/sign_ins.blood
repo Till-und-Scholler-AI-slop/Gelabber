@@ -1,0 +1,162 @@
+/// The browsers and apps that are signed in.
+///
+/// The session cookie holds up to five tokens, joined by a dot, one per account. The first is the account
+/// in use and is empty while none is.
+namespace srv.accounts
+
+/// How often the use of a sign-in is written down.
+priv const SEEN_EVERY_MS: i64 = 3_600_000
+/// An ended sign-in can say for this long why it ended.
+priv const REASON_KEPT_MS: i64 = 2_592_000_000
+/// A kind of device that was away for this long counts as new again.
+priv const KIND_KEPT_MS: i64 = 7_776_000_000
+/// Guesses from elsewhere do not lock out a network that signed in this lately.
+priv const HOME_KEPT_MS: i64 = 2_592_000_000
+priv const DEVICES_SHOWN: u64 = 50
+
+@derive(sql.Row)
+priv struct SignedIn { id: model.Id<model.Account.SignIn>, user: model.Id<model.User>, made_ms: i64, seen_ms: i64, ended: str }
+
+priv fn SignedIn.over(s: SignedIn, w: srv.live.World, now: i64) -> Option<model.Account.End> {
+    if !s.ended.is_empty() { return .Some((try std.json.decode<model.Account.End>("\"${s.ended}\"")).ok() ?? .SignedOut) }
+    let fixed = w.settings.accounts.fixed_ms
+    if now - s.seen_ms > w.settings.idle_ms || (fixed > 0 && now - s.made_ms > fixed) { return .Some(.Unused) }
+    .None
+}
+
+priv fn find(token: str) -> Option<SignedIn> needs { sql.Db } fails { sql.Error } {
+    if token.is_empty() { return .None }
+    sql"SELECT id, user, made_ms, seen_ms, ended FROM sign_ins WHERE token = ${stamp(token)}".query_opt<SignedIn>()?
+}
+
+/// Who the session cookie stands for. Using it keeps it alive.
+pub fn who(w: srv.live.World, cookie: str) -> Option<srv.live.Actor> needs { sql.Db, std.sys.Clock } fails { sql.Error } { who_of(w, cookie.split(".")[0])? }
+
+priv fn who_of(w: srv.live.World, token: str) -> Option<srv.live.Actor> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    let .Some(s) = find(token)? else { return .None }
+    if s.over(w, now) is .Some(_) { return .None }
+    if now - s.seen_ms > SEEN_EVERY_MS { note_use(s.id, now)? }
+    .Some(srv.live.Actor { user: s.user, sign_in: s.id })
+}
+
+/// Why the cookie stands for nobody any more.
+pub fn why_out(w: srv.live.World, cookie: str) -> model.Refusal needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(s) = find(cookie.split(".")[0])? else { return .SignedOut }
+    if s.over(w, srv.live.now_ms()) is .Some(why) { .Account(.Ended(why)) } else { .SignedOut }
+}
+
+/// The tokens of a cookie that still work, with their people. The first is the account in use, if any.
+priv fn keepers(w: srv.live.World, cookie: str) -> (Option<str>, Vec<(str, srv.live.Actor)>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let all: Vec<(str, srv.live.Actor)> = []
+    let first: Option<str> = .None
+    let parts = cookie.split(".")
+    for i in 0..std.num.min(parts.len(), model.ACCOUNTS_MOST + 1) {
+        if who_of(w, parts[i])? is .Some(a) {
+            if all.find_index({ x => x.1.user == a.user }) is .Some(_) { continue }
+            all.push((parts[i].clone(), a))
+            if i == 0 { first = .Some(parts[i].clone()) }
+        }
+    }
+    (first, all)
+}
+
+priv fn note_use(id: model.Id<model.Account.SignIn>, now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE sign_ins SET seen_ms = $now WHERE id = $id".exec()?
+}
+
+priv fn end(mut w: srv.live.World, id: model.Id<model.Account.SignIn>, why: model.Account.End) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let text = std.json.encode(why).replace("\"", "")
+    let _ = sql"UPDATE sign_ins SET ended_ms = ${srv.live.now_ms()}, ended = $text WHERE id = $id".exec()?
+    w.end_sign_in(id, .Account(.Ended(why)))
+}
+
+/// Ends all sign-ins of a person but `but`.
+priv fn end_all(mut w: srv.live.World, user: model.Id<model.User>, but: Option<model.Id<model.Account.SignIn>>, why: model.Account.End) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    for id in store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE user = $user AND ended_ms IS NULL")? { if !(but is .Some(kept) && kept == id) { end(mut w, id, why)? } }
+}
+
+/// An open connection is use. Everything unused for too long goes.
+priv fn tick_sign_ins(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    for id in w.connected() {
+        let _ = sql"UPDATE sign_ins SET seen_ms = $now WHERE id = $id AND seen_ms < ${now - SEEN_EVERY_MS}".exec()?
+        let fixed = w.settings.accounts.fixed_ms
+        if fixed > 0 && sql"SELECT made_ms FROM sign_ins WHERE id = $id".scalar_opt<i64>()? is .Some(made) && now - made > fixed { end(mut w, id, .Unused)? }
+    }
+    // Two questions, because the database would read the whole table for both at once.
+    let old = store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE seen_ms < ${now - w.settings.idle_ms - REASON_KEPT_MS}")?
+    old.append_cloned(store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE ended_ms < ${now - REASON_KEPT_MS}")?)
+    for id in old {
+        let _ = sql"DELETE FROM sign_ins WHERE id = $id".exec()?
+    }
+}
+
+/// Signs a person in on the browser or app that sent `r`, next to the other accounts there. `status` is
+/// for scripts: 201 for a new account.
+priv fn sign_in_here(mut w: srv.live.World, r: srv.live.Request, status: u16, user: model.Id<model.User>, lost: Vec<str>) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let now = srv.live.now_ms()
+    let cookie = srv.live.secret()
+    let (_, others) = keepers(w, r.token)?
+    let count: u64 = 1
+    for (token, who) in others {
+        if who.user == user {
+            end(mut w, who.sign_in, .SignedOut)?
+            continue
+        }
+        count += 1
+        cookie.push(".$token")
+    }
+    if count > model.ACCOUNTS_MOST { fail .Account(.Full) }
+    let (program, system, version) = model.Account.Device.kind(r.agent)
+    note_kind(mut w, user, program, system, now)?
+    let id: model.Id<model.Account.SignIn> = w.new_id()
+    let own = cookie.split(".")[0].clone()
+    let _ = sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms, program, system, version) VALUES($id, $user, ${stamp(own)}, $now, $now, ${word(program)}, ${word(system)}, $version)".exec()?
+    if !r.from.is_empty() {
+        let _ = sql"INSERT INTO homes(user, network, seen_ms) VALUES($user, ${stamp(srv.live.network_of(r.from))}, $now) ON CONFLICT(user, network) DO UPDATE SET seen_ms = excluded.seen_ms".exec()?
+    }
+    answer(status, if lost.is_empty() { .In { id: user } } else { .InWithout { id: user, providers: lost.clone() } }, .Some(cookie))
+}
+
+/// The name of a program or system in the database.
+priv fn word<T: std.Json>(x: T) -> str { std.json.encode(x).replace("\"", "") }
+
+priv fn is_home(user: model.Id<model.User>, from: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let seen = sql"SELECT seen_ms FROM homes WHERE user = $user AND network = ${stamp(srv.live.network_of(from))}".scalar_opt<i64>()?
+    seen is .Some(at) && now - at < HOME_KEPT_MS
+}
+
+/// Remembers the kind of device, and tells the person by mail when it is a new one.
+priv fn note_kind(mut w: srv.live.World, user: model.Id<model.User>, program: model.Program, system: model.System, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let first = sql"SELECT count(*) FROM kinds WHERE user = $user".scalar<i64>()? == 0
+    let seen = sql"SELECT seen_ms FROM kinds WHERE user = $user AND program = ${word(program)} AND system = ${word(system)}".scalar_opt<i64>()?
+    let fresh = !(seen is .Some(at) && now - at <= KIND_KEPT_MS)
+    if fresh {
+        let _ = sql"INSERT INTO kinds(user, program, system, first_ms, seen_ms) VALUES($user, ${word(program)}, ${word(system)}, $now, $now) ON CONFLICT(user, program, system) DO UPDATE SET first_ms = excluded.first_ms, seen_ms = excluded.seen_ms".exec()?
+    } else { let _ = sql"UPDATE kinds SET seen_ms = $now WHERE user = $user AND program = ${word(program)} AND system = ${word(system)}".exec()? }
+    if first || !fresh || w.is_limited("new device", "${user.n}", srv.live.Rate { most: 1, per_ms: srv.live.HOUR_MS }) { return }
+    w.mail(.Person(user), lang.mail.new_sign_in(w.settings.public, w.settings.instance(), program, system, now))?
+}
+
+@derive(sql.Row)
+priv struct Device { id: model.Id<model.Account.SignIn>, program: str, system: str, version: str, made_ms: i64, seen_ms: i64, first_ms: Option<i64> }
+
+/// This one first, then the last used.
+priv fn devices(w: srv.live.World, who: srv.live.Actor) -> Vec<model.Account.Device> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    let out: Vec<model.Account.Device> = []
+    let found = sql"SELECT s.id, s.program, s.system, s.version, s.made_ms, s.seen_ms, k.first_ms FROM sign_ins s LEFT JOIN kinds k ON k.user = s.user AND k.program = s.program AND k.system = s.system WHERE s.user = ${who.user} AND s.ended_ms IS NULL ORDER BY s.seen_ms DESC, s.id DESC".query_as<Device>()?
+    let oldest = if w.settings.accounts.fixed_ms > 0 { now - w.settings.accounts.fixed_ms } else { 0 }
+    for d in found {
+        if now - d.seen_ms > w.settings.idle_ms || d.made_ms < oldest { continue }
+        out.push(model.Account.Device {
+            id: d.id, program: read_word<model.Program>(d.program) ?? .Other, system: read_word<model.System>(d.system) ?? .Other, version: d.version.clone()
+            made_ms: d.made_ms, seen_ms: d.seen_ms, here: d.id == who.sign_in, fresh: d.first_ms is .Some(first) && now - first < srv.live.DAY_MS
+        })
+    }
+    out.sort_by { a, b => if a.here == b.here { .Equal } else if a.here { .Less } else { .Greater } }
+    while out.len() > DEVICES_SHOWN { let _ = out.pop()? catch { std.NotFound => break } }
+    out
+}
+
+priv fn read_word<T: std.Json>(s: str) -> Option<T> { (try std.json.decode<T>("\"$s\"")).ok() }

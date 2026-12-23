@@ -30,6 +30,7 @@ pub fn tables() -> store.Tables {
             );
             CREATE INDEX mails_next ON mails(next_ms);
             """
+            "ALTER TABLE people ADD COLUMN state INTEGER NOT NULL DEFAULT 0;"
         ]
     }
 }
@@ -44,7 +45,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     w.people = Map.new()
     w.servers = Map.new()
     w.rooms = Map.new()
-    for u in move sql"SELECT id, name, username, picture FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
+    for u in move sql"SELECT id, name, username, picture, state FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
     for s in move sql"SELECT id, name, owner, picture FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, Community { server: move s, members: Map.new() }) }
     for r in move sql"SELECT id, kind, name, server, parent, place FROM rooms".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
     for m in sql"SELECT server, user, joined_ms FROM members".query_as<Member>()? { note_member(mut w, m) }
@@ -58,7 +59,7 @@ priv fn note_member(mut w: World, m: Member) {
 
 /// Adds a person or changes what others see of them. A username in use fails with `UniqueViolation`.
 pub fn World.put_person(mut w: World, u: model.User) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO people(id, name, username, picture) VALUES(${u.id}, ${u.name}, ${u.username}, ${u.picture}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture".exec()?
+    let _ = sql"INSERT INTO people(id, name, username, picture, state) VALUES(${u.id}, ${u.name}, ${u.username}, ${u.picture}, ${u.state}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture, state = excluded.state".exec()?
     w.touched = true
     w.people.insert(u.id, u.clone())
 }

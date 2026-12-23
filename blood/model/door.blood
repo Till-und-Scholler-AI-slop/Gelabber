@@ -1,0 +1,96 @@
+/// What people ask before they are signed in, as the body of `POST /api/door`. It is HTTP because the
+/// answers set the session cookie. `/api/register`, `/api/sign-in` and `/api/sign-out` are the three that
+/// scripts need too; their answers are a `Door.Reply` as well.
+///
+/// A `link` is the secret of a mailed link, a `step` names a sign-in that is not finished, `wait` a new
+/// device that waits to be let in. All of them run out.
+namespace model
+
+/// One browser holds this many accounts at most.
+pub const ACCOUNTS_MOST: u64 = 5
+
+@derive(Eq, Show, std.Json)
+pub enum Door.Ask {
+    /// What this server offers, and who is signed in here.
+    Look
+    /// A new link to confirm an address.
+    Again { email: str }
+    /// Confirms an address. `username` replaces the one that somebody else took in the meantime.
+    Confirm { link: str, password: str, username: Option<str> }
+    Forgot { email: str }
+    Reset { link: str, password: str }
+    /// Moves an account to the address that got this link.
+    Move { link: str }
+    /// The second factor: a code of the app or a recovery code.
+    Code { step: str, code: str }
+    /// Takes back that the account goes.
+    Restore { step: str }
+    /// A code that a device which is signed in can let in.
+    NewDevice
+    /// Whether somebody did.
+    Wait { wait: str }
+    /// Another account that is signed in here.
+    Switch { user: Id<User> }
+    SignOutAll
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Door.Reply {
+    Done
+    Sight(Door.Sight)
+    In { id: Id<User> }
+    /// A mail is on its way, or would be if there were such an account. Nobody learns which.
+    Mailed
+    /// The password was right, and a code is still missing.
+    Second { step: str }
+    /// The account goes at `gone_ms`, or was put to rest if there is none. `Restore` brings it back.
+    Leaving { step: str, gone_ms: Option<i64> }
+    /// As `In`; and some providers are no longer connected, because this address did not vouch for them.
+    InWithout { id: Id<User>, providers: Vec<str> }
+    Shown { code: str, wait: str, until_ms: i64 }
+    Waiting
+}
+
+/// The server from outside.
+@derive(Eq, Show, std.Json)
+pub struct Door.Sight {
+    /// A new account needs an invitation.
+    invited_only: bool = false
+    /// The age a new person has to confirm; 0 for none.
+    least_age: i64 = 0
+    mail: bool = false
+    /// How to reach whoever runs this server; empty if they did not say.
+    contact: str = ""
+    /// Signed in on this browser, the current one first.
+    here: Vec<User> = []
+}
+
+/// What a refusal about an account says.
+@derive(Eq, Show, std.Json)
+pub enum Account.No {
+    /// The password was right. A new link to confirm the address is on its way.
+    Unconfirmed
+    InviteNeeded
+    /// It does not exist, was used, ran out or is for somebody else.
+    InviteBad
+    TooYoung
+    /// A link, step or code that was used, replaced or ran out.
+    Old
+    Ended(Account.End)
+    /// The code of the second factor is missing.
+    CodeNeeded
+    /// Only shortly after signing in, because the account has no password to ask for.
+    Recent
+    LastWay
+    /// These servers need another owner first.
+    Owner { servers: Vec<Id<Server>> }
+    Full
+    SameAddress
+    NoMail
+    /// The connection to this server is not encrypted.
+    Open
+}
+
+/// Why a sign-in is over.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Account.End { Unused, SignedOut, Password, Disabled, Deleted, Resting }

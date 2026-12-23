@@ -1,0 +1,92 @@
+/// Secrets that run out: the links in mails, and the steps of a sign-in that is not finished.
+namespace srv.accounts
+
+/// A registration whose address is not confirmed. It holds neither its username nor an account.
+@derive(sql.Row)
+priv struct Waiting {
+    id: model.Id<Waiting>
+    email: str
+    password: str
+    language: str
+    name: str
+    username: str
+    invite: str
+    adult_ms: Option<i64>
+    terms_ms: Option<i64>
+}
+
+priv fn waiting(id: model.Id<Waiting>) -> Option<Waiting> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, email, password, language, name, username, invite, adult_ms, terms_ms FROM waiting WHERE id = $id".query_opt<Waiting>()?
+}
+
+priv fn waiting_at(email: str) -> Option<Waiting> needs { sql.Db } fails { sql.Error } {
+    let .Some(id) = store.ids<Waiting>(sql"SELECT id FROM waiting WHERE email = $email")?.get_cloned(0) else { return .None }
+    waiting(id)?
+}
+
+/// Whose link it is.
+priv enum Target { Person(model.Id<model.User>), Waiting(model.Id<Waiting>) }
+
+/// `confirm`, `reset` or `move`.
+@derive(sql.Row)
+priv struct Link { id: model.Id<Link>, kind: str, user: Option<model.Id<model.User>>, waiting: Option<model.Id<Waiting>>, email: str }
+
+/// A new link of this kind and the text that goes behind the address. Older ones work until the mail
+/// server has the new mail, so that somebody whose mail does not arrive is not left without any.
+priv fn new_link(mut w: srv.live.World, kind: str, to: Target, email: str, hours: i64) -> (i64, str) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let id: model.Id<Link> = w.new_id()
+    let secret = srv.live.secret()
+    let user: Option<model.Id<model.User>> = if to is .Person(u) { .Some(u) } else { .None }
+    let who: Option<model.Id<Waiting>> = if to is .Waiting(x) { .Some(x) } else { .None }
+    let _ = sql"INSERT INTO links(id, hash, kind, user, waiting, email, until_ms) VALUES($id, ${stamp(secret)}, $kind, $user, $who, $email, ${srv.live.now_ms() + hours * srv.live.HOUR_MS})".exec()?
+    (id.n, secret)
+}
+
+/// The link behind this text, or a refusal when it was used, replaced or ran out.
+priv fn follow(kind: str, secret: str) -> Link needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let now = srv.live.now_ms()
+    sql"SELECT id, kind, user, waiting, email FROM links WHERE hash = ${stamp(secret)} AND kind = $kind AND until_ms > $now".query_opt<Link>()? ?? fail .Account(.Old)
+}
+
+priv fn drop_link(id: model.Id<Link>) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM links WHERE id = $id".exec()? }
+
+priv fn drop_links(user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    for id in store.ids<Link>(sql"SELECT id FROM links WHERE user = $user")? { drop_link(id)? }
+}
+
+/// The mail server took the mail that carries `link`, so the older ones of its kind are over.
+pub fn arrived(link: i64) needs { sql.Db } fails { sql.Error } {
+    let got = sql"SELECT id, kind, user, waiting, email FROM links WHERE id = $link".query_opt<Link>()?
+    let .Some(l) = got else { return }
+    let older = if l.user is .Some(user) { store.ids<Link>(sql"SELECT id FROM links WHERE user = $user AND kind = ${l.kind} AND id < $link")? }
+        else { store.ids<Link>(sql"SELECT id FROM links WHERE waiting = ${l.waiting} AND kind = ${l.kind} AND id < $link")? }
+    for id in older { drop_link(id)? }
+}
+
+/// A sign-in that still misses something: `code` for the second factor, `restore` for the question whether
+/// the account comes back.
+@derive(sql.Row)
+priv struct Step { id: model.Id<Step>, user: model.Id<model.User> }
+
+priv const STEP_MS: i64 = 300_000
+
+priv fn new_step(mut w: srv.live.World, kind: str, user: model.Id<model.User>) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let id: model.Id<Step> = w.new_id()
+    let secret = srv.live.secret()
+    let _ = sql"INSERT INTO halves(id, hash, kind, user, until_ms) VALUES($id, ${stamp(secret)}, $kind, $user, ${srv.live.now_ms() + STEP_MS})".exec()?
+    secret
+}
+
+priv fn step(kind: str, secret: str) -> Step needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let now = srv.live.now_ms()
+    sql"SELECT id, user FROM halves WHERE hash = ${stamp(secret)} AND kind = $kind AND until_ms > $now".query_opt<Step>()? ?? fail .Account(.Old)
+}
+
+priv fn drop_step(s: Step) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM halves WHERE id = ${s.id}".exec()? }
+
+/// Nothing that was begun before goes on: neither links nor steps nor devices that wait.
+priv fn drop_open(user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    drop_links(user)?
+    for id in store.ids<Step>(sql"SELECT id FROM halves WHERE user = $user")? { let _ = sql"DELETE FROM halves WHERE id = $id".exec()? }
+    for id in store.ids<Newcomer>(sql"SELECT id FROM new_devices WHERE user = $user")? { let _ = sql"DELETE FROM new_devices WHERE id = $id".exec()? }
+}

@@ -34,7 +34,7 @@ test "a client is greeted with its world, and commands are answered under their 
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let a = open()?
         let token = register(mut a, "anna")
-        let .Some(who) = a.who(token)? else { assert false }
+        let who = a.who(token)?
         a.connect(7, who.clone())
         a.hear(7, hello(.None))
         let got = heard(mut a, 7)
@@ -53,7 +53,7 @@ test "a client that breaks the protocol loses its connection, an old one is told
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let a = open()?
         let token = register(mut a, "anna")
-        let .Some(who) = a.who(token)? else { assert false }
+        let who = a.who(token)?
         let conn: u64 = 0
         for text in ["{", "[]", asked(1, .Server(.Create { key: "k", name: "x" }))] {
             conn += 1
@@ -94,14 +94,14 @@ test "a key works across a restart, and a connection that left gets nothing more
         let answers: Vec<str> = []
         for _ in 0..2 {
             let again = open()?
-            let .Some(who) = again.who(token)? else { assert false }
+            let who = again.who(token)?
             again.connect(7, who)
             again.hear(7, hello(.None))
             again.hear(7, create)
             let got = heard(mut again, 7)
             answers.push(got[got.len() - 1].clone())
             assert again.world.servers.len() == 1
-            again.hear(7, asked(2, .Account(.ChangePassword { old: "right horse", new: "right horse 2" })))
+            again.hear(7, asked(2, .Account(.ChangePassword { proof: model.Account.Proof { password: "right horse" }, new: "right horse 2" })))
             again.leave(7)
             again.work_off()
             assert heard(mut again, 7).is_empty()
@@ -128,7 +128,7 @@ test "a command that breaks the server gives its person a number that the operat
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let a = open()?
         let token = register(mut a, "anna")
-        let .Some(who) = a.who(token)? else { assert false }
+        let who = a.who(token)?
         a.connect(7, who.clone())
         a.hear(7, hello(.None))
         let _ = heard(mut a, 7)
@@ -153,9 +153,10 @@ priv fn sent(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoErr
 
 test "a mail goes out once its command is kept, in the language of its person" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
-        let a = App.open(srv.live.Settings { mail: .Some(.Folder { path: "/mail" }) })?
+        let a = App.open(srv.live.Settings {})?
         let token = register(mut a, "anna")
-        let .Some(who) = a.who(token)? else { assert false }
+        a.world.settings.mail = .Some(.Folder { path: "/mail" })
+        let who = a.who(token)?
         let letter = lang.Letter.named("Titel", "Title", "Text", "Words")
         a.world.act<()>(.None) { mut w => w.mail(.Person(who.user), letter)? }?
         let taken: Option<()> = try a.world.act<()>(.None) { mut w =>

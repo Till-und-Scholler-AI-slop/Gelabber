@@ -37,9 +37,16 @@ pub fn App.open(move settings: srv.live.Settings) -> App needs { sql.Db, sql.sql
     App { world: w, backing_up: false, conns: Map.new(), waiting: Map.new(), tickets: 0, answers: [] }
 }
 
-/// Who a session cookie stands for. The edge asks before it opens a connection.
-pub fn App.who(mut a: App, token: str) -> Option<srv.live.Actor> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
-    a.world.act<Option<srv.live.Actor>>(.None) { mut w => srv.accounts.who(w, token)? } ?? fail model.Refusal.Broken
+/// Who a session cookie stands for, or why it stands for nobody. The edge asks before it opens a connection.
+pub fn App.who(mut a: App, token: str) -> srv.live.Actor needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let got: Option<Result<srv.live.Actor, model.Refusal>> = try a.world.act<Result<srv.live.Actor, model.Refusal>>(.None) { mut w =>
+        if srv.accounts.who(w, token)? is .Some(who) { .Ok(who) } else { .Err(srv.accounts.why_out(w, token)?) }
+    }
+    match got {
+        .Some(.Ok(who)) => who
+        .Some(.Err(no)) => fail no
+        .None => fail .Broken
+    }
 }
 
 /// A client's live connection is open. `conn` is the edge's number for it, never used twice.
