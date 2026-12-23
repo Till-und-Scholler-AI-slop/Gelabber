@@ -1,0 +1,62 @@
+namespace dsp
+
+/// A voice as bursts of a tone: 300 ms of it, 200 ms of pause.
+priv fn speech(n: u64, level: f64) -> (Vec<f32>, bool) {
+    let on = n % 50 < 30
+    ([if on { (level * std.f64.sin(2.0 * std.f64.PI * 220.0 * (n * BLOCK + i).to_f64() / 48_000.0)).to_f32() } else { 0.0 } for i in 0..BLOCK], on)
+}
+
+test "a quiet and a loud microphone end up equally loud, and a pause raises nothing" {
+    let after: Vec<f32> = []
+    for level in [0.012f64, 0.05, 0.9] {
+        let e = Evener.new()
+        let sum: f32 = 0.0
+        for n in 0u64..1500 {
+            let (pcm, on) = speech(n, level)
+            e.process(mut pcm, true, on, 1.0)
+            if n >= 1400 && on { sum = sum + rms(pcm) / 60.0 }
+        }
+        after.push(sum)
+        let before = e.gain()
+        for _ in 0u64..500 {
+            let hush = Vec.filled(BLOCK, 0.0005f32)
+            e.process(mut hush, true, false, 1.0)
+        }
+        assert e.gain() == before
+    }
+    // 37 dB apart before, 3 dB after.
+    for a in after { assert a > 0.085 && a < 0.145 }
+}
+
+test "a shout after a whisper stays below the ceiling" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let e = Evener.new()
+    for n in 0u64..800 {
+        let (pcm, on) = speech(n, if rng.below(20) == 0 { 1.0 } else { 0.01 })
+        e.process(mut pcm, true, on, 2.0)
+        for x in pcm { assert x.abs() <= CEILING }
+    }
+}
+
+test "Lives are down to a twentieth of the way after 50 ms and back a second after the last word" {
+    let d = Ducker.new()
+    let low: f32 = 0.2512
+    for _ in 0u64..5 { let _ = d.now(12, true) }
+    assert d.now(12, true) - low < (1.0 - low) / 20.0
+    for _ in 0u64..59 { let _ = d.now(12, false) }
+    assert d.now(12, false) < 0.32
+    for _ in 0u64..100 { let _ = d.now(12, false) }
+    assert d.now(12, false) > 0.98
+    let never = Ducker.new()
+    assert never.now(0, true) == 1.0
+}
+
+test "a place moves a voice to its side and keeps it as loud" {
+    let v = Volume.at(1.0, -1.0)
+    assert v.left > 1.3 && v.right < 0.45
+    for x in [-1.0f32, -0.3, 0.0, 0.7, 1.0] {
+        let p = Volume.at(0.5, x)
+        let power = p.left * p.left + p.right * p.right
+        assert power > 0.499 && power < 0.501
+    }
+}

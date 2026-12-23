@@ -32,8 +32,9 @@ export class Sound {
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
       this.streams.push(stream);
       this.check();
-      this.record(stream, "Microphone", 1);
-      stream.getAudioTracks()[0].onended = () => { if (!this.closed) this.onLost("the microphone went away"); };
+      const [track] = stream.getAudioTracks();
+      this.record(stream, "Microphone", track.getSettings?.().channelCount === 2 ? 2 : 1);
+      track.onended = () => { if (!this.closed) this.onLost("the microphone went away"); };
       return { heard: null };
     } catch (e) {
       if (this.closed) await this.close();

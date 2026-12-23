@@ -47,6 +47,7 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
     m.calls = reach.calls.clone()
     insert(m, .None, alone)?
     m.files = store.attach(m.id, room, author, letter.files)?
+    model.File.check_together(m.files, m.text, w.settings.message_most().to_i64())?
     w.note_written(room, author, alone)?
     tell_new(mut w, m, key, old, alone)
     .Sent { message: m, notice: reach.notice }
@@ -95,13 +96,9 @@ pub fn forward(mut w: srv.live.World, who: model.Id<model.User>, m: model.Messag
     let copy = model.Message { id: w.new_id(), room, author: who, text: m.text.clone(), made_ms: now, forwarded: .Some(.Elsewhere) }
     let alone = w.writes_alone(room, who)
     insert(copy, .Some(from.clone()), alone)?
-    let files: Vec<model.Id<model.File>> = []
-    for f in m.files {
-        let id: model.Id<model.File> = w.new_id()
-        store.copy_file(f.id, id, who, now)?
-        files.push(id)
-    }
-    copy.files = store.attach(copy.id, room, who, files)?
+    let ids: Vec<model.Id<model.File>> = []
+    for _ in m.files { ids.push(w.new_id()) }
+    copy.files = store.attach_copies(m.files, ids, copy.id, room, who, now)?
     let place = srv.live.Written { room: from.room, made_ms: from.made_ms }
     let open = model.Message { forwarded: .Some(.From { room: from.room, message: from.message }), ..copy.clone() }
     w.note_written(room, who, alone)?
@@ -127,6 +124,7 @@ pub fn change(mut w: srv.live.World, old: model.Message, text: str, keep: Option
     let files: Vec<model.File> = []
     for f in old.files { if keep is .Some(ids) && !ids.contains(f.id) { store.drop_file(f.id)? } else { files.push(f.clone()) } }
     let clean = model.Message.clean(text, files.len())?
+    model.File.check_together(files, clean, w.settings.message_most().to_i64())?
     if clean == old.text && files.len() == old.files.len() { return }
     let hearers = readers(old)?
     let reach = if hearers is .User(_) { Reach { calls: .None, notice: .None } } else { reach_of(mut w, old.author, old.room, clean, answered(old)?, old.calls)? }

@@ -30,6 +30,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Talk(c) => srv.talks.handle(mut w, who, move c)?
         .Poll(c) => srv.polls.handle(mut w, who, move c)?
         .Later(c) => srv.later.handle(mut w, who, move c)?
+        .File(c) => srv.files.handle(mut w, who, move c)?
     }
 }
 

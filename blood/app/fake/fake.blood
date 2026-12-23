@@ -492,6 +492,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         }
         .Message(.Typing { .. }) => .Done
         .Message(.Crowd { .. }) => .Message(.Crowd(f.crowd))
+        .File(c) => .File(f.file_act(c)?)
     }
 }
 

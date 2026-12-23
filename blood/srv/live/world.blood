@@ -11,6 +11,9 @@ pub struct Settings {
     messages_per_minute: u64 = 60
     /// How long others see that somebody is typing, after their last key.
     typing_ms: i64 = 6_000
+    /// What one person may upload in a day and how often in an hour. Zero is no limit.
+    upload_day_most: u64 = 1_073_741_824
+    uploads_an_hour: u64 = 60
     /// A sign-in ends after this long without use.
     idle_ms: i64 = 1_209_600_000
     log: Level = .Info

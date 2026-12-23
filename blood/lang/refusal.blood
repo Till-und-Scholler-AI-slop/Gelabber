@@ -21,6 +21,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
             match l { .German => "Das war zu oft. Warte $s s.", .English => "That was too often. Wait $s s." }
         }
         .Bad { field, why } => bad(field, why).to(l)
+        .File(p) => lang.files.problem(l, p)
         .Broken => BROKEN.to(l)
     }
 }
@@ -49,6 +50,8 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Text, _) => Text { de: "Die Nachricht enthält Zeichen, die nicht erlaubt sind.", en: "The message contains characters that are not allowed." }
         (.Files, .Long) => Text { de: "Höchstens 10 Dateien pro Nachricht.", en: "At most 10 files per message." }
         (.Files, _) => Text { de: "Diese Datei kann nicht angehängt werden.", en: "This file cannot be attached." }
+        (.Alt, .Long) => Text { de: "Die Beschreibung ist zu lang. Höchstens 1.000 Zeichen.", en: "The description is too long. At most 1,000 characters." }
+        (.Alt, _) => Text { de: "Die Beschreibung enthält Zeichen, die nicht erlaubt sind.", en: "The description contains characters that are not allowed." }
         (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
         (.Time, .Short) => Text { de: "Diese Zeit ist schon vorbei oder zu nah.", en: "This time is over or too close." }
         (.Time, .Long) => Text { de: "Diese Zeit ist zu weit weg.", en: "This time is too far away." }

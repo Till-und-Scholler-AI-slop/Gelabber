@@ -45,6 +45,7 @@ pub enum Command {
     Talk(Talk.Command)
     Poll(Poll.Command)
     Later(Later.Command)
+    File(File.Command)
 }
 
 @derive(Eq, Show, std.Json)
@@ -56,6 +57,7 @@ pub enum Reply {
     Talk(Talk.Reply)
     Poll(Poll.Reply)
     Later(Later.Reply)
+    File(File.Reply)
 }
 
 @derive(Eq, Show, std.Json)
@@ -67,6 +69,7 @@ pub enum Event {
     Talk(Talk.Event)
     Poll(Poll.Event)
     Later(Later.Event)
+    File(File.Event)
 }
 
 /// What a client needs before it can draw its first screen.
@@ -93,6 +96,7 @@ pub enum Refusal {
     /// One of the people they named stands in the way.
     Person { user: Id<User>, why: Denial }
     TooOften { wait_ms: u64 }
+    File(File.Problem)
     Bad { field: Field, why: Why }
     /// The server failed. Trying again may help.
     Broken
@@ -100,7 +104,22 @@ pub enum Refusal {
 
 /// The input a refusal is about.
 @derive(Copy, Eq, Show, std.Json)
-pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key, Emoji, Time, People, Question, Option }
+pub enum Field {
+    Email
+    Password
+    Name
+    Username
+    Text
+    Files
+    Room
+    Key
+    Emoji
+    Time
+    People
+    Question
+    Option
+    Alt
+}
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Why { Empty, Short, Long, Letters, Taken, Common, Wrong }

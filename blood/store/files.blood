@@ -5,37 +5,96 @@ namespace store
 /// Uploaded, and not part of anything yet.
 priv const FREE: i64 = 0
 priv const ATTACHED: i64 = 1
-/// Its message is gone. The bytes go with the next clean-up.
+/// Nothing uses it any more. The bytes go with the next clean-up.
 priv const DROPPED: i64 = 2
 /// It waits in a message that goes out later.
 priv const HELD: i64 = 4
+/// A picture that stands for a person or a server. Everybody who is signed in may see it.
+priv const PUBLIC: i64 = 3
 
-/// `room` is where the file can be seen; without one only its owner sees it.
+/// Which list of a conversation shows a file.
+priv const PICTURE: i64 = 1
+priv const OTHER: i64 = 2
+
+/// `room` is where the file can be seen; without one only its owner sees it. `body` is the file whose
+/// bytes it has: a forwarded file has those of the first one.
 @derive(Eq, Show)
-pub struct Held { file: model.File, owner: model.Id<model.User>, room: Option<model.Id<model.Room>>, message: Option<model.Id<model.Message>> }
-
-@derive(sql.Row)
-priv struct FileRow { id: model.Id<model.File>, name: str, mime: str, size: i64, width: i64, height: i64, owner: model.Id<model.User>, room: Option<model.Id<model.Room>>, message: Option<model.Id<model.Message>> }
-
-priv fn file_of(r: FileRow) -> model.File {
-    model.File { id: r.id, name: r.name.clone(), mime: r.mime.clone(), size: r.size, width: r.width, height: r.height }
+pub struct Held {
+    file: model.File
+    small_mime: str
+    owner: model.Id<model.User>
+    body: model.Id<model.File>
+    room: Option<model.Id<model.Room>>
+    message: Option<model.Id<model.Message>>
+    public: bool
 }
 
-pub fn add_file(f: model.File, owner: model.Id<model.User>, now_ms: i64) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms) VALUES(${f.id}, $owner, ${f.name}, ${f.mime}, ${f.size}, ${f.width}, ${f.height}, $FREE, $now_ms)".exec()?
+priv fn held_of(r: FileRow) -> Held {
+    Held { file: file_of(r), small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message, public: r.state == PUBLIC }
+}
+
+@derive(sql.Row)
+priv struct FileRow {
+    id: model.Id<model.File>
+    name: str
+    mime: str
+    size: i64
+    width: i64
+    height: i64
+    alt: str
+    spoiler: bool
+    moves: bool
+    small: i64
+    small_mime: str
+    colour: Option<i64>
+    voice_ms: Option<i64>
+    bars: str
+    owner: model.Id<model.User>
+    body: model.Id<model.File>
+    state: i64
+    room: Option<model.Id<model.Room>>
+    message: Option<model.Id<model.Message>>
+    pos: i64
+}
+
+priv fn file_of(r: FileRow) -> model.File {
+    model.File {
+        id: r.id, name: r.name.clone(), mime: r.mime.clone(), size: r.size, width: r.width, height: r.height, alt: r.alt.clone(), spoiler: r.spoiler, moves: r.moves
+        small: r.small.to_u8(), colour: r.colour.map({ move c => c.to_u32() }), voice: if r.voice_ms is .Some(ms) { .Some(model.Voice { ms, bars: r.bars.clone() }) } else { .None }
+    }
+}
+
+priv fn columns() -> sql.Query { sql"id, name, mime, size, width, height, alt, spoiler, moves, small, small_mime, colour, voice_ms, bars, owner, body, state, room, message, pos" }
+
+/// `small_mime` is the type of its smaller versions.
+pub fn add_file(f: model.File, owner: model.Id<model.User>, now_ms: i64, small_mime: str = "") needs { sql.Db } fails { sql.Error } { put_file(f, small_mime, owner, f.id, now_ms)? }
+
+priv fn put_file(f: model.File, small_mime: str, owner: model.Id<model.User>, body: model.Id<model.File>, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let (ms, bars): (Option<i64>, str) = match f.voice { .Some(v) => (.Some(v.ms), v.bars.clone()), .None => (.None, "") }
+    let colour: Option<i64> = f.colour.map({ move c => c.to_i64() })
+    let shown = if f.voice.is_none() && f.width > 0 && (f.mime.starts_with("image/") || f.mime.starts_with("video/")) { PICTURE } else { OTHER }
+    let _ = sql"INSERT INTO files(id, owner, name, mime, size, width, height, alt, spoiler, moves, small, small_mime, colour, voice_ms, bars, shown, body, state, at_ms) VALUES(${f.id}, $owner, ${f.name}, ${f.mime}, ${f.size}, ${f.width}, ${f.height}, ${f.alt}, ${f.spoiler}, ${f.moves}, ${f.small.to_i64()}, $small_mime, $colour, $ms, $bars, $shown, $body, $FREE, $now_ms)".exec()?
 }
 
 pub fn find_file(id: model.Id<model.File>) -> Option<Held> needs { sql.Db } fails { sql.Error } {
-    let got = sql"SELECT id, name, mime, size, width, height, owner, room, message FROM files WHERE id = $id AND state <> $DROPPED".query_opt<FileRow>()?
+    let got = sql"SELECT ${columns()} FROM files WHERE id = $id AND state <> $DROPPED".query_opt<FileRow>()?
     let .Some(r) = got else { return .None }
-    .Some(Held { file: file_of(r), owner: r.owner, room: r.room, message: r.message })
+    .Some(held_of(r))
 }
+
+/// Keeps the name, the words and the cover of a file. Everything else about it never changes.
+pub fn change_file(f: model.File) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE files SET name = ${f.name}, alt = ${f.alt}, spoiler = ${f.spoiler} WHERE id = ${f.id}".exec()?
+}
+
+/// Where a file stands in the list of its conversation: the first file of a message is the newest.
+priv fn pos_of(message: model.Id<model.Message>, place: u64) -> i64 { message.n * 16 + 15 - place.to_i64() }
 
 /// Makes files a part of a message, in the order given. Only its owner can send a file, and only once.
 pub fn attach(message: model.Id<model.Message>, room: model.Id<model.Room>, owner: model.Id<model.User>, ids: Vec<model.Id<model.File>>) -> Vec<model.File> needs { sql.Db } fails { sql.Error, model.Refusal } {
     let out: Vec<model.File> = []
     for i in 0..ids.len() {
-        let taken = sql"UPDATE files SET state = $ATTACHED, room = $room, message = $message, place = ${i.to_i64()} WHERE id = ${ids[i]} AND owner = $owner AND state = $FREE".exec()?
+        let taken = sql"UPDATE files SET state = $ATTACHED, room = $room, message = $message, place = ${i.to_i64()}, pos = ${pos_of(message, i)} WHERE id = ${ids[i]} AND owner = $owner AND state = $FREE".exec()?
         if taken != 1 { fail .Bad { field: .Files, why: .Wrong } }
         let .Some(held) = find_file(ids[i])? else { fail .Broken }
         out.push(held.file.clone())
@@ -43,50 +102,77 @@ pub fn attach(message: model.Id<model.Message>, room: model.Id<model.Room>, owne
     out
 }
 
-/// Gives `who` a file of their own with the same bytes, to send once.
-pub fn copy_file(from: model.Id<model.File>, to: model.Id<model.File>, who: model.Id<model.User>, now_ms: i64) needs { sql.Db } fails { sql.Error, model.Refusal } {
-    let .Some(held) = find_file(from)? else { fail .Missing }
-    add_file(model.File { id: to, ..held.file.clone() }, who, now_ms)?
-    let _ = sql"UPDATE files SET bytes = ${bytes_of(from)?} WHERE id = $to".exec()?
+/// Gives a message copies of the files of another one, for forwarding. The bytes stay where they are, and
+/// go when the last message with them is gone. `ids` are new, one for each file.
+pub fn attach_copies(from: Vec<model.File>, ids: Vec<model.Id<model.File>>, message: model.Id<model.Message>, room: model.Id<model.Room>, owner: model.Id<model.User>, now_ms: i64) -> Vec<model.File> needs { sql.Db } fails { sql.Error, model.Refusal } {
+    for i in 0..from.len() {
+        let .Some(held) = find_file(from[i].id)? else { fail .Missing }
+        put_file(model.File { id: ids[i], ..held.file.clone() }, held.small_mime, owner, held.body, now_ms)?
+    }
+    attach(message, room, owner, ids)?
 }
 
-/// Under which id the bytes of a file lie: a copy shares those of the first one.
-pub fn bytes_of(id: model.Id<model.File>) -> model.Id<model.File> needs { sql.Db } fails { sql.Error } {
-    let of: Option<Option<i64>> = sql"SELECT bytes FROM files WHERE id = $id".scalar_opt<Option<i64>>()?
-    if of is .Some(.Some(n)) { model.Id<model.File> { n } } else { id }
+/// Makes a picture the one of a person, a server or whatever else everybody may see. False when the owner has no such picture.
+pub fn publish(id: model.Id<model.File>, owner: model.Id<model.User>) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(held) = find_file(id)? else { return false }
+    if held.owner != owner || held.room.is_some() || held.public || held.file.width == 0 || !held.file.mime.starts_with("image/") { return false }
+    sql"UPDATE files SET state = $PUBLIC WHERE id = $id AND state = $FREE".exec()? == 1
 }
 
-/// Whether some file still needs the bytes that lie under this id.
-pub fn has_bytes(id: model.Id<model.File>) -> bool needs { sql.Db } fails { sql.Error } {
-    find_file(id)?.is_some() || sql"SELECT id FROM files WHERE bytes = $id LIMIT 1".scalar_opt<i64>()?.is_some()
+/// Nobody uses this file any more. Its bytes go with the next clean-up.
+pub fn drop_file(id: model.Id<model.File>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE files SET state = $DROPPED, room = NULL, message = NULL WHERE id = $id".exec()?
 }
 
 /// The files of a room's messages from `first` to `last`, in the order of their messages.
 pub fn files_between(room: model.Id<model.Room>, first: model.Id<model.Message>, last: model.Id<model.Message>) -> Vec<(model.Id<model.Message>, model.File)> needs { sql.Db } fails { sql.Error } {
     let out: Vec<(model.Id<model.Message>, model.File)> = []
-    let rows = sql"SELECT id, name, mime, size, width, height, owner, room, message FROM files WHERE room = $room AND message >= $first AND message <= $last ORDER BY message, place".query_as<FileRow>()?
+    let rows = sql"SELECT ${columns()} FROM files WHERE room = $room AND message >= $first AND message <= $last ORDER BY message, place".query_as<FileRow>()?
     for r in rows { if r.message is .Some(m) { out.push((m, file_of(r))) } }
     out
 }
 
-pub fn drop_file(id: model.Id<model.File>) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"UPDATE files SET state = $DROPPED, room = NULL, message = NULL WHERE id = $id".exec()?
+/// Files of a conversation, the newest first, from below `before` on and of messages from `since` on.
+pub fn files_shown(room: model.Id<model.Room>, kind: model.File.Kind, before: i64, since: model.Id<model.Message>, most: i64) -> Vec<(Held, i64)> needs { sql.Db } fails { sql.Error } {
+    let shown = match kind { .Pictures => PICTURE, .Others => OTHER }
+    let least = since.n * 16
+    let out: Vec<(Held, i64)> = []
+    for r in sql"SELECT ${columns()} FROM files WHERE room = $room AND shown = $shown AND pos < $before AND pos >= $least ORDER BY pos DESC LIMIT $most".query_as<FileRow>()? { out.push((held_of(r), r.pos)) }
+    out
 }
 
 pub fn drop_files(room: model.Id<model.Room>, message: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
     for id in ids<model.File>(sql"SELECT id FROM files WHERE room = $room AND message = $message")? { drop_file(id)? }
 }
 
-/// Files that can go: of deleted messages, and never sent since `before_ms`. One whose bytes a copy
-/// still shows is not among them.
-pub fn unused_files(before_ms: i64) -> Vec<model.Id<model.File>> needs { sql.Db } fails { sql.Error } {
-    for id in ids<model.File>(sql"SELECT id FROM files WHERE state = $FREE AND at_ms < $before_ms")? {
-        let _ = sql"UPDATE files SET state = $DROPPED WHERE id = $id".exec()?
+/// For a room that goes with everything in it.
+pub fn drop_files_of_room(room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    for id in ids<model.File>(sql"SELECT id FROM files WHERE room = $room")? { drop_file(id)? }
+}
+
+/// For an account that goes. What it sent stays with its messages until those go.
+pub fn drop_files_of_person(owner: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    for id in ids<model.File>(sql"SELECT id FROM files WHERE owner = $owner AND state <> $ATTACHED")? { drop_file(id)? }
+}
+
+@derive(sql.Row)
+priv struct Unused { id: model.Id<model.File>, body: model.Id<model.File> }
+
+/// Files that nobody uses: of deleted messages, and never sent since `before_ms`. With each comes the one
+/// whose bytes can go now, if no other file has them.
+pub fn unused_files(before_ms: i64) -> Vec<(model.Id<model.File>, Option<model.Id<model.File>>)> needs { sql.Db } fails { sql.Error } {
+    for id in ids<model.File>(sql"SELECT id FROM files WHERE state = $FREE AND at_ms < $before_ms")? { drop_file(id)? }
+    let out: Vec<(model.Id<model.File>, Option<model.Id<model.File>>)> = []
+    let all = sql"SELECT id, body FROM files WHERE state = $DROPPED LIMIT $UNUSED_AT_ONCE".query_as<Unused>()?
+    for i in 0..all.len() {
+        let others = sql"SELECT id FROM files WHERE body = ${all[i].body} AND state <> $DROPPED LIMIT 1".scalar_opt<i64>()?
+        out.push((all[i].id, if others is .Some(_) { .None } else { .Some(all[i].body) }))
     }
-    let out: Vec<model.Id<model.File>> = []
-    for id in ids<model.File>(sql"SELECT id FROM files WHERE state = $DROPPED")? { if !has_bytes(id)? { out.push(id) } }
     out
 }
+
+/// A server that was deleted can leave very many. The loop has other work too.
+priv const UNUSED_AT_ONCE: i64 = 200
 
 pub fn forget_file(id: model.Id<model.File>) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM files WHERE id = $id".exec()?
@@ -103,4 +189,9 @@ pub fn hold_files(owner: model.Id<model.User>, which: Vec<model.Id<model.File>>)
 /// Lets them be attached to a message, or go.
 pub fn release_files(which: Vec<model.Id<model.File>>) needs { sql.Db } fails { sql.Error } {
     for id in which { let _ = sql"UPDATE files SET state = $FREE WHERE id = $id AND state = $HELD".exec()? }
+}
+
+/// Whether the bytes of this file still belong to one that the database knows.
+pub fn has_body(body: model.Id<model.File>) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id FROM files WHERE body = $body LIMIT 1".scalar_opt<i64>()? is .Some(_)
 }

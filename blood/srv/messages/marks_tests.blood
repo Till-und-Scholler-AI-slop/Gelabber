@@ -153,7 +153,7 @@ test "MSG-025 an edit takes files out for good, and a message keeps text or a fi
         let _ = ask(mut s, rafi, .Edit { id, text: "", files: .Some([b.id]) })?
         let now = look(mut s, rafi)?[0].clone()
         assert now.files == [b] && now.edited_ms is .Some(_)
-        assert store.unused_files(0)? == [a.id]
+        assert store.unused_files(0)? == [(a.id, .Some(a.id))]
     }
 }
 
@@ -184,7 +184,7 @@ test "a message goes on with its own files, names its first original and calls n
         assert first(r).forwarded == .Some(from)
         // The bytes stay as long as one of them shows them.
         let _ = ask(mut s, rafi, .Delete { id: old.id })?
-        assert store.has_bytes(a.id)? && store.unused_files(0)?.is_empty() && store.bytes_of(copy.files[0].id)? == a.id
+        assert store.has_body(a.id)? && store.unused_files(0)? == [(a.id, .None)] && store.find_file(copy.files[0].id)? is .Some(h) && h.body == a.id
     }
 }
 
