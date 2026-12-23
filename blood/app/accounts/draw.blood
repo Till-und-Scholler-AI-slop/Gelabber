@@ -55,6 +55,7 @@ fn other_mode(c: app.base.Core) -> str { c.t(if c.is_dark() { lang.accounts.LIGH
 
 /// The person's own row under the channels.
 pub fn draw_menu_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if !c.newer.is_empty() { kit.button(mut b, kit.Button { label: lang.desktop.newer(c.language, c.newer), tone: .Bare, icon: "download", words: false }, Msg.Newer) }
     kit.button(mut b, kit.Button { label: c.t(lang.accounts.MINE), tone: .Bare, icon: "more", words: false, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
 }
 

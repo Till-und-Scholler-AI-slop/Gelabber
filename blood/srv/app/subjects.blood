@@ -15,6 +15,8 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.people.tables())
     all.push(srv.profile.tables())
     all.push(srv.later.tables())
+    all.push(srv.notify.tables())
+    all.push(srv.search.tables())
     all.push(srv.servers.invite_tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
@@ -37,6 +39,8 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Talk(c) => srv.talks.handle(mut w, who, move c)?
         .Poll(c) => srv.polls.handle(mut w, who, move c)?
         .Later(c) => srv.later.handle(mut w, who, move c)?
+        .Notify(c) => srv.notify.handle(mut w, who, move c)?
+        .Search(c) => srv.search.handle(mut w, who, move c)?
         .Contact(c) => srv.contact.handle(mut w, who, move c)?
         .Operator(c) => srv.operator.handle(mut w, who, move c)?
         .File(c) => srv.files.handle(mut w, who, move c)?
@@ -44,7 +48,16 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 }
 
 /// Reading is not limited by the number of changes.
-priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .Profile(.Card { .. } | .Mine { .. }) | .Contact(.Official) | .Operator(_) }
+priv fn only_reads(cmd: model.Command) -> bool {
+    match cmd {
+        .Message(.Read { .. }) => true
+        .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. }) => true
+        .Profile(.Card { .. } | .Mine { .. }) => true
+        .Contact(.Official) => true
+        .Operator(_) => true
+        _ => false
+    }
+}
 
 /// What a client needs for its first screen.
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -55,6 +68,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         social: srv.people.start(w, who)?
         talks: srv.talks.start(w, who, newest(w, who)?)
         later: srv.later.start(who)?
+        notify: srv.notify.start(w, who)?
         contact: srv.contact.start(w, who)?
         operator: srv.operator.start(w, who)?
     }
@@ -65,6 +79,12 @@ priv fn newest(w: srv.live.World, who: srv.live.Actor) -> Vec<model.Message> nee
     let out: Vec<model.Message> = []
     for room in w.talks_of(who.user) { if srv.post.newest(w, who.user, room)? is .Some(m) { out.push(m.clone()) } }
     out
+}
+
+/// What a command told, before it is kept. A subject takes what it knows and may tell more.
+priv fn hear(mut w: srv.live.World, event: model.Event) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    srv.notify.hear(mut w, event)?
+    srv.search.hear(event)?
 }
 
 /// What to do with the body of a request. None when no subject knows better.
@@ -88,6 +108,9 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.people.tick(mut w)?
     srv.profile.tick()?
     srv.later.tick(mut w)?
+    srv.search.tick(w)?
+    srv.servers.tick()?
+    srv.contact.tick(mut w)?
 }
 
 /// Once a second, for what has to happen at its time. It has to cost nothing while nothing is due.
@@ -95,6 +118,4 @@ priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys
     srv.people.beat(mut w, now_ms)?
     srv.polls.beat(mut w, now_ms)?
     srv.later.beat(mut w, now_ms)?
-    srv.servers.tick()?
-    srv.contact.tick(mut w)?
 }

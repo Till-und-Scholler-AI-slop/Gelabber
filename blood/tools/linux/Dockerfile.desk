@@ -17,5 +17,5 @@ RUN set -eu; a=$(uname -m); case $a in \
     curl -fsSL -o /tmp/w.zip "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/wgpu-linux-$a-release.zip"; \
     echo "$h  /tmp/w.zip" | sha256sum -c -; mkdir /tmp/w; cd /tmp/w; unzip -q ../w.zip; \
     cp -r include/* /usr/local/include/; cp lib/* /usr/local/lib/; ldconfig; rm -r /tmp/w /tmp/w.zip
-# For `BLOOD_CC=$PWD/tools/cross/mingw/cc tools/build.sh host.window.main --target x86_64-pc-windows-msvc`.
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64-win32 mingw-w64-x86-64-dev >/dev/null && rm -rf /var/lib/apt/lists/*
+# For packaging/windows/build.sh.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64-win32 mingw-w64-x86-64-dev nsis >/dev/null && rm -rf /var/lib/apt/lists/*

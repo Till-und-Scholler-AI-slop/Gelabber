@@ -9,6 +9,7 @@ pub struct State {
     messages: app.messages.State = app.messages.State {}
     people: app.people.State = app.people.State {}
     talks: app.talks.State = app.talks.State {}
+    notify: app.notify.State = app.notify.State {}
     parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
     settings: app.settings.State = app.settings.State {}
@@ -23,6 +24,7 @@ pub enum Msg {
     Messages(app.messages.Msg)
     People(app.people.Msg)
     Talks(app.talks.Msg)
+    Notify(app.notify.Msg)
     Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
     Settings(app.settings.Msg)
@@ -56,6 +58,7 @@ impl view.Typed for Msg {
             .Messages(x) => .Messages(view.Typed.with_text(move x, text))
             .People(x) => .People(view.Typed.with_text(move x, text))
             .Talks(x) => .Talks(view.Typed.with_text(move x, text))
+            .Notify(x) => .Notify(view.Typed.with_text(move x, text))
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
@@ -73,6 +76,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Messages(x) => app.messages.update(mut s.messages, move x, mut s.core)
         .People(x) => app.people.update(mut s.people, move x, mut s.core)
         .Talks(x) => app.talks.update(mut s.talks, move x, mut s.core)
+        .Notify(x) => app.notify.update(mut s.notify, move x, mut s.core)
         .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
         .Settings(x) => app.settings.update(mut s.settings, move x, mut s.core)
@@ -106,6 +110,7 @@ pub fn hear(mut s: State) {
             app.messages.hear(mut s.messages, n, mut s.core)
             app.people.hear(mut s.people, n, mut s.core)
             app.talks.hear(mut s.talks, n, mut s.core)
+            app.notify.hear(mut s.notify, n, mut s.core)
             app.desktop.hear(mut s.desktop, n, mut s.core)
         }
     }
@@ -115,13 +120,18 @@ pub fn hear(mut s: State) {
 struct Found { of: By, it: app.base.Section }
 
 @derive(Copy, Eq, Show)
-enum By { Settings, People }
+enum By {
+    Settings
+    People
+    Desktop
+}
 
 /// The sections that this person may use, in their order.
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
     for x in app.people.sections(s.core, of) { out.push(Found { of: .People, it: x.clone() }) }
+    for x in app.desktop.sections(s.core, of) { out.push(Found { of: .Desktop, it: x.clone() }) }
     out.sort_by { a, b => a.it.rank.cmp(b.it.rank) }
     out
 }
@@ -130,12 +140,15 @@ fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build
     match by {
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
         .People => b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_section(s.people, s.core, key, mut b) }
+        .Desktop => b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_section(s.desktop, s.core, mut b) }
     }
 }
 
 /// Whether anybody has something typed that is not stored.
 fn draft(s: State) -> app.base.Draft {
-    let all: Vec<app.base.Draft> = [app.people.draft(s.people)]
+    let all: Vec<app.base.Draft> = [
+        app.people.draft(s.people)
+    ]
     for d in all { if !(d is .None) { return d } }
     .None
 }
@@ -167,6 +180,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.messages.looks() { out.push(l.clone()) }
     for l in app.people.looks() { out.push(l.clone()) }
     for l in app.talks.looks() { out.push(l.clone()) }
+    for l in app.notify.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
     out
 }

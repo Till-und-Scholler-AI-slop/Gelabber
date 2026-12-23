@@ -1,0 +1,42 @@
+/// Finds messages as the server does, by reading them all.
+namespace app.fake
+
+fn Fake.find(f: Fake, q: model.Search) -> model.Search.Reply fails { model.Refusal } {
+    let words = mark.Search.read(q.checked()?)
+    let hits: Vec<model.Search.Hit> = []
+    let posts: Vec<model.Id<model.Room>> = []
+    let people: Vec<model.User> = []
+    for r in f.rooms {
+        let inside = match q.place { .Room(id) => r.id == id || r.parent == .Some(id), .Server(id) => r.server == .Some(id), .Directs => r.server.is_none() }
+        if !inside { continue }
+        if r.kind == .Post && !words.is_empty() && words.finds(r.name) { posts.push(r.id) }
+        for m in f.messages {
+            if m.room != r.id || q.from is .Some(a) && m.author != a { continue }
+            if q.mentions is .Some(u) && !mark.parse(m.text).mentions().people.contains(u) { continue }
+            if q.since_ms is .Some(ms) && m.made_ms < ms || q.until_ms is .Some(ms) && m.made_ms >= ms { continue }
+            if !words.is_empty() && !words.finds(mark.search_text(m.text)) { continue }
+            if q.has.any({ k => !holds(m, k) }) { continue }
+            let files: Vec<str> = []
+            for file in m.files { files.push(file.name.clone()) }
+            hits.push(model.Search.Hit { id: m.id, room: m.room, author: m.author, made_ms: m.made_ms, text: m.text.clone(), files })
+        }
+    }
+    hits.sort_by { a, b => if q.oldest_first { a.id.n.cmp(b.id.n) } else { b.id.n.cmp(a.id.n) } }
+    let count = hits.len().to_i64()
+    let left: Vec<model.Search.Hit> = []
+    for h in hits { if q.beyond is .Some(last) && (if q.oldest_first { h.id.n <= last.n } else { h.id.n >= last.n }) { continue } else { left.push(h.clone()) } }
+    let more = left.len() > model.SEARCH_PAGE
+    left.truncate(model.SEARCH_PAGE)
+    for u in f.people { if left.any({ h => h.author == u.user.id }) { people.push(u.user.clone()) } }
+    let first = q.beyond.is_none()
+    .Found { hits: left, people, count: if first { .Some(count) } else { .None }, more, posts: if first { posts } else { [] } }
+}
+
+fn holds(m: model.Message, k: model.Search.Kind) -> bool {
+    match k {
+        .File => !m.files.is_empty()
+        .Image => m.files.any({ f => f.mime.starts_with("image/") })
+        .Video => m.files.any({ f => f.mime.starts_with("video/") })
+        .Link => mark.parse(m.text).links(m.text, 100).any({ l => l.address.starts_with("http") })
+    }
+}

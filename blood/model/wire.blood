@@ -47,6 +47,8 @@ pub enum Command {
     Talk(Talk.Command)
     Poll(Poll.Command)
     Later(Later.Command)
+    Notify(Notify.Command)
+    Search(Search.Command)
     Contact(Contact.Command)
     Operator(Operator.Command)
     File(File.Command)
@@ -64,6 +66,8 @@ pub enum Reply {
     Talk(Talk.Reply)
     Poll(Poll.Reply)
     Later(Later.Reply)
+    Notify(Notify.Reply)
+    Search(Search.Reply)
     Contact(Contact.Reply)
     Operator(Operator.Reply)
     File(File.Reply)
@@ -78,6 +82,7 @@ pub enum Event {
     Talk(Talk.Event)
     Poll(Poll.Event)
     Later(Later.Event)
+    Notify(Notify.Event)
     Contact(Contact.Event)
     Operator(Operator.Event)
     File(File.Event)
@@ -93,6 +98,7 @@ pub struct Start {
     social: People.Start = People.Start {}
     talks: Talk.Start = Talk.Start {}
     later: Later.Start = Later.Start {}
+    notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
     /// None for everybody who runs nothing here.
     operator: Option<Operator.Start> = .None

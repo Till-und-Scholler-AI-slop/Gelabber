@@ -23,13 +23,37 @@ pub fn scenes() -> Vec<str> {
         "friends", "friends-pending", "friends-add", "friends-none", "friends-search", "person-menu", "person-card", "block", "my-menu", "status"
         "profile", "profile-changed", "profile-crop", "profile-here", "card-pane"
         "direct", "direct-blocked", "direct-new", "group", "requests", "new-group", "privacy"
+        "app", "app-update", "app-offer"
         "settings", "settings-list", "members", "lost"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
+        "unread"
     ]
 }
 
 /// These need somebody to be friends with.
-const FRIENDLY: [str; 21] = ["profile", "profile-changed", "profile-crop", "profile-here", "card-pane", "friends", "friends-pending", "friends-add", "friends-search", "person-menu", "person-card", "block", "my-menu", "status", "direct", "direct-blocked", "direct-new", "group", "requests", "new-group", "privacy"]
+const FRIENDLY: [str; 21] = [
+    "profile"
+    "profile-changed"
+    "profile-crop"
+    "profile-here"
+    "card-pane"
+    "friends"
+    "friends-pending"
+    "friends-add"
+    "friends-search"
+    "person-menu"
+    "person-card"
+    "block"
+    "my-menu"
+    "status"
+    "direct"
+    "direct-blocked"
+    "direct-new"
+    "group"
+    "requests"
+    "new-group"
+    "privacy"
+]
 
 /// The address where a scene begins.
 fn way(name: str) -> str {
@@ -38,6 +62,7 @@ fn way(name: str) -> str {
         "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "status" => "/d"
         "requests" => "/d/requests"
         "settings" => "/settings/appearance"
+        "app" | "app-update" | "app-offer" => "/settings/app"
         "settings-list" => "/settings"
         "privacy" => "/settings/privacy"
         "profile" | "profile-changed" | "profile-crop" | "profile-here" => "/settings/profile"
@@ -59,6 +84,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let friendly = FRIENDLY.to_vec()
     if friendly.contains(name) { s.befriend() }
     if name.starts_with("profile") || name == "person-card" || name == "card-pane" { s.introduce() }
+    if name == "unread" { s.leave_unread() }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)
@@ -106,10 +132,14 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "no-server", "invite", "join", "join-card"]
     let phone = b.width < 720
-    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: way(name), ..b.clone() })
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: name == "app-offer", path: way(name), ..b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
     if name == "direct-blocked" || name == "privacy" { p.fake.tell(.People(.Blocked { blocked: model.Blocked { user: s.mira, since_ms: NOW }, person: p.fake.user(s.mira) })) }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
+    if name == "app" || name == "app-update" {
+        p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))
+        if name == "app-update" { p.tell(.Desk(.Update(.Newest { version: "0.35.0", page: "https://example.org", installs: false }))) }
+    }
     if name == "offline" {
         p.fake.cut(false)
         p.settle()

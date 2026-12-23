@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Gelabber
+Comment=Voice, chat and Live
+Comment[de]=Sprache, Chat und Live
+Exec=gelabber-blood %U
+Icon=gelabber-blood
+Terminal=false
+Categories=Network;Chat;InstantMessaging;AudioVideo;
+Keywords=voice;chat;discord;screenshare;
+StartupNotify=true
+StartupWMClass=gelabber-blood
+MimeType=x-scheme-handler/gelabber;

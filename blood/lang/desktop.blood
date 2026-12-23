@@ -26,8 +26,10 @@ pub const INSTALL: lang.Text = lang.Text { de: "Update installieren", en: "Insta
 pub const DOWNLOAD: lang.Text = lang.Text { de: "Update herunterladen", en: "Download update" }
 pub const RESTARTING: lang.Text = lang.Text { de: "Update wird installiert, Gelabber startet neu …", en: "Installing the update, Gelabber is restarting…" }
 pub fn here(l: model.Language, version: str) -> str { match l { .German => "Gelabber $version ist da.", .English => "Gelabber $version is here." } }
+/// The mark beside the person's name.
+pub fn newer(l: model.Language, version: str) -> str { match l { .German => "Update auf $version", .English => "Update to $version" } }
 pub const RESTARTS: lang.Text = lang.Text { de: "Zum Installieren startet die App neu.", en: "The app restarts to install it." }
-pub const PACMAN: lang.Text = lang.Text { de: "Updates kommen über pacman (Paket gelabber-desktop).", en: "Updates come through pacman (package gelabber-desktop)." }
+pub const PACMAN: lang.Text = lang.Text { de: "Updates kommen über pacman (Paket gelabber-blood).", en: "Updates come through pacman (package gelabber-blood)." }
 pub const FLATPAK: lang.Text = lang.Text { de: "Updates kommen über die Softwareverwaltung.", en: "Updates come through your software centre." }
 pub fn loading(l: model.Language, percent: i64) -> str { match l { .German => "Update wird geladen … $percent %", .English => "Downloading the update… $percent%" } }
 
@@ -83,6 +85,26 @@ pub const OPEN_LOGS: lang.Text = lang.Text { de: "Log-Ordner öffnen", en: "Open
 pub const VERBOSE: lang.Text = lang.Text { de: "Ausführliches Log", en: "Verbose log" }
 pub const VERBOSE_HINT: lang.Text = lang.Text { de: "Schreibt mehr Einzelheiten ins Log, bis Gelabber endet.", en: "Writes more details to the log until Gelabber ends." }
 pub const LOG_FIXED: lang.Text = lang.Text { de: "Die Umgebungsvariable GELABBER_LOG bestimmt, was im Log steht.", en: "The environment variable GELABBER_LOG decides what the log holds." }
+pub const IN_FOLDER: lang.Text = lang.Text { de: "Im Ordner zeigen", en: "Show in folder" }
+pub const DRAWING: lang.Text = lang.Text { de: "Darstellung", en: "Drawing" }
+
+/// In a browser: the program to download.
+pub const PROGRAM: lang.Text = lang.Text { de: "Desktop-App", en: "Desktop app" }
+pub fn program_for(l: model.Language, system: str) -> str { match l { .German => "Desktop-App für $system", .English => "Desktop app for $system" } }
+pub fn also(l: model.Language, system: str) -> str { match l { .German => "Gelabber gibt es auch als Desktop-App für $system.", .English => "Gelabber is also available as a desktop app for $system." } }
+pub const LOOK: lang.Text = lang.Text { de: "Ansehen", en: "View" }
+pub const PERKS: lang.Text = lang.Text { de: "Push-to-Talk wirkt auch, wenn ein anderes Programm vorne ist. Ein Symbol im Infobereich zeigt ungelesene Nachrichten, und die App hat ihr eigenes Fenster.", en: "Push to talk works while another program is in front. An icon in the tray shows unread messages, and the app has a window of its own." }
+pub const SERVER_ASKED: lang.Text = lang.Text { de: "Adresse dieses Servers für den ersten Start:", en: "This server’s address for the first start:" }
+pub const COPY_ADDRESS: lang.Text = lang.Text { de: "Adresse kopieren", en: "Copy address" }
+pub const COPY_COMMAND: lang.Text = lang.Text { de: "Befehl kopieren", en: "Copy command" }
+pub const GET_WINDOWS: lang.Text = lang.Text { de: "Für Windows herunterladen", en: "Download for Windows" }
+pub const RUN_WINDOWS: lang.Text = lang.Text { de: "Starte die heruntergeladene Datei. Zeigt Windows „Der Computer wurde durch Windows geschützt“, wähle „Weitere Informationen“ und dann „Trotzdem ausführen“. Neue Versionen installiert die App danach selbst.", en: "Run the downloaded file. If Windows shows “Windows protected your PC”, choose “More info” and then “Run anyway”. After that, the app installs new versions by itself." }
+pub const ARCH: lang.Text = lang.Text { de: "Arch Linux", en: "Arch Linux" }
+pub const ARCH_HINT: lang.Text = lang.Text { de: "Der Befehl richtet im Terminal die Paketquelle von Gelabber ein und installiert die App. Updates kommen mit dem Rest des Systems.", en: "In a terminal, the command sets up Gelabber’s package repository and installs the app. Updates come with the rest of the system." }
+pub const OTHERS: lang.Text = lang.Text { de: "Andere Distributionen", en: "Other distributions" }
+pub const GET_LINUX: lang.Text = lang.Text { de: "Für Linux herunterladen", en: "Download for Linux" }
+pub const RUN_LINUX: lang.Text = lang.Text { de: "Entpacke das Archiv und starte darin gelabber-blood. Neue Versionen meldet die App; entpacke sie dann über die alte.", en: "Unpack the archive and run gelabber-blood inside. The app tells you about new versions; unpack them over the old one." }
+
 pub const FLASH: lang.Text = lang.Text { de: "Bei Direktnachrichten in der Taskleiste blinken", en: "Flash in the taskbar for direct messages" }
 pub const FLASH_HINT: lang.Text = lang.Text { de: "Nur solange das Fenster nicht vorn ist.", en: "Only while the window is not in front." }
 

@@ -61,7 +61,7 @@ test "APP-025 the notice names the side that is more than one minor version behi
     assert t.p.says("Dieser Server ist zu alt für diese App.")
 }
 
-test "it looks for a new version 15 s after the start, every 6 h, and 15 min after a failed try" {
+test "APP-296 it looks for a new version 15 s after the start, every 6 h, and 15 min after a failed try" {
     let t = seat(facts())
     t.wait(14_000)
     assert t.asked(.CheckUpdate) == 0
@@ -80,7 +80,7 @@ test "it looks for a new version 15 s after the start, every 6 h, and 15 min aft
     assert t.asked(.CheckUpdate) == 3
 }
 
-test "the notice fits how the program was installed, and Later hides it for this version" {
+test "APP-296 the notice fits how the program was installed, and Later hides it for this version while a mark stays" {
     let hint = [(app.base.Setup.Installer, true, "Zum Installieren startet die App neu."), (.Archive, false, "Gelabber 0.35.0 ist da."), (.Pacman, false, "Updates kommen über pacman"), (.Flatpak, false, "Updates kommen über die Softwareverwaltung.")]
     for h in hint {
         let t = seat(app.base.Desk { setup: h.0, ..facts() })
@@ -88,7 +88,7 @@ test "the notice fits how the program was installed, and Later hides it for this
         assert t.p.says(h.2)
         assert t.p.has("Update installieren") == (h.0 is .Installer) && t.p.has("Update herunterladen") == (h.0 is .Archive)
         t.press("Später")
-        assert !t.p.says("ist da")
+        assert !t.p.says("ist da") && t.p.has("Update auf 0.35.0")
         // The next version is news again.
         t.tell(newest("0.36.0", h.1))
         assert t.p.says("Gelabber 0.36.0 ist da.")
@@ -110,7 +110,7 @@ test "the update loads with a percentage, says why it failed and can be tried ag
     assert t.p.says("Gelabber startet neu")
 }
 
-test "a link to another server asks first, and what is no page of Gelabber is refused" {
+test "APP-274 a link to another server asks first, and what is no page of Gelabber is refused" {
     let t = seat(facts())
     t.tell(.Link { href: "gelabber://Other.example.org:8443/invite/abc" })
     assert t.asked(.Raise) == 1 && t.p.says("Zu other.example.org:8443 wechseln?")
@@ -121,7 +121,7 @@ test "a link to another server asks first, and what is no page of Gelabber is re
     assert t.asked(.Switch { address: "https://other.example.org:8443", path: "/invite/abc" }) == 1
     let long = "gelabber://chat.example.org/"
     while long.len() <= 2048 { long.push("a") }
-    for bad in ["https://chat.example.org/", "gelabber:chat", "gelabber:///x", "gelabber://till@evil.org/", "gelabber://a b/", long] {
+    for bad in ["https://chat.example.org/", "gelabber:chat", "gelabber:///x", "gelabber://till@evil.org/", "gelabber://a b/", "gelabber://chat.example.org/quatsch", "gelabber://chat.example.org/operator/reports", long] {
         t.tell(.Link { href: bad.clone() })
         assert t.p.says("Diesen Link kann Gelabber nicht öffnen.") && !t.p.says("wechseln?")
         t.wait(6_000)
@@ -143,4 +143,198 @@ test "in a browser nobody is told about a tray or an update" {
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
     p.wait(7 * 3_600_000)
     assert p.fake.orders.is_empty()
+}
+
+test "APP-274 a link to a page of this server opens it, whoever wrote the host in capitals" {
+    let t = seat(facts())
+    let s = sample()
+    t.tell(.Link { href: "gelabber://CHAT.example.org/s/${s.sofa.n}/c/${s.plans.n}" })
+    assert t.asked(.Raise) == 1 && t.p.has("Nachricht an #pläne") && !t.p.says("wechseln?")
+    for path in ["/invite/aB3", "/template/x-1", "/settings/language"] {
+        t.tell(.Link { href: "gelabber://chat.example.org$path" })
+        assert t.p.address() == path && !t.p.says("nicht öffnen")
+    }
+    // The page of friends takes the code out of the address.
+    t.tell(.Link { href: "gelabber://chat.example.org/friend/K7QX-M2PD" })
+    assert t.p.address() == "/d/friends" && t.p.has("Benutzername oder Freundescode") && !t.p.says("nicht öffnen")
+}
+
+/// The settings page of the program that has these facts.
+fn page(d: app.base.Desk) -> Seat {
+    let t = seat(d)
+    t.tell(.Link { href: "gelabber://chat.example.org/settings/app" })
+    t.orders = []
+    t
+}
+
+fn Seat.on(t: Seat, label: str) -> bool { t.p.app.screen.root.at(t.p.control(label)) is .Some(n) && n.has(view.CHECKED) }
+
+/// Switches it, and says what the program keeps for the next start.
+fn Seat.switch(mut t: Seat, label: str, key: str) -> bool {
+    let was = t.on(label)
+    t.press(label)
+    assert t.on(label) != was
+    for x in t.p.app.s.core.saved { if x.key == key { return x.value == "yes" } }
+    false
+}
+
+test "APP-282 closing into the tray is off at first, and the page says why it cannot be had" {
+    let label = "Fenster schließen lässt Gelabber im Infobereich weiterlaufen"
+    let t = page(facts())
+    assert !t.on(label) && t.p.says("Ein Anruf geht weiter.")
+    assert t.switch(label, "desktop.to-tray") && !t.switch(label, "desktop.to-tray")
+    let bare = page(app.base.Desk { tray: false, ..facts() })
+    bare.p.press_disabled(label)
+    assert bare.p.says("Dieser Desktop zeigt keine Symbole im Infobereich. Schließen beendet die App.")
+    let wayland = page(app.base.Desk { can_hide: false, ..facts() })
+    wayland.p.press_disabled(label)
+    assert wayland.p.says("Unter Wayland kann Gelabber sein Fenster nicht verstecken")
+}
+
+test "APP-283 the switch for the start with the system shows what the system has" {
+    let label = "Mit dem System starten"
+    let t = page(facts())
+    assert !t.on(label)
+    t.press(label)
+    // Only the system's answer moves the switch.
+    assert t.asked(.AutoStart { on: true }) == 1 && !t.on(label)
+    t.tell(.Is(app.base.Desk { auto_start: .On, ..facts() }))
+    assert t.on(label)
+    t.press(label)
+    assert t.asked(.AutoStart { on: false }) == 1
+    let blocked = page(app.base.Desk { auto_start: .Blocked, ..facts() })
+    blocked.p.press_disabled(label)
+    assert !blocked.on(label) && blocked.p.says("In den Einstellungen des Systems ausgeschaltet.")
+    assert page(app.base.Desk { auto_start: .Refused, ..facts() }).p.says("Das System lässt die App nicht mit dem System starten.")
+}
+
+test "APP-284 starting in the background needs the start with the system and a tray" {
+    let label = "Im Hintergrund starten"
+    page(facts()).p.press_disabled(label)
+    page(app.base.Desk { auto_start: .On, tray: false, ..facts() }).p.press_disabled(label)
+    let t = page(app.base.Desk { auto_start: .On, ..facts() })
+    assert !t.on(label) && t.switch(label, "desktop.hidden")
+}
+
+test "the page has a switch for drawing without the graphics card and says how the window is drawn now" {
+    let label = "Ohne Grafikkarte zeichnen"
+    let t = page(facts())
+    assert !t.on(label) && t.switch(label, "desktop.software") && t.p.says("Gilt ab dem nächsten Start.")
+    page(app.base.Desk { can_draw_alone: false, ..facts() }).p.press_disabled(label)
+    for (how, text) in [(app.base.Drawing.Chosen, "zeichnet gerade ohne Grafikkarte."), (.Asked, "weil sie mit --software-render gestartet wurde."), (.Failed, "weil die Grafikkarte beim Start nicht ging.")] {
+        assert page(app.base.Desk { drawing: how, ..facts() }).p.says(text)
+    }
+}
+
+test "APP-293 the page opens the folder of the log and lets it say more, unless the environment decides" {
+    let t = page(facts())
+    t.press("Log-Ordner öffnen")
+    t.press("Ausführliches Log")
+    assert t.asked(.OpenLogs) == 1 && t.asked(.VerboseLog { on: true }) == 1
+    let fixed = page(app.base.Desk { log_fixed: true, ..facts() })
+    fixed.p.press_disabled("Ausführliches Log")
+    assert fixed.p.says("GELABBER_LOG bestimmt")
+}
+
+test "APP-297 without the search for updates by itself nothing is asked until the person asks" {
+    let label = "Beim Start und alle 6 Stunden nach Updates suchen"
+    let t = page(app.base.Desk { setup: .Flatpak, ..facts() })
+    assert t.on(label) && !t.switch(label, "desktop.updates")
+    t.wait(7 * 3_600_000)
+    assert t.asked(.CheckUpdate) == 0
+    let _ = t.switch(label, "desktop.updates")
+    t.wait(15_000)
+    assert t.asked(.CheckUpdate) == 1
+}
+
+test "APP-299 the page names the installed and the newest version and looks on request" {
+    let t = page(facts())
+    assert t.p.says("Installiert: 0.34.0.") && !t.p.says("Verfügbar")
+    t.press("Nach Updates suchen")
+    assert t.asked(.CheckUpdate) == 1 && t.p.says("Suche läuft")
+    t.tell(newest("0.34.0", false))
+    assert t.p.says("Das ist die neueste Version.")
+    t.press("Nach Updates suchen")
+    t.tell(newest("0.35.0", false))
+    assert t.p.says("Verfügbar: 0.35.0.") && t.p.has("Update herunterladen")
+    // A search that failed knows no version.
+    t.press("Nach Updates suchen")
+    t.tell(.Update(.Failed { why: .Offline, detail: "" }))
+    assert t.p.says("Die Suche nach Updates hat keine Antwort bekommen.") && !t.p.says("0.35.0") && t.p.says("Installiert: 0.34.0.")
+}
+
+test "the notice about a saved file shows it in its folder" {
+    let t = seat(facts())
+    t.tell(.Saved { path: "/home/rafi/Bilder/see.png" })
+    assert t.p.says("see.png") && !t.p.says("/home/rafi")
+    t.press("Im Ordner zeigen")
+    assert t.asked(.Reveal { path: "/home/rafi/Bilder/see.png" }) == 1
+}
+
+test "MSG-209 a direct message flashes in the taskbar while the window is behind, unless that is switched off" {
+    let s = sample()
+    let talk = s.fake.add_room(s.sofa, .Direct, "")
+    let t = Seat { p: Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide()), orders: [] }
+    t.tell(.Is(facts()))
+    t.write(s.mira, talk)
+    assert t.asked(.Flash) == 0
+    t.p.tell(.Front { front: false })
+    t.write(s.rafi, talk)
+    t.write(s.mira, s.general)
+    assert t.asked(.Flash) == 0
+    t.write(s.mira, talk)
+    assert t.asked(.Flash) == 1
+    t.tell(.Link { href: "gelabber://chat.example.org/settings/app" })
+    assert !t.switch("Bei Direktnachrichten in der Taskleiste blinken", "desktop.flash")
+    t.write(s.mira, talk)
+    assert t.asked(.Flash) == 1
+}
+
+/// Somebody writes, maybe on another device.
+fn Seat.write(mut t: Seat, who: model.Id<model.User>, room: model.Id<model.Room>) {
+    let _ = t.p.fake.write(who, room, "Hallo")
+    t.p.settle()
+    t.gather()
+}
+
+fn browser(system: str, saved: Vec<app.base.Saved>) -> Play {
+    let s = sample()
+    Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { system: system.clone(), browser: true, saved: saved.clone(), ..begin_wide() })
+}
+
+test "APP-253 a browser on Windows or Linux tells once of the program, and the settings lead to it" {
+    for system in ["windows", "linux"] {
+        let p = browser(system, [])
+        p.wait(2_900)
+        assert !p.says("Gelabber gibt es auch als Desktop-App")
+        p.wait(100)
+        assert p.says("Gelabber gibt es auch als Desktop-App für ${if system == "windows" { "Windows" } else { "Linux" }}.")
+        p.press("Ansehen")
+        assert p.address() == "/settings/app"
+        // Both systems, the own one first.
+        let words = p.app.screen.root.words()
+        let (w, l) = (words.find("Desktop-App für Windows") catch { NotFound => 0 }, words.find("Desktop-App für Linux") catch { NotFound => 0 })
+        assert w > 0 && l > 0 && (w < l) == (system == "windows")
+        assert p.has("Für Windows herunterladen") && p.has("Für Linux herunterladen") && p.says("sudo sh")
+        assert p.says("Push-to-Talk wirkt auch") && p.says(p.app.s.core.public)
+        p.press("Adresse kopieren")
+        assert p.fake.done.contains(app.base.Fx.Copy { text: p.app.s.core.public.clone() })
+        let again = browser(system, p.app.s.core.saved)
+        again.wait(10_000)
+        assert !again.says("Gelabber gibt es auch")
+    }
+    for system in ["mac", "android", "other"] {
+        let p = browser(system, [])
+        p.wait(10_000)
+        assert !p.says("Gelabber gibt es auch")
+        p.tell(.Went { path: "/settings/app" })
+        assert !p.says("Desktop-App für")
+    }
+}
+
+test "APP-289 a file under a message opens in the system's program and can still be saved" {
+    let t = seat(facts())
+    t.press("Packliste für das Wochenende.pdf, 48 KB")
+    assert t.asked(.OpenFile { href: "/api/files/9002", name: "Packliste für das Wochenende.pdf" }) == 1
+    assert t.p.has("Herunterladen: Packliste für das Wochenende.pdf")
 }

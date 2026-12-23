@@ -4,7 +4,9 @@ namespace app.talks
 pub fn draw_home(c: app.base.Core, waiting: u64, mut b: view.Build<Msg>) {
     let on = b.on(.Press, Msg.Home)
     let here = c.server.is_none()
-    let n = waiting + requests(c).len()
+    let unread = notice.Badge {}
+    for t in c.talks_listed() { unread = unread.plus(c.badge(t.room)) }
+    let n = waiting + requests(c).len() + unread.count.to_u64()
     let name = c.t(lang.talks.TALKS)
     b.enter(view.Node { kind: .Row, look: "rail-row", key: 3 })
     b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else { "rail-mark" }, flags: view.QUIET })
@@ -67,20 +69,22 @@ fn row(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
     let here = c.room == .Some(id)
     let title = c.title(t.room)
     let line = under(c, t)
+    let badge = c.badge(t.room)
     let key = menu_key(id)
     let more = b.opens(.Context, key)
     b.enter(view.Node { kind: .Item, look: if here { "talk-here" } else { "talk-row" }, key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
     let on = b.on(.Press, Msg.Open(id))
-    b.enter(view.Node { kind: .Button, look: "talk-open", flags: if here { view.SELECTED } else { 0 }, label: title.clone(), hint: line.clone(), on: [on] })
+    b.enter(view.Node { kind: .Button, look: "talk-open", flags: if here { view.SELECTED } else { 0 }, label: if badge.is_empty() { title.clone() } else { "$title, ${lang.notify.badge(c.language, badge.count, badge.dot)}" }, hint: line.clone(), on: [on] })
     face(c, t, 32, .Panel, mut b)
     b.el(.Col, "grow") { mut b =>
         b.el(.Row, "talk-top") { mut b =>
-            b.words(.Para, "talk-name", title)
+            b.words(.Para, if badge.is_empty() { "talk-name" } else { "talk-name-new" }, title)
             if t.pinned_ms is .Some(_) { kit.icon(mut b, "pin", 12) }
             if c.last.get_view(id) is .Some(m) { b.words(.Para, "talk-time", lang.Moment.at(m.made_ms, c.zone_min).brief(c.language, lang.Moment.at(c.now_ms, c.zone_min))) }
         }
         if !line.is_empty() { b.words(.Para, "talk-line", line) }
     }
+    kit.badge(mut b, badge.count.to_u64(), "")
     b.leave()
     b.el(.Col, "talk-more") { mut b =>
         let open = b.opens(.Press, key)
@@ -95,7 +99,8 @@ fn face(c: app.base.Core, t: model.Talk, size: u32, on: kit.On, mut b: view.Buil
     let title = c.title(t.room)
     let presence: Option<kit.Presence> = match c.partner(t.room.id) { .Some(id) => .Some(app.people.dot(c.social.presence(id))), .None => .None }
     let id = match c.partner(t.room.id) { .Some(user) => user.n, .None => t.room.id.n }
-    kit.face(mut b, kit.Face { name: title, id, size, presence, on })
+    let picture = match c.partner(t.room.id) { .Some(user) => c.picture(user), .None => "" }
+    kit.face(mut b, kit.Face { name: title, id, size, picture, presence, on })
 }
 
 /// The beginning of the last message, or the status of the other one.
