@@ -19,3 +19,12 @@ pub const LIGHT: lang.Text = lang.Text { de: "Hell", en: "Light" }
 /// Each language names itself, whatever the page speaks.
 pub const GERMAN: str = "Deutsch"
 pub const ENGLISH: str = "English"
+
+/// "Firefox unter Windows", as a list of devices and a mail say it.
+pub fn device(l: model.Language, program: model.Program, system: model.System) -> str {
+    let name = match program { .Desktop => "Gelabber", .Firefox => "Firefox", .Chrome => "Chrome", .Edge => "Edge", .Safari => "Safari", .Browser => "Browser", .Other => return UNKNOWN_DEVICE.to(l) }
+    let on = match system { .Linux => "Linux", .Windows => "Windows", .MacOs => "macOS", .Android => "Android", .Ios => "iOS", .Other => return name }
+    let word = match (l, program) { (.German, .Desktop) => "für", (.German, _) => "unter", (.English, .Desktop) => "for", (.English, _) => "on" }
+    "$name $word $on"
+}
+pub const UNKNOWN_DEVICE: lang.Text = lang.Text { de: "Unbekanntes Gerät", en: "Unknown device" }
