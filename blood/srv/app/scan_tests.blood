@@ -42,6 +42,9 @@ priv layer WatchedDb: sql.Db needs { sql.Db, Meter } {
 /// Rows next to the ones that the commands touch: other people, rooms, uploads and messages.
 priv fn other(n: i64) -> model.Id<model.User> { model.Id<model.User> { n } }
 
+/// The first two conversations are a direct one and a group of the person who gives the commands.
+priv const TALKS: i64 = 30_000
+
 priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Error } {
     let long = "x".repeat(400)
     sql.tx_write<()> { mut tx =>
@@ -62,6 +65,21 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO nicks(user, other, name) VALUES($n, $next, $long)")?
         }
         let _ = tx.exec(sql"INSERT INTO friend_asks(asker, asked, at_ms) VALUES(9, $user, 0)")?
+        for friend in 10..=14 {
+            let n = friend.to_i64()
+            let _ = tx.exec(sql"INSERT INTO friends(user, friend, since_ms) VALUES($n, $user, 0)")?
+            let _ = tx.exec(sql"INSERT INTO friends(user, friend, since_ms) VALUES($user, $n, 0)")?
+        }
+        for i in 1..=2_000 {
+            let n = i.to_i64()
+            let talk = TALKS + n
+            let next = 1 + n % 2000
+            let (one, two): (i64, i64) = if i == 1 { (user, 10) } else if i == 2 { (user, 11) } else { (n, next) }
+            let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, place) VALUES($talk, ${if i == 2 { "group" } else { "direct" }}, '', 0)")?
+            let _ = tx.exec(sql"INSERT INTO chairs(room, user, added_ms, closed) VALUES($talk, $one, 0, 0)")?
+            let _ = tx.exec(sql"INSERT INTO chairs(room, user, added_ms, closed) VALUES($talk, $two, 0, 0)")?
+            if i > 2 { let _ = tx.exec(sql"INSERT INTO knocks(room, asker, sent, declined) VALUES($talk, $one, 1, 0)")? }
+        }
         for i in 1..=20_000 {
             let n = i.to_i64()
             let where = if i % 3 == 0 { room } else { 1 + n % 2000 }
@@ -97,6 +115,8 @@ test "no command reads a whole table" {
         let _ = Meter.guilty()
 
         let id = model.Id<model.Message> { n: 9_999 }
+        let direct = model.Id<model.Room> { n: TALKS + 1 }
+        let group = model.Id<model.Room> { n: TALKS + 2 }
         let commands: Vec<model.Command> = [
             model.Command.Account(.Rename { name: "Anna B" })
             .Account(.ChangePassword { old: "right horse", new: "right horse 2" })
@@ -114,6 +134,16 @@ test "no command reads a whole table" {
             .People(.Part { user: other(9) })
             .People(.Status(.Some(model.Status { text: "x" })))
             .People(.Idle { away: true })
+            .Talk(.Open { user: other(12) })
+            .Talk(.Pin { room: direct, on: true })
+            .Talk(.Close { room: direct })
+            .Talk(.Group { key: "g", people: [other(12), other(13)], name: "Three" })
+            .Talk(.Add { room: group, people: [other(14)] })
+            .Talk(.Rename { room: group, name: "Four" })
+            .Message(.Send { key: "d", room: direct, text: "x" })
+            .Message(.Send { key: "e", room: group, text: "x" })
+            .Message(.Read { room: direct, part: .Newest })
+            .Talk(.Leave { room: group })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Edit { id, text: "y" })

@@ -213,5 +213,6 @@ pub enum Denial {
     /// The only shared servers have paused messages between strangers.
     DirectPaused
     AlreadyFriends
+    NotFriends
     AskedLately { until_ms: i64 }
 }

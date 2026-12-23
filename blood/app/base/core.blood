@@ -66,6 +66,10 @@ pub struct Core {
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
     histories: Map<model.Id<model.Room>, History> = Map.new()
     social: Social = Social {}
+    /// Conversations without a server. Their rooms are in `rooms` too.
+    talks: Vec<model.Talk> = []
+    /// The newest message of each conversation, where it is known.
+    last: Map<model.Id<model.Room>, model.Message> = Map.new()
 
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
@@ -176,6 +180,9 @@ fn Core.show(mut c: Core, id: model.Id<model.Room>) {
         c.server = .Some(s)
         c.save("server", "${s.n}")
         c.save("room.${s.n}", "${id.n}")
+    } else if c.talk(id) is .Some(_) {
+        c.server = .None
+        c.save("server", "")
     }
     if c.room == .Some(id) { return }
     c.room = .Some(id)
@@ -235,6 +242,8 @@ pub fn Core.forget(mut c: Core) {
     c.session = .Out
     c.people = Map.new()
     c.social = Social {}
+    c.talks = []
+    c.last = Map.new()
     c.servers = []
     c.rooms = []
     c.realms = Map.new()
@@ -255,8 +264,13 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     for u in s.social.people { c.people.insert(u.id, u.clone()) }
     c.social = Social.of(s.social)
+    for u in s.talks.people { c.people.insert(u.id, u.clone()) }
+    c.talks = s.talks.talks.clone()
+    c.last = Map.new()
+    for m in s.talks.last { c.last.insert(m.room, m.clone()) }
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
+    for t in c.talks { c.rooms.push(t.room.clone()) }
     c.realms = Map.new()
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }
@@ -311,12 +325,14 @@ fn Core.apply(mut c: Core, e: model.Event) {
         }
         .Message(.New { message, .. } | .Edited(message)) => {
             let isnew = e is .Message(.New { .. })
+            c.note_last(message, isnew)
             if c.histories.remove(message.room) is .Some(h) {
                 // With newer messages still on the server this one would stand beside a hole.
                 if h.find(message.id).is_some() || isnew && !h.newer { h.put(message.clone()) }
                 c.histories.insert(message.room, move h)
             }
         }
+        .Talk(t) => c.take_talk(t)
         .Message(.Deleted { room, id }) => {
             if c.histories.remove(room) is .Some(h) {
                 h.drop(id)

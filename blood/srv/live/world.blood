@@ -58,6 +58,10 @@ pub struct World {
     servers: Map<model.Id<model.Server>, Community>
     rooms: Map<model.Id<model.Room>, model.Room>
     bonds: Bonds
+    /// The people of each room that belongs to no server.
+    circles: Map<model.Id<model.Room>, Circle>
+    /// The direct conversation of two people, the smaller id first.
+    priv pairs: Map<(model.Id<model.User>, model.Id<model.User>), model.Id<model.Room>>
     /// The connection whose command runs.
     conn: u64
     /// Goes up whenever somebody may have won or lost a right. Who keeps something open that a
@@ -92,7 +96,7 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), bonds: Bonds.new(), conn: 0, laws: 0, rules: Map.new(), stale: [], meters: Meters.new(), notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), bonds: Bonds.new(), circles: Map.new(), pairs: Map.new(), conn: 0, laws: 0, rules: Map.new(), stale: [], meters: Meters.new(), notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
         limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?

@@ -8,6 +8,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(store.tables())
     all.push(srv.live.tables())
     all.push(srv.live.bond_tables())
+    all.push(srv.live.circle_tables())
     all.push(srv.accounts.tables())
     all.push(srv.messages.tables())
     all.push(srv.people.tables())
@@ -25,6 +26,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
         .People(c) => srv.people.handle(mut w, who, move c)?
+        .Talk(c) => srv.talks.handle(mut w, who, move c)?
     }
 }
 
@@ -34,6 +36,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)
         social: srv.people.start(w, who)?
+        talks: srv.talks.start(w, who, [])
     }
 }
 

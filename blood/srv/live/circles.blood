@@ -1,0 +1,186 @@
+/// Who is in which direct conversation or group: tables, and their copy in memory, because every
+/// right in such a room asks for it.
+namespace srv.live
+
+/// One person in a conversation.
+@derive(Eq, Show, sql.Row)
+pub struct Chair { room: model.Id<model.Room>, user: model.Id<model.User>, added_ms: i64, pinned_ms: Option<i64> = .None, closed: bool = false }
+
+/// `asker` wrote `sent` messages to somebody who is no friend and has not said yes yet. Whoever
+/// `declined` sees nothing of it any more, and `asker` does not learn that.
+@derive(Eq, Show, sql.Row)
+pub struct Knock { room: model.Id<model.Room>, asker: model.Id<model.User>, sent: i64, declined: bool = false }
+
+pub struct Circle { people: Map<model.Id<model.User>, Chair>, knock: Option<Knock> }
+
+pub fn circle_tables() -> store.Tables {
+    store.Tables {
+        subject: "circles"
+        steps: [
+            """
+            CREATE TABLE chairs(
+                room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                added_ms INTEGER NOT NULL, pinned_ms INTEGER, closed INTEGER NOT NULL, PRIMARY KEY(room, user)
+            ) WITHOUT ROWID;
+            CREATE INDEX chairs_user ON chairs(user);
+            CREATE TABLE knocks(
+                room INTEGER PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE, asker INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                sent INTEGER NOT NULL, declined INTEGER NOT NULL
+            );
+            CREATE INDEX knocks_asker ON knocks(asker);
+            """
+        ]
+    }
+}
+
+priv fn load_circles(mut w: World) needs { sql.Db } fails { sql.Error } {
+    w.circles = Map.new()
+    w.pairs = Map.new()
+    for c in sql"SELECT room, user, added_ms, pinned_ms, closed FROM chairs".query_as<Chair>()? { note_chair(mut w, c) }
+    for k in sql"SELECT room, asker, sent, declined FROM knocks".query_as<Knock>()? { note_knock(mut w, k.room, .Some(k.clone())) }
+}
+
+priv fn note_chair(mut w: World, c: Chair) {
+    if !w.circles.contains(c.room) { w.circles.insert(c.room, Circle { people: Map.new(), knock: .None }) }
+    let .Some(i) = w.circles.index_of_opt(c.room) else { return }
+    w.circles.with_value_mut(i, { mut x => x.people.insert(c.user, c.clone()) })
+    if w.rooms.get_view(c.room) is .Some(r) && r.kind is .Direct {
+        for other in w.circles.values_view()[i].people.keys_view().to_vec() { if other != c.user { w.pairs.insert(pair(c.user, other), c.room) } }
+    }
+}
+
+priv fn note_knock(mut w: World, room: model.Id<model.Room>, k: Option<Knock>) {
+    if w.circles.index_of_opt(room) is .Some(i) { w.circles.with_value_mut(i, { mut x => x.knock = k.clone() }) }
+}
+
+priv fn pair(a: model.Id<model.User>, b: model.Id<model.User>) -> (model.Id<model.User>, model.Id<model.User>) { if a.n < b.n { (a, b) } else { (b, a) } }
+
+/// The direct conversation of two people.
+pub fn World.direct(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> Option<model.Id<model.Room>> { w.pairs.lookup(pair(a, b)) }
+
+pub fn World.chair(w: World, room: model.Id<model.Room>, user: model.Id<model.User>) -> Option<Chair> {
+    match w.circles.get_view(room) { .Some(c) => c.people.lookup(user), .None => .None }
+}
+
+/// Everybody in a conversation, the first one first.
+pub fn World.circle(w: World, room: model.Id<model.Room>) -> Vec<model.Id<model.User>> {
+    let all: Vec<Chair> = []
+    if w.circles.get_view(room) is .Some(c) { for x in c.people.values_view() { all.push(x.clone()) } }
+    all.sort_by { a, b => a.added_ms.cmp(b.added_ms).then(a.user.cmp(b.user)) }
+    let out: Vec<model.Id<model.User>> = []
+    for x in all { out.push(x.user) }
+    out
+}
+
+/// The other one in a direct conversation.
+pub fn World.partner(w: World, room: model.Id<model.Room>, me: model.Id<model.User>) -> Option<model.Id<model.User>> {
+    for id in w.circle(room) { if id != me { return .Some(id) } }
+    .None
+}
+
+/// All conversations of a person.
+pub fn World.talks_of(w: World, user: model.Id<model.User>) -> Vec<model.Id<model.Room>> {
+    let out: Vec<model.Id<model.Room>> = []
+    w.circles.for_each { room, c => if c.people.contains(user) { out.push(room) } }
+    out
+}
+
+pub fn World.put_chair(mut w: World, c: Chair) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO chairs(room, user, added_ms, pinned_ms, closed) VALUES(${c.room}, ${c.user}, ${c.added_ms}, ${c.pinned_ms}, ${c.closed}) ON CONFLICT(room, user) DO UPDATE SET pinned_ms = excluded.pinned_ms, closed = excluded.closed".exec()?
+    w.touched = true
+    note_chair(mut w, c)
+}
+
+pub fn World.drop_chair(mut w: World, room: model.Id<model.Room>, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM chairs WHERE room = $room AND user = $user".exec()?
+    w.touched = true
+    if w.circles.index_of_opt(room) is .Some(i) { w.circles.with_value_mut(i, { mut x => { let _ = x.people.remove(user) } }) }
+}
+
+pub fn World.put_knock(mut w: World, k: Knock) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO knocks(room, asker, sent, declined) VALUES(${k.room}, ${k.asker}, ${k.sent}, ${k.declined}) ON CONFLICT(room) DO UPDATE SET asker = excluded.asker, sent = excluded.sent, declined = excluded.declined".exec()?
+    w.touched = true
+    note_knock(mut w, k.room, .Some(k.clone()))
+}
+
+/// The conversation is no request any more.
+pub fn World.drop_knock(mut w: World, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    if w.knock(room) is .None { return }
+    let _ = sql"DELETE FROM knocks WHERE room = $room".exec()?
+    w.touched = true
+    note_knock(mut w, room, .None)
+    w.tell_talk(room)
+}
+
+pub fn World.knock(w: World, room: model.Id<model.Room>) -> Option<Knock> { match w.circles.get_view(room) { .Some(c) => c.knock, .None => .None } }
+
+/// Whether this person said no to the request that the conversation is.
+pub fn World.has_declined(w: World, room: model.Id<model.Room>, user: model.Id<model.User>) -> bool { w.knock(room) is .Some(k) && k.declined && k.asker != user }
+
+/// Whether nobody else may see what this person writes: they are blocked, or were told no.
+pub fn World.writes_alone(w: World, room: model.Id<model.Room>, author: model.Id<model.User>) -> bool {
+    let .Some(r) = w.rooms.get_view(room) else { return false }
+    if !(r.kind is .Direct) { return false }
+    let .Some(other) = w.partner(room, author) else { return false }
+    w.blocks(other, author) || w.has_declined(room, other)
+}
+
+/// A conversation with all it holds goes away.
+pub fn World.drop_talk(mut w: World, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    let people = w.circle(room)
+    let _ = sql"DELETE FROM rooms WHERE id = $room".exec()?
+    w.touched = true
+    if people.len() == 2 && w.direct(people[0], people[1]) == .Some(room) { let _ = w.pairs.remove(pair(people[0], people[1])) }
+    let _ = w.circles.remove(room)
+    let _ = w.rooms.remove(room)
+    for id in people { w.tell(.User(id), .Talk(.Gone(room))) }
+}
+
+/// The access of a person to a room that belongs to no server.
+priv fn private_access(w: World, user: model.Id<model.User>, r: model.Room) -> rights.Access fails { model.Refusal } {
+    let .Some(chair) = w.chair(r.id, user) else { fail .Missing }
+    if w.has_declined(r.id, user) { fail .Missing }
+    if r.kind is .Group { return rights.group_access(chair.added_ms) }
+    let .Some(other) = w.partner(r.id, user) else { return rights.Talk { peer: .Gone }.access() }
+    let bond = w.bond(user, other)
+    let request = match w.knock(r.id) {
+        .None => rights.Request.None
+        .Some(k) => if k.asker == user { rights.Request.FromMe { sent: k.sent.to_u64() } } else { rights.Request.ToMe }
+    }
+    rights.Talk { block: bond.block, peer: w.doors(other).peer, request, paused: bond.shared == .Paused && !bond.friends }.access()
+}
+
+/// A conversation as this person sees it.
+pub fn World.talk_for(w: World, room: model.Id<model.Room>, user: model.Id<model.User>) -> Option<model.Talk> {
+    let .Some(r) = w.rooms.get_cloned(room) else { return .None }
+    let .Some(chair) = w.chair(room, user) else { return .None }
+    if w.has_declined(room, user) { return .None }
+    let request = match w.knock(room) {
+        .None => model.Talk.Request.None
+        .Some(k) => if k.asker == user { model.Talk.Request.FromMe { sent: k.sent.to_u64() } } else { model.Talk.Request.ToMe }
+    }
+    .Some(model.Talk { room: r, people: w.circle(room), request, pinned_ms: chair.pinned_ms, closed: chair.closed })
+}
+
+/// Tells one person, or everybody in it, how a conversation is now.
+pub fn World.tell_talk_to(mut w: World, room: model.Id<model.Room>, user: model.Id<model.User>) {
+    // Nobody hears of a request before the first message is there.
+    if w.knock(room) is .Some(k) && k.sent == 0 && k.asker != user { return }
+    if w.talk_for(room, user) is .Some(talk) { w.tell(.User(user), .Talk(.Changed { talk: talk.clone(), people: w.people_of(talk.people) })) }
+}
+
+pub fn World.tell_talk(mut w: World, room: model.Id<model.Room>) { for id in w.circle(room) { w.tell_talk_to(room, id) } }
+
+/// `author` wrote into a room. In a conversation that brings it back into every list, and in a
+/// request it counts. `alone` when only the author sees the message.
+pub fn World.note_written(mut w: World, room: model.Id<model.Room>, author: model.Id<model.User>, alone: bool) needs { sql.Db } fails { sql.Error } {
+    if !w.circles.contains(room) { return }
+    let knock = w.knock(room)
+    if knock is .Some(k) && k.asker == author { w.put_knock(Knock { sent: k.sent + 1, ..k })? }
+    for id in w.circle(room) {
+        if alone && id != author { continue }
+        let .Some(c) = w.chair(room, id) else { continue }
+        if c.closed { w.put_chair(Chair { closed: false, ..c })? }
+        if c.closed || knock is .Some(_) { w.tell_talk_to(room, id) }
+    }
+}

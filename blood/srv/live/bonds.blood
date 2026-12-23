@@ -140,7 +140,7 @@ pub fn World.bond(w: World, me: model.Id<model.User>, other: model.Id<model.User
         oneself: me == other
         block: if w.blocks(me, other) { .Mine } else if w.blocks(other, me) { .Theirs } else { .None }
         friends: w.are_friends(me, other)
-        shared: if w.share_server(me, other) { .Open } else { .None }
+        shared: w.shared(me, other)
         friendship: if w.has_asked(other, me) { .ByThem } else if w.has_asked(me, other) { .ByMe } else { .None }
     }
 }
@@ -150,8 +150,20 @@ pub fn World.doors(w: World, user: model.Id<model.User>) -> rights.Doors {
     let l = w.manners_of(user).let_in
     rights.Doors {
         peer: if w.people.contains(user) { .Here } else { .Gone }
+        bot: w.people.get_view(user) is .Some(u) && u.bot
         message_requests: l.message_requests, friends_from: l.friends_from, card_for_friends: l.card_for_friends
     }
+}
+
+/// `Paused` when not one of their common servers lets strangers write to each other.
+priv fn World.shared(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> rights.Shared {
+    let out = rights.Shared.None
+    for c in w.servers.values_view() {
+        if !c.members.contains(a) || !c.members.contains(b) { continue }
+        if !c.board.safety.talks_paused { return .Open }
+        out = .Paused
+    }
+    out
 }
 
 pub fn World.share_server(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> bool {
@@ -160,5 +172,5 @@ pub fn World.share_server(w: World, a: model.Id<model.User>, b: model.Id<model.U
 
 /// Whether the two can know of each other at all.
 pub fn World.are_near(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> bool {
-    a == b || w.are_friends(a, b) || w.has_asked(a, b) || w.has_asked(b, a) || w.share_server(a, b)
+    a == b || w.are_friends(a, b) || w.has_asked(a, b) || w.has_asked(b, a) || w.direct(a, b) is .Some(_) || w.share_server(a, b)
 }

@@ -6,7 +6,7 @@ namespace srv.live
 /// that does not exist.
 pub fn access(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) -> rights.Access fails { model.Refusal } {
     let .Some(r) = w.rooms.get_view(room) else { fail .Missing }
-    let .Some(server) = r.server else { fail .Missing }
+    let .Some(server) = r.server else { return private_access(w, user, r)? }
     let .Some(c) = w.servers.get_view(server) else { fail .Missing }
     let .Some(s) = c.members.get_view(user) else { fail .Missing }
     let ruled = if r.kind == .Post { r.parent ?? room } else { room }

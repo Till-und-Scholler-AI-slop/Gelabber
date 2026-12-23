@@ -135,6 +135,8 @@ priv fn befriend(mut w: srv.live.World, asker: model.Id<model.User>, asked: mode
     forget_ask(mut w, asker, asked)?
     let _ = sql"DELETE FROM asked_before WHERE asker = $asker AND asked = $asked".exec()?
     w.put_friends(asker, asked, now)?
+    // Friends need no message request, also not the one they had begun with.
+    if w.direct(asker, asked) is .Some(room) { w.drop_knock(room)? }
     w.tell(.User(asker), .People(.Befriended { friend: model.Friend { user: asked, since_ms: now }, person: person(w, asked)?, loud: true }))
     w.tell(.User(asked), .People(.Befriended { friend: model.Friend { user: asker, since_ms: now }, person: person(w, asker)?, loud: false }))
     w.tell_shown(asker, asked)

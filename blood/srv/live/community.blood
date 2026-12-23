@@ -158,6 +158,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     for r in move sql"SELECT id, kind, name, server, parent, place, seen_by, used_by FROM rooms".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
     for id in w.servers.keys() { w.judge(id) }
     load_bonds(mut w)?
+    load_circles(mut w)?
     w.touched = false
 }
 

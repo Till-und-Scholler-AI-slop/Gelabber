@@ -18,6 +18,8 @@ pub struct Fake {
     /// How `me` stands to the others.
     social: model.People.Start = model.People.Start {}
     code: str = "ABCD-2345"
+    /// The conversations of `me`.
+    talks: Vec<model.Talk> = []
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
@@ -99,6 +101,7 @@ pub fn Fake.write(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.R
 fn Fake.post(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, move text: str, move files: Vec<model.File>, key: str) -> model.Message {
     let m = model.Message { id: model.Id<model.Message> { n: f.id() }, room, author: who, text: move text, files: move files, made_ms: f.now_ms }
     f.messages.push(m.clone())
+    f.note_written(who, room)
     f.tell(.Message(.New { message: m.clone(), key: key.clone() }))
     m
 }
@@ -299,7 +302,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, start: model.Start {
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members },
-        social: f.social.clone()
+        social: f.social.clone(), talks: f.talks_start()
     } })
 }
 
@@ -366,6 +369,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
         .People(p) => f.people_act(me, p)?
+        .Talk(t) => f.talks_act(me, t)?
     }
 }
 

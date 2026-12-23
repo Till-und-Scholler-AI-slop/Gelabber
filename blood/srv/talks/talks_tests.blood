@@ -1,0 +1,210 @@
+namespace srv.talks
+
+/// Runs a command as the server does: all of it or nothing.
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Talk.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn refused(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Talk.Command) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock } { (try ask(mut s, who, cmd)).err() }
+
+priv fn opened(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Talk.Command) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let .Yes(.Talk(.Opened(room))) = ask(mut s, who, cmd)? else { assert false }
+    room
+}
+
+/// Somebody writes, as `srv.messages` does it.
+priv fn write(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    s.world.act<()>(.None) { mut w =>
+        let letter = rights.Letter { plain: true }
+        let _ = srv.live.need_room(w, who, room, .Write(letter))?
+        w.note_written(room, who.user, w.writes_alone(room, who.user))?
+    }?
+}
+
+priv fn can_write(s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>, plain: bool) -> Option<model.Refusal> needs { std.sys.Clock } {
+    (try srv.live.need_room(s.world, who, room, .Write(rights.Letter { plain }))).err()
+}
+
+priv fn befriend(mut s: srv.live.Stage, a: srv.live.Actor, b: srv.live.Actor) needs { sql.Db } fails { sql.Error } {
+    s.world.act<()>(.None) { mut w =>
+        w.put_friends(a.user, b.user, 1)?
+    }?
+}
+
+/// What the client of `who` would list.
+priv fn list(s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Talk> { start(s.world, who, []).talks }
+
+test "friends open an ordinary conversation, and the other one notices nothing before the first message" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (till, eva) = (s.till.clone(), s.eva.clone())
+        befriend(mut s, till, eva)?
+        let _ = s.heard(eva)?
+        let room = opened(mut s, till, .Open { user: eva.user })?
+        assert opened(mut s, till, .Open { user: eva.user })? == room
+        assert s.heard(eva)?.is_empty()
+        assert list(s, eva)[0].closed && !list(s, till)[0].closed
+        write(mut s, till, room)?
+        let told = s.heard(eva)?
+        assert told.len() == 1 && told[0] is .Talk(.Changed { talk, .. }) && talk.room.id == room && !talk.closed && talk.request is .None
+        // Eva finds the same room.
+        assert opened(mut s, eva, .Open { user: till.user })? == room
+        let again = srv.live.World.open(srv.live.Settings {})?
+        assert again.direct(till.user, eva.user) == .Some(room) && again.circle(room).len() == 2
+    }
+}
+
+test "strangers are refused, people of one server send a request, and nobody writes to a blocker" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        assert refused(mut s, till, .Open { user: eva.user }) == .Some(.Denied(.NotTaken))
+        assert refused(mut s, till, .Open { user: till.user }) == .Some(.Denied(.Oneself))
+        assert refused(mut s, till, .Open { user: model.Id<model.User> { n: 999 } }) == .Some(.Missing)
+        // Somebody who takes no requests answers like a stranger.
+        s.world.act<()>(.None) { mut w =>
+            w.put_manners(rafi.user, srv.live.Manners { let_in: model.LetIn { message_requests: false } })?
+        }?
+        assert refused(mut s, till, .Open { user: rafi.user }) == .Some(.Denied(.NotTaken))
+        s.world.act<()>(.None) { mut w =>
+            w.put_manners(rafi.user, srv.live.Manners {})?
+            w.put_block(rafi.user, till.user, 1)?
+        }?
+        assert refused(mut s, till, .Open { user: rafi.user }) == .Some(.Denied(.NotTaken))
+        assert refused(mut s, rafi, .Open { user: till.user }) == .Some(.Denied(.Blocked))
+    }
+}
+
+test "a request takes three plain messages, counts them, and a yes makes it an ordinary conversation" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = opened(mut s, till, .Open { user: rafi.user })?
+        assert list(s, till)[0].request == .FromMe { sent: 0 } && list(s, rafi).is_empty()
+        assert can_write(s, till, room, false) == .Some(.Denied(.RequestPlain))
+        for _ in 0..3 { write(mut s, till, room)? }
+        assert can_write(s, till, room, true) == .Some(.Denied(.RequestFull))
+        assert list(s, rafi)[0].request == .ToMe && list(s, till)[0].request == .FromMe { sent: 3 }
+        assert can_write(s, rafi, room, true) == .Some(.Denied(.Unanswered))
+        assert refused(mut s, till, .Answer { room, yes: true }) == .Some(.Missing)
+        assert refused(mut s, rafi, .Close { room }) == .Some(.Denied(.WrongRoom))
+        assert ask(mut s, rafi, .Answer { room, yes: true })? is .Yes(_)
+        assert can_write(s, rafi, room, false) is .None && can_write(s, till, room, false) is .None
+        assert list(s, till)[0].request is .None
+    }
+}
+
+test "a declined request is gone for one side, and the other does not learn it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = opened(mut s, till, .Open { user: rafi.user })?
+        write(mut s, till, room)?
+        let _ = (s.heard(till)?, s.heard(rafi)?)
+        assert ask(mut s, rafi, .Answer { room, yes: false })? is .Yes(_)
+        assert s.heard(till)?.is_empty() && s.heard(rafi)? == [.Talk(.Gone(room))]
+        assert list(s, rafi).is_empty() && !srv.live.sees(s.world, rafi.user, room)
+        // The sender goes on, and is still counted, but Rafi hears nothing.
+        write(mut s, till, room)?
+        assert s.world.writes_alone(room, till.user)
+        assert list(s, till)[0].request == .FromMe { sent: 2 }
+        assert s.heard(rafi)?.is_empty() && list(s, rafi).is_empty()
+        // Rafi can change his mind.
+        assert opened(mut s, rafi, .Open { user: till.user })? == room
+        assert list(s, rafi)[0].request == .ToMe
+    }
+}
+
+test "a conversation is pinned and closed for one side only, and comes back with the next message" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (till, eva) = (s.till.clone(), s.eva.clone())
+        befriend(mut s, till, eva)?
+        let room = opened(mut s, till, .Open { user: eva.user })?
+        write(mut s, till, room)?
+        let _ = s.heard(eva)?
+        assert ask(mut s, till, .Pin { room, on: true })? is .Yes(_)
+        assert list(s, till)[0].pinned_ms is .Some(_) && list(s, eva)[0].pinned_ms is .None
+        assert ask(mut s, till, .Pin { room, on: false })? is .Yes(_)
+        assert ask(mut s, till, .Close { room })? is .Yes(_)
+        assert s.heard(eva)?.is_empty()
+        assert list(s, till)[0].closed && !list(s, eva)[0].closed
+        write(mut s, eva, room)?
+        assert !list(s, till)[0].closed
+        assert refused(mut s, s.rafi.clone(), .Pin { room, on: true }) == .Some(.Missing)
+    }
+}
+
+test "MSG-178 a group takes three to ten friends who do not block each other, and names who does not fit" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        befriend(mut s, till, rafi)?
+        assert refused(mut s, till, .Group { key: "a", people: [rafi.user], name: "" }) == .Some(.Bad { field: .People, why: .Short })
+        assert refused(mut s, till, .Group { key: "a", people: [rafi.user, eva.user], name: "" }) == .Some(.Person { user: eva.user, why: .NotFriends })
+        befriend(mut s, till, eva)?
+        s.world.act<()>(.None) { mut w =>
+            w.put_block(eva.user, rafi.user, 1)?
+        }?
+        assert refused(mut s, till, .Group { key: "a", people: [rafi.user, eva.user], name: "" }) is .Some(.Person { why: .NotTaken, .. })
+        s.world.act<()>(.None) { mut w =>
+            w.drop_block(eva.user, rafi.user)?
+        }?
+        assert refused(mut s, till, .Group { key: "a", people: [rafi.user, eva.user], name: "x".repeat(51) }) == .Some(.Bad { field: .Name, why: .Long })
+        let _ = s.heard(eva)?
+        let make = model.Talk.Command.Group { key: "a", people: [rafi.user, eva.user, till.user], name: " Seefahrt " }
+        let room = opened(mut s, till, make)?
+        assert opened(mut s, till, make)? == room
+        let told = s.heard(eva)?
+        assert told.len() == 1 && told[0] is .Talk(.Changed { talk, people }) && talk.room.name == "Seefahrt" && talk.people.len() == 3 && people.len() == 3
+        let many: Vec<model.Id<model.User>> = []
+        for i in 0..8i64 {
+            let id: model.Id<model.User> = s.world.new_id()
+            s.world.act<()>(.None) { mut w =>
+                w.put_person(model.User { id, name: "n", username: "other$i" })?
+                w.put_friends(till.user, id, 1)?
+            }?
+            many.push(id)
+        }
+        assert refused(mut s, till, .Add { room, people: many.clone() }) == .Some(.Bad { field: .People, why: .Long })
+        assert ask(mut s, till, .Add { room, people: many.slice(0, 7) })? is .Yes(_)
+        // Twenty groups or additions an hour, however they are split.
+        for i in 2..20u64 { let _ = opened(mut s, till, .Group { key: "g$i", people: [rafi.user, eva.user], name: "" })? }
+        assert refused(mut s, till, .Group { key: "last", people: [rafi.user, eva.user], name: "" }) is .Some(.TooOften { .. })
+    }
+}
+
+test "everybody in a group renames it, adds friends and leaves, and it goes with the last one" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let jo: model.Id<model.User> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_person(model.User { id: jo, name: "Jo", username: "jo" })?
+            w.put_friends(rafi.user, jo, 1)?
+        }?
+        befriend(mut s, till, rafi)?
+        befriend(mut s, till, eva)?
+        let room = opened(mut s, till, .Group { key: "a", people: [rafi.user, eva.user], name: "" })?
+        assert ask(mut s, eva, .Rename { room, name: "Rudern" })? is .Yes(_)
+        assert list(s, till)[0].room.name == "Rudern"
+        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        assert ask(mut s, rafi, .Add { room, people: [jo] })? is .Yes(_)
+        // Jo reads only from now on.
+        assert srv.live.access(s.world, jo, room)?.history_from_ms == srv.live.now_ms()
+        assert srv.live.access(s.world, till.user, room)?.history_from_ms == srv.live.now_ms() - 60_000
+        let _ = s.heard(eva)?
+        for who in [till.clone(), rafi.clone()] { assert ask(mut s, who, .Leave { room })? is .Yes(_) }
+        assert list(s, eva)[0].people == [eva.user, jo] || list(s, eva)[0].people == [jo, eva.user]
+        assert refused(mut s, till, .Rename { room, name: "x" }) == .Some(.Missing)
+        assert ask(mut s, eva, .Leave { room })? is .Yes(_)
+        assert ask(mut s, srv.live.Actor { user: jo, sign_in: eva.sign_in }, .Leave { room })? is .Yes(_)
+        assert !s.world.rooms.contains(room)
+        assert sql"SELECT count(*) FROM chairs".scalar<i64>()? == 0
+    }
+}

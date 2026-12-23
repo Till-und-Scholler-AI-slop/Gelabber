@@ -1,0 +1,68 @@
+namespace lang.talks
+
+pub const TALKS: lang.Text = lang.Text { de: "Direktnachrichten", en: "Direct messages" }
+pub const REQUESTS: lang.Text = lang.Text { de: "Anfragen", en: "Requests" }
+pub const NEW: lang.Text = lang.Text { de: "Neue Unterhaltung", en: "New conversation" }
+pub const NONE_TITLE: lang.Text = lang.Text { de: "Noch keine Unterhaltung", en: "No conversation yet" }
+pub const NONE_TEXT: lang.Text = lang.Text { de: "Schreib jemandem oder füg einen Freund hinzu.", en: "Write to somebody, or add a friend." }
+pub const NO_REQUESTS: lang.Text = lang.Text { de: "Keine Anfragen", en: "No requests" }
+pub const NO_REQUESTS_TEXT: lang.Text = lang.Text { de: "Hier stehen Nachrichten von Leuten, mit denen du nur einen Server teilst.", en: "Messages from people who only share a server with you appear here." }
+pub const FIND: lang.Text = lang.Text { de: "Name, Benutzername oder Spitzname", en: "Name, username or nickname" }
+pub const FIND_NONE: lang.Text = lang.Text { de: "Niemand gefunden", en: "Nobody found" }
+pub const FIND_NONE_TEXT: lang.Text = lang.Text { de: "Du findest Freunde und Leute auf deinen Servern. Andere erreichst du mit ihrem Freundescode.", en: "You find friends and people on your servers. Reach others with their friend code." }
+pub const GROUP: lang.Text = lang.Text { de: "Gruppe erstellen", en: "Create group" }
+pub const GROUP_NAME: lang.Text = lang.Text { de: "Name der Gruppe", en: "Group name" }
+pub const GROUP_NAME_HINT: lang.Text = lang.Text { de: "Ohne Namen heißt sie wie ihre Mitglieder.", en: "Without a name it is called after its members." }
+pub const GROUP_WHO: lang.Text = lang.Text { de: "Freunde", en: "Friends" }
+pub const GROUP_FEW: lang.Text = lang.Text { de: "Wähle mindestens zwei Freunde.", en: "Pick at least two friends." }
+pub const GROUP_MANY: lang.Text = lang.Text { de: "Eine Gruppe hat höchstens 10 Mitglieder.", en: "A group has at most 10 members." }
+pub const ADD: lang.Text = lang.Text { de: "Freunde hinzufügen", en: "Add friends" }
+pub const RENAME: lang.Text = lang.Text { de: "Gruppe umbenennen", en: "Rename group" }
+pub const LEAVE: lang.Text = lang.Text { de: "Gruppe verlassen", en: "Leave group" }
+pub const LEAVE_TEXT: lang.Text = lang.Text { de: "Deine Nachrichten bleiben. Zurück kommst du nur, wenn dich jemand hinzufügt.", en: "Your messages stay. You only come back if somebody adds you." }
+pub const LEAVE_LAST: lang.Text = lang.Text { de: "Du bist das letzte Mitglied. Die Gruppe wird mit allen Nachrichten und Dateien gelöscht.", en: "You are the last member. The group is deleted with all messages and files." }
+pub const PIN: lang.Text = lang.Text { de: "Oben anheften", en: "Pin to the top" }
+pub const UNPIN: lang.Text = lang.Text { de: "Nicht mehr anheften", en: "Unpin" }
+pub const CLOSE: lang.Text = lang.Text { de: "Unterhaltung schließen", en: "Close conversation" }
+pub const CLOSED: lang.Text = lang.Text { de: "Unterhaltung geschlossen.", en: "Conversation closed." }
+pub const UNDO: lang.Text = lang.Text { de: "Rückgängig", en: "Undo" }
+pub const MENU: lang.Text = lang.Text { de: "Menü der Unterhaltung", en: "Conversation menu" }
+pub const MEMBERS: lang.Text = lang.Text { de: "Mitglieder", en: "Members" }
+pub const DECLINE_BLOCK: lang.Text = lang.Text { de: "Ablehnen und blockieren", en: "Decline and block" }
+pub const ASKS: lang.Text = lang.Text { de: "Möchte dir schreiben. Du antwortest erst, wenn du annimmst.", en: "Wants to write to you. You can answer once you accept." }
+pub const BLOCKED: lang.Text = lang.Text { de: "Du blockierst diese Person.", en: "You are blocking this person." }
+pub const GONE: lang.Text = lang.Text { de: "Dieses Konto gibt es nicht mehr. Du kannst hier nur noch lesen.", en: "This account no longer exists. You can only read here." }
+pub const FULL: lang.Text = lang.Text { de: "Warte, bis die Person deine Anfrage annimmt.", en: "Wait until they accept your request." }
+pub const HELLO: lang.Text = lang.Text { de: "Sag Hallo", en: "Say hello" }
+pub const SHOW_PREVIEW: lang.Text = lang.Text { de: "Letzte Nachricht zeigen", en: "Show the last message" }
+pub const HIDE_PREVIEW: lang.Text = lang.Text { de: "Letzte Nachricht verbergen", en: "Hide the last message" }
+/// In place of a name when the account of the other one is deleted.
+pub const GONE_PERSON: lang.Text = lang.Text { de: "Gelöschtes Konto", en: "Deleted account" }
+pub const YOU: lang.Text = lang.Text { de: "Du", en: "You" }
+pub const PICTURE: lang.Text = lang.Text { de: "Bild", en: "Image" }
+pub const VIDEO: lang.Text = lang.Text { de: "Video", en: "Video" }
+pub const SOUND: lang.Text = lang.Text { de: "Audio", en: "Audio" }
+pub const FILE: lang.Text = lang.Text { de: "Datei", en: "File" }
+
+pub fn left(l: model.Language, n: u64) -> str {
+    match l {
+        .German => if n == 1 { "Noch 1 Nachricht, bis die Person annimmt. Nur Text." } else { "Noch $n Nachrichten, bis die Person annimmt. Nur Text." }
+        .English => if n == 1 { "1 more message until they accept. Text only." } else { "$n more messages until they accept. Text only." }
+    }
+}
+pub fn leave_title(l: model.Language, name: str) -> str { match l { .German => "Gruppe „$name“ verlassen?", .English => "Leave the group “$name”?" } }
+/// Why somebody cannot be in a group with the others.
+pub fn not_fitting(l: model.Language, name: str, why: model.Denial) -> str {
+    match why {
+        .NotFriends => match l { .German => "$name ist nicht mit dir befreundet.", .English => "$name is not your friend." }
+        _ => match l { .German => "$name kann nicht in dieser Gruppe sein.", .English => "$name cannot be in this group." }
+    }
+}
+/// The servers that somebody who asks shares with us, by name, and how many more there are.
+pub fn shared(l: model.Language, names: Vec<str>, more: u64) -> str {
+    let list = std.text.join(names, ", ")
+    match l {
+        .German => if more == 0 { "Gemeinsam: $list" } else { "Gemeinsam: $list und $more weitere" }
+        .English => if more == 0 { "In common: $list" } else { "In common: $list and $more more" }
+    }
+}

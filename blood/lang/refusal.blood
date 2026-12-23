@@ -15,6 +15,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
         .Missing => MISSING.to(l)
         .Forbidden => FORBIDDEN.to(l)
         .Denied(d) => denial(l, d)
+        .Person { why, .. } => denial(l, why)
         .TooOften { wait_ms } => {
             let s = (wait_ms + 999) / 1000
             match l { .German => "Das war zu oft. Warte $s s.", .English => "That was too often. Wait $s s." }
@@ -50,6 +51,8 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Files, _) => Text { de: "Diese Datei kann nicht angehängt werden.", en: "This file cannot be attached." }
         (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
         (.Time, _) => Text { de: "Diese Zeit geht nicht.", en: "This time does not work." }
+        (.People, .Short) => Text { de: "Wähle mindestens zwei Leute.", en: "Pick at least two people." }
+        (.People, _) => Text { de: "Eine Gruppe hat höchstens 10 Mitglieder.", en: "A group has at most 10 members." }
         (.Key, _) => BROKEN
     }
 }
