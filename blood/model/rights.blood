@@ -198,6 +198,12 @@ pub enum Denial {
     Banned
     JoinsPaused
     NameBlocked
+    /// The way in is a request that a moderator answers.
+    AsksFirst
+    /// The rules are no longer those that they read.
+    RulesChanged
+    /// They were turned away a short time ago.
+    AskedAlready { until_ms: i64 }
 
     /// They blocked the other person.
     Blocked

@@ -10,6 +10,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.accounts.tables())
     all.push(srv.messages.tables())
     all.push(srv.servers.invite_tables())
+    all.push(srv.servers.join_tables())
     all
 }
 
@@ -23,6 +24,8 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Account(c) => srv.accounts.handle(mut w, who, move c)?
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
+        .Join(c) => srv.servers.handle_join(mut w, who, move c)?
+        .Find(c) => srv.servers.handle_found(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
         .File(c) => srv.files.handle(mut w, who, move c)?
     }
@@ -32,6 +35,8 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db } fails { sql.Error } {
     model.Start {
         public: w.settings.public.clone()
+        directory: w.settings.directory
+        joins: srv.servers.start_joins(w, who)?
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)?
     }
@@ -56,5 +61,6 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.accounts.tick(mut w)?
     srv.files.tick(mut w)?
     srv.servers.tick()?
+    srv.servers.tick_joins()?
     srv.messages.clear_graves()?
 }

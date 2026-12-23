@@ -26,6 +26,17 @@ pub struct Server {
     adult: bool = false
     /// The text channel that says who joined.
     greet: Option<Id<Room>> = .None
+    banner: Option<Id<File>> = .None
+    rules: str = ""
+    /// When the rules last changed. Who accepts them names it, so that nobody accepts others than they read.
+    rules_ms: i64 = 0
+    /// New people ask, and a moderator lets them in.
+    asks: bool = false
+    /// What stands above their answer.
+    question: str = ""
+    must_answer: bool = false
+    /// None: it does not stand in the directory.
+    listing: Option<Listing> = .None
 }
 
 /// Every place where people write or talk: a channel of a server, a post in a forum, a direct
@@ -150,13 +161,33 @@ pub enum Server.Command {
     MoveRoom { room: Id<Room>, parent: Option<Id<Room>>, before: Option<Id<Room>> }
     /// With everything that was written in it. The channels of a category stay.
     DeleteRoom { room: Id<Room> }
+    /// `rules_ms` says which rules they read.
+    AcceptRules { server: Id<Server>, rules_ms: i64 }
+    /// Everybody but the owner accepts the rules once more.
+    AskRulesAgain { server: Id<Server> }
     /// The person saw the warning of a channel, or without one that the server is for adults.
     Confirm { server: Id<Server>, room: Option<Id<Room>>, warning: Warning }
 }
 
 /// One field each, so that two people who change different ones do not undo each other.
 @derive(Eq, Show, std.Json)
-pub enum Server.Change { Name(str), About(str), Welcome(str), Accent(Option<u32>), Adult(bool), Greet(Option<Id<Room>>) }
+pub enum Server.Change {
+    Name(str)
+    About(str)
+    Welcome(str)
+    /// None is the accent of the theme.
+    Accent(Option<u32>)
+    Adult(bool)
+    Greet(Option<Id<Room>>)
+    Rules(str)
+    /// Members accept the rules before they take part.
+    MustAccept(bool)
+    /// Only the owner changes this and the rest.
+    Asks(bool)
+    Question { text: str, must_answer: bool }
+    /// None takes it out of the directory.
+    Listing(Option<Listing>)
+}
 
 @derive(Eq, Show, std.Json)
 pub enum Room.Change { Name(str), Topic(str), Warning(Warning), SeenBy(Option<Admits>), UsedBy(Option<Admits>) }

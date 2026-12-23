@@ -23,12 +23,12 @@ pub fn invite_tables() -> store.Tables {
 }
 
 @derive(sql.Row)
-priv struct InviteRow { code: str, server: model.Id<model.Server>, maker: model.Id<model.User>, made_ms: i64, hours: Option<i64>, ends_ms: Option<i64>, uses_most: Option<i64>, uses: i64, roles: str }
+struct InviteRow { code: str, server: model.Id<model.Server>, maker: model.Id<model.User>, made_ms: i64, hours: Option<i64>, ends_ms: Option<i64>, uses_most: Option<i64>, uses: i64, roles: str }
 
 @derive(sql.Row)
 priv struct CodeRow { code: str }
 
-priv fn InviteRow.works(r: InviteRow, now: i64) -> bool {
+fn InviteRow.works(r: InviteRow, now: i64) -> bool {
     if r.ends_ms is .Some(end) && end <= now { return false }
     if r.uses_most is .Some(most) && r.uses >= most { return false }
     true
@@ -122,7 +122,8 @@ priv fn look(w: srv.live.World, who: Option<srv.live.Actor>, code: str) -> model
     let inside = match who { .Some(me) => c.members.contains(me.user), .None => false }
     if !inside && !r.works(srv.live.now_ms()) { fail .Missing }
     model.Invite.Card {
-        code: r.code.clone(), server: r.server, name: c.server.name.clone(), picture: c.server.picture, members: c.members.len().to_i64(), ends_ms: r.ends_ms
+        code: r.code.clone(), server: r.server, name: c.server.name.clone(), picture: c.server.picture, members: people_in(c), ends_ms: r.ends_ms
+        about: c.server.about.clone(), banner: c.server.banner, accent: c.server.accent, asks: c.server.asks && !admits_directly(w, r), question: c.server.question.clone(), must_answer: c.server.must_answer
         maker: if who.is_some() { w.people.get_cloned(r.maker) } else { .None }, inside
     }
 }
@@ -131,21 +132,22 @@ priv fn take(mut w: srv.live.World, who: srv.live.Actor, code: str) -> model.Inv
     let card = look(w, .Some(who.clone()), code)?
     if card.inside { return .In(card.server) }
     let .Some(r) = find_invite(code)? else { fail .Missing }
-    check_door(w, card.server)?
-    let _ = sql"UPDATE invites SET uses = uses + 1 WHERE code = ${card.code}".exec()?
-    // Used up is over, and is forgotten like it.
-    let _ = sql"UPDATE invites SET ends_ms = ${srv.live.now_ms()} WHERE code = ${card.code} AND uses >= uses_most".exec()?
-    w.put_member(card.server, who.user, srv.live.now_ms())?
-    let roles = given_now(w, r)?
-    if !roles.is_empty() && w.member(card.server, who.user) is .Some(m) { w.change_member(card.server, model.Member { roles, ..m })? }
+    if gate(w, card.server, admits_directly(w, r))? == .AsksToJoin { fail .Denied(.AsksFirst) }
+    use_up(r)?
+    admit(mut w, who.user, card.server, given_now(w, r)?)?
     .In(card.server)
 }
 
-/// Whether the server takes in new people at all right now.
-priv fn check_door(w: srv.live.World, server: model.Id<model.Server>) needs { std.sys.Clock } fails { model.Refusal } {
-    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
-    if c.board.safety.closed { fail .Denied(.ServerClosed) }
-    let _ = rights.Gate { joins_paused: c.board.safety.paused_until_ms > srv.live.now_ms() }.check()?
+priv fn use_up(r: InviteRow) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"UPDATE invites SET uses = uses + 1 WHERE code = ${r.code}".exec()?
+    // Used up is over, and is forgotten like it.
+    let _ = sql"UPDATE invites SET ends_ms = ${srv.live.now_ms()} WHERE code = ${r.code} AND uses >= uses_most".exec()?
+}
+
+/// Whoever may answer requests lets people in with a link of theirs too.
+priv fn admits_directly(w: srv.live.World, r: InviteRow) -> bool {
+    let maker = srv.live.seat_of(w, r.maker, r.server) catch { _ => return false }
+    maker.held.has(.ModerateMembers)
 }
 
 /// Refuses roles that this member may not hand out through a link.

@@ -39,6 +39,21 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
             delete_room(mut w, who, room)?
             .Yes(.Done)
         }
+        .AcceptRules { server, rules_ms } => {
+            let _ = srv.live.need_server(w, who, server, .AcceptRules)?
+            let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+            if c.server.rules_ms != rules_ms { fail .Denied(.RulesChanged) }
+            w.put_accepted(server, who.user, true)?
+            .Yes(.Done)
+        }
+        .AskRulesAgain { server } => {
+            let _ = srv.live.need_server(w, who, server, .ManageAsOwner)?
+            let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+            if !c.board.safety.has_rules { fail .Bad { field: .Text, why: .Empty } }
+            w.put_all_accepted(server, false)?
+            w.put_accepted(server, who.user, true)?
+            .Yes(.Done)
+        }
         .Confirm { server, room, warning } => {
             confirm(mut w, who, model.Confirmed { server, room, warning })?
             .Yes(.Done)
@@ -77,9 +92,12 @@ priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, 
 }
 
 priv fn change_server(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Server>, changes: Vec<model.Server.Change>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let _ = srv.live.need_server(w, who, id, .Manage)?
+    let of_owner = changes.any({ x => x is .Asks(_) | .Question { .. } | .Listing(_) })
+    let _ = srv.live.need_server(w, who, id, if of_owner { .ManageAsOwner } else { .Manage })?
     let .Some(c) = w.servers.get_view(id) else { fail .Missing }
     let old = c.server.clone()
+    let old_board = c.board.clone()
+    let board = old_board.clone()
     let s = old.clone()
     for x in changes {
         match x {
@@ -104,9 +122,40 @@ priv fn change_server(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<m
                 }
                 s.greet = room
             }
+            .Rules(text) => {
+                let clean = model.clean_text(text, model.RULES_MOST)?
+                if clean == s.rules { continue }
+                // New rules are there to be accepted, unless somebody switches that off.
+                if s.rules.is_empty() { board.safety.has_rules = true }
+                if clean.is_empty() { board.safety.has_rules = false }
+                s.rules = clean
+                s.rules_ms = srv.live.now_ms()
+            }
+            .MustAccept(on) => {
+                if on && s.rules.is_empty() { fail .Bad { field: .Text, why: .Empty } }
+                board.safety.has_rules = on
+            }
+            .Asks(on) => s.asks = on
+            .Question { text, must_answer } => {
+                if !text.trim().is_empty() { model.check_line(.Text, text, model.QUESTION_MOST)? }
+                s.question = text.trim().clone()
+                s.must_answer = must_answer
+            }
+            .Listing(listing) => {
+                if listing is .Some(l) { check_listing(w, s, l)? }
+                s.listing = listing.clone()
+            }
         }
     }
+    // What strangers read in the directory is never empty, and never about a server for adults.
+    if s.adult { s.listing = .None }
+    if s.listing is .Some(_) && s.about.is_empty() { fail .Bad { field: .Text, why: .Empty } }
     if s != old { w.put_server(s)? }
+    if board != old_board {
+        // Whoever was there before the rules is not held up by them.
+        if board.safety.has_rules { w.put_all_accepted(id, true)? }
+        w.put_board(board)?
+    }
 }
 
 /// The former owner stays a member with their own roles. A timeout of the new one ends, because an

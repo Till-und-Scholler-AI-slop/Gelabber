@@ -1,0 +1,198 @@
+namespace srv.servers
+
+priv fn asks(server: model.Id<model.Server>, code: str, text: str) -> model.Command { .Join(.Ask { server, code: if code.is_empty() { .None } else { .Some(code.clone()) }, text: text.clone() }) }
+
+priv fn set_all(mut s: srv.live.Stage, changes: Vec<model.Server.Change>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let till = s.till.clone()
+    let server = s.server
+    let _ = ask(mut s, till, .Server(.Change { server, changes: changes.clone() }))?
+}
+
+priv fn asked(mut s: srv.live.Stage, who: srv.live.Actor, code: str, text: str) -> model.Id<model.Join> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let server = s.server
+    let .Yes(.Join(.Asked(a))) = ask(mut s, who, asks(server, code, text))? else { fail .Broken }
+    a.id
+}
+
+/// One more person with an account and no server.
+priv fn newcomer(mut s: srv.live.Stage, name: str) -> srv.live.Actor needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let who = srv.live.Actor { user: s.world.new_id(), sign_in: s.world.new_id() }
+    s.world.act<()>(.None) { mut w => w.put_person(model.User { id: who.user, name: name.clone(), username: name.clone() })? }?
+    who
+}
+
+priv const LISTED: model.Listing = model.Listing { tongue: "en", theme: .Gaming, open: true }
+
+test "with approval on, a link leads to a request, which a moderator accepts or declines" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        set_all(mut s, [.Asks(true), .Question { text: "Who sent you?", must_answer: true }])?
+        let code = link(mut s, rafi, model.Invite.Terms { uses: .Some(1) })?
+        let .Yes(.Invite(.Card(card))) = ask(mut s, eva, look_at(code))? else { assert false }
+        assert card.asks && card.question == "Who sent you?" && card.must_answer
+        assert (try ask(mut s, eva, take_it(code))) == .Err(.Denied(.AsksFirst))
+        assert (try ask(mut s, eva, asks(server, code, " "))) == .Err(.Bad { field: .Text, why: .Empty })
+        assert (try ask(mut s, eva, asks(server, "", "Till"))) == .Err(.Missing)
+        let _ = s.heard(till)?
+        let _ = s.heard(rafi)?
+        let id = asked(mut s, eva, code, " Till ")?
+        assert asked(mut s, eva, code, "again")? == id
+        // Only moderators hear of it, with the name of who made the link.
+        assert s.heard(rafi)?.is_empty()
+        let heard = s.heard(till)?
+        assert heard.len() == 1 && heard[0] is .Join(.New(j)) && j.text == "Till" && j.person.id == eva.user && j.invited_by is .Some(u) && u.id == rafi.user
+        assert start_joins(s.world, till)?.open.len() == 1 && start_joins(s.world, rafi)?.open.is_empty() && start_joins(s.world, eva)?.asked.len() == 1
+        assert (try ask(mut s, rafi, .Join(.Accept { id }))) == .Err(.Denied(.Lacks(.ModerateMembers)))
+        assert (try ask(mut s, eva, .Join(.Accept { id }))) == .Err(.Missing)
+        // Declined, they can ask again a week later.
+        assert ask(mut s, till, .Join(.Decline { ids: [id] }))? == .Yes(.Join(.Declined { count: 1 }))
+        assert s.heard(eva)?.any({ e => e is .Join(.Mine(a)) && a.state == .Declined && a.again_ms == srv.live.now_ms() + model.ASK_AGAIN_MS })
+        assert (try ask(mut s, till, .Join(.Accept { id }))) == .Err(.Missing)
+        assert (try ask(mut s, eva, asks(server, code, "please"))) == .Err(.Denied(.AskedAlready { until_ms: srv.live.now_ms() + model.ASK_AGAIN_MS }))
+        wait(model.ASK_AGAIN_MS - HOUR)
+        let later = link(mut s, rafi, model.Invite.Terms { uses: .Some(1) })?
+        wait(HOUR)
+        let second = asked(mut s, eva, later, "please")?
+        // While joins are paused the request waits.
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: model.Safety { paused_until_ms: srv.live.now_ms() + HOUR } })? }?
+        assert (try ask(mut s, till, .Join(.Accept { id: second }))) == .Err(.Denied(.JoinsPaused))
+        wait(HOUR)
+        let _ = s.heard(eva)?
+        assert ask(mut s, till, .Join(.Accept { id: second }))? == .Yes(.Done)
+        assert srv.live.is_member(s.world, eva.user, server)
+        let news = s.heard(eva)?
+        assert news[0] is .Server(.Joined { .. }) && news.any({ e => e is .Join(.Mine(a)) && a.state == .Accepted })
+        // It counted as the one use of the link.
+        let fred = newcomer(mut s, "fred")?
+        assert (try ask(mut s, fred, look_at(later))) == .Err(.Missing)
+        let .Yes(.Join(.Decided { joins, more: false })) = ask(mut s, till, .Join(.Decided { server, before: .None }))? else { assert false }
+        assert joins.len() == 1 && joins[0].state == .Accepted && joins[0].by is .Some(by) && by.id == till.user
+        wait(model.DECIDED_KEPT_MS + 1)
+        tick_joins()?
+        assert ask(mut s, till, .Join(.Decided { server, before: .None }))? == .Yes(.Join(.Decided { joins: [], more: false }))
+    }
+}
+
+test "the link of somebody who may answer requests lets people in at once" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        set_all(mut s, [.Asks(true)])?
+        let code = link(mut s, rafi, model.Invite.Terms {})?
+        let _ = asked(mut s, eva, code, "")?
+        let _ = s.role("Mod", [.ModerateMembers], [rafi.clone()])?
+        assert ask(mut s, eva, look_at(code))? is .Yes(.Invite(.Card(card))) && !card.asks
+        assert ask(mut s, eva, take_it(code))? == .Yes(.Invite(.In(server)))
+        // The open request is done with.
+        assert start_joins(s.world, eva)?.asked.is_empty() && start_joins(s.world, rafi)?.open.is_empty()
+    }
+}
+
+test "a person has at most ten open requests, and takes back their own" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let eva = s.eva.clone()
+        let last = model.Id<model.Join> { n: 0 }
+        let home = s.server
+        for i in 0..model.ASKS_MOST {
+            let .Yes(.Server(.Created(id))) = ask(mut s, till, .Server(.Create { key: "s$i", name: "S$i" }))? else { assert false }
+            s.server = id
+            set_all(mut s, [.Asks(true)])?
+            // Links of the owner let people in at once, so one of a plain member leads to the request.
+            let fred = newcomer(mut s, "fred$i")?
+            s.world.act<()>(.None) { mut w => w.put_member(id, fred.user, srv.live.now_ms())? }?
+            let code = link(mut s, fred, model.Invite.Terms {})?
+            last = asked(mut s, eva, code, "")?
+            wait(HOUR)
+        }
+        s.server = home
+        set_all(mut s, [.Asks(true)])?
+        let rafi = s.rafi.clone()
+        let code = link(mut s, rafi, model.Invite.Terms {})?
+        assert (try asked(mut s, eva, code, "")) == .Err(.Denied(.TooMany))
+        assert (try ask(mut s, rafi, .Join(.Withdraw { id: last }))) == .Err(.Missing)
+        assert ask(mut s, eva, .Join(.Withdraw { id: last }))? == .Yes(.Done)
+        assert s.heard(till)?.any({ e => e is .Join(.Settled { id, .. }) && id == last })
+        let _ = asked(mut s, eva, code, "")?
+    }
+}
+
+test "new members accept the rules they read, and nobody who was there before" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        let text = s.text
+        assert (try set_all(mut s, [.MustAccept(true)])).err() == .Some(.Bad { field: .Text, why: .Empty })
+        wait(5000)
+        set_all(mut s, [.Rules("Be kind")])?
+        let first = srv.live.now_ms()
+        assert (try srv.live.need_room(s.world, rafi, text, .Write(rights.Letter {}))).is_ok()
+        let code = link(mut s, till, model.Invite.Terms {})?
+        let _ = ask(mut s, eva, take_it(code))?
+        assert (try srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))).err() == .Some(.Denied(.Rules))
+        wait(5000)
+        set_all(mut s, [.Rules("Be very kind")])?
+        assert (try ask(mut s, eva, .Server(.AcceptRules { server, rules_ms: first }))) == .Err(.Denied(.RulesChanged))
+        assert ask(mut s, eva, .Server(.AcceptRules { server, rules_ms: first + 5000 }))? == .Yes(.Done)
+        assert (try srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))).is_ok()
+        // The owner asks everybody once more, and is not asked.
+        assert (try ask(mut s, rafi, .Server(.AskRulesAgain { server }))) == .Err(.Denied(.OwnerOnly))
+        let _ = ask(mut s, till, .Server(.AskRulesAgain { server }))?
+        assert (try srv.live.need_room(s.world, rafi, text, .Write(rights.Letter {}))).is_err()
+        assert (try srv.live.need_room(s.world, till, text, .Write(rights.Letter {}))).is_ok()
+        s.world = srv.live.World.open(srv.live.Settings {})?
+        assert (try srv.live.need_room(s.world, rafi, text, .Write(rights.Letter {}))).is_err()
+        set_all(mut s, [.Rules("")])?
+        assert (try srv.live.need_room(s.world, rafi, text, .Write(rights.Letter {}))).is_ok()
+    }
+}
+
+test "the directory shows listed servers to strangers, by size, text, language and theme" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let home = s.server
+        assert (try ask(mut s, eva, .Find(.Find {}))) == .Err(.Missing)
+        s.world.settings.directory = true
+        // The description belongs to the listing, and only the owner lists.
+        assert (try set_all(mut s, [.Listing(.Some(LISTED))])).err() == .Some(.Bad { field: .Text, why: .Empty })
+        set_all(mut s, [.About("Chess and more"), .Listing(.Some(LISTED))])?
+        assert (try set_all(mut s, [.About("")])).err() == .Some(.Bad { field: .Text, why: .Empty })
+        let _ = s.role("Manager", [.ManageServer], [rafi.clone()])?
+        assert (try ask(mut s, rafi, .Server(.Change { server: home, changes: [.Listing(.None)] }))) == .Err(.Denied(.OwnerOnly))
+        let .Yes(.Server(.Created(small))) = ask(mut s, till, .Server(.Create { key: "k", name: "Bach" }))? else { assert false }
+        let _ = ask(mut s, till, .Server(.Change { server: small, changes: [.About("Musik"), .Listing(.Some(model.Listing { tongue: "de", theme: .Music, open: false, tag: "BACH", tag_icon: "🎻" }))] }))?
+        let .Yes(.Found(.Found { servers, all: 2, tongues, themes })) = ask(mut s, eva, .Find(.Find {}))? else { assert false }
+        assert servers[0].server == home && servers[0].members == 2 && !servers[0].asks && servers[1].asks && servers[1].listing.tag == "BACH"
+        assert tongues[0] == 1 && tongues[1] == 1 && themes[0] == 1 && themes[1] == 1
+        assert ask(mut s, eva, .Find(.Find { text: "CHESS" }))? is .Yes(.Found(.Found { all: 1, .. }))
+        let .Yes(.Found(.Found { servers: german, tongues: by_tongue, themes: by_theme, .. })) = ask(mut s, eva, .Find(.Find { tongue: .Some("de") }))? else { assert false }
+        assert german.len() == 1 && german[0].server == small && by_tongue[1] == 1 && by_theme[0] == 0 && by_theme[1] == 1
+        // One is open, the other one wants to be asked.
+        assert (try ask(mut s, eva, .Find(.Join { server: small }))) == .Err(.Denied(.AsksFirst))
+        assert ask(mut s, eva, .Find(.Join { server: home }))? == .Yes(.Found(.In(home)))
+        assert ask(mut s, eva, asks(small, "", "Hello"))? is .Yes(.Join(.Asked(_)))
+        // A server for adults, one that the operator closed or took out is not there.
+        s.world.act<()>(.None) { mut _ => delist(small, .Some(model.Delisted { reason: "Spam", until_ms: srv.live.now_ms() + HOUR }))? }?
+        assert (try ask(mut s, eva, .Find(.Look { server: small }))) == .Err(.Missing)
+        assert ask(mut s, till, .Find(.Standing { server: small }))? is .Yes(.Found(.Standing(.Some(d)))) && d.reason == "Spam"
+        wait(HOUR)
+        assert ask(mut s, eva, .Find(.Look { server: small }))? is .Yes(.Found(.Server(_)))
+        set_all(mut s, [.Adult(true)])?
+        assert (try ask(mut s, eva, .Find(.Look { server: home }))) == .Err(.Missing)
+        assert (try set_all(mut s, [.Listing(.Some(LISTED))])).err() == .Some(.Bad { field: .Room, why: .Wrong })
+        for tag in ["A", "ABCDE", "A-B", ""] { assert (try ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(.Some(model.Listing { tongue: "de", theme: .Music, open: true, tag: tag.clone(), tag_icon: "🎻" }))] }))).is_err() }
+    }
+}

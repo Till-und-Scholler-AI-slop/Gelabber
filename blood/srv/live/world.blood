@@ -13,6 +13,8 @@ pub struct Settings {
     /// A sign-in ends after this long without use.
     idle_ms: i64 = 1_209_600_000
     log: Level = .Info
+    /// People find servers in a public list.
+    directory: bool = false
     /// The addresses of the accounts that may use the operator area, written small.
     operators: Vec<str> = []
     /// None: this server sends no mail.

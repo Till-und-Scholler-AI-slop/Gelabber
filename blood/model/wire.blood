@@ -39,6 +39,8 @@ pub enum Command {
     Account(Account.Command)
     Server(Server.Command)
     Invite(Invite.Command)
+    Join(Join.Command)
+    Find(Found.Command)
     Message(Message.Command)
     File(File.Command)
 }
@@ -48,6 +50,8 @@ pub enum Reply {
     Done
     Server(Server.Reply)
     Invite(Invite.Reply)
+    Join(Join.Reply)
+    Found(Found.Reply)
     Message(Message.Reply)
     File(File.Reply)
 }
@@ -56,6 +60,7 @@ pub enum Reply {
 pub enum Event {
     Account(Account.Event)
     Server(Server.Event)
+    Join(Join.Event)
     Message(Message.Event)
     File(File.Event)
 }
@@ -65,6 +70,9 @@ pub enum Event {
 pub struct Start {
     /// The address of this installation, without a slash at the end. Links to it start with it.
     public: str = ""
+    /// Whether this installation has a public directory of servers.
+    directory: bool = false
+    joins: Join.Start = Join.Start {}
     accounts: Account.Start
     servers: Server.Start
 }
