@@ -498,9 +498,10 @@ pub(super) fn room_content(
 ) -> f32 {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    // `html[data-compact-rooms]`: 16px above and below, cards as high as
+    // `html[data-density="compact"]`: 16px above and below, cards as high as
     // their content.
-    let compact = crate::screens::settings::prefs::get(ui.ctx()).compact_rooms;
+    let density = crate::screens::settings::prefs::get(ui.ctx()).density;
+    let compact = density == crate::screens::settings::prefs::Density::Compact;
     let left = left + 28.0;
     let w = (width - 56.0).max(0.0);
     let mut y = top + if compact { 16.0 } else { 20.0 };

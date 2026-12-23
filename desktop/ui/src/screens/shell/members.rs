@@ -18,6 +18,7 @@ use crate::icons::{self, Icon};
 use crate::server_tag::{self as chip, Chip};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
+use crate::theme::layout::ListSizes;
 use crate::widgets::{AvatarFrame, framed, hairline_h, hairline_v};
 
 struct Entry {
@@ -95,9 +96,9 @@ impl RowText {
         Self { voice, lines_h }
     }
 
-    /// The row: 4px above and below the lines, at least the 42px button.
-    fn row_h(&self) -> f32 {
-        f32::max(4.0 + self.lines_h + 4.0, 42.0)
+    /// The row: the padding above and below the lines, at least the button.
+    fn row_h(&self, sizes: ListSizes) -> f32 {
+        f32::max(self.lines_h + 2.0 * sizes.member_pad, sizes.member)
     }
 }
 
@@ -290,6 +291,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     let list = Rect::from_min_max(pos2(rect.left() + 1.0, rect.top() + 52.0), rect.max);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
+    let sizes = crate::screens::settings::prefs::list_sizes(ui.ctx());
     let heading_style = TextStyle::new(11.0, 650.0, 1.5).tracking(0.6 / 11.0);
     let texts: Vec<Vec<RowText>> = groups
         .iter()
@@ -311,9 +313,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
         + 14.0
         + texts
             .iter()
-            .map(|t| 8.0 + 16.5 + 6.0 + t.iter().map(|x| x.row_h() + 2.0).sum::<f32>())
+            .map(|t| {
+                8.0 + 16.5
+                    + 6.0
+                    + t.iter()
+                        .map(|x| x.row_h(sizes) + sizes.row_gap)
+                        .sum::<f32>()
+            })
             .sum::<f32>()
-        + 18.0 * groups.len().saturating_sub(1) as f32
+        + (2.0 + sizes.group_gap) * groups.len().saturating_sub(1) as f32
         + 16.0;
     egui::ScrollArea::vertical()
         .id_salt(("members-scroll", server))
@@ -348,7 +356,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                 y += block.height() + 14.0;
             }
             for (gi, (label, entries)) in groups.iter().enumerate() {
-                y += if gi == 0 { 8.0 } else { 18.0 - 2.0 };
+                y += if gi == 0 { 8.0 } else { sizes.group_gap };
                 let heading = Block::single(
                     ui,
                     &format!("{} — {}", label, entries.len()).to_uppercase(),
@@ -370,9 +378,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     if e.deactivated {
                         label = format!("{label}, {}", members::deactivated());
                     }
-                    let h = text.row_h();
+                    let h = text.row_h(sizes);
                     let row = Rect::from_min_size(pos2(left, y), Vec2::new(right - left, h));
-                    y += h + 2.0;
+                    y += h + sizes.row_gap;
                     let response = common::click(ui, row, Id::unique(("member-row", server, e.id)));
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone())
@@ -604,6 +612,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::{Entry, RowText, text_width};
+    use crate::theme::layout::COMFORTABLE;
 
     /// GEL-321: the owner's row says so; its crown carries "Inhaber".
     #[test]
@@ -939,7 +948,7 @@ mod tests {
                     );
                     let rows = text.voice.as_ref().map_or(0, |v| v.rows());
                     let voice_h = text.voice.as_ref().map_or(0.0, |v| v.height());
-                    out.push((live, list_w, rows, voice_h, text.row_h()));
+                    out.push((live, list_w, rows, voice_h, text.row_h(COMFORTABLE)));
                 }
             }
         });

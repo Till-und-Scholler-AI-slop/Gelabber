@@ -759,6 +759,54 @@ pub mod layout {
     pub const MEMBERS_WIDTH: f32 = 248.0;
     pub const HEADER_HEIGHT: f32 = 52.0;
     pub const DOCK_HEIGHT: f32 = 56.0;
+
+    /// Row heights and gaps of the server rail, the channel list and the
+    /// member list in one step of "Dichte" (GEL-236; `html[data-density]`).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct ListSizes {
+        /// `--lr-rail-gap`: between two tiles of the rail.
+        pub rail_gap: f32,
+        /// `--lr-list-row`: a channel, a category or a heading.
+        pub row: f32,
+        /// `--lr-list-row-gap`: under a channel or a member.
+        pub row_gap: f32,
+        /// `--lr-list-person`: someone in a voice channel.
+        pub person: f32,
+        /// `--lr-list-member`: at least, with `member_pad` above and below.
+        pub member: f32,
+        /// `--lr-list-member-pad`.
+        pub member_pad: f32,
+        /// `--lr-list-group-gap`: above a heading of the member list.
+        pub group_gap: f32,
+    }
+
+    pub const COMPACT: ListSizes = ListSizes {
+        rail_gap: 12.0,
+        row: 30.0,
+        row_gap: 0.0,
+        person: 24.0,
+        member: 38.0,
+        member_pad: 2.0,
+        group_gap: 12.0,
+    };
+    pub const COMFORTABLE: ListSizes = ListSizes {
+        rail_gap: 16.0,
+        row: 34.0,
+        row_gap: 2.0,
+        person: 28.0,
+        member: 42.0,
+        member_pad: 4.0,
+        group_gap: 16.0,
+    };
+    pub const SPACIOUS: ListSizes = ListSizes {
+        rail_gap: 20.0,
+        row: 38.0,
+        row_gap: 4.0,
+        person: 32.0,
+        member: 46.0,
+        member_pad: 6.0,
+        group_gap: 20.0,
+    };
 }
 
 /// `--lr-dur-*` in seconds and the press scale.

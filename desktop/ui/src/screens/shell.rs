@@ -48,6 +48,8 @@ pub(crate) mod server_profile;
 mod state;
 pub(crate) mod status_editor;
 #[cfg(test)]
+mod tests_density;
+#[cfg(test)]
 mod tests_events;
 #[cfg(test)]
 mod tests_groups;

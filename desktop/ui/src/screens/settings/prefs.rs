@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::app_icon::AppIcon;
+use crate::theme::layout::{self, ListSizes};
 
 /// `UI_SCALES` of interface/preferences.ts: the text sizes, smallest
 /// first. The stored keys of 100, 112.5 and 125 % are their old names.
@@ -223,6 +224,57 @@ impl Motion {
     }
 }
 
+/// "Dichte" (GEL-236): how tight the server rail, the channel list and the
+/// member list are drawn. `Compact` tightens the voice channel view too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Density {
+    Compact,
+    #[default]
+    Comfortable,
+    Spacious,
+}
+
+impl Density {
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Comfortable, Self::Spacious];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => gelabber_i18n::settings::appearance_density_compact(),
+            Self::Comfortable => gelabber_i18n::settings::appearance_density_comfortable(),
+            Self::Spacious => gelabber_i18n::settings::appearance_density_spacious(),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Comfortable => "comfortable",
+            Self::Spacious => "spacious",
+        }
+    }
+
+    pub fn sizes(self) -> ListSizes {
+        match self {
+            Self::Compact => layout::COMPACT,
+            Self::Comfortable => layout::COMFORTABLE,
+            Self::Spacious => layout::SPACIOUS,
+        }
+    }
+
+    /// The stored choice. Up to v0.30 it was the switch `compactRooms`, for
+    /// the voice channel view only.
+    fn stored(v: &Value) -> Self {
+        match v.get("density").and_then(Value::as_str) {
+            Some(key) => Self::ALL
+                .into_iter()
+                .find(|step| step.key() == key)
+                .unwrap_or_default(),
+            None if v.get("compactRooms") == Some(&Value::Bool(true)) => Self::Compact,
+            None => Self::Comfortable,
+        }
+    }
+}
+
 /// "Nachrichtenanzeige" (GEL-240): how a conversation's messages stand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MessageDisplay {
@@ -330,7 +382,7 @@ pub struct Prefs {
     pub ui_scale: UiScale,
     pub message_display: MessageDisplay,
     pub message_scale: MessageScale,
-    pub compact_rooms: bool,
+    pub density: Density,
     /// A full voice channel's people show with their names in the channel
     /// list, not as one row of avatars (GEL-165).
     pub participant_names: bool,
@@ -475,7 +527,7 @@ impl Default for Prefs {
             ui_scale: UiScale::Compact,
             message_display: MessageDisplay::Cozy,
             message_scale: MessageScale::Percent100,
-            compact_rooms: false,
+            density: Density::Comfortable,
             participant_names: false,
             motion: Motion::System,
             app_icon: AppIcon::Amber,
@@ -633,7 +685,7 @@ impl Prefs {
             ui_scale: UiScale::parse(&s("uiScale", "compact")),
             message_display: MessageDisplay::parse(&s("messageDisplay", "")),
             message_scale: MessageScale::parse(&s("messageScale", "")),
-            compact_rooms: b("compactRooms", d.compact_rooms),
+            density: Density::stored(v),
             participant_names: b("participantNames", d.participant_names),
             motion: Motion::stored(v),
             app_icon: AppIcon::parse(&s("appIcon", "")),
@@ -782,7 +834,9 @@ impl Prefs {
         put("uiScale", json!(self.ui_scale.key()));
         put("messageDisplay", json!(self.message_display.key()));
         put("messageScale", json!(self.message_scale.key()));
-        put("compactRooms", json!(self.compact_rooms));
+        put("density", json!(self.density.key()));
+        // For an app up to v0.30 on this device (remove in v0.33).
+        put("compactRooms", json!(self.density == Density::Compact));
         put("participantNames", json!(self.participant_names));
         put("motion", json!(self.motion.key()));
         // For an app up to v0.30 on this device (remove in v0.33).
@@ -937,6 +991,12 @@ pub fn motion(ctx: &Context) -> Motion {
 /// [`Prefs::app_icon`] alone: the platform asks in every pass.
 pub fn app_icon(ctx: &Context) -> AppIcon {
     shared(ctx).lock().app_icon
+}
+
+/// What the server rail, the channel list and the member list measure in
+/// the chosen [`Prefs::density`].
+pub fn list_sizes(ctx: &Context) -> ListSizes {
+    shared(ctx).lock().density.sizes()
 }
 
 /// Changes and stores them (`patch`), and applies what affects the whole
@@ -1449,6 +1509,30 @@ mod tests {
             let written = p.to_json();
             assert_eq!(written["reducedMotion"], json!(switch), "{stored}");
             assert_eq!(Prefs::from_json(&written).motion, motion, "{stored}");
+        }
+    }
+
+    /// GEL-236: the switch of v0.30 and before is taken over, and what is
+    /// stored still tells such an app the same.
+    #[test]
+    fn the_density_takes_over_the_older_switch() {
+        for (stored, density, switch) in [
+            (json!({}), Density::Comfortable, false),
+            (json!({"compactRooms": false}), Density::Comfortable, false),
+            (json!({"compactRooms": true}), Density::Compact, true),
+            (json!({"density": "compact"}), Density::Compact, true),
+            (json!({"density": "tiny"}), Density::Comfortable, false),
+            (
+                json!({"density": "spacious", "compactRooms": true}),
+                Density::Spacious,
+                false,
+            ),
+        ] {
+            let p = Prefs::from_json(&stored);
+            assert_eq!(p.density, density, "{stored}");
+            let written = p.to_json();
+            assert_eq!(written["compactRooms"], json!(switch), "{stored}");
+            assert_eq!(Prefs::from_json(&written).density, density, "{stored}");
         }
     }
 

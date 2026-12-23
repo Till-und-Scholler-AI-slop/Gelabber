@@ -126,9 +126,12 @@ crate::strings! {
     appearance_message_scale_hint = "Gilt nur für den Text der Nachrichten, zusätzlich zur Textgröße der Oberfläche."
         | "Applies only to the text of messages, on top of the interface’s text size.";
     appearance_scale_87 = "87,5 %" | "87.5%";
-    appearance_compact_rooms = "Kompakte Sprachkanäle" | "Compact voice channels";
-    appearance_compact_rooms_hint = "Kleinere Avatare und weniger Abstand."
-        | "Smaller avatars and less spacing.";
+    appearance_density = "Dichte" | "Density";
+    appearance_density_hint = "Zeilenhöhe und Abstände der Server-, Kanal- und Mitgliederliste. „Kompakt“ macht auch Sprachkanäle enger."
+        | "Row height and spacing of the server, channel and member lists. “Compact” also tightens voice channels.";
+    appearance_density_compact = "Kompakt" | "Compact";
+    appearance_density_comfortable = "Komfortabel" | "Comfortable";
+    appearance_density_spacious = "Geräumig" | "Spacious";
     appearance_participant_names = "Teilnehmernamen immer anzeigen" | "Always show participant names";
     appearance_participant_names_hint = "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare."
         | "Otherwise the channel list shows only avatars once a voice channel has 9 people.";
