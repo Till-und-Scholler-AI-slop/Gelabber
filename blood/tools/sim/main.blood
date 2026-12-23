@@ -1,0 +1,28 @@
+namespace tools.sim
+
+fn number(args: Vec<str>, i: u64, other: u64) -> u64 { if i < args.len() { std.num.parse_u64(args[i]) ?? other } else { other } }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let from = number(args, 0, 0)
+        let count = number(args, 1, 1)
+        let length = number(args, 2, 200)
+        let bad: u64 = 0
+        let all: Map<str, u64> = Map.new()
+        for seed in from..from + count {
+            let r = sim.live(seed, sim.plan(seed, length, sim.DEVICES))
+            r.seen.for_each { k, n => all.insert(k.clone(), (all.lookup(k) ?? 0) + n) }
+            if count == 1 { for line in r.story { say(line) } }
+            if r.bad.is_empty() { continue }
+            bad += 1
+            say("seed $seed fails: ${r.bad[0]}")
+            let deeds = sim.shrink(seed, sim.plan(seed, length, sim.DEVICES), 300)
+            say("${deeds.len()} deeds are enough:\n${sim.live(seed, deeds).words()}\n")
+        }
+        say("${count - bad} of $count seeds pass. $all")
+        if bad == 0 { 0 } else { 1 }
+    }
+}
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }

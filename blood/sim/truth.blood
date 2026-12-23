@@ -1,0 +1,150 @@
+/// What must hold whenever everybody has come to rest. Little of it knows a subject: a client that
+/// lived through everything has to show the same as one that starts now, and a server that ran
+/// for long the same as one that reads its database afresh.
+namespace sim
+
+/// Brings the town to rest and checks everything.
+fn look(mut t: Town, mut e: edge.Edge) needs { Works, Fate } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+    if !rest(mut t, mut e)? { return }
+    count(mut t.report.seen, "looks")
+    check_store(mut t)?
+    check_memory(mut t, e)?
+    for i in 0..t.devices.len() {
+        if t.devices[i].app.s.core.session is .In { check_device(mut t, mut e, i)? }
+        if !t.report.bad.is_empty() { return }
+    }
+    std.sim.Env.set_net_faults(weather(t.weather))
+}
+
+@derive(sql.Row)
+struct Kept { id: model.Id<model.Message>, text: str }
+
+fn kept(room: model.Id<model.Room>) -> Vec<Kept> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, text FROM messages WHERE room = $room ORDER BY room, pos".query_as<Kept>()?
+}
+
+fn check_store(mut t: Town) needs { sql.Db, sql.sqlite.Sqlite } fails { sql.Error } {
+    let sound = sql.sqlite.Sqlite.pragma_str("integrity_check")?
+    if sound != "ok" { t.report.bad.push("the database is damaged: $sound") }
+    let there: Set<model.Id<model.Message>> = Set.new()
+    for id in sql"SELECT id FROM messages".query_as<Only>()? { let _ = there.insert(id.id) }
+    for id in t.ledger.confirmed.items_view() {
+        if !there.contains(id) && !t.ledger.doomed.contains(id) { t.report.bad.push("message ${id.n} was confirmed and is lost") }
+    }
+}
+
+@derive(sql.Row)
+struct Only { id: model.Id<model.Message> }
+
+/// What the server holds in memory against what it would read now.
+fn check_memory(mut t: Town, e: edge.Edge) needs { sql.Db } fails { sql.Error } {
+    let fresh = srv.live.World.open(srv.live.Settings {})?
+    let live = e.app.world
+    if std.text.show(sorted(live.people.values_view().to_vec(), { u => u.id.n })) != std.text.show(sorted(fresh.people.values_view().to_vec(), { u => u.id.n })) { t.report.bad.push("the server remembers other people than its database") }
+    if std.text.show(sorted(live.rooms.values_view().to_vec(), { r => r.id.n })) != std.text.show(sorted(fresh.rooms.values_view().to_vec(), { r => r.id.n })) { t.report.bad.push("the server remembers other rooms than its database") }
+    if live.servers.len() != fresh.servers.len() { t.report.bad.push("the server remembers other servers than its database") }
+    for c in fresh.servers.values_view() {
+        let .Some(l) = live.servers.get_view(c.server.id) else { continue }
+        let same = l.server == c.server && l.members.len() == c.members.len() && c.members.keys_view().all({ u => l.members.lookup(u) == c.members.lookup(u) })
+        if !same { t.report.bad.push("the server remembers ${c.server.name} otherwise than its database") }
+    }
+}
+
+fn sorted<T: std.Storable>(move all: Vec<T>, key: T -> i64) -> Vec<T> {
+    all.sort_by({ a, b => key(a).cmp(key(b)) })
+    all
+}
+
+/// Holds a device against its twin: a client of the same person that starts now.
+fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
+    let me = who(t, i)
+    t.devices[i].calm(srv.live.now_ms())
+    let b = app.base.Begin { now_ms: srv.live.now_ms(), seed: t.devices[i].begin.seed + 1000, ..t.devices[i].begin.clone() }
+    let at = t.devices.len()
+    t.devices.push_linear(Device.new(t.devices[i].owner, PORT, t.devices[i].token, b))
+    let _ = rest(mut t, mut e)?
+    compare_core(mut t, i, at)
+    let hidden = t.devices[i].app.s.servers.hidden
+    t.devices[at].app.s.servers.hidden = hidden
+    for r in t.devices[at].app.s.core.rooms.clone() {
+        if !t.report.bad.is_empty() { break }
+        if !(r.kind is .Text) { continue }
+        for d in [i, at] { t.devices[d].show(srv.live.now_ms(), r.id) }
+        if !rest(mut t, mut e)? { break }
+        for d in [i, at] { t.devices[d].to_newest(srv.live.now_ms()) }
+        if !rest(mut t, mut e)? { break }
+        compare_history(mut t, i, r)?
+        compare_screens(mut t, i, at, r.name)
+    }
+    for n in t.devices[i].app.screen.root.unnamed() { t.report.bad.push("$me shows a control without a name: $n") }
+    let twin: Option<Device> = (try t.devices.pop_linear()).ok()
+    match move twin { .Some(d) => d.close(), .None => {} }
+}
+
+/// The same people, servers, rooms and members.
+fn compare_core(mut t: Town, i: u64, at: u64) {
+    let me = who(t, i)
+    let bad: Vec<str> = []
+    let a = t.devices[i].app.s.core
+    let b = t.devices[at].app.s.core
+    if !(b.session is .In) { bad.push("$me is signed in, and a new start is not") }
+    if std.text.show(a.servers) != std.text.show(b.servers) { bad.push("$me has the servers ${a.servers} and would have ${b.servers}") }
+    let (mine, fresh) = (sorted(a.rooms.clone(), { r => r.id.n }), sorted(b.rooms.clone(), { r => r.id.n }))
+    if std.text.show(mine) != std.text.show(fresh) { bad.push("$me has the rooms $mine and would have $fresh") }
+    for u in b.people.values_view() { if a.people.lookup(u.id) != .Some(u.clone()) { bad.push("$me knows ${a.people.lookup(u.id)} and would know $u") } }
+    for s in b.servers {
+        let (mine, fresh) = (sorted(a.members.lookup(s.id) ?? [], { u => u.n }), sorted(b.members.lookup(s.id) ?? [], { u => u.n }))
+        if mine != fresh { bad.push("$me sees the members $mine of ${s.name} and would see $fresh") }
+    }
+    for b in bad { t.report.bad.push(b.clone()) }
+}
+
+/// The messages a device has of a room are a piece of what the server keeps, without a hole.
+fn compare_history(mut t: Town, i: u64, r: model.Room) needs { sql.Db } fails { sql.Error } {
+    let .Some(h) = t.devices[i].app.s.core.histories.get_view(r.id) else {
+        t.report.bad.push("${who(t, i)} has nothing of ${r.name}")
+        return
+    }
+    let truth = kept(r.id)?
+    let mine: Vec<str> = []
+    for e in h.rows { mine.push("${e.message.id.n} ${e.message.text}") }
+    let all: Vec<str> = []
+    for k in truth { all.push("${k.id.n} ${k.text}") }
+    let first: u64 = if mine.is_empty() { all.len() } else { all.find_index({ x => x == mine[0] }) ?? 0 }
+    let piece = all.slice(first, all.len())
+    if mine != piece { t.report.bad.push("${who(t, i)} has in ${r.name}\n    ${std.text.join(mine, "\n    ")}\n  and the server\n    ${std.text.join(piece, "\n    ")}") }
+    if h.newer || h.older != (first > 0) { t.report.bad.push("${who(t, i)} is wrong about what more there is in ${r.name}") }
+}
+
+fn compare_screens(mut t: Town, i: u64, at: u64, room: str) {
+    let (mine, fresh) = (Page.of(t.devices[i].app.screen.root), Page.of(t.devices[at].app.screen.root))
+    let me = who(t, i)
+    if mine.frame != fresh.frame { t.report.bad.push("$me shows in $room\n    ${std.text.join(mine.frame, " | ")}\n  and a new start\n    ${std.text.join(fresh.frame, " | ")}") }
+    // The first message of a page always stands under its author's name.
+    let n = std.num.min(mine.rows.len(), fresh.rows.len())
+    let (a, b) = (mine.rows.slice(mine.rows.len() - n, mine.rows.len()), fresh.rows.slice(fresh.rows.len() - n, fresh.rows.len()))
+    for k in 1..n {
+        count(mut t.report.seen, "messages compared")
+        if a[k] != b[k] { t.report.bad.push("$me shows in $room\n    ${a[k]}\n  and a new start\n    ${b[k]}") }
+    }
+}
+
+/// What a screen says, without what a person is in the middle of.
+struct Page { frame: Vec<str> = [], rows: Vec<str> = [] }
+
+fn Page.of(root: view.Node) -> Page {
+    let p = Page {}
+    p.read(root, false)
+    p
+}
+
+fn Page.read(mut p: Page, n: view.Node, feed: bool) {
+    if n.kind is .Form | .Dialog | .Menu | .Status | .Alert { return }
+    if n.kind is .Article {
+        // One that waits or was refused is only on this device.
+        if !n.has(view.BUSY) && n.count(.Alert) == 0 { p.rows.push(n.words()) }
+        return
+    }
+    if n.kind is .Run && !feed { p.frame.push(n.text.clone()) }
+    for kid in n.kids { p.read(kid, feed || n.kind is .Feed) }
+}

@@ -1,0 +1,41 @@
+/// Cuts a failing list of deeds down to those that matter.
+namespace sim
+
+/// The kind of a failure: its first words without names and numbers, so that cutting does not wander off to another one.
+fn kind_of(r: Report) -> str {
+    if r.bad.is_empty() { return "" }
+    let out = ""
+    for w in r.bad[0].lines()[0].split(" ") {
+        let c: u8 = if w.is_empty() { 0 } else { w.byte(0) }
+        if out.len() < 40 && c >= 'a' && c <= 'z' && !w.contains("/") { out.push("$w ") }
+    }
+    out
+}
+
+/// Leaves out pieces of ever smaller size as long as `fails` says yes, asking it at most `most` times.
+pub fn cut_down<T: std.Storable + std.Clone>(move all: Vec<T>, most: u64, fails_with: Vec<T> -> bool) -> Vec<T> {
+    let asked: u64 = 0
+    let size = std.num.max(all.len() / 2, 1)
+    while asked < most {
+        let at: u64 = 0
+        let cut = false
+        while at < all.len() && asked < most {
+            let less = all.slice(0, at)
+            less.append_cloned(all.slice(std.num.min(at + size, all.len()), all.len()))
+            asked += 1
+            if fails_with(less) {
+                all = move less
+                cut = true
+            } else { at += size }
+        }
+        if size == 1 && !cut { break }
+        size = std.num.max(size / 2, 1)
+    }
+    all
+}
+
+/// The few deeds that still lead to the same failure.
+pub fn shrink(seed: u64, move deeds: Vec<Deed>, most: u64) -> Vec<Deed> needs { std.sys.Fs, std.sys.Clock } {
+    let kind = kind_of(live(seed, deeds))
+    cut_down(move deeds, most) { less => kind_of(live(seed, less)) == kind }
+}

@@ -1,0 +1,311 @@
+/// One device of a person: the real client, and a host made of values around it. It carries out
+/// every `Fx` over the simulated network, as the browser and the window do over the real one.
+namespace sim
+
+/// What a device needs from the outside.
+pub bundle Air = { std.sys.Net, std.sys.Clock }
+
+priv struct Alarm { tag: str, at_ms: i64 }
+
+/// A request on its way. `file` names the picked file that it sends.
+priv linear struct Errand { tag: str, file: str, wire: edge.client.Wire }
+
+pub struct Pick { name: str, mime: str, bytes: Vec<u8> }
+
+/// Every text between a device and the server, for those who check what goes over the line.
+@derive(Eq, Show)
+pub enum Said {
+    Asked(model.Command)
+    Heard(model.FromServer)
+}
+
+pub linear struct Device {
+    owner: str
+    port: u16
+    app: app.shell.App
+    /// How the app starts. `saved` grows with what it keeps.
+    begin: app.base.Begin
+    /// The session cookie.
+    token: str
+    priv line: Option<edge.client.Wire>
+    /// The server agreed to the WebSocket.
+    priv stands: bool
+    priv errands: Vec<Errand>
+    priv alarms: Vec<Alarm>
+    priv inputs: Vec<app.base.Input>
+    files: Map<str, Pick>
+    priv named: u64
+    /// No packet gets through, and the device knows.
+    tunnel: bool
+    said: Vec<Said>
+    /// What must never happen on a line.
+    faults: Vec<str>
+    reloads: u64
+}
+
+pub fn Device.new(owner: str, port: u16, token: str, b: app.base.Begin) -> Device {
+    Device {
+        owner: owner.clone(), port, app: app.shell.App.begin(b), begin: b.clone(), token: token.clone(), line: .None, stands: false, errands: Vec.new_linear<Errand>(), alarms: [], inputs: []
+        files: Map.new(), named: 0, tunnel: false, said: [], faults: [], reloads: 0
+    }
+}
+
+pub fn Device.close(move d: Device) needs { std.sys.Net } {
+    let Device { line, errands, .. } = move d
+    hang_up(move line)
+    errands.drain_with { move e => end_errand(move e) }
+}
+
+priv fn hang_up(move line: Option<edge.client.Wire>) needs { std.sys.Net } { match move line { .Some(w) => w.close(), .None => {} } }
+
+priv fn end_errand(move e: Errand) needs { std.sys.Net } {
+    let Errand { wire, .. } = move e
+    wire.close()
+}
+
+/// The program starts anew, as after closing it or loading the page again.
+pub fn Device.restart(mut d: Device, now: i64) needs { std.sys.Net } {
+    hang_up(std.mem.replace(mut d.line, .None))
+    d.take_errands().drain_with { move e => end_errand(move e) }
+    d.stands = false
+    d.alarms.clear()
+    d.inputs.clear()
+    d.files = Map.new()
+    d.begin.now_ms = now
+    d.begin.seed += 1
+    d.reloads += 1
+    d.app = app.shell.App.begin(d.begin)
+}
+
+/// Nothing hangs in the place it goes to.
+priv fn Device.put_line(mut d: Device, move w: edge.client.Wire) needs { std.sys.Net } { hang_up(std.mem.replace(mut d.line, .Some(move w))) }
+
+priv fn Device.take_errands(mut d: Device) -> Vec<Errand> { std.mem.replace(mut d.errands, Vec.new_linear<Errand>()) }
+
+/// Drives into a tunnel or out of it.
+pub fn Device.drive(mut d: Device, tunnel: bool) needs { std.sys.Net } {
+    if d.tunnel == tunnel { return }
+    d.tunnel = tunnel
+    if tunnel { d.cut() }
+    d.inputs.push(.Network { up: !tunnel })
+}
+
+/// Every connection of the device breaks.
+pub fn Device.cut(mut d: Device) needs { std.sys.Net } {
+    if d.line is .Some(_) { d.inputs.push(.Closed) }
+    hang_up(std.mem.replace(mut d.line, .None))
+    d.stands = false
+    d.take_errands().drain_with { move e =>
+        d.inputs.push(.Http { tag: e.tag.clone(), status: 0, body: "" })
+        end_errand(move e)
+    }
+}
+
+/// Everything that is due now. True if something happened.
+pub fn Device.step(mut d: Device, now: i64) -> bool needs { Air } {
+    let busy = false
+    d.carry_out(now)
+    d.pump()
+    for a in std.mem.replace(mut d.alarms, []) {
+        if a.at_ms <= now { d.inputs.push(.Timer { tag: a.tag.clone() }) } else { d.alarms.push(a.clone()) }
+    }
+    while !d.inputs.is_empty() {
+        for i in std.mem.replace(mut d.inputs, []) {
+            busy = true
+            d.app.input(now, i.clone())
+            d.carry_out(now)
+        }
+    }
+    busy
+}
+
+/// Something is on its way, or will be without anybody doing something.
+pub fn Device.is_busy(d: Device) -> bool {
+    let l = d.app.s.core.link
+    if !d.inputs.is_empty() || d.errands.len() > 0 || !l.asked.is_empty() { return true }
+    !(l.phase is .Live | .SignedOut | .Outdated | .Off)
+}
+
+/// The answer to something may come at any moment.
+pub fn Device.listens(d: Device) -> bool {
+    if !d.inputs.is_empty() || d.errands.len() > 0 { return true }
+    d.line is .Some(_) && (!d.stands || !(d.app.s.core.link.phase is .Live) || !d.app.s.core.link.asked.is_empty())
+}
+
+/// When the next alarm goes off.
+pub fn Device.next_ms(d: Device) -> Option<i64> {
+    let next: Option<i64> = .None
+    for a in d.alarms { next = .Some(std.num.min(next ?? a.at_ms, a.at_ms)) }
+    next
+}
+
+/// Does something to the node `id`. False if nothing there reacts to it.
+pub fn Device.act(mut d: Device, now: i64, id: u32, e: view.Event, text: str) -> bool needs { Air } {
+    let done = d.app.act(now, id, e, text)
+    d.carry_out(now)
+    done
+}
+
+/// Puts files into the hands of the client, as a picker or a drop does.
+pub fn Device.pick(mut d: Device, files: Vec<Pick>) -> str {
+    let list: Vec<app.base.Picked> = []
+    for f in files {
+        d.named += 1
+        let file = "f${d.named}"
+        d.files.insert(file.clone(), f.clone())
+        list.push(app.base.Picked { file, name: f.name.clone(), size: f.bytes.len().to_i64(), mime: f.mime.clone() })
+    }
+    std.json.encode<Vec<app.base.Picked>>(list)
+}
+
+priv fn Device.pump(mut d: Device) needs { std.sys.Net } {
+    let over = false
+    if d.line is .Some(_) {
+        let w = match std.mem.replace(mut d.line, .None) { .Some(w) => move w, .None => return }
+        w.pump()
+        if !d.stands && w.talk.answer() is .Some(a) {
+            // A server that refuses the socket closes the connection, which the client hears.
+            if a.status == 101 {
+                d.stands = true
+                d.inputs.push(.Opened)
+            }
+        }
+        if d.stands {
+            while w.talk.hear() is .Some(text) {
+                let got = try std.json.decode<model.FromServer>(text)
+                match move got {
+                    .Ok(m) => d.said.push(.Heard(move m))
+                    .Err(_) => d.faults.push("not of the protocol: $text")
+                }
+                d.inputs.push(.Text { text: move text })
+            }
+        }
+        over = w.talk.over
+        d.put_line(move w)
+    }
+    if over {
+        hang_up(std.mem.replace(mut d.line, .None))
+        d.stands = false
+        d.inputs.push(.Closed)
+    }
+    d.take_errands().drain_with { move e =>
+        e.wire.pump()
+        if e.wire.talk.answer() is .Some(a) {
+            let set = a.field("Set-Cookie")
+            if set.starts_with("sid=") { d.token = a.token() }
+            if a.status >= 500 { d.faults.push("${e.tag} was answered with ${a.status}") }
+            d.inputs.push(.Http { tag: e.tag.clone(), status: a.status.to_i64(), body: a.text() })
+            end_errand(move e)
+        } else if e.wire.talk.over {
+            d.inputs.push(.Http { tag: e.tag.clone(), status: 0, body: "" })
+            end_errand(move e)
+        } else { d.errands.push_linear(move e) }
+    }
+}
+
+priv fn Device.carry_out(mut d: Device, now: i64) needs { Air } { for f in d.app.effects() { d.perform(now, f.clone()) } }
+
+priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air } {
+    match move f {
+        .Open => {
+            hang_up(std.mem.replace(mut d.line, .None))
+            d.stands = false
+            let got: Option<edge.client.Wire> = if d.tunnel { .None } else { (try edge.client.Wire.connect(d.port)).ok() }
+            match move got {
+                .Some(w) => {
+                    w.talk.upgrade(d.token, "")
+                    d.put_line(move w)
+                }
+                .None => d.inputs.push(.Closed)
+            }
+        }
+        .Say { text } => {
+            if (try std.json.decode<model.FromClient>(text)) is .Ok(.Ask { command, .. }) { d.said.push(.Asked(command.clone())) }
+            match std.mem.replace(mut d.line, .None) {
+                .Some(w) => {
+                    w.talk.say(text)
+                    d.put_line(move w)
+                }
+                .None => {}
+            }
+        }
+        .Hang => {
+            hang_up(std.mem.replace(mut d.line, .None))
+            d.stands = false
+        }
+        .Http { tag, method, path, body } => d.send(tag, "", method, path, "Content-Type: application/json\r\n", std.bytes.of_str(body))
+        .Upload { tag, file, path } => {
+            let .Some(p) = d.files.get_cloned(file) else {
+                d.faults.push("an upload of a file nobody picked")
+                return
+            }
+            d.inputs.push(.Progress { tag: tag.clone(), sent: (p.bytes.len() / 2).to_i64() })
+            d.send(tag, file, "POST", path, "Content-Type: ${p.mime}\r\n", p.bytes)
+        }
+        .Forget { file } => {
+            let _ = d.files.remove(file)
+            d.take_errands().drain_with { move e => if e.file == file { end_errand(move e) } else { d.errands.push_linear(move e) } }
+        }
+        .After { tag, ms } => {
+            d.alarms.retain { a => a.tag != tag }
+            d.alarms.push(Alarm { tag: move tag, at_ms: now + ms })
+        }
+        .Save { key, value } => d.keep(key, value)
+        .Reload => d.restart(now)
+        // What only a real screen can do.
+        _ => {}
+    }
+}
+
+/// What the device still knows after a restart.
+pub fn Device.keep(mut d: Device, key: str, value: str) {
+    d.begin.saved.retain { s => s.key != key }
+    d.begin.saved.push(app.base.Saved { key: key.clone(), value: value.clone() })
+}
+
+priv fn Device.send(mut d: Device, tag: str, file: str, method: str, path: str, extra: str, body: [u8]) needs { std.sys.Net } {
+    let got: Option<edge.client.Wire> = if d.tunnel { .None } else { (try edge.client.Wire.connect(d.port)).ok() }
+    match move got {
+        .Some(w) => {
+            w.talk.request(method, path, d.token, extra, body)
+            d.errands.push_linear(Errand { tag: tag.clone(), file: file.clone(), wire: move w })
+        }
+        .None => d.inputs.push(.Http { tag: tag.clone(), status: 0, body: "" })
+    }
+}
+
+/// The host tells the client something, at the next step.
+pub fn Device.tell(mut d: Device, move i: app.base.Input) { d.inputs.push(move i) }
+
+/// Closes every menu and dialog and stops editing.
+pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
+    for _ in 0..12 {
+        let all: Vec<Chance> = []
+        chances(front(d.app.screen.root), mut all)
+        let .Some(c) = all.find({ c => c.event is .Dismiss | .Cancel }) else { return }
+        let _ = d.act(now, c.id, c.event, "")
+    }
+    d.faults.push("a dialog cannot be closed")
+}
+
+/// Opens a room, as a click in the list does.
+pub fn Device.show(mut d: Device, now: i64, room: model.Id<model.Room>) needs { Air } {
+    d.app.s.core.open_room(room)
+    // The client hears of it with the next thing that happens.
+    d.app.input(now, .Timer { tag: "sim" })
+    d.carry_out(now)
+}
+
+pub fn Device.to_newest(mut d: Device, now: i64) needs { Air } {
+    let id = with_look(d.app.screen.root, "to-newest")
+    if id != 0 { let _ = d.act(now, id, .Press, "") }
+}
+
+priv fn with_look(n: view.Node, look: str) -> u32 {
+    if n.look == look { return n.id }
+    for kid in n.kids {
+        let id = with_look(kid, look)
+        if id != 0 { return id }
+    }
+    0
+}

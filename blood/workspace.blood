@@ -3,8 +3,8 @@ Workspace {
         "model", "rights", "mark", "lang"
         "store", "jobs", "edge", "edge/client", "srv/*"
         "view", "kit", "app/*", "host/*"
-        "opus", "dsp", "sfu", "call", "media/*"
-        "tools/progress", "tools/testkit", "tools/shot", "tools/ride", "tools/site", "tools/demo"
+        "opus", "dsp", "sfu", "call", "media/*", "sim"
+        "tools/progress", "tools/sim", "tools/testkit", "tools/shot", "tools/ride", "tools/site", "tools/demo"
         "third/quic", "third/h3", "third/abi"
         "third/ui", "third/ui/app", "third/ui/authority", "third/ui/desktop", "third/ui/doc", "third/ui/handoff", "third/ui/render_plan", "third/ui/tokens"
     ]

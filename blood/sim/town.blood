@@ -1,0 +1,268 @@
+/// The town: one server, a few people and their devices, and everything that happens to them.
+namespace sim
+
+/// 2026-12-23, 14:20 in Germany.
+pub const START_MS: i64 = 1_798_032_000_000
+const PORT: u16 = 4000
+const MS: u64 = 1_000_000
+/// After this long in peace everybody has everything, or never will.
+const REST_MS: i64 = 120_000
+
+pub bundle Works = { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs }
+pub bundle Fate = { std.sim.NetCtrl, std.sim.TapeCtrl, std.sim.ClockCtrl, std.sim.Disk }
+layer Sims = { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk }
+layer Machine = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline }
+
+/// What came of a run.
+pub struct Report {
+    /// What must not happen and did. Empty when all is well.
+    bad: Vec<str>
+    /// One line per deed.
+    story: Vec<str>
+    /// A sum over everything that went over every line. The same seed gives the same one.
+    trace: u64
+    /// How often each thing happened, so that a run cannot be empty without anybody noticing.
+    seen: Map<str, u64>
+}
+
+/// What went wrong, after the last deeds before it. Empty when all is well.
+pub fn Report.words(r: Report) -> str {
+    if r.bad.is_empty() { return "" }
+    let n = r.story.len()
+    "${std.text.join(r.story.slice(if n > 12 { n - 12 } else { 0 }, n), "\n")}\n${std.text.join(r.bad, "\n")}"
+}
+
+pub struct Citizen { name: str, user: model.Id<model.User> }
+
+pub linear struct Town {
+    people: Vec<Citizen>
+    devices: Vec<Device>
+    report: Report
+    ledger: Ledger
+    marks: u64
+    weather: u64
+}
+
+pub fn count(mut seen: Map<str, u64>, what: str) { seen.insert(what.clone(), (seen.lookup(what) ?? 0) + 1) }
+
+fn begin(seed: u64, width: i64, language: str) -> app.base.Begin {
+    app.base.Begin { seed: seed.to_i64(), now_ms: START_MS, zone_min: 60, width, coarse: width < 720, dark: true, language: language.clone(), saved: [app.base.Saved { key: "signed-in", value: "yes" }] }
+}
+
+fn open() -> edge.Edge needs { Works } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+    let app = srv.app.App.open(srv.live.Settings { files: "/data/files", upload_most: 1_000_000 })?
+    edge.Edge.open(move app, edge.Assets.none(), edge.Options { address: std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F00_0001), PORT) })?
+}
+
+/// How many devices the town has.
+pub const DEVICES: u64 = 4
+
+/// Lets the deeds happen to a new town and checks it in between and at the end, also after a
+/// last restart of the server. Of the real file system and clock it takes only the right to stand in
+/// for them; Blood asks everybody but a test for that.
+pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.Clock } {
+    provide { Sims } {
+        std.sim.Env.seed(seed)
+        std.sim.ClockCtrl.set_wall_base(START_MS * 1_000_000)
+        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, marks: 0, weather: 0 }
+        days(mut t, seed, deeds) catch {
+            std.sys.IoError { kind, path } => t.report.bad.push("the server failed at $path: ${std.text.show(kind)}")
+            store.Mismatch { subject, step } => t.report.bad.push("step $step of $subject does not fit the database")
+            no => t.report.bad.push("the database failed: $no")
+        }
+        provide { std.sim.SimNet } { leave(move t) }
+    }
+}
+
+/// From one start of the server to the next.
+fn days(mut t: Town, seed: u64, deeds: Vec<Deed>) needs { Fate, std.sys.Fs, std.sys.Clock } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+    provide { std.sim.SimClock, std.sys.SimFs } { std.sys.Fs.make_dir_all("/data/files")? }
+    let at: u64 = 0
+    let ends: u64 = 0
+    while ends < 2 && t.report.bad.is_empty() {
+        provide { Machine, sql.sqlite.Open("/data/gelabber.db", trusted: true) } {
+            let e = open()?
+            defer e.close()
+            if t.people.is_empty() { settle_in(mut t, mut e, seed)? }
+            while at < deeds.len() && !deeds[at].ends_the_server() && t.report.bad.is_empty() {
+                happen(mut t, mut e, deeds[at])?
+                at += 1
+            }
+            if !t.report.bad.is_empty() { return }
+            if at < deeds.len() {
+                t.report.story.push("the server: ${deeds[at]}")
+                if deeds[at] is .PowerCut { std.sim.Env.disk_crash() }
+                count(mut t.report.seen, "stops")
+                at += 1
+            } else {
+                look(mut t, mut e)?
+                ends += 1
+            }
+        }
+    }
+}
+
+fn leave(move t: Town) -> Report needs { std.sys.Net } {
+    let Town { devices, report, .. } = move t
+    devices.drain_with { move d => d.close() }
+    report
+}
+
+fn weather(kind: u64) -> std.sim.NetFaults {
+    match kind {
+        0 => std.sim.NetFaults.none()
+        1 => std.sim.NetFaults { base_delay_ns: 20 * MS, max_jitter_ns: 30 * MS }
+        2 => std.sim.NetFaults { short_io: true, eagain_one_in: 4, base_delay_ns: MS, max_jitter_ns: 3 * MS }
+        _ => std.sim.NetFaults { short_io: true, eagain_one_in: 4, reset_one_in: 150, base_delay_ns: 5 * MS, max_jitter_ns: 200 * MS }
+    }
+}
+
+/// One round: every device does what is due, then the server. True if a device did something.
+pub fn turn(mut t: Town, mut e: edge.Edge, most_ms: i64) -> bool needs { Works } fails { std.sys.IoError } {
+    let now = srv.live.now_ms()
+    let did = false
+    let wait = most_ms
+    for i in 0..t.devices.len() {
+        if t.devices[i].step(now) { did = true }
+        if t.devices[i].listens() { wait = std.num.min(wait, 5) }
+        if t.devices[i].next_ms() is .Some(ms) { wait = std.num.min(wait, std.num.max(ms - now, 1)) }
+        listen(mut t, e, i)
+    }
+    e.turn(if did { 0 } else { std.num.max(wait, 0).to_u64() })?
+    did
+}
+
+/// Time passes.
+pub fn pass(mut t: Town, mut e: edge.Edge, ms: i64) needs { Works } fails { std.sys.IoError } {
+    let until = srv.live.now_ms() + ms
+    let rounds: u64 = 0
+    while srv.live.now_ms() < until {
+        let _ = turn(mut t, mut e, until - srv.live.now_ms())?
+        rounds += 1
+        if rounds > 1_000_000 {
+            for i in 0..t.devices.len() { t.report.story.push("${who(t, i)}: ${t.devices[i].app.s.core.link.phase} ${t.devices[i].inputs} ${t.devices[i].stands}") }
+            t.report.bad.push("the town spins without time passing")
+            return
+        }
+    }
+}
+
+/// Good weather, no tunnels, and time until nobody waits for anything. False if that never comes.
+pub fn rest(mut t: Town, mut e: edge.Edge) -> bool needs { Works, Fate } fails { std.sys.IoError } {
+    std.sim.Env.set_net_faults(weather(0))
+    for i in 0..t.devices.len() { t.devices[i].drive(false) }
+    let until = srv.live.now_ms() + REST_MS
+    while srv.live.now_ms() < until {
+        pass(mut t, mut e, 300)?
+        let busy = false
+        for i in 0..t.devices.len() { if t.devices[i].is_busy() { busy = true } }
+        if !busy { return true }
+    }
+    for i in 0..t.devices.len() {
+        if t.devices[i].is_busy() { t.report.bad.push("${who(t, i)} does not come to rest: ${t.devices[i].app.s.core.link.phase}, ${t.devices[i].app.s.core.link.asked.len()} commands open") }
+    }
+    false
+}
+
+pub fn who(t: Town, i: u64) -> str { "${t.devices[i].owner}/$i" }
+
+/// Signs a person up over HTTP. The cookie, or nothing if the server refuses.
+fn register(mut t: Town, mut e: edge.Edge, name: str) -> str needs { Works } fails { std.sys.IoError } {
+    let body = std.json.encode(model.Account.Register { email: "$name@example.org", password: PASSWORD.clone(), name: "The $name", username: name.clone() })
+    let a = request(mut e, "POST", "/api/register", "", body)?
+    if a.status != 201 { t.report.bad.push("$name cannot register: ${a.status} ${a.text()}") }
+    a.token()
+}
+
+/// A request outside of any app.
+pub fn request(mut e: edge.Edge, method: str, path: str, token: str, body: str) -> edge.client.Answer needs { Works } fails { std.sys.IoError } {
+    let w = edge.client.Wire.connect(PORT)?
+    defer w.close()
+    w.talk.request(method, path, token, "", std.bytes.of_str(body))
+    for _ in 0..4000 {
+        w.pump()
+        if w.talk.answer() is .Some(a) { return a }
+        e.turn(5)?
+    }
+    edge.client.Answer { status: 0, head: "", body: [] }
+}
+
+/// Till has two devices and a server, on which Rafi is too. Rafi has another one with Eva. Eva
+/// must never learn anything of the first.
+fn settle_in(mut t: Town, mut e: edge.Edge, seed: u64) needs { Works, Fate } fails { std.sys.IoError } {
+    let till = register(mut t, mut e, "till")?
+    let rafi = register(mut t, mut e, "rafi")?
+    let eva = register(mut t, mut e, "eva")?
+    t.devices.push_linear(Device.new("till", PORT, till, begin(seed * 8 + 1, 1280, "de-DE")))
+    t.devices.push_linear(Device.new("till", PORT, till, begin(seed * 8 + 2, 390, "de-DE")))
+    t.devices.push_linear(Device.new("rafi", PORT, rafi, begin(seed * 8 + 3, 900, "en-GB")))
+    t.devices.push_linear(Device.new("eva", PORT, eva, begin(seed * 8 + 4, 1280, "en-GB")))
+    let _ = rest(mut t, mut e)?
+    for i in [0u64, 2, 3] { t.people.push(Citizen { name: t.devices[i].owner.clone(), user: t.devices[i].app.s.core.me }) }
+    found(mut t, mut e, 0, "Home")?
+    found(mut t, mut e, 2, "Club")?
+    let (home, club) = (server_named(t, 0, "Home"), server_named(t, 2, "Club"))
+    t.devices[2].app.s.core.ask(.Server(.Join { server: home }))
+    t.devices[3].app.s.core.ask(.Server(.Join { server: club }))
+    let _ = rest(mut t, mut e)?
+    t.report.trace = 0
+}
+
+fn found(mut t: Town, mut e: edge.Edge, i: u64, name: str) needs { Works, Fate } fails { std.sys.IoError } {
+    let key = t.devices[i].app.s.core.key()
+    t.devices[i].app.s.core.ask(.Server(.Create { key, name: name.clone() }))
+    let _ = rest(mut t, mut e)?
+}
+
+fn server_named(t: Town, i: u64, name: str) -> model.Id<model.Server> {
+    for s in t.devices[i].app.s.core.servers { if s.name == name { return s.id } }
+    model.Id<model.Server> { n: 0 }
+}
+
+/// Lets one deed happen, and what follows from it in the next moment.
+fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+    let now = srv.live.now_ms()
+    let line = "$deed"
+    match deed {
+        .Write { device, .. } | .Use { device, .. } | .Scroll { device, .. } => {
+            let i = device % t.devices.len()
+            t.marks += 1
+            line = "${who(t, i)} ${use_hands(mut t.devices[i], now, deed, mark(t.marks))}"
+            count(mut t.report.seen, "hands")
+            if t.devices[i].app.s.core.session is .Out { come_home(mut t, mut e, i, t.marks)? }
+        }
+        .Tunnel { device, on } => t.devices[device % t.devices.len()].drive(on)
+        .Cut { device } => t.devices[device % t.devices.len()].cut()
+        .Reload { device } => t.devices[device % t.devices.len()].restart(now)
+        .Resize { device, width } => {
+            let i = device % t.devices.len()
+            t.devices[i].begin.width = width.to_i64()
+            t.devices[i].tell(.Sized { width: width.to_i64(), coarse: width < 720, dark: true })
+        }
+        .Weather { kind } => {
+            t.weather = kind
+            std.sim.Env.set_net_faults(weather(kind))
+        }
+        .Wait { ms } => {
+            // Nobody walks through a storm for a day; it would only play the same minute over and over.
+            if ms > 600_000 { std.sim.Env.set_net_faults(weather(1)) }
+            pass(mut t, mut e, ms.to_i64())?
+        }
+        .Look => look(mut t, mut e)?
+        .Restart | .PowerCut => {}
+    }
+    t.report.story.push("${now - START_MS} ms: $line")
+    pass(mut t, mut e, 40)?
+}
+
+/// Somebody who signed out stays at the door for a while and then signs in again.
+fn come_home(mut t: Town, mut e: edge.Edge, i: u64, chance: u64) needs { Works } fails { std.sys.IoError } {
+    if chance % 4 != 0 { return }
+    let a = request(mut e, "POST", "/api/sign-in", "", std.json.encode(model.Account.SignIn { email: "${t.devices[i].owner}@example.org", password: PASSWORD.clone() }))?
+    // The weather may be too bad for it.
+    if a.status != 200 { return }
+    t.devices[i].token = a.token()
+    t.devices[i].keep("signed-in", "yes")
+    t.devices[i].restart(srv.live.now_ms())
+    count(mut t.report.seen, "sign-ins")
+}

@@ -1,0 +1,76 @@
+/// What people type. Every text holds a word of its own, so that a check can say where it turns up.
+namespace sim
+
+/// The password of everybody in the town.
+pub const PASSWORD: str = "right horse"
+
+/// A word that nobody typed before.
+pub fn mark(n: u64) -> str { "q${n}z" }
+
+/// The marks in a text of any kind, also in JSON.
+pub fn marks_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let from = text.find_from("q", at) ?? break
+        let end = from + 1
+        while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+        if end > from + 1 && end < text.len() && text.byte(end) == 'z' { out.push(text[from..end + 1].clone()) }
+        at = end
+    }
+    out
+}
+
+/// A message, a description or another text of several lines.
+pub fn long_text(kind: u64, mark: str, name: str) -> str {
+    match kind % 24 {
+        0 => "**$mark** and *this* ~~not that~~"
+        1 => "```rust\nlet $mark = 1\n```"
+        2 => "> somebody said\n$mark"
+        3 => "||$mark||"
+        4 => "@$name $mark"
+        5 => "$mark\n\n- one\n- two"
+        6 => "https://example.org/$mark?a=1#b"
+        7 => "$mark 😀👩‍👩‍👧 :smile:"
+        8 => "$mark ${"long ".repeat(390)}"
+        9 => "$mark ${"too long ".repeat(300)}"
+        10 => "   "
+        11 => "<b onclick=\"x\">$mark</b> & \"quoted\" \\ back"
+        12 => "$mark שלום \u{202E}turned"
+        13 => "`$mark"
+        14 => "@everyone $mark"
+        15 => "# $mark"
+        _ => "hello $mark"
+    }
+}
+
+/// A name or another text of one line. `fill` is what the field says it holds.
+pub fn short_text(kind: u64, mark: str, node: view.Node) -> str {
+    if node.has(view.SECRET) { return if kind % 4 == 0 { "wrong $mark" } else { PASSWORD.clone() } }
+    if node.fill == "email" || node.fill == "username" { return "$mark@example.org" }
+    match kind % 12 {
+        0 => ""
+        1 => "x".repeat(200)
+        2 => "Ünï $mark 😀"
+        3 => "a\u{202E}b"
+        4 => "${kind % 97}"
+        5 => mark.clone()
+        _ => "Place $mark"
+    }
+}
+
+/// A file as somebody picks it.
+pub fn some_file(kind: u64, mark: str) -> Pick {
+    match kind % 5 {
+        0 => Pick { name: "$mark.png", mime: "image/png", bytes: tiny_png() }
+        1 => Pick { name: "../$mark.txt", mime: "text/plain", bytes: std.bytes.of_str("a file $mark\n".repeat(200)) }
+        2 => Pick { name: "$mark.html", mime: "text/html", bytes: std.bytes.of_str("<script>alert(1)</script>") }
+        3 => Pick { name: "$mark.png", mime: "image/png", bytes: std.bytes.of_str("not a picture") }
+        _ => Pick { name: "$mark.bin", mime: "", bytes: if kind % 2 == 0 { [] } else { [0, 1, 2, 255] } }
+    }
+}
+
+/// One red pixel.
+priv fn tiny_png() -> Vec<u8> {
+    std.enc.base64_decode_vec("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", .Standard) ?? []
+}

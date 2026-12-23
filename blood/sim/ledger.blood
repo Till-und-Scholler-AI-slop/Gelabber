@@ -1,0 +1,43 @@
+/// What was said over every line, kept beside the server and the clients, to hold both to it.
+namespace sim
+
+pub struct Ledger {
+    /// The id each key was answered with.
+    made: Map<str, i64> = Map.new()
+    /// Messages that the server confirmed.
+    confirmed: Set<model.Id<model.Message>> = Set.new()
+    /// Somebody asked to delete them.
+    doomed: Set<model.Id<model.Message>> = Set.new()
+}
+
+@overflow(wrap)
+fn stir(h: u64, s: str) -> u64 { view.mix(h, view.key_of(s)) }
+
+/// Takes what device `i` said and heard since the last time.
+fn listen(mut t: Town, e: edge.Edge, i: u64) {
+    for f in std.mem.replace(mut t.devices[i].faults, []) { t.report.bad.push("${who(t, i)}: $f") }
+    for s in std.mem.replace(mut t.devices[i].said, []) {
+        t.report.trace = stir(t.report.trace, std.text.show(s))
+        match s {
+            .Asked(command) => {
+                count(mut t.report.seen, "commands")
+                if command is .Message(.Delete { id }) { let _ = t.ledger.doomed.insert(id) }
+            }
+            .Heard(.No { refusal, .. }) => {
+                count(mut t.report.seen, "refusals")
+                if refusal is .Broken { t.report.bad.push("the server broke at a command of ${who(t, i)}") }
+            }
+            .Heard(.Yes { reply, .. }) => if reply is .Message(.Sent(m)) { let _ = t.ledger.confirmed.insert(m.id) }
+            .Heard(.Event { event, .. }) => {
+                count(mut t.report.seen, "events")
+                if event is .Message(.New { message, key }) && !key.is_empty() {
+                    if t.ledger.made.lookup(key) is .Some(n) && n != message.id.n { t.report.bad.push("the key $key made two messages") }
+                    t.ledger.made.insert(key.clone(), message.id.n)
+                }
+            }
+            .Heard(.Welcome { .. }) => count(mut t.report.seen, "fresh starts")
+            .Heard(.Back { .. }) => count(mut t.report.seen, "returns")
+            _ => {}
+        }
+    }
+}
