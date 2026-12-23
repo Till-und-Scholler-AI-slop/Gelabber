@@ -227,7 +227,8 @@ function useSavedGroupName(): (saved: Saved) => string {
 /** Whether its content warning is not confirmed yet (GEL-264). */
 const useSavedHidden = (saved: Saved | null) =>
   useContentHidden(
-    saved && saved.server_id && (saved.forum_id ?? saved.message.channel_id),
+    saved && saved.server_id,
+    saved && (saved.forum_id ?? saved.message.channel_id),
   );
 
 function placeName(

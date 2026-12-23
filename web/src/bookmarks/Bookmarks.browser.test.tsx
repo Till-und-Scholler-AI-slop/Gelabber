@@ -392,7 +392,11 @@ describe("the Saved list", () => {
 
   // GEL-264
   it("names only the forum of a post whose content warning is not confirmed", async () => {
-    unread = [read, { ...read, channel_id: "f1", content_hidden: true }];
+    unread = [
+      read,
+      { ...read, channel_id: "f1", content_hidden: true },
+      { ...read, channel_id: "f2" },
+    ];
     rows = [
       row("m1", {
         saved: {

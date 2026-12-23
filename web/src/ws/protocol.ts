@@ -473,12 +473,16 @@ export type AccountFrame =
     }
   | {
       /** Message `d` mentions the account in post `t` of forum `c`, which it
-       * may not follow (GEL-272). Checked where it is applied. */
+       * does not follow, or wakes one it follows (GEL-272). `d` is checked
+       * where it is applied. */
       op: "mp";
       s: string;
       c: string;
       t: string;
       d: unknown;
+      /** It names the account personally, not only through `@everyone` or
+       * `@here`. Absent from a v0.32 server (remove in v0.34). */
+      p?: boolean;
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */

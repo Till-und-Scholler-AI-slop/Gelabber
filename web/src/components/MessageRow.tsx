@@ -1510,7 +1510,10 @@ function ForwardHeader({ forward }: { forward: Forward }) {
   const t = useT(chat);
   const openInApp = useOpenInApp();
   const { created_at, origin } = forward;
-  const hidden = useContentHidden(origin?.forum_id ?? null);
+  const hidden = useContentHidden(
+    origin?.server_id ?? null,
+    origin?.forum_id ?? null,
+  );
   return (
     <p className="lr-reply-header lr-forward-header">
       <ForwardIcon size={13} />
