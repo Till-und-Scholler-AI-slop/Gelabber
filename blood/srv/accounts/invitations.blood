@@ -1,0 +1,66 @@
+/// Invitations to this server as a whole: one code lets one person make one account.
+namespace srv.accounts
+
+@derive(Eq, Show, sql.Row)
+pub struct Invitation {
+    id: model.Id<Invitation>
+    code: str
+    /// Only this address may use it; empty for anybody.
+    email: str
+    note: str
+    made_by: Option<model.Id<model.User>>
+    made_ms: i64
+    until_ms: Option<i64>
+    revoked_ms: Option<i64>
+    used_ms: Option<i64>
+    used_by: Option<model.Id<model.User>>
+}
+
+pub fn invite(mut w: srv.live.World, by: model.Id<model.User>, email: str, note: str, until_ms: Option<i64>) -> Invitation needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    if !email.trim().is_empty() { model.Account.check_email(email)? }
+    let i = Invitation {
+        id: w.new_id(), code: letters(12), email: srv.live.plain_email(email), note: note.clone(), made_by: .Some(by), made_ms: srv.live.now_ms(), until_ms
+        revoked_ms: .None, used_ms: .None, used_by: .None
+    }
+    let _ = sql"INSERT INTO invitations(id, code, email, note, made_by, made_ms, until_ms) VALUES(${i.id}, ${i.code}, ${i.email}, $note, $by, ${i.made_ms}, $until_ms)".exec()?
+    i
+}
+
+/// The newest first.
+pub fn invitations() -> Vec<Invitation> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, code, email, note, made_by, made_ms, until_ms, revoked_ms, used_ms, used_by FROM invitations ORDER BY id DESC".query_as<Invitation>()?
+}
+
+/// One that was used stays as it is.
+pub fn revoke(id: model.Id<Invitation>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let used = sql"SELECT used_ms IS NOT NULL FROM invitations WHERE id = $id".scalar_opt<i64>()? ?? fail .Missing
+    if used != 0 { fail .Forbidden }
+    let _ = sql"UPDATE invitations SET revoked_ms = ${srv.live.now_ms()} WHERE id = $id AND revoked_ms IS NULL".exec()?
+}
+
+priv fn invitation(code: str) -> Option<Invitation> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, code, email, note, made_by, made_ms, until_ms, revoked_ms, used_ms, used_by FROM invitations WHERE code = ${plain_code(code)}".query_opt<Invitation>()?
+}
+
+priv fn plain_code(typed: str) -> str { std.text.ascii_upper_str(typed.replace("-", "").replace(" ", "")) }
+
+/// Whether this code lets the owner of `email` make an account. `guest`: it is a valid invite to one
+/// of the servers here. A code that does not work never says why.
+priv fn check_invite(w: srv.live.World, code: str, email: str, guest: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !w.settings.accounts.invited_only { return }
+    if code.trim().is_empty() { fail .Account(.InviteNeeded) }
+    if invitation(code)? is .Some(i) {
+        let now = srv.live.now_ms()
+        if i.used_ms is .None && i.revoked_ms is .None && (i.until_ms ?? now + 1) > now && (i.email.is_empty() || i.email == email) { return }
+        fail .Account(.InviteBad)
+    }
+    if !guest { fail .Account(.InviteBad) }
+}
+
+/// Uses up the personal invitation, if the code is one. Of two people with one code the first is in.
+priv fn spend_invite(w: srv.live.World, code: str, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !w.settings.accounts.invited_only || code.is_empty() { return }
+    let .Some(i) = invitation(code)? else { return }
+    if i.used_ms is .Some(_) { fail .Account(.InviteBad) }
+    let _ = sql"UPDATE invitations SET used_ms = ${srv.live.now_ms()}, used_by = $user WHERE id = ${i.id}".exec()?
+}

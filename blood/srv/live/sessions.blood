@@ -83,9 +83,14 @@ pub fn World.leave(mut w: World, conn: u64) needs { std.sys.Clock } {
     w.sessions[i].left_ms = now_ms()
 }
 
-/// Ends every session of a sign-in and its connections.
-pub fn World.end_sign_in(mut w: World, sign_in: model.Id<model.Account.SignIn>) {
-    for s in w.sessions { if s.who.sign_in == sign_in && s.conn is .Some(conn) { w.out.push(.Close { conn }) } }
+/// Ends every session of a sign-in and its connections. Their clients learn why.
+pub fn World.end_sign_in(mut w: World, sign_in: model.Id<model.Account.SignIn>, why: model.Refusal) {
+    for s in w.sessions {
+        if s.who.sign_in == sign_in && s.conn is .Some(conn) {
+            w.out.push(.Text { conn, text: std.json.encode(model.FromServer.No { id: 0, refusal: why.clone() }) })
+            w.out.push(.Close { conn })
+        }
+    }
     w.sessions.retain({ s => s.who.sign_in != sign_in })
 }
 

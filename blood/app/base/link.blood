@@ -45,7 +45,8 @@ pub enum Heard {
     Event(model.Event)
     Yes { command: model.Command, reply: model.Reply }
     No { command: model.Command, refusal: model.Refusal }
-    SignedOut
+    /// None when it was an ordinary goodbye.
+    SignedOut { why: Option<model.Account.End> }
 }
 
 pub fn Link.new(seed: u64) -> Link { Link { random: seed | 1 } }
@@ -144,15 +145,15 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
             l.phase = .Outdated
         }
         .Yes { id, reply } => { if l.take(id) is .Some(a) { out.push(.Yes { command: a.command.clone(), reply: move reply }) } }
-        .No { id: 0, .. } => {
+        .No { id: 0, refusal, .. } => {
             l.leave(mut fx)
-            out.push(.SignedOut)
+            out.push(.SignedOut { why: if refusal is .Account(.Ended(why)) { .Some(why) } else { .None } })
         }
         .No { id, refusal, .. } => {
             if l.take(id) is .Some(a) {
                 if refusal is .SignedOut {
                     l.leave(mut fx)
-                    out.push(.SignedOut)
+                    out.push(.SignedOut { why: .None })
                 } else { out.push(.No { command: a.command.clone(), refusal: move refusal }) }
             }
         }
