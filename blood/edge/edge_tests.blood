@@ -5,16 +5,16 @@ namespace edge
 priv const MS: u64 = 1_000_000
 priv const PORT: u16 = 4000
 
-priv bundle Works = { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs }
+priv bundle Works = { Callers, sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs }
 priv layer Sims = { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk }
-priv layer Host = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline }
+priv layer Host = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, Callers.Local }
 
 priv fn open(options: Options) -> Edge needs { Works } fails { sql.Error, store.Mismatch, std.sys.IoError } {
     let app = srv.app.App.open(srv.live.Settings { files: "/data/files", upload_most: 100_000 })?
     Edge.open(move app, Assets.none(), options)?
 }
 
-priv fn options() -> Options { Options { address: std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F00_0001), PORT) } }
+priv fn options() -> Options { Options { proxies: Proxies.private(), address: std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F00_0001), PORT) } }
 
 /// The answer to a request, with the server working meanwhile.
 priv fn ask(mut e: Edge, mut w: edge.client.Wire, method: str, path: str, token: str, extra: str, body: [u8]) -> edge.client.Answer needs { Works, std.test.Asserts } fails { std.sys.IoError } {

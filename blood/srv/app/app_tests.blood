@@ -123,3 +123,22 @@ test "every subject counts its own tables, and no two share a name" {
     let seen: Set<str> = Set.new()
     for t in tables() { assert seen.insert(t.subject.clone()) }
 }
+
+test "a command that breaks the server gives its person a number that the operator finds in the log" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        let .Some(who) = a.who(token)? else { assert false }
+        a.connect(7, who.clone())
+        a.hear(7, hello(.None))
+        let _ = heard(mut a, 7)
+        let _ = a.world.take_notes()
+        sql.exec_script("DROP TABLE messages")?
+        a.hear(7, asked(5, .Message(.Edit { id: model.Id<model.Message> { n: 1 }, text: "private words" })))
+        let got = heard(mut a, 7)
+        let .No { refusal, reference, .. } = std.json.decode<model.FromServer>(got[0])? else { assert false }
+        assert refusal == .Broken && reference.len() == 16
+        let lines = a.world.take_notes()
+        assert lines.len() == 1 && lines[0].contains("\"id\":\"$reference\",\"command\":\"Message.Edit\"") && !lines[0].contains("private")
+    }
+}

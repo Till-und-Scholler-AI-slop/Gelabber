@@ -1,0 +1,95 @@
+/// Who is at the other end: the address of the client itself, also behind a proxy.
+namespace edge
+
+/// The address a connection comes from. None where the system does not say.
+pub service Callers { fn of(fd: std.os.Fd) -> Option<std.sys.IpAddr> }
+
+/// Everybody calls from this computer.
+pub layer Callers.Local: Callers { fn of(_fd: std.os.Fd) -> Option<std.sys.IpAddr> { .Some(.V4(std.sys.Ipv4Addr.LOCALHOST)) } }
+
+/// Everybody calls from the same address.
+pub layer Callers.Are(ip: std.sys.IpAddr): Callers { fn of(_fd: std.os.Fd) -> Option<std.sys.IpAddr> { .Some(ip) } }
+
+/// All addresses whose first `bits` bits are those of `ip`.
+@derive(Copy, Eq)
+pub struct Range { ip: std.sys.IpAddr, bits: u8 }
+
+/// The proxies whose word counts. `chain`: they can stand one behind the other, and the first address
+/// that is none of them is the client. Without it only the one that connects is asked.
+@derive(Eq)
+pub struct Proxies { ranges: Vec<Range>, chain: bool = false }
+
+/// `10.0.0.0/8`, `::1` or `private_ranges`, separated by commas.
+pub fn Proxies.read(text: str) -> Proxies fails { std.Malformed } {
+    let ranges: Vec<Range> = []
+    for part in text.split(",") {
+        let one = part.trim()
+        if one.is_empty() { continue }
+        if one == "private_ranges" {
+            ranges.append_cloned(Proxies.private().ranges)
+            continue
+        }
+        let slash = one.find("/") ?? one.len()
+        let ip = std.sys.IpAddr.parse(one[..slash])?
+        let most: u64 = match ip { .V4(_) => 32, .V6(_) => 128 }
+        let bits = if slash == one.len() { most } else { std.num.parse_u64(one[slash + 1..]) catch { _ => fail std.Malformed { at: slash } } }
+        if bits > most { fail std.Malformed { at: slash } }
+        ranges.push(Range { ip, bits: bits.to_u8() })
+    }
+    Proxies { ranges, chain: true }
+}
+
+/// Everything that cannot be on the internet: a proxy on this machine or in the same network.
+pub fn Proxies.private() -> Proxies {
+    let ranges: Vec<Range> = []
+    for (text, bits) in [("127.0.0.0", 8u8), ("10.0.0.0", 8u8), ("172.16.0.0", 12u8), ("192.168.0.0", 16u8), ("::1", 128u8), ("fc00::", 7u8), ("fe80::", 10u8)] {
+        let ip: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(text)
+        if ip is .Some(at) { ranges.push(Range { ip: at, bits }) }
+    }
+    Proxies { ranges }
+}
+
+/// An IPv4 address that came in over an IPv6 socket is the IPv4 address.
+pub fn plain_ip(ip: std.sys.IpAddr) -> std.sys.IpAddr {
+    match ip {
+        .V6(a) if a.hi == 0 && a.lo >> 32 == 0xFFFF => .V4(std.sys.Ipv4Addr.from_bits((a.lo & 0xFFFF_FFFF).to_u32()))
+        _ => ip
+    }
+}
+
+pub fn Proxies.has(p: Proxies, ip: std.sys.IpAddr) -> bool { p.ranges.any({ r => holds(r, ip) }) }
+
+priv fn same_start(a: u64, b: u64, bits: u64) -> bool { bits == 0 || (a ^ b) >> (64 - bits) == 0 }
+
+priv fn holds(r: Range, ip: std.sys.IpAddr) -> bool {
+    let bits = r.bits.to_u64()
+    match (r.ip, ip) {
+        (.V4(a), .V4(b)) => same_start(a.bits().to_u64() << 32, b.bits().to_u64() << 32, bits)
+        (.V6(a), .V6(b)) => same_start(a.hi, b.hi, std.num.min(bits, 64)) && same_start(a.lo, b.lo, bits - std.num.min(bits, 64))
+        _ => false
+    }
+}
+
+/// The client behind a connection from `peer`. `said` is what stands in `X-Forwarded-For`; every proxy
+/// adds the address it was called from at the end, so everything before that could be made up.
+pub fn Proxies.client(p: Proxies, peer: std.sys.IpAddr, said: str) -> std.sys.IpAddr {
+    let at = plain_ip(peer)
+    let parts = said.split(",")
+    let i = parts.len()
+    while i > 0 && p.has(at) {
+        i -= 1
+        let next: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(parts[i].trim())
+        let .Some(ip) = next else { break }
+        at = plain_ip(ip)
+        if !p.chain { break }
+    }
+    at
+}
+
+/// The name under which limits count a client. An IPv6 customer owns a whole /64.
+pub fn group_of(ip: std.sys.IpAddr) -> str {
+    match ip {
+        .V4(_) => ip.text()
+        .V6(a) => "${std.sys.IpAddr.V6(std.sys.Ipv6Addr { hi: a.hi, lo: 0 }).text()}/64"
+    }
+}

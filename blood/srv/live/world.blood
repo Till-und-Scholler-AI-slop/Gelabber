@@ -9,6 +9,9 @@ pub struct Settings {
     upload_most: u64 = 26_214_400
     /// A sign-in ends after this long without use.
     idle_ms: i64 = 1_209_600_000
+    log: Level = .Info
+    /// The addresses of the accounts that may use the operator area, written small.
+    operators: Vec<str> = []
 }
 
 /// Who asks. `sign_in` is one device or browser of a person.
@@ -44,6 +47,8 @@ pub struct World {
     people: Map<model.Id<model.User>, model.User>
     servers: Map<model.Id<model.Server>, Community>
     rooms: Map<model.Id<model.Room>, model.Room>
+    meters: Meters
+    priv notes: Vec<str>
     priv sessions: Vec<Session>
     priv texts: Tail<str>
     priv out: Vec<Out>
@@ -59,7 +64,7 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, kept_id: 0, touched: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), meters: Meters.new(), notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w

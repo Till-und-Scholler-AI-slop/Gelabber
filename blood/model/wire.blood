@@ -29,7 +29,8 @@ pub enum FromServer {
     Outdated { version: u32 }
     Yes { id: u64, reply: Reply }
     /// With the id 0 and before anything else: there is no session behind the connection, and it ends.
-    No { id: u64, refusal: Refusal }
+    /// `reference` is there when the server failed. The operator finds the same digits in the log.
+    No { id: u64, refusal: Refusal, reference: str = "" }
     Event { seq: u64, event: Event }
 }
 

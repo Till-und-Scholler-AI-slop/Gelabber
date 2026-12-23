@@ -81,6 +81,7 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
                     .On
                 }
                 .Whole { head, end } => {
+                    e.peers[i].asked = Asked { id: srv.live.reference(), at_ns: std.sys.Clock.now() }
                     let r = request_of(e.peers[i].rx.view_range(at, at + have), head)
                     e.peers[i].at += end
                     e.peers[i].scan = 0
@@ -88,6 +89,12 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
                     e.peers[i].head_only = head.method is .Head
                     e.peers[i].range = r.range.clone()
                     e.peers[i].if_none_match = r.if_none_match.clone()
+                    e.peers[i].gzip = r.gzip
+                    e.peers[i].asked.method = match head.method { .Get => "GET", .Head => "HEAD", .Post => "POST", .Put => "PUT", .Delete => "DELETE", _ => "OTHER" }
+                    e.peers[i].asked.path = srv.live.plain_path(r.request.path)
+                    r.request.id = e.peers[i].asked.id.clone()
+                    r.request.from = group_of(e.proxies.client(e.peers[i].caller, r.forwarded))
+                    warn_of_proxy(mut e, i, r)
                     e.stats.requests += 1
                     begin(mut e, i, head, move r)
                     .On
@@ -175,7 +182,7 @@ priv fn frame_in(mut e: Edge, i: u64, frame: http.WsFrame) -> Step needs { sql.D
 }
 
 /// A request with what only the edge has to know.
-priv struct Incoming { request: srv.live.Request, origin: str, range: str, if_none_match: str, socket_key: str }
+priv struct Incoming { request: srv.live.Request, host: str, forwarded: str, gzip: bool, origin: str, range: str, if_none_match: str, socket_key: str }
 
 priv fn text_of(rx: [u8], head: http.RequestHead, name: str) -> str {
     let got: Option<str> = try {
@@ -183,6 +190,21 @@ priv fn text_of(rx: [u8], head: http.RequestHead, name: str) -> str {
         std.text.from_utf8_slice(rx[s.off..s.off + s.len])?
     }
     got ?? ""
+}
+
+/// The values of every header with this name, in their order, with a comma between them. Proxies may add
+/// a line of their own instead of adding to the one that is there.
+priv fn all_of(rx: [u8], head: http.RequestHead, name: str) -> str {
+    let out = ""
+    let lines = std.text.from_utf8_slice(rx[head.headers.off..head.headers.off + head.headers.len]) ?? ""
+    for line in lines.split("\r\n") {
+        let colon = line.find(":") ?? continue
+        let its_name: str = line[..colon].clone()
+        if std.text.ascii_lower_str(its_name) != name { continue }
+        if !out.is_empty() { out.push(",") }
+        out.push(line[colon + 1..])
+    }
+    out
 }
 
 priv fn request_of(rx: [u8], head: http.RequestHead) -> Incoming {
@@ -193,7 +215,8 @@ priv fn request_of(rx: [u8], head: http.RequestHead) -> Incoming {
     }
     let method: srv.live.Method = match head.method { .Get | .Head => .Get, .Post => .Post, .Put => .Put, .Delete => .Delete, _ => .Other }
     Incoming {
-        request: srv.live.Request { method, path: http.path(rx, head), query: http.query_text(rx, head), token, kind: text_of(rx, head, "content-type"), length: head.content_length }
+        request: srv.live.Request { method, path: http.path(rx, head), query: http.query_text(rx, head), token, kind: text_of(rx, head, "content-type"), length: head.content_length, agent: text_of(rx, head, "user-agent") }
+        host: text_of(rx, head, "host"), forwarded: all_of(rx, head, "x-forwarded-for"), gzip: text_of(rx, head, "accept-encoding").contains("gzip")
         origin: text_of(rx, head, "origin"), range: text_of(rx, head, "range"), if_none_match: text_of(rx, head, "if-none-match"), socket_key: text_of(rx, head, "sec-websocket-key")
     }
 }
@@ -211,6 +234,7 @@ priv fn begin(mut e: Edge, i: u64, head: http.RequestHead, move r: Incoming) nee
         open_socket(mut e, i, r)
         return
     }
+    if watch(mut e, i, r) { return }
     if !r.request.path.starts_with("/api/") {
         page(mut e, i, r.request)
         return
@@ -267,6 +291,7 @@ priv fn open_socket(mut e: Edge, i: u64, r: Incoming) needs { sql.Db, std.sys.Cl
         refuse(mut e, i, .Bad { field: .Text, why: .Wrong })
         return
     }
+    note_answer(mut e, i, 101)
     let who = try e.app.who(r.request.token)
     let no: model.Refusal = match who {
         .Ok(.Some(actor)) => {

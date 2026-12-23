@@ -1,28 +1,69 @@
-/// What an operator sets in the environment. Everything else has a page in the operator area.
+/// What an operator sets in the environment: addresses, folders and secrets. Everything else has a page
+/// in the operator area.
 namespace gelabber
+
+/// Every variable the server reads, so that `main` fetches them and a test sees none forgotten.
+priv const NAMES: [str; 7] = [
+    "GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_PROXIES", "GELABBER_LOG", "GELABBER_OPERATORS"
+]
 
 pub struct Settings {
     address: std.sys.SocketAddr
     data: str
-    public: str
     /// Empty: no web client, only the desktop client can connect.
     web: str
+    proxies: edge.Proxies
+    live: srv.live.Settings
 }
 
 /// A setting that cannot work, with what to do about it.
 @derive(Eq, Show)
 pub struct Wrong { name: str, advice: str }
 
-/// `var` looks a name up in the environment.
-pub fn read(address: Option<str>, data: Option<str>, public: Option<str>, web: Option<str>) -> Settings fails { Wrong } {
-    let text = address ?? "127.0.0.1:8080"
-    let at = std.sys.SocketAddr.parse(text) catch { std.Malformed { .. } => fail Wrong { name: "GELABBER_ADDRESS", advice: "write an IP address and a port, such as 0.0.0.0:8080" } }
-    let url = (public ?? "http://localhost:${at.port()}").clone()
+/// The value of a variable. An empty one counts as not set, because that is how people switch a line of
+/// a Compose file off.
+priv fn of(vars: Map<str, str>, name: str) -> Option<str> {
+    let value = (vars.lookup(name) ?? "").trim()
+    if value.is_empty() { .None } else { .Some(value) }
+}
+
+pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
+    let at = std.sys.SocketAddr.parse(of(vars, "GELABBER_ADDRESS") ?? "127.0.0.1:8080") catch {
+        std.Malformed { .. } => fail Wrong { name: "GELABBER_ADDRESS", advice: "write an IP address and a port, such as 0.0.0.0:8080" }
+    }
+    let data = of(vars, "GELABBER_DATA") ?? "data"
+    let url = of(vars, "GELABBER_PUBLIC") ?? "http://localhost:${at.port()}"
     if url.ends_with("/") { url = url[..url.len() - 1].clone() }
+    // `none` and not an empty value, which counts as not set.
+    let listed = of(vars, "GELABBER_PROXIES")
+    let proxies = match listed {
+        .None => edge.Proxies.private()
+        .Some("none") => edge.Proxies { ranges: [] }
+        .Some(text) => edge.Proxies.read(text) catch {
+            std.Malformed { .. } => fail Wrong { name: "GELABBER_PROXIES", advice: "list the addresses of your proxies with commas, such as 10.0.0.2, 172.16.0.0/12, or write none" }
+        }
+    }
+    let log = srv.live.Level.read(of(vars, "GELABBER_LOG") ?? "info") ?? fail Wrong { name: "GELABBER_LOG", advice: "write error, warn, info or debug" }
+    let operators: Vec<str> = []
+    for part in (of(vars, "GELABBER_OPERATORS") ?? "").split(",") {
+        let one = model.Account.plain_email(part)
+        if one.is_empty() { continue }
+        model.Account.check_email(one) catch { _ => fail Wrong { name: "GELABBER_OPERATORS", advice: "list the addresses of the operators' accounts with commas; ${std.json.encode(one)} is none" } }
+        operators.push(one)
+    }
+    let live = srv.live.Settings { public: url.clone(), files: "$data/files", log, operators }
     // Browsers send the cookie of a session only over HTTPS, except to one's own computer.
-    let s = srv.live.Settings { public: url.clone() }
-    if !s.is_local() && !(url.starts_with("https://") && !url[8..].contains("/") && url.len() > 8) {
+    if !live.is_local() && !(url.starts_with("https://") && is_host(url[8..])) {
         fail Wrong { name: "GELABBER_PUBLIC", advice: "write the address people type, such as https://chat.example.org; plain http works only for localhost" }
     }
-    Settings { address: at, data: data.clone() ?? "data", public: url, web: web.clone() ?? "" }
+    Settings { address: at, data, web: of(vars, "GELABBER_WEB") ?? "", proxies, live }
+}
+
+/// A name with or without a port, and nothing after it.
+priv fn is_host(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c <= 32 || c >= 127 || c == '/' || c == '?' || c == '#' || c == '@' || c == '"' || c == ';' || c == ',' { return false }
+    }
+    !s.is_empty()
 }
