@@ -23,7 +23,7 @@ pub fn Core.badge(c: Core, room: model.Room) -> notice.Badge {
 }
 
 /// Whether the newest messages of the open room are in front of the person.
-pub fn Core.is_reading(c: Core) -> bool { c.front && c.newest && (!(c.shape is .Phone) || c.pane is .Talk) && !c.held }
+pub fn Core.is_reading(c: Core) -> bool { c.front && c.newest && !c.held && !c.place.is_settings() && (!(c.shape is .Phone) || c.level() is .Page) }
 
 /// All badges of the rooms of a server; without one, of the direct conversations.
 pub fn Core.server_badge(c: Core, server: Option<model.Id<model.Server>>) -> notice.Badge {

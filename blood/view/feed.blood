@@ -21,9 +21,12 @@ pub struct Row { key: u64, stamp: u64 }
 /// One feed as it was drawn. `rows` names all rows, mounted or not.
 pub struct Feed {
     at: u64
+    /// The key of its node.
+    key: u64
     first: u64
     end: u64
     rows: Vec<Row>
+    priv sticky: bool
 }
 
 /// All feeds of the last frame, and the windows a host chose.
@@ -36,7 +39,7 @@ pub struct Feeds {
 pub fn Feeds.begin(mut f: Feeds) { f.drawn.clear() }
 pub fn Feeds.finish(mut f: Feeds) { f.list = std.mem.replace(mut f.drawn, []) }
 
-fn Feeds.open(mut f: Feeds, at: u64, count: u64, sticky: bool, key: u64 -> u64, stamp: u64 -> u64) -> (u64, u64) {
+fn Feeds.open(mut f: Feeds, at: u64, name: u64, count: u64, sticky: bool, key: u64 -> u64, stamp: u64 -> u64) -> (u64, u64) {
     let rows: Vec<Row> = Vec.with_capacity(count)
     for i in 0..count { rows.push(Row { key: key(i), stamp: stamp(i) }) }
     let window = f.windows.lookup(at) ?? if sticky { Window.End } else { Window.From { key: 0, ix: 0 } }
@@ -48,7 +51,7 @@ fn Feeds.open(mut f: Feeds, at: u64, count: u64, sticky: bool, key: u64 -> u64, 
         }
         .Exact { first, end } => (std.num.min(first, count), std.num.min(end, count))
     }
-    f.drawn.push(Feed { at, first, end, rows: move rows })
+    f.drawn.push(Feed { at, key: name, first, end, rows: move rows, sticky })
     (first, end)
 }
 
@@ -57,10 +60,16 @@ priv fn find(rows: Vec<Row>, key: u64) -> Option<u64> {
     .None
 }
 
-/// Moves the window of the feed number `n` of the frame one step to its older or newer rows. False
-/// if there are no more rows in that direction; then the app has to load some.
-pub fn Feeds.slide(mut f: Feeds, n: u64, older: bool) -> bool {
-    if n >= f.list.len() { return false }
+/// The feed whose node has the key `name`, as its place in `list`.
+pub fn Feeds.at(f: Feeds, name: u64) -> Option<u64> {
+    for i in 0..f.list.len() { if f.list[i].key == name { return .Some(i) } }
+    .None
+}
+
+/// Moves the window of the feed `name` one step to its older or newer rows. False if there are no more
+/// rows in that direction; then the app has to load some.
+pub fn Feeds.slide(mut f: Feeds, name: u64, older: bool) -> bool {
+    let .Some(n) = f.at(name) else { return false }
     let first = f.list[n].first
     let end = f.list[n].end
     let count = f.list[n].rows.len()
@@ -73,8 +82,8 @@ pub fn Feeds.slide(mut f: Feeds, n: u64, older: bool) -> bool {
 
 /// Sets the window so that the row `key` is mounted with others around it. False if there is no
 /// such row.
-pub fn Feeds.show(mut f: Feeds, n: u64, key: u64) -> bool {
-    if n >= f.list.len() { return false }
+pub fn Feeds.show(mut f: Feeds, name: u64, key: u64) -> bool {
+    let .Some(n) = f.at(name) else { return false }
     let .Some(ix) = find(f.list[n].rows, key) else { return false }
     if ix >= f.list[n].first && ix < f.list[n].end { return true }
     let from = if ix > MOUNT_MOST / 2 { ix - MOUNT_MOST / 2 } else { 0 }
@@ -82,6 +91,9 @@ pub fn Feeds.show(mut f: Feeds, n: u64, key: u64) -> bool {
     true
 }
 
-pub fn Feeds.to_end(mut f: Feeds, n: u64) { if n < f.list.len() { f.windows.insert(f.list[n].at, .End) } }
+pub fn Feeds.to_end(mut f: Feeds, name: u64) { if f.at(name) is .Some(n) { f.windows.insert(f.list[n].at, .End) } }
 
-pub fn Feeds.set(mut f: Feeds, n: u64, first: u64, end: u64) { if n < f.list.len() { f.windows.insert(f.list[n].at, .Exact { first, end }) } }
+/// All lists that stay at their end go there.
+pub fn Feeds.newest(mut f: Feeds) { for x in f.list { if x.sticky { f.windows.insert(x.at, .End) } } }
+
+pub fn Feeds.set(mut f: Feeds, name: u64, first: u64, end: u64) { if f.at(name) is .Some(n) { f.windows.insert(f.list[n].at, .Exact { first, end }) } }

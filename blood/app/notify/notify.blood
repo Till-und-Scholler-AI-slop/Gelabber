@@ -3,8 +3,7 @@ namespace app.notify
 /// How long the end of a conversation has to stay in sight before one that was kept unread is read.
 const SETTLE_MS: i64 = 2000
 const SETTLE: str = "notify.settle"
-const UNDO_MS: i64 = 10_000
-const UNDONE: str = "notify.undo"
+const UNDO: str = "notify.undo"
 
 /// Under this name a device keeps that unread messages without a number put no dot on the title and the icon.
 pub const NO_DOT: str = "notify.no-dot"
@@ -22,7 +21,6 @@ pub struct State {
 pub enum Msg {
     /// Marks as read, and offers to undo it.
     Read(model.Notify.Area)
-    Undo
 }
 
 impl view.Typed for Msg { fn with_text(move m: Msg, text: str) -> Msg { m } }
@@ -30,12 +28,6 @@ impl view.Typed for Msg { fn with_text(move m: Msg, text: str) -> Msg { m } }
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Read(area) => c.mark_read(move area)
-        .Undo => {
-            // The open room would be read again at once.
-            c.held = true
-            s.left = false
-            c.ask(.Notify(.Restore { marks: std.mem.replace(mut s.marks, []) }))
-        }
     }
 }
 
@@ -46,6 +38,14 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.left = false
             read_on(mut s, mut c)
         }
+        .Chosen { tag } => {
+            if tag != UNDO { return }
+            // The open room would be read again at once.
+            c.held = true
+            s.left = false
+            c.ask(.Notify(.Restore { marks: std.mem.replace(mut s.marks, []) }))
+        }
+        .Went => read_on(mut s, mut c)
         .Front | .Newest => {
             if c.held { settle(mut s, mut c) }
             read_on(mut s, mut c)
@@ -55,7 +55,6 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 c.held = false
                 read_on(mut s, mut c)
             }
-            if tag == UNDONE { s.marks.clear() }
         }
         .Event(.Message(.New { message, .. })) => {
             // What comes while nobody looks stands under a line of its own.
@@ -70,7 +69,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Yes { command: .Notify(.ReadAll(_)), reply: .Notify(.Marked(marks)) } => {
             if marks.is_empty() { return }
             s.marks = marks.clone()
-            c.fx.push(.After { tag: UNDONE.clone(), ms: UNDO_MS })
+            c.offer(lang.notify.marked(c.language, marks.len()), c.t(lang.notify.UNDO), UNDO.clone())
         }
         .No { command: .Notify(_), refusal } => c.say(lang.refusal(c.language, refusal))
         .SignedOut => s = State {}

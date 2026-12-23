@@ -1,0 +1,44 @@
+namespace app.settings
+
+pub struct State {}
+
+@derive(Eq, Show)
+pub enum Msg {
+    /// 0 the system decides, 1 dark, 2 light.
+    Scheme(u64)
+    Language(model.Language)
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, _: str) -> Msg { m }
+}
+
+const SCHEME: str = "dark"
+const LANGUAGE: str = "language"
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match m {
+        .Scheme(i) => {
+            c.dark = match i { 1 => .Some(true), 2 => .Some(false), _ => .None }
+            c.save(SCHEME, match i { 1 => "yes", 2 => "no", _ => "" })
+            c.look()
+            c.done(SCHEME)
+        }
+        .Language(l) => {
+            c.language = l
+            c.save(LANGUAGE, match l { .German => "de", .English => "en" })
+            c.look()
+            c.done(LANGUAGE)
+        }
+    }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {}
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if !(of is .You) { return [] }
+    [
+        app.base.Section { key: "appearance", title: lang.settings.APPEARANCE, icon: "palette", group: lang.settings.GROUP_APP, rank: 200, holds: [lang.settings.SCHEME] }
+        app.base.Section { key: "language", title: lang.settings.LANGUAGE, icon: "language", group: lang.settings.GROUP_APP, rank: 220, holds: [lang.settings.TONGUE] }
+    ]
+}

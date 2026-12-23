@@ -1,14 +1,5 @@
 namespace app.notify
 
-/// Offers to take back "Als gelesen markieren".
-pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    if s.marks.is_empty() { return }
-    b.enter(view.Node { kind: .Status, look: "toast", key: 31 })
-    b.run(lang.notify.marked(c.language, s.marks.len()))
-    kit.button(mut b, kit.Button { label: c.t(lang.notify.UNDO), tone: .Bare, small: true }, Msg.Undo)
-    b.leave()
-}
-
 /// Over a conversation with new messages that are not in front of the person: how many, since when.
 pub fn draw_bar(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(room) = c.room else { return }

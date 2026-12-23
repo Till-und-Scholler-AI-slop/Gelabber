@@ -1,0 +1,81 @@
+namespace kit
+
+/// A field with its label above and, below, help or an error. `kind` is that of `view.More.Typing`,
+/// `limit` the most characters: a count appears near it. A secret field has a button that shows it.
+/// `lines` makes it grow with its text up to eight lines.
+pub struct Field { label: str, value: str, fill: str = "", hint: str = "", error: Option<str> = .None, flags: u32 = 0, key: u64 = 0, kind: str = "", limit: u64 = 0, lines: bool = false, mark: str = "" }
+
+pub fn field<Msg: std.Storable>(mut b: view.Build<Msg>, p: Field, move msg: Msg) {
+    let on = b.on(.Input, move msg)
+    field_on(mut b, p, [on])
+}
+
+/// A field with more reactions, such as `.Settle` for what is saved when somebody leaves it.
+pub fn field_on<Msg: std.Storable>(mut b: view.Build<Msg>, p: Field, on: Vec<view.On>) {
+    b.enter(view.Node { kind: .Col, look: "field", key: p.key })
+    // The label is the accessible name of the field, so the visible one is not read a second time.
+    b.enter(view.Node { kind: .Para, look: "field-label", flags: view.QUIET })
+    b.run(p.label)
+    b.leave()
+    let wrong: u32 = if p.error is .Some(_) { view.INVALID } else { 0 }
+    let hint = p.error.clone() ?? p.hint.clone()
+    let more = extras("", "", p.mark)
+    if !p.kind.is_empty() { more.push(.Typing { kind: p.kind.clone() }) }
+    let n = view.Node { kind: if p.lines { .Area } else { .Field }, look: if p.flags & view.FIXED != 0 { "field-fixed" } else if p.lines { "field-area" } else { "field-box" }, flags: p.flags | wrong, text: p.value.clone(), label: p.label.clone(), hint: if p.lines { "" } else { hint.clone() }, fill: p.fill.clone(), more: move more, on: on.clone() }
+    if p.flags & view.SECRET != 0 {
+        let eye = view.mix(view.key_of(p.label), p.key) | 1
+        let shown = b.flipped(eye)
+        if shown { n.flags = n.flags & ~view.SECRET }
+        n.look = "field-bare"
+        b.enter(view.Node { kind: .Row, look: "field-wrap", flags: wrong })
+        b.leaf(move n)
+        let flip = b.flips(.Press, eye)
+        button_on(mut b, Button { label: say(b, if shown { lang.kit.HIDE_SECRET } else { lang.kit.SHOW_SECRET }), tone: .Bare, icon: if shown { "eye-off" } else { "eye" }, words: false, small: true }, [flip])
+        b.leave()
+    } else { b.leaf(move n) }
+    let long = count(p.value)
+    let near = p.limit > 0 && long * 5 >= p.limit * 4
+    if !hint.is_empty() || near {
+        b.enter(view.Node { kind: .Row, look: "field-under", key: 9 })
+        b.words(if wrong != 0 { .Alert } else { .Para }, if wrong != 0 { "field-error" } else { "field-hint" }, hint)
+        if near { b.words(.Para, if long > p.limit { "field-over" } else { "field-count" }, "$long / ${p.limit}") }
+        b.leave()
+    }
+    b.leave()
+}
+
+/// How many characters a text has.
+pub fn count(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// A search field with a button that empties it. `more` are reactions besides the typing, such as
+/// `.Walk` and `.Take` for a list of results below it.
+pub struct Search { label: str, value: str, flags: u32 = 0, key: u64 = 0, mark: str = "" }
+
+pub fn search<Msg: std.Storable>(mut b: view.Build<Msg>, p: Search, move msg: Msg) {
+    let on = b.on(.Input, move msg)
+    // A press brings an empty text.
+    search_on(mut b, p, [on], [view.On { event: .Press, act: on.act }])
+}
+
+/// `clear` gets no text, so its message has to hold an empty one.
+pub fn search_on<Msg: std.Storable>(mut b: view.Build<Msg>, p: Search, on: Vec<view.On>, clear: Vec<view.On>) {
+    let more = extras("", "", p.mark)
+    more.push(.Typing { kind: "search" })
+    b.enter(view.Node { kind: .Row, look: "field-wrap", key: p.key })
+    icon(mut b, "search", 16)
+    b.leaf(view.Node { kind: .Field, look: "field-bare", text: p.value.clone(), label: p.label.clone(), hint: p.label.clone(), flags: p.flags, more: move more, on: on.clone() })
+    if !p.value.is_empty() { button_on(mut b, Button { label: say(b, lang.kit.CLEAR), tone: .Bare, icon: "close", words: false, small: true, key: 7 }, clear) }
+    b.leave()
+}
+
+/// A setting that is saved with others by a button at the end, or at once: the quiet answer that it was.
+pub fn saved<Msg: std.Storable>(mut b: view.Build<Msg>) {
+    b.el(.Status, "saved") { mut b =>
+        icon(mut b, "check", 16)
+        b.run(say(b, lang.kit.SAVED))
+    }
+}

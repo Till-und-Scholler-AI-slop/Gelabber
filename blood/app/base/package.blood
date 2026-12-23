@@ -9,6 +9,6 @@ Package {
         Dep { name: "mark", caps: [.Clock] }
         Dep { name: "view" }
         Dep { name: "notice", caps: [.Clock] }
-        Dep { name: "kit" }
+        Dep { name: "kit", caps: [.Clock] }
     ]
 }

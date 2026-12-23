@@ -1,0 +1,290 @@
+/// Lists of which only the rows in sight are drawn, and panes that scroll as they are.
+namespace host.desk
+
+/// Where the reader is in a list. The row holds its place while rows around it come, go or change.
+@derive(Copy, Eq, Show)
+pub enum Spot {
+    End
+    /// The top of the row stands `y` below the top of the list.
+    Row { key: u64, ix: u64, y: f32 }
+}
+
+@derive(Copy)
+struct Known { stamp: u64, w: f32, h: f32 }
+
+/// One list, by the key of its node.
+pub struct Roll {
+    pub spot: Spot = .End
+    /// Heights of rows that were laid out once.
+    known: Map<u64, Known> = Map.new()
+    pub first: u64 = 0
+    top: f32 = 0.0
+    count: u64 = 0
+    /// How high all rows are together, partly a guess, and how much of it is above the list.
+    total: f32 = 0.0
+    above: f32 = 0.0
+    away: bool = false
+    /// The row under the pointer and the one that the arrow keys stand on.
+    over: u64 = 0
+    pub cursor: u64 = 0
+    asked: u64 = 0
+}
+
+/// Rows out of sight that are drawn all the same.
+const MARGIN: f32 = 400.0
+/// How near an end of the list has to be before more rows are asked for.
+const NEAR: f32 = 800.0
+/// The height of a row that was never laid out.
+const GUESS: f32 = 48.0
+
+fn fresh_roll(n: view.Node) -> Roll { Roll { spot: if n.has(view.STICKY) { .End } else { .Row { key: 0, ix: 0, y: 0.0 } } } }
+
+fn Desk.take_roll(mut d: Desk, n: view.Node) -> Roll { d.rolls.remove(n.key) ?? fresh_roll(n) }
+
+/// Whether a list that stays at its end was left by the reader.
+pub fn Desk.away(d: Desk, n: view.Node) -> bool {
+    if n.kind is .Feed { return n.has(view.STICKY) && (match d.rolls.get_view(n.key) { .Some(r) => r.away, .None => false }) }
+    for k in n.kids { if d.away(k) { return true } }
+    false
+}
+
+/// Places the rows of all lists. True if a list needs other rows than the drawn ones; the client has
+/// drawn them then.
+fn Desk.roll_all(mut d: Desk, mut a: app.shell.App) -> bool {
+    for id in d.flow.feeds.clone() {
+        let want: Option<(u64, u64)> = .None
+        let key: u64 = 0
+        if a.screen.root.at(id) is .Some(n) && a.feed(n.key) is .Some(f) {
+            key = n.key
+            let r = d.take_roll(n)
+            want = r.rows(d, f, n)
+            d.rolls.insert(key, move r)
+            if want is .None { d.place_rows(n) }
+        }
+        if want is .Some((first, end)) {
+            a.window(key, first, end)
+            return true
+        }
+    }
+    false
+}
+
+fn Roll.row_h(r: Roll, row: view.Row) -> f32 {
+    if r.known.lookup(row.key) is .Some(k) { return k.h }
+    GUESS
+}
+
+/// Finds out which rows are in sight. Answers the rows it needs when the drawn ones are not enough.
+fn Roll.rows(mut r: Roll, d: Desk, f: view.Feed, n: view.Node) -> Option<(u64, u64)> {
+    let box = d.flow.at[n.id.to_u64()]
+    let s = d.flow.style(n)
+    let count = f.rows.len()
+    r.count = count
+    for i in 0..n.kids.len() {
+        let row = f.rows[f.first + i]
+        r.known.insert(row.key, Known { stamp: row.stamp, w: box.w, h: d.flow.at[n.kids[i].id.to_u64()].h })
+    }
+    if count == 0 { return .None }
+    let end_pad = s.pad.b.to_f32()
+    let total = end_pad
+    let tops: Vec<f32> = Vec.with_capacity(count + 1)
+    for row in f.rows {
+        tops.push(total - end_pad)
+        total += r.row_h(row)
+    }
+    tops.push(total - end_pad)
+    // `offset` is how much of the list is above its top edge.
+    let most = std.num.max<f32>(0.0, total - box.h)
+    let offset: f32 = match r.spot {
+        .End => most
+        .Row { key, ix, y } => {
+            let at = std.num.min(ix, count - 1)
+            for i in 0..count { if f.rows[i].key == key { at = i } }
+            tops[at] - y
+        }
+    }
+    offset = std.num.max<f32>(0.0, std.num.min<f32>(offset, most))
+    let first: u64 = 0
+    while first + 1 < count && tops[first + 1] < offset - MARGIN { first += 1 }
+    let end = first + 1
+    while end < count && tops[end] < offset + box.h + MARGIN { end += 1 }
+    // Rows that are drawn already stay, so that a list at rest is not drawn anew for each step.
+    let enough = f.first <= first && f.end >= end && f.end - f.first < end - first + 40
+    r.total = total
+    r.above = offset
+    r.away = most - offset > 40.0
+    r.first = f.first
+    r.top = tops[f.first] - offset
+    if !enough { return .Some((first, end)) }
+    if most - offset < 1.0 && n.has(view.STICKY) { r.spot = .End } else {
+        // Older rows can arrive above. The first row stays the first then, and the row after it can
+        // lose its day line, so the place is held by a row further down.
+        let top = std.num.max(first, std.num.min<u64>(1, count - 1))
+        while top + 1 < count && tops[top + 1] <= offset { top += 1 }
+        if top + 1 < count && tops[top + 1] < offset + box.h { top += 1 }
+        r.spot = .Row { key: f.rows[top].key, ix: top, y: tops[top] - offset }
+    }
+    .None
+}
+
+fn Desk.place_rows(mut d: Desk, n: view.Node) {
+    let y = match d.rolls.get_view(n.key) { .Some(r) => r.top, .None => 0.0 }
+    for kid in n.kids {
+        let r = d.flow.at[kid.id.to_u64()]
+        d.flow.at[kid.id.to_u64()] = ui.Rect.new(r.x, y, r.w, r.h)
+        y += r.h
+    }
+}
+
+/// Moves the list or pane `id` by `dy`, down with more than 0.
+fn Desk.scroll(mut d: Desk, a: app.shell.App, id: u32, dy: f32) {
+    let .Some(n) = a.screen.root.at(id) else { return }
+    if !(n.kind is .Feed) {
+        d.panes.insert(id, d.pane_most(id, d.pane(id) + dy))
+        return
+    }
+    let .Some(f) = a.feed(n.key) else { return }
+    if f.first >= f.rows.len() { return }
+    let r = d.take_roll(n)
+    r.spot = match r.spot {
+        .Row { key, ix, y } => .Row { key, ix, y: y - dy }
+        .End => .Row { key: f.rows[f.first].key, ix: f.first, y: r.top - dy }
+    }
+    d.rolls.insert(n.key, move r)
+}
+
+/// How far the pane `id` is scrolled.
+fn Desk.pane(d: Desk, id: u32) -> f32 { d.panes.lookup(id) ?? 0.0 }
+
+fn Desk.pane_most(d: Desk, id: u32, to: f32) -> f32 {
+    let room = if id.to_u64() < d.flow.at.len() { d.flow.at[id.to_u64()].h } else { 0.0 }
+    std.num.max<f32>(0.0, std.num.min<f32>(to, (d.flow.inner.lookup(id) ?? 0.0) - room))
+}
+
+/// Forgets panes that are gone, and keeps the others within what they hold now.
+fn Desk.tidy_panes(mut d: Desk) {
+    for id in d.panes.keys_view().to_vec() {
+        if d.flow.inner.contains(id) { d.panes.insert(id, d.pane_most(id, d.pane(id))) } else { let _ = d.panes.remove(id) }
+    }
+}
+
+fn Desk.spot_at(mut d: Desk, a: app.shell.App, id: u32, last: bool) {
+    let .Some(n) = a.screen.root.at(id) else { return }
+    if !(n.kind is .Feed) {
+        d.panes.insert(id, d.pane_most(id, if last { 1_000_000.0 } else { 0.0 }))
+        return
+    }
+    let r = d.take_roll(n)
+    if last { r.spot = .End } else if a.feed(n.key) is .Some(f) && !f.rows.is_empty() { r.spot = .Row { key: f.rows[0].key, ix: 0, y: 0.0 } }
+    d.rolls.insert(n.key, move r)
+}
+
+/// All lists that stay at their end go there.
+fn Desk.newest(mut d: Desk, a: app.shell.App) {
+    for id in d.flow.feeds.clone() { if a.screen.root.at(id) is .Some(n) && n.has(view.STICKY) { d.spot_at(a, id, true) } }
+}
+
+/// Asks the client for more rows near an end of a list, once for each state of it.
+fn Desk.more(mut d: Desk, mut a: app.shell.App, now: i64) needs { TextHost } {
+    for id in d.flow.feeds.clone() {
+        let older = false
+        let newer = false
+        if a.screen.root.at(id) is .Some(n) && a.feed(n.key) is .Some(f) && !f.rows.is_empty() {
+            let r = d.take_roll(n)
+            let box = d.flow.at[id.to_u64()]
+            older = f.first == 0 && r.above < NEAR && n.hears(.Older)
+            newer = f.end == f.rows.len() && r.total - r.above - box.h < NEAR && n.hears(.Newer)
+            let state = view.mix(view.mix(f.rows[0].key, f.rows[f.rows.len() - 1].key), view.mix(f.rows.len(), if older { 1 } else { 2 }))
+            if r.asked == state {
+                older = false
+                newer = false
+            } else if older || newer { r.asked = state }
+            d.rolls.insert(n.key, move r)
+        }
+        if (older || newer) && a.act(now, id, if older { .Older } else { .Newer }, "") {
+            d.settle(mut a)
+            return
+        }
+    }
+}
+
+/// The row of the list `id` at the height `y` in it.
+fn Desk.row_at(d: Desk, root: view.Node, id: u32, y: f32) -> Option<view view.Node> {
+    let .Some(n) = root.at(id) else { return .None }
+    for i in 0..n.kids.len() {
+        let r = d.flow.at[n.kids[i].id.to_u64()]
+        if y >= r.y && y < r.y + r.h { return .Some(n.kids[i]) }
+    }
+    .None
+}
+
+fn key_at(row: Option<view view.Node>) -> u64 { match row { .Some(n) => n.key, .None => 0 } }
+
+fn Desk.hover_row(mut d: Desk, root: view.Node, id: u32, over: u64) {
+    let .Some(n) = root.at(id) else { return }
+    let r = d.take_roll(n)
+    r.over = over
+    d.rolls.insert(n.key, move r)
+}
+
+/// The message that the arrow keys stand on in the list `id`, or 0.
+fn Desk.stood(d: Desk, root: view.Node, id: u32) -> u32 {
+    let .Some(n) = root.at(id) else { return 0 }
+    let on = match d.rolls.get_view(n.key) { .Some(r) => r.cursor, .None => 0 }
+    for k in n.kids { if k.key == on { return find_kind(k, .Article) } }
+    0
+}
+
+/// Moves the arrow keys' place in the list to the next message, and the list with it.
+fn Desk.walk(mut d: Desk, a: app.shell.App, id: u32, by: i64) {
+    let .Some(n) = a.screen.root.at(id) else { return }
+    let h = d.flow.at[id.to_u64()].h
+    let stops: Vec<u64> = []
+    for i in 0..n.kids.len() { if find_kind(n.kids[i], .Article) != 0 { stops.push(i) } }
+    if stops.is_empty() { return }
+    let roll = d.take_roll(n)
+    let at: i64 = -1
+    for i in 0..stops.len() { if n.kids[stops[i]].key == roll.cursor { at = i.to_i64() } }
+    if at < 0 {
+        // The first step goes to the lowest message in sight.
+        at = 0
+        for i in 0..stops.len() { if d.flow.at[n.kids[stops[i]].id.to_u64()].y < h - 8.0 { at = i.to_i64() } }
+    } else { at = std.num.clamp<i64>(at + by, 0, stops.len().to_i64() - 1) }
+    let row = stops[at.to_u64()]
+    roll.cursor = n.kids[row].key
+    d.rolls.insert(n.key, move roll)
+    let r = d.flow.at[n.kids[row].id.to_u64()]
+    if r.y < 0.0 { d.scroll(a, id, r.y) } else if r.y + r.h > h { d.scroll(a, id, std.num.min<f32>(r.y, r.y + r.h - h)) }
+}
+
+/// Scrolls everything around the node `id` until it is in sight; with `middle` a row of a list goes to
+/// the middle of it, and anything else to the top of its pane.
+fn Desk.reach(mut d: Desk, a: app.shell.App, id: u32, middle: bool) {
+    let way: Vec<u32> = []
+    let _ = trail(a.screen.root, id, mut way)
+    // A link in a text has no place of its own.
+    let at = id
+    for up in way { if d.flow.texts.contains(up) { at = up } }
+    let i = way.len()
+    while i > 0 {
+        i -= 1
+        let up = way[i]
+        let .Some(n) = a.screen.root.at(up) else { continue }
+        let feed = n.kind is .Feed
+        if up == at || !feed && !d.flow.inner.contains(up) { continue }
+        let .Some(box) = d.rect_of(a.screen.root, up) else { continue }
+        let .Some(r) = d.rect_of(a.screen.root, at) else { continue }
+        let y = r.y - box.y
+        let dy: f32 = if middle { if feed { y - std.num.max<f32>(0.0, (box.h - r.h) / 2.0) } else { y - 8.0 } } else if y < 0.0 { y - 4.0 } else if y + r.h > box.h { std.num.min<f32>(y, y + r.h - box.h + 4.0) } else { 0.0 }
+        if dy != 0.0 { d.scroll(a, up, dy) }
+    }
+}
+
+/// The ids from the root to the node `id`.
+fn trail(n: view.Node, id: u32, mut out: Vec<u32>) -> bool {
+    out.push(n.id)
+    if n.id == id { return true }
+    for k in n.kids { if trail(k, id, mut out) { return true } }
+    out.truncate(out.len() - 1)
+    false
+}

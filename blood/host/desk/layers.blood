@@ -1,0 +1,102 @@
+/// Where dialogs, menus, popovers and the tooltip stand, and where any node is in the window.
+namespace host.desk
+
+/// Where a node is in the window.
+pub fn Desk.rect_of(d: Desk, root: view.Node, id: u32) -> Option<ui.Rect> { d.seek(root, id, 0.0, 0.0) }
+
+fn Desk.seek(d: Desk, n: view.Node, id: u32, x: f32, y: f32) -> Option<ui.Rect> {
+    if n.id.to_u64() >= d.flow.at.len() { return .None }
+    let r = d.flow.at[n.id.to_u64()]
+    if n.id == id { return .Some(ui.Rect.new(x + r.x, y + r.y, r.w, r.h)) }
+    let up = d.pane(n.id)
+    for k in n.kids { if d.seek(k, id, x + r.x, y + r.y - up) is .Some(hit) { return .Some(hit) } }
+    .None
+}
+
+/// Gives every dialog and menu its place, with what its style says about its size: a dialog with a
+/// widest width stands in the middle, one as wide as the window comes from below or covers it.
+fn Desk.lay_layers(mut d: Desk, root: view.Node) needs { TextHost } {
+    for n in root.kids {
+        if !n.kind.is_layer() { continue }
+        let s = d.flow.style(n)
+        let e = Env {}
+        if n.kind is .Menu | .Popover {
+            d.lay_menu(root, n, s)
+            continue
+        }
+        let r: ui.Rect = ui.Rect.zero()
+        if s.h is .Fill {
+            let w: f32 = if s.w is .Px(x) { std.num.min<f32>(x.to_f32(), d.w) } else { d.w }
+            let _ = d.flow.place(n, e, w, d.h)
+            r = ui.Rect.new(d.w - w, 0.0, w, d.h)
+        } else {
+            let sheet = s.max_w == 0
+            let w = if sheet { d.w } else { std.num.min<f32>(s.max_w.to_f32(), d.w - 32.0) }
+            let h = std.num.min<f32>(d.flow.place(n, e, w, -1.0), d.h - 32.0)
+            r = ui.Rect.new((d.w - w) / 2.0, if sheet { d.h - h } else { std.f32.floor((d.h - h) / 2.0) }, w, h)
+        }
+        d.flow.put(n.id, r)
+    }
+}
+
+/// The form with the field that a menu of suggestions belongs to.
+fn Desk.asked_from(d: Desk, root: view.Node) -> ui.Rect {
+    let form = root.hearer(d.flow.editor.id, .Walk)
+    let up = root.hearer(form, .Submit)
+    d.rect_of(root, if up != 0 { up } else { form }) ?? ui.Rect.new(8.0, d.h - 80.0, 0.0, 0.0)
+}
+
+fn Desk.lay_menu(mut d: Desk, root: view.Node, n: view.Node, s: kit.Style) needs { TextHost } {
+    let aside = n.has(view.ASIDE)
+    if d.w < 720.0 && !aside {
+        let h = std.num.min<f32>(d.flow.place(n, Env {}, d.w, -1.0) + 4.0, d.h - 16.0)
+        d.flow.put(n.id, ui.Rect.new(0.0, d.h - h, d.w, h))
+        return
+    }
+    let w: f32 = std.num.min<f32>(if s.w is .Px(x) { x.to_f32() } else { 220.0 }, d.w - 16.0)
+    let h = std.num.min<f32>(d.flow.place(n, Env {}, w, -1.0), d.h - 16.0)
+    let by = if aside { d.asked_from(root) } else { d.rect_of(root, d.opener_of(n.id)) ?? ui.Rect.new(8.0, 0.0, 0.0, 4.0) }
+    let point: Option<(f32, f32)> = if aside { .None } else { d.point }
+    let (x, y) = point ?? (if by.x + w > d.w - 8.0 { by.x + by.w - w } else { by.x }, if aside { by.y - 4.0 - h } else { by.y + by.h + 4.0 })
+    if y + h > d.h - 8.0 { y = if point.is_some() || by.y - 4.0 - h < 8.0 { d.h - 8.0 - h } else { by.y - 4.0 - h } }
+    d.flow.put(n.id, ui.Rect.new(std.num.max<f32>(8.0, std.num.min<f32>(x, d.w - 8.0 - w)), std.num.max<f32>(8.0, y), w, h))
+}
+
+fn Desk.opener_of(d: Desk, id: u32) -> u32 {
+    for l in d.layers { if l.0 == id { return l.1 } }
+    0
+}
+
+/// The menu of suggestions, or 0.
+fn suggestions(root: view.Node) -> u32 {
+    for k in root.kids { if k.kind is .Menu && k.has(view.ASIDE) { return k.id } }
+    0
+}
+
+/// What the tooltip over the node `id` says: its name if it has no words, why or what more, its keys.
+fn told(root: view.Node, id: u32) -> (str, str, str) {
+    let .Some(n) = root.at(id) else { return ("", "", "") }
+    let (more, keys) = n.tip() ?? ("", "")
+    let name = if n.words().is_empty() && !(n.kind is .Field | .Area | .Slider | .Grip) { n.label.clone() } else { "" }
+    (name, more, keys)
+}
+
+/// Lays out the tooltip and says where it stands.
+fn Desk.lay_tip(mut d: Desk, root: view.Node) needs { TextHost } {
+    d.tip_at = ui.Rect.zero()
+    if d.tip == 0 { return }
+    let (name, more, keys) = told(root, d.tip)
+    let first = if name.is_empty() { more.clone() } else { name.clone() }
+    if first.is_empty() && keys.is_empty() || root.at(d.tip).is_none() { return }
+    let one = Rich.words(if keys.is_empty() { first } else { "$first   $keys" }, Env { text: .Label, ink: .Text })
+    let two = Rich.words(if name.is_empty() { "" } else { more }, Env { text: .Small, ink: .Muted })
+    let w = std.num.min<f32>(224.0, std.num.max<f32>(one.widest(d.flow.book), two.widest(d.flow.book)) + 1.0)
+    one.layout(w, d.flow.book)
+    two.layout(w, d.flow.book)
+    let h = one.h() + (if name.is_empty() || more.is_empty() { 0.0 } else { two.h() }) + 8.0
+    let by = d.rect_of(root, d.tip) ?? ui.Rect.zero()
+    let y = by.y + by.h + 6.0
+    if y + h > d.h - 4.0 { y = by.y - 6.0 - h }
+    d.tip_at = ui.Rect.new(std.num.max<f32>(4.0, std.num.min<f32>(by.x + by.w / 2.0 - w / 2.0 - 8.0, d.w - w - 20.0)), std.num.max<f32>(4.0, y), w + 16.0, h)
+    d.tip_text = [move one, move two]
+}

@@ -1,0 +1,85 @@
+/// The one frame of all settings (LOOK.md 3.5): the list of sections, one section, and the bar for what
+/// is not stored.
+namespace app.shell
+
+/// Whose settings these are.
+fn setting_title(c: app.base.Core, of: app.base.Area) -> str {
+    match of {
+        .You => c.t(lang.settings.TITLE)
+        .Operator => c.t(lang.settings.OPERATOR)
+        .Server { server } => match c.server_at(server) { .Some(x) => x.name.clone(), .None => "" }
+        .Room { room, .. } => match c.room_at(room) { .Some(r) => "#${r.name}", .None => "" }
+    }
+}
+
+fn setting_list(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg>) {
+    let c = s.core
+    b.el(.Row, "bar") { mut b =>
+        back(c, mut b)
+        b.words(.Heading, "bar-title", setting_title(c, of))
+    }
+    line(mut b)
+    b.el(.Col, "set-find") { mut b => kit.search(mut b, kit.Search { label: c.t(lang.settings.FIND), value: s.find.clone() }, Msg.Find { text: "" }) }
+    let all = sections(s, of)
+    let find = std.text.lower(s.find.trim())
+    let here = if section.is_empty() && !(c.shape is .Phone) && !all.is_empty() { all[0].it.key.clone() } else { section.clone() }
+    b.enter(view.Node { kind: .Nav, look: "set-list", label: c.t(lang.settings.SECTIONS) })
+    let group = ""
+    let hits: u64 = 0
+    for f in all {
+        let named = c.t(f.it.title)
+        let inside: Vec<str> = []
+        if !find.is_empty() {
+            for h in f.it.holds { if std.text.lower(c.t(h)).contains(find) { inside.push(c.t(h)) } }
+            if inside.is_empty() && !std.text.lower(named).contains(find) { continue }
+        }
+        hits += 1
+        if c.t(f.it.group) != group {
+            group = c.t(f.it.group)
+            b.words(.Heading, "set-caps", group)
+        }
+        let on = b.on(.Press, Msg.Section(f.it.key.clone()))
+        let mine = f.it.key == here
+        b.enter(view.Node { kind: .Button, look: if mine { "set-item-here" } else { "set-item" }, flags: if mine { view.SELECTED } else { 0 }, key: view.key_of(f.it.key), on: [on] })
+        kit.icon(mut b, f.it.icon, 16)
+        b.words(.Para, "menu-words", if inside.is_empty() { named } else { "$named: ${std.text.join(inside, ", ")}" })
+        b.leave()
+    }
+    if hits == 0 { b.words(.Para, "set-none", c.t(if find.is_empty() { lang.shell.MISSING_TEXT } else { lang.settings.NOT_FOUND })) }
+    b.leave()
+}
+
+fn setting_page(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg>) {
+    let c = s.core
+    let all = sections(s, of)
+    let at: Option<u64> = if section.is_empty() && !all.is_empty() { .Some(0) } else { .None }
+    for i in 0..all.len() { if all[i].it.key == section { at = .Some(i) } }
+    let .Some(i) = at else {
+        nothing(s, "settings", if all.is_empty() { lang.shell.DENIED } else { lang.shell.LOST }, if all.is_empty() { lang.shell.DENIED_TEXT } else { lang.shell.LOST_TEXT }, mut b)
+        return
+    }
+    let f: view Found = all[i]
+    let phone = c.shape is .Phone
+    if phone {
+        b.el(.Row, "bar") { mut b =>
+            back(c, mut b)
+            b.words(.Heading, "bar-title", c.t(f.it.title))
+        }
+        line(mut b)
+    }
+    notices(s, mut b)
+    b.enter(view.Node { kind: .Col, look: if phone { "set-page-phone" } else { "set-page" }, key: view.key_of(f.it.key) })
+    b.el(.Col, "set-body") { mut b =>
+        if !phone { b.words(.Heading, "set-name", c.t(f.it.title)) }
+        draw_section(s, f.of, of, f.it.key, mut b)
+    }
+    b.leave()
+    let d = draft(s)
+    if d is .None { return }
+    let busy: u32 = if d is .Storing { view.BUSY } else { 0 }
+    b.el(.Row, "set-draft") { mut b =>
+        b.words(.Status, "grow", c.t(lang.settings.UNSAVED))
+        kit.button(mut b, kit.Button { label: c.t(lang.settings.RESET), flags: if busy != 0 { view.DISABLED } else { 0 } }, Msg.Reset)
+        kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: busy }, Msg.Store)
+    }
+}

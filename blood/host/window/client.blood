@@ -77,7 +77,7 @@ pub fn Client.on(mut c: Client, move m: host.desk.Msg, now: i64, mut cmds: ui.Cm
     match m {
         .Timer { tag } => {
             c.alarms.retain { a => a.tag != tag }
-            c.app.input(now, .Timer { tag: tag.clone() })
+            if host.desk.own_timer(tag) { c.desk.on(mut c.app, now, .Timer { tag: tag.clone() }) } else { c.app.input(now, .Timer { tag: tag.clone() }) }
         }
         .Bell => {}
         _ => c.desk.on(mut c.app, now, move m)
@@ -135,7 +135,7 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
 pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
     while true {
         c.desk.after(mut c.app, now)
-        let newest = c.desk.spot is .End
+        let newest = !c.desk.away(c.app.screen.root)
         if newest != c.app.s.core.newest { c.app.input(now, .Newest { newest }) }
         let fx = c.app.effects()
         if fx.is_empty() { break }
@@ -149,6 +149,7 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
             .Copy { text } => c.tasks.push(.Copy { text: move text })
             .Paste { id } => c.tasks.push(.Paste { id })
             .Files { id } => c.tasks.push(.Choose { id })
+            .After { tag, ms } => c.alarm(move tag, ms)
             // Files of our server need the session, which the browser does not have.
             .Browse { href } => if href.starts_with("/") { c.fetch(move href, .Save) } else { c.tasks.push(.Browse { href: move href }) }
         }
@@ -156,6 +157,11 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
     for n in c.desk.needs(c.app.screen.root) {
         if !c.pictures.contains(n.href) && c.asked.insert(n.href.clone()) { c.orders.push(.Picture { href: n.href.clone(), token: c.token.clone() }) }
     }
+}
+
+fn Client.alarm(mut c: Client, move tag: str, ms: i64) {
+    c.alarms.retain { a => a.tag != tag }
+    c.alarms.push(Alarm { tag: move tag, ms })
 }
 
 fn Client.perform(mut c: Client, move f: app.base.Fx) {
@@ -171,8 +177,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         }
         .Http { tag, method, path, body } => c.orders.push(.Ask { tag: move tag, method: move method, path: move path, token: c.token.clone(), body: move body })
         .After { tag, ms } => {
-            c.alarms.retain { a => a.tag != tag }
-            c.alarms.push(Alarm { tag: move tag, ms })
+            c.alarm(move tag, ms)
         }
         .Upload { tag, file, path } => {
             if c.files.lookup(file) is .Some(from) { c.orders.push(.Upload { tag: move tag, from, path: move path, token: c.token.clone() }) }
@@ -188,7 +193,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
         .Desk(o) => c.tasks.push(.Order(move o))
         // The window follows the system in this; `Desk` does the others.
-        .Look { .. } | .Newest | .Write | .Copy { .. } => {}
+        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Announce { .. } | .Go { .. } | .Leave => {}
     }
 }
 
