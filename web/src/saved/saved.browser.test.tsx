@@ -21,7 +21,7 @@ import { readKey, type ReadState } from "../messages/readState.ts";
 import type { Message } from "../messages/types.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { Server } from "../servers/types.ts";
+import type { Channel, Server, ServerDetail } from "../servers/types.ts";
 import { isSavedCopy } from "./copy.ts";
 import {
   chooseSaving,
@@ -125,6 +125,32 @@ describe("the store", () => {
     expect((await stored("ada")).size).toBe(0);
   });
 
+  it("deletes the messages of a conversation not opened for 30 days", async () => {
+    await openAccount("ada");
+    await saveAccount("ada", {
+      dms: [
+        { id: "old", kind: "dm", last_message: { id: "m1" } },
+        { id: "new", kind: "dm", last_message: { id: "m2" } },
+      ] as unknown as Conversation[],
+      details: new Map(),
+      messages: new Map([
+        ["old", history("old", 1)],
+        ["new", history("new", 1)],
+      ]),
+      opened: new Map([
+        ["old", Date.now() - SAVED_FOR_MS],
+        ["new", Date.now() - SAVED_FOR_MS + 60_000],
+      ]),
+    });
+    await keepAccounts(["ada"]);
+    const account = (await openAccount("ada"))!;
+    expect([...account.messages.keys()]).toEqual(["new"]);
+    expect(account.dms).toEqual([
+      { id: "old", kind: "dm" },
+      { id: "new", kind: "dm", last_message: { id: "m2" } },
+    ]);
+  });
+
   it("drops a write that comes after the account was deleted", async () => {
     await openAccount("ada");
     await clearSaved();
@@ -179,10 +205,61 @@ describe("an account's conversations", () => {
   });
   const lounge = { id: "s1", name: "Lounge", blocked: false } as Server;
 
+  /** The lounge with these channels, `more` over it. */
+  const loungeWith = (
+    channels: Partial<Channel>[],
+    more: Partial<ServerDetail> = {},
+  ): ServerDetail => ({
+    ...lounge,
+    owner_id: "bea",
+    icon_url: null,
+    banner_url: null,
+    description: "",
+    created_at: "2026-01-01T00:00:00.000Z",
+    role: "member",
+    permissions: [],
+    member_permissions: [],
+    timeout_until: null,
+    waiting_until: null,
+    joins_pause: null,
+    default_notify_level: "all",
+    afk_channel_id: null,
+    afk_timeout_s: 300,
+    system_channel_id: null,
+    role_choice: false,
+    join_approval: false,
+    join_request_prompt: null,
+    join_message_required: false,
+    needs_rules: false,
+    categories: [],
+    channels: channels.map((channel) => ({
+      id: "c1",
+      server_id: "s1",
+      category_id: null,
+      name: "allgemein",
+      kind: "text",
+      created_at: "2026-01-01T00:00:00.000Z",
+      limited: false,
+      role_ids: [],
+      user_limit: null,
+      audio_quality: "standard",
+      ...channel,
+    })),
+    members: [],
+    roles: [],
+    emoji: [],
+    welcome: null,
+    directory_join_mode: null,
+    rules: null,
+    ...more,
+  });
+
   let client: QueryClient;
   let stop = () => {};
   /** What the server answers for a history; none: it never does. */
   let answers: Record<string, SavedMessages>;
+  /** What it answers for the lounge, in the list and on its own. */
+  let detail: ServerDetail;
 
   /** As auth/session.ts: the answer of the server about the session. */
   const session = (id: string | null) => {
@@ -214,7 +291,13 @@ describe("an account's conversations", () => {
     const answer = (queryKey: readonly unknown[], rows: unknown[]) =>
       client.fetchQuery({ queryKey, queryFn: () => rows });
     await Promise.all([
-      answer(serverKeys.list(userId, generation), [lounge]),
+      answer(serverKeys.list(userId, generation), [
+        { ...lounge, adult: detail.adult },
+      ]),
+      client.fetchQuery({
+        queryKey: serverKeys.detail(userId, generation, "s1"),
+        queryFn: () => detail,
+      }),
       answer(dmKeys.list(userId, generation), dms),
       answer(
         blockKeys.list(userId, generation),
@@ -254,6 +337,7 @@ describe("an account's conversations", () => {
 
   beforeEach(() => {
     answers = { c1: history("c1", 2), d1: history("d1", 2) };
+    detail = loungeWith([{ id: "c1" }]);
     useSavingChoice.setState({ choice: "on" });
     start();
   });
@@ -360,6 +444,137 @@ describe("an account's conversations", () => {
     await expect
       .poll(async () => [...(await storedNow("ada"))])
       .toEqual([["c1", ["Nachricht 2"]]]);
+  });
+
+  // Confirmed notices: none is left in `channel_notices` or `adult_notice`.
+  const warnings: [string, () => ServerDetail][] = [
+    [
+      "a channel marked as Spoiler",
+      () => loungeWith([{ id: "c1", content_warning: "spoiler" }]),
+    ],
+    [
+      "an 18+ channel",
+      () => loungeWith([{ id: "c1", content_warning: "adult" }]),
+    ],
+    [
+      "a channel of an 18+ server",
+      () => loungeWith([{ id: "c1" }], { adult: true }),
+    ],
+  ];
+
+  it.each(warnings)("stores no message of %s", async (_what, marked) => {
+    detail = marked();
+    session("ada");
+    await lists([read("c1", "s1"), read("d1", null)], [dm("d1")]);
+    open("c1");
+    open("d1");
+    await expect
+      .poll(async () => [...(await storedNow("ada")).keys()])
+      .toEqual(["d1"]);
+    expect(shown("c1")?.rows).toHaveLength(2);
+  });
+
+  it("stores no message of a post in a marked forum", async () => {
+    answers = { p1: history("p1", 1), p2: history("p2", 1) };
+    detail = loungeWith([
+      { id: "f1", kind: "forum", content_warning: "spoiler" },
+      { id: "f2", kind: "forum" },
+    ]);
+    session("ada");
+    await lists([
+      { ...read("p1", "s1"), forum_id: "f1" },
+      { ...read("p2", "s1"), forum_id: "f2" },
+    ]);
+    open("p1");
+    open("p2");
+    await expect
+      .poll(async () => [...(await storedNow("ada")).keys()])
+      .toEqual(["p2"]);
+  });
+
+  it("stores a channel only once its server's channels are known", async () => {
+    session("ada");
+    const rows = [read("c1", "s1"), read("d1", null)];
+    await lists(rows, [dm("d1")]);
+    const { userId, generation } = takeStamp()!;
+    client.removeQueries({
+      queryKey: serverKeys.detail(userId, generation, "s1"),
+    });
+    open("c1");
+    open("d1");
+    await expect
+      .poll(async () => [...(await storedNow("ada")).keys()])
+      .toEqual(["d1"]);
+    await lists(rows, [dm("d1")]);
+    await expect
+      .poll(async () => [...(await storedNow("ada")).keys()].sort())
+      .toEqual(["c1", "d1"]);
+  });
+
+  it.each(warnings)(
+    "deletes what it kept of what became %s",
+    async (_what, marked) => {
+      await adaRead();
+      reload();
+      session("ada");
+      await expect.poll(() => shown("c1")).not.toBeNull();
+      detail = marked();
+      await lists([read("c1", "s1"), read("d1", null)], [dm("d1")]);
+      await expect
+        .poll(async () => [...(await storedNow("ada")).keys()])
+        .toEqual(["d1"]);
+      expect(shown("c1")).toBeNull();
+    },
+  );
+
+  // The app may not read the server's channels in this run.
+  it("deletes them when only the read state tells of the warning", async () => {
+    await adaRead();
+    reload();
+    session("ada");
+    await expect.poll(() => shown("c1")).not.toBeNull();
+    await lists(
+      [{ ...read("c1", "s1"), content_hidden: true }, read("d1", null)],
+      [dm("d1")],
+    );
+    await expect
+      .poll(async () => [...(await storedNow("ada")).keys()])
+      .toEqual(["d1"]);
+  });
+
+  it.each(warnings)(
+    "shows no stored message of %s after a start",
+    async (_what, marked) => {
+      await openAccount("ada");
+      await saveAccount("ada", {
+        details: new Map([["s1", marked()]]),
+        messages: new Map([
+          ["c1", history("c1", 1)],
+          ["d1", history("d1", 1)],
+        ]),
+        opened: new Map([
+          ["c1", Date.now()],
+          ["d1", Date.now()],
+        ]),
+      });
+      answers = {};
+      session("ada");
+      open("c1");
+      await expect.poll(() => shown("d1")).not.toBeNull();
+      expect(shown("c1")).toBeNull();
+    },
+  );
+
+  it("deletes at the start what nobody opened for 30 days", async () => {
+    await openAccount("ada");
+    await saveHistories("ada", {
+      c1: { rows: history("c1", 1), opened: Date.now() - SAVED_FOR_MS },
+      d1: { rows: history("d1", 1), opened: Date.now() - SAVED_FOR_MS / 2 },
+    });
+    session("ada");
+    await expect.poll(() => shown("d1")).not.toBeNull();
+    expect(shown("c1")).toBeNull();
+    expect([...(await stored("ada")).keys()]).toEqual(["d1"]);
   });
 
   it.each([
