@@ -76,6 +76,10 @@ export type SigClientFrame = {
   /** `t: "j"`: take the call over (GEL-304): every other device of the
    * account loses its seat. Only on the join the user chose it for. */
   x?: true;
+  /** `t: "j"`: "Anrufen" in a conversation (GEL-322): starts its call and
+   * rings the others. Only on that join; any other one joins a call that
+   * runs. */
+  ring?: true;
   /** `t: "seat"`: the seat to take in the room view (GEL-205). */
   seat?: number;
   /** `t: "q"`: what limits the own Live (GEL-226); `null` is nothing. */
@@ -361,6 +365,22 @@ export type AccountFrame =
       n?: unknown;
     }
   | {
+      /** With `n` someone calls in conversation `c` (GEL-322); `n` is
+       * checked where it is applied (voice/ring.ts). Without it the ring is
+       * over: answered on some device, or the call ended. */
+      op: "cr";
+      c: string;
+      n?: unknown;
+    }
+  | {
+      /** How the ring of the account's own call in conversation `c` goes
+       * (GEL-322), all of it each time; checked in voice/callRing.ts. */
+      op: "cs";
+      c: string;
+      left?: unknown;
+      people?: unknown;
+    }
+  | {
       /** The call moved to another device of the account (GEL-304), to
        * channel `c` of server `s`: this socket lost its seat. */
       op: "vm";
@@ -371,7 +391,8 @@ export type AccountFrame =
       /** A moderator took this socket's seat in channel `c` of server `s`
        * (GEL-145): disconnected it, or with `to` moved it to that channel
        * of the same server. `r: "afk"`: nobody did, the server moved an
-       * idle member to its AFK channel (GEL-198). */
+       * idle member to its AFK channel (GEL-198). `r: "call_closed"`: the
+       * user may no longer be in the conversation's call (GEL-322). */
       op: "vr";
       s: string;
       c: string;
@@ -478,6 +499,8 @@ export function decode(raw: string): ServerFrame | null {
     op === "om" ||
     op === "rx" ||
     op === "rg" ||
+    op === "cr" ||
+    op === "cs" ||
     op === "vm" ||
     op === "vr"
   ) {

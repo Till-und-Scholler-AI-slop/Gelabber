@@ -54,6 +54,8 @@ pub struct Group {
     pub name: Option<String>,
     /// Everyone in it, the caller too, by when they joined.
     pub members: Vec<Member>,
+    /// As for a DM; in a group always so.
+    pub callable: bool,
     /// As for a DM, from what the caller reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_message: Option<LastMessage>,
@@ -149,6 +151,7 @@ pub(super) async fn load(
                 .filter(|member| member.channel_id == row.id)
                 .map(|member| member.member.clone())
                 .collect(),
+            callable: true,
             last_message: row.last.into_message(),
             pinned_at: row.pinned_at,
         })
@@ -306,7 +309,7 @@ pub(super) async fn leave(
     Id(channel_id): Id,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.db.begin().await?;
-    let left = leave_in(&mut tx, channel_id, user.id, Some(named(&user))).await?;
+    let left = leave_in(&state, &mut tx, channel_id, user.id, Some(named(&user))).await?;
     tx.commit().await?;
     after_leaving(&state, left).await;
     info!(%channel_id, user_id = %user.id, "group left");
@@ -326,8 +329,10 @@ pub(crate) struct Left {
 /// with their mute and other settings for it. The rest are told with a
 /// line by `line`'s name, if given; the last member to leave deletes the
 /// group with its messages, and their files go to `storage_cleanup`. Each
-/// member's sockets and the leaver's hear of it (`group`).
+/// member's sockets and the leaver's hear of it (`group`). The leaver's
+/// media in a call there ends (GEL-322).
 pub(crate) async fn leave_in(
+    state: &AppState,
     tx: &mut PgConnection,
     channel_id: Uuid,
     user_id: Uuid,
@@ -347,6 +352,7 @@ pub(crate) async fn leave_in(
     if removed == 0 {
         return Err(ApiError::NotFound);
     }
+    state.gateway.revoke_members(channel_id, &[user_id]).await?;
     sqlx::query(
         "DELETE FROM notification_settings \
          WHERE user_id = $1 AND scope_kind = 'channel' AND scope_id = $2",

@@ -1,7 +1,9 @@
 //! Voice presence on `op: "sig"` (issue #10).
 //!
 //! Session is already on the socket. Join checks membership, `join_voice`,
-//! and a voice channel. Frames stay off the chat stream (`op: "e"`).
+//! and a voice channel. With `s` = `c` it is the call of a DM or group
+//! (GEL-322), where every member may do everything. Frames stay off the chat
+//! stream (`op: "e"`).
 //! SDP and ICE are not accepted here — the media socket is the only path.
 
 use uuid::Uuid;
@@ -9,10 +11,11 @@ use uuid::Uuid;
 use super::hub::ConnId;
 use super::leases::{ROOM_SEATS, SeatChange, StatusChange};
 use super::protocol::{
-    ClientFrame, LiveLimit, ModeratorFlag, ServerFrame, SigEvent, SigKind, TrackKind,
+    ClientFrame, LiveLimit, Moderated, ModeratorFlag, ServerFrame, SigEvent, SigKind, TrackKind,
 };
 use crate::auth::user::User;
-use crate::error::{ApiError, CHANNEL_FULL, RULES_NOT_ACCEPTED};
+use crate::dms::calls;
+use crate::error::{ApiError, CALL_OVER, CALL_UNAVAILABLE, CHANNEL_FULL, RULES_NOT_ACCEPTED};
 use crate::servers::channel::{Channel, ChannelKind};
 use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
@@ -42,7 +45,16 @@ struct Call<'a> {
     seat: Option<u8>,
     /// What limits the own Live (GEL-226).
     limit: Option<LiveLimit>,
+    /// The join may start a conversation's call and ring (GEL-322).
+    ring: bool,
     out: &'a mut Out,
+}
+
+impl Call<'_> {
+    /// The call of a DM or group.
+    fn in_conversation(&self) -> bool {
+        self.server_id == self.channel_id
+    }
 }
 
 pub async fn handle(
@@ -63,6 +75,7 @@ pub async fn handle(
         x,
         seat,
         r,
+        ring,
     } = frame
     else {
         return send_err(out, "bad_request", None, None).await;
@@ -85,18 +98,24 @@ pub async fn handle(
         take_over: x,
         seat,
         limit: r,
+        ring,
         out,
     };
-    if let Err(err) = membership::lock_server_conn(call.db, server_id, false).await {
+    if !call.in_conversation()
+        && let Err(err) = membership::lock_server_conn(call.db, server_id, false).await
+    {
         return reject(&mut call, err).await;
     }
     match kind {
+        SigKind::J if call.in_conversation() => join_conversation(&mut call).await,
         SigKind::J => join(&mut call).await,
         SigKind::L => leave(&mut call).await,
         SigKind::P | SigKind::U => publish(&mut call).await,
         SigKind::M | SigKind::D => mute_deafen(&mut call).await,
         SigKind::R | SigKind::Sm | SigKind::Sd => bad(&mut call).await,
         SigKind::W => watch(&mut call).await,
+        // A conversation has no room view.
+        SigKind::Seat if call.in_conversation() => bad(&mut call).await,
         SigKind::Seat => take_seat(&mut call).await,
         SigKind::Q => limit_live(&mut call).await,
     }
@@ -164,6 +183,36 @@ async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Joins the call of a DM or group, or starts it (GEL-322).
+async fn join_conversation(call: &mut Call<'_>) -> Result<(), ApiError> {
+    let (state, conn, user, channel) = (call.state, call.conn, call.user, call.channel_id);
+    let admission = match calls::admit(state, &mut *call.db, channel, user.id, call.ring).await {
+        Ok(admission) => admission,
+        Err(err) => return reject(call, err).await,
+    };
+    let joined = state
+        .gateway
+        .seat_voice(
+            conn,
+            user.id,
+            channel,
+            channel,
+            call.take_over,
+            Moderated::default(),
+            None,
+        )
+        .await?;
+    if let Err(err) = calls::seated(state, &mut *call.db, channel, user, admission).await {
+        // No seat without the call it is in.
+        let gateway = &state.gateway;
+        let _ = gateway.leave_voice(conn, user.id, channel, channel).await;
+        return Err(err);
+    }
+    call.out
+        .extend(joined.snapshot.into_iter().map(ServerFrame::sig));
+    Ok(())
+}
+
 async fn leave(call: &mut Call<'_>) -> Result<(), ApiError> {
     if require_room(call).await?.is_none() {
         return Ok(());
@@ -220,7 +269,7 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
     // The microphone (`a`) needs `speak`, the room's "who speaks" list
     // (GEL-92) and no moderator's mute (GEL-145), the camera (`v`) `camera`,
     // going live (a screen `s` and its sound) `go_live`. Stopping is free.
-    if call.kind == SigKind::P {
+    if call.kind == SigKind::P && !call.in_conversation() {
         let needed = match track {
             TrackKind::A => Permission::Speak,
             TrackKind::V => Permission::Camera,
@@ -265,7 +314,7 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
         return bad(call).await;
     }
     // A Live began: the closed apps hear of it by push (#616).
-    if track == TrackKind::S && call.kind == SigKind::P {
+    if track == TrackKind::S && call.kind == SigKind::P && !call.in_conversation() {
         crate::push::voice::live(call.state, call.user, call.server_id, call.channel_id);
     }
     Ok(())
@@ -450,6 +499,9 @@ async fn reject(call: &mut Call<'_>, err: ApiError) -> Result<(), ApiError> {
     let reason = match err {
         ApiError::ChannelFull => Some(CHANNEL_FULL),
         ApiError::RulesNotAccepted => Some(RULES_NOT_ACCEPTED),
+        ApiError::CallUnavailable => Some(CALL_UNAVAILABLE),
+        ApiError::CallOver => Some(CALL_OVER),
+        ApiError::Blocked | ApiError::PeerDeleted => Some(err.code()),
         _ => None,
     };
     if let Some(reason) = reason {
@@ -492,6 +544,13 @@ async fn authorize_join(
     server_id: Uuid,
     channel_id: Uuid,
 ) -> Result<Room, ApiError> {
+    if server_id == channel_id {
+        calls::authorize(db, channel_id, user_id).await?;
+        return Ok(Room {
+            limit: None,
+            afk: false,
+        });
+    }
     let member = membership::load(&mut *db, server_id, user_id).await?;
     let member = rules::in_call(state, member, channel_id).await?;
     member.require(Permission::JoinVoice)?;

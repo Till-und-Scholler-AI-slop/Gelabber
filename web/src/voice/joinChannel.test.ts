@@ -1,24 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ joinVoice: vi.fn() }));
+const api = vi.hoisted(() => ({
+  answerCall: vi.fn<(id: string, accept: boolean) => Promise<boolean>>(),
+}));
 vi.mock("./session.ts", () => session);
+vi.mock("../dms/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../dms/api.ts")>()),
+  answerCall: api.answerCall,
+}));
 
 import { useSession } from "../auth/session.ts";
 import { scopeGeneration } from "../auth/scope.ts";
+import { ApiError } from "../api/client.ts";
 import { blockKeys } from "../blocks/queries.ts";
 import { useConfirm, type ConfirmAnswer } from "../components/confirm.ts";
 import { useToasts } from "../components/toasts.ts";
+import { dmKeys } from "../dms/queries.ts";
+import type { Conversation } from "../dms/types.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Permission } from "../servers/types.ts";
 import {
+  acceptCall,
   canJoinVoice,
   joinCall,
   joinChannel,
   retryCall,
 } from "./joinChannel.ts";
 import { applyVoiceJoin, applyVoiceLeave, resetVoiceRoster } from "./roster.ts";
+import { IDLE_VOICE, useVoice } from "./voiceStore.ts";
 
 beforeEach(() => session.joinVoice.mockClear());
 afterEach(() => endPreview());
@@ -333,5 +345,134 @@ describe("joining a channel someone blocked is in", () => {
         },
       ],
     ]);
+  });
+});
+
+// GEL-322: the call of a direct message or a group.
+describe("a conversation's call", () => {
+  const dm = (id: string) => ({
+    serverId: id,
+    channelId: id,
+    channelName: "Mia",
+  });
+  const lounge = { serverId: "s1", channelId: "lounge", channelName: "Lounge" };
+  const inCall = (call: typeof lounge) =>
+    useVoice.setState({ ...IDLE_VOICE, status: "joined", ...call }, true);
+  const asked = () => useConfirm.getState().pending;
+  const answer = async (choice: ConfirmAnswer) => {
+    useConfirm.getState().answer(asked()!.id, choice);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  const joined = () =>
+    session.joinVoice.mock.calls.map(([input]) => input.channelId);
+
+  beforeEach(() => {
+    api.answerCall.mockReset();
+    useSession.setState({
+      status: "authenticated",
+      user: { id: "lena", name: "Lena" } as never,
+    });
+    setQueryScope("lena", scopeGeneration());
+    queryClient.setQueryData(blockKeys.list("lena", scopeGeneration()), []);
+  });
+  afterEach(() => {
+    const open = asked();
+    if (open) useConfirm.getState().answer(open.id, false);
+    useVoice.setState({ ...IDLE_VOICE }, true);
+    useToasts.setState({ toasts: [] });
+    resetVoiceRoster();
+    queryClient.clear();
+    setQueryScope(null, scopeGeneration());
+    useSession.setState({ status: "unknown", user: null });
+  });
+
+  it.each([
+    ["a voice channel for a conversation", lounge, dm("d1")],
+    ["a conversation for a voice channel", { ...dm("d1") }, lounge],
+    ["a conversation for another", { ...dm("d1") }, dm("d2")],
+  ])("asks before it leaves %s", async (_, from, to) => {
+    inCall(from);
+    joinCall(to);
+    expect(asked()).toMatchObject({
+      title: "Anruf wechseln?",
+      message: `Du verlässt damit den laufenden Anruf (${from.channelName}).`,
+      confirmLabel: "Wechseln",
+    });
+    await answer(false);
+    expect(joined()).toEqual([]);
+
+    joinCall(to);
+    await answer(true);
+    expect(session.joinVoice.mock.calls).toEqual([[to]]);
+  });
+
+  it("asks nothing between voice channels, or without a running call", () => {
+    joinCall({ ...dm("d1"), ring: true });
+    expect(session.joinVoice.mock.calls).toEqual([
+      [{ ...dm("d1"), ring: true }],
+    ]);
+    inCall(lounge);
+    joinCall({ serverId: "s1", channelId: "bar", channelName: "Bar" });
+    expect(asked()).toBeNull();
+    expect(joined()).toEqual(["d1", "bar"]);
+  });
+
+  it("names the conversation the account is in on another device", async () => {
+    queryClient.setQueryData<Conversation[]>(
+      dmKeys.list("lena", scopeGeneration()),
+      [
+        {
+          id: "d9",
+          kind: "dm",
+          created_at: "",
+          peer: { id: "mia", name: "Mia", avatar_url: null },
+        },
+      ],
+    );
+    applyVoiceJoin("d9", "lena", "d9");
+    joinCall(dm("d1"));
+    expect(asked()?.title).toBe(
+      "Du bist auf einem anderen Gerät im Anruf: Mia.",
+    );
+    await answer(true);
+    expect(session.joinVoice.mock.calls).toEqual([
+      [{ ...dm("d1"), takeOver: true }],
+    ]);
+  });
+
+  it("„Annehmen“ joins once the server knows the ring", async () => {
+    api.answerCall.mockResolvedValue(true);
+    const taken = vi.fn();
+    acceptCall(dm("d1"), taken);
+    expect(taken).toHaveBeenCalledOnce();
+    expect(api.answerCall).toHaveBeenCalledExactlyOnceWith("d1", true);
+    await vi.waitFor(() => expect(joined()).toEqual(["d1"]));
+  });
+
+  it("„Annehmen“ answers only after its question", async () => {
+    api.answerCall.mockResolvedValue(true);
+    inCall(lounge);
+    const taken = vi.fn();
+    acceptCall(dm("d1"), taken);
+    await answer(false);
+    expect(taken).not.toHaveBeenCalled();
+    expect(api.answerCall).not.toHaveBeenCalled();
+
+    acceptCall(dm("d1"), taken);
+    await answer(true);
+    expect(taken).toHaveBeenCalledOnce();
+    expect(joined()).toEqual(["d1"]);
+  });
+
+  it("„Annehmen“ joins nothing once the ring is over, and says why it failed", async () => {
+    api.answerCall.mockResolvedValue(false);
+    acceptCall(dm("d1"), () => {});
+    await api.answerCall.mock.results[0]!.value;
+    expect(joined()).toEqual([]);
+
+    api.answerCall.mockRejectedValue(new ApiError("blocked", 403, "blocked"));
+    acceptCall(dm("d1"), () => {});
+    await vi.waitFor(() => expect(useToasts.getState().toasts).toHaveLength(1));
+    expect(joined()).toEqual([]);
   });
 });

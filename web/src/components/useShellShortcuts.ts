@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { useDms } from "../dms/queries.ts";
+import { isDmTopic } from "../messages/notify.ts";
 import { unreadKind } from "../messages/notifyLevel.ts";
 import { useBadges } from "../messages/useBadge.ts";
 import {
@@ -133,14 +134,14 @@ export function useShellShortcuts({
       });
     if (shortcut.kind === "call") {
       const { status, serverId: server, channelId } = useVoice.getState();
-      if (status !== "joined" || !channelId) return;
-      return void (server
-        ? navigate({
+      if (status !== "joined" || !server || !channelId) return;
+      return void (isDmTopic(server, channelId)
+        ? // A call in a direct message or a group (GEL-322).
+          navigate({ to: "/d/$channelId", params: { channelId } })
+        : navigate({
             to: "/s/$serverId/c/$channelId",
             params: { serverId: server, channelId },
-          })
-        : // A call in a direct message or a group (GEL-322).
-          navigate({ to: "/d/$channelId", params: { channelId } }));
+          }));
     }
     if (shortcut.kind === "server") {
       const list = servers ?? [];

@@ -592,6 +592,7 @@ Lines the server writes (v0.23, GEL-90): `system` of the message. One muted line
 - `member_joined` (v0.30, GEL-138): "{name} ist dem Server beigetreten.", the name (600, text colour) the author's as the reader sees them; a click on it or on the avatar (20, in place of the icon) opens the profile. A reply quotes it as the name and "ist dem Server beigetreten".
 - Behind it the link "Umfrage ansehen" jumps to the poll (as a reply header does); it is missing when the poll was deleted or is unavailable.
 - It counts as unread. It raises no toast, sound or system notification.
+- `call` (v0.32, GEL-322): see ui-voice §9.1; unread only for those who missed the call.
 
 ---
 

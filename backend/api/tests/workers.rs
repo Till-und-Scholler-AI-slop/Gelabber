@@ -51,6 +51,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         polls,
         reminders,
         afk,
+        calls,
         server_tags,
         join_requests,
     } = Workers::default();
@@ -84,6 +85,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         ("polls", polls, &[Worker::Polls]),
         ("reminders", reminders, &[Worker::Reminders]),
         ("afk", afk, &[Worker::Afk]),
+        ("calls", calls, &[Worker::Calls]),
         ("server_tags", server_tags, &[Worker::ServerTags]),
         ("join_requests", join_requests, &[Worker::JoinRequests]),
     ];
@@ -112,6 +114,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         polls: short(polls),
         reminders: short(reminders),
         afk: short(afk),
+        calls: short(calls),
         server_tags: short(server_tags),
         join_requests: short(join_requests),
     };

@@ -391,7 +391,9 @@ describe("PWA notification taps", () => {
     const w = worker();
     for (const [path, target] of [
       ["/s/srv/c/lounge#ring", "/s/srv/c/lounge#ring"],
-      ["/d/dm-1#ring", "/d/dm-1"],
+      // A conversation's call (GEL-322); it has no chat to open.
+      ["/d/dm-1#ring", "/d/dm-1#ring"],
+      ["/d/dm-1#chat", "/d/dm-1"],
     ]) {
       await w.tap({ path, user: "user-1" });
       expect(w.openWindow, path).toHaveBeenLastCalledWith(target);

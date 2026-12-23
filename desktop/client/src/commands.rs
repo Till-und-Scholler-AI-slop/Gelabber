@@ -26,6 +26,7 @@ pub use bookmarks::BookmarkChange;
 pub use messages::{ForwardTarget, InviteSend};
 pub use scheduled::ScheduledChange;
 use uuid::Uuid;
+pub use voice::call_answer_op;
 
 use crate::Client;
 use crate::http::ApiError;

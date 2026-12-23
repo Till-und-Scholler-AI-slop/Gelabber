@@ -9,6 +9,7 @@ use super::{
 use crate::app::AppCtx;
 use crate::theme::Theme;
 use egui::{Ui, pos2};
+use gelabber_client::store::conversation_call;
 use gelabber_client::{ChannelKind, Permission, Talk};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
@@ -18,8 +19,9 @@ pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) 
     server_conversation(ui, app, server, channel, None);
 }
 
-/// The chat of a voice channel (GEL-211, components/VoiceChat.tsx), drawn
-/// into `ui.max_rect()`: beside the stage (`column`) or in its place.
+/// The chat of a voice channel (GEL-211, components/VoiceChat.tsx) or, in
+/// its call (GEL-322), of a conversation, drawn into `ui.max_rect()`:
+/// beside the stage (`column`) or in its place.
 /// Whether its close button was pressed.
 pub fn voice_chat(
     ui: &mut Ui,
@@ -28,7 +30,11 @@ pub fn voice_chat(
     channel: Uuid,
     column: bool,
 ) -> bool {
-    server_conversation(ui, app, server, channel, Some(column))
+    if conversation_call(server, channel) {
+        conversation(ui, app, channel, Some(column))
+    } else {
+        server_conversation(ui, app, server, channel, Some(column))
+    }
 }
 
 fn server_conversation(
@@ -222,6 +228,11 @@ fn group_conversation(
 
 /// A DM conversation: header and body, drawn into `ui.max_rect()`.
 pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
+    conversation(ui, app, channel, None);
+}
+
+/// [`dm_page`], or with `voice_chat` the chat of its call ([`voice_chat`]).
+fn conversation(ui: &mut Ui, app: &mut AppCtx, channel: Uuid, voice_chat: Option<bool>) -> bool {
     let chat = chat_state(ui.ctx());
     ensure_workspace(app.client, &mut chat.lock());
     let now = app.client.http().server_now();
@@ -350,7 +361,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
     match (found, error) {
         (Some(c), None) if !gone => {
             app.client.open_dm(channel);
-            show_conversation(ui, app, c);
+            return show_conversation(ui, app, Conversation { voice_chat, ..c });
         }
         _ => {
             let theme = Theme::of(ui.ctx());
@@ -377,4 +388,5 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             }
         }
     }
+    false
 }

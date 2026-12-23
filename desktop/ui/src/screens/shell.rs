@@ -164,12 +164,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         && !dialog_open(ui.ctx())
         && !overlays::is_open(ui.ctx());
     overlays::keys(ui, dialog_open(ui.ctx()) || other_modal);
-    let kino = matches!(route, Route::Channel(s, c)
-        if is_voice(app, c) && voice::page::kino(ui.ctx(), app, s, c));
-    // The chat beside a stage belongs to a voice channel's page.
-    if !matches!(route, Route::Channel(_, c) if is_voice(app, c))
-        || blocked_route(app, &route).is_some()
-    {
+    let stage = stage_of(app, &route);
+    let kino = stage.is_some_and(|(s, c)| voice::page::kino(ui.ctx(), app, s, c));
+    // The chat beside a stage belongs to its page.
+    if stage.is_none() || blocked_route(app, &route).is_some() {
         voice::chat::clear(ui.ctx());
     }
     shortcuts(ui, app, &route, other_modal, kino);
@@ -207,7 +205,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     layout::set_members_chat_room(ui.ctx(), chat_room);
     // A DM's profile takes the member list's place (GEL-324).
     let profile = match route {
-        Route::Dm(c) if layout::profile_visible(ui.ctx()) => profile_peer(app, c),
+        // The stage of its call takes that room.
+        Route::Dm(c) if stage.is_none() && layout::profile_visible(ui.ctx()) => {
+            profile_peer(app, c)
+        }
         _ => None,
     };
     let members_shown = match route {
@@ -223,9 +224,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // Kino's bar spans the window; otherwise it starts where the page does.
     let bar = bar_height(ui, app, screen, (!kino).then_some(cols));
     let content = Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - bar));
-    if let Route::Channel(s, c) = route
-        && kino
-    {
+    if let Some((s, c)) = stage.filter(|_| kino) {
         // Kino: the stage takes the window but for the call bar.
         let mut main = ui.new_child(UiBuilder::new().max_rect(content));
         voice::show(&mut main, app, s, c);
@@ -436,7 +435,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
             panel(ui, app);
             let page = layout::page_rect(content, cols, beside);
-            chat::dm_page(&mut page_ui(ui, page, cols), app, c);
+            if stage.is_some() {
+                voice_page(ui, app, page, cols, c, c, None);
+            } else {
+                chat::dm_page(&mut page_ui(ui, page, cols), app, c);
+            }
             // After the page: the column follows the composer in Tab order.
             if let Some(peer) = profile {
                 if beside {
@@ -619,6 +622,16 @@ fn is_voice(app: &AppCtx, channel: Uuid) -> bool {
         == Some(ChannelKind::Voice)
 }
 
+/// The call whose stage `route` shows: a voice channel's, or that of the
+/// conversation whose call this device is in (GEL-322).
+fn stage_of(app: &AppCtx, route: &Route) -> Option<(Uuid, Uuid)> {
+    match *route {
+        Route::Channel(server, channel) => is_voice(app, channel).then_some((server, channel)),
+        Route::Dm(id) => voice::conversation::on_stage(app, id).then_some((id, id)),
+        _ => None,
+    }
+}
+
 /// The call bar in the bottom strip, from the sidebar's edge (Kino and the
 /// pages outside the workspace: from the window's).
 /// `cols`: the shell's columns, or `None` for a bar across the window.
@@ -759,7 +772,15 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
         }
         Route::ServerSettings(s) => app.client.open_server(*s),
         Route::Dm(c) => {
-            app.client.open_dm(*c);
+            if !voice::conversation::on_stage(app, *c) {
+                app.client.open_dm(*c);
+            } else if voice::chat::closed_on_page(ui.ctx()) == Some(*c)
+                && app.client.with_state(|s| s.view != View::default())
+            {
+                // Beside its call the open chat opens the conversation
+                // itself; closed, nothing of it is read.
+                app.client.close_view();
+            }
             if first {
                 state::remember(ui.ctx(), user, |m| {
                     m.place = Some(Place::Dm(*c));
@@ -914,7 +935,7 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
         }
         ShellKey::Call => {
             if let Some((server, channel)) = app.call.with_state(voice::session::joined) {
-                settings::go(ctx, app, &format!("/s/{server}/c/{channel}"));
+                settings::go(ctx, app, &Route::of_call(server, channel).path());
             }
             return;
         }

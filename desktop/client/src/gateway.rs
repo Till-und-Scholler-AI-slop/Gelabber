@@ -1833,6 +1833,7 @@ mod tests {
                     on: None,
                     o: None,
                     x: false,
+                    ring: false,
                     seat: None,
                     r: None,
                 },
@@ -1848,10 +1849,27 @@ mod tests {
                     on: None,
                     o: None,
                     x: true,
+                    ring: false,
                     seat: None,
                     r: None,
                 },
                 serde_json::json!({"op":"sig","t":"j","s":s,"c":c,"x":true}),
+            ),
+            // "Anrufen" (GEL-322): a conversation is its own channel.
+            (
+                ClientFrame::Sig {
+                    t: crate::models::SigKind::J,
+                    s,
+                    c: s,
+                    k: None,
+                    on: None,
+                    o: None,
+                    x: false,
+                    ring: true,
+                    seat: None,
+                    r: None,
+                },
+                serde_json::json!({"op":"sig","t":"j","s":s,"c":s,"ring":true}),
             ),
             (
                 ClientFrame::Sig {
@@ -1862,6 +1880,7 @@ mod tests {
                     on: None,
                     o: None,
                     x: false,
+                    ring: false,
                     seat: None,
                     r: None,
                 },

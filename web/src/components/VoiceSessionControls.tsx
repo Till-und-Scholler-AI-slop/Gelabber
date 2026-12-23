@@ -7,7 +7,7 @@ import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { compareNames } from "../i18n/format.ts";
 import { pageZoom } from "../interface/zoom.ts";
 import { can } from "../servers/permissions.ts";
-import { useRawServer } from "../servers/queries.ts";
+import { isDmTopic } from "../messages/notify.ts";
 import {
   dismissLostCall,
   leaveVoice,
@@ -33,6 +33,7 @@ import { useLastOpen, usePresence } from "./ui/usePresence.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { UserVolumeControl } from "./UserVolumeControl.tsx";
 import { useCapabilities } from "../voice/capabilities.ts";
+import { useCallPlace } from "../voice/callPlace.ts";
 import { useCallShortcuts } from "../voice/callShortcuts.ts";
 import { ConnectionStatus } from "../voice/ConnectionStatus.tsx";
 import { directionTotal } from "../voice/connectionSummary.ts";
@@ -93,7 +94,7 @@ export function VoiceSessionControls() {
   const presence = usePresence(visible, dockRef);
   // The running call's own rights, as the API sent them: a role preview
   // of the server leaves the call as it is (GEL-110).
-  const { data: server } = useRawServer(voice.serverId ?? undefined);
+  const server = useCallPlace(voice.serverId, voice.channelId);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   useCallShortcuts(session.status === "joined");
   const lost = voice.status !== "joined" ? voice.lostCall : null;
@@ -340,7 +341,7 @@ export function CallAnnouncement({
 
 /** Where the call is and whether it carries: the connection's state in
  * words beside its quality as bars, one button that opens the details, and
- * the place below it, a link back to the channel. */
+ * the place below it, a link back to the channel or the conversation. */
 function CallStatus({
   voice,
   server,
@@ -353,7 +354,12 @@ function CallStatus({
   const t = useT(texts);
   const tc = useT(common);
   const channel = voice.channelName ?? t("call.voiceChannel");
-  const where = server?.name ? `${channel} · ${server.name}` : channel;
+  const conversation = isDmTopic(joined.serverId, joined.channelId);
+  const where = !server?.name
+    ? channel
+    : conversation
+      ? server.name
+      : `${channel} · ${server.name}`;
   const state =
     voice.connection === "connected"
       ? t("call.connected")
@@ -362,18 +368,24 @@ function CallStatus({
         : voice.connection === "failed"
           ? t("call.lost")
           : t("call.connecting");
+  const link = {
+    className: "voice-session-link",
+    "aria-label": `${state}: ${where}`,
+    children: <span>{where}</span>,
+  };
   return (
     <div className="voice-session-head" data-connection={voice.connection}>
       <div className="voice-session-where">
         <ConnectionButton connection={voice.connection} state={state} />
-        <Link
-          to="/s/$serverId/c/$channelId"
-          params={joined}
-          className="voice-session-link"
-          aria-label={`${state}: ${where}`}
-        >
-          <span>{where}</span>
-        </Link>
+        {conversation ? (
+          <Link
+            to="/d/$channelId"
+            params={{ channelId: joined.channelId }}
+            {...link}
+          />
+        ) : (
+          <Link to="/s/$serverId/c/$channelId" params={joined} {...link} />
+        )}
       </div>
       {voice.connection === "failed" ? (
         <Button

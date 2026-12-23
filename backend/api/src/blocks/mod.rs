@@ -37,8 +37,11 @@
 //! holds whom its account is blocked by ([`blockers_of`]), read when it
 //! opens; a card is checked as its frame is sent. A block or unblock tells B's sockets with the internal user
 //! frame `bb` ([`BlockChange`]), which also sends A's presence and profile
-//! anew, so the change shows at once. Nothing is hidden from A, and voice
-//! is as it was.
+//! anew, so the change shows at once. Nothing is hidden from A.
+//!
+//! The two cannot call each other in their DM (GEL-322, [`dms::calls`]), and
+//! a block ends a call there at once, its media with it. In a server's voice
+//! channels and in a group's call both stay as they were.
 
 use std::collections::HashSet;
 
@@ -57,6 +60,7 @@ use crate::auth::session::CurrentUser;
 use crate::auth::user::User;
 use crate::dms;
 use crate::error::{ApiError, FieldErrors};
+use crate::gateway::Recheck;
 use crate::gateway::protocol::{BlockChange, PresenceStatus, UserFrame};
 use crate::path::Id;
 use crate::state::AppState;
@@ -281,8 +285,14 @@ async fn block(
         .execute(&mut *tx)
         .await?;
     let cut = cut_ties(&mut tx, user.id, them).await?;
+    let calls = end_calls(&state, &mut tx, user.id, them).await?;
     tx.commit().await?;
     info!(user_id = %user.id, blocked = %them, "user blocked");
+    if calls {
+        for who in [user.id, them] {
+            state.gateway.announce_recheck(Recheck::User(who)).await;
+        }
+    }
     dms::publish(&state, user.id, UserFrame::Blocks).await;
     tell_blocked(&state, &user, them, true).await;
     if cut.friends {
@@ -342,6 +352,28 @@ async fn cut_ties(db: &mut PgConnection, a: Uuid, b: Uuid) -> Result<Cut, ApiErr
         friends: friendship + requests > 0,
         request: request > 0,
     })
+}
+
+/// Ends what media either of the two has in a call of their DM (GEL-322);
+/// false without a DM. Its channel lock holds back a join until the block
+/// committed. Their sockets drop the seats at the next check.
+async fn end_calls(
+    state: &AppState,
+    db: &mut PgConnection,
+    a: Uuid,
+    b: Uuid,
+) -> Result<bool, ApiError> {
+    let dm: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM channels WHERE kind = 'dm' AND pair_key = $1")
+            .bind(dms::pair_key(a, b))
+            .fetch_optional(&mut *db)
+            .await?;
+    let Some(dm) = dm else {
+        return Ok(false);
+    };
+    crate::gateway::delivery::lock_channel(&mut *db, dm).await?;
+    state.gateway.revoke_members(dm, &[a, b]).await?;
+    Ok(true)
 }
 
 /// `DELETE /api/users/me/blocks/{id}`: idempotent, `204`.

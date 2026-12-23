@@ -2,7 +2,7 @@
 //! the backend serialises them (backend/api/src). Keys the server omits when
 //! empty are `Option` or `#[serde(default)]` here, so both directions match.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
@@ -2494,6 +2494,10 @@ pub struct DirectMessage {
     /// How many servers both are members of, those named included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_server_count: Option<usize>,
+    /// "Anrufen" is offered (GEL-322). A v0.31 server never says so
+    /// (the default: remove in v0.33).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub callable: bool,
 }
 
 /// The most members a group has (GEL-311), its creator included.
@@ -2518,6 +2522,9 @@ pub struct Group {
     pub last_message: Option<LastMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_at: Option<Timestamp>,
+    /// As [`DirectMessage::callable`] (its default: remove in v0.33).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub callable: bool,
 }
 
 /// One of a [`Group`]'s members.
@@ -2537,6 +2544,20 @@ pub struct GroupMember {
 }
 
 impl GroupMember {
+    /// As the peer of a DM, without a status.
+    pub fn to_peer(&self) -> Peer {
+        Peer {
+            id: self.id,
+            name: self.name.clone(),
+            avatar_url: self.avatar_url.clone(),
+            style: self.style.clone(),
+            frame: self.frame.clone(),
+            deleted: self.deleted,
+            status_text: None,
+            status_emoji: None,
+        }
+    }
+
     pub fn shown_name(&self) -> &str {
         deleted_name(&self.name, self.deleted)
     }
@@ -3012,6 +3033,15 @@ pub struct Message {
     pub forward: Option<Forward>,
 }
 
+impl Message {
+    /// Whether it counts as new for `me` once it arrives: not what they
+    /// wrote, and a call's line (GEL-322) only when they missed the call.
+    pub fn new_to(&self, me: Uuid) -> bool {
+        let call = self.system.as_ref().and_then(SystemMessage::call_line);
+        self.author.id != me && call.is_none_or(|call| call.missed.contains(&me))
+    }
+}
+
 /// What a forwarded message was copied from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Forward {
@@ -3255,6 +3285,14 @@ impl SystemMessage {
         self.kind == "member_joined"
     }
 
+    /// The line of a call in a conversation (GEL-322). `None` for another
+    /// kind, or one whose `params` do not read.
+    pub fn call_line(&self) -> Option<CallLine> {
+        (self.kind == "call")
+            .then(|| serde_json::from_value(self.params.clone()).ok())
+            .flatten()
+    }
+
     /// The lines of a group (GEL-311): renamed, people added, someone
     /// left. `None` for another kind, or one whose `params` do not read.
     pub fn group_line(&self) -> Option<GroupLine> {
@@ -3294,6 +3332,19 @@ impl SystemMessage {
             _ => None,
         }
     }
+}
+
+/// What the line of a call in a conversation tells (GEL-322).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct CallLine {
+    /// Who called.
+    pub by: Named,
+    /// How long the call lasted; `None` when nobody took it.
+    #[serde(default)]
+    pub seconds: Option<u64>,
+    /// Whom it rang who did not answer.
+    #[serde(default)]
+    pub missed: Vec<Uuid>,
 }
 
 /// What a group's line of the server's tells (GEL-311).
@@ -5597,6 +5648,10 @@ pub enum ClientFrame {
         /// lose their seats. Only the one join the person asked for says it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         x: bool,
+        /// On a join into a conversation's call: "Anrufen" (GEL-322), the
+        /// others are rung. Like `x` only on the join the person asked for.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ring: bool,
         /// With [`SigKind::Seat`]: the seat to take in the room view.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seat: Option<u8>,
@@ -5891,6 +5946,24 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         n: Option<RingNotice>,
     },
+    /// Someone calls the account in the conversation `c` (GEL-322); without
+    /// `n` that is over: answered on this device or another, or the call
+    /// ended.
+    #[serde(rename = "cr")]
+    Call {
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RingNotice>,
+    },
+    /// How the others answer the account's own call in the conversation
+    /// `c`, everyone each time.
+    #[serde(rename = "cs")]
+    CallAnswers {
+        c: Uuid,
+        /// How long it still rings, in milliseconds.
+        left: u64,
+        people: HashMap<Uuid, CallAnswer>,
+    },
     /// The account took its call to another device (GEL-304): the gateway
     /// dropped this socket's seat. `s`/`c` name where the call went.
     #[serde(rename = "vm")]
@@ -5916,6 +5989,23 @@ pub enum ServerFrame {
 pub enum RemovalReason {
     /// Idle for the server's time: moved to its AFK channel (GEL-198).
     Afk,
+    /// A conversation's call the account may no longer be in (GEL-322): a
+    /// block, or it left the group.
+    #[serde(rename = "call_closed")]
+    CallClosed,
+    /// One a newer server names.
+    #[serde(other)]
+    Other,
+}
+
+/// How someone called in a conversation answers so far (`cs`, GEL-322).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CallAnswer {
+    Ringing,
+    Declined,
+    /// Rung by the same caller less than two minutes ago, so not again.
+    Limited,
     /// One a newer server names.
     #[serde(other)]
     Other,

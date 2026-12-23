@@ -1787,6 +1787,7 @@ fn the_rail_shows_unread_dms_newest_first() {
         first_message: None,
         shared_servers: Vec::new(),
         shared_server_count: None,
+        callable: false,
     };
     let mut s = State {
         dms: (1..=7).map(|n| dm(n).into()).collect(),
@@ -2663,6 +2664,56 @@ fn a_ring_stays_until_it_is_over_or_the_account_is_there() {
     s.ring_arrived(id(1), id(12), notice(2, "Bo"), now);
     s.ring_over(id(12));
     assert!(names(&s, now).is_empty(), "answered");
+}
+
+/// GEL-322: a call in a conversation rings for 30 seconds; the account's
+/// own join ends it, which the server tells the other devices itself.
+#[test]
+fn a_conversations_call_rings_for_thirty_seconds() {
+    let mut s = State::default();
+    let dm = id(5);
+    let ada = || RingNotice {
+        id: id(9),
+        at: chrono::Utc::now(),
+        u: Author {
+            id: id(2),
+            name: "Ada".into(),
+            avatar_url: None,
+            deleted: false,
+        },
+        q: false,
+    };
+    let now = Instant::now();
+    let rings = |s: &State, after: u64| {
+        s.open_rings(now + Duration::from_secs(after))
+            .into_iter()
+            .map(|open| (open.ring.is_call(), open.channel_name))
+            .collect::<Vec<_>>()
+    };
+    s.ring_arrived(dm, dm, ada(), now);
+    // Its conversation is not read yet: it is called by who calls.
+    assert_eq!(rings(&s, 29), [(true, "Ada".to_owned())]);
+    assert!(rings(&s, 30).is_empty());
+
+    (s.voice_self.server, s.voice_self.channel) = (Some(dm), Some(dm));
+    assert!(s.settle_rings().is_empty());
+    assert!(rings(&s, 0).is_empty());
+}
+
+/// GEL-322: a conversation is a voice channel without a server, so its call
+/// subscribes to the channel alone.
+#[test]
+fn a_conversations_call_subscribes_to_no_server() {
+    let topics = |server: Uuid, channel: Uuid| {
+        let mut s = State::default();
+        (s.voice_self.server, s.voice_self.channel) = (Some(server), Some(channel));
+        s.desired_topics()
+    };
+    assert_eq!(topics(id(5), id(5)), [Topic::dm(id(5))]);
+    assert_eq!(
+        topics(id(1), id(5)),
+        [Topic::server(id(1)), Topic::channel(id(1), id(5))]
+    );
 }
 
 // ------------------------------------------------- "Gerade aktiv" (GEL-241)

@@ -108,7 +108,8 @@ pub enum Kind {
     /// A friend or message request, and its acceptance, and the decline of a
     /// request to join a server.
     Request,
-    /// A Live, a call that began, and a ring into a voice channel.
+    /// A Live, a call that began, a ring into a voice channel, and a call in
+    /// a DM or group.
     Voice,
 }
 

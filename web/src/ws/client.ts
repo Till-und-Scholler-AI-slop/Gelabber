@@ -785,6 +785,8 @@ export class Gateway {
       case "om":
       case "rx":
       case "rg":
+      case "cr":
+      case "cs":
       case "vm":
       case "vr":
         for (const listener of this.accountListeners) {

@@ -2,12 +2,14 @@
 //! (voice/MicrophoneTest.tsx), opened from the room and the settings, the
 //! own picture before the camera goes on (GEL-170, [`camera_preview`]),
 //! "Leute holen" (GEL-202, [`super::ring`]), and the questions before a join (voice/joinChannel.ts): while someone blocked
-//! is in the channel (GEL-155), and while the account sits in a call on
+//! is in the channel (GEL-155), before leaving a call for or from a
+//! conversation's (GEL-322), and while the account sits in a call on
 //! another device (GEL-304). The call's settings are a page: Settings →
 //! Audio and Video (#570, [`crate::screens::settings::open_media`]).
 
 use egui::{Color32, Id, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use gelabber_call::{Call, CallStatus, MicTest, MicTestPhase, MicTestUse};
+use gelabber_client::store::conversation_call;
 use gelabber_i18n::{common, voice, voice_settings as texts};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -29,6 +31,9 @@ use crate::widgets::{Button, Modal};
 enum Question {
     /// Someone this account blocks is in the channel.
     Blocked(Uuid),
+    /// The join leaves this device's call, in the channel or conversation
+    /// of this name.
+    Switch(String),
     /// The account's call runs on another device, in the sentence's channel.
     Elsewhere(String),
 }
@@ -74,6 +79,12 @@ pub(super) fn ask_move(ctx: &egui::Context, join: Join, question: String) {
     with(ctx, |o| {
         o.join = Some((join, Question::Elsewhere(question)))
     });
+}
+
+/// Asks before `join` whether to leave the running call, `name`'s
+/// ([`session::ask`]).
+pub(super) fn ask_switch(ctx: &egui::Context, join: Join, name: String) {
+    with(ctx, |o| o.join = Some((join, Question::Switch(name))));
 }
 
 /// Asks before `join` whether to join a channel someone `account` blocks is
@@ -138,7 +149,8 @@ fn join_question(ctx: &egui::Context, app: &mut AppCtx) {
     };
     match question {
         Question::Blocked(account) => blocked_inside(ctx, app, account, join),
-        Question::Elsewhere(sentence) => move_call(ctx, app, &join, &sentence),
+        Question::Switch(name) => switch_call(ctx, app, join, &name),
+        Question::Elsewhere(sentence) => move_call(ctx, app, join, &sentence),
     }
 }
 
@@ -147,7 +159,11 @@ fn join_question(ctx: &egui::Context, app: &mut AppCtx) {
 fn blocked_inside(ctx: &egui::Context, app: &mut AppCtx, account: Uuid, join: Join) {
     let answer = confirm::dialog(
         ctx,
-        voice::call_blocked_inside(),
+        if conversation_call(join.server, join.channel) {
+            voice::call_blocked_inside_call()
+        } else {
+            voice::call_blocked_inside()
+        },
         Some(voice::call_blocked_inside_hint()),
         voice::call_join_anyway(),
         true,
@@ -165,10 +181,29 @@ fn blocked_inside(ctx: &egui::Context, app: &mut AppCtx, account: Uuid, join: Jo
     }
 }
 
+/// "Anruf wechseln?" (GEL-322): after "Wechseln" the join goes on, to its
+/// next question if any.
+fn switch_call(ctx: &egui::Context, app: &mut AppCtx, join: Join, name: &str) {
+    let answer = confirm::dialog(
+        ctx,
+        voice::call_switch(),
+        Some(&voice::call_switch_hint(name)),
+        voice::call_switch_confirm(),
+        true,
+        false,
+    );
+    let Some(confirmed) = answer else { return };
+    with(ctx, |o| o.join = None);
+    if confirmed {
+        let switches = true;
+        session::offer(ctx, app, Join { switches, ..join });
+    }
+}
+
 /// "Du bist auf einem anderen Gerät im Sprachkanal …": "Hierher holen"
 /// joins and the other devices leave, "Zusätzlich beitreten" joins beside
 /// them.
-fn move_call(ctx: &egui::Context, app: &mut AppCtx, join: &Join, sentence: &str) {
+fn move_call(ctx: &egui::Context, app: &mut AppCtx, join: Join, sentence: &str) {
     let answer = confirm::choose(
         ctx,
         sentence,
@@ -179,8 +214,8 @@ fn move_call(ctx: &egui::Context, app: &mut AppCtx, join: &Join, sentence: &str)
     let Some(answer) = answer else { return };
     with(ctx, |o| o.join = None);
     match answer {
-        Answer::Confirm => session::start(app, join, true),
-        Answer::Alternate => session::start(app, join, false),
+        Answer::Confirm => session::start(ctx, app, join, true),
+        Answer::Alternate => session::start(ctx, app, join, false),
         Answer::Cancel => {}
     }
 }

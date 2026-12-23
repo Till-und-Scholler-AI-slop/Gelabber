@@ -206,6 +206,8 @@ crate::strings! {
     /// channel (GEL-155). It names no one.
     call_blocked_inside = "Eine Person, die du blockiert hast, ist in diesem Kanal."
         | "Someone you blocked is in this channel.";
+    call_blocked_inside_call = "Eine Person, die du blockiert hast, ist in diesem Anruf."
+        | "Someone you blocked is in this call.";
     call_blocked_inside_hint = "Ihr werdet euch gegenseitig hören."
         | "You will hear each other.";
     call_join_anyway = "Trotzdem beitreten"
@@ -331,6 +333,39 @@ crate::strings! {
         | "Preview: voice channels can’t be joined.";
     room_test_microphone = "Mikrofon testen"
         | "Test microphone";
+    /// The call of a DM or group (GEL-322): the header's button, the card of
+    /// who is called, and the line of a running call.
+    call_start = "Anrufen"
+        | "Call";
+    call_accept = "Annehmen"
+        | "Accept";
+    call_decline = "Ablehnen"
+        | "Decline";
+    call_running = "Anruf läuft"
+        | "Call in progress";
+    /// How each person called answers, on the caller's side.
+    call_ringing = "Klingelt …"
+        | "Ringing…";
+    call_no_answer = "Keine Antwort"
+        | "No answer";
+    call_declined = "Abgelehnt"
+        | "Declined";
+    call_limited = "Gerade erst angerufen"
+        | "Called a moment ago";
+    call_only_you = "Nur du bist im Anruf."
+        | "It’s just you in the call.";
+    /// [`participant_present`] in the call of a conversation.
+    participant_present_in_call = "Im Anruf"
+        | "In the call";
+    /// A block, or the user left the group: the server ended their call.
+    call_closed = "Du bist nicht mehr im Anruf."
+        | "You are no longer in the call.";
+    /// Before a join that leaves the running call, when either is a
+    /// conversation's.
+    call_switch = "Anruf wechseln?"
+        | "Switch calls?";
+    call_switch_confirm = "Wechseln"
+        | "Switch";
     ring_open = "Leute holen"
         | "Call people in";
     ring_search = "Mitglied"
@@ -689,6 +724,47 @@ pub fn ring_notice_hidden(name: &str) -> String {
     }
 }
 
+/// Someone calls in a DM or group the account is in (GEL-322), worded as
+/// the server's push.
+pub fn call_notice(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} ruft an"),
+        Locale::En => format!("{name} is calling"),
+    }
+}
+
+/// How many people are in a conversation's running call.
+pub fn call_people(count: usize) -> String {
+    match get() {
+        Locale::De => format!("{count} {}", plural(count as u64, "Person", "Personen")),
+        Locale::En => format!("{count} {}", plural(count as u64, "person", "people")),
+    }
+}
+
+/// What "Wechseln" leaves: the channel or the conversation `name`.
+pub fn call_switch_hint(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Du verlässt damit den laufenden Anruf ({name})."),
+        Locale::En => format!("This leaves the call you are in ({name})."),
+    }
+}
+
+/// [`call_resumed`] for the call of a conversation (GEL-322).
+pub fn call_resumed_conversation(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Wieder im Anruf: {name}"),
+        Locale::En => format!("Back in the call: {name}"),
+    }
+}
+
+/// [`call_elsewhere`] for the call of a conversation (GEL-322).
+pub fn call_elsewhere_conversation(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Du bist auf einem anderen Gerät im Anruf: {name}."),
+        Locale::En => format!("You are on another device in the call: {name}."),
+    }
+}
+
 /// The question before a join while the account sits in `channel` on
 /// another device (GEL-304), with "Hierher holen" and "Zusätzlich
 /// beitreten".
@@ -934,6 +1010,14 @@ pub fn call_duration_label(time: &str) -> String {
     match get() {
         Locale::De => format!("Anrufdauer {time}"),
         Locale::En => format!("Call duration {time}"),
+    }
+}
+
+/// "{count} im Anruf": [`facts_people`] in the call of a conversation.
+pub fn facts_people_in_call(count: &str) -> String {
+    match get() {
+        Locale::De => format!("{count} im Anruf"),
+        Locale::En => format!("{count} in the call"),
     }
 }
 

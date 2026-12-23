@@ -596,7 +596,7 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
             tx.commit().await?;
             break;
         };
-        let left = crate::dms::group::leave_in(&mut tx, channel_id, user_id, None).await?;
+        let left = crate::dms::group::leave_in(state, &mut tx, channel_id, user_id, None).await?;
         tx.commit().await?;
         crate::dms::group::after_leaving(state, left).await;
         info!(%user_id, %channel_id, "deleted account left a group");

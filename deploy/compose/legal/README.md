@@ -46,6 +46,15 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   messages written since they joined, also after being added again; who
   left reads nothing more. Deleting the account leaves its groups, and the
   last member to leave deletes the group with its messages and files.
+- **Calls in conversations:** while a call runs in a direct message or
+  group, the server stores who started it and when, whom it rings, and who
+  took or declined it. At its end this is deleted, and a line in the
+  conversation remains: who called, when, how long it lasted and who missed
+  it. It stays until the person who called deletes it or their messages go
+  with their account. Every member of the conversation sees the line. A
+  person's data export contains the calls they started and the ones they
+  missed. To ring a phone the server sends a push message with the name of
+  who calls. The calls run over your own media server and are not recorded.
 - **Saved messages and reminders:** for each message a person saves for
   themselves, the server stores which one it is, when they saved it and the
   time of a reminder if they set one. It stores no copy of the message. The

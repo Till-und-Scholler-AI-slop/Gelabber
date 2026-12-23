@@ -41,10 +41,13 @@ pub fn live_sentence(names: &[String], own: bool) -> String {
 }
 
 /// `roomSummary`: occupancy, never a claim that anyone is talking.
-/// `others` leaves the viewer out, and so does `live`.
-pub fn room_summary(others: &[String], here: bool, live: &[String]) -> String {
+/// `others` leaves the viewer out, and so does `live`. `conversation`: it
+/// is a conversation's call (GEL-322), not a channel.
+pub fn room_summary(others: &[String], here: bool, live: &[String], conversation: bool) -> String {
     if here {
-        return if others.is_empty() {
+        return if others.is_empty() && conversation {
+            texts::call_only_you().into()
+        } else if others.is_empty() {
             texts::summary_only_you().into()
         } else {
             texts::summary_you_with(&name_list_dative(others))
@@ -66,9 +69,15 @@ pub fn room_summary(others: &[String], here: bool, live: &[String]) -> String {
 
 /// `stageFacts`, the header's facts while pictures run: how many are in
 /// the channel and how many Lives run, the own included, or else how many
-/// cameras are on. "3 im Kanal · 1 Live", "3 im Kanal · 2 Kameras".
-pub fn stage_facts(people: usize, cameras: usize, lives: usize) -> String {
-    let count = texts::facts_people(&people.to_string());
+/// cameras are on. "3 im Kanal · 1 Live", "3 im Kanal · 2 Kameras", and in
+/// the call of a `conversation` "3 im Anruf".
+pub fn stage_facts(people: usize, cameras: usize, lives: usize, conversation: bool) -> String {
+    let people = people.to_string();
+    let count = if conversation {
+        texts::facts_people_in_call(&people)
+    } else {
+        texts::facts_people(&people)
+    };
     if lives > 0 {
         return format!("{count} · {}", texts::facts_live(&lives.to_string()));
     }
@@ -93,25 +102,27 @@ mod tests {
             "Mia, Lena und 2 weitere"
         );
         assert_eq!(
-            room_summary(&s(&["Jonas", "Mira"]), false, &[]),
+            room_summary(&s(&["Jonas", "Mira"]), false, &[], false),
             "Jonas und Mira sind da."
         );
         assert_eq!(
-            room_summary(&s(&["Jonas"]), false, &s(&["Jonas"])),
+            room_summary(&s(&["Jonas"]), false, &s(&["Jonas"]), false),
             "Jonas ist da. Jonas ist live."
         );
-        assert_eq!(room_summary(&[], false, &[]), "Niemand im Kanal.");
-        assert_eq!(room_summary(&[], true, &[]), "Nur du bist im Kanal.");
+        assert_eq!(room_summary(&[], false, &[], false), "Niemand im Kanal.");
+        assert_eq!(room_summary(&[], true, &[], false), "Nur du bist im Kanal.");
         assert_eq!(
-            room_summary(&s(&["Jonas", "Mira"]), true, &[]),
+            room_summary(&s(&["Jonas", "Mira"]), true, &[], false),
             "Du bist hier mit Jonas und Mira."
         );
-        assert_eq!(stage_facts(3, 2, 0), "3 im Kanal · 2 Kameras");
-        assert_eq!(stage_facts(3, 1, 0), "3 im Kanal · 1 Kamera");
-        assert_eq!(stage_facts(3, 0, 0), "3 im Kanal");
+        assert_eq!(stage_facts(3, 2, 0, false), "3 im Kanal · 2 Kameras");
+        assert_eq!(stage_facts(3, 1, 0, false), "3 im Kanal · 1 Kamera");
+        assert_eq!(stage_facts(3, 0, 0, false), "3 im Kanal");
         // A Live counts, the own too, before the cameras.
-        assert_eq!(stage_facts(4, 2, 1), "4 im Kanal · 1 Live");
-        assert_eq!(stage_facts(2, 0, 2), "2 im Kanal · 2 Live");
+        assert_eq!(stage_facts(4, 2, 1, false), "4 im Kanal · 1 Live");
+        assert_eq!(stage_facts(2, 0, 2, false), "2 im Kanal · 2 Live");
+        assert_eq!(stage_facts(2, 0, 1, true), "2 im Anruf · 1 Live");
+        assert_eq!(room_summary(&[], true, &[], true), "Nur du bist im Anruf.");
     }
 
     /// "Du bist hier mit …" puts the rest in the dative; the other lists
@@ -123,16 +134,16 @@ mod tests {
             .chain((0..22).map(|i| format!("P{i}")))
             .collect();
         assert_eq!(
-            room_summary(&many, true, &[]),
+            room_summary(&many, true, &[], false),
             "Du bist hier mit Jonas, Mira und 22 weiteren."
         );
         assert_eq!(
-            room_summary(&many, false, &[]),
+            room_summary(&many, false, &[], false),
             "Jonas, Mira und 22 weitere sind da."
         );
         assert_eq!(name_list(&many), "Jonas, Mira und 22 weitere");
         assert_eq!(
-            room_summary(&s(&["Jonas", "Mira", "Tom"]), true, &[]),
+            room_summary(&s(&["Jonas", "Mira", "Tom"]), true, &[], false),
             "Du bist hier mit Jonas, Mira und Tom."
         );
     }
@@ -145,17 +156,17 @@ mod tests {
             "Mia, Lena and 2 more"
         );
         assert_eq!(
-            room_summary(&s(&["Jonas"]), false, &s(&["Jonas"])),
+            room_summary(&s(&["Jonas"]), false, &s(&["Jonas"]), false),
             "Jonas is here. Jonas is live."
         );
         assert_eq!(
-            room_summary(&[], true, &[]),
+            room_summary(&[], true, &[], false),
             "It’s just you in the channel."
         );
-        assert_eq!(stage_facts(3, 2, 0), "3 in the channel · 2 cameras");
-        assert_eq!(stage_facts(4, 0, 1), "4 in the channel · 1 live");
+        assert_eq!(stage_facts(3, 2, 0, false), "3 in the channel · 2 cameras");
+        assert_eq!(stage_facts(4, 0, 1, false), "4 in the channel · 1 live");
         assert_eq!(
-            room_summary(&s(&["Mia", "Lena", "Kim", "Tom"]), true, &[]),
+            room_summary(&s(&["Mia", "Lena", "Kim", "Tom"]), true, &[], false),
             "You’re here with Mia, Lena and 2 more."
         );
     }

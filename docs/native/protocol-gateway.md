@@ -359,10 +359,12 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `sc` | `{"op":"sc"}` | v0.23 (GEL-96): this account's scheduled messages changed (one was added, edited, deleted, sent or failed) → refetch `GET /api/me/scheduled`. Older clients ignore it | `protocol.rs` (`ServerFrame::Scheduled`, `UserFrame::Scheduled`), `messages/scheduled.rs` |
 | `bm` | `{"op":"bm"[,"n":{"id":"<uuid>","message":"<message>","channel":"<chan>"[,"server":"<srv>"][,"voice_chat":true],"from":Author,"excerpt":"…","at":ts}]}` | v0.24 (GEL-120): this account's saved messages changed → refetch `GET /api/me/bookmarks/marks`, and the list if it is open. With `n` a reminder is due: announce it as a direct message, also for the conversation in front; a click opens the message. `from` wrote the message, `excerpt` is in the account's language, `voice_chat` says that the channel is a voice channel. Each notice is sent once and not replayed: a client that missed it finds the bookmark `due`. Older clients ignore it | `protocol.rs` (`ServerFrame::Bookmarks`, `UserFrame::Bookmarks`), `messages/bookmarks.rs` |
 | `nf` | `{"op":"nf","front":["<chan>"],"native":true}` | v0.15 (GEL-125): who announces this account's messages. `front`: the conversations its clients show in front (from their `f` with `c`), `native`: a client with `n:true` is connected. Sent to every socket of the account when that changes, and to a socket right after it connects while either is set; a socket that hears none has the empty state. A client shows no system notification for a conversation in `front`, and a browser tab none while `native` is true: the native app announces | `protocol.rs` (`ServerFrame::Notifiers`, `UserFrame::Notifiers`), `live.rs` (`set_notifier`, `publish_notifiers`), `conn.rs` |
-| `vr` | `{"op":"vr","s":"<srv>","c":"<chan>"[,"to":"<chan>"][,"r":"afk"]}` | v0.20 (GEL-145): a moderator took this socket's seat in `c`; the server dropped it already. Without `to`: disconnected → end the call without `l`, notice "A moderator disconnected you from {channel}". With `to`: moved → end the call without `l` and send `j` for `to` at once, keeping the own mute and deafen. With `r` `"afk"` (v0.25, GEL-198) the server moved the user for inactivity (§5.2.4): the notice is "You were moved to {channel} for inactivity." and the client is idle at once; a v0.24 client shows the moderator's notice. Only to the sockets that held the seat. Older clients ignore it | `protocol.rs` (`ServerFrame::VoiceRemoved`), `hub/fanout.rs`, `servers/voice_moderation.rs` |
+| `vr` | `{"op":"vr","s":"<srv>","c":"<chan>"[,"to":"<chan>"][,"r":"afk"]}` | v0.20 (GEL-145): a moderator took this socket's seat in `c`; the server dropped it already. Without `to`: disconnected → end the call without `l`, notice "A moderator disconnected you from {channel}". With `to`: moved → end the call without `l` and send `j` for `to` at once, keeping the own mute and deafen. With `r` `"afk"` (v0.25, GEL-198) the server moved the user for inactivity (§5.2.4): the notice is "You were moved to {channel} for inactivity." and the client is idle at once; a v0.24 client shows the moderator's notice. With `r` `"call_closed"` (v0.32, GEL-322) the call of a DM or group is closed to the user (§5.2.6). Only to the sockets that held the seat. Older clients ignore it | `protocol.rs` (`ServerFrame::VoiceRemoved`), `hub/fanout.rs`, `servers/voice_moderation.rs` |
 | `rg` | `{"op":"rg","s":"<srv>","c":"<chan>"[,"n":{"id":"<uuid>","at":ts,"u":{"id","name","avatar_url"}[,"q":true]}]}` | v0.25 (GEL-202): `u` rings this account into the voice channel `c` (§5.2.3): show the notice for two minutes. `q`: no sound and no system notification. `id` and `at` are those of its push. Without `n` the ring was answered on some device: take its notice down. Older clients ignore it | `protocol.rs` (`ServerFrame::Ring`, `UserFrame::Ring`), `servers/ring.rs` |
+| `cr` | `{"op":"cr","c":"<conv>"[,"n":{"id":"<uuid>","at":ts,"u":{"id","name","avatar_url"}[,"q":true]}]}` | v0.32 (GEL-322): `u` calls this account in the DM or group `c` (§5.2.6): ring for at most 30 s from the receipt. `q`: no sound and no system notification. Without `n` the ring is over: answered on some device, or the call ended. Older clients ignore it | `protocol.rs` (`ServerFrame::CallRing`, `UserFrame::CallRing`), `dms/calls.rs` |
+| `cs` | `{"op":"cs","c":"<conv>","left":<ms>,"people":{"<user>":"ringing"\|"declined"\|"limited"}}` | v0.32 (GEL-322): to who started the call in `c`: whom it rings, complete each time. `left`: how long it still rings; whoever is `ringing` after that did not answer. `limited`: not rung, because the same caller rang them within two minutes. Older clients ignore it | `protocol.rs` (`ServerFrame::CallStatus`, `UserFrame::CallStatus`), `dms/calls.rs` |
 
-`ns`, `rd`, `lc`, `pm`, `jn`, `ra`, `jd`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `nn`, `pv`, `so`, `sc`, `bm`, `nf`, `rg`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn`, `ra`, `jd` and `jq` are best effort: they are not replayed (v0.30: the count is sent again when a socket opens, a missed `w` is not), `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
+`ns`, `rd`, `lc`, `pm`, `jn`, `ra`, `jd`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `nn`, `pv`, `so`, `sc`, `bm`, `nf`, `rg`, `cr`, `cs`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn`, `ra`, `jd` and `jq` are best effort: they are not replayed (v0.30: the count is sent again when a socket opens, a missed `w` is not), `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
 
 ### 3.1 Error codes on `/ws`
 
@@ -687,6 +689,52 @@ counted. Out of range, or not in `c`: `bad_request`.
 
 `seat` is on each snapshot row and each `j`, replayed or live, and is left out
 for someone without one.
+
+
+### 5.2.6 Calls in DMs and groups (v0.32, GEL-322)
+
+A DM or group is a voice channel of its own: `s` and `c` of every `sig` frame
+are the conversation's id, and so is the channel of its media ticket. `j`,
+`l`, `p`, `u`, `m`, `d`, `w` and the roster work as in a server. There are no
+permissions, moderation, user limit, AFK channel, seats of the room view
+(`seat` is refused) or status (`vst`): every member may speak, turn the camera
+on and go live. `calls[].since` of the roster is the start of the call.
+
+`j` with `"ring":true` starts the call and rings the others. A client sends
+`ring` only for a press on "Anrufen". Without it, `j` joins the running call,
+also after a lost connection, and never starts one. `ring` in a running call
+joins it and rings nobody.
+
+A refused `j` is `{"op":"err","e":…[,"r":…],"s","c"}`; none is worth a retry:
+
+| `e` | `r` | Cause |
+|---|---|---|
+| `not_found` | — | not a member |
+| `forbidden` | — | a message request |
+| `forbidden` | `call_over` | no call runs, and `j` had no `ring` |
+| `forbidden` | `call_unavailable` | the other person of the DM blocks the caller, or is not available |
+| `forbidden` | `blocked` | the caller blocks the other person of the DM |
+| `forbidden` | `peer_deleted` | the other person's account is deleted |
+
+- **Ringing** lasts 30 s, once per call. The ones rung get `cr` and a push
+  (kind "Voice", kept for 30 s, `/d/{id}#ring`). On do not disturb, or with
+  the conversation muted or its level "nothing", `cr` has `q` and there is no
+  push. A caller rings the same person at most once in two minutes.
+- **Answer:** `POST /api/dms/{id}/call/answer {"accept":bool}`. `204` stops
+  the ring on all devices of the person, and with `accept` the client then
+  sends `j`. `404`: no ring is open, so the client joins nothing. A page
+  opened by the push asks the same first.
+- **Blocks:** in a DM a block refuses the call in both directions and ends a
+  running one. In a group it refuses nothing, but neither rings the other;
+  the caller sees no answer.
+- **Closed:** a block in the DM, or leaving the group, ends the person's open
+  media at once (their media generation changes), and their socket gets `vr`
+  with `r: "call_closed"`.
+- **End:** the call ends with its last seat. A seat lost with its connection
+  holds the call for 30 s. The conversation then gets a line
+  (protocol-rest-auth §6.5).
+
+A client older than v0.32 ignores `cr` and `cs` and shows no running call.
 
 ### 5.2.6 Preview images of Lives (v0.26, GEL-222)
 

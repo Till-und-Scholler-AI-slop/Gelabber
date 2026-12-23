@@ -509,7 +509,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     };
     let head = msg.system.is_none() && (!cx.continued || cx.edit.is_some());
     if msg.system.is_some() {
-        let line = system::Line::layout(ui, msg, cx.author_shown(), cx.names, &when, column);
+        let line = system::Line::layout(ui, msg, cx.author_shown(), cx.names, cx.me, &when, column);
         stack.add(0.0, line.height(), 0.0);
         out.system = Some(line);
     } else if head {
@@ -1425,7 +1425,9 @@ pub fn paint(
                 8.0,
             );
         } else {
-            icons::paint_centered(ui.painter(), Icon::Poll, mark, 14.0, c.muted);
+            let call = msg.system.as_ref().and_then(|s| s.call_line());
+            let icon = call.map_or(Icon::Poll, |_| Icon::Phone);
+            icons::paint_centered(ui.painter(), icon, mark, 14.0, c.muted);
         }
         if line.paint(ui, msg, pos2(x, top), id, &mut text)
             && let Some(reply) = &msg.reply

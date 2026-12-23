@@ -16,6 +16,7 @@ pub use session::{Session, SessionStatus, account_locale};
 use std::time::Duration;
 
 use egui::Ui;
+use gelabber_client::store::conversation_call;
 use gelabber_client::{ApiError, Client};
 use serde_json::Value;
 
@@ -188,7 +189,13 @@ impl GelabberApp {
     /// "Verlassen" (GEL-290).
     pub fn resume_call(&mut self, intent: &gelabber_call::logic::CallIntent) {
         self.call.resume(intent);
-        self.toasts.call_resumed(&intent.channel_name);
+        let name = &intent.channel_name;
+        self.toasts
+            .call_resumed(if conversation_call(intent.server_id, intent.channel_id) {
+                gelabber_i18n::voice::call_resumed_conversation(name)
+            } else {
+                gelabber_i18n::voice::call_resumed(name)
+            });
     }
 
     pub fn navigate(&mut self, href: &str) {

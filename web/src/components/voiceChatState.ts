@@ -35,11 +35,15 @@ export function stageMin(people: number, live: boolean): number {
 const CLOSE_BELOW = CHAT_MIN - 60;
 
 const OPEN_KEY = "gelabber.voiceChat.open";
+const CALL_CLOSED_KEY = "gelabber.voiceChat.closedInCalls";
 const WIDTH_KEY = "gelabber.voiceChat.width";
 
 type ChatState = {
   /** The column beside the stage is open, on every voice channel. */
   open: boolean;
+  /** The same in the calls of conversations (GEL-322): their messages are
+   * what the page is for, so they start open. */
+  openInCalls: boolean;
   /** null: the default width. */
   width: number | null;
   /** Where the page has no room for a column the chat covers the stage:
@@ -87,6 +91,7 @@ export function clampChatWidth(width: number, max = CHAT_MAX): number {
 
 export const useVoiceChatState = create<ChatState>(() => ({
   open: load(OPEN_KEY) === "1",
+  openInCalls: load(CALL_CLOSED_KEY) !== "1",
   width: loadWidth(),
   panel: null,
   kino: false,
@@ -131,9 +136,15 @@ export function setVoiceChatShown(
   channelId: string,
   mode: VoiceChatLayout["mode"],
   shown: boolean,
+  conversation = false,
 ): void {
   if (mode === "panel") {
     useVoiceChatState.setState({ panel: shown ? channelId : null });
+    return;
+  }
+  if (conversation) {
+    useVoiceChatState.setState({ openInCalls: shown });
+    store(CALL_CLOSED_KEY, shown ? null : "1");
     return;
   }
   if (useVoiceChatState.getState().open === shown) return;

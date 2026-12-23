@@ -104,6 +104,17 @@ describe("notification and media topic union", () => {
       mediaContextTopics({ status: "idle", serverId: null, channelId: null }),
     ).toEqual([]);
   });
+
+  // The server refuses a topic of a server that is none (GEL-322).
+  it("subscribes a conversation's call by the conversation alone", () => {
+    expect(
+      mediaContextTopics({
+        status: "joined",
+        serverId: "dm-1",
+        channelId: "dm-1",
+      }),
+    ).toEqual([{ s: "dm-1", c: "dm-1" }]);
+  });
 });
 
 describe("the rail's servers", () => {

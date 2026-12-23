@@ -52,6 +52,8 @@ pub enum Title<'a> {
         /// header closes the chat. In the stage's place it has its own
         /// close button.
         column: bool,
+        /// A server's, with a member list; not a conversation's (GEL-322).
+        members: bool,
     },
 }
 
@@ -62,6 +64,8 @@ pub struct HeaderOut {
     /// open conversation alone.
     pub search_wide: Option<bool>,
     pub peer_clicked: bool,
+    /// "Anrufen" (GEL-322).
+    pub call_clicked: bool,
     pub bell_clicked: bool,
     pub pins_clicked: bool,
     /// The button of the details, or the conversation's name.
@@ -99,6 +103,10 @@ pub fn details_id(channel: uuid::Uuid) -> egui::Id {
     search_id(channel).with("details")
 }
 
+fn call_id(channel: uuid::Uuid) -> egui::Id {
+    search_id(channel).with("call")
+}
+
 pub fn pins_id(channel: uuid::Uuid) -> egui::Id {
     search_id(channel).with("pins")
 }
@@ -121,7 +129,7 @@ const NAME_FLOOR: f32 = 24.0;
 const TIGHT_BELOW: f32 = 300.0;
 
 /// Draws the header at the top of `page`. `details`: what was shared here is
-/// listed now (GEL-148).
+/// listed now (GEL-148). `call`: "Anrufen" is offered.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
@@ -132,6 +140,7 @@ pub fn show(
     muted: bool,
     pins: PinsButton,
     details: bool,
+    call: bool,
     search: &mut String,
     images: &Images,
 ) -> HeaderOut {
@@ -147,6 +156,7 @@ pub fn show(
         search_focused: false,
         search_wide: None,
         peer_clicked: false,
+        call_clicked: false,
         bell_clicked: false,
         pins_clicked: false,
         details_clicked: false,
@@ -177,7 +187,15 @@ pub fn show(
     };
     // Over the stage the chat has the stage's member toggle too.
     let toggle = toggle
-        .or(close.then_some(Toggle::Members))
+        .or(matches!(
+            title,
+            Title::VoiceChat {
+                column: false,
+                members: true,
+                ..
+            }
+        )
+        .then_some(Toggle::Members))
         .map(|toggle| (toggle, take()));
     let close_rect = close.then(&mut take);
     let bell_rect = take();
@@ -187,6 +205,20 @@ pub fn show(
     out.details_clicked = button.clicked();
     let button = pins_button(ui, take(), pins, pins_id(channel));
     out.pins_clicked = button.clicked();
+    if call {
+        let label = gelabber_i18n::voice::call_start();
+        let button = header_icon(
+            ui,
+            take(),
+            Icon::Phone,
+            16.0,
+            false,
+            label,
+            call_id(channel),
+        );
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        out.call_clicked = button.clicked();
+    }
 
     // The title starts after the channel list's button (`HEADER_LEAD`).
     let lead = if column { -4.0 } else { layout::HEADER_LEAD };
@@ -403,6 +435,7 @@ pub fn show(
         Title::VoiceChat {
             name,
             column: false,
+            ..
         } if !covered && name_room - 8.0 - chat.width() >= NAME_FLOOR => {
             let block = name_block(name, name_room - 8.0 - chat.width());
             block.paint(ui.painter(), pos2(name_left, name_top));

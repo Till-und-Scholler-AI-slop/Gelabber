@@ -39,9 +39,8 @@ const MEMBERS = [
 const channels = vi.hoisted(() => ({
   list: [] as { id: string; name: string }[],
 }));
-vi.mock("../servers/queries.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../servers/queries.ts")>()),
-  useServer: () => ({ data: { members: MEMBERS, channels: channels.list } }),
+vi.mock("./callPlace.ts", () => ({
+  useCallPlace: () => ({ members: MEMBERS, channels: channels.list }),
 }));
 
 import { useSession } from "../auth/store.ts";

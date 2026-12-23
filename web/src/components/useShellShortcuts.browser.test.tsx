@@ -117,6 +117,10 @@ describe("the shell's keys", () => {
     useVoice.setState(joined);
     await userEvent.keyboard(typed("callChannel"));
     await expect.poll(path).toBe("/s/s1/c/c9");
+    // A conversation's call leads to the conversation (GEL-322).
+    useVoice.setState({ status: "joined", serverId: "d1", channelId: "d1" });
+    await userEvent.keyboard(typed("callChannel"));
+    await expect.poll(path).toBe("/d/d1");
   });
 
   it("Strg+Alt+Y hides and shows the panel, whose focus goes to its button", async () => {

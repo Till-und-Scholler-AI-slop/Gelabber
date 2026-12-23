@@ -4,7 +4,7 @@
 //! with `t` = create/edit/delete. Voice presence is `op: "sig"` — live
 //! only, no seq, never mixed into the chat stream.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -724,6 +724,11 @@ pub enum ClientFrame {
         /// What limits the own Live (`t: "q"`, GEL-226), or nothing.
         #[serde(default)]
         r: Option<LiveLimit>,
+        /// Join of a conversation (GEL-322) that starts the call and rings
+        /// the others. Without it only a call that runs is joined, so a
+        /// reconnect rings nobody.
+        #[serde(default)]
+        ring: bool,
     },
     /// The page is in front (focused and visible) or not (#243): while one
     /// is, no Web Push goes to the account. `c` is the conversation it
@@ -864,7 +869,9 @@ pub enum ServerFrame {
     Err {
         e: &'static str,
         /// Why, where `e` alone does not say: `channel_full` (GEL-158) or
-        /// `rules_not_accepted` (GEL-160) on a refused join. `e` stays a code every client knows. On a refused
+        /// `rules_not_accepted` (GEL-160) on a refused join, and in a
+        /// conversation `call_unavailable`, `call_over`, `blocked` or
+        /// `peer_deleted` (GEL-322). `e` stays a code every client knows. On a refused
         /// `vst` it is `voice_status` (GEL-162), so that nobody takes the
         /// error for one about their seat, and on a refused change of the
         /// seat in the room view `voice_seat` (GEL-205).
@@ -1095,6 +1102,19 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         n: Option<RingNotice>,
     },
+    /// With `n` someone calls the account in DM or group `c` (GEL-322):
+    /// clients ring for up to 30 seconds. Without it the ring is over: the
+    /// account answered on some device, or the call ended. Only to that
+    /// account's own sockets.
+    #[serde(rename = "cr")]
+    CallRing {
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RingNotice>,
+    },
+    /// How the ring of the account's own call in `c` goes (GEL-322).
+    #[serde(rename = "cs")]
+    CallStatus(CallStatus),
     /// Someone blocked or unblocked the account (GEL-316). Never written to
     /// a socket: the connection task updates whom it hides
     /// ([`BlockChange::apply`]) and sends what follows from it.
@@ -1137,6 +1157,26 @@ impl BlockChange {
     }
 }
 
+/// What the one who started a call reads about whom it rings (GEL-322).
+/// Who joined is in the roster, not here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallStatus {
+    pub c: Uuid,
+    /// Milliseconds the ring still goes on; whoever is `ringing` at 0 did
+    /// not answer.
+    pub left: u64,
+    pub people: BTreeMap<Uuid, RingState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RingState {
+    Ringing,
+    Declined,
+    /// Not rung: the same caller rang them less than two minutes ago.
+    Limited,
+}
+
 /// Who rings, and how (GEL-202).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RingNotice {
@@ -1157,6 +1197,9 @@ pub struct RingNotice {
 pub enum RemovalReason {
     /// Idle for the server's AFK time (GEL-198).
     Afk,
+    /// The call of a conversation is not theirs any more (GEL-322): a
+    /// block, or they left the group.
+    CallClosed,
 }
 
 /// What the author of a message hears of a reaction to it (GEL-231): the
@@ -1273,7 +1316,8 @@ impl ServerFrame {
     }
 
     /// A refused join that clients explain: the channel's user limit
-    /// (GEL-158) or rules to accept (GEL-160). `forbidden` with the `reason`
+    /// (GEL-158), rules to accept (GEL-160) or why a conversation's call
+    /// cannot be joined (GEL-322). `forbidden` with the `reason`
     /// beside it: a client waits forever on a code it does not know.
     pub fn join_refused(reason: &'static str, server_id: Uuid, channel_id: Uuid) -> Self {
         Self::Err {
@@ -1829,6 +1873,14 @@ pub enum UserFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         n: Option<RingNotice>,
     },
+    #[serde(rename = "cr")]
+    CallRing {
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RingNotice>,
+    },
+    #[serde(rename = "cs")]
+    CallStatus(CallStatus),
     /// To the account someone blocked or unblocked (GEL-316). It stays
     /// between API processes; sockets get [`ServerFrame::BlockedBy`].
     #[serde(rename = "bb")]
@@ -1867,6 +1919,8 @@ impl UserFrame {
             UserFrame::VoiceRemoved { s, c, to, r } => ServerFrame::VoiceRemoved { s, c, to, r },
             UserFrame::Reaction(notice) => ServerFrame::Reaction(notice),
             UserFrame::Ring { s, c, n } => ServerFrame::Ring { s, c, n },
+            UserFrame::CallRing { c, n } => ServerFrame::CallRing { c, n },
+            UserFrame::CallStatus(status) => ServerFrame::CallStatus(status),
             UserFrame::BlockedBy(change) => ServerFrame::BlockedBy(Box::new(change)),
             UserFrame::VoiceModerated { .. } => return None,
         })

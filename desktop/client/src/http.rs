@@ -268,7 +268,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 71] = [
+const KNOWN_CODES: [&str; 73] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -340,6 +340,8 @@ const KNOWN_CODES: [&str; 71] = [
     "dms_paused",
     CHANNEL_FULL,
     RULES_NOT_ACCEPTED,
+    "call_over",
+    "call_unavailable",
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -393,6 +395,8 @@ pub fn error_message(code: &str) -> &'static str {
         CHANNEL_FULL => auth::error_channel_full(),
         RULES_NOT_ACCEPTED => servers::rules_own(),
         "dms_paused" => auth::error_dms_paused(),
+        "call_over" => auth::error_call_over(),
+        "call_unavailable" => auth::error_call_unavailable(),
         "join_request_required" => auth::error_join_request_required(),
         "join_request_declined" => auth::error_join_request_declined(),
         "join_requests_full" => auth::error_join_requests_full(),

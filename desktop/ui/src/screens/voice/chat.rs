@@ -6,6 +6,7 @@
 //! screens/chat's.
 
 use egui::{Color32, Id, Rect, Sense, Ui, Vec2, pos2};
+use gelabber_client::store::conversation_call;
 use gelabber_i18n::chat as chat_texts;
 use gelabber_i18n::voice as texts;
 use uuid::Uuid;
@@ -25,6 +26,7 @@ use crate::widgets::{Button, IconButton, count_badge, eased};
 /// The chat of the voice channel on the page, as one pass lays it out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plan {
+    pub server: Uuid,
     pub channel: Uuid,
     pub layout: ChatLayout,
     /// How it opens: beside the stage where folding the member list makes
@@ -52,6 +54,31 @@ pub fn toggle_id() -> Id {
 /// Whether the chat shows (`chatShown`): not in Kino.
 fn shown(kino: bool, open: bool) -> bool {
     !kino && open
+}
+
+fn closed_id(conversation: Uuid) -> Id {
+    Id::unique(("gelabber-call-chat-closed", conversation))
+}
+
+/// Whether the person has the chat of `call` open. Beside a conversation's
+/// call (GEL-322) it stands open until it is closed there: the page is the
+/// conversation's.
+fn opened(ctx: &egui::Context, call: (Uuid, Uuid), layout: ChatLayout) -> bool {
+    match layout {
+        ChatLayout::Column { .. } if conversation_call(call.0, call.1) => {
+            !ctx.data(|d| d.get_temp::<bool>(closed_id(call.1)).unwrap_or(false))
+        }
+        _ => layout::chat_shown(ctx, call.1, layout),
+    }
+}
+
+fn set_opened(ctx: &egui::Context, call: (Uuid, Uuid), layout: ChatLayout, shown: bool) {
+    match layout {
+        ChatLayout::Column { .. } if conversation_call(call.0, call.1) => {
+            ctx.data_mut(|d| d.insert_temp(closed_id(call.1), !shown));
+        }
+        _ => layout::set_chat_shown(ctx, call.1, layout, shown),
+    }
 }
 
 /// Whether only the member list's room keeps the chat from standing
@@ -112,13 +139,14 @@ pub fn plan(
     if asked {
         ctx.data_mut(|d| d.remove::<Uuid>(ask_id()));
         layout::reset_members_over_chat(ctx);
-        layout::set_chat_shown(ctx, channel, opening, true);
+        set_opened(ctx, (server, channel), opening, true);
     }
     let plan = Plan {
+        server,
         channel,
         layout: chat_layout,
         opening,
-        shown: shown(kino, layout::chat_shown(ctx, channel, chat_layout)),
+        shown: shown(kino, opened(ctx, (server, channel), chat_layout)),
     };
     ctx.data_mut(|d| d.insert_temp(plan_id(), plan));
     if plan.shown {
@@ -208,7 +236,7 @@ pub fn set_shown(ctx: &egui::Context, plan: Plan, shown: bool) {
     }
     layout::reset_members_over_chat(ctx);
     let how = if shown { plan.opening } else { plan.layout };
-    layout::set_chat_shown(ctx, plan.channel, how, shown);
+    set_opened(ctx, (plan.server, plan.channel), how, shown);
     if plan.layout == ChatLayout::Panel && !shown {
         ctx.memory_mut(|m| m.request_focus(toggle_id()));
     }
@@ -644,6 +672,7 @@ mod tests {
         let lobby = Uuid::from_u128(1);
         crate::screens::voice::stage::set_kino(&ctx, true);
         let plan = Plan {
+            server: Uuid::from_u128(9),
             channel: lobby,
             layout: ChatLayout::Panel,
             opening: ChatLayout::Panel,
@@ -683,6 +712,7 @@ mod tests {
                 d.insert_temp(
                     plan_id(),
                     Plan {
+                        server: Uuid::from_u128(9),
                         channel: lobby,
                         layout: ChatLayout::Panel,
                         opening: ChatLayout::Panel,

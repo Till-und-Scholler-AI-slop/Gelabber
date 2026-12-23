@@ -91,6 +91,7 @@ use uuid::Uuid;
 use crate::app::AppCtx;
 use crate::screens::layout;
 use crate::screens::settings::prefs;
+use crate::screens::voice::{conversation, session};
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::{AvatarFrame, Presence, TYPING_DOTS, typing_dots};
@@ -540,8 +541,9 @@ struct Conversation {
     request: Option<gelabber_client::DirectMessage>,
     /// Why a DM takes nothing new: its bar instead of the composer.
     closed: Option<Closed>,
-    /// The chat of a voice channel (GEL-211), and whether it stands beside
-    /// the stage (`true`) or in its place.
+    /// The chat of a voice channel (GEL-211) or of a conversation in its
+    /// call (GEL-322), and whether it stands beside the stage (`true`) or in
+    /// its place.
     voice_chat: Option<bool>,
 }
 
@@ -766,31 +768,37 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     // A DM's profile column (GEL-324): not for a deleted account, nor in a
     // window that folds the conversation list.
     let width = ui.ctx().content_rect().width();
-    let profile =
-        conv.peer.as_ref().is_some_and(|peer| !peer.deleted) && !layout::channels_narrow(width);
-    let title = match (&conv.peer, &conv.group) {
-        (Some(peer), _) => header::Title::Dm {
+    let profile = conv.voice_chat.is_none()
+        && conv.peer.as_ref().is_some_and(|peer| !peer.deleted)
+        && !layout::channels_narrow(width);
+    // "Anrufen" (GEL-322), until the call runs: then the line under the
+    // header has "Beitreten".
+    let callable = conv.server.is_none()
+        && conv.voice_chat.is_none()
+        && conversation::people(app, channel) == 0
+        && client.with_state(|s| s.callable(channel));
+    let title = match (&conv.peer, &conv.group, conv.voice_chat) {
+        (_, _, Some(column)) => header::Title::VoiceChat {
+            name: &conv.title,
+            column,
+            members: conv.server.is_some(),
+        },
+        (Some(peer), ..) => header::Title::Dm {
             id: peer.id,
             name: &peer.name,
             avatar: peer.avatar.as_deref(),
             presence: peer.presence,
             deleted: peer.deleted,
         },
-        (None, Some(group)) => header::Title::Group {
+        (None, Some(group), None) => header::Title::Group {
             name: &conv.title,
             faces: &group.faces,
             count: group.count,
         },
-        (None, None) => match conv.voice_chat {
-            Some(column) => header::Title::VoiceChat {
-                name: &conv.title,
-                column,
-            },
-            None => header::Title::Channel {
-                name: &conv.title,
-                voice: false,
-                limited: conv.limited,
-            },
+        (None, None, None) => header::Title::Channel {
+            name: &conv.title,
+            voice: false,
+            limited: conv.limited,
         },
     };
     let head = header::show(
@@ -810,6 +818,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             unseen: pins_unseen,
         },
         details_open,
+        callable,
         &mut search_state.text,
         app.images,
     );
@@ -840,6 +849,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         search_state.text.clear();
         let pane = chat.panes.entry(channel).or_default();
         pane.panel = (!details_open).then(|| Panel::Details(Default::default()));
+    }
+    if head.call_clicked {
+        session::call(ui.ctx(), app, channel);
     }
     if head.bell_clicked {
         chat.requests.push(ChatRequest::Notifications {
@@ -936,6 +948,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let room = (head.title_right + 10.0, topic_right);
         topic_action = topic::line(ui, topic, room, head.mid, open);
     }
+    if conv.server.is_none() && conv.voice_chat.is_none() {
+        let under = Rect::from_min_max(pos2(page.left(), top), page.max);
+        top += conversation::running(ui, app, channel, under);
+    }
     // "Lesestatus nicht gespeichert." with its retry (MessagePane.tsx).
     let read_failed = client.with_state(|s| s.messages(channel).is_some_and(|h| h.read_failed));
     if read_failed {
@@ -953,6 +969,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     // there (design review F12): rows 16 in, the composer 12 from its sides
     // and its bottom.
     let column = conv.voice_chat == Some(true);
+    let room_chat = conv.server.is_some() && conv.voice_chat.is_some();
     // The composer's field is 16 in from its pane: a pane 4 wider on each
     // side (clipped to the column) puts it 12 in.
     let composer_inset = if column { -4.0 } else { 0.0 };
@@ -964,12 +981,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let composer_input = ComposerInput {
         channel,
         // "Nachricht an Lounge": a voice channel has no `#`.
-        placeholder: if conv.voice_chat.is_some() {
+        placeholder: if room_chat {
             conv.title.clone()
         } else {
             format!("{}{}", conv.mention, conv.title)
         },
-        voice: conv.voice_chat.is_some(),
+        voice: room_chat,
         bottom: if column { 12.0 } else { composer::BOTTOM },
         can_send: conv.can_send,
         only_roles: conv.only_roles.as_deref(),

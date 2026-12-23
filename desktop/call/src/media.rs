@@ -18,8 +18,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use gelabber_client::{
-    AudioQuality, CHANNEL_FULL, Client, GatewayEvent, LiveLimit, RULES_NOT_ACCEPTED, ServerFrame,
-    SigFrame, SigKind, VoiceRights,
+    AudioQuality, Client, GatewayEvent, LiveLimit, ServerFrame, SigFrame, SigKind, VoiceRights,
 };
 use gelabber_media_core as core;
 use parking_lot::Mutex;
@@ -217,6 +216,7 @@ pub(crate) fn join(
     mute: bool,
     kept: Option<(bool, bool)>,
     take_over: bool,
+    ring: bool,
 ) {
     let client = inner.client().clone();
     let Some(me) = me(&client) else { return };
@@ -295,6 +295,7 @@ pub(crate) fn join(
         channel,
         Some((pre_deafen_muted || !rights.speak, deafened)),
         take_over,
+        ring,
     );
     let session = Arc::new(Session {
         call: Arc::downgrade(inner),
@@ -3158,21 +3159,7 @@ impl Session {
             let st = self.st.lock();
             (st.awaiting_join, st.awaiting_screen)
         };
-        // `timed_out`: a timeout this client did not know of yet (GEL-113);
-        // `waiting_period`: a new member's wait, as well (GEL-157), or the
-        // rules, which the owner asked everyone to accept again (GEL-160).
-        if awaiting_join
-            && matches!(
-                code,
-                "forbidden"
-                    | "not_found"
-                    | "bad_request"
-                    | "timed_out"
-                    | "waiting_period"
-                    | CHANNEL_FULL
-                    | RULES_NOT_ACCEPTED
-            )
-        {
+        if awaiting_join && logic::refuses_join(code) {
             let current = inner.media.session.lock().take();
             if let Some(current) = current {
                 current.stop();

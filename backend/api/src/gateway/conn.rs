@@ -1415,9 +1415,9 @@ fn frame_scope(frame: &ServerFrame) -> Option<Scope> {
     }
 }
 
-/// [`frame_scope`] for the dequeue check. Presence on a DM is published on
-/// the DM id, which is no server row: it is checked as the DM it is. A DM
-/// or group discovery notice carries only the channel id and is only ever
+/// [`frame_scope`] for the dequeue check. Presence on a DM and the roster of
+/// its call (GEL-322) carry only the DM id, which is no server row: they are
+/// checked as the DM it is. A DM or group discovery notice carries only the channel id and is only ever
 /// queued for that conversation's own members; it passes unchecked, so the
 /// notice that a deleted account's DM is gone (`account::deletion`) reaches
 /// the peer, and the one that someone left a group reaches them.
@@ -1427,7 +1427,10 @@ fn dequeue_scope(frame: &ServerFrame, dms: &HashSet<Uuid>) -> Option<Scope> {
     }
     match frame_scope(frame) {
         Some((sid, None))
-            if matches!(frame, ServerFrame::Presence { .. }) && dms.contains(&sid) =>
+            if matches!(
+                frame,
+                ServerFrame::Presence { .. } | ServerFrame::Sig { .. }
+            ) && dms.contains(&sid) =>
         {
             Some((sid, Some(sid)))
         }

@@ -125,6 +125,41 @@ pub fn group_leave_title(name: &str) -> String {
     }
 }
 
+/// Hours and minutes; seconds only for a call shorter than a minute.
+fn call_length(seconds: u64) -> String {
+    let [h, min, s] = match get() {
+        Locale::De => ["Std.", "Min.", "Sek."],
+        Locale::En => ["h", "min", "s"],
+    };
+    let minutes = seconds / 60;
+    match (minutes / 60, minutes % 60) {
+        (0, 0) => format!("{seconds} {s}"),
+        (0, minutes) => format!("{minutes} {min}"),
+        (hours, 0) => format!("{hours} {h}"),
+        (hours, minutes) => format!("{hours} {h} {minutes} {min}"),
+    }
+}
+
+/// The line of a call (GEL-322) that `by` started, `None` being the
+/// reader; `seconds` is how long it lasted, `None` when nobody took it.
+pub fn system_call(by: Option<&str>, seconds: Option<u64>) -> String {
+    let Some(seconds) = seconds else {
+        return match (get(), by) {
+            (Locale::De, Some(by)) => format!("Verpasster Anruf von {by}"),
+            (Locale::En, Some(by)) => format!("Missed call from {by}"),
+            (Locale::De, None) => "Du hast angerufen · keine Antwort".into(),
+            (Locale::En, None) => "You called · no answer".into(),
+        };
+    };
+    let lasted = call_length(seconds);
+    match (get(), by) {
+        (Locale::De, Some(by)) => format!("Anruf von {by} · {lasted}"),
+        (Locale::En, Some(by)) => format!("Call from {by} · {lasted}"),
+        (Locale::De, None) => format!("Du hast angerufen · {lasted}"),
+        (Locale::En, None) => format!("You called · {lasted}"),
+    }
+}
+
 /// The line `group_renamed` (GEL-311); `name` `None` removed the name.
 pub fn system_group_renamed(by: &str, name: Option<&str>) -> String {
     match (get(), name) {

@@ -6,14 +6,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Id, Ui};
-use gelabber_client::{ApiError, RingCandidate, State};
+use gelabber_client::store::conversation_call;
+use gelabber_client::{ApiError, OpState, RingCandidate, State, call_answer_op};
 use gelabber_i18n::{common, voice as texts};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use super::session;
+use super::session::{self, Join, Way};
 use crate::app::AppCtx;
 use crate::icons::Icon;
+use crate::route::Route;
 use crate::screens::shell::overlays::picker::{self, PickerState, Row, RowIcon};
 use crate::task::{Pending, poll};
 use crate::widgets::{Button, Modal};
@@ -42,6 +44,10 @@ fn dialog_id() -> Id {
 
 fn answer_id() -> Id {
     Id::unique("gelabber-ring-answer")
+}
+
+fn accepted_id() -> Id {
+    Id::unique("gelabber-call-accepted")
 }
 
 fn slot(ctx: &egui::Context) -> Option<Slot> {
@@ -179,10 +185,66 @@ fn close(ctx: &egui::Context) {
 }
 
 /// "Beitreten" on a ring: its notices go on every device, and the call is
-/// joined with the questions every join asks first.
+/// joined with the questions every join asks first. "Annehmen" on a
+/// conversation's call (GEL-322) asks them before it answers.
 pub fn join(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid) {
+    if conversation_call(server, channel) {
+        let way = Way::Answer;
+        session::ask(
+            ctx,
+            app,
+            Join {
+                way,
+                ..Join::new(server, channel)
+            },
+        );
+        app.nav.navigate_route(&Route::Dm(channel));
+        return;
+    }
     app.client.answer_ring(channel);
     session::join_and_open(ctx, app, server, channel);
+}
+
+/// "Ablehnen" on a conversation's call, "Später" on another ring.
+pub fn decline(app: &AppCtx, server: Uuid, channel: Uuid) {
+    if conversation_call(server, channel) {
+        app.client.answer_call(channel, false);
+    } else {
+        app.client.answer_ring(channel);
+    }
+}
+
+/// Answers the call that `join` is for; [`follow_accepted`] joins it.
+pub(super) fn accept(ctx: &egui::Context, app: &AppCtx, join: Join, move_here: bool) {
+    app.client.answer_call(join.channel, true);
+    ctx.data_mut(|d| d.insert_temp(accepted_id(), Some((join, move_here))));
+}
+
+/// Joins the accepted call once the server says that it still rang here;
+/// answered elsewhere or over by then, it says so and joins nothing.
+fn follow_accepted(ctx: &egui::Context, app: &mut AppCtx) {
+    let accepted = ctx.data(|d| d.get_temp::<Option<(Join, bool)>>(accepted_id()));
+    let Some((join, move_here)) = accepted.flatten() else {
+        return;
+    };
+    let op = call_answer_op(join.channel);
+    let answered = app.client.with_state(|s| s.op(&op).cloned());
+    if answered == Some(OpState::Pending) {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(accepted_id(), None::<(Join, bool)>));
+    match answered {
+        Some(OpState::Done) => {
+            let way = Way::Join;
+            session::start(ctx, app, Join { way, ..join }, move_here);
+        }
+        Some(OpState::Failed(error)) if error.code() == "not_found" => {
+            app.toasts.error(gelabber_i18n::auth::error_call_over());
+        }
+        Some(OpState::Failed(error)) => app.toasts.api_error(&error),
+        // Signed out meanwhile.
+        _ => {}
+    }
 }
 
 /// [`join`] on the next frame, for a click on the system notification.
@@ -195,6 +257,7 @@ pub(super) fn show(ctx: &egui::Context, app: &mut AppCtx) {
     if let Some((server, channel)) = ctx.data_mut(|d| d.remove_temp::<(Uuid, Uuid)>(answer_id())) {
         join(ctx, app, server, channel);
     }
+    follow_accepted(ctx, app);
     let Some(slot) = slot(ctx) else { return };
     let mut dialog = slot.lock();
     let (server, channel) = (dialog.server, dialog.channel);

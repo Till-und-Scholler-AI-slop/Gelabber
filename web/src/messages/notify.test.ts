@@ -224,6 +224,8 @@ describe("message toast rules", () => {
     const ring = `${conversationPath(false, "srv-1", "v-1")}#ring`;
     expect(isConversationPath(ring)).toBe(true);
     expect(voiceChatTarget(ring)).toBe(null);
+    // A conversation's call rings there (GEL-322).
+    expect(isConversationPath(`${dm}#ring`)).toBe(true);
     // New join requests lead to their queue (GEL-146).
     const queue = joinRequestsPath("srv-1");
     expect(queue).toBe("/s/srv-1/settings#server-settings-beitrittsanfragen");
@@ -253,7 +255,6 @@ describe("message toast rules", () => {
       expect(voiceChatTarget(other)).toBe(null);
     for (const other of [
       "/d/dm-1#chat",
-      "/d/dm-1#ring",
       "/s/srv-1/c/c-1#other",
       "/s/srv-1/c/c-1#chat#chat",
       "/",

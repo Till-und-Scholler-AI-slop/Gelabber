@@ -57,14 +57,14 @@ import { releaseUserScope } from "../auth/release.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { serverKeys } from "../servers/queries.ts";
-import { apiErrorMessage } from "../auth/rules.ts";
+import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
 import type {
   ChannelAudioQuality,
   Permission,
   ServerDetail,
 } from "../servers/types.ts";
 import { usePushToTalk } from "./pushToTalk.ts";
-import { ApiError } from "../api/client.ts";
+import { ApiError, type ApiErrorCode } from "../api/client.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import {
   buildDiagnosticExport,
@@ -6692,6 +6692,93 @@ describe("GEL-145: a moderator in the call", () => {
 });
 
 /** The fake call, outside the block below that wraps it. */
+describe("GEL-322: the call of a direct message or a group", () => {
+  const ANNA = { serverId: "dm-1", channelId: "dm-1", channelName: "Anna" };
+  const joined = { op: "sig", t: "j", s: "dm-1", c: "dm-1" };
+  const toasts = () =>
+    useToasts.getState().toasts.map((toast) => toast.message);
+
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    useToasts.setState({ toasts: [] });
+    vi.unstubAllGlobals();
+  });
+
+  it("rings on the join that calls only, not when it is sent again", () => {
+    const f = install();
+    joinVoice({ ...ANNA, ring: true });
+    f.emitReady();
+    expect(joins(f.sent)).toStrictEqual([{ ...joined, ring: true }, joined]);
+  });
+
+  it("joins again after a reload without a ring, and says whose call it is", () => {
+    const tab = page();
+    install();
+    joinVoice({ ...ANNA, ring: true });
+    tab.reload();
+    const f = install();
+    resumeCall("u-self");
+    expect(joins(f.sent)).toStrictEqual([joined]);
+    expect(toasts()).toEqual(["Wieder im Anruf: Anna"]);
+  });
+
+  it.each([
+    ["call_over", "Der Anruf ist schon vorbei."],
+    ["call_unavailable", "Der Anruf ist gerade nicht möglich."],
+    [
+      "blocked",
+      "Du hast diese Person blockiert. Heb die Blockierung auf, um anzurufen.",
+    ],
+    ["peer_deleted", "Dieses Konto wurde gelöscht."],
+  ])(
+    "ends a call refused with %s and says why, on the gateway and at the ticket",
+    async (reason, text) => {
+      const refused = install();
+      joinVoice(ANNA);
+      refused.emitErr({
+        op: "err",
+        e: "forbidden",
+        r: reason,
+        s: "dm-1",
+        c: "dm-1",
+      });
+      expect(useVoice.getState()).toMatchObject({
+        status: "idle",
+        lostCall: null,
+      });
+      expect(messages(refused.errors)).toEqual([text]);
+      resetVoiceForTests();
+
+      let tickets = 0;
+      const ticket = install({
+        ticketError: () => {
+          tickets += 1;
+          return new ApiError(
+            reason as ApiErrorCode,
+            403,
+            errorMessage(reason as ApiErrorCode),
+          );
+        },
+      });
+      joinVoice(ANNA);
+      await until(() => expect(useVoice.getState().status).toBe("idle"));
+      expect(messages(ticket.errors)).toEqual([text]);
+      expect(useVoice.getState().lostCall).toBeNull();
+      expect(tickets).toBe(1);
+    },
+  );
+
+  it("ends the call the user may no longer be in, naming no moderator", () => {
+    const f = install();
+    joinVoice(ANNA);
+    f.emitAccount({ op: "vr", s: "dm-1", c: "dm-1", r: "call_closed" });
+    expect(useVoice.getState().status).toBe("idle");
+    expect(toasts()).toEqual(["Du bist nicht mehr im Anruf."]);
+  });
+});
+
 const installCall = install;
 
 describe("what the call's server allows (GEL-84)", () => {

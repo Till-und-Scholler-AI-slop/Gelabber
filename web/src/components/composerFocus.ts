@@ -97,6 +97,8 @@ export function typesIntoComposer(doc: Document): boolean {
   const active = doc.activeElement;
   if (!active || active === doc.body || active === doc.documentElement)
     return true;
+  // A call that rings took the focus nothing else had (RingNotices.tsx).
+  if (active.matches('.ui-message-toast [role="alertdialog"]')) return true;
   // A Live that was pressed (GEL-218): it uses its zoom keys itself.
   if (active.matches(".voice-video-tile[data-zoomable]"))
     return doc.fullscreenElement === null;

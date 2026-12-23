@@ -10,6 +10,7 @@
 //! predate it show its message as it is.
 
 pub mod account;
+pub mod calls;
 pub mod email;
 pub mod feedback;
 pub mod layouts;
@@ -19,6 +20,7 @@ pub mod push;
 pub mod reports;
 pub mod servers;
 
+pub use calls::*;
 pub use push::*;
 pub use servers::{ChannelName, Starter};
 
