@@ -17,12 +17,17 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             }
         } else if c.histories.get_view(id) is .Some(h) && (h.fresh || !h.rows.is_empty()) {
             feed(s, c, room, h, mut b)
-            kit.button(mut b, kit.Button { label: c.t(lang.messages.TO_NEWEST), icon: "down", small: true }, Msg.ToNewest)
+            // The host shows it only while the newest message is out of sight.
+            let on = b.on(.Press, Msg.ToNewest)
+            b.enter(view.Node { kind: .Button, look: "to-newest", on: [on] })
+            kit.icon(mut b, "down", 16)
+            b.run(c.t(lang.messages.TO_NEWEST))
+            b.leave()
         } else {
             b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(lang.LOADING)) }
         }
     }
-    composer(s, c, room, mut b)
+    b.el(.Col, "composer-pane") { mut b => composer(s, c, room, mut b) }
 }
 
 fn feed(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Build<Msg>) {

@@ -6,6 +6,7 @@ pub struct App {
     s: State
     priv build: view.Build<Msg>
     pub screen: view.Screen<Msg>
+    priv title: str = ""
 }
 
 pub fn App.begin(b: app.base.Begin) -> App {
@@ -20,9 +21,20 @@ pub fn App.begin(b: app.base.Begin) -> App {
 }
 
 fn App.show(mut a: App) {
+    let title = name(a.s.core)
+    if title != a.title {
+        a.s.core.fx.push(.Title { text: title.clone() })
+        a.title = move title
+    }
     a.build.begin()
     draw(a.s, mut a.build)
     a.screen.show(mut a.build)
+}
+
+/// The name of the window: what is open, then the app.
+fn name(c: app.base.Core) -> str {
+    if c.room is .Some(id) && c.room_at(id) is .Some(r) { return "#${r.name} · ${lang.APP}" }
+    lang.APP.clone()
 }
 
 /// The host tells something.

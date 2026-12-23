@@ -1,0 +1,11 @@
+/// The client in the browser: events and news go in, patches and effects come out. `site/dom.js`
+/// does the rest.
+Package {
+    name: "host.web"
+    deps: [
+        Dep { name: "view" }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.shell", caps: [.Clock] }
+    ]
+    ffi: Ffi { symbols: ["app_*"] }
+}

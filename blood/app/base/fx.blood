@@ -12,8 +12,8 @@ pub enum Input {
     /// The answer to `Fx.Http` with the same tag. `status` is 0 when none came.
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
-    /// `coarse` is true when a finger is the main pointer.
-    Sized { width: i64, coarse: bool }
+    /// `coarse` is true when a finger is the main pointer, `dark` when the system asks for dark colours.
+    Sized { width: i64, coarse: bool, dark: bool }
     /// The computer found or lost its network.
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
@@ -60,9 +60,8 @@ pub enum Fx {
     Title { text: str }
     /// `dark` absent: as the system wants.
     Look { dark: Option<bool>, language: str }
-    /// Scrolls the feed on the screen to its newest row, or to the row with this key.
+    /// Scrolls the feed on the screen to its newest row and keeps it there.
     Newest
-    Row { key: str }
     /// Puts the cursor into the first text field of several lines.
     Write
     Reload

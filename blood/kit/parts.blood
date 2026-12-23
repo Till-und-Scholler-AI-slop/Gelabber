@@ -49,7 +49,8 @@ pub fn field<Msg: std.Storable>(mut b: view.Build<Msg>, p: Field, move msg: Msg)
 /// Buttons at the end of a dialog: `Abbrechen` and the one that does it. On a phone the main one is on top.
 pub fn dialog_end<Msg: std.Storable>(mut b: view.Build<Msg>, phone: bool, cancel: str, move no: Msg, yes: Button, move go: Msg) {
     b.enter(view.Node { kind: .Row, look: if phone { "sheet-end" } else { "dialog-end" } })
-    let quiet = Button { label: cancel.clone(), wide: phone }
+    // Enter must not destroy anything by itself.
+    let quiet = Button { label: cancel.clone(), wide: phone, flags: if yes.tone is .Danger { view.AUTOFOCUS } else { 0 } }
     if phone {
         button(mut b, Button { wide: true, ..yes.clone() }, move go)
         button(mut b, quiet, move no)

@@ -1,0 +1,70 @@
+namespace app.play
+
+/// One thing a person does to get to a picture, by the name a screen reader says.
+@derive(Eq, Show, std.Json)
+pub enum Step {
+    Press { name: str }
+    Type { into: str, text: str }
+    /// The right mouse button on the message with this text.
+    Menu { on: str }
+}
+
+/// The screens of `tools/shot`. Each starts from the same small world.
+pub const SCENES: [str; 17] = [
+    "sign-in", "sign-in-wrong", "register", "no-server", "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete"
+    "picture", "new-server", "new-room", "account", "offline"
+]
+
+/// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
+pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
+    let s = sample()
+    if name.starts_with("sign-in") || name == "register" { s.fake.me = .None }
+    if name == "no-server" {
+        let id = s.fake.add_person("Neu Hier", "neu")
+        s.fake.me = .Some(id)
+    }
+    if name == "talk-old" { s.fill(400) }
+    let steps: Vec<Step> = match name {
+        "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
+        "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]
+        "write" => [.Type { into: "Nachricht an #allgemein", text: "Ich bringe den Grill mit.\nWer hat noch Kohle?" }]
+        "sending" => [.Type { into: "Nachricht an #allgemein", text: "Das hier kam zu schnell." }, .Press { name: "Senden" }]
+        "edit" => [.Menu { on: "Passt mir auch" }, .Press { name: "Bearbeiten" }]
+        "menu" => [.Menu { on: "Passt mir auch" }]
+        "delete" => [.Menu { on: "Passt mir auch" }, .Press { name: "Löschen" }]
+        "picture" => [.Press { name: "Bild see.png" }]
+        "new-server" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }]
+        "new-room" => [.Press { name: "Textkanal erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }]
+        "account" => [.Press { name: "Dein Konto" }]
+        _ => []
+    }
+    let on_lists: Vec<str> = ["new-server", "new-room", "account", "no-server"]
+    let phone = b.width < 720
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), b)
+    if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
+    if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
+    if name == "offline" {
+        p.fake.cut(false)
+        p.settle()
+        for _ in 0..3 { p.wait(20_000) }
+    }
+    (move p, move steps)
+}
+
+pub fn Play.step(mut p: Play, s: Step) {
+    match s {
+        .Press { name } => p.press(name)
+        .Type { into, text } => p.type_into(into, text)
+        .Menu { on } => p.context(on)
+    }
+}
+
+test "every scene can be played on a wide screen and on a phone" {
+    for name in SCENES {
+        for width in [1280i64, 390i64] {
+            let (p, steps) = scene(name, app.base.Begin { width, coarse: width == 390, ..begin_wide() })
+            for s in steps { p.step(s) }
+            assert p.app.screen.root.unnamed() == []
+        }
+    }
+}

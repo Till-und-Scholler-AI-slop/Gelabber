@@ -192,7 +192,8 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Timer { tag } => {
             if tag == TIMER { c.link.timer(now, mut c.fx) } else if tag == TOAST { c.toast = .None } else { c.news.push(.Timer { tag: move tag }) }
         }
-        .Sized { width, coarse } => {
+        .Sized { width, coarse, dark } => {
+            c.system_dark = dark
             if shape_of(width) != c.shape || coarse != c.coarse { c.rev += 1 }
             c.shape = shape_of(width)
             c.coarse = coarse

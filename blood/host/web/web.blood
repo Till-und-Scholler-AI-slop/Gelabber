@@ -1,0 +1,66 @@
+namespace host.web
+
+struct Host {
+    app: app.shell.App
+    fx: str = "[]"
+}
+
+/// Closes a turn: keeps the effects as JSON and answers the length of the patch.
+fn Host.done(mut h: Host) -> u32 {
+    h.fx = std.json.encode<Vec<app.base.Fx>>(h.app.effects())
+    h.app.screen.out.len().to_u32()
+}
+
+/// Starts the client. `json` is a `Begin`. Answers the handle for all other calls, or 0.
+@export("app_begin")
+pub fn begin(json: [u8]) -> u64 {
+    let .Ok(b) = try std.json.decode<app.base.Begin>(std.text.from_utf8_lossy(json)) else { return 0 }
+    let h = Host { app: app.shell.App.begin(b) }
+    let _ = h.done()
+    std.hot.box_new<Host>(move h)
+}
+
+/// `json` is one `Input`.
+@export("app_input")
+pub fn input(at: u64, now: f64, json: [u8]) -> u32 {
+    let .Ok(i) = try std.json.decode<app.base.Input>(std.text.from_utf8_lossy(json)) else { return 0 }
+    let .Some(h) = std.hot.try_box_take<Host>(at) else { return 0 }
+    h.app.input(now.to_i64(), move i)
+    let n = h.done()
+    std.hot.box_put<Host>(at, move h)
+    n
+}
+
+/// Somebody did the event number `event` to the node `id`; `text` is what the event brings.
+@export("app_act")
+pub fn act(at: u64, now: f64, id: u32, event: u32, text: [u8]) -> u32 {
+    if event.to_u64() >= view.EVENTS.len() { return 0 }
+    let .Some(h) = std.hot.try_box_take<Host>(at) else { return 0 }
+    let n: u32 = if h.app.act(now.to_i64(), id, view.EVENTS[event.to_u64()], std.text.from_utf8_lossy(text)) { h.done() } else { 0 }
+    std.hot.box_put<Host>(at, move h)
+    n
+}
+
+/// Copies the patch of the last turn. With an empty `out` it answers its length.
+@export("app_patch")
+pub fn patch(at: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(at) else { return 0 }
+    let n = if out.len() == 0 { h.app.screen.out.len().to_u32() } else { copy(h.app.screen.out.view_of(), mut out) }
+    std.hot.box_put<Host>(at, move h)
+    n
+}
+
+/// Copies the effects of the last turn as JSON. With an empty `out` it answers their length.
+@export("app_effects")
+pub fn effects(at: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(at) else { return 0 }
+    let n = if out.len() == 0 { h.fx.len().to_u32() } else { copy(h.fx, mut out) }
+    std.hot.box_put<Host>(at, move h)
+    n
+}
+
+fn copy(from: [u8], mut out: [u8]) -> u32 {
+    let n = std.num.min(from.len(), out.len())
+    let _ = std.slice.copy_bytes(mut out[0..n], from[0..n])
+    n.to_u32()
+}

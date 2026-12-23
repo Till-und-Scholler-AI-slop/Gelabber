@@ -49,8 +49,10 @@ fn px(n: u16) -> str { if n == 0 { "0" } else { "${n}px" } }
 fn size_css(axis: str, s: Size, mut out: str) {
     match s {
         .Auto => {}
-        .Fill => out.push("$axis:100%;flex-shrink:1;")
-        .Px(n) => out.push("$axis:${px(n)};")
+        // What fills gives way long before a text beside it does.
+        .Fill => out.push("$axis:100%;min-$axis:0;flex-shrink:9999;")
+        // A sheet does not know which way the parent runs, so a fixed size also holds against shrinking.
+        .Px(n) => out.push("$axis:${px(n)};min-$axis:${px(n)};")
     }
 }
 
@@ -102,7 +104,7 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
         .No => {}
         .TopEnd => out.push("position:absolute;top:0;inset-inline-end:0;")
         .BottomEnd => out.push("position:absolute;bottom:0;inset-inline-end:0;")
-        .Bottom => out.push("position:absolute;bottom:0;inset-inline:0;margin-inline:auto;")
+        .Bottom => out.push("position:absolute;bottom:0;inset-inline:0;margin-inline:auto;width:fit-content;")
     }
     out.push("}\n")
     if s.reveal { out.push("@media(hover:hover){.$name{opacity:0}:is(article,li):is(:hover,:focus-within) .$name,.$name:has([aria-expanded=true]){opacity:1}}\n") }

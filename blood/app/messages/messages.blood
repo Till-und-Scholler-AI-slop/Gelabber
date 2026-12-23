@@ -109,7 +109,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             if again is .Some(x) { c.ask(.Message(x.clone())) }
         }
         .Discard { key } => s.outgoing.retain { o => o.key != key }
-        .Menu(id) => s.menu = .Some(id)
+        .Menu(id) => s.menu = if s.menu == .Some(id) { .None } else { .Some(id) }
         .CloseMenu => s.menu = .None
         .CopyText(id) => {
             s.menu = .None

@@ -42,7 +42,7 @@ test "text can be read on every surface in any palette" {
 test "a look becomes one rule per state" {
     let out = ""
     Style { row: true, w: .Fill, pad: sides(12, 8), bg: .Accent, ink: .OnAccent, radius: .Sm, hover: Paint { toward: 8 } }.css("button", mut out)
-    assert out == ".button{display:flex;flex-direction:row;width:100%;flex-shrink:1;padding:8px 12px 8px 12px;background:var(--lr-accent);color:var(--lr-on-accent);border-radius:4px;}\n@media(hover:hover){.button:hover:not(:disabled){background:color-mix(in srgb,var(--lr-accent),var(--lr-on-accent) 8%);}\n}\n"
+    assert out == ".button{display:flex;flex-direction:row;width:100%;min-width:0;flex-shrink:9999;padding:8px 12px 8px 12px;background:var(--lr-accent);color:var(--lr-on-accent);border-radius:4px;}\n@media(hover:hover){.button:hover:not(:disabled){background:color-mix(in srgb,var(--lr-accent),var(--lr-on-accent) 8%);}\n}\n"
 }
 
 test "every icon has an outline" {

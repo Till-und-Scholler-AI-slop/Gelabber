@@ -40,7 +40,9 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     b.el(.Col, "rooms-pane") { mut b =>
         if phone { notice(s, mut b) }
         b.enter(view.Node { kind: .Col, look: "rooms-top" })
-        b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rooms(s.servers, s.core, mut b) }
+        b.part({ move x => Msg.Servers(move x) }) { mut b =>
+            if phone && s.core.server.is_none() { app.servers.draw_empty(s.core, mut b) } else { app.servers.draw_rooms(s.servers, s.core, mut b) }
+        }
         b.leave()
         b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
         b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_me(s.accounts, s.core, mut b) }

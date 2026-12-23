@@ -1,6 +1,11 @@
 namespace app.play
 
-pub struct Play { app: app.shell.App, fake: app.fake.Fake }
+pub struct Play {
+    app: app.shell.App
+    fake: app.fake.Fake
+    /// All patches since somebody took them, as one. A turn may paint several times.
+    patch: std.bytes.Bytes
+}
 
 /// 2026-12-23, 14:20 in Germany.
 pub const NOW: i64 = 1_798_032_000_000
@@ -11,9 +16,16 @@ pub fn begin_wide() -> app.base.Begin {
 
 /// Starts the client and waits until it is quiet.
 pub fn Play.start(move fake: app.fake.Fake, b: app.base.Begin) -> Play {
-    let p = Play { app: app.shell.App.begin(b), fake: move fake }
+    let p = Play { app: app.shell.App.begin(b), fake: move fake, patch: std.bytes.Bytes.new() }
+    p.keep()
     p.settle()
     p
+}
+
+/// Adds the patch of the last paint, without its end mark.
+fn Play.keep(mut p: Play) {
+    let n = p.app.screen.out.len()
+    p.patch.push_bytes(p.app.screen.out.view_of()[0..n - 1])
 }
 
 /// Client and server talk until both are quiet.
@@ -22,18 +34,31 @@ pub fn Play.settle(mut p: Play) {
         let fx = p.app.effects()
         let ins = p.fake.serve(fx)
         if ins.is_empty() { return }
-        for i in ins { p.app.input(p.fake.now_ms, i.clone()) }
+        for i in ins { p.hear(i) }
     }
 }
 
 pub fn Play.wait(mut p: Play, ms: i64) {
-    for i in p.fake.wait(ms) { p.app.input(p.fake.now_ms, i.clone()) }
+    for i in p.fake.wait(ms) { p.hear(i) }
     p.settle()
 }
 
 pub fn Play.tell(mut p: Play, move i: app.base.Input) {
-    p.app.input(p.fake.now_ms, move i)
+    p.hear(i)
     p.settle()
+}
+
+fn Play.hear(mut p: Play, i: app.base.Input) {
+    p.app.input(p.fake.now_ms, i.clone())
+    p.keep()
+}
+
+/// What `App.act` does, and then the server's answer.
+pub fn Play.act(mut p: Play, id: u32, e: view.Event, text: str) -> bool {
+    if !p.app.act(p.fake.now_ms, id, e, text) { return false }
+    p.keep()
+    p.settle()
+    true
 }
 
 /// Sends an event to the node, as a click in the browser does: the nearest node around it that
@@ -41,8 +66,7 @@ pub fn Play.tell(mut p: Play, move i: app.base.Input) {
 pub fn Play.at(mut p: Play, id: u32, e: view.Event, text: str) {
     let hit = p.app.screen.root.hearer(id, e)
     assert hit != 0
-    assert p.app.act(p.fake.now_ms, hit, e, text)
-    p.settle()
+    assert p.act(hit, e, text)
 }
 
 /// The control with this name, whatever kind it is.

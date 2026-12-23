@@ -81,7 +81,7 @@ pub trait Typed { fn with_text(move m: Self, text: str) -> Self; }
 
 /// One node. `text` is the content of a `Run`, the value of a field or the name of an icon; `href`
 /// the target of a link or the source of a picture; `label` the accessible name; `hint` the help or
-/// error under a field; `fill` what a browser may fill in (`username`, `current-password`, …).
+/// error under a field, or what an empty area says; `fill` what a browser may fill in (`username`, `current-password`, …).
 pub struct Node {
     kind: Kind
     look: str = ""
