@@ -175,7 +175,7 @@ fn server_channel(
         muted: s.read.get(&ch.id).is_some_and(|r| r.is_muted(now)),
         mentionable: Member::with_nicknames(mentions::mentionable(detail, ch), s),
         limited: ch.limited,
-        topic: ch.topic.clone().flatten().filter(|_| post.is_none()),
+        topic: ch.topic.clone().filter(|_| post.is_none()),
         request: None,
         closed,
         forum,

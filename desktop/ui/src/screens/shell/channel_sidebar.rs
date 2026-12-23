@@ -434,9 +434,6 @@ pub fn show(
     // Who may join gets into a voice channel from its row (GEL-167).
     let can_join = session::can_join(app, server);
     let own_voice = session::own_seat(app, server).map(|(c, _, _)| c);
-    // A v0.30 server has no menu of a category for members (remove in
-    // v0.32).
-    let category_menu = can_manage || app.client.with_state(|s| s.category_settings);
     // One Tab stop for the list; the rows that take focus, in order.
     let mut nav = Vec::new();
     let mut nav_of = vec![None; rows.len()];
@@ -461,9 +458,7 @@ pub fn show(
                 if can_manage {
                     items.push(Id::unique(("category-add", category.id)));
                 }
-                if category_menu {
-                    items.push(Id::unique(("category-more", category.id)));
-                }
+                items.push(Id::unique(("category-more", category.id)));
                 items
             }
             Row::Crowd(crowd) => vec![voice_crowd::row_id(crowd.channel)],
@@ -514,7 +509,6 @@ pub fn show(
     let reveal = ui.data_mut(|d| d.remove_temp::<Uuid>(reveal_id));
     // Who manages channels moves them for everyone (GEL-174), everyone
     // moves their pinned ones (GEL-182).
-    let can_move = can_manage && detail.keeps_order();
     let by_mouse = !arranging::by_finger(ui);
     let view = channel_moves::View {
         server: &detail,
@@ -558,7 +552,7 @@ pub fn show(
                 // The stop and the focused row stay in the frame off screen
                 // too: egui drops focus from a widget it does not see.
                 // So does the carried row, which tells when it is let go.
-                let movable = row.movable().filter(|_| can_move || index < pins);
+                let movable = row.movable().filter(|_| can_manage || index < pins);
                 let own = movable.map(|(row, _)| row);
                 let carried = carried.as_ref().filter(|drag| Some(drag.row) == own);
                 let follows = follow.is_some() && follow == own.map(ListRow::id);
@@ -603,12 +597,9 @@ pub fn show(
                         caps(ui, slot, servers::voice_heading(), slot.width() - 11.0);
                     }
                     Row::Category(category, folded) => {
-                        let offers = CategoryOffers {
-                            add: can_manage,
-                            menu: category_menu,
-                        };
-                        if category_row(ui, app, slot, server, category, *folded, offers, now, keys)
-                        {
+                        if category_row(
+                            ui, app, slot, server, category, *folded, can_manage, now, keys,
+                        ) {
                             let existing = detail.categories.iter().map(|c| c.id);
                             let account = personal.account;
                             collapsed::toggle(ui.ctx(), account, server, category.id, existing);
@@ -911,16 +902,9 @@ pub(super) struct RowKeys {
     within: bool,
 }
 
-/// What a category's row offers besides folding it.
-#[derive(Clone, Copy)]
-struct CategoryOffers {
-    /// Creating a channel in it, for those who manage channels.
-    add: bool,
-    menu: bool,
-}
-
 /// A category: its row folds its channels away and back (GEL-171), under a
-/// chevron that says which. Whether that was asked for.
+/// chevron that says which, and offers its menu and, with `can_add`, a new
+/// channel in it. Whether folding was asked for.
 #[allow(clippy::too_many_arguments)]
 fn category_row(
     ui: &mut Ui,
@@ -929,7 +913,7 @@ fn category_row(
     server: Uuid,
     category: &Category,
     folded: bool,
-    offers: CategoryOffers,
+    can_add: bool,
     now: chrono::DateTime<chrono::Utc>,
     keys: RowKeys,
 ) -> bool {
@@ -942,11 +926,11 @@ fn category_row(
     ui.ctx()
         .accesskit_node_builder(id, |node| node.set_expanded(!folded));
     let owner = || Owner::Category(server, category.clone());
-    if offers.menu && (response.secondary_clicked() || row_menu::menu_key(ui, &response)) {
+    if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
         row_menu::open(ui.ctx(), owner(), slot, Some(id));
     }
     // The room of the hidden actions stays free.
-    let actions = 26.0 * (u8::from(offers.add) + u8::from(offers.menu)) as f32;
+    let actions = 26.0 * (1 + u8::from(can_add)) as f32;
     let bell = app.client.with_state(|s| {
         let own = notify::setting_of(s, SettingScope::Category, category.id);
         notify::row_bell(own.is_muted(now), own.until, own.level)
@@ -982,26 +966,23 @@ fn category_row(
             pos2(slot.right() - 3.0 - actions, slot.bottom() - 27.0),
             Vec2::splat(26.0),
         );
-        if offers.add {
+        if can_add {
             let id = Id::unique(("category-add", category.id));
             let label = shell::category_create_channel_label(category.name());
             let add = shell_icon_button_stop(ui, at, Icon::Plus, 14.0, &label, id, stop_at(1, id));
-            if offers.menu && row_menu::menu_key(ui, &add) {
+            if row_menu::menu_key(ui, &add) {
                 row_menu::open(ui.ctx(), owner(), at, Some(id));
             } else if add.clicked() {
                 super::dialogs::open_channel(ui.ctx(), server, None, Some(category.id));
             }
             at = at.translate(Vec2::new(26.0, 0.0));
         }
-        if offers.menu {
-            let id = Id::unique(("category-more", category.id));
-            let label = shell::category_actions_label(category.name());
-            let index = 1 + usize::from(offers.add);
-            let stop = stop_at(index, id);
-            let more = shell_icon_button_stop(ui, at, Icon::More, 14.0, &label, id, stop);
-            if row_menu::menu_key(ui, &more) || more.clicked() {
-                row_menu::open(ui.ctx(), owner(), at, Some(id));
-            }
+        let id = Id::unique(("category-more", category.id));
+        let label = shell::category_actions_label(category.name());
+        let stop = stop_at(1 + usize::from(can_add), id);
+        let more = shell_icon_button_stop(ui, at, Icon::More, 14.0, &label, id, stop);
+        if row_menu::menu_key(ui, &more) || more.clicked() {
+            row_menu::open(ui.ctx(), owner(), at, Some(id));
         }
     }
     response.clicked()
@@ -2944,26 +2925,6 @@ mod tests {
                 let row = h.get_by_role_and_label(Role::Button, "Plaudern");
                 row.accesskit_node().description().as_deref() == Some("Stumm, bis du es aufhebst")
             });
-        }
-
-        /// A v0.30 server answers 404 for category settings (remove in
-        /// v0.32): members fold but have no menu, managers have theirs.
-        #[test]
-        fn without_category_settings_only_managers_have_a_menu() {
-            for (rest, manages) in [(member_workspace as Handler, false), (workspace, true)] {
-                let _config = TempConfig::new("sidebar-category-v030");
-                let api = FakeApi::start(true, move |method, path, _| rest(method, path));
-                let mut h = open(&api, ALLGEMEIN);
-                h.get_by_role_and_label(Role::Button, "Plaudern")
-                    .click_secondary();
-                h.run_steps(4);
-                assert_eq!(h.query_by_label("Kategorie löschen").is_some(), manages);
-                assert!(h.query_by_label("Als gelesen markieren").is_none());
-                h.key_press(egui::Key::Escape);
-                h.run_steps(3);
-                fold(&mut h, "Plaudern");
-                assert!(!listed(&h, "spiele"));
-            }
         }
     }
 

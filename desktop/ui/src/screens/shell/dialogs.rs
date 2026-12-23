@@ -171,7 +171,7 @@ fn show_channel_form(
                 })
             }),
             topic: Box::new(TopicEdit {
-                saved: source.and_then(|c| c.topic.clone()?).unwrap_or_default(),
+                saved: source.and_then(|c| c.topic.clone()).unwrap_or_default(),
                 ..TopicEdit::default()
             }),
             warning: WarningEdit {
@@ -1491,9 +1491,7 @@ fn channel_dialog(
             if field.response.changed() {
                 *error = None;
             }
-            let shown_topic = detail
-                .knows_topics()
-                .then(|| topic_field(ui, app, &detail, topic, forum));
+            let shown_topic = topic_field(ui, app, &detail, topic, forum);
             if forum {
                 let me = app.client.with_state(|s| s.me().map(|me| me.id));
                 tags.show(ui, me.unwrap_or_default(), app.images);
@@ -1589,7 +1587,7 @@ fn channel_dialog(
                 }
                 let limit_refused = voice_edit.as_ref().is_some_and(|v| v.error);
                 let tags_refused = forum && !tags.check();
-                let topic_refused = shown_topic.as_ref().filter(|t| t.code.is_some());
+                let topic_refused = Some(&shown_topic).filter(|t| t.code.is_some());
                 match rules::validate_name(name) {
                     Some(code) => *error = Some(rules::field_message("name", code)),
                     None if limit_refused || tags_refused => {}
@@ -1619,7 +1617,7 @@ fn channel_dialog(
                             .iter()
                             .any(|c| Some(c.id) == editing && c.starter_key.is_some());
                         let topic = if topic.text.dirty() {
-                            shown_topic.map(|t| t.wire)
+                            Some(shown_topic.wire)
                         } else {
                             // A copy takes its source's.
                             Some(topic.saved.clone())
@@ -3179,6 +3177,8 @@ mod tests {
             workspace(method, path)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        // The whole dialog, which scrolls in a lower window.
+        harness.set_size(egui::vec2(1280.0, 1200.0));
         wait_for_label(&mut harness, "musik");
         let spiele: Channel = serde_json::from_value(serde_json::json!({
             "id": SPIELE, "server_id": HOME, "category_id": null, "name": "spiele",
@@ -3438,6 +3438,8 @@ mod tests {
                 .is_some_and(|t| t == egui::accesskit::Toggled::True)
         };
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        // The whole dialog, which scrolls in a lower window.
+        harness.set_size(egui::vec2(1280.0, 1200.0));
         wait_for_label(&mut harness, "musik");
         let home: Uuid = HOME.parse().expect("id");
 
@@ -3724,6 +3726,8 @@ mod tests {
         // Plaudern: Moderation see, Stammgäste write; Textkanäle is open.
         let (api, sent) = category_api(&[(2, &[MODERATION], &[STAMMGAESTE])]);
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        // The whole dialog, which scrolls in a lower window.
+        harness.set_size(egui::vec2(1280.0, 1200.0));
         wait_for_label(&mut harness, "musik");
         let home: Uuid = HOME.parse().expect("id");
         let plaudern: Uuid = PLAUDERN.parse().expect("id");
@@ -3885,6 +3889,8 @@ mod tests {
                 .is_some_and(|t| t == egui::accesskit::Toggled::True)
         };
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        // The whole dialog, which scrolls in a lower window.
+        harness.set_size(egui::vec2(1280.0, 1200.0));
         wait_for_label(&mut harness, "musik");
         let home: Uuid = HOME.parse().expect("id");
         let spiele: Channel = serde_json::from_value(serde_json::json!({
