@@ -67,7 +67,7 @@ test "a phone shows one pane at a time and finds its way back" {
     assert p.has("Nachricht an #allgemein")
     assert !p.has("pläne")
     p.press("Mitglieder anzeigen")
-    assert p.says("@mira")
+    assert p.says("5 Mitglieder")
     p.press("Zurück")
     p.press("Zurück")
     assert p.has("pläne")

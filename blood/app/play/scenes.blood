@@ -19,14 +19,28 @@ pub fn scenes() -> Vec<str> {
         "no-server", "new-server", "new-room", "invite", "join", "join-card"
         "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete", "picture", "offline"
         "friends", "friends-pending", "friends-add", "friends-none", "friends-search", "person-menu", "person-card", "block", "my-menu", "status"
-        "direct", "direct-blocked", "direct-new", "group", "requests", "new-group"
+        "direct", "direct-blocked", "direct-new", "group", "requests", "new-group", "privacy"
+        "settings", "settings-list", "members", "lost"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
     ]
 }
 
 /// These need somebody to be friends with.
-const FRIENDLY: [str; 15] = ["friends", "friends-pending", "friends-add", "friends-search", "person-menu", "person-card", "block", "my-menu", "status", "direct", "direct-blocked", "direct-new", "group", "requests", "new-group"]
-const HOME: str = "Direktnachrichten, 2 warten"
+const FRIENDLY: [str; 16] = ["friends", "friends-pending", "friends-add", "friends-search", "person-menu", "person-card", "block", "my-menu", "status", "direct", "direct-blocked", "direct-new", "group", "requests", "new-group", "privacy"]
+
+/// The address where a scene begins.
+fn way(name: str) -> str {
+    match name {
+        "friends" | "friends-none" | "friends-pending" | "friends-add" | "friends-search" | "person-menu" | "person-card" | "block" => "/d/friends"
+        "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "status" => "/d"
+        "requests" => "/d/requests"
+        "settings" => "/settings/appearance"
+        "settings-list" => "/settings"
+        "privacy" => "/settings/privacy"
+        "lost" => "/quatsch"
+        _ => if name.starts_with("parts") { "/parts" } else { "/" }
+    }
+}
 
 /// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
 pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
@@ -45,22 +59,19 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     let code = if name == "join-card" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
     let steps: Vec<Step> = match name {
-        "friends" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }]
-        "friends-pending" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Ausstehend, 1" }]
-        "friends-add" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Hinzufügen" }, .Type { into: "Benutzername oder Freundescode", text: "niemand" }, .Press { name: "Anfrage senden" }]
-        "friends-none" => [.Press { name: "Direktnachrichten" }, .Press { name: "Freunde" }]
-        "friends-search" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Alle" }, .Type { into: "Freunde suchen", text: "@mi" }]
-        "person-menu" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Mehr: Mira Lang" }]
-        "person-card" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Mehr: Mira Lang" }, .Press { name: "Profil" }]
-        "block" => [.Press { name: HOME.clone() }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Mehr: Mira Lang" }, .Press { name: "Blockieren" }]
+        "friends-pending" => [.Press { name: "Ausstehend, 1" }]
+        "friends-add" => [.Press { name: "Hinzufügen" }, .Type { into: "Benutzername oder Freundescode", text: "niemand" }, .Press { name: "Anfrage senden" }]
+        "friends-search" => [.Press { name: "Alle" }, .Type { into: "Freunde suchen", text: "@mi" }]
+        "person-menu" => [.Press { name: "Mehr: Mira Lang" }]
+        "person-card" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Profil" }]
+        "block" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Blockieren" }]
         "my-menu" => [.Press { name: "Rafi, 🎬 Im Kino" }]
         "status" => [.Press { name: "Rafi, 🎬 Im Kino" }, .Press { name: "Status setzen" }]
-        "direct" => [.Press { name: HOME.clone() }, .Press { name: "Mira Lang" }]
-        "direct-blocked" => [.Press { name: HOME.clone() }, .Press { name: "Mira Lang" }]
-        "direct-new" => [.Press { name: HOME.clone() }, .Press { name: "Till" }]
-        "group" => [.Press { name: HOME.clone() }, .Press { name: "Wochenende am See" }, .Press { name: "Mitglieder" }]
-        "requests" => [.Press { name: HOME.clone() }, .Press { name: "Anfragen, 1 wartet" }]
-        "new-group" => [.Press { name: HOME.clone() }, .Press { name: "Neue Unterhaltung" }, .Press { name: "Gruppe erstellen" }, .Press { name: "Mira Lang" }]
+        "direct" => [.Press { name: "Mira Lang" }]
+        "direct-blocked" => [.Press { name: "Mira Lang" }]
+        "direct-new" => [.Press { name: "Till" }]
+        "group" => [.Press { name: "Wochenende am See" }, .Press { name: "Mitglieder" }]
+        "new-group" => [.Press { name: "Neue Unterhaltung" }, .Press { name: "Gruppe erstellen" }, .Press { name: "Mira Lang" }]
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
         "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]
         "write" => [.Type { into: "Nachricht an #allgemein", text: "Ich bringe den Grill mit.\nWer hat noch Kohle?" }]
@@ -79,14 +90,15 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "invite" => [.Press { name: "Servermenü" }, .Press { name: "Leute einladen" }]
         "join" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }]
         "join-card" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }, .Type { into: "Einladungslink oder Code", text: code }, .Press { name: "Weiter" }]
+        "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
-    if name == "direct-blocked" { s.fake.social.blocks.push(model.Blocked { user: s.mira, since_ms: NOW }) }
-    let on_lists: Vec<str> = ["friends-none", "my-menu", "status", "new-server", "new-room", "account", "no-server", "invite", "join", "join-card"]
+    let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "no-server", "invite", "join", "join-card"]
     let phone = b.width < 720
-    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), if name.starts_with("parts") { app.base.Begin { path: "/parts", ..b.clone() } } else { b.clone() })
-    if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) && !friendly.contains(name) { p.press("allgemein") }
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: way(name), ..b.clone() })
+    if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
+    if name == "direct-blocked" || name == "privacy" { p.fake.tell(.People(.Blocked { blocked: model.Blocked { user: s.mira, since_ms: NOW }, person: p.fake.user(s.mira) })) }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
     if name == "offline" {
         p.fake.cut(false)

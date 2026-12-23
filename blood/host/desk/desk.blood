@@ -280,8 +280,8 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.past.push(path.clone())
             return true
         }
-        .Leave => {
-            d.leave(mut a, now)
+        .Leave { to } => {
+            if d.past.len() > 1 && d.past[d.past.len() - 2] == to { let _ = d.past.try_pop() } else { d.past.push(to.clone()) }
             return true
         }
         // `pkg/ui` has no way to make the system speak a sentence.
@@ -320,7 +320,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             let form = a.screen.root.hearer(id, .Submit)
             if form != 0 { let _ = a.act(now, form, .Submit, "") } else { d.enter_filter(mut a, now, id) }
         }
-        .Escape => if !d.escape(mut a, now) { return }
+        .Escape => if !d.escape(mut a, now) && !a.key(now, app.base.Key { key: "Escape" }) { return }
         .Focus { id } => {
             d.focus = id
             d.begin_edit(a.screen.root, id)
@@ -383,7 +383,6 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.opener = id
             d.does(mut a, now, hit, .Context, "")
         }
-        .Closing => return
         .Choose { by } => d.choose(a.screen.root, by)
         .ChooseEnd { last } => d.choose_end(a.screen.root, last)
         .Step { id, key } => d.step(mut a, now, id, key)
@@ -412,7 +411,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Timer { tag } => {
             if tag == TIP { d.tip = d.rest } else if tag == SEEN { d.seen = 0 } else { return }
         }
-        .Bell => return
+        .Bell | .Closing => return
     }
     d.after(mut a, now)
 }

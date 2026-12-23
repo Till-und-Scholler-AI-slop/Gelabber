@@ -27,6 +27,8 @@ pub struct State {
     /// The own friend code, once the server has told it.
     code: str = ""
     form: Form = .None
+    /// The privacy settings that are on their way, in the order of their commands.
+    letting: Vec<str> = []
 }
 
 @derive(Eq, Show)
@@ -169,9 +171,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .CopyName(user) => { if c.people.get_view(user) is .Some(u) { copy(u.username.clone(), mut c) } }
         .NewCode => c.ask(.People(.Code { fresh: true }))
         .Mode { mode, minutes } => c.ask(.People(.Mode { mode, until_ms: if minutes == 0 { .None } else { .Some(c.now_ms + minutes * MINUTE_MS) } }))
-        .LetRequests => c.ask(.People(.LetIn(model.LetIn { message_requests: !c.social.mine.let_in.message_requests, ..c.social.mine.let_in })))
-        .LetFriends(n) => c.ask(.People(.LetIn(model.LetIn { friends_from: LET_FRIENDS[n], ..c.social.mine.let_in })))
-        .LetCard => c.ask(.People(.LetIn(model.LetIn { card_for_friends: !c.social.mine.let_in.card_for_friends, ..c.social.mine.let_in })))
+        .LetRequests => let_in(mut s, 0, model.LetIn { message_requests: !c.social.mine.let_in.message_requests, ..c.social.mine.let_in }, mut c)
+        .LetFriends(n) => let_in(mut s, 2, model.LetIn { friends_from: LET_FRIENDS[n], ..c.social.mine.let_in }, mut c)
+        .LetCard => let_in(mut s, 1, model.LetIn { card_for_friends: !c.social.mine.let_in.card_for_friends, ..c.social.mine.let_in }, mut c)
     }
 }
 
@@ -184,8 +186,11 @@ fn whom(typed: str) -> model.Whom {
 /// The address that opens the page for a new friend with the code filled in.
 pub fn link(c: app.base.Core, code: str) -> str { "${c.public}$LINK$code" }
 
-/// The code in the address the client was opened with.
-fn code_in(path: str) -> Option<str> { if path.starts_with(LINK) { model.clean_code(path[LINK.len()..]) } else { .None } }
+/// `which` is the control that changed. It moves when the event of the server says so.
+fn let_in(mut s: State, which: u64, now: model.LetIn, mut c: app.base.Core) {
+    s.letting.push(LET_KEYS[which].clone())
+    c.ask(.People(.LetIn(now)))
+}
 
 fn copy(text: str, mut c: app.base.Core) {
     c.fx.push(.Copy { text: text.clone() })
@@ -222,32 +227,37 @@ fn save(mut s: State, mut c: app.base.Core) {
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
-        .Started => {
-            let .Some(code) = code_in(c.path) else { return }
-            c.path = "/"
-            s.whom = move code
-            s.wrong = .None
-            s.tab = .Some(.Add)
-            c.open_home()
-            c.pane = .Talk
-            c.ask(.People(.Code { fresh: false }))
+        .Started | .Went => {
+            // A link brings the code; nobody has to come back to its address.
+            let .Friend { code } = c.place.clone() else { return }
+            c.turn(.Friends)
+            update(mut s, .Tab(.Add), mut c)
+            s.whom = model.clean_code(code) ?? code
         }
-        .AddFriend => update(mut s, .Tab(.Add), mut c)
+        .AddFriend => {
+            c.go(.Friends)
+            update(mut s, .Tab(.Add), mut c)
+        }
         .Yes { command: .People(.Ask(_)), reply: .People(.Asked { user, friends }) } => {
             s.busy = false
             s.whom = ""
             c.say(if friends { lang.people.friends_now(c.language, c.person(user)) } else { lang.people.asked(c.language, c.person(user)) })
         }
         .Yes { reply: .People(.Code(code)), .. } => s.code = code.clone()
+        .Yes { command: .People(.LetIn(_)), .. } => { if s.letting.try_remove(0) is .Some(key) { c.done(key) } }
+        .No { command: .People(.LetIn(_)), refusal } => {
+            let _ = s.letting.try_remove(0)
+            c.fault(lang.refusal(c.language, refusal))
+        }
         .Yes { command: .People(.Block { user }), .. } => c.say(lang.people.blocked(c.language, c.person(user)))
         .No { command: .People(.Ask(whom)), refusal } => {
             // Eight small letters can be both, and names come first.
             if whom is .Name(typed) && refusal is .Missing && model.clean_code(typed) is .Some(code) { return c.ask(.People(.Ask(.Code(code)))) }
             s.busy = false
-            if whom is .User(_) { c.say(lang.refusal(c.language, refusal)) } else { s.wrong = .Some(refusal.clone()) }
+            if whom is .User(_) { c.fault(lang.refusal(c.language, refusal)) } else { s.wrong = .Some(refusal.clone()) }
         }
         // Somebody else was faster; the event says how it stands now.
-        .No { command: .People(cmd), refusal } => { if !(refusal is .Missing) || !(cmd is .Answer { .. } | .Withdraw { .. } | .Part { .. } | .Unblock { .. }) { c.say(lang.refusal(c.language, refusal)) } }
+        .No { command: .People(cmd), refusal } => { if !(refusal is .Missing) || !(cmd is .Answer { .. } | .Withdraw { .. } | .Part { .. } | .Unblock { .. }) { c.fault(lang.refusal(c.language, refusal)) } }
         .Event(.People(.Asked { ask, loud: true, .. })) => c.say(lang.people.wants(c.language, c.person(ask.user)))
         .Event(.People(.Befriended { friend, loud: true, .. })) => c.say(lang.people.friends_now(c.language, c.person(friend.user)))
         .SignedOut => s = State {}

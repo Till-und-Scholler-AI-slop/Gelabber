@@ -1,0 +1,27 @@
+/// The settings: of a person, a server, a channel and the operator.
+namespace lang.settings
+
+pub const TITLE: lang.Text = lang.Text { de: "Einstellungen", en: "Settings" }
+pub const OPERATOR: lang.Text = lang.Text { de: "Betrieb", en: "Operator" }
+pub const SECTIONS: lang.Text = lang.Text { de: "Bereiche", en: "Sections" }
+pub const FIND: lang.Text = lang.Text { de: "Einstellung suchen", en: "Find a setting" }
+pub const NOT_FOUND: lang.Text = lang.Text { de: "Keine Einstellung heißt so.", en: "No setting has that name." }
+pub const UNSAVED: lang.Text = lang.Text { de: "Ungespeicherte Änderungen", en: "Unsaved changes" }
+pub const RESET: lang.Text = lang.Text { de: "Zurücksetzen", en: "Reset" }
+pub const LOSE: lang.Text = lang.Text { de: "Änderungen verwerfen?", en: "Discard changes?" }
+pub const LOSE_TEXT: lang.Text = lang.Text { de: "Was du hier geändert hast, ist noch nicht gespeichert.", en: "What you changed here is not saved yet." }
+pub const LOSE_YES: lang.Text = lang.Text { de: "Verwerfen", en: "Discard" }
+pub const STAY: lang.Text = lang.Text { de: "Weiter bearbeiten", en: "Keep editing" }
+pub const HERE_ONLY: lang.Text = lang.Text { de: "Nur dieses Gerät", en: "This device only" }
+
+/// The headings of the list.
+pub const GROUP_ACCOUNT: lang.Text = lang.Text { de: "Konto", en: "Account" }
+pub const GROUP_APP: lang.Text = lang.Text { de: "App", en: "App" }
+
+pub const APPEARANCE: lang.Text = lang.Text { de: "Darstellung", en: "Appearance" }
+pub const SCHEME: lang.Text = lang.Text { de: "Farbschema", en: "Colour scheme" }
+pub const SYSTEM: lang.Text = lang.Text { de: "Wie das System", en: "Same as the system" }
+pub const DARK: lang.Text = lang.Text { de: "Dunkel", en: "Dark" }
+pub const LIGHT: lang.Text = lang.Text { de: "Hell", en: "Light" }
+pub const LANGUAGE: lang.Text = lang.Text { de: "Sprache und Zeit", en: "Language and time" }
+pub const TONGUE: lang.Text = lang.Text { de: "Sprache", en: "Language" }

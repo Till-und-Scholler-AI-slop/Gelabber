@@ -15,5 +15,6 @@ Package {
         Dep { name: "app.talks", caps: [.Clock] }
         Dep { name: "app.parts", caps: [.Clock] }
         Dep { name: "app.desktop", caps: [.Clock] }
+        Dep { name: "app.settings", caps: [.Clock] }
     ]
 }

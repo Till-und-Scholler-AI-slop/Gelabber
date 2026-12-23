@@ -11,6 +11,9 @@ pub struct State {
     talks: app.talks.State = app.talks.State {}
     parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
+    settings: app.settings.State = app.settings.State {}
+    /// What is typed above the list of sections.
+    find: str = ""
 }
 
 @derive(Eq, Show)
@@ -22,13 +25,27 @@ pub enum Msg {
     Talks(app.talks.Msg)
     Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
-    /// A phone goes back to an earlier pane.
-    Pane(app.base.Pane)
+    Settings(app.settings.Msg)
+    Go(app.base.Place)
+    /// One level up: the arrow at the top left.
+    Up
+    /// A section of the settings that are open.
+    Section(str)
+    Side(app.base.Side)
+    CloseSide
+    Find { text: str }
+    /// The bar under a section with something that is not stored.
+    Store
+    Reset
+    /// The answer to the question whether to leave all the same.
+    Stay
+    Leave
+    /// The button of a notice, and its cross.
+    Choose { key: u64, tag: str }
+    ShutToast(u64)
     /// Try to connect now instead of waiting.
     Hurry
     Reload
-    /// The button beside a toast.
-    TakeOffer
 }
 
 impl view.Typed for Msg {
@@ -41,12 +58,15 @@ impl view.Typed for Msg {
             .Talks(x) => .Talks(view.Typed.with_text(move x, text))
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
+            .Settings(x) => .Settings(view.Typed.with_text(move x, text))
+            .Find { .. } => .Find { text: text.clone() }
             other => other
         }
     }
 }
 
 pub fn update(mut s: State, move m: Msg) {
+    s.core.guard = !(draft(s) is .None)
     match move m {
         .Accounts(x) => app.accounts.update(mut s.accounts, move x, mut s.core)
         .Servers(x) => app.servers.update(mut s.servers, move x, mut s.core)
@@ -55,10 +75,24 @@ pub fn update(mut s: State, move m: Msg) {
         .Talks(x) => app.talks.update(mut s.talks, move x, mut s.core)
         .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
-        .Pane(p) => s.core.pane = p
+        .Settings(x) => app.settings.update(mut s.settings, move x, mut s.core)
+        .Go(p) => s.core.go(move p)
+        .Up => s.core.up()
+        .Section(key) => s.core.open_section(key)
+        .Side(x) => s.core.flip_side(x)
+        .CloseSide => s.core.close_side()
+        .Find { text } => s.find = move text
+        .Store => s.core.news.push(.Store)
+        .Reset => s.core.news.push(.Discard)
+        .Stay => s.core.leaving = .None
+        .Leave => s.core.leave_anyway()
+        .Choose { key, tag } => {
+            s.core.shut_toast(key)
+            s.core.news.push(.Chosen { tag: move tag })
+        }
+        .ShutToast(key) => s.core.shut_toast(key)
         .Hurry => s.core.link.hurry(s.core.now_ms, mut s.core.fx)
         .Reload => s.core.fx.push(.Reload)
-        .TakeOffer => { if std.mem.replace(mut s.core.toast, .None) is .Some(t) && t.offer is .Some(o) { s.core.ask(o.1.clone()) } }
     }
     hear(mut s)
 }
@@ -75,6 +109,35 @@ pub fn hear(mut s: State) {
             app.desktop.hear(mut s.desktop, n, mut s.core)
         }
     }
+}
+
+/// A section of the settings and the subject that brings it.
+struct Found { of: By, it: app.base.Section }
+
+@derive(Copy, Eq, Show)
+enum By { Settings, People }
+
+/// The sections that this person may use, in their order.
+fn sections(s: State, of: app.base.Area) -> Vec<Found> {
+    let out: Vec<Found> = []
+    for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
+    for x in app.people.sections(s.core, of) { out.push(Found { of: .People, it: x.clone() }) }
+    out.sort_by { a, b => a.it.rank.cmp(b.it.rank) }
+    out
+}
+
+fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
+    match by {
+        .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
+        .People => b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_section(s.core, key, mut b) }
+    }
+}
+
+/// Whether anybody has something typed that is not stored.
+fn draft(s: State) -> app.base.Draft {
+    let all: Vec<app.base.Draft> = []
+    for d in all { if !(d is .None) { return d } }
+    .None
 }
 
 /// The shortcuts that work now. Of two with the same key the first one counts.

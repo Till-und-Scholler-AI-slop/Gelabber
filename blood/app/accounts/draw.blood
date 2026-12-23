@@ -61,8 +61,7 @@ pub fn draw_menu_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if !s.menu { return }
     kit.menu(mut b, c.t(lang.accounts.MINE), Msg.Shut) { mut b =>
-        kit.menu_item(mut b, if c.is_dark() { "light" } else { "dark" }, other_mode(c), false, Msg.Dark)
-        kit.menu_item(mut b, "language", other_language(c), false, Msg.Language)
+        kit.menu_item(mut b, "settings", c.t(lang.settings.TITLE), false, Msg.Settings)
         kit.menu_item(mut b, "sign-out", c.t(lang.accounts.SIGN_OUT), true, Msg.SignOut)
     }
 }

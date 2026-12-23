@@ -5,7 +5,7 @@ pub struct Person { user: model.User, email: str, password: str }
 priv struct Timer { tag: str, at_ms: i64 }
 
 /// The address of the installation the fake server plays.
-pub const PUBLIC: str = "https://chat.example.test"
+pub const PUBLIC: str = "https://chat.example"
 pub struct Fake {
     now_ms: i64
     people: Vec<Person> = []

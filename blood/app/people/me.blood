@@ -85,26 +85,38 @@ fn form(c: app.base.Core, phone: bool, title: str, mut b: view.Build<Msg>, body:
     }
 }
 
-/// The section "Privatsphäre" of the settings.
-pub fn draw_privacy(c: app.base.Core, mut b: view.Build<Msg>) {
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if !(of is .You) { return [] }
+    [app.base.Section { key: "privacy", title: lang.people.PRIVACY, icon: "lock", group: lang.settings.GROUP_ACCOUNT, rank: 60, holds: [lang.people.LET_REQUESTS, lang.people.CARD_FRIENDS, lang.people.LET_FRIENDS, lang.people.BLOCKED] }]
+}
+
+/// What `Core.done` marks as stored: message requests, the card, friend requests.
+const LET_KEYS: [str; 3] = ["let.requests", "let.card", "let.friends"]
+
+pub fn draw_section(c: app.base.Core, key: str, mut b: view.Build<Msg>) {
     let l = c.social.mine.let_in
-    kit.switch(mut b, kit.Switch { label: c.t(lang.people.LET_REQUESTS), hint: c.t(lang.people.LET_REQUESTS_HINT), on: l.message_requests }, Msg.LetRequests)
-    kit.switch(mut b, kit.Switch { label: c.t(lang.people.CARD_FRIENDS), hint: c.t(lang.people.CARD_FRIENDS_HINT), on: l.card_for_friends }, Msg.LetCard)
-    let choices: Vec<kit.Choice> = []
-    for t in [lang.people.LET_EVERYONE, lang.people.LET_SERVERS, lang.people.LET_CODE, lang.people.LET_NOBODY] { choices.push(kit.Choice { label: c.t(t) }) }
-    let at: Option<u64> = .None
-    for i in 0..LET_FRIENDS.len() { if LET_FRIENDS[i] == l.friends_from { at = .Some(i) } }
-    kit.radios(mut b, kit.Radios { label: c.t(lang.people.LET_FRIENDS), of: choices, at }) { n => Msg.LetFriends(n) }
-    b.words(.Heading, "friends-title", c.t(lang.people.BLOCKED))
-    if c.social.blocks.is_empty() { return b.words(.Para, "friends-text", c.t(lang.people.NOBODY_BLOCKED)) }
-    b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.people.BLOCKED) })
-    let all = c.social.blocks.clone()
-    all.sort_by { x, y => y.since_ms.cmp(x.since_ms) }
-    for x in all {
-        b.enter(view.Node { kind: .Item, look: "friend", key: view.mix(x.user.n.to_u64(), 3) | 1 })
-        who(c, x.user, lang.people.blocked_since(c.language, lang.Moment.at(x.since_ms, c.zone_min).date(c.language)), mut b)
-        kit.button(mut b, kit.Button { label: "${c.t(lang.people.UNBLOCK)}: ${c.person(x.user)}", icon: "close", words: false, tone: .Bare }, Msg.Unblock(x.user))
+    kit.group(mut b, kit.Group { title: c.t(lang.people.WHO_REACHES) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.people.LET_REQUESTS), hint: c.t(lang.people.LET_REQUESTS_HINT), on: l.message_requests, saved: c.is_done(LET_KEYS[0]) }, Msg.LetRequests)
+        kit.line(mut b)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.people.CARD_FRIENDS), hint: c.t(lang.people.CARD_FRIENDS_HINT), on: l.card_for_friends, saved: c.is_done(LET_KEYS[1]) }, Msg.LetCard)
+        kit.line(mut b)
+        let of: Vec<kit.Choice> = []
+        for t in [lang.people.LET_EVERYONE, lang.people.LET_SERVERS, lang.people.LET_CODE, lang.people.LET_NOBODY] { of.push(kit.Choice { label: c.t(t) }) }
+        let at: Option<u64> = .None
+        for i in 0..LET_FRIENDS.len() { if LET_FRIENDS[i] == l.friends_from { at = .Some(i) } }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.people.LET_FRIENDS), of: move of, at, saved: c.is_done(LET_KEYS[2]) }) { n => Msg.LetFriends(n) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.people.BLOCKED) }) { mut b =>
+        if c.social.blocks.is_empty() { return b.words(.Para, "friends-text", c.t(lang.people.NOBODY_BLOCKED)) }
+        b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.people.BLOCKED) })
+        let all = c.social.blocks.clone()
+        all.sort_by { x, y => y.since_ms.cmp(x.since_ms) }
+        for x in all {
+            b.enter(view.Node { kind: .Item, look: "friend", key: view.mix(x.user.n.to_u64(), 3) | 1 })
+            who(c, x.user, lang.people.blocked_since(c.language, lang.Moment.at(x.since_ms, c.zone_min).date(c.language)), mut b)
+            kit.button(mut b, kit.Button { label: "${c.t(lang.people.UNBLOCK)}: ${c.person(x.user)}", icon: "close", words: false, tone: .Bare }, Msg.Unblock(x.user))
+            b.leave()
+        }
         b.leave()
     }
-    b.leave()
 }

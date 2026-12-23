@@ -7,6 +7,9 @@ pub fn Core.talk(c: Core, room: model.Id<model.Room>) -> Option<model.Talk> {
     .None
 }
 
+/// The conversation on the screen.
+pub fn Core.open_talk(c: Core) -> Option<model.Talk> { match c.room { .Some(room) => c.talk(room), .None => .None } }
+
 /// The other one in a direct conversation. None in a group and when the account is gone.
 pub fn Core.partner(c: Core, room: model.Id<model.Room>) -> Option<model.Id<model.User>> {
     let .Some(t) = c.talk(room) else { return .None }
@@ -54,13 +57,6 @@ fn Core.note_last(mut c: Core, m: model.Message, isnew: bool) {
 /// Ids grow with time, so the newest message or else the room says when something happened last.
 fn Core.newest_in(c: Core, t: model.Talk) -> i64 { match c.last.get_view(t.room.id) { .Some(m) => m.id.n, .None => t.room.id.n } }
 
-/// Leaves the servers and shows conversations.
-pub fn Core.open_home(mut c: Core) {
-    c.server = .None
-    c.room = .None
-    c.save("server", "")
-}
-
 fn Core.take_talk(mut c: Core, e: model.Talk.Event) {
     match e {
         .Changed { talk, people } => {
@@ -72,7 +68,7 @@ fn Core.take_talk(mut c: Core, e: model.Talk.Event) {
             c.rooms.retain { r => r.id != room }
             let _ = c.last.remove(room)
             let _ = c.histories.remove(room)
-            if c.room == .Some(room) { c.room = .None }
+            if c.place == .Talk(room) { c.turn(.Home) }
         }
         .Last { room, last } => { if last is .Some(m) { c.last.insert(room, m.clone()) } else { let _ = c.last.remove(room) } }
     }

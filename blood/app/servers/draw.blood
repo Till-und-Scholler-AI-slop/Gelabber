@@ -87,25 +87,15 @@ pub fn draw_empty(c: app.base.Core, mut b: view.Build<Msg>) {
     }
 }
 
-/// Whether the list of people stands beside the conversation.
-pub fn beside(s: State, c: app.base.Core) -> bool { c.shape is .Wide && !s.hidden && c.server.is_some() }
-
 /// The button in the head of the conversation that shows and hides the people.
-pub fn draw_people_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    let open = beside(s, c) || s.over
+pub fn draw_people_button(c: app.base.Core, mut b: view.Build<Msg>) {
+    if c.server.is_none() { return }
+    let open = c.side == .Some(.Members)
     kit.button(mut b, kit.Button { label: c.t(if open { lang.servers.HIDE_MEMBERS } else { lang.servers.SHOW_MEMBERS }), tone: .Bare, icon: "people", words: false, flags: if open { view.EXPANDED } else { 0 } }, Msg.People)
 }
 
 pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.server else { return }
-    // On a phone the pane is a page with the header of a page.
-    if !(c.shape is .Phone) {
-        b.el(.Row, "head") { mut b =>
-            b.words(.Heading, "head-title", c.t(lang.servers.MEMBERS))
-            kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.People)
-        }
-        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
-    }
     let people: Vec<model.User> = []
     for u in c.members_of(id) { if c.people.lookup(u) is .Some(p) { people.push(p) } }
     people.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
@@ -128,12 +118,6 @@ pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    if s.over && c.shape is .Narrow {
-        let on = b.on(.Dismiss, Msg.People)
-        b.enter(view.Node { kind: .Dialog, look: "people-over", key: 5, label: c.t(lang.servers.MEMBERS), on: [on] })
-        draw_people(c, mut b)
-        b.leave()
-    }
     if s.menu { draw_menu(c, mut b) }
     let phone = c.shape is .Phone
     match s.form {

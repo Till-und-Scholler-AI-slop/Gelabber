@@ -61,7 +61,7 @@ impl view.Typed for Msg {
 }
 
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
-    if c.path != "/parts" { return [] }
+    if !(c.place is .Parts) { return [] }
     [app.base.Short<Msg> { key: c.combo("m", true), what: c.t(lang.parts.SOUND), msg: .Sound }]
 }
 

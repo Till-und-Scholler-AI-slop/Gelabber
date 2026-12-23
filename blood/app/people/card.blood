@@ -32,6 +32,9 @@ pub fn draw_menu(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<M
     }
 }
 
+/// The same beside a conversation, as high as the window.
+pub fn draw_profile(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) { b.el(.Col, "profile") { mut b => draw_card(c, id, mut b) } }
+
 /// The card of a person, 320 wide.
 pub fn draw_card(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     let name = c.person(id)

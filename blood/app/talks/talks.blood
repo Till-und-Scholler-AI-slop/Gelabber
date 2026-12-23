@@ -1,10 +1,6 @@
 /// Direct conversations, groups and message requests, for the client.
 namespace app.talks
 
-/// What home shows while no conversation is open.
-@derive(Copy, Eq, Show)
-pub enum Page { Friends, Requests }
-
 @derive(Eq, Show)
 pub enum Form {
     None
@@ -16,7 +12,6 @@ pub enum Form {
 }
 
 pub struct State {
-    page: Page = .Friends
     form: Form = .None
     search: str = ""
     name: str = ""
@@ -30,7 +25,9 @@ pub struct State {
 @derive(Eq, Show)
 pub enum Msg {
     Home
-    Page(Page)
+    /// Opens or closes the pane that tells who is in the conversation.
+    Who
+    Go(app.base.Place)
     Open(model.Id<model.Room>)
     Write(model.Id<model.User>)
     Form(Form)
@@ -59,21 +56,21 @@ impl view.Typed for Msg {
 }
 
 const PREVIEW: str = "talks.preview"
+/// The conversation that was open last.
+const LAST: str = "talks.last"
+/// Starts the tag of the notice that takes the closing back.
+const REOPEN: str = "talks.open."
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Home => {
-            let last = c.kept("talks.last") ?? ""
-            c.open_home()
-            for t in c.talks { if !t.closed && "${t.room.id.n}" == last && !(c.shape is .Phone) { return c.open_room(t.room.id) } }
+            let last = c.kept(LAST) ?? ""
+            for t in c.talks { if !t.closed && "${t.room.id.n}" == last && !(c.shape is .Phone) { return c.go(.Talk(t.room.id)) } }
+            c.go(.Home)
         }
-        .Page(p) => {
-            s.page = p
-            c.open_home()
-            c.save("talks.last", "")
-            c.pane = .Talk
-        }
-        .Open(room) => open(mut c, room)
+        .Go(p) => c.go(p)
+        .Who => { if who(c) is .Some(side) { c.flip_side(side) } }
+        .Open(room) => c.go(.Talk(room))
         .Write(user) => c.ask(.Talk(.Open { user }))
         .Form(f) => {
             s.search = ""
@@ -86,9 +83,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .AddFriend => {
             s.form = .None
-            s.page = .Friends
-            c.open_home()
-            c.pane = .Talk
             c.news.push(.AddFriend)
         }
         .Shut => s.form = .None
@@ -104,7 +98,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Do => carry_out(mut s, mut c)
         .Pin { room, on } => c.ask(.Talk(.Pin { room, on }))
         .Close(room) => {
-            if c.room == .Some(room) { c.open_home() }
+            if c.room == .Some(room) { c.turn(.Home) }
             c.ask(.Talk(.Close { room }))
         }
         .Leave(room) => c.ask(.Talk(.Leave { room }))
@@ -121,11 +115,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
 
 /// Whether the list shows the beginning of the last message. Otherwise the status of the person stands there.
 pub fn shows_preview(c: app.base.Core) -> bool { c.chose(PREVIEW, true) }
-
-fn open(mut c: app.base.Core, room: model.Id<model.Room>) {
-    c.save("talks.last", "${room.n}")
-    c.open_room(room)
-}
 
 /// Friends who can still be picked for the form.
 pub fn pickable(c: app.base.Core, f: Form) -> Vec<model.Id<model.User>> {
@@ -165,14 +154,16 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.busy = false
             if reply is .Talk(.Opened(room)) {
                 s.form = .None
-                open(mut c, room)
+                c.go(.Talk(room))
             }
             if cmd is .Add { .. } | .Rename { .. } { s.form = .None }
-            if cmd is .Close { room } && c.partner(room) is .Some(user) { c.offer(c.t(lang.talks.CLOSED), c.t(lang.talks.UNDO), .Talk(.Open { user })) }
+            if cmd is .Close { room } && c.partner(room) is .Some(user) { c.offer(c.t(lang.talks.CLOSED), c.t(lang.talks.UNDO), "$REOPEN${user.n}") }
         }
+        .Chosen { tag } => { if tag.starts_with(REOPEN) { c.ask(.Talk(.Open { user: model.Id<model.User> { n: std.num.parse_i64(tag[REOPEN.len()..]) ?? 0 } })) } }
+        .Went => match c.place { .Talk(room) => c.save(LAST, "${room.n}"), .Friends | .Requests => c.save(LAST, ""), _ => {} }
         .No { command: .Talk(_), refusal } => {
             s.busy = false
-            if s.form is .Group { .. } | .Rename(_) { s.wrong = .Some(refusal.clone()) } else { c.say(lang.refusal(c.language, refusal)) }
+            if s.form is .Group { .. } | .Rename(_) { s.wrong = .Some(refusal.clone()) } else { c.fault(lang.refusal(c.language, refusal)) }
         }
         .SignedOut => s = State {}
         _ => {}

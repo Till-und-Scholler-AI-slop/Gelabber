@@ -66,6 +66,7 @@ pub const END_TODAY: lang.Text = lang.Text { de: "Heute", en: "Today" }
 pub const NEVER: lang.Text = lang.Text { de: "Nie", en: "Never" }
 pub const UNTIL_CHANGED: lang.Text = lang.Text { de: "Bis ich es ändere", en: "Until I change it" }
 pub const PRIVACY: lang.Text = lang.Text { de: "Privatsphäre", en: "Privacy" }
+pub const WHO_REACHES: lang.Text = lang.Text { de: "Wer dich erreicht", en: "Who reaches you" }
 pub const LET_REQUESTS: lang.Text = lang.Text { de: "Nachrichtenanfragen erlauben", en: "Allow message requests" }
 pub const LET_REQUESTS_HINT: lang.Text = lang.Text { de: "Leute, mit denen du nur einen Server teilst, können dir schreiben. Du nimmst sie an oder lehnst ab.", en: "People who only share a server with you can write to you. You accept or decline." }
 pub const LET_FRIENDS: lang.Text = lang.Text { de: "Wer darf dir Freundschaftsanfragen schicken?", en: "Who may send you friend requests?" }
