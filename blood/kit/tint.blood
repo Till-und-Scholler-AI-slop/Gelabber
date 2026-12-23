@@ -1,22 +1,28 @@
 /// The colours of roles.
 namespace kit
 
-/// A name in the colour of a role, or in two: the first half in one and the rest in the other. Zero
-/// leaves the ink as it is.
-pub fn tinted<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, first: u32, second: u32) {
-    let look = if first == 0 { "tint" } else { "tint-$first" }
-    if second == 0 {
-        b.words(.Para, look, name)
-        return
-    }
-    let at = name.floor_char_boundary((name.len() + 1) / 2)
-    b.enter(view.Node { kind: .Row, look: "tint-row", label: name.clone() })
-    b.enter(view.Node { kind: .Para, look: move look, flags: view.QUIET })
+/// The name of a person in the colour of their role, or in two: the first half in one and the rest
+/// in the other. Zero leaves the ink as it is. The icon of a role stands behind the name.
+@derive(Eq, Show)
+pub struct Tint { first: u32 = 0, second: u32 = 0, icon: str = "" }
+
+pub fn tinted<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, t: Tint) {
+    if t.first == 0 && t.icon.is_empty() { return b.words(.Heading, "tint", name) }
+    b.enter(view.Node { kind: .Heading, look: "tint-row", label: if t.icon.is_empty() { name.clone() } else { "$name ${t.icon}" } })
+    let at = if t.second == 0 { name.len() } else { name.floor_char_boundary((name.len() + 1) / 2) }
+    b.enter(view.Node { kind: .Para, look: if t.first == 0 { "tint" } else { "tint-${t.first}" }, flags: view.QUIET })
     b.run(name[0..at])
     b.leave()
-    b.enter(view.Node { kind: .Para, look: "tint-$second", flags: view.QUIET })
-    b.run(name[at..])
-    b.leave()
+    if at < name.len() {
+        b.enter(view.Node { kind: .Para, look: "tint-${t.second}", flags: view.QUIET })
+        b.run(name[at..])
+        b.leave()
+    }
+    if !t.icon.is_empty() {
+        b.enter(view.Node { kind: .Para, look: "tint-icon", flags: view.QUIET })
+        b.run(t.icon)
+        b.leave()
+    }
     b.leave()
 }
 

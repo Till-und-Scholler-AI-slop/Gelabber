@@ -41,14 +41,22 @@ fn save_lists(mut s: State, mut c: app.base.Core) {
     c.ask(.Role(.Access { room: l.room, seen_by: l.seen_by, used_by: l.used_by }))
 }
 
-/// Everybody who would see the room with this list, the owner first.
+/// Everybody who would see the room with this list: the owner, the administrators and then the others.
 pub fn who_sees(c: app.base.Core, room: model.Room) -> Vec<model.Id<model.User>> {
     let out: Vec<model.Id<model.User>> = []
     let .Some(server) = room.server else { return out }
     let .Some(realm) = c.realms.get_view(server) else { return out }
     let rule = realm.law.room_of(room)
-    for seat in realm.members.values_view() { if seat.is.sees(rule) { out.push(seat.member.user) } }
-    by_name(c, mut out)
+    let admins: Vec<model.Id<model.User>> = []
+    let rest: Vec<model.Id<model.User>> = []
+    for seat in realm.members.values_view() {
+        if !seat.is.sees(rule) { continue }
+        if seat.is.owner { out.push(seat.member.user) } else if seat.is.held.has(.Administrator) { admins.push(seat.member.user) } else { rest.push(seat.member.user) }
+    }
+    by_name(c, mut admins)
+    by_name(c, mut rest)
+    out.append_cloned(admins)
+    out.append_cloned(rest)
     out
 }
 

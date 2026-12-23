@@ -18,8 +18,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "message-side", is: kit.Style { w: .Px(40), align: .Center } }
     kit.Look { name: "message-late", is: kit.Style { h: .Px(22), pad: kit.Pad { t: 4 }, text: .Small, ink: .Muted, reveal: true } }
     kit.Look { name: "message-body", is: kit.Style { w: .Fill, gap: 4, align: .Start } }
-    kit.Look { name: "message-head", is: kit.Style { row: true, gap: 8, align: .Baseline } }
-    kit.Look { name: "message-name", is: kit.Style { text: .Body, strong: true, ink: .Text } }
+    kit.Look { name: "message-head", is: kit.Style { row: true, gap: 8, align: .Center } }
     kit.Look { name: "message-time", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-mark", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-waits", is: kit.Style { gap: 4, align: .Start, ink: .Muted } }

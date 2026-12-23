@@ -36,13 +36,14 @@ fn toned() -> Vec<Look> {
     }
     out.push(Look { name: "swatch", is: Style { w: .Px(12), h: .Px(12), bg: .Offline, ..DOT } })
     for i in 0..ROLES.len() {
-        out.push(Look { name: "tint-${i + 1}", is: Style { ink: ROLES[i], cut: true } })
+        out.push(Look { name: "tint-${i + 1}", is: Style { text: .Body, strong: true, ink: ROLES[i], cut: true } })
         out.push(Look { name: "swatch-${i + 1}", is: Style { w: .Px(12), h: .Px(12), bg: ROLES[i], ..DOT } })
         out.push(Look { name: "swatch-large-${i + 1}", is: Style { w: .Px(20), h: .Px(20), bg: ROLES[i], ..DOT } })
     }
     out.push(Look { name: "swatch-large", is: Style { w: .Px(20), h: .Px(20), line: .Outline, ..DOT } })
-    out.push(Look { name: "tint", is: Style { cut: true } })
-    out.push(Look { name: "tint-row", is: Style { row: true } })
+    out.push(Look { name: "tint", is: Style { text: .Body, strong: true, ink: .Text, cut: true } })
+    out.push(Look { name: "tint-icon", is: Style { text: .Small, pad: sides(4, 0) } })
+    out.push(Look { name: "tint-row", is: Style { row: true, align: .Center } })
     for (name, c) in [("bg", Color.Bg), ("panel", Color.Panel), ("rail", Color.Rail), ("raised", Color.Raised), ("field", Color.Field)] {
         out.push(Look { name: "on-$name", is: Style { bg: c, ..DOT } })
         out.push(Look { name: "on-$name-in", is: Style { bg: c, ..DOT } })

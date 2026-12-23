@@ -214,6 +214,23 @@ pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
 }
 
+/// The highest role of somebody on the open server that has a colour, and the highest that has an icon.
+pub fn Core.tint(c: Core, id: model.Id<model.User>) -> kit.Tint {
+    let out = kit.Tint {}
+    let .Some(s) = c.server else { return out }
+    let .Some(m) = c.member(s, id) else { return out }
+    let .Some(realm) = c.realms.get_view(s) else { return out }
+    for r in realm.board.roles {
+        if !m.roles.contains(r.id) { continue }
+        if out.first == 0 && r.colour != 0 {
+            out.first = r.colour
+            out.second = r.second
+        }
+        if out.icon.is_empty() { out.icon = r.icon.clone() }
+    }
+    out
+}
+
 pub fn Core.server_at(c: Core, id: model.Id<model.Server>) -> Option<model.Server> {
     for s in c.servers { if s.id == id { return .Some(s.clone()) } }
     .None

@@ -3,6 +3,10 @@ namespace app.play
 fn open_roles(width: i64) -> (Play, Roles) {
     let s = sample()
     let r = s.roles()
+    open_with(move s, move r, width)
+}
+
+fn open_with(move s: Sample, move r: Roles, width: i64) -> (Play, Roles) {
     (Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/settings/roles", width, coarse: width < 720, ..begin_wide() }), move r)
 }
 
@@ -306,4 +310,45 @@ fn Play.in_group(mut p: Play, group: str, choice: str) {
     assert id != 0
     let g = p.app.screen.root.at(id) ?? view.Node.gone()
     p.at(g.find(.Radio, choice), .Press, "")
+}
+
+fn Play.watchers(p: Play, room: model.Id<model.Room>, seen_by: Option<model.Admits>) -> Vec<model.Id<model.User>> {
+    let .Some(r) = p.app.s.core.room_at(room) else { return [] }
+    app.roles.who_sees(p.app.s.core, model.Room { seen_by: seen_by.clone(), ..r })
+}
+
+test "SRV-063 the page of a channel lists who sees it, the owner and the administrators first" {
+    let s = sample()
+    let r = s.roles()
+    for i in 0..12 {
+        let guest = s.fake.add_person("Aaron ${i + 10}", "gast$i")
+        s.fake.join(guest, s.sofa)
+    }
+    let _ = s.role("Leitung", [.Allow { flag: .Administrator, on: true }], [s.till])
+    let (p, _) = open_with(move s, r.clone(), 1280)
+    let plans = p.room("pläne")
+    p.draws_access(plans)
+    let seen = p.watchers(plans, .None)
+    assert seen.len() == 17 && seen[0] == p.app.s.core.me && seen[1] == p.fake.person("till")
+    assert p.app.s.core.person(seen[2]) == "Aaron 10"
+    assert p.says("Das sehen 17 Mitglieder") && p.says("und 5 weitere")
+    p.in_group("Wer sieht den Kanal", "Nur bestimmte")
+    assert p.says("Das sehen 2 Mitglieder")
+    p.press("Hinzufügen")
+    p.press("Spielleitung")
+    // Mira and Till hold the role, and Till sees everything anyway.
+    assert p.says("Das sehen 3 Mitglieder")
+}
+
+test "SRV-101 SRV-102 a name in a conversation has the colour and the icon of the highest role that has one" {
+    let (p, r) = open_roles(1280)
+    let mira = p.fake.person("mira")
+    // Mira moderates and leads the games: the first gives the colour, the second the icon.
+    assert p.app.s.core.tint(mira) == kit.Tint { first: 2, second: 0, icon: "🎲" }
+    assert p.app.s.core.tint(p.fake.person("till")) == kit.Tint { first: 3, second: 10, icon: "🎲" }
+    assert p.app.s.core.tint(p.fake.person("ada")) == kit.Tint {}
+    p.app.s.core.go(.Room { server: p.app.s.core.server ?? model.Id<model.Server> { n: 0 }, room: p.room("allgemein") })
+    p.tell(.Timer { tag: "" })
+    assert p.app.screen.root.find(.Heading, "Till 🎲") != 0 && p.app.screen.root.find(.Heading, "Ada") != 0
+    assert r.games != r.moderation
 }
