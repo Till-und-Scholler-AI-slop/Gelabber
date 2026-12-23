@@ -200,6 +200,36 @@ crate::strings! {
     overview_join = "Beitreten" | "Join";
     /// The row of the call the user is in.
     overview_call_here = "Du bist hier" | "You’re here";
+
+    /// What the server plans (GEL-280).
+    events_heading = "Events" | "Events";
+    events_create = "Event erstellen" | "Create event";
+    events_none = "Es ist kein Event geplant." | "No event is planned.";
+    events_going = "Dabei" | "Going";
+    events_going_not_saved = "Nicht gespeichert." | "Not saved.";
+    events_running = "Läuft" | "Now";
+    events_by_you = "von dir" | "by you";
+    events_edit = "Bearbeiten" | "Edit";
+    events_edit_title = "Event bearbeiten" | "Edit event";
+    events_title = "Titel" | "Title";
+    events_start = "Beginn" | "Start";
+    events_end = "Ende (optional)" | "End (optional)";
+    events_start_day = "Tag des Beginns" | "Start day";
+    events_end_day = "Tag des Endes" | "End day";
+    events_channel = "Sprachkanal" | "Voice channel";
+    events_description = "Beschreibung (optional)" | "Description (optional)";
+    events_cancel = "Event absagen" | "Cancel event";
+    events_cancel_title = "Event absagen?" | "Cancel event?";
+    events_start_too_soon = "Der Beginn muss in der Zukunft liegen."
+        | "The start must be in the future.";
+    events_end_too_soon = "Das Ende muss nach dem Beginn und in der Zukunft liegen."
+        | "The end must be after the start and in the future.";
+    events_start_too_late = "Du kannst höchstens ein Jahr im Voraus planen."
+        | "You can plan up to one year ahead.";
+    events_end_too_late = "Ein Event dauert höchstens 14 Tage."
+        | "An event can last up to 14 days.";
+    error_events_full = "Dieser Server hat schon 100 geplante Events. Sage zuerst eines ab."
+        | "This server already has 100 planned events. Cancel one first.";
     overview_own_screen = "Dein Bildschirm" | "Your screen";
 
     load_server = "Der Server konnte nicht geladen werden." | "The server couldn’t be loaded.";
@@ -693,6 +723,37 @@ pub fn overview_join_requests_waiting(count: u64) -> String {
             format!("{count} person wants to join"),
             format!("{count} people want to join"),
         ),
+    }
+}
+
+/// How many people go to an event.
+pub fn events_going_count(count: u64) -> String {
+    match get() {
+        Locale::De => format!("{count} dabei"),
+        Locale::En => format!("{count} going"),
+    }
+}
+
+/// Who made an event; [`events_by_you`] for the reader.
+pub fn events_by(name: &str) -> String {
+    match get() {
+        Locale::De => format!("von {name}"),
+        Locale::En => format!("by {name}"),
+    }
+}
+
+/// From when to when an event is.
+pub fn events_from_to(start: &str, end: &str) -> String {
+    format!("{start} – {end}")
+}
+
+/// What cancelling an event does.
+pub fn events_cancel_hint(title: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("„{title}“ wird gelöscht. Alle, die dabei sind, bekommen Bescheid.")
+        }
+        Locale::En => format!("“{title}” will be deleted. Everyone going will be told."),
     }
 }
 

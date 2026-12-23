@@ -8,6 +8,7 @@ mod activity;
 mod bookmarks;
 mod conversations;
 mod directory;
+mod events;
 mod gateway;
 mod groups;
 mod live_previews;
@@ -23,6 +24,7 @@ mod shared;
 mod voice;
 
 pub use bookmarks::BookmarkChange;
+pub use events::SAVE_EVENT;
 pub use messages::{ForwardTarget, InviteSend};
 pub use scheduled::ScheduledChange;
 use uuid::Uuid;
@@ -240,6 +242,8 @@ pub(crate) fn record_locale(state: &mut State, locale: String) {
 mod tests;
 #[cfg(test)]
 mod tests_bookmarks;
+#[cfg(test)]
+mod tests_events;
 #[cfg(test)]
 mod tests_forwards;
 #[cfg(test)]

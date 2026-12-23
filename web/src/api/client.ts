@@ -142,6 +142,8 @@ export type ApiErrorCode =
   | "pins_full"
   /** As many saved messages as an account may have (GEL-120). */
   | "bookmarks_full"
+  /** As many planned events as a server may have (GEL-280). */
+  | "events_full"
   | "accounts_full"
   | "role_hierarchy"
   | "permission_not_held"
@@ -623,6 +625,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "scheduled_full",
   "pins_full",
   "bookmarks_full",
+  "events_full",
   "accounts_full",
   "role_hierarchy",
   "permission_not_held",

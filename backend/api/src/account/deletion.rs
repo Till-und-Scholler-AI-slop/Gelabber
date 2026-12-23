@@ -314,6 +314,11 @@ pub async fn mark_deleted(
             .bind(user_id)
             .fetch_all(&mut *tx)
             .await?;
+    // What it is going to went with the memberships.
+    sqlx::query("UPDATE server_events SET created_by = NULL WHERE created_by = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     let requests: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM server_join_requests WHERE user_id = $1 AND status = 'pending' \
          RETURNING server_id",

@@ -167,13 +167,19 @@ async fn next_inbound(
     }
 }
 
-pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
+pub async fn run(
+    socket: WebSocket,
+    state: AppState,
+    session: CurrentSession,
+    knows: crate::knows::Knows,
+) {
     let user = &session.user;
     let (tx, mut rx) = mpsc::channel(super::hub::OUTBOUND_CAPACITY);
     let (conn, mut revoked) = state
         .gateway
         .attach_session(user.id, session.key(), tx)
         .await;
+    state.gateway.set_knows(conn, knows).await;
     let Some(recheck) = state.gateway.recheck_signal(conn).await else {
         return;
     };
@@ -929,7 +935,11 @@ async fn subscribe(
                     }
                 }
             }
+            let knows = state.gateway.knows(conn).await;
             for frame in frames {
+                if frame.is_server_events() && !knows.events {
+                    continue;
+                }
                 let json = to_json(&frame)?;
                 if let Some((_, json)) = read_from(frame, json, from)? {
                     texts.push(json);

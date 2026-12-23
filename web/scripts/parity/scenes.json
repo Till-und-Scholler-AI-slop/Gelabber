@@ -119,6 +119,12 @@
       "actions": [{ "click": "Mehr anzeigen" }, { "wait": 300 }]
     },
     {
+      "name": "server-overview-event",
+      "path": "/s/{home}",
+      "user": "lena",
+      "before": "event lena home jonas,mira,lena Filmabend"
+    },
+    {
       "name": "server-rules",
       "path": "/s/{evening}",
       "user": "lena",

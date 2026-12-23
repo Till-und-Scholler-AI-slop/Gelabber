@@ -292,6 +292,8 @@ pub enum Dialog {
     ServerProfile(Box<super::server_profile::Edit>),
     /// "Rollen wählen" (GEL-163).
     RoleChoice(super::role_choice::Edit),
+    /// An event being created or changed (GEL-280).
+    Event(Box<super::events::EventDialog>),
     /// The rules (GEL-160).
     Rules(super::rules::Reading),
     /// A new folder on the rail, or another name for one (GEL-192).

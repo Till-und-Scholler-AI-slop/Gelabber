@@ -140,6 +140,8 @@ pub struct AppState {
     pub(crate) poll_worker_started: Arc<AtomicBool>,
     /// The reminders of saved messages (`messages::bookmarks`).
     pub(crate) reminder_worker_started: Arc<AtomicBool>,
+    /// The starts of server events (`servers::events`).
+    pub(crate) event_worker_started: Arc<AtomicBool>,
     /// How long one media ticket keeps the session's media authority
     /// renewed (`media::MEDIA_DEMAND`).
     pub media_demand: Duration,
@@ -200,6 +202,9 @@ pub struct Workers {
     pub polls: Option<Duration>,
     /// The reminders of saved messages (`messages::bookmarks`).
     pub reminders: Option<Duration>,
+    /// The starts of server events, and the end of old ones
+    /// (`servers::events`).
+    pub events: Option<Duration>,
     /// The moves of idle members to the AFK channel (`servers::afk`).
     pub afk: Option<Duration>,
     /// The end of calls in conversations (`dms::calls`), between wakes.
@@ -231,6 +236,7 @@ impl Workers {
             scheduled_messages: None,
             polls: None,
             reminders: None,
+            events: None,
             afk: None,
             calls: None,
             server_tags: None,
@@ -258,6 +264,7 @@ impl Default for Workers {
             scheduled_messages: Some(crate::messages::scheduled::TICK),
             polls: Some(crate::messages::polls::TICK),
             reminders: Some(crate::messages::bookmarks::TICK),
+            events: Some(crate::servers::events::TICK),
             afk: Some(crate::servers::afk::SWEEP_EVERY),
             calls: Some(crate::dms::calls::TICK),
             server_tags: Some(crate::directory::tags::TICK),
@@ -288,6 +295,7 @@ pub enum Worker {
     ScheduledMessages,
     Polls,
     Reminders,
+    Events,
     Afk,
     Calls,
     ServerTags,
@@ -485,6 +493,7 @@ impl AppState {
             scheduled_worker_started: Arc::new(AtomicBool::new(false)),
             poll_worker_started: Arc::new(AtomicBool::new(false)),
             reminder_worker_started: Arc::new(AtomicBool::new(false)),
+            event_worker_started: Arc::new(AtomicBool::new(false)),
             media_demand: crate::media::MEDIA_DEMAND,
             server_lock_wait: crate::servers::membership::SERVER_LOCK_WAIT,
             workers: Workers::default(),

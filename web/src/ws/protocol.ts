@@ -381,6 +381,12 @@ export type AccountFrame =
       people?: unknown;
     }
   | {
+      /** News of a server event the account is going to (GEL-280); `n` is
+       * checked where it is announced (events/notices.ts). */
+      op: "ev";
+      n: unknown;
+    }
+  | {
       /** The call moved to another device of the account (GEL-304), to
        * channel `c` of server `s`: this socket lost its seat. */
       op: "vm";
@@ -501,6 +507,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "rg" ||
     op === "cr" ||
     op === "cs" ||
+    op === "ev" ||
     op === "vm" ||
     op === "vr"
   ) {

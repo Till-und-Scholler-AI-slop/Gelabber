@@ -5287,6 +5287,93 @@ pub struct ReminderNotice {
     pub at: Timestamp,
 }
 
+/// Someone named on an event (GEL-280).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventPerson {
+    pub id: Uuid,
+    pub name: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+/// What a server plans in one of its voice channels (GEL-280), as
+/// `GET /api/servers/{id}/events` lists it. Whoever sees the channel sees
+/// the event; one that is over is gone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerEvent {
+    pub id: Uuid,
+    pub server_id: Uuid,
+    pub channel_id: Uuid,
+    pub title: String,
+    /// Empty without one.
+    pub description: String,
+    pub starts_at: Timestamp,
+    pub ends_at: Option<Timestamp>,
+    /// `None` once that account is deleted.
+    pub creator: Option<EventPerson>,
+    /// The account may change and cancel it.
+    pub editable: bool,
+    pub going: bool,
+    pub going_count: u64,
+    /// The first few people going.
+    pub people: Vec<EventPerson>,
+}
+
+impl ServerEvent {
+    /// When it is over: at its end, or two hours after the start without
+    /// one (`OPEN_END` in backend/api/src/servers/events.rs).
+    pub fn over_at(&self) -> Timestamp {
+        self.ends_at
+            .unwrap_or(self.starts_at + chrono::Duration::hours(2))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerEvents {
+    #[serde(deserialize_with = "lenient_list")]
+    pub events: Vec<ServerEvent>,
+}
+
+/// An event as its dialog sends it: the whole of it, also for a change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EventPlan {
+    pub title: String,
+    pub description: String,
+    pub channel_id: Uuid,
+    pub starts_at: Timestamp,
+    pub ends_at: Option<Timestamp>,
+}
+
+/// What happened to an event the account is going to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EventNews {
+    Started,
+    /// Its start did; the title, text and place change without a notice.
+    Moved,
+    Cancelled,
+}
+
+/// News of an event the account is going to (`ev`, GEL-280).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EventNotice {
+    /// This notice's own; its push has the same tag.
+    pub id: Uuid,
+    pub k: EventNews,
+    pub event: Uuid,
+    pub server: Uuid,
+    /// Its voice channel, and that one's name in `voice`.
+    pub channel: Uuid,
+    pub title: String,
+    pub server_name: String,
+    pub voice: String,
+    pub starts_at: Timestamp,
+    pub at: Timestamp,
+    /// Only the popup: the account is on "Nicht stören" or muted the server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub q: bool,
+}
+
 /// Someone in a voice channel rings the account (`rg`, GEL-202).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RingNotice {
@@ -5928,6 +6015,9 @@ pub enum ServerFrame {
         left: u64,
         people: HashMap<Uuid, CallAnswer>,
     },
+    /// News of an event the account is going to (GEL-280).
+    #[serde(rename = "ev")]
+    EventNews { n: EventNotice },
     /// The account took its call to another device (GEL-304): the gateway
     /// dropped this socket's seat. `s`/`c` name where the call went.
     #[serde(rename = "vm")]

@@ -13,6 +13,7 @@ import { isUploadedAvatar } from "./avatarUrl.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { servers } from "../i18n/catalogs/servers.ts";
 import {
   formatDate,
   formatRelative,
@@ -463,7 +464,11 @@ type FieldName =
   | "role_ids"
   | "invitation"
   | "code"
-  | "blocked_name_words";
+  | "blocked_name_words"
+  | "title"
+  | "starts_at"
+  | "ends_at"
+  | "channel_id";
 
 type LabelKey = Extract<keyof typeof auth.de, `fieldLabel.${string}`>;
 
@@ -528,6 +533,10 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   invitation: "fieldLabel.invitation",
   code: "fieldLabel.code",
   blocked_name_words: "fieldLabel.blockedNameWords",
+  title: "fieldLabel.title",
+  starts_at: "fieldLabel.startsAt",
+  ends_at: "fieldLabel.endsAt",
+  channel_id: "fieldLabel.channelId",
 };
 
 /** The paging and filter fields of the lists the API pages: no form shows
@@ -666,8 +675,14 @@ export function fieldMessage(
         ? translate(auth, "fieldError.untilPast")
         : labelled(field, "fieldError.invalid");
     case "too_soon":
+      if (field === "starts_at")
+        return translate(servers, "events.startTooSoon");
+      if (field === "ends_at") return translate(servers, "events.endTooSoon");
       return translate(chat, "schedule.tooSoon");
     case "too_late":
+      if (field === "starts_at")
+        return translate(servers, "events.startTooLate");
+      if (field === "ends_at") return translate(servers, "events.endTooLate");
       return translate(
         chat,
         field === "remind_at" ? "bookmarks.tooLate" : "schedule.tooLate",
@@ -866,6 +881,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(chat, "error.pinsFull");
     case "bookmarks_full":
       return translate(chat, "error.bookmarksFull");
+    case "events_full":
+      return translate(servers, "error.eventsFull");
     case "accounts_full":
       return translate(auth, "error.accountsFull");
     case "role_hierarchy":

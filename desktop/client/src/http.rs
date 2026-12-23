@@ -268,7 +268,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 73] = [
+const KNOWN_CODES: [&str; 74] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -331,6 +331,7 @@ const KNOWN_CODES: [&str; 73] = [
     "scheduled_full",
     "pins_full",
     "bookmarks_full",
+    "events_full",
     "update_required",
     "too_many_mentions",
     "name_blocked",
@@ -416,6 +417,7 @@ pub fn error_message(code: &str) -> &'static str {
         "scheduled_full" => gelabber_i18n::chat::error_scheduled_full(),
         "pins_full" => gelabber_i18n::chat::error_pins_full(),
         "bookmarks_full" => gelabber_i18n::chat::error_bookmarks_full(),
+        "events_full" => gelabber_i18n::servers::error_events_full(),
         "update_required" => auth::error_update_required(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),

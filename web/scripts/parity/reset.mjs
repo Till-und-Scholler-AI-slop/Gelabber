@@ -9,7 +9,8 @@
 // fixture account has a data export (say.mjs export), a friend (say.mjs
 // friends), a look of its own for its card (say.mjs profile) or badges by age
 // and as operator (say.mjs badges); every presence mode is automatic again
-// (call.mjs away, dnd), and nobody has a folder on the rail (say.mjs folder).
+// (call.mjs away, dnd), nobody has a folder on the rail (say.mjs folder), and
+// no server has an event (say.mjs event).
 // Feedback goes back to the seeded entries and threads: anything a scene
 // added is deleted, and Tom's reply is unread again. The seeded running
 // poll has its time again.
@@ -94,6 +95,8 @@ where id in (${people}) and presence_mode <> 'auto';
 delete from rail_folders where user_id in (${people});
 update server_members set rail_position = null, rail_folder_id = null
 where user_id in (${people}) and rail_position is not null;
+-- Events (say.mjs event).
+delete from server_events;
 -- Badges (say.mjs badges); Jonas' account is as old as every seeded one.
 delete from operator_preferences where user_id in (${people});
 update users set created_at = (select created_at from users where id = ${jonas})

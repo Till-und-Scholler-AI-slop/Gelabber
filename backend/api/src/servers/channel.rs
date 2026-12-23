@@ -29,6 +29,7 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::Recheck;
+use crate::gateway::protocol::EventNews;
 use crate::i18n::Starter;
 use crate::json::Body;
 use crate::path::Id;
@@ -36,6 +37,7 @@ use crate::state::AppState;
 
 use super::access;
 use super::audit::{self, Action, Changes, Entry};
+use super::events;
 use super::membership::{self, Membership};
 use super::permissions::Permission;
 use super::position::channel_order;
@@ -1260,6 +1262,7 @@ async fn delete_channel(
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
     let (member, channel) = channel_for_conn(&mut tx, channel_id, user.id).await?;
     member.require(Permission::ManageChannels)?;
+    let cancelled = events::News::of_channel(&mut tx, channel_id, user.id).await?;
     state.gateway.revoke_channel(server_id, channel_id).await?;
 
     sqlx::query("DELETE FROM channels WHERE id = $1")
@@ -1287,6 +1290,9 @@ async fn delete_channel(
         .await;
     info!(server_id = %member.server.id, channel_id = %channel_id, "channel deleted");
     access::publish_channel_deleted(&state, server_id, channel_id).await;
+    for event in cancelled {
+        event.tell(&state, EventNews::Cancelled).await;
+    }
     if member.is_afk_channel(channel_id) || member.server.system_channel_id == Some(channel_id) {
         // The delete cleared the setting (`ON DELETE SET NULL`).
         access::publish_changed(&state, server_id).await;

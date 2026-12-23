@@ -37,7 +37,8 @@
 //!   diagnostics sent along and the replies to it in `feedback.json`,
 //!   the official messages the operators sent them in
 //!   `operator_messages.json` (GEL-191), and their requests to join a
-//!   server in `join_requests.json` (GEL-146, GEL-150);
+//!   server in `join_requests.json` (GEL-146, GEL-150), and the events they
+//!   planned and are going to in `events.json` (GEL-280);
 //! - **messages:** their own messages per channel under `messages/`, with
 //!   a file for every group they are a member of (GEL-707), those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
@@ -803,6 +804,7 @@ impl Archive {
             self.feedback(&images)?;
             self.operator_messages()?;
             self.join_requests()?;
+            self.events()?;
         }
         if self.options.messages || self.options.files {
             self.channels()?;
@@ -1524,6 +1526,42 @@ impl Archive {
         }
         self.json("join_requests.json", &rows)
     }
+
+    /// `events.json`, only if there is any: the server events the person
+    /// planned, and those they are going to, by id and with the title while
+    /// they see the event's voice channel; each by start.
+    fn events(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let created: Vec<CreatedEventRow> = self.wait(
+            sqlx::query_as(
+                "SELECT e.id, e.server_id, s.name AS server_name, e.channel_id, e.title, \
+                     e.description, e.starts_at, e.ends_at, e.created_at \
+                 FROM server_events e JOIN servers s ON s.id = e.server_id \
+                 WHERE e.created_by = $1 ORDER BY e.starts_at, e.id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        let going: Vec<GoingRow> = self.wait(
+            sqlx::query_as(
+                "SELECT e.id, e.server_id, s.name AS server_name, \
+                     CASE WHEN channel_visible_to(e.channel_id, $1) THEN e.title END AS title, \
+                     g.created_at AS marked_at \
+                 FROM server_event_going g JOIN server_events e ON e.id = g.event_id \
+                 JOIN servers s ON s.id = e.server_id \
+                 WHERE g.user_id = $1 ORDER BY e.starts_at, e.id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        if created.is_empty() && going.is_empty() {
+            return Ok(());
+        }
+        self.json(
+            "events.json",
+            &json!({ "created": created, "going": going }),
+        )
+    }
 }
 
 /// One entry of `bookmarks.json`; `channel_id` is none once the message is
@@ -1591,6 +1629,30 @@ struct JoinRequestRow {
     decision: Option<crate::directory::requests::Decision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     decided_at: Option<DateTime<Utc>>,
+}
+
+/// One entry of `created` in `events.json`.
+#[derive(Serialize, FromRow)]
+struct CreatedEventRow {
+    id: Uuid,
+    server_id: Uuid,
+    server_name: String,
+    channel_id: Uuid,
+    title: String,
+    description: String,
+    starts_at: DateTime<Utc>,
+    ends_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+}
+
+/// One entry of `going` in `events.json`.
+#[derive(Serialize, FromRow)]
+struct GoingRow {
+    id: Uuid,
+    server_id: Uuid,
+    server_name: String,
+    title: Option<String>,
+    marked_at: DateTime<Utc>,
 }
 
 /// Where a feedback image goes in the archive.

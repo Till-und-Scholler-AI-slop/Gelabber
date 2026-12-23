@@ -335,6 +335,8 @@ pub struct Notifier {
     reaction_seen: u64,
     /// The last due reminder (`State::reminders_arrived`) handled.
     reminder_seen: u64,
+    /// The last news of an event (`State::event_notices`) handled.
+    event_seen: u64,
     /// The last notice of new requests to join
     /// (`State::join_requests_arrived`) handled.
     join_request_seen: u64,
@@ -386,6 +388,7 @@ impl Notifier {
             request_seen: 0,
             reaction_seen: 0,
             reminder_seen: 0,
+            event_seen: 0,
             join_request_seen: 0,
             decline_seen: 0,
             rings: Vec::new(),
@@ -538,6 +541,7 @@ impl Notifier {
             self.request_seen = state.request_arrived.last().map_or(0, |a| a.seq);
             self.reaction_seen = state.reactions_arrived.newest();
             self.reminder_seen = state.reminders_arrived.newest();
+            self.event_seen = state.event_notices.newest();
             self.join_request_seen = state.join_requests_arrived.newest();
             self.decline_seen = state.joins_declined.newest();
             self.waiting.clear();
@@ -616,6 +620,7 @@ impl Notifier {
         self.requests(state, me, cx, &mut out);
         self.reactions(state, me, cx, &mut out);
         self.reminders(state, me, cx, &mut out);
+        self.events(state, me, cx, &mut out);
         self.join_requests(state, me, cx, &mut out);
         self.declines(state, me, cx, &mut out);
         // The system holds notifications back (GEL-247): what they bring
@@ -962,6 +967,38 @@ impl Notifier {
                     reminder.message,
                     reminder.voice_chat,
                 ),
+                picture: Lookup::None,
+                missed: 0,
+            };
+            self.show(me, notice, shown, cx, out);
+        }
+    }
+
+    /// News of events the account is going to (GEL-280), of the kind for
+    /// servers: out of front a system notification each, in front the cue
+    /// with the popup. A quiet one has only the popup.
+    fn events(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
+        for news in state.event_notices.since(&mut self.event_seen) {
+            if news.q {
+                continue;
+            }
+            if cx.in_front {
+                if cx.toasts && self.sound.take(Uuid::nil(), cx.now_ms) {
+                    out.sound = true;
+                }
+                continue;
+            }
+            if !rules::wants_desktop(cx.desktop(Kind::Server), cx.in_front, false) {
+                continue;
+            }
+            let (title, body) = rules::event_text(hides_content(state), &news, cx.server_now);
+            let tag = rules::event_tag(me, news.id);
+            let Some(mut notice) = Notice::new(tag, title, body) else {
+                continue;
+            };
+            notice.no_count = true;
+            let shown = Shown {
+                path: rules::event_path(&news),
                 picture: Lookup::None,
                 missed: 0,
             };
@@ -2200,6 +2237,80 @@ mod tests {
         st.presence_mode = gelabber_client::ModeState::default();
         assert!(!notifier.pass(&st, without(Kind::Dm, false, 4)).sound);
         assert_eq!(fake.shown.lock().len(), 2);
+    }
+
+    /// GEL-280: the start of an event is a system notification that opens
+    /// its voice channel, a cancelled one opens the overview; a quiet one
+    /// shows none, and neither does one that came in "Nicht stören".
+    #[test]
+    fn news_of_an_event_notifies_and_opens_its_channel() {
+        use gelabber_client::{EventNews, EventNotice};
+
+        let (mut notifier, fake) = notifier();
+        let me = Uuid::new_v4();
+        let (server, channel) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        let tell = |st: &mut State, k: EventNews, q: bool| {
+            let id = Uuid::new_v4();
+            st.event_notices.push(EventNotice {
+                id,
+                k,
+                event: Uuid::new_v4(),
+                server,
+                channel,
+                title: "Spieleabend".into(),
+                server_name: "Runde".into(),
+                voice: "Lounge".into(),
+                starts_at: Utc::now(),
+                at: Utc::now(),
+                q,
+            });
+            format!("gelabber:{me}:event:{id}")
+        };
+        let target = |notifier: &Notifier, tag: &str| {
+            let (_, path) = notifier.targets.get(tag).cloned().unwrap();
+            path
+        };
+        let tag = tell(&mut st, EventNews::Started, false);
+        assert!(notifier.pass(&st, without(Kind::Dm, false, 0)).sound);
+        let shown = fake.shown.lock().last().cloned().unwrap();
+        assert_eq!(shown.title, "Spieleabend beginnt");
+        assert_eq!(shown.body, "Lounge · Runde");
+        assert_eq!(target(&notifier, &tag), format!("/s/{server}/c/{channel}"));
+
+        let tag = tell(&mut st, EventNews::Cancelled, false);
+        notifier.pass(&st, without(Kind::Dm, false, 1));
+        let shown = fake.shown.lock().last().cloned().unwrap();
+        assert_eq!(shown.title, "Spieleabend wurde abgesagt");
+        assert_eq!(target(&notifier, &tag), format!("/s/{server}"));
+
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
+        tell(&mut st, EventNews::Moved, false);
+        notifier.pass(&st, without(Kind::Dm, false, 2));
+        let shown = fake.shown.lock().last().cloned().unwrap();
+        assert_eq!(shown.title, "Ein Event wurde verschoben");
+        assert_eq!(shown.body, "");
+        assert_eq!(fake.shown.lock().len(), 3);
+
+        // In front only the cue, with the popup.
+        tell(&mut st, EventNews::Started, false);
+        assert!(notifier.pass(&st, without(Kind::Dm, true, 3)).sound);
+        tell(&mut st, EventNews::Started, true);
+        assert!(!notifier.pass(&st, without(Kind::Dm, false, 4)).sound);
+        tell(&mut st, EventNews::Started, false);
+        assert!(!notifier.pass(&st, without(Kind::Server, false, 5)).sound);
+        st.presence_mode = gelabber_client::ModeState {
+            mode: gelabber_client::PresenceMode::Dnd,
+            until: None,
+        };
+        tell(&mut st, EventNews::Started, false);
+        assert!(!notifier.pass(&st, without(Kind::Dm, false, 6)).sound);
+        st.presence_mode = gelabber_client::ModeState::default();
+        assert!(!notifier.pass(&st, without(Kind::Dm, false, 7)).sound);
+        assert_eq!(fake.shown.lock().len(), 3);
     }
 
     /// The server "Runde" with the voice channel "Lounge" I may join, and

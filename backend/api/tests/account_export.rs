@@ -1960,3 +1960,56 @@ async fn the_archive_lists_the_groups_the_person_never_wrote_in(pool: PgPool) {
     assert_eq!(file["channel"]["members"], json!([]));
     assert_eq!(file["messages"].as_array().unwrap().len(), 1, "{file}");
 }
+
+/// GEL-280: `events.json` has the events the person planned and those they
+/// are going to; without any there is no file.
+#[sqlx::test]
+async fn the_archive_holds_the_events(pool: PgPool) {
+    let state = without_worker(pool.clone());
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut lena = signed_up(&state, "lena@example.com", "Lena").await;
+    let server = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Modellbau-Keller" })),
+        )
+        .await;
+    let server = id_of(&server.body);
+    let voice = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/channels"),
+            Some(json!({ "name": "Werkbank", "kind": "voice" })),
+        )
+        .await;
+    let event = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/events"),
+            Some(json!({
+                "title": "Basteln",
+                "channel_id": id_of(&voice.body),
+                "starts_at": chrono::Utc::now() + chrono::TimeDelta::hours(1),
+            })),
+        )
+        .await;
+    assert_eq!(event.status, StatusCode::CREATED, "{}", event.body);
+    let event = id_of(&event.body);
+    let going = ada
+        .send(Method::PUT, &format!("/api/events/{event}/going"), None)
+        .await;
+    assert_eq!(going.status, StatusCode::OK, "{}", going.body);
+
+    request_parts(&mut ada, json!({ "account": true })).await;
+    assert_eq!(built(&state, uuid(ada.user_id())).await, "ready");
+    let events = json_entry(&download(&mut ada).await, "events.json");
+    assert_eq!(events["created"][0]["id"], event.as_str());
+    assert_eq!(events["created"][0]["server_name"], "Modellbau-Keller");
+    assert_eq!(events["going"][0]["title"], "Basteln");
+    assert!(events["going"][0]["marked_at"].is_string());
+
+    request_parts(&mut lena, json!({ "account": true })).await;
+    assert_eq!(built(&state, uuid(lena.user_id())).await, "ready");
+    assert!(!download(&mut lena).await.contains_key("events.json"));
+}
