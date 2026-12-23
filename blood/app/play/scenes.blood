@@ -12,9 +12,10 @@ pub enum Step {
 }
 
 /// The screens of `tools/shot`. Each starts from the same small world.
-pub const SCENES: [str; 17] = [
+pub const SCENES: [str; 21] = [
     "sign-in", "sign-in-wrong", "register", "no-server", "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete"
     "picture", "new-server", "new-room", "account", "offline"
+    "call-empty", "call-before", "call", "call-elsewhere"
 ]
 
 /// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
@@ -26,6 +27,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
+    if name.starts_with("call") && name != "call-empty" {
+        s.fake.sit(s.mira, s.lounge, model.Call.State {})
+        s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
+        s.fake.sit(s.fake.people[3].user.id, s.lounge, model.Call.State { muted: true })
+    }
     let steps: Vec<Step> = match name {
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
         "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]
@@ -45,6 +51,22 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let phone = b.width < 720
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), b)
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
+    if name.starts_with("call") {
+        // The phone has opened a text channel above.
+        if phone { p.press("Zurück") }
+        p.press("Wohnzimmer")
+    }
+    if name == "call" || name == "call-elsewhere" {
+        p.press("Beitreten")
+        p.press("Mikrofon ausschalten")
+        p.fake.speaks(s.mira, true)
+        p.settle()
+        p.wait(1000)
+        if name == "call-elsewhere" {
+            if phone { p.press("Zurück") }
+            p.press("allgemein")
+        }
+    }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
     if name == "offline" {
         p.fake.cut(false)

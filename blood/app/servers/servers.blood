@@ -29,7 +29,6 @@ pub struct State {
 pub enum Msg {
     Open(model.Id<model.Server>)
     Room(model.Id<model.Room>)
-    Voice
     People
     New(Form)
     Kind(model.RoomKind)
@@ -51,7 +50,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.open_server(id)
         }
         .Room(id) => c.open_room(id)
-        .Voice => c.say(c.t(lang.servers.VOICE_LATER))
         .People => {
             match c.shape {
                 .Phone => c.pane = .People

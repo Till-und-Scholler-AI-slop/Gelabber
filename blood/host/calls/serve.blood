@@ -114,7 +114,8 @@ priv fn answer(target: str, mut desk: Desk, mut calls: media.edge.Calls, args: A
         "/join" => {
             desk.seats += 1
             let s = model.Seat { id: model.Id<model.Seat> { n: desk.seats }, room: model.Id<model.Room> { n: asked(target, "room") ?? 1 }, user: model.Id<model.User> { n: desk.seats } }
-            let join = calls.join(s, rights) ?? return ("", [])
+            let _ = calls.renew() ?? return ("", [])
+            let join = calls.door().join(s, rights, std.sys.Clock.now())
             json(std.json.encode(Given { seat: desk.seats, join }))
         }
         "/change" => {

@@ -9,6 +9,9 @@ pub struct Sample {
     sofa: model.Id<model.Server>
     general: model.Id<model.Room>
     plans: model.Id<model.Room>
+    /// Voice channels.
+    lounge: model.Id<model.Room>
+    kitchen: model.Id<model.Room>
 }
 
 const MINUTE: i64 = 60_000
@@ -27,12 +30,12 @@ pub fn sample() -> Sample {
     let general = f.add_room(sofa, .Text, "allgemein")
     let plans = f.add_room(sofa, .Text, "pläne")
     let _ = f.add_room(sofa, .Text, "fotos-vom-letzten-ausflug-ans-meer")
-    let _ = f.add_room(sofa, .Voice, "Wohnzimmer")
-    let _ = f.add_room(sofa, .Voice, "Küche")
+    let lounge = f.add_room(sofa, .Voice, "Wohnzimmer")
+    let kitchen = f.add_room(sofa, .Voice, "Küche")
     f.me = .Some(rafi)
     talk(mut f, general, rafi, mira, till, ada)
     f.now_ms = NOW
-    Sample { fake: move f, rafi, mira, till, sofa, general, plans }
+    Sample { fake: move f, rafi, mira, till, sofa, general, plans, lounge, kitchen }
 }
 
 fn talk(mut f: app.fake.Fake, room: model.Id<model.Room>, rafi: model.Id<model.User>, mira: model.Id<model.User>, till: model.Id<model.User>, ada: model.Id<model.User>) {

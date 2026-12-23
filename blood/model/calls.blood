@@ -22,6 +22,8 @@ pub struct Seat {
 pub struct Call.Rights {
     hear: bool = true
     speak: bool = true
+    /// Talk without holding a key. Only the client can see to it.
+    open_mic: bool = true
     camera: bool = true
     live: bool = true
 }
@@ -53,9 +55,15 @@ pub enum Call.Why {
     Outdated
     /// The server stops.
     Closing
+    /// The person went on with the call on another device.
+    Elsewhere
+    /// A moderator ended it.
+    Moderator
+    /// The device goes to another call.
+    Moved
 }
 
-/// What happens in calls, for everybody outside them.
+/// What the call engine tells the main server.
 @derive(Eq, Show, std.Json)
 pub enum Call.News {
     Joined(Seat)
@@ -72,3 +80,43 @@ pub struct Call.State {
     camera: bool = false
     live: bool = false
 }
+
+/// Somebody in a call, as everybody knows them who sees the room.
+@derive(Eq, Show, std.Json)
+pub struct Call.Sitter { seat: Seat, state: Call.State = Call.State {} }
+
+/// A running call from outside. Nobody sits in a call that is over.
+@derive(Eq, Show, std.Json)
+pub struct Call {
+    room: Id<Room>
+    /// Since the first person came. It starts anew once everybody has left.
+    since_ms: i64
+    sitters: Vec<Call.Sitter> = []
+}
+
+/// Calls of one person on all their devices.
+pub const CALLS_OF_ONE_MOST: u64 = 8
+
+@derive(Eq, Show, std.Json)
+pub enum Call.Command {
+    /// Asks for a seat. It replaces `leaving`, a seat this device had before. With `alone` it ends
+    /// the calls on all other devices of the person.
+    Join { room: Id<Room>, leaving: Option<Id<Seat>>, alone: bool }
+    Leave { seat: Id<Seat> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Call.Reply { Seat { seat: Seat, rights: Call.Rights, join: Call.Join } }
+
+@derive(Eq, Show, std.Json)
+pub enum Call.Event {
+    /// All there is to know about the call in a room.
+    Now(Call)
+    /// Somebody sat down, or changed.
+    Sits(Call.Sitter)
+    /// The call is over when the last one is gone.
+    Rose { seat: Seat, why: Call.Why }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Call.Start { calls: Vec<Call> = [] }

@@ -3,6 +3,8 @@ namespace app.shell
 pub fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "app", is: kit.Style { row: true, w: .Fill, h: .Fill, bg: .Bg, ink: .Text, text: .Body } }
     kit.Look { name: "app-out", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg, ink: .Text, text: .Body } }
+    kit.Look { name: "frame", is: kit.Style { w: .Fill, h: .Fill } }
+    kit.Look { name: "frame-page", is: kit.Style { row: true, w: .Fill, h: .Fill } }
     kit.Look { name: "lists", is: kit.Style { row: true, w: .Px(304), h: .Fill } }
     kit.Look { name: "lists-phone", is: kit.Style { row: true, w: .Fill, h: .Fill } }
     kit.Look { name: "rooms-pane", is: kit.Style { w: .Fill, h: .Fill, bg: .Panel } }

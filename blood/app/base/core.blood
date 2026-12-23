@@ -35,6 +35,8 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    /// Applied to `Core.calls` already.
+    Call(CallTold)
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
     SignedOut
@@ -65,6 +67,7 @@ pub struct Core {
     rooms: Vec<model.Room> = []
     members: Map<model.Id<model.Server>, Vec<model.Id<model.User>>> = Map.new()
     histories: Map<model.Id<model.Room>, History> = Map.new()
+    calls: Calls = Calls {}
 
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
@@ -171,7 +174,8 @@ fn Core.show(mut c: Core, id: model.Id<model.Room>) {
     if c.room_at(id) is .Some(r) && r.server is .Some(s) {
         c.server = .Some(s)
         c.save("server", "${s.n}")
-        c.save("room.${s.n}", "${id.n}")
+        // Coming back to a server opens a conversation, not the page of a call.
+        if r.kind is .Text { c.save("room.${s.n}", "${id.n}") }
     }
     if c.room == .Some(id) { return }
     c.room = .Some(id)
@@ -200,6 +204,10 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
+        .Call(t) => {
+            c.calls.hear(t)
+            c.news.push(.Call(move t))
+        }
     }
     for h in heard { c.take(h.clone()) }
 }
@@ -234,6 +242,7 @@ pub fn Core.forget(mut c: Core) {
     c.rooms = []
     c.members = Map.new()
     c.histories = Map.new()
+    c.calls = Calls {}
     c.server = .None
     c.room = .None
     c.pane = .Rooms
@@ -252,6 +261,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.rooms = s.servers.rooms.clone()
     c.members = Map.new()
     for m in s.servers.members { c.members.insert(m.server, m.people.clone()) }
+    c.calls.running = s.calls.calls.clone()
     // The open conversation stays readable until its newest page is here; the others load anew.
     let open = Map.new<model.Id<model.Room>, History>()
     if c.room is .Some(r) && c.histories.remove(r) is .Some(h) {
@@ -284,6 +294,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Server(.Room(r)) => c.put_room(r)
         .Server(.RoomGone(id)) => {
             c.rooms.retain { r => r.id != id }
+            c.calls.running.retain { x => x.room != id }
             let _ = c.histories.remove(id)
             if c.room == .Some(id) {
                 c.room = .None
@@ -310,6 +321,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
+        .Call(x) => c.calls.apply(x)
     }
 }
 

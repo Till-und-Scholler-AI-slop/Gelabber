@@ -8,7 +8,7 @@ namespace calls
 pub struct Args {
     http: u16 = 24_480
     udp: u16 = 24_433
-    web: str = ".out/web"
+    web: str = ".out/calls-web"
     people: u64 = 25
     talking: u64 = 3
     /// How many show a screen in 1080p that everybody watches.

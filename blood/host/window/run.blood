@@ -23,18 +23,22 @@ pub struct Bells {
     news: host.net.Bell
     /// Orders for the live connection.
     line: host.net.Bell
+    /// Orders for the call.
+    call: host.net.Bell
 }
 
 pub fn Bells.new() -> Bells needs { host.net.Pipes } fails { std.os.Errno } {
     let news = host.net.Bell.new()?
     let line = host.net.Bell.new()?
-    Bells { news, line }
+    let call = host.net.Bell.new()?
+    Bells { news, line, call }
 }
 
 /// Everything behind the window, until `hang_up`. Requests that are on their way then are waited for.
-pub fn network(at: host.net.Place, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, bells: Bells) needs { host.net.Reach, std.tasks.Tasks } {
+pub fn network(at: host.net.Place, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, bells: Bells) needs { host.call.Machine, std.tasks.Tasks } {
     scope {
         let talk = fork { host.net.hold_line(at, line, bells.line, news, bells.news) }
+        let voice = fork { host.call.hold(at, call, told, host.call.Bells { orders: bells.call, news: bells.news }) }
         // So many requests can be on their way at the same time.
         let a = fork { host.net.fetch(at, orders, news, bells.news) }
         let b = fork { host.net.fetch(at, orders, news, bells.news) }
@@ -42,19 +46,22 @@ pub fn network(at: host.net.Place, orders: std.sync.Channel<host.net.Order>, lin
         std.tasks.Task.join_ok(move a)
         std.tasks.Task.join_ok(move b)
         std.tasks.Task.join_ok(move talk)
+        std.tasks.Task.join_ok(move voice)
     }
 }
 
-pub fn hang_up(orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, bells: Bells) needs { host.net.Pipes } {
+pub fn hang_up(orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, call: std.sync.Channel<host.call.Order>, bells: Bells) needs { host.net.Pipes } {
     std.sync.Channel.close(orders)
     std.sync.Channel.close(line)
+    std.sync.Channel.close(call)
     bells.line.ring()
+    bells.call.ring()
 }
 
 fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
 
 /// Waits for the next thing to happen, a key or news, and deals with it. False when the window is closed.
-pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, bells: Bells) -> bool needs { ui.WindowHost, System, host.net.Pipes, std.sys.Clock } {
+pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, bells: Bells) -> bool needs { ui.WindowHost, System, host.net.Pipes, std.sys.Clock } {
     let handle = r.window_handle(ui.app.MAIN)
     if handle != 0 && !c.shown {
         c.shown = true
@@ -81,6 +88,11 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, ord
                         let .Ok(n) = move got else { break }
                         c.hear(move n, now_ms())
                     }
+                    while true {
+                        let got = told.try_recv()
+                        let .Ok(n) = move got else { break }
+                        c.hear_call(move n, now_ms())
+                    }
                 }
                 c.on(move m, now_ms(), mut cmds)
             }
@@ -94,6 +106,11 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, ord
     if !said.is_empty() {
         for o in move said { let _ = line.try_send(move o) }
         bells.line.ring()
+    }
+    let called = std.mem.replace(mut c.call, [])
+    if !called.is_empty() {
+        for o in move called { let _ = call.try_send(move o) }
+        bells.call.ring()
     }
     let fresh = false
     let _ = r.with_window(ui.app.MAIN) { mut win => { fresh = c.dress(mut win) } }

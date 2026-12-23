@@ -41,6 +41,14 @@ pub fn need(w: World, who: Actor, what: What, place: Place) fails { model.Refusa
     if !may(w, who.user, what, place) { fail .Forbidden }
 }
 
+/// What somebody may do in the call of a room. A refusal says why they may not be in it.
+pub fn seat_rights(w: World, who: model.Id<model.User>, room: model.Id<model.Room>, _now_ms: i64) -> model.Call.Rights fails { model.Refusal } {
+    let .Some(r) = w.rooms.get_view(room) else { fail .Missing }
+    if !may(w, who, .See, .Room(room)) { fail .Missing }
+    if !(r.kind is .Voice) { fail .Denied(.WrongRoom) }
+    model.Call.Rights {}
+}
+
 priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
     match audience {
         .User(id) => who == id

@@ -31,12 +31,13 @@ pub enum Do {
 }
 
 /// What the person at the screen should notice.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Eq, Show, std.Json)
 pub enum Event {
     Joined { seat: u16 }
-    /// Somebody came or changed; see `Engine.people`.
-    Changed { seat: u16 }
+    /// Somebody else came or changed.
+    Changed { person: media.wire.Person }
     Gone { seat: u16 }
+    /// Also with the own seat.
     Speaks { seat: u16, on: bool }
     Rights(model.Call.Rights)
     /// The connection broke, and the engine tries to get it back.
@@ -329,7 +330,7 @@ fn Engine.meets(mut e: Engine, p: media.wire.Person) needs { opus.Native } {
     if !known { e.people.push(p.clone()) }
     if p.camera is .None { e.blank(p.seat, .Camera) }
     if p.live is .None { e.blank(p.seat, .Live) }
-    e.todo.push(.Tell(.Changed { seat: p.seat }))
+    e.todo.push(.Tell(.Changed { person: p.clone() }))
 }
 
 fn Engine.misses(mut e: Engine, seat: u16) needs { opus.Native } {

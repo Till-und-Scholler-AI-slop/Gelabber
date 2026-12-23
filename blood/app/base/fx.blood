@@ -18,6 +18,7 @@ pub enum Input {
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
     Progress { tag: str, sent: i64 }
+    Call(CallTold)
 }
 
 /// Everything a host knows when the client starts.
@@ -70,4 +71,5 @@ pub enum Fx {
     /// Puts the cursor into the first text field of several lines.
     Write
     Reload
+    Call(CallOrder)
 }

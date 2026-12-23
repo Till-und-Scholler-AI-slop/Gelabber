@@ -7,8 +7,12 @@ Package {
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "app.play", caps: [.Clock] }
         Dep { name: "host.desk", caps: [.Clock], allow_ffi: true }
+        Dep { name: "host.call", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "host.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "host.window", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "media.host" }
+        Dep { name: "opus", allow_ffi: true }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }
     ]

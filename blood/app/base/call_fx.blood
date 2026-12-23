@@ -1,0 +1,41 @@
+/// What goes between the client and the call engine of its host. The engine, its connections and its
+/// devices belong to the host; the client says what the person wants and hears what happened.
+namespace app.base
+
+/// Something the host should do with its call. There is at most one, and without one the host skips
+/// all but `Join`.
+@derive(Eq, Show, std.Json)
+pub enum CallOrder {
+    /// Opens the devices and joins, after ending the call before.
+    Join { join: model.Call.Join, muted: bool, deafened: bool }
+    Leave
+    Set { muted: bool, deafened: bool }
+}
+
+/// What the host tells of its call. After `Leave`, or a new `Join`, it tells nothing more of the
+/// old one.
+@derive(Eq, Show, std.Json)
+pub enum CallTold {
+    /// We are in, also after a broken connection. `seat` is our number among the seats of this call.
+    Joined { seat: u16 }
+    /// Somebody else came or changed.
+    Changed { person: media.wire.Person }
+    Gone { seat: u16 }
+    Speaks { seat: u16, on: bool }
+    Rights { rights: model.Call.Rights }
+    /// The connection broke. The engine tries to get it back.
+    Broken
+    Ended { why: model.Call.Why }
+    Trouble { what: CallPart, why: str }
+}
+
+/// The part of a call that does not work, while the rest goes on.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallPart {
+    Microphone
+    /// The loudspeaker, and with it the microphone.
+    Sound
+    Pictures
+    /// The engine itself did not start.
+    Engine
+}

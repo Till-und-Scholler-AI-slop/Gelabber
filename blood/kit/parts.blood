@@ -2,25 +2,30 @@
 namespace kit
 
 @derive(Copy, Eq, Show)
-pub enum Tone { Main, Quiet, Bare, Danger }
+pub enum Tone {
+    Main, Quiet, Bare, Danger
+    /// A control that is switched off, such as a muted microphone.
+    Off
+}
 
 /// A button. With `icon` alone it is square and `label` is what a screen reader says and the tooltip
-/// shows. `flags` takes `view.DISABLED`, `view.BUSY`, `view.SELECTED`, `view.SENDS`.
-pub struct Button { label: str, tone: Tone = .Quiet, icon: str = "", words: bool = true, wide: bool = false, small: bool = false, flags: u32 = 0, key: u64 = 0 }
+/// shows. `word` is what stands there when the label is too long for it. `flags` takes `view.DISABLED`, `view.BUSY`, `view.SELECTED`, `view.SENDS`.
+pub struct Button { label: str, tone: Tone = .Quiet, icon: str = "", words: bool = true, word: str = "", wide: bool = false, small: bool = false, flags: u32 = 0, key: u64 = 0 }
 
 pub fn button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, move msg: Msg) {
-    let look = if !p.words { match p.tone { .Main => "icon-button-main", _ => if p.small { "icon-button-sm" } else { "icon-button" } } } else {
+    let look = if !p.words { match p.tone { .Main => "icon-button-main", .Danger => "icon-button-danger", .Off => "icon-button-off", _ => if p.small { "icon-button-sm" } else { "icon-button" } } } else {
         match p.tone {
             .Main => if p.wide { "main-wide" } else { "main" }
             .Quiet => if p.wide { "quiet-wide" } else if p.small { "quiet-sm" } else { "quiet" }
             .Bare => if p.small { "bare-sm" } else { "bare" }
             .Danger => if p.wide { "danger-wide" } else { "danger" }
+            .Off => "off"
         }
     }
     let on = b.on(.Press, move msg)
-    b.enter(view.Node { kind: .Button, look: look.clone(), key: p.key, flags: p.flags, label: if p.words { "" } else { p.label.clone() }, on: [on] })
+    b.enter(view.Node { kind: .Button, look: look.clone(), key: p.key, flags: p.flags, label: if p.words && p.word.is_empty() { "" } else { p.label.clone() }, on: [on] })
     if !p.icon.is_empty() { icon(mut b, p.icon, if p.small || p.words { 16 } else { 20 }) }
-    if p.words { b.run(p.label) }
+    if p.words { b.run(if p.word.is_empty() { p.label } else { p.word }) }
     b.leave()
 }
 
@@ -87,11 +92,13 @@ pub fn menu_item<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, label: st
 
 /// The first letter of a name on the colour that the id picks. Sizes other than 32 come from `size`.
 pub fn avatar<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, id: i64, size: u32) {
-    let n = (view.mix(id.to_u64(), 7) % 8) + 1
-    b.enter(view.Node { kind: .Col, look: "avatar-$n", w: size, h: size, flags: view.QUIET })
-    b.run(initial(name))
+    b.enter(view.Node { kind: .Col, look: "avatar-${tint(id)}", w: size, h: size, flags: view.QUIET })
+    if size >= 64 { b.words(.Para, "avatar-large", initial(name)) } else if size <= 24 { b.words(.Para, "avatar-small", initial(name)) } else { b.run(initial(name)) }
     b.leave()
 }
+
+/// Which of the eight tile colours belongs to an id, from 1.
+pub fn tint(id: i64) -> u64 { (view.mix(id.to_u64(), 7) % 8) + 1 }
 
 pub fn initial(name: str) -> str {
     let s = name.trim()

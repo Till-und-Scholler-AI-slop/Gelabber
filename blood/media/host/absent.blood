@@ -1,0 +1,35 @@
+/// The machine without a host for calls. Whoever joins there hears nothing and is told why.
+namespace media.host
+
+pub layer Absent: Devices {
+    fn list() -> Vec<Device> fails { Trouble } { [] }
+    fn sound_open(_c: SoundConfig) -> u32 fails { Trouble } { fail .Unsupported }
+    fn sound_write(_sound: u32, _pcm: [f32]) -> u64 fails { Trouble } { fail .Unsupported }
+    fn sound_read(_sound: u32, mut _pcm: [f32]) -> u64 fails { Trouble } { fail .Unsupported }
+    fn sound_wait(_sound: u32, _readable: u32, _writable: u32, _timeout_ms: u32) -> bool fails { Trouble } { fail .Unsupported }
+    fn sound_stats(_sound: u32) -> SoundStats fails { Trouble } { fail .Unsupported }
+    fn sound_close(_sound: u32) {}
+    fn frame_new(_width: u32, _height: u32, _format: PixelFormat) -> u32 fails { Trouble } { fail .Unsupported }
+    fn frame_pattern(_frame: u32, _step: u32) fails { Trouble } { fail .Unsupported }
+    fn frame_pixel(_frame: u32, _x: u32, _y: u32) -> u32 fails { Trouble } { fail .Unsupported }
+    fn frame_size(_frame: u32) -> (u32, u32) fails { Trouble } { fail .Unsupported }
+    fn frame_native(_frame: u32) -> u64 { 0 }
+    fn frame_drop(_frame: u32) {}
+    fn frames_alive() -> u32 { 0 }
+    fn encoder_open(_c: VideoConfig) -> u32 fails { Trouble } { fail .Unsupported }
+    fn encoder_push(_encoder: u32, _frame: u32, _pts_us: i64, _key: bool) fails { Trouble } { fail .Unsupported }
+    fn encoder_next(_encoder: u32, mut _out: [u8], _timeout_ms: u32) -> Option<Packet> fails { Trouble } { fail .Unsupported }
+    fn encoder_bitrate(_encoder: u32, _bits_per_second: u32) fails { Trouble } { fail .Unsupported }
+    fn encoder_close(_encoder: u32) {}
+    fn decoder_open(_codec: VideoCodec, _format: PixelFormat) -> u32 fails { Trouble } { fail .Unsupported }
+    fn decoder_push(_decoder: u32, _data: [u8], _pts_us: i64) fails { Trouble } { fail .Unsupported }
+    fn decoder_next(_decoder: u32, _timeout_ms: u32) -> Option<Picture> fails { Trouble } { fail .Unsupported }
+    fn decoder_close(_decoder: u32) {}
+    fn screen_allowed() -> bool { false }
+    fn screen_sources(_own: bool) -> Vec<Source> fails { Trouble } { fail .Unsupported }
+    fn capture_open(_c: CaptureConfig) -> u32 fails { Trouble } { fail .Unsupported }
+    fn capture_next(_screen: u32, _timeout_ms: u32) -> Option<Picture> fails { Trouble } { fail .Unsupported }
+    fn capture_sound(_screen: u32, mut _stereo: [f32]) -> u64 fails { Trouble } { fail .Unsupported }
+    fn capture_stats(_screen: u32) -> CaptureStats fails { Trouble } { fail .Unsupported }
+    fn capture_close(_screen: u32) {}
+}

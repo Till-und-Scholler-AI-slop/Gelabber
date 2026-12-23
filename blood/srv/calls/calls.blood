@@ -1,0 +1,42 @@
+/// Calls: who gets a seat, and what the others hear of it.
+namespace srv.calls
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Call.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Join { room, leaving, alone } => .Yes(.Call(join(mut w, who, room, leaving, alone)?))
+        .Leave { seat } => {
+            // Leaving twice is no fault.
+            if w.sitting(seat) is .Some(s) && s.seat.user == who.user { w.take_seat(seat, .Left) }
+            .Yes(.Done)
+        }
+    }
+}
+
+/// The calls this person sees.
+pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Call.Start {
+    model.Call.Start { calls: [c.clone() for c in w.calls() if srv.live.may(w, who.user, .See, .Room(c.room))] }
+}
+
+/// What the media thread told since the last time.
+pub fn hear(mut w: srv.live.World, n: model.Call.News) needs { std.sys.Clock } { w.call_news(n, srv.live.now_ms()) }
+
+/// Once a second. A timeout ends and begins without any command.
+pub fn beat(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    w.forget_promises(now)
+    w.review_seats(now)
+}
+
+priv fn join(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, leaving: Option<model.Id<model.Seat>>, alone: bool) -> model.Call.Reply needs { std.sys.Clock } fails { model.Refusal } {
+    let now = srv.live.now_ms()
+    let rights = srv.live.seat_rights(w, who.user, room, now)?
+    let others: u64 = 0
+    for s in w.sittings_of(who.user) {
+        if leaving == .Some(s.seat.id) { w.take_seat(s.seat.id, .Moved) } else if alone { w.take_seat(s.seat.id, .Elsewhere) } else { others += 1 }
+    }
+    if others >= model.CALLS_OF_ONE_MOST { fail .Denied(.TooMany) }
+    let .Some(door) = w.seats.door else { fail .Broken }
+    let seat = model.Seat { id: w.new_id(), room, user: who.user }
+    let pass = door.join(seat, rights, std.sys.Clock.now())
+    w.give_seat(srv.live.Sitting { seat: seat.clone(), sign_in: who.sign_in, rights, asked_ms: now, active_ms: now })
+    .Seat { seat, rights, join: pass }
+}

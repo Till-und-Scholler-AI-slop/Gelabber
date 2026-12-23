@@ -70,7 +70,8 @@ const DO = {
   Decode: (a, data) => tile(a.seat, a.source).decode(a, data),
   Blank({ seat, source }) { tiles.get(`${seat} ${source}`)?.shut(); tell("Blank", { seat, source }); },
   Tell({ event }) {
-    const [name, fields] = Object.entries(event)[0];
+    // An event without fields is only its name.
+    const [name, fields] = typeof event === "string" ? [event, {}] : Object.entries(event)[0];
     if (name === "Ended") end();
     // The server has ended what is not allowed any more; the devices have to go dark too.
     if (name === "Rights") { const r = fields[0]; if (!r.camera) drop("Camera"); if (!r.live) drop("Live"); }

@@ -369,3 +369,38 @@ test "a part of a file is what RFC 9110 says" {
     for odd in ["bytes=1-2,4-5", "bytes=x-2", "items=1-2", "bytes=5-2", "bytes=-", "bytes=1-x", ""] { assert range_of(odd, 10) is .None }
     for outside in ["bytes=10-", "bytes=10-12", "bytes=-0"] { assert range_of(outside, 10) is .Some((a, b)) && a == b }
 }
+
+test "a connection for the pictures and sound of a call leaves the loop with everything it has sent" (seed: u64) {
+    provide { Sims } {
+        std.sim.Env.seed(seed)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(Options { media: true, ..options() })?
+            defer e.close()
+            bad_network(0)
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let head = "GET /media HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: AQIDBAUGBwgJCgsMDQ4PEA==\r\n\r\n"
+            w.talk.write(head)
+            let got = ""
+            for _ in 0..400 {
+                w.pump()
+                e.turn(5)?
+                let guest = e.take_guest()
+                if move guest is .Some(g) {
+                    let (fd, bytes) = g.take()
+                    got = std.bytes.to_str(bytes.view_of()) ?? ""
+                    // Whoever took it can answer on it.
+                    let _ = try std.sys.Net.send(fd, std.bytes.of_str("HTTP/1.1 101 Switching Protocols\r\nContent-Length: 0\r\n\r\n"))
+                    std.sys.Net.close_quiet(move fd)
+                    break
+                }
+            }
+            assert got == head
+            for _ in 0..400 {
+                w.pump()
+                e.turn(5)?
+            }
+            assert w.talk.answer() is .Some(a) && a.status == 101
+        }
+    }
+}

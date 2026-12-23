@@ -19,6 +19,8 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme: dark ? 'dark' : 'light', locale: language, hasTouch: touch, ...(touch && browser.browserType() !== firefox ? { isMobile: true } : {}), timezoneId: 'Europe/Berlin', serviceWorkers: 'block' })
   const page = await context.newPage()
   page.problems = []
+  // No test opens a microphone or a loudspeaker.
+  await page.addInitScript(() => { globalThis.gelabberSynthetic = { voice: 440, hears: [440] } })
   page.on('pageerror', e => page.problems.push(String(e)))
   // WebKit reports the hint that keeps the composer above the keyboard in the other two as an error.
   const unknownHint = 'Viewport argument key "interactive-widget" not recognized and ignored.'

@@ -11,6 +11,9 @@ cp host/web/site/*.html host/web/site/*.js host/web/site/*.css .out/web/
 cp ../web/src/fonts/InterVariable-latin.woff2 .out/web/inter.woff2
 cp ../web/src/fonts/InterVariable-latin-ext.woff2 .out/web/inter-ext.woff2
 cp .out/host.web .out/web/app.wasm
+tools/web-calls.sh
+rm -rf .out/web/calls; mkdir .out/web/calls
+cp .out/calls-web/*.js .out/calls-web/calls.wasm .out/calls-web/noise.weights .out/web/calls/
 .out/tools.site .out/web
 chmod 644 .out/web/look.css
 if [ "${1:-}" = demo ]; then

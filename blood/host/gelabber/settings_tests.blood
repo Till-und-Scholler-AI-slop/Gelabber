@@ -13,3 +13,10 @@ test "a public address has to be one a browser keeps the session for" {
     }
     for bad in ["8080", "localhost:8080", ""] { assert (try read(.Some(bad.clone()), .None, .None, .None)) is .Err(w) && w.name == "GELABBER_ADDRESS" }
 }
+
+test "calls come in on the same port as everything else, from everywhere if the server is public" {
+    assert read(.None, .None, .None, .None)?.calls == std.sys.SocketAddr.parse("127.0.0.1:8080")?
+    assert read(.Some("127.0.0.1:9000"), .None, .Some("https://chat.example.org"), .None)?.calls == std.sys.SocketAddr.parse("0.0.0.0:9000")?
+    assert read(.None, .None, .None, .None, .Some("10.0.0.2:4433"))?.calls == std.sys.SocketAddr.parse("10.0.0.2:4433")?
+    assert (try read(.None, .None, .None, .None, .Some("4433"))) is .Err(w) && w.name == "GELABBER_CALLS"
+}

@@ -1,0 +1,179 @@
+namespace app.calls
+
+const AGAIN: str = "call-again"
+const CLOCK: str = "call-clock"
+/// So often a call that broke off is tried again before the person is asked.
+const TRIES_MOST: u32 = 6
+
+pub struct State {
+    /// The account sits in a call on another device, and the person has to say what they want.
+    asks: Option<model.Id<model.Room>> = .None
+    /// Why the last call or the last try ended, and in which room.
+    over: Option<Over> = .None
+    /// Attempts to come back into a call that broke off.
+    tries: u32 = 0
+    /// Where the call that broke off was.
+    lost: Option<model.Id<model.Room>> = .None
+    ticking: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Over { room: model.Id<model.Room>, text: str }
+
+@derive(Eq, Show)
+pub enum Msg {
+    Join(model.Id<model.Room>)
+    /// The answer to the question about the other devices.
+    Go { alone: bool }
+    Shut
+    Leave
+    Mute
+    Deafen
+    /// The page of our call.
+    Show
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match m {
+        .Join(room) => join(mut s, room, mut c)
+        .Go { alone } => {
+            let .Some(room) = std.mem.replace(mut s.asks, .None) else { return }
+            go(mut s, room, alone, mut c)
+        }
+        .Shut => s.asks = .None
+        .Leave => leave(mut s, mut c)
+        .Mute => {
+            // Who wants to be heard wants to hear, too.
+            if c.calls.silent() {
+                c.calls.muted = false
+                c.calls.deafened = false
+            } else { c.calls.muted = true }
+            set(mut c)
+        }
+        .Deafen => {
+            c.calls.deafened = !c.calls.deafened
+            set(mut c)
+        }
+        .Show => { if c.calls.place() is .Some(room) { c.open_room(room) } }
+    }
+}
+
+fn set(mut c: app.base.Core) {
+    c.save("muted", if c.calls.muted { "yes" } else { "no" })
+    c.save("deafened", if c.calls.deafened { "yes" } else { "no" })
+    if c.calls.here.is_some() { c.fx.push(.Call(.Set { muted: c.calls.silent(), deafened: c.calls.deafened })) }
+}
+
+/// Goes into the call of a room, or asks first what the other devices should do.
+pub fn join(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    if c.calls.place() == .Some(room) { return }
+    let mine: Option<model.Id<model.Seat>> = if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }
+    let away = false
+    for x in c.calls.sitting(c.me) { if mine != .Some(x.seat.id) { away = true } }
+    if away {
+        s.asks = .Some(room)
+        return
+    }
+    go(mut s, room, false, mut c)
+}
+
+fn go(mut s: State, room: model.Id<model.Room>, alone: bool, mut c: app.base.Core) {
+    s.over = .None
+    s.lost = .None
+    s.tries = 0
+    ask(room, alone, mut c)
+}
+
+fn ask(room: model.Id<model.Room>, alone: bool, mut c: app.base.Core) {
+    let leaving: Option<model.Id<model.Seat>> = if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }
+    c.calls.going = .Some(room)
+    c.ask(.Call(.Join { room, leaving, alone }))
+}
+
+fn leave(mut s: State, mut c: app.base.Core) {
+    s.lost = .None
+    c.calls.going = .None
+    let .Some(h) = std.mem.replace(mut c.calls.here, .None) else { return }
+    c.fx.push(.Call(.Leave))
+    // The engine says goodbye itself. This is for the case that it cannot reach the server.
+    c.ask(.Call(.Leave { seat: h.seat.id }))
+}
+
+/// Our call is over and we did not end it.
+fn end(mut s: State, why: model.Call.Why, mut c: app.base.Core) {
+    let .Some(h) = std.mem.replace(mut c.calls.here, .None) else { return }
+    c.fx.push(.Call(.Leave))
+    if c.calls.going.is_some() { return }
+    if why is .Lost | .Ticket | .Closing {
+        // The seat of a server that starts anew is gone, or the network was away for too long.
+        if s.tries < TRIES_MOST {
+            s.lost = .Some(h.seat.room)
+            c.calls.going = .Some(h.seat.room)
+            c.fx.push(.After { tag: AGAIN.clone(), ms: 500 << s.tries.to_i64() })
+            s.tries += 1
+            return
+        }
+    }
+    stop(mut s, h.seat.room, lang.calls.ended(c.language, why), mut c)
+}
+
+fn stop(mut s: State, room: model.Id<model.Room>, move text: str, mut c: app.base.Core) {
+    s.lost = .None
+    c.calls.going = .None
+    s.over = .Some(Over { room, text: text.clone() })
+    if c.room != .Some(room) { c.say(move text) }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started => {
+            c.calls.muted = c.kept("muted") == .Some("yes")
+            c.calls.deafened = c.kept("deafened") == .Some("yes")
+        }
+        .Yes { command: .Call(.Join { room, .. }), reply: .Call(.Seat { seat, rights, join }) } => {
+            if c.calls.going != .Some(room) {
+                // The person has left again, or gone on to another channel.
+                c.ask(.Call(.Leave { seat: seat.id }))
+                return
+            }
+            c.calls.going = .None
+            c.calls.here = .Some(app.base.Here { seat: seat.clone(), rights })
+            c.fx.push(.Call(.Join { join: join.clone(), muted: c.calls.silent(), deafened: c.calls.deafened }))
+        }
+        .No { command: .Call(.Join { room, .. }), refusal } => { if c.calls.going == .Some(room) { stop(mut s, room, refused(c, refusal), mut c) } }
+        .Call(.Joined { .. }) => {
+            s.tries = 0
+            s.lost = .None
+        }
+        .Call(.Ended { why }) => end(mut s, why, mut c)
+        // The engine may be cut off and not hear that somebody took our seat.
+        .Event(.Call(.Rose { seat, why })) => {
+            if c.calls.here is .Some(h) && h.seat.id == seat.id && why is .Elsewhere | .Moderator | .Removed { end(mut s, why, mut c) }
+        }
+        .Event(.Server(.RoomGone(room))) => { if c.calls.going == .Some(room) { c.calls.going = .None } }
+        .Timer { tag } => {
+            if tag == CLOCK { s.ticking = false }
+            if tag == AGAIN && s.lost is .Some(room) && c.calls.going == .Some(room) { ask(room, false, mut c) }
+        }
+        .SignedOut => {
+            s = State {}
+            c.fx.push(.Call(.Leave))
+        }
+        _ => {}
+    }
+    // The time in the bar goes on by the second.
+    if !s.ticking && c.calls.place().is_some() {
+        s.ticking = true
+        c.fx.push(.After { tag: CLOCK.clone(), ms: 1000 - c.now_ms % 1000 })
+    }
+}
+
+fn refused(c: app.base.Core, r: model.Refusal) -> str {
+    match r {
+        .Denied(.Lacks(.JoinVoice)) => c.t(lang.calls.NO_RIGHT)
+        .Denied(.RoomFull) => c.t(lang.calls.FULL)
+        .Denied(.TooMany) => c.t(lang.calls.TOO_MANY)
+        .Broken => c.t(lang.calls.NO_CALLS)
+        _ => lang.refusal(c.language, r)
+    }
+}

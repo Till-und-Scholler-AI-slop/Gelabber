@@ -14,6 +14,13 @@ pub struct Fake {
     rooms: Vec<model.Room> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
+    calls: Vec<model.Call> = []
+    /// The seat that the call engine of the client's host has a ticket for or sits on.
+    seat: Option<model.Seat> = .None
+    /// The call engine stays on its way until `let_in`.
+    hold_calls: bool = false
+    /// What a seat may do from the next join on.
+    rights: model.Call.Rights = model.Call.Rights {}
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
@@ -177,6 +184,10 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
             f.timers.push(Timer { tag: tag.clone(), at_ms: f.now_ms + ms })
         }
         .Upload { tag, file, path } => f.upload(tag, file, path)
+        .Call(o) => {
+            f.done.push(x.clone())
+            f.engine(o)
+        }
         _ => f.done.push(x.clone())
     }
 }
@@ -280,7 +291,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for id in f.members[i].people { if id != me { people.push(f.user(id)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, start: model.Start {
-        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members }
+        calls: model.Call.Start { calls: f.calls.clone() }, accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members }
     } })
 }
 
@@ -333,6 +344,21 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
                 return .Done
             }
             fail .Missing
+        }
+        .Call(.Join { room, leaving, alone }) => {
+            let known = false
+            for r in f.rooms { if r.id == room && r.kind is .Voice { known = true } }
+            if !known { fail .Missing }
+            for call in f.calls.clone() {
+                for s in call.sitters { if s.seat.user == me && (alone || leaving == .Some(s.seat.id)) { f.rise(s.seat, if alone { .Elsewhere } else { .Moved }) } }
+            }
+            let seat = model.Seat { id: model.Id<model.Seat> { n: f.id() }, room, user: me }
+            // The ticket names the seat, so that `engine` finds it.
+            .Call(.Seat { seat: seat.clone(), rights: f.rights, join: model.Call.Join { ticket: std.json.encode(seat), udp: 1, hashes: [], certificates: "" } })
+        }
+        .Call(.Leave { seat }) => {
+            for call in f.calls.clone() { for s in call.sitters { if s.seat.id == seat && s.seat.user == me { f.rise(s.seat, .Left) } } }
+            .Done
         }
         .Message(.Send { key, room, text, files }) => {
             let clean = model.Message.clean(text, files.len())?

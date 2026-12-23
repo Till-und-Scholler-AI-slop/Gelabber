@@ -7,6 +7,8 @@ pub struct Settings {
     public: str
     /// Empty: no web client, only the desktop client can connect.
     web: str
+    /// Where the sound and pictures of calls come in, over UDP.
+    calls: std.sys.SocketAddr
 }
 
 /// A setting that cannot work, with what to do about it.
@@ -14,7 +16,7 @@ pub struct Settings {
 pub struct Wrong { name: str, advice: str }
 
 /// `var` looks a name up in the environment.
-pub fn read(address: Option<str>, data: Option<str>, public: Option<str>, web: Option<str>) -> Settings fails { Wrong } {
+pub fn read(address: Option<str>, data: Option<str>, public: Option<str>, web: Option<str>, calls: Option<str> = .None) -> Settings fails { Wrong } {
     let text = address ?? "127.0.0.1:8080"
     let at = std.sys.SocketAddr.parse(text) catch { std.Malformed { .. } => fail Wrong { name: "GELABBER_ADDRESS", advice: "write an IP address and a port, such as 0.0.0.0:8080" } }
     let url = (public ?? "http://localhost:${at.port()}").clone()
@@ -24,5 +26,11 @@ pub fn read(address: Option<str>, data: Option<str>, public: Option<str>, web: O
     if !s.is_local() && !(url.starts_with("https://") && !url[8..].contains("/") && url.len() > 8) {
         fail Wrong { name: "GELABBER_PUBLIC", advice: "write the address people type, such as https://chat.example.org; plain http works only for localhost" }
     }
-    Settings { address: at, data: data.clone() ?? "data", public: url, web: web.clone() ?? "" }
+    // A proxy in front of the server brings no UDP, so clients have to reach it from everywhere.
+    let alone = at.text().starts_with("127.") || at.text().starts_with("[::1]")
+    let near = if s.is_local() || !alone { at } else { std.sys.SocketAddr.unspecified(at.port()) }
+    let udp = if calls is .Some(c) {
+        std.sys.SocketAddr.parse(c) catch { std.Malformed { .. } => fail Wrong { name: "GELABBER_CALLS", advice: "write an IP address and a UDP port, such as 0.0.0.0:8080" } }
+    } else { near }
+    Settings { calls: udp, address: at, data: data.clone() ?? "data", public: url, web: web.clone() ?? "" }
 }

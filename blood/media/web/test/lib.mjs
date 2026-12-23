@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
 export async function startServer(http) {
-  const child = spawn(`${root}/.out/calls`, ["serve", "--http", String(http), "--udp", String(http + 1), "--web", `${root}/.out/web`], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(`${root}/.out/calls`, ["serve", "--http", String(http), "--udp", String(http + 1), "--web", `${root}/.out/calls-web`], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((ready, no) => { child.stdout.once("data", ready); child.once("exit", () => no(new Error("calls serve did not start: tools/build.sh calls.main"))); });
   // A test that is stopped from outside takes the server with it.
   process.once("exit", () => child.kill());

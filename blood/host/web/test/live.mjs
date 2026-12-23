@@ -35,9 +35,12 @@ const step = async (what, run) => {
   console.log(`ok: ${what} (${Math.round(performance.now() - t)} ms)`)
 }
 
+const VOICES = { till: 440, rafi: 620 }
 async function person(name, language) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: language, colorScheme: 'dark', permissions: ['clipboard-read', 'clipboard-write'], serviceWorkers: 'block' })
   const page = await context.newPage()
+  // A voice out of numbers: no test opens a microphone or a loudspeaker.
+  await page.addInitScript(how => { globalThis.gelabberSynthetic = how }, { voice: VOICES[name], hears: Object.values(VOICES) })
   page.setDefaultTimeout(8000)
   page.on('pageerror', e => problems.push(`${name}: ${e}`))
   page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|WebSocket connection|status of 409/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
@@ -88,6 +91,39 @@ await step('create a channel', async () => {
   await control(till, 'Name des Kanals').fill('Neue Fotos')
   await press(till, 'Erstellen')
   await control(till, 'Nachricht an #neue-fotos').waitFor()
+  await press(rafi, 'neue-fotos')
+})
+/** Until `page` has heard the voice of `whom`, or for half a second has not. */
+const hears = async (page, whom, on = true) => {
+  for (let i = 0; i < 40; i++) {
+    const s = await page.evaluate(() => globalThis.gelabberCall?.state()), level = s?.seen.tones[VOICES[whom]] ?? []
+    if (on ? level.some(l => l > 0.15) : level.length > 1 && level.every(l => l < 0.02)) return s
+    await page.waitForTimeout(250)
+  }
+  throw Error(`${on ? 'does not hear' : 'still hears'} ${whom}`)
+}
+await step('a call: join, hear, mute, leave', async () => {
+  await press(till, 'Sprachkanal erstellen')
+  await control(till, 'Name des Kanals').fill('Küche')
+  await press(till, 'Erstellen')
+  await press(till, 'Küche')
+  await press(till, 'Beitreten')
+  await rafi.getByRole('listitem', { name: 'Till' }).first().waitFor()
+  await press(rafi, 'Küche')
+  await press(rafi, 'Join')
+  const { links } = await hears(rafi, 'till')
+  await hears(till, 'rafi')
+  assert.equal(links.Main, 'webtransport')
+  assert.equal(await till.getByRole('listitem', { name: 'Rafi, spricht' }).count(), 2)
+  await picture(till, 'call')
+  await press(rafi, 'Turn microphone off')
+  await till.getByRole('listitem', { name: 'Rafi, stumm' }).first().waitFor()
+  await hears(till, 'rafi', false)
+  await press(rafi, 'Leave')
+  await till.getByRole('listitem', { name: 'Rafi, stumm' }).first().waitFor({ state: 'detached' })
+  await press(till, 'Verlassen')
+  await till.getByText('Noch niemand hier').waitFor()
+  await press(till, 'neue-fotos')
   await press(rafi, 'neue-fotos')
 })
 await step('messages, edited and deleted', async () => {

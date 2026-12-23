@@ -44,6 +44,7 @@ pub struct World {
     people: Map<model.Id<model.User>, model.User>
     servers: Map<model.Id<model.Server>, Community>
     rooms: Map<model.Id<model.Room>, model.Room>
+    seats: Seats
     priv sessions: Vec<Session>
     priv texts: Tail<str>
     priv out: Vec<Out>
@@ -59,7 +60,7 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, kept_id: 0, touched: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), seats: Seats {}, sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w
@@ -84,12 +85,13 @@ pub fn World.job_done(mut w: World) -> Option<jobs.Done> { std.mem.replace(mut w
 
 /// Runs a command, a request or a clean-up as one: in the database, in memory and in what others
 /// hear, all of it happens or nothing.
-pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails E) -> T needs { sql.Db } fails { sql.Error, E } {
+pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails E) -> T needs { sql.Db, std.sys.Clock } fails { sql.Error, E } {
     let kept = false
     w.done = done.clone()
     defer { if !kept { forget(mut w) } }
     let out = store.whole<T>() { =>
         let got = work(mut w)?
+        if w.touched { w.review_seats(now_ms()) }
         if w.last_id != w.kept_id { store.keep_last_id(w.last_id)? }
         got
     }?
@@ -97,6 +99,7 @@ pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> 
     w.done = .None
     w.touched = false
     w.kept_id = w.last_id
+    settle_seats(mut w)
     deliver(mut w)
     out
 }
@@ -104,6 +107,7 @@ pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> 
 priv fn forget(mut w: World) needs { sql.Db } {
     w.done = .None
     w.told.clear()
+    w.seats.changes.clear()
     if !w.touched { return }
     let loaded: Option<()> = try load(mut w)
     // Rights would be guesses without it. The next start reads the database afresh.

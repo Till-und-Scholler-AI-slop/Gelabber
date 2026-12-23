@@ -82,6 +82,13 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
                 }
                 .Whole { head, end } => {
                     let r = request_of(e.peers[i].rx.view_range(at, at + have), head)
+                    if e.media && r.request.path == "/media" {
+                        let all = std.bytes.Bytes.with_capacity(have)
+                        all.push_bytes(e.peers[i].rx.view_range(at, at + have))
+                        e.peers[i].at += have
+                        e.peers[i].mode = .Guest(move all)
+                        return .Starved
+                    }
                     e.peers[i].at += end
                     e.peers[i].scan = 0
                     e.peers[i].keep = head.keep_alive && e.stop_at is .None
