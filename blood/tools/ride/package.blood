@@ -13,6 +13,8 @@ Package {
         Dep { name: "media.host" }
         Dep { name: "opus", allow_ffi: true }
         Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "host.system", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "model", caps: [.Clock] }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }
     ]

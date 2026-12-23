@@ -40,6 +40,8 @@ pub enum Command {
     Server(Server.Command)
     Message(Message.Command)
     Call(Call.Command)
+    Contact(Contact.Command)
+    Operator(Operator.Command)
     File(File.Command)
 }
 
@@ -49,6 +51,8 @@ pub enum Reply {
     Server(Server.Reply)
     Message(Message.Reply)
     Call(Call.Reply)
+    Contact(Contact.Reply)
+    Operator(Operator.Reply)
     File(File.Reply)
 }
 
@@ -58,6 +62,8 @@ pub enum Event {
     Server(Server.Event)
     Message(Message.Event)
     Call(Call.Event)
+    Contact(Contact.Event)
+    Operator(Operator.Event)
     File(File.Event)
 }
 
@@ -67,6 +73,9 @@ pub struct Start {
     accounts: Account.Start
     servers: Server.Start
     calls: Call.Start = Call.Start {}
+    contact: Contact.Start = Contact.Start {}
+    /// None for everybody who runs nothing here.
+    operator: Option<Operator.Start> = .None
 }
 
 /// Why the server did not do it. A client has a text for each.
@@ -89,7 +98,7 @@ pub enum Refusal {
 
 /// The input a refusal is about.
 @derive(Copy, Eq, Show, std.Json)
-pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key, Alt }
+pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key, Alt, Reason, End, Setting(Setting) }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Why { Empty, Short, Long, Letters, Taken, Common, Wrong }

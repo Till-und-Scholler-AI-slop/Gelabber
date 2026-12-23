@@ -354,6 +354,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             }
         }
         .Call(x) => c.calls.apply(x)
+        .Contact(_) | .Operator(_) => {}
     }
 }
 

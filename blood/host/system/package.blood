@@ -3,6 +3,7 @@
 Package {
     name: "host.system"
     deps: [
+        Dep { name: "model", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "svg", source: .Blood }
     ]

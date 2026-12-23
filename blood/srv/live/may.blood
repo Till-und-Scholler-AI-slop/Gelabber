@@ -51,6 +51,7 @@ pub fn seat_rights(w: World, who: model.Id<model.User>, room: model.Id<model.Roo
 
 priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
     match audience {
+        .Everyone => true
         .User(id) => who == id
         .Room(id) => may(w, who, .See, .Room(id))
         .Server(id) => may(w, who, .See, .Server(id))

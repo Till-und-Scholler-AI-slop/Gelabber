@@ -24,7 +24,8 @@ priv fn on_ready(mut e: Edge, i: u64, readable: bool) needs { sql.Db, jobs.Jobs,
 priv fn hungry(p: Peer) -> bool {
     match p.mode {
         .Head => p.tx.len() == p.sent
-        .Body(_) | .Upload { .. } | .Socket { .. } | .Lingering => true
+        .Socket { .. } => p.rests_until == 0
+        .Body(_) | .Upload { .. } | .Lingering => true
         _ => false
     }
 }
@@ -140,6 +141,7 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
         }
         .Socket { pinged } => {
             e.peers[i].mode = .Socket { pinged }
+            if e.peers[i].rests_until > 0 { return .Starved }
             match http.ws_decode_frame(e.peers[i].rx.view_range(at, at + have), TEXT_MOST) {
                 .Incomplete => .Starved
                 .TooLarge { .. } | .Malformed => .Broken
@@ -147,7 +149,10 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
                     e.peers[i].at += consumed
                     e.peers[i].until = e.now.ms + PING_MS
                     e.peers[i].mode = .Socket { pinged: false }
-                    frame_in(mut e, i, frame)
+                    let went = frame_in(mut e, i, frame)
+                    // Its client gets no further for now: the text stays where it is.
+                    if e.peers[i].rests_until > 0 { e.peers[i].at -= consumed }
+                    went
                 }
             }
         }
@@ -170,8 +175,13 @@ priv fn frame_in(mut e: Edge, i: u64, frame: http.WsFrame) -> Step needs { sql.D
         TEXT => {
             let got: Option<str> = try std.text.from_utf8_slice(frame.payload)
             let .Some(text) = got else { return .Broken }
-            e.app.hear(number(i, e.peers[i].gen), text)
-            .On
+            let wait = e.app.hear(number(i, e.peers[i].gen), text)
+            if wait == 0 { return .On }
+            e.peers[i].rests_until = e.now.ms + wait
+            e.peers[i].until = e.now.ms + wait + PING_MS
+            e.resting.push(number(i, e.peers[i].gen))
+            e.app.world.meters.count("gelabber_rate_limited_total{bucket=\"frames\"}")
+            .Starved
         }
         PING => {
             http.ws_encode_frame_into(mut e.peers[i].tx, true, PONG, frame.payload, .None)

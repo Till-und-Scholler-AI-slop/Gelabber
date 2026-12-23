@@ -65,6 +65,8 @@ priv struct Peer {
     /// The half of an upload, for as long as nobody has taken it over.
     part: str
     until: u64
+    /// Its texts came too fast and wait until then; 0 if they did not.
+    rests_until: u64 = 0
     armed: std.sys.Interest
 }
 
@@ -103,6 +105,8 @@ pub linear struct Edge {
     priv free: Vec<u64>
     /// Has received bytes that no event of the poller will announce again.
     priv ready: Vec<u64>
+    /// The numbers of connections with `rests_until`.
+    priv resting: Vec<u64>
     priv dates: http.DateCache
     priv now: http.Now
     priv sweep_at: u64
@@ -123,7 +127,7 @@ pub fn Edge.open(move app: srv.app.App, move web: Assets, options: Options) -> E
     let now = dates.now()
     Edge {
         app, web, behind_most: options.behind_most, media: options.media, guests: Vec.new_linear<Guest>(), proxies: options.proxies.clone(), warned_at: .None, is_ready: .None, common, policy, poller, listener: .Some(move listener), peers: [], fds: Vec.new_linear<Option<std.os.Fd>>(), files: Vec.new_linear<Option<std.os.Fd>>(),
-        free: [], ready: [], dates, now, sweep_at: now.ms + SWEEP_MS, clear_up_at: now.ms + CLEAR_UP_MS, stop_at: .None, stats: Stats {}
+        free: [], ready: [], resting: [], dates, now, sweep_at: now.ms + SWEEP_MS, clear_up_at: now.ms + CLEAR_UP_MS, stop_at: .None, stats: Stats {}
     }
 }
 
@@ -187,11 +191,13 @@ pub fn Edge.close(move e: Edge) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, s
 /// Waits up to `max_wait_ms`, then serves every connection that is ready.
 pub fn Edge.turn(mut e: Edge, max_wait_ms: u64) needs { Callers, sql.Db, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { std.sys.IoError } {
     let wait = if e.ready.len() > 0 { 0 } else { std.num.min(max_wait_ms, e.sweep_at - std.num.min(e.sweep_at, e.now.ms)) }
+    for n in e.resting { if place_of(e, n) is .Some(i) { wait = std.num.min(wait, e.peers[i].rests_until - std.num.min(e.peers[i].rests_until, e.now.ms)) } }
     let events: Vec<std.sys.PollEvent> = []
     let _ = std.sys.Poll.wait(mut e.poller, mut events, .Some(wait * 1_000_000))?
     e.now = e.dates.now()
     let again = std.mem.take(mut e.ready)
     for i in again { on_ready(mut e, i, true) }
+    wake_rested(mut e)
     for ev in events {
         if ev.token.raw == LISTENER {
             accept(mut e)
@@ -202,6 +208,20 @@ pub fn Edge.turn(mut e: Edge, max_wait_ms: u64) needs { Callers, sql.Db, jobs.Jo
     e.app.work_off()
     if e.now.ms >= e.sweep_at { sweep(mut e) }
     e.carry_out()
+}
+
+/// Goes on with the texts that came too fast.
+priv fn wake_rested(mut e: Edge) needs { sql.Db, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    if e.resting.is_empty() { return }
+    for n in std.mem.take(mut e.resting) {
+        let .Some(i) = place_of(e, n) else { continue }
+        if e.peers[i].rests_until > e.now.ms {
+            e.resting.push(n)
+            continue
+        }
+        e.peers[i].rests_until = 0
+        on_ready(mut e, i, true)
+    }
 }
 
 /// The number of a connection, for the poller and for the application. No later connection gets it.

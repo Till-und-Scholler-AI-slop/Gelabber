@@ -1,0 +1,69 @@
+/// The program's own new versions: finds them and loads the installer.
+namespace host.net
+
+const MANIFEST_MOST: u64 = 1024 * 1024
+/// An installer comes in parts, so that the window can say how far it is.
+const PART: u64 = 4 * 1024 * 1024
+
+fn newest(url: str, platform: str) -> News needs { http.Client } {
+    match loaded(url, .None, MANIFEST_MOST) {
+        .Ok(a) => {
+            if a.status != 200 { return no(.Refused, "$url: ${a.status}") }
+            let .Some(o) = host.system.Offer.read(std.text.from_utf8_lossy(a.body.view_of()), platform) else { return no(.Unreadable, url) }
+            .Newest(move o)
+        }
+        .Err(why) => no(.Offline, "$url: ${why.describe()}")
+    }
+}
+
+fn no(why: app.base.NoUpdate, detail: str) -> News { .NoUpdate { why, detail: detail.clone() } }
+
+fn loaded(url: str, range: Option<(u64, u64)>, most: u64) -> Result<http.ClientResponse, http.ClientError> needs { http.Client } {
+    let r = http.ClientRequest.new(.Get, url).with_timeout(PATIENCE).with_max_response_bytes(most)
+    if range is .Some((from, to)) {
+        let part = try r.with_header("Range", "bytes=$from-$to")
+        // Digits always fit into a header.
+        if move part is .Ok(good) { r = move good } else { r = http.ClientRequest.new(.Get, url) }
+    }
+    try http.execute_with_redirects(r, http.RedirectConfig {})
+}
+
+/// The size of the whole file in `bytes 0-9/100`.
+fn whole(range: str) -> Option<u64> {
+    let at = range.find("/") ?? range.len()
+    if at >= range.len() { return .None }
+    try std.text.parse_u64(range[at + 1..])
+}
+
+/// Loads the installer, tells how far it is, and keeps it only if it is ours and the version that was
+/// announced.
+fn installer(o: host.system.Offer, folder: str, key: str, news: std.sync.Channel<News>, bell: Bell) -> News needs { http.Client, std.sys.Fs, Pipes } {
+    let .Some(p) = o.package else { return no(.Unreadable, "") }
+    let data: Vec<u8> = []
+    let said: i64 = -1
+    while true {
+        let from = data.len()
+        let a = match loaded(p.url, .Some((from, from + PART - 1)), host.system.INSTALLER_MOST) {
+            .Ok(a) => a
+            .Err(why) => return no(if why is .Response { kind, .. } && kind is .BodyTooLarge { .. } { .TooLarge } else { .Offline }, "${p.url}: ${why.describe()}")
+        }
+        let total = whole(a.header("Content-Range") ?? "")
+        // A server that knows no parts sends everything at once.
+        if a.status == 200 && from == 0 { total = .Some(a.body.len()) } else if a.status != 206 { return no(.Refused, "${p.url}: ${a.status}") }
+        let .Some(size) = total else { return no(.Refused, p.url) }
+        if size > host.system.INSTALLER_MOST { return no(.TooLarge, p.url) }
+        data.push_bytes(a.body.view_of())
+        let percent = (data.len() * 100 / std.num.max<u64>(size, 1)).to_i64()
+        if percent != said {
+            said = percent
+            let _ = news.try_send(.Loading { percent })
+            bell.ring()
+        }
+        if data.len() >= size { break }
+        if a.body.is_empty() { return no(.Offline, p.url) }
+    }
+    if !host.system.is_ours(data.view_of(), p.signature, key, o.version) { return no(.Forged, p.url) }
+    let path = "$folder/gelabber-setup.exe"
+    let kept = try std.sys.Fs.write_atomic(path, data.view_of())
+    if kept is .Err(why) { no(.NotStored, "$path: ${std.text.show(why.kind)}") } else { .Installer { path } }
+}

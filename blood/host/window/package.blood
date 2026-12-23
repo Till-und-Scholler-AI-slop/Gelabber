@@ -6,8 +6,12 @@ Package {
     deps: [
         Dep { name: "view" }
         Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "model", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "app.shell", caps: [.Clock] }
+        Dep { name: "app.desktop", caps: [.Clock] }
+        Dep { name: "host.outside", caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
+        Dep { name: "host.system", caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "host.desk", caps: [.Clock], allow_ffi: true }
         Dep { name: "host.call", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "host.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
