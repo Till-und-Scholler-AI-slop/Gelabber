@@ -47,7 +47,6 @@ vi.mock("./account.ts", () => ({
   }),
 }));
 
-import { setLocale } from "../i18n/locale.ts";
 import { setDeviceTheme, useDeviceTheme } from "./device.ts";
 import { setLocale, setTimeFormat } from "../i18n/locale.ts";
 import { ThemesPanel } from "./ThemesPanel.tsx";
