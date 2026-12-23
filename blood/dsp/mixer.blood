@@ -1,0 +1,92 @@
+/// Adds the speakers of a call into one stereo sound that never clips.
+namespace dsp
+
+/// How far the limiter looks ahead: 5 ms, which is also the delay of the mix.
+pub const AHEAD: u64 = 240
+/// Highest sample that leaves the mixer.
+pub const CEILING: f32 = 0.98
+/// The gain comes back by a factor of e in about 80 ms.
+priv const RELEASE: f32 = 0.99974
+
+/// How loud a speaker is on each side.
+@derive(Copy, Eq, Show)
+pub struct Volume { pub left: f32 = 0.0, pub right: f32 = 0.0 }
+
+pub fn Volume.even(gain: f32) -> Volume { Volume { left: gain, right: gain } }
+
+pub struct Mixer {
+    /// `AHEAD` samples that wait, then the block being added.
+    priv left: Vec<f32>
+    priv right: Vec<f32>
+    /// For the samples that wait, the gain that keeps them below the ceiling.
+    priv need: Vec<f32>
+    priv gain: f32
+}
+
+pub fn Mixer.new() -> Mixer {
+    let n = AHEAD + BLOCK
+    Mixer { left: Vec.filled(n, 0.0), right: Vec.filled(n, 0.0), need: Vec.filled(n, 1.0), gain: 1.0 }
+}
+
+/// Adds 10 ms of one voice. `was` is the volume it had at the end of its last block; a new one is
+/// reached over the block, so that it does not click.
+@budget(max_heap_allocs: 0)
+pub fn Mixer.add(mut m: Mixer, pcm: [f32], was: Volume, now: Volume) requires pcm.len() == BLOCK {
+    add_side(mut m.left, pcm, was.left, now.left)
+    add_side(mut m.right, pcm, was.right, now.right)
+}
+
+priv fn add_side(mut sum: Vec<f32>, pcm: [f32], from: f32, to: f32) {
+    if from == 0.0 && to == 0.0 { return }
+    let step = (to - from) / BLOCK.to_f32()
+    let ramp = std.simd.f32x4.from_array([from + step, from + 2.0 * step, from + 3.0 * step, from + 4.0 * step])
+    let by = std.simd.f32x4.splat(4.0 * step)
+    let i: u64 = 0
+    while i < BLOCK {
+        std.simd.f32x4.store_slice(madd(std.simd.f32x4.load_slice(pcm, i), ramp, std.simd.f32x4.load_slice(sum, AHEAD + i)), mut sum, AHEAD + i)
+        ramp = ramp + by
+        i += 4
+    }
+}
+
+/// Adds 10 ms of sound that has two channels of its own, left and right in turn.
+@budget(max_heap_allocs: 0)
+pub fn Mixer.add_stereo(mut m: Mixer, pcm: [f32], was: Volume, now: Volume) requires pcm.len() == 2 * BLOCK {
+    if was == Volume.even(0.0) && now == Volume.even(0.0) { return }
+    for i in 0..BLOCK {
+        let w = (i + 1).to_f32() / BLOCK.to_f32()
+        m.left[AHEAD + i] = m.left[AHEAD + i] + pcm[2 * i] * (was.left + (now.left - was.left) * w)
+        m.right[AHEAD + i] = m.right[AHEAD + i] + pcm[2 * i + 1] * (was.right + (now.right - was.right) * w)
+    }
+}
+
+/// The 10 ms that were added, `AHEAD` samples late, left and right in turn, and room for the next.
+@budget(max_heap_allocs: 0)
+pub fn Mixer.finish(mut m: Mixer, mut out: [f32]) requires out.len() == 2 * BLOCK {
+    for i in AHEAD..AHEAD + BLOCK {
+        let x = std.f32.max(m.left[i].abs(), m.right[i].abs())
+        m.need[i] = if x > CEILING { CEILING / x } else { 1.0 }
+    }
+    // Before a peak the gain falls along a straight line that ends on the peak.
+    let k = AHEAD + BLOCK - 1
+    while k > 0 {
+        let reach = m.need[k] + 1.0 / AHEAD.to_f32()
+        m.need[k - 1] = std.f32.min(m.need[k - 1], reach)
+        k -= 1
+    }
+    for i in 0..BLOCK {
+        let back = 1.0 - (1.0 - m.gain) * RELEASE
+        m.gain = std.f32.min(if back > 0.99999 { 1.0 } else { back }, m.need[i])
+        out[2 * i] = m.left[i] * m.gain
+        out[2 * i + 1] = m.right[i] * m.gain
+    }
+    for i in 0..AHEAD {
+        m.left[i] = m.left[BLOCK + i]
+        m.right[i] = m.right[BLOCK + i]
+        m.need[i] = m.need[BLOCK + i]
+    }
+    for i in AHEAD..AHEAD + BLOCK {
+        m.left[i] = 0.0
+        m.right[i] = 0.0
+    }
+}

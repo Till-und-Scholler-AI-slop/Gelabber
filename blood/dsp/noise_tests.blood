@@ -1,0 +1,47 @@
+/// `fixtures/noisy.f32` is 1.5 s of speech in noise, `cleaned_by_c.f32` what the C program of
+/// RNNoise makes of it; raw samples on a 16-bit scale. `rnnoise.weights` is that program's model.
+namespace dsp
+
+priv fn recording(path: str) -> Vec<f32> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read(path)?
+    [std.f32.from_bits(std.bytes.load_u32_le(raw, i * 4)) for i in 0..raw.len() / 4]
+}
+
+/// How far `a` lies above its difference from `b`, in dB.
+priv fn agreement(a: [f32], b: [f32]) -> f64 {
+    let signal: f64 = 0.0
+    let wrong: f64 = 1e-9
+    for i in 0..std.num.min(a.len(), b.len()) {
+        let x = a[i].to_f64()
+        let d = x - b[i].to_f64()
+        signal = signal + x * x
+        wrong = wrong + d * d
+    }
+    10.0 * std.f64.log10(signal / wrong)
+}
+
+test "the noise filter gives what RNNoise in C gives" {
+    provide { std.sys.Host } {
+        let model = NoiseModel.parse(std.sys.Fs.read("dsp/rnnoise.weights")?)?
+        let sound = recording("dsp/fixtures/noisy.f32")?
+        let c = recording("dsp/fixtures/cleaned_by_c.f32")?
+        let d = Denoiser.new()
+        let out: Vec<f32> = [x / 32768.0 for x in sound]
+        for f in 0..out.len() / NOISE_FRAME {
+            let at = f * NOISE_FRAME
+            let _ = d.process(model, mut out.items.slice_mut(at, at + NOISE_FRAME))
+        }
+        for i in 0..out.len() { out[i] = out[i] * 32768.0 }
+        // Two builds of the C program (NEON and plain) are 57 dB apart on 13 s of speech.
+        assert agreement(c, out) > 50.0
+        // And it is not the noisy sound that agrees so well.
+        assert agreement(c, sound) < 20.0
+    }
+}
+
+test "a cut or damaged model is refused" (at: u64) {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read("dsp/rnnoise.weights")?
+        assert (try NoiseModel.parse(file.view_of()[0..at * 131071 % file.len()])) is .Err(_)
+    }
+}

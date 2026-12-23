@@ -1,0 +1,5 @@
+/* Empty except on arm64. */
+#include "config.h"
+#if defined(__aarch64__)
+#include "celt/arm/pitch_neon_intr.c"
+#endif

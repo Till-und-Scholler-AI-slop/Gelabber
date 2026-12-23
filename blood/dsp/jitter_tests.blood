@@ -1,0 +1,267 @@
+namespace dsp
+
+/// A line between a sender and a listener, all of it drawn from one seed.
+@derive(Show)
+priv struct Line {
+    seconds: u64 = 30
+    /// Packets lost out of 1000, and how many go together.
+    loss: u64 = 0
+    burst: u64 = 1
+    /// Every packet is late by up to this much, most of them by far less.
+    jitter_us: u64 = 0
+    /// Once, for a second, everything stands still for this long.
+    stall_us: u64 = 0
+    /// Packets out of 1000 that come twice.
+    twice: u64 = 0
+    /// How much faster the sender's sound device runs than its clock, in millionths.
+    drift: i64 = 0
+    /// The stamps follow the clock, not the device.
+    slewed: bool = false
+    /// Speech and pauses, where the sender goes quiet.
+    pauses: bool = false
+    /// How often the sender says that its voice ends; each time may get lost like any packet.
+    marks: u64 = 3
+}
+
+priv struct Heard {
+    stats: JitterStats
+    /// The largest step between two samples, against the largest a clean tone has.
+    roughest: f32
+    /// Delay over the last ten seconds.
+    delay_ms: f64
+    target_ms: f64
+    blocks: u64
+    sent: u64
+    lost: u64
+}
+
+/// The tone a packet stands for: the stand-in for a codec. Its phase is the time it was sent, so a
+/// packet played twice, left out or out of order makes a step.
+priv fn tone(stamp: u64, mut pcm: [f32]) {
+    for i in 0..PACKET { pcm[i] = (0.5 * std.f64.sin(2.0 * std.f64.PI * 187.3 * (stamp + i).to_f64() / 48000.0)).to_f32() }
+}
+
+/// The largest step of the clean tone.
+priv const STEEP: f32 = 0.01226
+
+@derive(Copy)
+priv struct Flight {
+    at_us: i64
+    seq: u64
+    ends: bool = false
+}
+
+priv fn hear(line: Line, seed: u64) -> Heard {
+    let rng = std.rand.seeded(seed)
+    let first_seq = rng.below(1000000)
+    let first_stamp = rng.below(4294967296).to_i64()
+    let packets = line.seconds * 50
+    let air: Vec<Flight> = []
+    let lost: u64 = 0
+    let sent: u64 = 0
+    let in_burst: u64 = 0
+    let stall_at = 10000000i64
+    let stamps: Vec<u64> = []
+    // Where each spurt that ended before packet n ended.
+    let ends: Map<u64, u64> = Map.new()
+    let stamp: u64 = 0
+    for n in 0..packets {
+        // Two seconds of speech, one of silence, which moves the time on but not the sequence.
+        if line.pauses && n > 0 && n % 100 == 0 {
+            ends.insert(n, stamp)
+            for k in 0..line.marks {
+                if rng.below(1000) >= line.loss {
+                    air.push(Flight { at_us: ((stamp + k * PACKET).to_i64() * 1000 / 48) + 30000 + rng.below(line.jitter_us / 4 + 1).to_i64(), seq: n, ends: true })
+                }
+            }
+            stamp += 50 * PACKET
+        }
+        stamps.push(stamp)
+        let sent_us = (stamp.to_i64() * 1000 / 48) * (1000000 - line.drift) / 1000000
+        stamp += PACKET
+        sent += 1
+        if in_burst > 0 { in_burst -= 1 } else if rng.below(1000) < line.loss / line.burst { in_burst = line.burst }
+        if in_burst > 0 {
+            lost += 1
+            if in_burst == 1 && line.burst == 1 { in_burst = 0 }
+            continue
+        }
+        let u = rng.unit()
+        let late = (line.jitter_us.to_f64() * u * u * u * u).to_i64()
+        let at = sent_us + 30000 + late
+        if line.stall_us > 0 && at > stall_at && at < stall_at + line.stall_us.to_i64() { at = stall_at + line.stall_us.to_i64() }
+        air.push(Flight { at_us: at, seq: n })
+        if rng.below(1000) < line.twice { air.push(Flight { at_us: at + 7000, seq: n }) }
+    }
+    air.sort_by { a, b => a.at_us.cmp(b.at_us) }
+    let j = Jitter.new(1)
+    let pcm = Vec.filled(PACKET, 0.0f32)
+    let out = Vec.filled(BLOCK, 0.0f32)
+    let last: f32 = 0.0
+    let roughest: f32 = 0.0
+    let a: u64 = 0
+    let blocks: u64 = 0
+    let delay: f64 = 0.0
+    let target: f64 = 0.0
+    let measured: u64 = 0
+    let first_us = air[0].at_us
+    let end = air[air.len() - 1].at_us
+    // What the decoder would repeat when it has to make sound up.
+    let voice: u64 = 0
+    let played: u64 = 0
+    let now = rng.below(10000).to_i64()
+    while now < end {
+        while a < air.len() && air[a].at_us <= now {
+            let n = air[a].seq
+            if air[a].ends {
+                j.put_end(first_stamp + (ends.lookup(n) ?? 0).to_i64())
+                a += 1
+                continue
+            }
+            let body = std.bytes.Bytes.new()
+            body.push_u16_le(n.to_u16())
+            let slew = if line.slewed { stamps[n].to_i64() * line.drift / 1000000 } else { 0 }
+            j.put(first_seq + n, first_stamp + stamps[n].to_i64() - slew, body, air[a].at_us)
+            a += 1
+        }
+        loop {
+            match j.poll(now) {
+                .Ready => break
+                .Decode(slot) => {
+                    let n = std.bytes.load_u16_le(j.packet(slot), 0).to_u64()
+                    assert played == 0 || n + 1 > played
+                    played = n + 1
+                    voice = stamps[n]
+                    tone(voice, mut pcm)
+                }
+                .Recover(slot) => {
+                    let n = std.bytes.load_u16_le(j.packet(slot), 0).to_u64()
+                    // The one before it: from now on it must not come again.
+                    played = n
+                    voice = stamps[n] - PACKET
+                    tone(voice, mut pcm)
+                }
+                .Conceal => {
+                    voice += PACKET
+                    tone(voice, mut pcm)
+                }
+            }
+            j.accept(pcm)
+        }
+        j.read(mut out)
+        for x in out {
+            if blocks > 0 { roughest = std.f32.max(roughest, (x - last).abs() / STEEP) }
+            last = x
+        }
+        if now > end - 10000000 && now > first_us + 1000000 {
+            delay = delay + j.stats().delay_ms.to_f64()
+            target = target + j.stats().target_ms.to_f64()
+            measured += 1
+        }
+        blocks += 1
+        now += 10000
+    }
+    let m = std.num.max(measured, 1).to_f64()
+    Heard { stats: j.stats(), roughest, delay_ms: delay / m, target_ms: target / m, blocks, sent, lost }
+}
+
+test "a quiet line plays every packet once, with little delay and without a step" (seed: u64) {
+    let h = hear(Line {}, seed)
+    assert h.stats.played + 3 >= h.sent
+    assert h.stats.concealed == 0 && h.stats.late == 0 && h.stats.added == 0
+    assert h.delay_ms <= 35.0
+    // The tone sets in once, somewhere in its period.
+    assert h.roughest < 82.0
+}
+
+test "a sender's clock that runs off is followed without a gap" (seed: u64) {
+    let h = hear(Line { seconds: 300, drift: if seed % 2 == 0 { 300 } else { -300 } }, seed)
+    assert h.stats.played + 3 >= h.sent
+    assert h.stats.concealed == 0
+    // 300 millionths of 300 s are 90 ms.
+    assert h.stats.removed + h.stats.added >= 60 * 48
+    assert h.delay_ms <= 45.0
+}
+
+test "stamps that follow the sender's clock and not its samples leave no gap either" (seed: u64) {
+    let h = hear(Line { seconds: 300, drift: if seed % 2 == 0 { 300 } else { -300 }, slewed: true }, seed)
+    assert h.stats.played + 3 >= h.sent
+    assert h.stats.concealed == 0
+    assert h.delay_ms <= 45.0
+}
+
+test "a shaky line costs delay, and only as much as it shakes" (seed: u64) {
+    let h = hear(Line { seconds: 60, jitter_us: 80000 }, seed)
+    assert h.delay_ms <= 110.0
+    assert h.stats.concealed * 100 <= 4 * h.sent
+    assert h.stats.played * 100 >= 96 * h.sent
+    // Whatever arrived was played or is counted as late, but for the last packets on their way.
+    assert h.stats.played + h.stats.late + 7 >= h.sent
+}
+
+test "after everything stood still the delay goes back down" (seed: u64) {
+    let h = hear(Line { seconds: 40, stall_us: 300000 }, seed)
+    assert h.delay_ms <= 60.0
+    assert h.stats.concealed <= 8
+}
+
+test "single lost packets come back from their copies" (seed: u64) {
+    let h = hear(Line { seconds: 60, loss: 50, jitter_us: 5000 }, seed)
+    assert h.stats.recovered * 10 >= h.lost * 7
+    assert h.delay_ms <= 60.0
+}
+
+test "bursts of loss, packets that come twice and pauses never play a packet twice" (seed: u64) {
+    let h = hear(Line { loss: 60, burst: 4, twice: 30, jitter_us: 60000, pauses: true }, seed)
+    assert h.stats.doubled > 0
+    assert h.stats.played <= h.sent - h.lost
+    assert h.stats.played * 100 >= 90 * (h.sent - h.lost)
+}
+
+test "pauses let the delay change without touching the voice" (seed: u64) {
+    let h = hear(Line { pauses: true }, seed)
+    assert h.stats.concealed == 0 && h.stats.recovered == 0
+    assert h.stats.played + 3 >= h.sent
+}
+
+test "without the mark that a voice ends, sound is made up at every pause" {
+    let marked = hear(Line { pauses: true }, 1)
+    let bare = hear(Line { pauses: true, marks: 0 }, 1)
+    // 30 s hold 14 pauses.
+    assert marked.stats.concealed == 0
+    assert bare.stats.concealed >= 14 * 5
+}
+
+test "a lost last packet is made up only until the voice ends" {
+    let j = Jitter.new(1)
+    let pcm = Vec.filled(PACKET, 0.0f32)
+    let out = Vec.filled(BLOCK, 0.0f32)
+    for n in 0u64..50 { j.put(n, (n * PACKET).to_i64(), [1, 2, 3], (n * 20000).to_i64()) }
+    // Packet 50 is lost, and the voice ends after it.
+    j.put_end(51 * PACKET.to_i64())
+    for now in 0i64..200 {
+        while !(j.poll(980000 + now * 10000) is .Ready) { j.accept(pcm) }
+        j.read(mut out)
+    }
+    assert j.stats().concealed == 1
+}
+
+test "a delay asked for by the picture is kept, and given back" {
+    let j = Jitter.new(2)
+    let pcm = Vec.filled(2 * PACKET, 0.0f32)
+    let out = Vec.filled(2 * BLOCK, 0.0f32)
+    let delays: Vec<i64> = []
+    for n in 0u64..1500 {
+        if n == 500 { j.wait_for_picture(150) }
+        if n == 1000 { j.wait_for_picture(0) }
+        let now = (n * 20000).to_i64()
+        j.put(n, (n * PACKET).to_i64(), [1, 2, 3], now)
+        for half in 0i64..2 {
+            while !(j.poll(now + half * 10000) is .Ready) { j.accept(pcm) }
+            if n % 500 == 499 && half == 0 { delays.push(j.stats().delay_ms) }
+            j.read(mut out)
+        }
+    }
+    assert delays[0] <= 40 && delays[1] >= 140 && delays[1] <= 165 && delays[2] <= 40
+    assert j.stats().concealed == 0
+}

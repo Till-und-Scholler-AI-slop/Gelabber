@@ -1,0 +1,33 @@
+namespace dsp
+
+test "the fast transform equals the plain sum, and goes back" (seed: u64) {
+    let rng = seed * 7919 + 1
+    let x = Vec.filled(FFT_SIZE, 0.0f32)
+    for i in 0..FFT_SIZE {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        x[i] = ((rng >> 40).to_f64() / 8388608.0 - 1.0).to_f32()
+    }
+    let f = Rfft.new()
+    let re = Vec.filled(BINS, 0.0f32)
+    let im = Vec.filled(BINS, 0.0f32)
+    f.forward(x, mut re, mut im)
+    let worst = 0.0f64
+    for k in 0..BINS {
+        if k % 7 != 0 && k != 480 { continue }
+        let sr = 0.0f64
+        let si = 0.0f64
+        for i in 0..FFT_SIZE {
+            let a = -2.0 * std.f64.PI * ((k * i) % FFT_SIZE).to_f64() / 960.0
+            sr = sr + x[i].to_f64() * std.f64.cos(a)
+            si = si + x[i].to_f64() * std.f64.sin(a)
+        }
+        worst = std.f64.max(worst, (sr / 960.0 - re[k].to_f64()).abs())
+        worst = std.f64.max(worst, (si / 960.0 - im[k].to_f64()).abs())
+    }
+    assert worst < 1.0e-7
+    let back = Vec.filled(FFT_SIZE, 0.0f32)
+    f.inverse(re, im, mut back)
+    let off = 0.0f32
+    for i in 0..FFT_SIZE { off = std.f32.max(off, (back[i] - x[i]).abs()) }
+    assert off < 2.0e-6
+}

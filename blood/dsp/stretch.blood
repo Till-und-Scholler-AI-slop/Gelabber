@@ -1,0 +1,75 @@
+/// Makes 20 ms of sound shorter or longer by one period of the voice, without changing its pitch.
+///
+/// Sound with several channels is interleaved, and all of them are cut at the same place.
+namespace dsp
+
+priv const LAG_MIN: u64 = 120
+priv const LAG_MAX: u64 = 480
+/// Below this likeness a cut would be heard.
+priv const LIKE: f32 = 0.85
+
+@derive(Copy)
+priv struct Match {
+    lag: u64
+    likeness: f32
+}
+
+/// The shift by which `x` repeats itself best.
+priv fn repeats(x: [f32], channels: u64) -> Match {
+    let best = Match { lag: LAG_MIN, likeness: -1.0 }
+    let span = (PACKET - LAG_MAX) * channels
+    let base = dot(x, x, span)
+    // Quiet sound can be cut anywhere.
+    if base < 1e-5 { return Match { lag: LAG_MAX, likeness: 1.0 } }
+    let step: u64 = 8
+    let from = LAG_MIN
+    let to = LAG_MAX
+    while step > 0 {
+        let lag = from
+        while lag <= to {
+            let y = x[lag * channels..x.len()]
+            let s = dot(x, y, span) / std.f32.sqrt(base * dot(y, y, span) + 1e-12)
+            if s > best.likeness { best = Match { lag, likeness: s } }
+            lag += step
+        }
+        from = std.num.max(LAG_MIN, best.lag - step)
+        to = std.num.min(LAG_MAX, best.lag + step)
+        step = if step == 8 { 1 } else { 0 }
+    }
+    best
+}
+
+/// `x` without one period, in `out`; answers the number of frames. `hard` cuts even where it is heard.
+@budget(max_heap_allocs: 0)
+pub fn shorten(x: [f32], channels: u64, hard: bool, mut out: [f32]) -> u64 requires x.len() == PACKET * channels && out.len() >= 2 * x.len() {
+    let m = repeats(x, channels)
+    if m.likeness < LIKE && !hard {
+        for i in 0..x.len() { out[i] = x[i] }
+        return PACKET
+    }
+    let l = m.lag * channels
+    for i in 0..l {
+        let w = ((i / channels).to_f32() + 0.5) / m.lag.to_f32()
+        out[i] = x[i] * (1.0 - w) + x[l + i] * w
+    }
+    for i in 2 * l..x.len() { out[i - l] = x[i] }
+    PACKET - m.lag
+}
+
+/// `x` with one period twice, in `out`; answers the number of frames.
+@budget(max_heap_allocs: 0)
+pub fn lengthen(x: [f32], channels: u64, hard: bool, mut out: [f32]) -> u64 requires x.len() == PACKET * channels && out.len() >= 2 * x.len() {
+    let m = repeats(x, channels)
+    if m.likeness < LIKE && !hard {
+        for i in 0..x.len() { out[i] = x[i] }
+        return PACKET
+    }
+    let l = m.lag * channels
+    for i in 0..l {
+        let w = ((i / channels).to_f32() + 0.5) / m.lag.to_f32()
+        out[i] = x[i]
+        out[l + i] = x[l + i] * (1.0 - w) + x[i] * w
+    }
+    for i in l..x.len() { out[l + i] = x[i] }
+    PACKET + m.lag
+}

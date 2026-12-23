@@ -1,0 +1,100 @@
+/// What decides that somebody speaks: the input gate, which sends the microphone only while they do,
+/// and the light around a picture.
+namespace dsp
+
+/// How late sound leaves the gate: 20 ms, so that it is open before the first syllable.
+pub const GATE_DELAY: u64 = 960
+/// Loud blocks in a row that open the gate. A key click is shorter.
+priv const OPENS_AFTER: u64 = 3
+/// 250 ms.
+priv const HOLDS: u64 = 25
+priv const HYSTERESIS: f32 = 3.0
+/// Per sample: open within 5 ms, closed within 40 ms.
+priv const ATTACK: f32 = 1.0 / 240.0
+priv const RELEASE_GATE: f32 = 1.0 / 1920.0
+/// How fast the noise floor may rise, in dB per block: 1.5 dB per second.
+priv const FLOOR_RISE: f32 = 0.015
+/// A voice filter says how likely a voice is; below this the automatic gate stays closed.
+priv const LIKELY: f32 = 0.6
+
+/// When the microphone is heard. Levels are dB of full scale.
+@derive(Copy, Eq, Show)
+pub enum Threshold {
+    Always
+    Automatic
+    Fixed(f32)
+}
+
+pub struct Gate {
+    priv mode: Threshold
+    priv floor: f32
+    priv loud: u64
+    priv held: u64
+    priv open: bool
+    priv gain: f32
+    priv waiting: Vec<f32>
+}
+
+pub fn Gate.new(mode: Threshold) -> Gate {
+    Gate { mode, floor: -60.0, loud: 0, held: 0, open: false, gain: 0.0, waiting: Vec.filled(GATE_DELAY, 0.0) }
+}
+
+pub fn Gate.set(mut g: Gate, mode: Threshold) { g.mode = mode }
+
+/// Root mean square of `pcm`; 1 is a full-scale square wave.
+pub fn rms(pcm: [f32]) -> f32 { if pcm.is_empty() { 0.0 } else { std.f32.sqrt(dot(pcm, pcm, pcm.len()) / pcm.len().to_f32()) } }
+
+/// A level in dB of full scale, -100 at the lowest.
+pub fn decibels(level: f32) -> f32 { if level <= 0.00001 { -100.0 } else { 20.0 * std.f64.log10(level.to_f64()).to_f32() } }
+
+/// Closes or opens over 10 ms of `pcm`, in place. `voice` is how likely the noise filter thinks a
+/// voice is, if one runs. Answers whether anything is left to send.
+@budget(max_heap_allocs: 0)
+pub fn Gate.process(mut g: Gate, mut pcm: [f32], voice: Option<f32>) -> bool requires pcm.len() == BLOCK {
+    if g.mode is .Always {
+        g.open = true
+        g.gain = 1.0
+        return true
+    }
+    let level = decibels(rms(pcm))
+    g.floor = std.num.clamp(if level < g.floor { level } else { std.f32.min(level, g.floor + FLOOR_RISE) }, -90.0, -30.0)
+    let limit: f32 = match g.mode {
+        .Always => -100.0
+        .Fixed(db) => db
+        // After a noise filter hardly any noise is left, so less distance is enough.
+        .Automatic => if voice is .Some(_) { std.num.clamp(g.floor + 6.0, -70.0, -40.0) } else { std.num.clamp(g.floor + 14.0, -60.0, -30.0) }
+    }
+    let likely = match voice { .Some(p) => g.mode is .Fixed(_) || p >= LIKELY, .None => true }
+    if level >= limit && likely {
+        g.loud += 1
+        if g.loud >= OPENS_AFTER { g.open = true }
+    } else { g.loud = 0 }
+    if g.open {
+        if level >= limit - HYSTERESIS && likely { g.held = HOLDS } else if g.held == 0 { g.open = false } else { g.held -= 1 }
+    }
+    let step = if g.open { ATTACK } else { -RELEASE_GATE }
+    let audible = false
+    for i in 0..BLOCK {
+        g.gain = std.num.clamp(g.gain + step, 0.0, 1.0)
+        if g.gain > 0.0 { audible = true }
+        let late = g.waiting[i]
+        g.waiting[i] = g.waiting[BLOCK + i]
+        g.waiting[BLOCK + i] = pcm[i]
+        pcm[i] = late * g.gain
+    }
+    audible
+}
+
+/// Louder than this, about -34 dB, somebody counts as speaking.
+pub const SPEAKS_AT: f32 = 0.02
+/// Pauses this short belong to speaking: 400 ms, in blocks.
+priv const SPEAKS_ON: u64 = 40
+
+/// Whether somebody speaks, from the levels of their blocks.
+@derive(Copy, Eq, Show)
+pub struct Speaking { priv left: u64 = 0 }
+
+pub fn Speaking.now(mut s: Speaking, level: f32) -> bool {
+    if level >= SPEAKS_AT { s.left = SPEAKS_ON } else if s.left > 0 { s.left -= 1 }
+    s.left > 0
+}

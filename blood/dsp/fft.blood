@@ -1,0 +1,281 @@
+/// A real FFT of 960 points (20 ms at 48 kHz) over a 480-point complex one, without allocation after
+/// `Rfft.new`.
+namespace dsp
+
+pub const FFT_SIZE: u64 = 960
+/// Bins of a 960-point real transform.
+pub const BINS: u64 = 481
+priv const HALF: u64 = 480
+/// Radix of each pass; strides 1, 4, 16, 80, 240.
+priv const RADICES: [u64; 5] = [4, 4, 5, 3, 2]
+
+pub struct Rfft {
+    /// `e^(-2*pi*i*j*k/n)` of every pass: for `j`, for `k` in `1..radix`.
+    priv tw_re: Vec<f32>
+    priv tw_im: Vec<f32>
+    /// `e^(-2*pi*i*k/960)`.
+    priv turn_re: Vec<f32>
+    priv turn_im: Vec<f32>
+    priv ar: Vec<f32>
+    priv ai: Vec<f32>
+    priv br: Vec<f32>
+    priv bi: Vec<f32>
+}
+
+pub fn Rfft.new() -> Rfft {
+    let tw_re: Vec<f32> = []
+    let tw_im: Vec<f32> = []
+    let n = HALF
+    for p in RADICES {
+        let m = n / p
+        for j in 0..m {
+            for k in 1..p {
+                let a = -2.0 * std.f64.PI * (j * k).to_f64() / n.to_f64()
+                tw_re.push(std.f64.cos(a).to_f32())
+                tw_im.push(std.f64.sin(a).to_f32())
+            }
+        }
+        n = m
+    }
+    let turn_re: Vec<f32> = []
+    let turn_im: Vec<f32> = []
+    for k in 0..=HALF {
+        let a = -2.0 * std.f64.PI * k.to_f64() / FFT_SIZE.to_f64()
+        turn_re.push(std.f64.cos(a).to_f32())
+        turn_im.push(std.f64.sin(a).to_f32())
+    }
+    Rfft {
+        tw_re, tw_im, turn_re, turn_im
+        ar: Vec.filled(HALF, 0.0), ai: Vec.filled(HALF, 0.0), br: Vec.filled(HALF, 0.0), bi: Vec.filled(HALF, 0.0)
+    }
+}
+
+/// `x` (960 samples) to 481 bins, divided by 960.
+@budget(max_heap_allocs: 0)
+pub fn Rfft.forward(mut f: Rfft, x: [f32], mut re: [f32], mut im: [f32]) {
+    for i in 0..HALF {
+        f.ar[i] = x[2 * i]
+        f.ai[i] = x[2 * i + 1]
+    }
+    passes(f.tw_re, f.tw_im, mut f.ar, mut f.ai, mut f.br, mut f.bi)
+    split(f.turn_re, f.turn_im, f.br, f.bi, mut re, mut im)
+}
+
+/// 481 bins back to 960 samples, not divided: `inverse(forward(x)) == x`.
+@budget(max_heap_allocs: 0)
+pub fn Rfft.inverse(mut f: Rfft, re: [f32], im: [f32], mut x: [f32]) {
+    merge(f.turn_re, f.turn_im, re, im, mut f.ai, mut f.ar)
+    passes(f.tw_re, f.tw_im, mut f.ar, mut f.ai, mut f.br, mut f.bi)
+    for i in 0..HALF {
+        x[2 * i] = f.bi[i]
+        x[2 * i + 1] = f.br[i]
+    }
+}
+
+@overflow(wrap)
+priv fn split(tr: [f32], ti: [f32], zr: [f32], zi: [f32], mut re: [f32], mut im: [f32]) {
+    let scale: f32 = 0.5 / 960.0
+    for k in 0..=HALF {
+        let a = if k == HALF { 0 } else { k }
+        let b = if k == 0 { 0 } else { HALF - k }
+        let er = zr[a] + zr[b]
+        let ei = zi[a] - zi[b]
+        let or = zi[a] + zi[b]
+        let oi = zr[b] - zr[a]
+        re[k] = scale * (er + tr[k] * or - ti[k] * oi)
+        im[k] = scale * (ei + tr[k] * oi + ti[k] * or)
+    }
+}
+
+@overflow(wrap)
+priv fn merge(tr: [f32], ti: [f32], re: [f32], im: [f32], mut zr: [f32], mut zi: [f32]) {
+    for k in 0..HALF {
+        let b = HALF - k
+        let er = re[k] + re[b]
+        let ei = im[k] - im[b]
+        let dr = re[k] - re[b]
+        let di = im[k] + im[b]
+        // i * d * conj(turn)
+        let or = dr * tr[k] + di * ti[k]
+        let oi = di * tr[k] - dr * ti[k]
+        zr[k] = er - oi
+        zi[k] = ei + or
+    }
+}
+
+/// Stockham passes from `a` to `b`; `a` is scratch afterwards.
+priv fn passes(tr: [f32], ti: [f32], mut ar: [f32], mut ai: [f32], mut br: [f32], mut bi: [f32]) {
+    first4(tr, ti, ar, ai, mut br, mut bi)
+    pass4(tr[360..], ti[360..], 30, 4, br, bi, mut ar, mut ai)
+    pass5(tr[450..], ti[450..], 6, 16, ar, ai, mut br, mut bi)
+    pass3(tr[474..], ti[474..], 2, 80, br, bi, mut ar, mut ai)
+    last2(ar, ai, mut br, mut bi)
+}
+
+@overflow(wrap)
+priv fn first4(tr: [f32], ti: [f32], xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32]) {
+    for j in 0u64..120 {
+        let ar = xr[j]
+        let ai = xi[j]
+        let br = xr[j + 120]
+        let bi = xi[j + 120]
+        let cr = xr[j + 240]
+        let ci = xi[j + 240]
+        let dr = xr[j + 360]
+        let di = xi[j + 360]
+        let sr = ar + cr
+        let si = ai + ci
+        let tr1 = ar - cr
+        let ti1 = ai - ci
+        let ur = br + dr
+        let ui = bi + di
+        let vr = bi - di
+        let vi = dr - br
+        yr[4 * j] = sr + ur
+        yi[4 * j] = si + ui
+        turn1(tr, ti, 3 * j, tr1 + vr, ti1 + vi, mut yr, mut yi, 4 * j + 1)
+        turn1(tr, ti, 3 * j + 1, sr - ur, si - ui, mut yr, mut yi, 4 * j + 2)
+        turn1(tr, ti, 3 * j + 2, tr1 - vr, ti1 - vi, mut yr, mut yi, 4 * j + 3)
+    }
+}
+
+@inline(always) @overflow(wrap)
+priv fn turn1(tr: [f32], ti: [f32], w: u64, r: f32, i: f32, mut yr: [f32], mut yi: [f32], at: u64) {
+    yr[at] = r * tr[w] - i * ti[w]
+    yi[at] = r * ti[w] + i * tr[w]
+}
+
+@inline(always)
+priv fn load4(x: [f32], at: u64) -> simd<f32, 4> { std.simd.f32x4.load_slice(x, at) }
+
+@inline(always)
+priv fn put(r: simd<f32, 4>, i: simd<f32, 4>, wr: f32, wi: f32, mut yr: [f32], mut yi: [f32], at: u64) {
+    let cr = std.simd.f32x4.splat(wr)
+    let ci = std.simd.f32x4.splat(wi)
+    std.simd.f32x4.store_slice(r * cr - i * ci, mut yr, at)
+    std.simd.f32x4.store_slice(r * ci + i * cr, mut yi, at)
+}
+
+@overflow(wrap)
+priv fn pass4(tr: [f32], ti: [f32], m: u64, s: u64, xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32]) {
+    for j in 0..m {
+        let i: u64 = 0
+        while i < s {
+            let at = s * j + i
+            let ar = load4(xr, at)
+            let ai = load4(xi, at)
+            let br = load4(xr, at + s * m)
+            let bi = load4(xi, at + s * m)
+            let cr = load4(xr, at + 2 * s * m)
+            let ci = load4(xi, at + 2 * s * m)
+            let dr = load4(xr, at + 3 * s * m)
+            let di = load4(xi, at + 3 * s * m)
+            let sr = ar + cr
+            let si = ai + ci
+            let tr1 = ar - cr
+            let ti1 = ai - ci
+            let ur = br + dr
+            let ui = bi + di
+            let vr = bi - di
+            let vi = dr - br
+            let out = s * 4 * j + i
+            put(sr + ur, si + ui, 1.0, 0.0, mut yr, mut yi, out)
+            put(tr1 + vr, ti1 + vi, tr[3 * j], ti[3 * j], mut yr, mut yi, out + s)
+            put(sr - ur, si - ui, tr[3 * j + 1], ti[3 * j + 1], mut yr, mut yi, out + 2 * s)
+            put(tr1 - vr, ti1 - vi, tr[3 * j + 2], ti[3 * j + 2], mut yr, mut yi, out + 3 * s)
+            i += 4
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn pass5(tr: [f32], ti: [f32], m: u64, s: u64, xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32]) {
+    let c1 = std.simd.f32x4.splat(0.30901699437494745)
+    let c2 = std.simd.f32x4.splat(-0.8090169943749475)
+    let s1 = std.simd.f32x4.splat(0.9510565162951535)
+    let s2 = std.simd.f32x4.splat(0.5877852522924731)
+    for j in 0..m {
+        let i: u64 = 0
+        while i < s {
+            let at = s * j + i
+            let ar = load4(xr, at)
+            let ai = load4(xi, at)
+            let br = load4(xr, at + s * m)
+            let bi = load4(xi, at + s * m)
+            let cr = load4(xr, at + 2 * s * m)
+            let ci = load4(xi, at + 2 * s * m)
+            let dr = load4(xr, at + 3 * s * m)
+            let di = load4(xi, at + 3 * s * m)
+            let er = load4(xr, at + 4 * s * m)
+            let ei = load4(xi, at + 4 * s * m)
+            let p1r = br + er
+            let p1i = bi + ei
+            let m1r = br - er
+            let m1i = bi - ei
+            let p2r = cr + dr
+            let p2i = ci + di
+            let m2r = cr - dr
+            let m2i = ci - di
+            let u1r = ar + c1 * p1r + c2 * p2r
+            let u1i = ai + c1 * p1i + c2 * p2i
+            let u2r = ar + c2 * p1r + c1 * p2r
+            let u2i = ai + c2 * p1i + c1 * p2i
+            let v1r = s1 * m1i + s2 * m2i
+            let v1i = s1 * m1r + s2 * m2r
+            let v2r = s2 * m1i - s1 * m2i
+            let v2i = s2 * m1r - s1 * m2r
+            let out = s * 5 * j + i
+            put(ar + p1r + p2r, ai + p1i + p2i, 1.0, 0.0, mut yr, mut yi, out)
+            put(u1r + v1r, u1i - v1i, tr[4 * j], ti[4 * j], mut yr, mut yi, out + s)
+            put(u2r + v2r, u2i - v2i, tr[4 * j + 1], ti[4 * j + 1], mut yr, mut yi, out + 2 * s)
+            put(u2r - v2r, u2i + v2i, tr[4 * j + 2], ti[4 * j + 2], mut yr, mut yi, out + 3 * s)
+            put(u1r - v1r, u1i + v1i, tr[4 * j + 3], ti[4 * j + 3], mut yr, mut yi, out + 4 * s)
+            i += 4
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn pass3(tr: [f32], ti: [f32], m: u64, s: u64, xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32]) {
+    let half = std.simd.f32x4.splat(0.5)
+    let s3 = std.simd.f32x4.splat(0.8660254037844386)
+    for j in 0..m {
+        let i: u64 = 0
+        while i < s {
+            let at = s * j + i
+            let ar = load4(xr, at)
+            let ai = load4(xi, at)
+            let br = load4(xr, at + s * m)
+            let bi = load4(xi, at + s * m)
+            let cr = load4(xr, at + 2 * s * m)
+            let ci = load4(xi, at + 2 * s * m)
+            let pr = br + cr
+            let pi = bi + ci
+            let ur = ar - half * pr
+            let ui = ai - half * pi
+            let vr = s3 * (bi - ci)
+            let vi = s3 * (br - cr)
+            let out = s * 3 * j + i
+            put(ar + pr, ai + pi, 1.0, 0.0, mut yr, mut yi, out)
+            put(ur + vr, ui - vi, tr[2 * j], ti[2 * j], mut yr, mut yi, out + s)
+            put(ur - vr, ui + vi, tr[2 * j + 1], ti[2 * j + 1], mut yr, mut yi, out + 2 * s)
+            i += 4
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn last2(xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32]) {
+    let i: u64 = 0
+    while i < 240 {
+        let ar = load4(xr, i)
+        let ai = load4(xi, i)
+        let br = load4(xr, i + 240)
+        let bi = load4(xi, i + 240)
+        std.simd.f32x4.store_slice(ar + br, mut yr, i)
+        std.simd.f32x4.store_slice(ai + bi, mut yi, i)
+        std.simd.f32x4.store_slice(ar - br, mut yr, i + 240)
+        std.simd.f32x4.store_slice(ai - bi, mut yi, i + 240)
+        i += 4
+    }
+}
