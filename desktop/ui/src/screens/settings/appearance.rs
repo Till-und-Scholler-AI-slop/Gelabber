@@ -440,7 +440,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     stacked_row(ui, "density-hint", name, hint, |ui| {
         let labels = Density::ALL.map(Density::label);
         let chosen = Density::ALL.iter().position(|d| *d == p.density);
-        if let Some(i) = controls::chips(ui, "density", &labels, chosen.unwrap_or(1), 32.0, None) {
+        if let Some(i) = controls::chips_wrapped(ui, "density", &labels, chosen.unwrap_or(1), 32.0)
+        {
             p.density = Density::ALL[i];
         }
     });
