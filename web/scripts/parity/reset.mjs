@@ -3,7 +3,7 @@
 // musik and the DM stay unread.
 // Opening a channel marks it read, so both shot tools call this before every
 // scene; otherwise each run would change what the next one sees. Themes
-// (say.mjs theme), notification settings, the servers' own emoji (say.mjs
+// (say.mjs theme), servers' accent colours (say.mjs accent), notification settings, the servers' own emoji (say.mjs
 // emoji), its bots (say.mjs bot), the language (a scene's `locale`) and Google sign-in (say.mjs oidc-*)
 // go back to the seeded ones too, Lena's and Kai's signed-in devices to the reference's fixed ones, and no
 // fixture account has a data export (say.mjs export), a friend (say.mjs
@@ -46,7 +46,8 @@ const home = uuid(fixture.servers.home.id);
 const polls = uuid(fixture.servers.evening.polls);
 const poll = uuid(fixture.servers.evening.poll);
 const posts = fixture.servers.evening.posts;
-const forumPosts = Object.values(posts).map(uuid).join(", ");
+const gallery = fixture.servers.evening.gallery;
+const forumPosts = [...Object.values(posts), ...Object.values(gallery)].map(uuid).join(", ");
 const people = Object.values(fixture.users)
   .map((u) => uuid(u.id))
   .join(", ");
@@ -56,7 +57,9 @@ const sql = `
 update account_themes set revision = 1, document = ${seededTheme}, updated_at = now()
 where user_id in (${people})
   and (document->>'active' <> 'dark' or document->'customThemes' <> '[]'::jsonb
-    or coalesce(document->'system' <> '{"light": "light", "dark": "dark"}'::jsonb, false));
+    or coalesce(document->'system' <> '{"light": "light", "dark": "dark"}'::jsonb, false)
+    or document->>'useServerAccents' = 'false');
+update servers set accent = null where accent is not null;
 delete from notification_settings where user_id in (${people});
 update users set notifications_hide_content = false
 where id in (${people}) and notifications_hide_content;
@@ -81,7 +84,11 @@ update posts p set last_activity_at = now() - v.age, created_at = now() - v.age 
 from (values (${uuid(posts.followed)}::uuid, interval '2 hours 5 minutes'),
              (${uuid(posts.own)}::uuid, interval '5 hours 5 minutes'),
              (${uuid(posts.closed)}::uuid, interval '2 days 5 minutes'),
-             (${uuid(posts.pinned)}::uuid, interval '9 days 5 minutes')) v(id, age)
+             (${uuid(posts.pinned)}::uuid, interval '9 days 5 minutes'),
+             (${uuid(gallery.picture)}::uuid, interval '1 hour 5 minutes'),
+             (${uuid(gallery.untitled)}::uuid, interval '3 hours 5 minutes'),
+             (${uuid(gallery.spoiler)}::uuid, interval '1 day 5 minutes'),
+             (${uuid(gallery.file)}::uuid, interval '4 days 5 minutes')) v(id, age)
 where p.channel_id = v.id;
 -- The running poll always has the same time left, also after it ran out.
 delete from messages where reply_to = ${poll} and system is not null;
@@ -97,7 +104,7 @@ where id in (${people}) and password_hash is null;
 delete from user_identities where user_id in (${people});
 -- A server's own emoji (say.mjs emoji); the trigger queues its picture.
 delete from server_emoji;
--- Bots and what they wrote (say.mjs bot).
+-- Bots, webhooks and what they wrote (say.mjs bot, webhook).
 delete from messages where author_id in (select id from users where kind = 'bot');
 delete from users where kind = 'bot';
 delete from oidc_results where subject = 'parity-neu';

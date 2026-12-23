@@ -86,6 +86,8 @@ pub(crate) struct Board {
     pub refuse: Option<Reply>,
     /// False: the detail of a v0.31 server.
     pub has_forums: bool,
+    /// The forum's content notice waits to be confirmed.
+    pub unconfirmed: bool,
     /// This many members besides those the server has.
     pub crowd: u8,
     /// Taken by a test, uploads are not answered until it lets go.
@@ -118,6 +120,7 @@ impl Board {
             writes: Vec::new(),
             refuse: None,
             has_forums: true,
+            unconfirmed: false,
             crowd: 0,
             uploads: Arc::default(),
         }
@@ -182,6 +185,7 @@ impl Board {
             "id": post["first_message_id"], "channel_id": id, "author": post["author"],
             "content": post["excerpt"], "created_at": post["created_at"], "edited_at": null,
             "revision": 0, "created_order": 1,
+            "attachments": post.get("media").cloned().unwrap_or(json!([])),
         });
         json!({"messages": [first], "has_more": false})
     }
@@ -311,6 +315,9 @@ impl Board {
             }
             channels.extend(Some(self.forum.clone()).filter(|f| !f.is_null()));
             server["forums"] = json!(true);
+            if self.unconfirmed {
+                server["channel_notices"] = json!([HILFE]);
+            }
         }
         Some(reply)
     }
@@ -423,7 +430,7 @@ fn titles(harness: &AnyHarness<'_>) -> Vec<String> {
 }
 
 /// What a card says besides its title.
-fn facts(harness: &Harness, title: &str) -> String {
+pub(crate) fn facts(harness: &Harness, title: &str) -> String {
     let card = harness.get_by_role_and_label(Role::Link, title);
     card.accesskit_node().description().unwrap_or_default()
 }

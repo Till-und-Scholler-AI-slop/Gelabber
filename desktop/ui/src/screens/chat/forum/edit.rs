@@ -2,7 +2,7 @@
 //! forums/PostDialogs.tsx). They close once it is saved.
 
 use egui::{Ui, vec2};
-use gelabber_client::{OpState, POST_TITLE_MAX, PostCard, PostPatch};
+use gelabber_client::{ChannelKind, OpState, POST_TITLE_MAX, PostCard, PostPatch};
 use gelabber_i18n::{common, forums as texts};
 use uuid::Uuid;
 
@@ -91,6 +91,8 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Edit) -> bool {
         Part::Title => texts::post_edit_title(),
         Part::Tags => texts::post_edit_tags(),
     };
+    // A media channel's post may go without a title.
+    let optional = forum.kind == ChannelKind::Media;
     let dirty = edit.part == Part::Title && edit.title != card.title;
     let mut done = false;
     let output = Modal::new("post-edit", title).dirty(dirty).show(
@@ -101,7 +103,11 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Edit) -> bool {
             match edit.part {
                 Part::Title => {
                     let field = TextField::new("post-title", &mut edit.title)
-                        .label(texts::new_title_label())
+                        .label(if optional {
+                            texts::new_title_optional()
+                        } else {
+                            texts::new_title_label()
+                        })
                         .autofocus(true)
                         .char_limit(POST_TITLE_MAX)
                         .error(edit.errors.field("title"))
@@ -143,7 +149,7 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Edit) -> bool {
             match edit.part {
                 Part::Title => {
                     let title = edit.title.trim();
-                    if title.is_empty() {
+                    if title.is_empty() && !optional {
                         let error = field_message("title", "required");
                         edit.errors.set_fields(vec![("title", error)]);
                     } else if title == card.title {

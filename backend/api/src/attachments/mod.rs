@@ -666,28 +666,37 @@ fn content_disposition(kind: &str, filename: &str) -> String {
 /// Load attachments for a page of messages (one query).
 pub async fn for_messages(db: &PgPool, messages: &mut [Message]) -> Result<(), ApiError> {
     let ids: Vec<Uuid> = messages.iter().map(|m| m.id).collect();
-    if ids.is_empty() {
-        return Ok(());
+    let mut by_message = by_message(db, &ids).await?;
+    for message in messages {
+        message.attachments = by_message.remove(&message.id).unwrap_or_default();
+        message.own_descriptions();
+    }
+    Ok(())
+}
+
+/// The attachments of each of `messages` that has any, in their order.
+pub(crate) async fn by_message(
+    db: &PgPool,
+    messages: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<Attachment>>, ApiError> {
+    let mut by_message: HashMap<Uuid, Vec<Attachment>> = HashMap::new();
+    if messages.is_empty() {
+        return Ok(by_message);
     }
     let rows = sqlx::query_as::<_, AttachmentRow>(concat!(
         "SELECT ",
         row_columns!(),
         " FROM attachments WHERE message_id = ANY($1) ORDER BY created_at, id"
     ))
-    .bind(&ids)
+    .bind(messages)
     .fetch_all(db)
     .await?;
-    let mut by_message: HashMap<Uuid, Vec<Attachment>> = HashMap::new();
     for row in rows {
         if let Some(message_id) = row.message_id {
             by_message.entry(message_id).or_default().push(row.into());
         }
     }
-    for message in messages {
-        message.attachments = by_message.remove(&message.id).unwrap_or_default();
-        message.own_descriptions();
-    }
-    Ok(())
+    Ok(by_message)
 }
 
 pub async fn for_message(

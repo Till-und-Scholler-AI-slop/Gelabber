@@ -1010,6 +1010,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
             Some(json!({
                 "system_channel_id": starter,
                 "description": "Unser Team",
+                "accent": "#3AA89F",
                 "welcome_text": "**Hallo**",
                 "rules_text": "Seid nett.",
             })),
@@ -1133,6 +1134,15 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let bot = res.body;
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/webhooks"),
+            Some(json!({ "name": "CI" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let webhook = res.body;
 
     request_parts(&mut ada, json!({})).await;
     assert_eq!(built(&state, ada_id).await, "ready");
@@ -1169,6 +1179,17 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
             "server_id": server_id,
             "created_at": bot["created_at"],
             "token_last_used_at": null,
+        }])
+    );
+    // And her webhooks (GEL-337).
+    assert_eq!(
+        account["webhooks"],
+        json!([{
+            "id": webhook["id"],
+            "name": "CI",
+            "server_id": server_id,
+            "channel_id": channel,
+            "created_at": webhook["created_at"],
         }])
     );
 
@@ -1238,6 +1259,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     );
     assert_eq!(leitung["content_warning"], "adult");
     assert_eq!(server["settings"]["adult"], false);
+    assert_eq!(server["settings"]["accent"], "#3aa89f");
 
     let text = server.to_string();
     for private in ["bob@example.com", "Bobby", bob.user_id()] {

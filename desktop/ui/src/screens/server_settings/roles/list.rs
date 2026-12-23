@@ -14,7 +14,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::controls;
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, role_color};
+use crate::theme::{Theme, corner};
 use crate::widgets::{Button, ButtonVariant, IconButton, TextField, eased};
 
 /// The two move buttons of a role row, 24 square, 2 apart.
@@ -88,7 +88,7 @@ pub(super) fn side_list(
                 actions: if movable { MOVES_W } else { 0.0 },
                 ..row(
                     role.id.to_string(),
-                    role_color(r.color(role)),
+                    theme.role_color(r.color(role)),
                     &role.name,
                     count,
                     locked,

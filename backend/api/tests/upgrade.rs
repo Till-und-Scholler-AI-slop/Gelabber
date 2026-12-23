@@ -1013,6 +1013,8 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(server["adult"], false, "{server}");
     assert_eq!(server["adult_notice"], false, "{server}");
     assert_eq!(server["channel_notices"], json!([]), "{server}");
+    // Nobody suggested a colour yet (GEL-232).
+    assert_eq!(server["accent"], json!(null), "{server}");
     let starter = find(&server["categories"], "id", VOICE_CATEGORY);
     assert_eq!(starter["name"], "Sprachkanäle", "{starter}");
     assert_eq!(starter["starter_key"], "voice_channels", "{starter}");

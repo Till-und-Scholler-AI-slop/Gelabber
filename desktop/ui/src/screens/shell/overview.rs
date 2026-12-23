@@ -33,7 +33,7 @@ use crate::screens::chat::emoji_codes::draft_to_wire;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::own_emoji::OwnEmoji;
 use crate::screens::chat::{self, attachments, content, pictures, poll, text_file, time};
-use crate::screens::settings::prefs;
+use crate::screens::settings::{prefs, themes};
 use crate::screens::voice;
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -1459,10 +1459,7 @@ fn card_path(server: Uuid, card: &Unread) -> String {
 fn forums_read(app: &AppCtx, detail: &ServerDetail) -> bool {
     let now = Utc::now();
     app.client.with_state(|s| {
-        let mut forums = detail
-            .channels
-            .iter()
-            .filter(|ch| ch.kind == ChannelKind::Forum);
+        let mut forums = detail.channels.iter().filter(|ch| ch.kind.holds_posts());
         forums.all(|forum| s.channel_badge(forum.id, now).count == 0)
     })
 }
@@ -2075,7 +2072,7 @@ fn missed_line(
         paint_mid(ui.painter(), &words, x, cy);
     }
     let last = messages.and_then(<[Message]>::last);
-    let bot = last.and_then(|last| BotLabel::of(ui, last.author.bot));
+    let bot = last.and_then(|last| BotLabel::of(ui, last.author.kind()));
     let bot_w = bot_label::width(bot.as_ref());
     if let Some(last) = last
         && preview_w > 40.0 + bot_w
@@ -2137,7 +2134,7 @@ fn message_row(
     );
     let when = time::format_when(m.created_at, Utc::now());
     let stamp = Block::single(ui, &when, TextStyle::new(12.0, 400.0, 1.3), c.muted);
-    let bot = BotLabel::of(ui, m.author.bot);
+    let bot = BotLabel::of(ui, m.author.kind());
     let bot_w = bot_label::width(bot.as_ref());
     let room = col_w - stamp.width() - 8.0 - bot_w;
     let name = line(ui, &author, NAME, c.text, room);
@@ -2225,7 +2222,7 @@ fn message_row(
 
 /// What a card's picture or file asked for: a picture large, a download,
 /// a link in the browser.
-fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
+fn media_action(ui: &Ui, app: &mut AppCtx, action: attachments::MediaAction) {
     use attachments::MediaAction;
     let lightbox = match action {
         MediaAction::Open(view) => Some(view),
@@ -2256,6 +2253,14 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
         MediaAction::OpenText(att) => {
             let view = text_file::TextView::new(*att);
             state::with(ui.ctx(), |s| s.text_view = Some(view));
+            None
+        }
+        MediaAction::TryTheme(theme) => {
+            themes::try_on_file(ui.ctx(), *theme);
+            None
+        }
+        MediaAction::KeepTheme(theme) => {
+            themes::keep_file(ui.ctx(), app, *theme);
             None
         }
         MediaAction::Audio(id, action) => {
@@ -2580,7 +2585,7 @@ fn shared_column(
                     }),
             );
             if covered {
-                attachments::paint_spoiler(ui, tile);
+                attachments::paint_spoiler(ui, tile, attachments::RADIUS);
             } else {
                 picture(ui, app, theme, &f.attachment, tile, radius);
             }
@@ -2661,7 +2666,7 @@ fn shared_column(
         let style = TextStyle::new(12.0, 400.0, 1.0);
         let when = format!("· {}", time::format_when(f.created_at, now));
         let stamp = Block::single(ui, &when, style, c.muted);
-        let bot = BotLabel::of(ui, f.author.bot);
+        let bot = BotLabel::of(ui, f.author.kind());
         let bot_w = bot_label::width(bot.as_ref());
         let name = line(
             ui,

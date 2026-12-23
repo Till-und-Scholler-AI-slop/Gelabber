@@ -26,7 +26,7 @@ mod files;
 pub(crate) mod format_bar;
 mod formatting;
 pub(crate) mod forum;
-mod forward;
+pub(crate) mod forward;
 mod gif;
 mod header;
 mod hold;
@@ -61,6 +61,7 @@ pub(crate) mod suggest;
 mod system;
 mod text_commands;
 pub mod text_file;
+mod theme_card;
 mod thumbs;
 pub mod time;
 pub(crate) mod time_dialog;
@@ -85,7 +86,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Rect, Ui, pos2, vec2};
-use gelabber_client::{Channel, Client, PostCard, SearchScope, ServerEmoji, TypingStyle};
+use gelabber_client::{
+    Channel, ChannelKind, Client, PostCard, SearchScope, ServerEmoji, TypingStyle,
+};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -566,6 +569,15 @@ impl Conversation {
         self.forum.as_ref().filter(|_| self.post.is_none())
     }
 
+    /// The post of a media channel whose files stand above its replies
+    /// (GEL-276); a blocked person's stay folded with their message.
+    fn staged(&self, client: &Client) -> Option<&PostCard> {
+        let blocked = |id| client.with_state(|s| s.blocks_user(id));
+        self.post
+            .as_ref()
+            .filter(|post| !post.media.is_empty() && !blocked(post.author.id))
+    }
+
     /// The conversation as the composer addresses it, "#allgemein": a voice
     /// channel and a post have no mark.
     fn placeholder(&self) -> String {
@@ -842,7 +854,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             },
             (forum, _) => header::Title::Channel {
                 name: &conv.title,
-                forum: forum.is_some(),
+                kind: forum.as_ref().map_or(ChannelKind::Text, |f| f.kind),
                 limited: conv.limited,
             },
         },
@@ -1189,6 +1201,19 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .is_some_and(|x| x.query.is_some() == searching);
     let mut list_actions = Vec::new();
     let mut context_actions = Vec::new();
+    let staged = conv.staged(client);
+    let files_above = staged.and_then(|post| post.first_message_id);
+    let mut stage_action = None;
+    let list_rect = match staged {
+        Some(post) if !searching && !showing_panel => {
+            let editable = post.author.id == me && !conv.preview;
+            let shown = prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate);
+            let (high, action) = forum::stage::show(ui, app, list_rect, post, (editable, shown));
+            stage_action = action;
+            Rect::from_min_max(list_rect.min + vec2(0.0, high), list_rect.max)
+        }
+        _ => list_rect,
+    };
     if showing_panel {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
@@ -1267,6 +1292,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             author_frames: &author_frames,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
+            files_above,
         };
         let view = chat.contexts.get_mut(&channel).expect("context state");
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
@@ -1290,6 +1316,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             fold: conv.folds_blocked(),
             spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
             here: match (&conv.forum, &conv.post) {
+                (Some(forum), None) if forum.kind == ChannelKind::Media => search::Here::Media,
                 (Some(_), None) => search::Here::Forum,
                 (_, Some(_)) => search::Here::Post,
                 (None, None) => search::Here::Conversation,
@@ -1396,9 +1423,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             author_frames: &author_frames,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
+            files_above,
         };
         list_actions = pane::show(ui, list_rect, &input, pane_state);
     }
+    list_actions.extend(stage_action.map(|a| ListAction::Row(RowAction::Media(a))));
 
     // Typing bar.
     if conv.list_of_posts().is_none() {
@@ -1706,6 +1735,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
 
     let overlay_open = overlay_open(ui.ctx(), chat, channel);
     overlays(ui, app, &conv, chat, me, &names, &channels);
+    // A theme tried on ends before Esc does anything here (GEL-224).
+    if !overlay_open {
+        crate::screens::settings::themes::escape_preview(ui.ctx());
+    }
     // Esc in a voice channel's empty composer goes back to the stage
     // (design review F8): covering it, the chat closes; beside it, the
     // focus goes to the stage's Chat button. A draft, a file or a reply
@@ -1946,6 +1979,8 @@ mod tests_jumps;
 #[cfg(test)]
 mod tests_links;
 #[cfg(test)]
+mod tests_media;
+#[cfg(test)]
 mod tests_message_content;
 #[cfg(test)]
 mod tests_message_display;
@@ -1971,6 +2006,8 @@ mod tests_schedule;
 mod tests_search;
 #[cfg(test)]
 mod tests_text_files;
+#[cfg(test)]
+mod tests_theme_file;
 #[cfg(test)]
 mod tests_topic;
 #[cfg(test)]

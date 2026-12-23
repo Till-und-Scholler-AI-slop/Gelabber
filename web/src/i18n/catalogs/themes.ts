@@ -19,6 +19,7 @@ export const themes = defineCatalog(
     "color.sidebarMuted": "Seitenleisten: Sekundärtext",
     "color.pickLabel": "{name} wählen",
     "color.hexLabel": "{name} Hexwert",
+    "color.dropperLabel": "{name} vom Bildschirm aufnehmen",
     "style.clear": "Klar",
     "style.soft": "Weich",
     "style.terminal": "Terminal",
@@ -39,6 +40,8 @@ export const themes = defineCatalog(
     "preset.dark": "Gelabber Dunkel",
     "preset.light": "Gelabber Hell",
     "preset.lightDarkSidebars": "Gelabber Hell mit dunklen Seitenleisten",
+    "preset.highContrastLight": "Hoher Kontrast hell",
+    "preset.highContrastDark": "Hoher Kontrast dunkel",
     "system.title": "Wie dein Gerät",
     "system.pickHint":
       "Welches Theme erscheint, wenn dein Gerät hell oder dunkel ist.",
@@ -47,6 +50,13 @@ export const themes = defineCatalog(
     "device.off": "Dieses Gerät zeigt das Theme deines Kontos.",
     "device.on":
       "Was du hier wählst, gilt nur auf diesem Gerät. Dein Konto behält „{name}“.",
+    "serverAccents.label": "Akzentfarben von Servern verwenden",
+    "serverAccents.hint":
+      "Hat ein Server eine eigene Akzentfarbe, ersetzt sie dort die deines Themes.",
+
+    "contrastHint.text": "Dein Gerät ist auf mehr Kontrast eingestellt.",
+    "contrastHint.use": "„{name}“ verwenden",
+    "contrastHint.dismiss": "Nicht jetzt",
 
     "action.copy": "Als eigenes Theme kopieren",
     "action.import": "Importieren",
@@ -55,8 +65,10 @@ export const themes = defineCatalog(
     "action.export": "Exportieren",
     "action.retryApply": "Erneut anwenden",
     "action.loadSaved": "Gespeicherten Stand laden",
+    "action.tryOn": "Anprobieren",
     "action.keep": "Behalten",
-    "action.revert": "Zurück zu {name}",
+    "action.random": "Zufällige Farben",
+    "action.send": "Senden an …",
 
     "notice.applied": "„{name}“ angewendet.",
     "notice.saved": "Theme gespeichert und angewendet.",
@@ -67,11 +79,16 @@ export const themes = defineCatalog(
     "discardPending.message":
       "Gelabber lädt dann wieder den Theme-Stand deines Kontos.",
     "delete.title": "Theme „{name}“ löschen?",
+    "card.label": "Theme „{name}“",
+    "send.title": "Theme senden an …",
+    "send.done": "Theme an {name} gesendet.",
+    "send.failed": "Das Theme an {name} wurde nicht gesendet.",
 
     "workbench.draft": "Dein Entwurf",
     "workbench.preview": "Vorschau",
     "workbench.newTheme": "Neues Theme",
     "previewBar.showing": "<b>„{name}“</b> wird angezeigt",
+    "previewBar.label": "Angezeigtes Theme",
     "contrast.title": "Kontrast prüfen",
     "contrast.fix": "Kontraste verbessern",
     "editor.name": "Name",
@@ -143,6 +160,7 @@ export const themes = defineCatalog(
     "color.sidebarMuted": "Sidebars: secondary text",
     "color.pickLabel": "Pick {name}",
     "color.hexLabel": "{name} hex value",
+    "color.dropperLabel": "Take {name} from the screen",
     "style.clear": "Clear",
     "style.soft": "Soft",
     "style.terminal": "Terminal",
@@ -163,6 +181,8 @@ export const themes = defineCatalog(
     "preset.dark": "Gelabber Dark",
     "preset.light": "Gelabber Light",
     "preset.lightDarkSidebars": "Gelabber Light with dark sidebars",
+    "preset.highContrastLight": "High contrast light",
+    "preset.highContrastDark": "High contrast dark",
     "system.title": "Same as your device",
     "system.pickHint":
       "Which theme shows while your device is light and while it is dark.",
@@ -171,6 +191,13 @@ export const themes = defineCatalog(
     "device.off": "This device shows your account’s theme.",
     "device.on":
       "What you pick here applies to this device only. Your account keeps “{name}”.",
+    "serverAccents.label": "Use server accent colours",
+    "serverAccents.hint":
+      "If a server has its own accent colour, it replaces the one of your theme there.",
+
+    "contrastHint.text": "Your device is set to more contrast.",
+    "contrastHint.use": "Use “{name}”",
+    "contrastHint.dismiss": "Not now",
 
     "action.copy": "Copy as custom theme",
     "action.import": "Import",
@@ -179,8 +206,10 @@ export const themes = defineCatalog(
     "action.export": "Export",
     "action.retryApply": "Apply again",
     "action.loadSaved": "Load saved version",
+    "action.tryOn": "Try on",
     "action.keep": "Keep",
-    "action.revert": "Back to {name}",
+    "action.random": "Random colours",
+    "action.send": "Send to…",
 
     "notice.applied": "“{name}” applied.",
     "notice.saved": "Theme saved and applied.",
@@ -191,11 +220,16 @@ export const themes = defineCatalog(
     "discardPending.message":
       "Gelabber then loads your account’s themes again.",
     "delete.title": "Delete theme “{name}”?",
+    "card.label": "Theme “{name}”",
+    "send.title": "Send theme to…",
+    "send.done": "Theme sent to {name}.",
+    "send.failed": "The theme was not sent to {name}.",
 
     "workbench.draft": "Your draft",
     "workbench.preview": "Preview",
     "workbench.newTheme": "New theme",
     "previewBar.showing": "Showing <b>“{name}”</b>",
+    "previewBar.label": "Theme on show",
     "contrast.title": "Check contrast",
     "contrast.fix": "Improve contrast",
     "editor.name": "Name",

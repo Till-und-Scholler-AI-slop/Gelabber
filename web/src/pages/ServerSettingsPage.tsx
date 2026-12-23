@@ -131,6 +131,8 @@ import type {
   ServerSafetyInput,
   WaitMinutes,
 } from "../servers/types.ts";
+import { ColorField } from "../theme/ColorField.tsx";
+import { useShownTheme } from "../theme/theme.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { descriptionMessage } from "./descriptionMessage.ts";
 import { FormActions } from "./FormActions.tsx";
@@ -143,6 +145,7 @@ import { ListingSettingsPanel } from "./ServerDirectory.tsx";
 import { MemberSelectionBar } from "./MemberSelection.tsx";
 import { PruneMembersButton } from "./PruneMembers.tsx";
 import { BotList } from "./ServerBots.tsx";
+import { WebhookList } from "./ServerWebhooks.tsx";
 import { ServerEmojiList } from "./ServerEmoji.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { StatsPanel } from "./ServerStats.tsx";
@@ -186,6 +189,7 @@ const SECTION_LABEL = {
   emojis: "section.emoji",
   rollen: "section.roles",
   bots: "section.bots",
+  integrationen: "section.integrations",
   einladungen: "section.invites",
   sicherheit: "section.safety",
   vorlagen: "section.template",
@@ -454,6 +458,11 @@ function Settings({ server }: { server: ServerDetail }) {
                 <BotList server={server} onManageRoles={() => jump("rollen")} />
               </Section>
             ) : null}
+            {shows("integrationen") ? (
+              <Section id="integrationen" hint={t("webhooks.hint")}>
+                <WebhookList server={server} />
+              </Section>
+            ) : null}
             {shows("einladungen") ? <InvitesSection server={server} /> : null}
             {shows("sicherheit") ? <SafetySection server={server} /> : null}
             {shows("vorlagen") ? (
@@ -620,11 +629,84 @@ function GeneralSection({ server }: { server: ServerDetail }) {
         />
       </form>
       <WelcomeText server={server} />
+      {server.accent !== undefined ? (
+        <ServerAccent server={server} saved={server.accent} />
+      ) : null}
       {knowsWarnings(server) ? <AdultServer server={server} /> : null}
       <NotifyDefault server={server} />
       <AfkSettings server={server} />
       <WelcomeSettings server={server} />
     </Section>
+  );
+}
+
+/** The accent colour members see in the server (GEL-232). Without one the
+ * field starts at that of the viewer's theme. */
+function ServerAccent({
+  server,
+  saved,
+}: {
+  server: ServerDetail;
+  saved: string | null;
+}) {
+  const t = useT(serverSettings);
+  const tc = useT(common);
+  const [draft, setDraft] = useState<string | null>(null);
+  const own = useShownTheme((s) => s.theme?.colors.accent);
+  const update = useUpdateServer(server.id);
+  const status = useInlineStatus();
+  const save = (accent: string) => {
+    status.clear();
+    update.mutate(
+      { accent },
+      {
+        onSuccess: () => {
+          setDraft((current) => (current === draft ? null : current));
+          status.show({ tone: "success", message: tc("saved") });
+        },
+      },
+    );
+  };
+  return (
+    <form
+      className="settings-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (draft !== null) save(draft);
+      }}
+    >
+      <div className="ui-form-field">
+        <ColorField
+          name={t("accent.label")}
+          value={draft ?? saved ?? own ?? "#000000"}
+          onChange={(color) => {
+            const next = color.toLowerCase();
+            setDraft(next === saved ? null : next);
+          }}
+        />
+        <p className="ui-hint">
+          {t("accent.hint")}
+          {saved === null ? ` ${t("accent.none")}` : null}
+        </p>
+      </div>
+      {saved !== null ? (
+        <div className="settings-actions">
+          <Button
+            size="sm"
+            disabled={update.isPending}
+            onClick={() => save("")}
+          >
+            {t("accent.remove")}
+          </Button>
+        </div>
+      ) : null}
+      <FormActions
+        dirty={draft !== null}
+        pending={update.isPending}
+        status={status.status}
+        onReset={() => setDraft(null)}
+      />
+    </form>
   );
 }
 

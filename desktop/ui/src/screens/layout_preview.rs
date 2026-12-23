@@ -11,7 +11,7 @@ use super::server_settings::roles::dot;
 use super::shell::common::{channel_icon, channel_tag};
 use crate::icons::{self, Icon};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, role_color, space};
+use crate::theme::{Theme, corner, space};
 
 /// A channel's name in a line of text, as mentions write it.
 fn written(channel: &LayoutChannel) -> String {
@@ -168,7 +168,7 @@ fn role_row(ui: &mut Ui, role: &LayoutRole) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let fill = role_color(role.color);
+    let fill = theme.role_color(role.color);
     let indent = if fill.is_some() { 18.0 } else { 0.0 };
     let label = match &role.icon {
         Some(icon) => format!("{icon} {}", role.name),

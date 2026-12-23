@@ -767,6 +767,12 @@ pub struct ThemeDocument {
     /// reads from an older server.
     #[serde(default)]
     pub system: SystemPair,
+    /// Whether a server's accent colour replaces the theme's while the
+    /// account is in it (GEL-232). `None` from version 1, which has no place
+    /// for it (remove in v0.33); read it through
+    /// [`ThemeDocument::server_accents`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_server_accents: Option<bool>,
     pub custom_themes: Vec<Theme>,
 }
 
@@ -793,8 +799,16 @@ impl Default for ThemeDocument {
             revision: 0,
             active: "dark".into(),
             system: SystemPair::default(),
+            use_server_accents: Some(true),
             custom_themes: Vec::new(),
         }
+    }
+}
+
+impl ThemeDocument {
+    /// Whether servers' accent colours are drawn: until switched off.
+    pub fn server_accents(&self) -> bool {
+        self.use_server_accents.unwrap_or(true)
     }
 }
 
@@ -1039,6 +1053,15 @@ pub struct Server {
     /// [`crate::State::content_notice`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adult_notice: bool,
+    /// The accent colour the server suggests (GEL-232), `#rrggbb`,
+    /// `Some(None)` for none. `None` from a v0.31 server, which takes none
+    /// (remove in v0.33).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub accent: Option<Option<String>>,
     /// The server has a whiteboard (GEL-284). Never from a v0.31 server
     /// (remove in v0.33).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1279,6 +1302,10 @@ pub struct ServerDetail {
     /// (remove in v0.33).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forums: bool,
+    /// Whether the server has webhooks (GEL-337); a v0.31 one has none
+    /// (remove in v0.33).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webhooks: bool,
 }
 
 /// The rules of a server (GEL-160), in the formatting of messages.
@@ -1343,6 +1370,54 @@ impl std::fmt::Debug for BotToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("BotToken(…)") // i18n-ok
     }
+}
+
+/// A webhook as the settings list it (GEL-337).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Webhook {
+    /// Also the author id of its messages.
+    pub id: Uuid,
+    pub channel_id: Uuid,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    /// Its `@everyone`, `@here` and roles mention people.
+    pub allow_mentions: bool,
+    /// The last characters of its address.
+    pub token_end: String,
+    /// `None` once the account of whoever created it is deleted.
+    pub created_by: Option<BotCreator>,
+    pub created_at: Timestamp,
+}
+
+/// A webhook just made, or given a new address: the one answer with it.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct NewWebhook {
+    #[serde(flatten)]
+    pub webhook: Webhook,
+    token: String,
+}
+
+impl NewWebhook {
+    /// Where another service posts to, on the server at `base`.
+    pub fn address(&self, base: &url::Url) -> String {
+        let base = base.as_str().trim_end_matches('/');
+        format!("{base}/api/webhooks/{}/{}", self.webhook.id, self.token)
+    }
+}
+
+impl std::fmt::Debug for NewWebhook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "NewWebhook({}, …)", self.webhook.id) // i18n-ok
+    }
+}
+
+/// What a webhook's settings change; `None` stays.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct WebhookPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_mentions: Option<bool>,
 }
 
 /// A server's own emoji (GEL-349).
@@ -1907,11 +1982,20 @@ pub enum ChannelKind {
     Group,
     /// A channel that holds posts instead of messages (GEL-272).
     Forum,
+    /// A forum that shows its posts as a gallery of their files (GEL-276).
+    Media,
     /// A post of a forum: a conversation that no channel list has.
     Post,
     /// One a newer server names; whatever is of it is left out.
     #[serde(other)]
     Unknown,
+}
+
+impl ChannelKind {
+    /// Whether such a channel holds posts instead of messages.
+    pub fn holds_posts(self) -> bool {
+        matches!(self, Self::Forum | Self::Media)
+    }
 }
 
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158): `reason`
@@ -2546,6 +2630,9 @@ pub struct ServerPatch {
     /// directory.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adult: Option<bool>,
+    /// `#rrggbb`, `Some("")` for none; needs `manage_server` (GEL-232).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
@@ -3202,6 +3289,34 @@ pub fn status_line(emoji: Option<&str>, text: Option<&str>) -> Option<String> {
 
 // ----------------------------------------------------------------- messages
 
+/// Who writes: a person's name stands alone, the others' say what they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AuthorKind {
+    #[default]
+    Person,
+    /// GEL-292.
+    Bot,
+    /// GEL-337.
+    Webhook,
+}
+
+impl AuthorKind {
+    fn of(bot: bool, webhook: bool) -> Self {
+        match (bot, webhook) {
+            (_, true) => Self::Webhook,
+            (true, false) => Self::Bot,
+            (false, false) => Self::Person,
+        }
+    }
+}
+
+/// A member's row says only whether it is a bot: a webhook is no member.
+impl From<bool> for AuthorKind {
+    fn from(bot: bool) -> Self {
+        Self::of(bot, false)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Author {
     pub id: Uuid,
@@ -3213,12 +3328,20 @@ pub struct Author {
     /// As [`PublicProfile::bot`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bot: bool,
+    /// Another service posted it through a webhook (GEL-337), whose account
+    /// is also `bot`; `name` is what the message goes by.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webhook: bool,
 }
 
 impl Author {
     /// As [`Peer::shown_name`].
     pub fn shown_name(&self) -> &str {
         deleted_name(&self.name, self.deleted)
+    }
+
+    pub fn kind(&self) -> AuthorKind {
+        AuthorKind::of(self.bot, self.webhook)
     }
 }
 
@@ -3712,12 +3835,20 @@ pub struct ReplyAuthor {
     /// As [`PublicProfile::bot`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bot: bool,
+    /// Another service posted it through a webhook (GEL-337), whose account
+    /// is also `bot`; `name` is what the message goes by.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webhook: bool,
 }
 
 impl ReplyAuthor {
     /// As [`Peer::shown_name`].
     pub fn shown_name(&self) -> &str {
         deleted_name(&self.name, self.deleted)
+    }
+
+    pub fn kind(&self) -> AuthorKind {
+        AuthorKind::of(self.bot, self.webhook)
     }
 }
 

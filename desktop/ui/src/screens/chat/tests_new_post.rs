@@ -21,14 +21,15 @@ const POST: &str = "Veröffentlichen";
 const TEXT_MISSING: &str = "Schreib einen Text oder hänge eine Datei an.";
 const TAG_MISSING: &str = "Wähle mindestens einen Tag.";
 
-fn open(
+pub(super) fn open(
     board: Board,
 ) -> (
     std::sync::Arc<Mutex<Board>>,
     crate::app::testkit::FakeApi,
     Harness,
 ) {
-    let (board, api, mut harness) = board.open_forum("Mein Mikrofon knackt");
+    let shown = board.posts[0]["title"].as_str().unwrap().to_owned();
+    let (board, api, mut harness) = board.open_forum(&shown);
     click(&mut harness, "Neuer Beitrag");
     wait_for_label(&mut harness, POST);
     (board, api, harness)
@@ -49,7 +50,7 @@ fn write_text(harness: &mut Harness, text: &str) {
     write(harness, Role::MultilineTextInput, "Text", text);
 }
 
-fn sent(board: &Mutex<Board>) -> Option<Value> {
+pub(super) fn sent(board: &Mutex<Board>) -> Option<Value> {
     wrote(board, &format!("POST /channels/{HILFE}/posts"))
 }
 

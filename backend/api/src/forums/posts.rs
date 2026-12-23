@@ -17,6 +17,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::forum;
+use crate::attachments::{self, Attachment};
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{PostMention, UserFrame};
@@ -31,7 +32,7 @@ use crate::messages::{
 use crate::path::Id;
 use crate::previews;
 use crate::servers::audit::{self, Action, Entry};
-use crate::servers::channel::Channel;
+use crate::servers::channel::{self, Channel, ChannelKind};
 use crate::state::AppState;
 
 /// Characters of a title.
@@ -58,6 +59,7 @@ pub(crate) struct Card {
     id: Uuid,
     server_id: Uuid,
     forum_id: Uuid,
+    /// Empty for a media channel's post without one.
     title: String,
     author: Author,
     created_at: DateTime<Utc>,
@@ -70,6 +72,10 @@ pub(crate) struct Card {
     excerpt: Option<String>,
     /// Attachments and GIF of the first message.
     files: i64,
+    /// The attachments of the first message, in a media channel (GEL-276):
+    /// its tile shows the first one. Without any the post is not listed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    media: Vec<Attachment>,
     tag_ids: Vec<Uuid>,
     /// At most [`REPLIES_MAX`].
     reply_count: i64,
@@ -102,6 +108,7 @@ struct CardRow {
     first_message_id: Option<Uuid>,
     content: Option<String>,
     files: i64,
+    in_gallery: bool,
     tag_ids: Vec<Uuid>,
     reply_count: i64,
     pinned: bool,
@@ -110,9 +117,14 @@ struct CardRow {
 }
 
 impl CardRow {
+    /// Whether the first message is from before the reader's history starts.
+    fn hidden(&self, from: Option<DateTime<Utc>>) -> bool {
+        from.is_some_and(|from| self.created_at < from)
+    }
+
     /// `from`: when the reader's history starts.
-    fn card(self, from: Option<DateTime<Utc>>, unread_count: i64) -> Card {
-        let hidden = from.is_some_and(|from| self.created_at < from);
+    fn card(self, from: Option<DateTime<Utc>>, unread_count: i64, media: Vec<Attachment>) -> Card {
+        let hidden = self.hidden(from);
         Card {
             id: self.id,
             server_id: self.server_id,
@@ -124,6 +136,8 @@ impl CardRow {
                 avatar_url: self.author_avatar_url,
                 deleted: self.author_deleted,
                 bot: self.author_bot,
+                // A webhook opens no post.
+                webhook: false,
             },
             created_at: self.created_at,
             last_activity_at: self.last_activity_at,
@@ -133,6 +147,7 @@ impl CardRow {
                 .filter(|_| !hidden)
                 .map(|content| replies::excerpt_of(&content, EXCERPT_MAX)),
             files: if hidden { 0 } else { self.files },
+            media,
             tag_ids: self.tag_ids,
             reply_count: self.reply_count,
             pinned: self.pinned,
@@ -154,6 +169,7 @@ macro_rules! cards {
              p.first_message_id, m.content, \
              (SELECT count(*) FROM attachments a WHERE a.message_id = p.first_message_id) \
                  + (m.gif IS NOT NULL)::int AS files, \
+             (SELECT f.kind = 'media' FROM channels f WHERE f.id = p.forum_id) AS in_gallery, \
              ARRAY(SELECT t.id FROM post_tags pt JOIN forum_tags t ON t.id = pt.tag_id \
                    WHERE pt.post_id = p.channel_id ORDER BY t.position, t.id) AS tag_ids, \
              (SELECT count(*) FROM (SELECT 1 FROM messages r \
@@ -176,6 +192,15 @@ macro_rules! tagged {
     };
 }
 
+/// Condition: the forum `$3` lists the post: a media channel only one whose
+/// first message still has an attachment.
+macro_rules! listed {
+    () => {
+        " AND ((SELECT f.kind FROM channels f WHERE f.id = $3) <> 'media' \
+               OR EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = p.first_message_id)) "
+    };
+}
+
 /// A page of the forum `$3` in the order of one of its two times, behind the
 /// cursor `$5`, `$6`, without the pinned posts: those lead the list.
 macro_rules! page {
@@ -184,6 +209,7 @@ macro_rules! page {
             cards!(),
             "WHERE p.forum_id = $3 AND p.pinned_at IS NULL",
             tagged!(),
+            listed!(),
             "AND ($5::timestamptz IS NULL OR (p.",
             $at,
             ", p.channel_id) < ($5, $6)) AND ($7::timestamptz IS NULL OR p.created_at >= $7) \
@@ -265,6 +291,7 @@ async fn list(
             cards!(),
             "WHERE p.forum_id = $3 AND p.pinned_at IS NOT NULL",
             tagged!(),
+            listed!(),
             "AND ($5::timestamptz IS NULL OR p.created_at >= $5) \
              ORDER BY p.pinned_at DESC, p.channel_id"
         ))
@@ -321,11 +348,19 @@ async fn with_unread(
         .map(|row| row.id)
         .collect();
     let unread = messages::unread_counts(db, reader.id, &followed).await?;
+    let shown: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.in_gallery && !row.hidden(reader.from))
+        .filter_map(|row| row.first_message_id)
+        .collect();
+    let mut media = attachments::by_message(db, &shown).await?;
     Ok(rows
         .into_iter()
         .map(|row| {
             let count = unread.get(&row.id).copied().unwrap_or_default();
-            row.card(reader.from, count)
+            let media = row.first_message_id.and_then(|id| media.remove(&id));
+            let media = media.unwrap_or_default();
+            row.card(reader.from, count, media)
         })
         .collect())
 }
@@ -377,12 +412,18 @@ async fn read(
     ))
 }
 
-fn title(raw: &str, errors: &mut FieldErrors) -> Option<String> {
+/// The title of a post in a channel of kind `of`: a media channel's may be
+/// left out.
+fn title(raw: &str, of: ChannelKind, errors: &mut FieldErrors) -> Option<String> {
+    if of == ChannelKind::Media && raw.trim().is_empty() {
+        return Some(String::new());
+    }
     crate::servers::validate::one_line("title", raw, TITLE_MAX, errors)
 }
 
 #[derive(Debug, Deserialize)]
 struct NewPostBody {
+    #[serde(default)]
     title: String,
     #[serde(default)]
     tag_ids: Vec<Uuid>,
@@ -426,16 +467,20 @@ async fn create(
     knows.require_forums()?;
     let access = forum(&state.db, forum_id, user.id).await?;
     access.require_post()?;
+    let MessagingChannel::Server { channel, .. } = &access else {
+        return Err(ApiError::NotFound);
+    };
     let mut errors = FieldErrors::new();
-    let title = title(&body.title, &mut errors);
+    let title = title(&body.title, channel.kind, &mut errors);
+    if channel.kind == ChannelKind::Media && body.attachment_ids.is_empty() {
+        errors.insert("attachment_ids", "required");
+    }
     validate::finish(errors)?;
     let new = NewPost {
         title: title.expect("validated"),
         tag_ids: body.tag_ids,
     };
-    if let MessagingChannel::Server { channel, .. } = &access {
-        check_tags(channel, &new.tag_ids)?;
-    }
+    check_tags(channel, &new.tag_ids)?;
     // A create repeated by a client that could not tell whether the first
     // one arrived answers with that post, as a message's does (GEL-306).
     let db = state.db.clone();
@@ -895,12 +940,18 @@ async fn update(
     Body(body): Body<UpdateBody>,
 ) -> Result<Json<Card>, ApiError> {
     knows.require_forums()?;
-    post(&state.db, post_id, user.id).await?;
+    let access = post(&state.db, post_id, user.id).await?;
+    let place = access.post().ok_or(ApiError::NotFound)?;
     let mut errors = FieldErrors::new();
-    let title = body
-        .title
-        .as_deref()
-        .and_then(|raw| title(raw, &mut errors));
+    let title = match &body.title {
+        Some(raw) => {
+            let forum = channel::get(&state.db, place.forum)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            title(raw, forum.kind, &mut errors)
+        }
+        None => None,
+    };
     validate::finish(errors)?;
 
     let mut tx = state.db.begin().await?;
@@ -933,7 +984,7 @@ async fn update(
         } else {
             access.require_manage_messages()?;
         }
-        let forum = crate::servers::channel::get(&mut *tx, place.forum)
+        let forum = channel::get(&mut *tx, place.forum)
             .await?
             .ok_or(ApiError::NotFound)?;
         check_tags(&forum, tag_ids)?;
@@ -1164,7 +1215,7 @@ mod tests {
     fn a_title_is_one_line_of_1_to_100_characters() {
         let code = |raw: &str| {
             let mut errors = FieldErrors::new();
-            title(raw, &mut errors);
+            title(raw, ChannelKind::Forum, &mut errors);
             errors.get("title").copied()
         };
         assert_eq!(code(" Wie läuft es? "), None);
@@ -1172,5 +1223,14 @@ mod tests {
         assert_eq!(code("  "), Some("required"));
         assert_eq!(code(&"a".repeat(TITLE_MAX + 1)), Some("too_long"));
         assert_eq!(code("a\nb"), Some("invalid"));
+    }
+
+    #[test]
+    fn a_media_channels_post_may_go_without_a_title() {
+        let mut errors = FieldErrors::new();
+        let blank = title("  ", ChannelKind::Media, &mut errors);
+        assert_eq!(blank.as_deref(), Some(""));
+        title(&"a".repeat(TITLE_MAX + 1), ChannelKind::Media, &mut errors);
+        assert_eq!(errors.get("title"), Some(&"too_long"));
     }
 }

@@ -265,6 +265,12 @@ describe("public page templates", () => {
     },
   );
 
+  it.each(LANDING_FILES)("%s says how many themes it offers", (file) => {
+    const themes = page(file).split('id="features"')[1] ?? "";
+    const offered = themes.match(/data-theme-button=/g)?.length;
+    expect(Number(/<h2>(\d+) /.exec(themes)?.[1])).toBe(offered);
+  });
+
   it("marks the current language in the landing page's footer", () => {
     expect(page("de/index.html")).toMatch(
       /<a href="\/de\/"[^>]*aria-current="page"/,

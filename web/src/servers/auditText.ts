@@ -16,6 +16,7 @@ type FieldKey = Extract<
   Key,
   | `audit.field.${string}`
   | "adult.label"
+  | "accent.label"
   | "afk.channelLabel"
   | "afk.timeLabel"
   | "welcome.label"
@@ -52,6 +53,8 @@ type Field = {
 type Action = {
   /** `{actor}`, and `{user}` and `{target}` where the action has them. */
   sentence: SentenceKey;
+  /** In its place where what it is about has an empty name. */
+  unnamed?: SentenceKey;
   /** Picks the sentence by the new values of the changes; the fields it
    * reads get no line of their own. */
   pick?: {
@@ -158,6 +161,7 @@ const FIELDS: Record<string, Field> = {
     name: contentWarningName,
   },
   adult: { label: "adult.label" },
+  accent: { label: "accent.label" },
   order: { label: "audit.field.order", show: "order" },
   listed: { label: "audit.field.listed" },
   description: {
@@ -242,7 +246,10 @@ const ACTIONS: Record<string, Action> = {
   },
   "channel.move": { sentence: "audit.action.channel.move" },
   "channel.delete": { sentence: "audit.action.channel.delete" },
-  "channel.post_delete": { sentence: "audit.action.channel.postDelete" },
+  "channel.post_delete": {
+    sentence: "audit.action.channel.postDelete",
+    unnamed: "audit.action.channel.postDeleteUntitled",
+  },
   "invite.create": {
     sentence: "audit.action.invite.create",
     // The roles the link gives (GEL-127).
@@ -308,6 +315,17 @@ const ACTIONS: Record<string, Action> = {
   },
   "server.bot_token": { sentence: "audit.action.server.botToken" },
   "server.bot_delete": { sentence: "audit.action.server.botDelete" },
+  "server.webhook_create": { sentence: "audit.action.server.webhookCreate" },
+  "server.webhook_update": {
+    sentence: "audit.action.server.webhookUpdate",
+    renamed: "audit.renamed.webhook",
+    fields: {
+      avatar: { label: "audit.field.picture", show: "changed" },
+      allow_mentions: { label: "audit.field.allowMentions" },
+    },
+  },
+  "server.webhook_token": { sentence: "audit.action.server.webhookToken" },
+  "server.webhook_delete": { sentence: "audit.action.server.webhookDelete" },
   "server.template_create": { sentence: "audit.action.server.templateCreate" },
   "server.template_sync": { sentence: "audit.action.server.templateSync" },
   "server.template_delete": { sentence: "audit.action.server.templateDelete" },
@@ -405,7 +423,7 @@ export function auditText(entry: AuditEntry): AuditText {
     };
   const sentence = action.pick
     ? action.pick.sentence((field) => own(entry.changes ?? {}, field)?.new)
-    : action.sentence;
+    : (entry.target?.name === "" && action.unnamed) || action.sentence;
   return {
     sentence: t(sentence, {
       actor,

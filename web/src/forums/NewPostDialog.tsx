@@ -121,6 +121,7 @@ function NewPostForm({
   const tags = forum.tags ?? [];
   // One can be deleted while the dialog is open.
   const tagIds = chosen.filter((id) => tags.some((tag) => tag.id === id));
+  const gallery = forum.kind === "media";
   const needsTag = forum.require_tag === true && tags.length > 0;
 
   const dirty =
@@ -151,11 +152,14 @@ function NewPostForm({
   const send = (confirmed: boolean) => {
     if (pending) return;
     const wrong = {
-      ...(!title.trim() && { title: fieldMessage("title", "required") }),
+      ...(!title.trim() &&
+        !gallery && { title: fieldMessage("title", "required") }),
       ...(text.code
         ? { content: fieldMessage("content", text.code) }
-        : !text.wire &&
-          files.files.length === 0 && { content: t("new.textRequired") }),
+        : files.files.length === 0 &&
+          (gallery || !text.wire) && {
+            content: t(gallery ? "new.fileRequired" : "new.textRequired"),
+          }),
       ...(needsTag &&
         tagIds.length === 0 && { tag_ids: t("new.tagsRequired") }),
     };
@@ -220,7 +224,7 @@ function NewPostForm({
         ) : null}
         <Field
           id={`${id}-title`}
-          label={t("new.titleLabel")}
+          label={t(gallery ? "new.titleOptional" : "new.titleLabel")}
           type="text"
           autoFocus
           autoComplete="off"
@@ -243,8 +247,10 @@ function NewPostForm({
         >
           <MessageTextField
             text={text}
-            label={t("new.textLabel")}
-            hint={mayAttach ? t("new.textHint") : ""}
+            label={t(gallery ? "new.textOptional" : "new.textLabel")}
+            hint={
+              gallery ? t("new.fileHint") : mayAttach ? t("new.textHint") : ""
+            }
             error={
               text.code
                 ? fieldMessage("content", text.code)

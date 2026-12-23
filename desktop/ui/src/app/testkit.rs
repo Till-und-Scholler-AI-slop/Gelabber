@@ -654,7 +654,8 @@ fn default(method: &str, path: &str, signed_in: &Mutex<bool>) -> Reply {
         }
         ("GET", "/me/themes/v2") => Reply::json(json!({
             "version": 2, "revision": 0, "active": "dark",
-            "system": {"light": "light", "dark": "dark"}, "customThemes": [],
+            "system": {"light": "light", "dark": "dark"}, "useServerAccents": true,
+            "customThemes": [],
         })),
         _ => Reply::error(404, "not_found"),
     }

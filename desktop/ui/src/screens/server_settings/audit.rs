@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 55] = [
+const PHRASES: [(&str, Text, Option<Text>); 59] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -379,6 +379,26 @@ const PHRASES: [(&str, Text, Option<Text>); 55] = [
     ),
     ("server.bot_token", texts::audit_server_bot_token, None),
     ("server.bot_delete", texts::audit_server_bot_delete, None),
+    (
+        "server.webhook_create",
+        texts::audit_server_webhook_create,
+        None,
+    ),
+    (
+        "server.webhook_update",
+        texts::audit_server_webhook_update,
+        Some(texts::audit_server_webhook_rename),
+    ),
+    (
+        "server.webhook_token",
+        texts::audit_server_webhook_token,
+        None,
+    ),
+    (
+        "server.webhook_delete",
+        texts::audit_server_webhook_delete,
+        None,
+    ),
     ("server.transfer", texts::audit_server_transfer, None),
     (
         "server.template_create",
@@ -457,10 +477,11 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 45] = [
+const FIELDS: [(&str, Text, Shape); 47] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("avatar", texts::audit_field_picture, Shape::Changed),
+    ("allow_mentions", texts::webhooks_mentions, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
     ("color2", texts::audit_field_color2, Shape::Value),
     ("icon", texts::audit_field_icon, Shape::Value),
@@ -482,6 +503,7 @@ const FIELDS: [(&str, Text, Shape); 45] = [
         Shape::ContentWarning,
     ),
     ("adult", texts::adult_label, Shape::Value),
+    ("accent", texts::accent_label, Shape::Value),
     (
         "permissions",
         texts::audit_field_permissions,
@@ -630,7 +652,10 @@ pub(super) fn describe(e: &AuditEntry) -> Described {
         (Some((_, says, _)), _) => (says(), change_lines(changes, shown)),
         (None, _) => (texts::audit_unknown(), change_lines(changes, shown)),
     };
-    let template = paused.unwrap_or(template);
+    // A media channel's post may have no title (GEL-276).
+    let untitled = (e.action == "channel.post_delete" && target.is_empty())
+        .then(texts::audit_channel_post_delete_untitled);
+    let template = paused.or(untitled).unwrap_or(template);
     let (old, new) = renamed.unwrap_or_default();
     let sentence = fill(
         template,
@@ -1032,6 +1057,15 @@ mod tests {
         assert_eq!(
             describe(&deleted).sentence,
             "Ada hat den Beitrag „Mein Mikrofon knackt“ von Bo gelöscht"
+        );
+        let untitled = entry(json!({
+            "action": "channel.post_delete",
+            "user": {"id": Uuid::from_u128(2), "name": "Bo", "avatar_url": null},
+            "target": {"id": Uuid::from_u128(5), "name": ""}
+        }));
+        assert_eq!(
+            describe(&untitled).sentence,
+            "Ada hat einen Beitrag ohne Titel von Bo gelöscht"
         );
         let changed = entry(json!({
             "action": "channel.update",

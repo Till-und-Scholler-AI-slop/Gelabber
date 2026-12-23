@@ -26,6 +26,10 @@ export function useServerSearch(
     },
     hidden: (message, post) =>
       contentNotice(server, post?.forum_id ?? message.channel_id) !== null,
+    postHiddenIn: (post) =>
+      contentNotice(server, post.forum_id) === null
+        ? undefined
+        : (channelOf(post.forum_id)?.name ?? ""),
     open: (message) =>
       void navigate({
         to: "/s/$serverId/c/$channelId",

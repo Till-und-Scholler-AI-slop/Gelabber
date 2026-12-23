@@ -92,6 +92,16 @@ describe("message pages", () => {
     expect(isContinued(first, line)).toBe(false);
     expect(isContinued(line, { ...soon, id: "d" })).toBe(false);
   });
+
+  it("starts a group when a webhook posts under another name (GEL-337)", () => {
+    const posted = (id: string, name: string) => ({
+      ...msg(id),
+      author: { id: "w1", name, avatar_url: null, bot: true, webhook: true },
+    });
+    const build = posted("a", "Build");
+    expect(isContinued(build, posted("b", "Build"))).toBe(true);
+    expect(isContinued(build, posted("b", "Release"))).toBe(false);
+  });
 });
 
 describe("unread anchor", () => {

@@ -64,7 +64,9 @@ and it changes no settings.
   lost answer, and the message is not posted twice.
 - A message has at least `id`, `channel_id`, `author` (`id`, `name`,
   `avatar_url`), `content`, `created_at`, `edited_at`, `reactions` and
-  `mentions`. `author.bot` is `true` for a bot and missing otherwise.
+  `mentions`. `author.bot` is `true` for a bot and
+  missing otherwise, `author.webhook` likewise for a webhook
+  (`webhook-api.md`), whose `author.bot` is `true` as well.
 - A member has at least `user_id`, `name`, `role`, `role_ids` and `bot`.
 - The bot's own id is the `author.id` of a message it sent.
 - `attachments` lists a message's files. Their contents are not open to bots.

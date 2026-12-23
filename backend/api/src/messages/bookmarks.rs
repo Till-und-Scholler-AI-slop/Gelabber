@@ -272,6 +272,7 @@ async fn readable(state: &AppState, user: Uuid) -> Result<HashMap<Uuid, Saved>, 
                 avatar_url: row.peer_avatar_url,
                 deleted: row.peer_deleted.unwrap_or_default(),
                 bot: false,
+                webhook: false,
             });
             (Message::from(row.message), (row.place, peer))
         })

@@ -128,6 +128,10 @@ describe("replies", () => {
       deleted: true,
       unavailable: true,
     });
+    const author = { id: "w1", name: "CI", bot: true, webhook: true };
+    expect(asReply({ id: "o", deleted: false, author })?.author).toEqual(
+      author,
+    );
     expect(asReply({ id: "o", deleted: false })).toMatchObject({
       excerpt: "",
       has_attachment: false,

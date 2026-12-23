@@ -21,7 +21,15 @@ users behind a proxy in front do not all share that proxy's window.
 """
 from __future__ import annotations
 
+import json
+import os
+import re
+import socket
+import subprocess
+import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -166,6 +174,59 @@ class CaddyfileEffectiveConfigTest(unittest.TestCase):
                     else:
                         self.assertEqual(ranges, set())
                     self.assertTrue(server.get("trusted_proxies_strict"))
+
+    def test_a_webhooks_token_stays_out_of_the_log(self) -> None:
+        """While the API is down, Caddy logs what it could not hand on."""
+        # The homelab file only documents its global options, in comments.
+        homelab = (COMPOSE / "Caddyfile.homelab").read_text(encoding="utf-8")
+        snippet = re.search(r"^#   \{\n#       log \{\n(?:#    .*\n)+?#   \}$", homelab, re.M)
+        self.assertIsNotNone(snippet, "no log options in Caddyfile.homelab")
+        documented = _adapt(re.sub(r"(?m)^#", "", snippet[0]), self.caddy_bin)
+        for name, logging in {
+            "Caddyfile": self.adapted["Caddyfile"].get("logging"),
+            "Caddyfile.homelab": documented.get("logging"),
+        }.items():
+            with self.subTest(name):
+                line = self._log_of_an_unreachable_api(logging)
+                self.assertNotIn("SECRET", line)
+                self.assertIn("/api/webhooks/0b9f/", line)
+
+    def _log_of_an_unreachable_api(self, logging: dict[str, Any] | None) -> str:
+        """What the bundled site logs, with `logging`, for one webhook post."""
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        config = json.loads(
+            json.dumps(self.adapted["Caddyfile"]).replace("api:8080", "127.0.0.1:1")
+        )
+        config["admin"] = {"disabled": True, "config": {"persist": False}}
+        config["logging"] = logging or {}
+        for server in _servers(config).values():
+            server["listen"] = [f"127.0.0.1:{port}"]
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "caddy.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            caddy = subprocess.Popen(
+                [self.caddy_bin, "run", "--config", str(path)],
+                stderr=subprocess.PIPE,
+                text=True,
+                env={**os.environ, "HOME": home, "XDG_DATA_HOME": home},
+            )
+            try:
+                for line in caddy.stderr:
+                    if "serving initial configuration" in line:
+                        break
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/webhooks/0b9f/SECRET", data=b"{}"
+                )
+                with self.assertRaises(urllib.error.HTTPError) as refused:
+                    urllib.request.urlopen(request, timeout=10)
+                self.assertEqual(refused.exception.code, 502)
+                refused.exception.close()
+                return next(line for line in caddy.stderr if "/api/webhooks/" in line)
+            finally:
+                caddy.terminate()
+                caddy.communicate()
 
 
 if __name__ == "__main__":

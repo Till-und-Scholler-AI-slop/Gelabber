@@ -10,7 +10,9 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use gelabber_client::{ApiError, Client, HitPlace, Message, PostCard, SearchPage, SearchScope};
+use gelabber_client::{
+    ApiError, Client, HitPlace, Message, PostCard, SearchPage, SearchScope, State,
+};
 use gelabber_i18n::{chat as texts, forums, intl};
 use uuid::Uuid;
 
@@ -214,6 +216,8 @@ pub enum Here {
     Conversation,
     /// Every hit is in one of its posts (GEL-272).
     Forum,
+    /// The gallery of a media channel.
+    Media,
     Post,
 }
 
@@ -266,6 +270,7 @@ fn scope_switch(
         let here = match place.here {
             Here::Conversation => texts::search_this_channel(),
             Here::Forum => forums::list_here(),
+            Here::Media => forums::list_here_channel(),
             Here::Post => forums::post_here(),
         };
         [texts::search_this_server(), here]
@@ -473,9 +478,37 @@ fn secondary(ui: &mut Ui, at: egui::Pos2, label: &str, enabled: bool, id: egui::
     enabled && response.clicked()
 }
 
+/// A post found by its title.
+struct FoundPost {
+    id: Uuid,
+    /// Its title; its forum's name while the forum's content notice is not
+    /// confirmed (GEL-264).
+    name: String,
+    hidden: bool,
+    at: DateTime<Utc>,
+}
+
+impl FoundPost {
+    fn of(s: &State, card: &PostCard, scope: Option<SearchScope>) -> Self {
+        let hidden = matches!(scope, Some(SearchScope::Server(server))
+            if s.content_hidden(server, card.forum_id));
+        let forum = || s.forum(card.forum_id).map(|f| f.name().to_owned());
+        Self {
+            id: card.id,
+            name: if hidden {
+                forum().unwrap_or_default()
+            } else {
+                s.post_title(card)
+            },
+            hidden,
+            at: card.last_activity_at,
+        }
+    }
+}
+
 /// The posts found by their title from `y` on, over the messages (web
 /// forums/PostHits.tsx); the one pressed.
-fn post_hits(ui: &mut Ui, y: &mut f32, posts: &[PostCard], now: DateTime<Utc>) -> Option<Uuid> {
+fn post_hits(ui: &mut Ui, y: &mut f32, posts: &[FoundPost], now: DateTime<Utc>) -> Option<Uuid> {
     const ROW: f32 = 40.0;
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -498,7 +531,14 @@ fn post_hits(ui: &mut Ui, y: &mut f32, posts: &[PostCard], now: DateTime<Utc>) -
         let response = ui
             .interact(row.intersect(body), id.with(post.id), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        crate::widgets::announce(&response, egui::Role::Button, &post.title);
+        let note = post
+            .hidden
+            .then(gelabber_i18n::servers::content_notice_hidden);
+        let label = match note {
+            Some(note) => format!("{}: {note}", post.name),
+            None => post.name.clone(),
+        };
+        crate::widgets::announce(&response, egui::Role::Button, &label);
         if response.hovered() {
             ui.painter().rect_filled(row, corner(7.0), c.hover);
         }
@@ -513,13 +553,20 @@ fn post_hits(ui: &mut Ui, y: &mut f32, posts: &[PostCard], now: DateTime<Utc>) -
             16.0,
             c.muted,
         );
-        let when = time::format_from_now(post.last_activity_at, now);
+        let when = time::format_from_now(post.at, now);
         let when = Block::single(ui, &when, TextStyle::new(11.0, 400.0, 1.5), c.muted);
         let when_left = row.right() - 12.0 - when.width();
         when.paint(ui.painter(), pos2(when_left, mid - when.height() / 2.0));
         let style = TextStyle::new(14.0, 700.0, 1.5);
-        let title = line(ui, &post.title, style, c.text, when_left - left - 32.0);
+        let room = when_left - left - 32.0;
+        let title = line(ui, &post.name, style, c.text, room);
         title.paint(ui.painter(), pos2(left + 24.0, mid - title.height() / 2.0));
+        if let Some(note) = note {
+            let room = (room - title.width() - 8.0).max(0.0);
+            let note = line(ui, note, crate::text::UI, c.muted, room);
+            let x = left + 24.0 + title.width() + 8.0;
+            note.paint(ui.painter(), pos2(x, mid - note.height() / 2.0));
+        }
         if response.clicked() {
             opened = Some(post.id);
         }
@@ -620,7 +667,7 @@ pub fn show(
         }
     }
     let back_to = match place.here {
-        Here::Forum => forums::list_back(),
+        Here::Forum | Here::Media => forums::list_back(),
         Here::Conversation | Here::Post => texts::pane_back_to_chat(),
     };
     let back = back_label_of(ui, back_to);
@@ -693,9 +740,13 @@ pub fn show(
     let hits = state.hits();
     let found = state.pages.first().map_or(&[][..], |page| &page.posts);
     if !found.is_empty() {
+        let found: Vec<FoundPost> = client.with_state(|s| {
+            let of = |card| FoundPost::of(s, card, all);
+            found.iter().map(of).collect()
+        });
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body));
         inner.set_clip_rect(body.intersect(ui.clip_rect()));
-        let opened = post_hits(&mut inner, &mut y, found, now);
+        let opened = post_hits(&mut inner, &mut y, &found, now);
         action = opened.map(SearchAction::OpenPost).or(action);
     }
     if matches!(state.result, Some(Ok(()))) && hits.is_empty() && found.is_empty() {
@@ -718,7 +769,7 @@ pub fn show(
         .flat_map(|page| &page.places)
         .map(|(post, place)| (*post, place.clone()))
         .collect();
-    let names_place = all.is_some() || place.here == Here::Forum;
+    let names_place = all.is_some() || matches!(place.here, Here::Forum | Here::Media);
     let mut unfold = None;
     for (m, fold) in hits.into_iter().zip(folds) {
         match fold {
@@ -767,7 +818,7 @@ pub fn show(
                 c.muted,
             )
             .layout(ui);
-        let bot = BotLabel::of(ui, m.author.bot);
+        let bot = BotLabel::of(ui, m.author.kind());
         let bot_w = bot_label::width(bot.as_ref());
         let room = width - when.width() - 8.0 - bot_w;
         let name = line(
@@ -822,7 +873,7 @@ pub fn show(
             } else {
                 text
             };
-            let author = &bot_label::spoken(m.author.shown_name(), m.author.bot);
+            let author = &bot_label::spoken(m.author.shown_name(), m.author.kind());
             let label = match &conversation {
                 Some(place) => texts::search_hit_label_in(author, place, &text),
                 None => texts::search_hit_label(author, &text),

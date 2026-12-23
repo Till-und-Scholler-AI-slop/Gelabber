@@ -12,6 +12,7 @@ pub mod card;
 pub mod card_style;
 mod chat;
 pub(crate) mod close;
+pub(crate) mod color_field;
 pub mod controls;
 pub mod desktop_app;
 mod device_approval;
@@ -43,6 +44,7 @@ use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{OpState, User};
 use gelabber_i18n::{Text, settings as texts, settings_search as keywords};
 use parking_lot::Mutex;
+use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::route::Route;
@@ -302,7 +304,7 @@ fn area_of(id: Option<&str>) -> &'static Area {
 #[derive(Default)]
 pub(crate) struct PageState {
     area: &'static str,
-    user: Option<uuid::Uuid>,
+    user: Option<Uuid>,
     pub security: security::SecurityState,
     pub card: card::CardState,
     pub server_tag: server_tag::State,
@@ -384,15 +386,20 @@ pub(crate) fn op_pending(app: &AppCtx, key: &str) -> bool {
 
 /// What the settings change for the whole window: the account's theme
 /// (or a gallery preview), text size and reduced motion. Cheap; the shell
-/// calls it every frame so every page follows.
+/// calls it every frame so every page follows, with the `server` that is
+/// open for its accent colour (GEL-232).
 /// Drops what the window knows about the previous account's themes (a
 /// new app after "Instanz wechseln").
 pub fn forget_account(ctx: &egui::Context) {
     themes::forget(ctx);
 }
 
-pub fn apply_preferences(ctx: &egui::Context, client: &gelabber_client::Client) {
-    themes::apply_theme(ctx, client);
+pub fn apply_preferences(
+    ctx: &egui::Context,
+    client: &gelabber_client::Client,
+    server: Option<Uuid>,
+) {
+    themes::apply_theme(ctx, client, server);
     prefs::apply(ctx, &prefs::get(ctx));
     messages::follow(ctx, client);
 }
@@ -550,7 +557,7 @@ fn leave(ctx: &egui::Context, app: &mut AppCtx, s: &mut PageState, href: &str) {
                 texts::card_discard(),
             ),
         );
-    } else if s.area == "themes" && s.themes.draft_dirty() {
+    } else if s.area == "themes" && s.themes.draft_dirty() && !themes::shows_draft(ctx) {
         s.leave_to = Some(href.to_owned());
         controls::ask(
             ctx,
@@ -572,7 +579,7 @@ fn leave(ctx: &egui::Context, app: &mut AppCtx, s: &mut PageState, href: &str) {
 pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     let ctx = ui.ctx().clone();
     ensure_workspace(app, &ctx);
-    apply_preferences(&ctx, app.client);
+    apply_preferences(&ctx, app.client, None);
     let mut info = area_of(area);
     // "Feedback" only while the instance takes it; until the status is
     // known the page waits, as the web's route guard does.
@@ -605,7 +612,14 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     let shared = page_state(&ctx);
     let mut s = shared.lock();
     if s.area != info.id || s.user != Some(user.id) {
+        // A draft tried on across the app is still there afterwards.
+        let kept = s.user == Some(user.id) && s.themes.draft_dirty();
         let fresh = PageState {
+            themes: if kept {
+                std::mem::take(&mut s.themes)
+            } else {
+                Default::default()
+            },
             area: info.id,
             user: Some(user.id),
             focus_heading: true,
@@ -618,8 +632,13 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
         if let Some(yes) = controls::answer(&ctx, key)
             && let Some(href) = s.leave_to.take().filter(|_| yes)
         {
-            s.card.dirty = false;
-            s.themes.drop_draft();
+            // Only what the question was about: a theme's draft outlives the
+            // profile's page.
+            if key == "theme-leave" {
+                s.themes.drop_draft();
+            } else {
+                s.card.dirty = false;
+            }
             app.nav.navigate(&href);
             return;
         }

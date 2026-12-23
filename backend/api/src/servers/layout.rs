@@ -244,8 +244,7 @@ impl Layout {
     /// What a client that does not know forums reads of it
     /// ([`crate::knows`], remove in v0.33).
     pub fn without_forums(mut self) -> Self {
-        self.channels
-            .retain(|channel| channel.kind != ChannelKind::Forum);
+        self.channels.retain(|channel| !channel.kind.holds_posts());
         self
     }
 
@@ -304,7 +303,9 @@ impl Layout {
                         return Err("invalid");
                     }
                 }
-                ChannelKind::Forum => check_tags(&mut channel.tags, &mut errors),
+                ChannelKind::Forum | ChannelKind::Media => {
+                    check_tags(&mut channel.tags, &mut errors);
+                }
                 ChannelKind::Dm | ChannelKind::Group | ChannelKind::Post => {
                     return Err("invalid");
                 }

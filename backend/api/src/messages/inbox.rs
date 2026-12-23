@@ -123,10 +123,10 @@ const MENTIONS: &str = concat!(
     FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
     JOIN servers s ON s.id=c.server_id AND s.blocked_at IS NULL
     LEFT JOIN notification_settings ns ON ns.user_id=$1 AND ns.scope_kind='server' AND ns.scope_id=c.server_id
-    WHERE c.parent_id IS NULL AND (c.kind IN ('text','voice') OR (c.kind='forum' AND $4))
+    WHERE c.parent_id IS NULL AND (c.kind IN ('text','voice') OR (c.kind IN ('forum','media') AND $4))
       AND channel_visible_to(c.id, $1)
 ), visible AS (
-    SELECT v.*, NULL::text AS forum_name, NULL::uuid AS forum_id FROM visible_channels v WHERE v.channel_kind<>'forum'
+    SELECT v.*, NULL::text AS forum_name, NULL::uuid AS forum_id FROM visible_channels v WHERE v.channel_kind NOT IN ('forum','media')
     UNION ALL
     -- A post is seen by whoever sees its forum; the 30 days leave out the
     -- quiet ones.
@@ -135,7 +135,7 @@ const MENTIONS: &str = concat!(
     FROM visible_channels v JOIN posts p ON p.forum_id=v.channel_id
       AND p.last_activity_at>now()-interval '30 days'
     JOIN channels c ON c.id=p.channel_id
-    WHERE v.channel_kind='forum'
+    WHERE v.channel_kind IN ('forum','media')
     UNION ALL
     SELECT c.id, NULL, NULL, CASE WHEN c.kind='group' THEN NULLIF(c.name, '') END, NULL, c.kind,
       cm.joined_at, false, CASE WHEN c.kind='group' THEN cm.joined_at END, NULL, NULL

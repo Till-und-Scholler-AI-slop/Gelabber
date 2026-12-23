@@ -62,7 +62,7 @@ impl Target {
         let name = common::channel_tag(channel.kind, channel.name());
         Self {
             voice_chat: channel.kind == ChannelKind::Voice,
-            forum: channel.kind == ChannelKind::Forum,
+            forum: channel.kind.holds_posts(),
             ..Self::channel(channel.id, server, name)
         }
     }

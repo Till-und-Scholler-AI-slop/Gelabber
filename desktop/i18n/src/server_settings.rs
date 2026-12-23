@@ -37,6 +37,12 @@ crate::strings! {
     adult_label = "18+-Server" | "18+ server";
     adult_hint = "Vor dem ersten Öffnen bestätigt jeder, 18 oder älter zu sein. Der Server steht nicht im Verzeichnis."
         | "Before they open it for the first time, everyone confirms they are 18 or older. The server is not in the directory.";
+    /// The accent colour the server suggests (GEL-232).
+    accent_label = "Server-Akzentfarbe" | "Server accent colour";
+    accent_hint = "Ersetzt auf diesem Server die Akzentfarbe im Theme der Mitglieder. Jeder kann das für sich unter Einstellungen → Themes ausschalten."
+        | "Replaces the accent colour of members’ themes in this server. Everyone can turn that off for themselves under Settings → Themes.";
+    accent_none = "Der Server hat keine eigene Farbe." | "The server has no colour of its own.";
+    accent_remove = "Farbe entfernen" | "Remove colour";
     afk_channel_label = "AFK-Kanal" | "AFK channel";
     afk_channel_hint = "Wer in einem anderen Sprachkanal so lange nichts eingibt und nicht spricht, wird hierher verschoben. In diesem Kanal kann niemand sprechen."
         | "Anyone in another voice channel who doesn’t type, click or speak for this long is moved here. Nobody can speak in this channel.";
@@ -108,9 +114,44 @@ crate::strings! {
         | "Copy the token now: it is shown only this once. Whoever has it can read and write as this bot.";
     bots_secret_field = "Token" | "Token";
     bots_secret_copy = "Token kopieren" | "Copy token";
-    bots_secret_done = "Fertig" | "Done";
+    secret_done = "Fertig" | "Done";
     bots_delete_message = "Das Token gilt sofort nicht mehr. Die Nachrichten des Bots bleiben stehen."
         | "The token stops working at once. The bot’s messages stay.";
+    // Integrationen: addresses other services post to (GEL-337).
+    section_integrations = "Integrationen" | "Integrations";
+    webhooks_hint = "Über einen Webhook schreibt ein anderer Dienst in einen Textkanal, zum Beispiel wenn ein Build fertig ist."
+        | "Through a webhook another service posts in a text channel, for example when a build is done.";
+    webhooks_channel_hint = "Über einen Webhook schreibt ein anderer Dienst in diesen Kanal. Änderungen gelten sofort."
+        | "Through a webhook another service posts in this channel. Changes apply at once.";
+    webhooks_docs = "Anleitung für Dienste" | "Guide for services";
+    webhooks_loading = "Webhooks werden geladen…" | "Loading webhooks…";
+    webhooks_load_failed = "Webhooks nicht geladen." | "Webhooks not loaded.";
+    webhooks_empty = "Dieser Server hat noch keine Webhooks." | "This server has no webhooks yet.";
+    webhooks_empty_channel = "Dieser Kanal hat noch keine Webhooks."
+        | "This channel has no webhooks yet.";
+    /// At ten, the most a channel may have, or fifty, a server's.
+    webhooks_full = "Ein Kanal hat höchstens 10 Webhooks, ein Server 50. Lösche zuerst einen."
+        | "A channel has 10 webhooks at most, a server 50. Delete one first.";
+    webhooks_create = "Webhook erstellen" | "Create webhook";
+    webhooks_channel_label = "Kanal" | "Channel";
+    webhooks_edit = "Webhook bearbeiten" | "Edit webhook";
+    webhooks_picture_pick = "Bild für den Webhook auswählen" | "Choose a picture for the webhook";
+    webhooks_mentions = "Erwähnungen erlauben" | "Allow mentions";
+    webhooks_mentions_hint = "@everyone, @here und Rollen in seinen Nachrichten benachrichtigen Mitglieder. Einzelne Personen erreicht er immer."
+        | "@everyone, @here and roles in its messages notify members. It always reaches single people.";
+    webhooks_mentions_refused = "Das kann nur einschalten, wer selbst alle erwähnen darf."
+        | "Only someone who may mention everyone can turn this on.";
+    webhooks_token_message = "Die bisherige Adresse gilt sofort nicht mehr. Trag die neue in dem Dienst ein, der sie benutzt."
+        | "The current address stops working at once. Enter the new one in the service that uses it.";
+    webhooks_token_confirm = "Neue Adresse" | "New address";
+    webhooks_token_refused = "Dieser Webhook darf alle erwähnen. Eine neue Adresse bekommt nur, wer das selbst darf."
+        | "This webhook may mention everyone. Only someone who may do that gets a new address.";
+    webhooks_secret_lead = "Kopiere die Adresse jetzt: Sie wird nur dieses eine Mal angezeigt. Wer sie hat, kann in den Kanal schreiben."
+        | "Copy the address now: it is shown only this once. Whoever has it can post in the channel.";
+    webhooks_secret_field = "Adresse" | "Address";
+    webhooks_secret_copy = "Adresse kopieren" | "Copy address";
+    webhooks_delete_message = "Die Adresse gilt sofort nicht mehr. Die Nachrichten des Webhooks bleiben stehen."
+        | "The address stops working at once. The webhook’s messages stay.";
     /// The server's own emoji (GEL-349).
     emoji_hint_manage = "Eigene Emojis für Nachrichten und Reaktionen auf diesem Server. PNG, JPEG, WebP oder ein nicht animiertes GIF, höchstens 256 KiB."
         | "Your own emoji for messages and reactions on this server. PNG, JPEG, WebP or a GIF that is not animated, 256 KiB at most.";
@@ -676,6 +717,8 @@ crate::strings! {
     audit_channel_delete = "{actor} hat #{target} gelöscht" | "{actor} deleted #{target}";
     audit_channel_post_delete = "{actor} hat den Beitrag „{target}“ von {user} gelöscht"
         | "{actor} deleted the post “{target}” by {user}";
+    audit_channel_post_delete_untitled = "{actor} hat einen Beitrag ohne Titel von {user} gelöscht"
+        | "{actor} deleted an untitled post by {user}";
     audit_invite_create = "{actor} hat die Einladung {target} erstellt"
         | "{actor} created the invite {target}";
     audit_invite_revoke = "{actor} hat die Einladung {target} widerrufen"
@@ -705,6 +748,16 @@ crate::strings! {
     audit_server_bot_token = "{actor} hat dem Bot {user} ein neues Token gegeben"
         | "{actor} gave the bot {user} a new token";
     audit_server_bot_delete = "{actor} hat den Bot {user} gelöscht" | "{actor} deleted the bot {user}";
+    audit_server_webhook_create = "{actor} hat den Webhook {user} erstellt"
+        | "{actor} created the webhook {user}";
+    audit_server_webhook_update = "{actor} hat den Webhook {user} bearbeitet"
+        | "{actor} edited the webhook {user}";
+    audit_server_webhook_rename = "{actor} hat den Webhook {old} in {new} umbenannt"
+        | "{actor} renamed the webhook {old} to {new}";
+    audit_server_webhook_token = "{actor} hat dem Webhook {user} eine neue Adresse gegeben"
+        | "{actor} gave the webhook {user} a new address";
+    audit_server_webhook_delete = "{actor} hat den Webhook {user} gelöscht"
+        | "{actor} deleted the webhook {user}";
     audit_server_transfer = "{actor} hat den Server an {user} übergeben"
         | "{actor} transferred the server to {user}";
     audit_server_template_create = "{actor} hat einen Vorlagenlink erstellt"
@@ -843,6 +896,29 @@ pub fn bots_delete_label(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} löschen"),
         Locale::En => format!("Delete {name}"),
+    }
+}
+
+/// Where a webhook's address ends (GEL-337); all of it shows only once.
+pub fn webhooks_address_end(end: &str) -> String {
+    match get() {
+        Locale::De => format!("Adresse endet auf {end}"),
+        Locale::En => format!("Address ends in {end}"),
+    }
+}
+
+pub fn webhooks_token_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Neue Adresse für {name}"),
+        Locale::En => format!("New address for {name}"),
+    }
+}
+
+/// Over the address just made.
+pub fn webhooks_secret_title(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Adresse von {name}"),
+        Locale::En => format!("Address of {name}"),
     }
 }
 

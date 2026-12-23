@@ -177,24 +177,6 @@
   font: var(--lr-type-title-sm);
   overflow-wrap: anywhere;
 }
-/* "Nord" is shown · Behalten · Zurück: stays in reach while scrolling. */
-.themes-preview-bar {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin-top: 20px;
-  padding: 12px 16px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-lg);
-  background: var(--lr-elevated);
-  box-shadow: var(--lr-shadow-2);
-  font: var(--lr-type-ui);
-}
 .theme-large-preview {
   min-width: 0;
 }
@@ -392,11 +374,21 @@
   font-size: 13px;
   margin-bottom: 10px;
 }
+.theme-random {
+  margin-bottom: 10px;
+}
 .theme-editor-pair,
 .theme-color-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+/* In a settings form, with its labels (.ui-form-field). */
+.ui-form-field > .theme-color-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-1_5);
+  font: var(--lr-type-ui);
 }
 .theme-color-field > div {
   display: flex;

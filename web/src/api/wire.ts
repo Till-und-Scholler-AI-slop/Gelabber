@@ -165,7 +165,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   ) &&
   absentOr(value.stats_since, text) &&
   absentOr(value.adult, flag) &&
-  absentOr(value.adult_notice, flag);
+  absentOr(value.adult_notice, flag) &&
+  absentOr(value.accent, textOrNull);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -202,7 +203,8 @@ export const isPostCard: Check<PostCard> = (value): value is PostCard =>
   flag(value.pinned) &&
   flag(value.closed) &&
   flag(value.following) &&
-  count(value.unread_count);
+  count(value.unread_count) &&
+  absentOr(value.media, (media) => listOf(media, isAttachment));
 
 /** A page of a forum's posts with its whole cards. */
 export function wholePostPage(value: unknown): PostPage {

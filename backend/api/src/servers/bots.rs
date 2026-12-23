@@ -195,7 +195,7 @@ async fn require_may_hold_token(
     Ok(())
 }
 
-fn valid_name(raw: &str, current: Option<&str>) -> Result<String, ApiError> {
+pub(super) fn valid_name(raw: &str, current: Option<&str>) -> Result<String, ApiError> {
     let mut errors = FieldErrors::new();
     let name = account::display_name(raw, current, &mut errors);
     validate::finish(errors)?;
@@ -221,19 +221,7 @@ async fn create(
         return Err(ApiError::BotsFull);
     }
 
-    let bot_id = Uuid::new_v4();
-    let username = username::generate(&mut tx, &name).await?;
-    sqlx::query(
-        "INSERT INTO users (id, kind, bot_server_id, email, name, username) \
-         VALUES ($1, 'bot', $2, $3, $4, $5)",
-    )
-    .bind(bot_id)
-    .bind(server_id)
-    .bind(format!("bot-{bot_id}@{}", account::BOT_EMAIL_DOMAIN))
-    .bind(&name)
-    .bind(username)
-    .execute(&mut *tx)
-    .await?;
+    let bot_id = insert_account(&mut tx, server_id, &name, false).await?;
     sqlx::query("INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)")
         .bind(server_id)
         .bind(bot_id)
@@ -262,6 +250,31 @@ async fn create(
     Ok((StatusCode::CREATED, Json(CreatedBot { bot, token: raw })))
 }
 
+/// A new bot account of the server: a bot, or a webhook's
+/// ([`super::webhooks`]).
+pub(super) async fn insert_account(
+    db: &mut PgConnection,
+    server_id: Uuid,
+    name: &str,
+    webhook: bool,
+) -> Result<Uuid, ApiError> {
+    let id = Uuid::new_v4();
+    let username = username::generate(&mut *db, name).await?;
+    sqlx::query(
+        "INSERT INTO users (id, kind, bot_server_id, email, name, username, webhook) \
+         VALUES ($1, 'bot', $2, $3, $4, $5, $6)",
+    )
+    .bind(id)
+    .bind(server_id)
+    .bind(format!("bot-{id}@{}", account::BOT_EMAIL_DOMAIN))
+    .bind(name)
+    .bind(username)
+    .bind(webhook)
+    .execute(db)
+    .await?;
+    Ok(id)
+}
+
 async fn rename(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -272,13 +285,22 @@ async fn rename(
     target(&mut tx, &actor, bot_id).await?;
     let before = one(&mut tx, server_id, bot_id).await?.name;
     let name = valid_name(&body.name, Some(&before))?;
-    sqlx::query("UPDATE users SET name = $2, updated_at = now() WHERE id = $1")
-        .bind(bot_id)
-        .bind(&name)
-        .execute(&mut *tx)
-        .await?;
+    set_name(&mut tx, bot_id, &name).await?;
     let changes = Changes::default().field("name", before, name);
     changed(&state, tx, &actor, bot_id, changes).await
+}
+
+pub(super) async fn set_name(
+    db: &mut PgConnection,
+    bot_id: Uuid,
+    name: &str,
+) -> Result<(), ApiError> {
+    sqlx::query("UPDATE users SET name = $2, updated_at = now() WHERE id = $1")
+        .bind(bot_id)
+        .bind(name)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 async fn upload_avatar(
@@ -291,22 +313,45 @@ async fn upload_avatar(
     let (mut tx, actor) = manager(&state, server_id, user.id).await?;
     target(&mut tx, &actor, bot_id).await?;
     tx.rollback().await?;
-    let content_type = ImageKind::Avatar.checked(&body)?;
-    avatars::consume_quota(&state, user.id, body.len()).await?;
+    let new = store_avatar(&state, user.id, bot_id, &body).await?;
+    let saved = save_avatar(&state, server_id, user.id, bot_id, Some(&new)).await;
+    if saved.is_err() {
+        new.discard(&state).await;
+    }
+    saved
+}
+
+/// A picture in the store that no account points at yet.
+pub(super) struct StoredAvatar {
+    avatar: UploadedAvatar,
+    keys: Vec<String>,
+}
+
+impl StoredAvatar {
+    pub(super) async fn discard(&self, state: &AppState) {
+        for key in &self.keys {
+            avatars::discard(state, key).await;
+        }
+    }
+}
+
+/// Stores a picture for `bot_id`, on the quota of `user_id`.
+pub(super) async fn store_avatar(
+    state: &AppState,
+    user_id: Uuid,
+    bot_id: Uuid,
+    body: &Bytes,
+) -> Result<StoredAvatar, ApiError> {
+    let content_type = ImageKind::Avatar.checked(body)?;
+    avatars::consume_quota(state, user_id, body.len()).await?;
     let avatar = UploadedAvatar::new(bot_id, false);
     let objects = avatar
         .object_keys()
         .into_iter()
         .map(|key| (key, content_type, body.to_vec()))
         .collect();
-    let keys = avatars::put_pending(&state, objects).await?;
-    let saved = save_avatar(&state, server_id, user.id, bot_id, Some((avatar, &keys))).await;
-    if saved.is_err() {
-        for key in &keys {
-            avatars::discard(&state, key).await;
-        }
-    }
-    saved
+    let keys = avatars::put_pending(state, objects).await?;
+    Ok(StoredAvatar { avatar, keys })
 }
 
 async fn remove_avatar(
@@ -324,21 +369,11 @@ async fn save_avatar(
     server_id: Uuid,
     user_id: Uuid,
     bot_id: Uuid,
-    new: Option<(UploadedAvatar, &[String])>,
+    new: Option<&StoredAvatar>,
 ) -> Result<Json<Bot>, ApiError> {
     let (mut tx, actor) = manager(state, server_id, user_id).await?;
     target(&mut tx, &actor, bot_id).await?;
-    if let Some((_, keys)) = new {
-        avatars::withdraw_pending(&mut tx, keys).await?;
-    }
-    let replaced = drop_avatar(&mut tx, bot_id).await?;
-    if let Some((avatar, _)) = new {
-        sqlx::query("UPDATE users SET avatar_url = $2 WHERE id = $1")
-            .bind(bot_id)
-            .bind(avatar.url())
-            .execute(&mut *tx)
-            .await?;
-    }
+    let replaced = set_avatar(&mut tx, bot_id, new).await?;
     let changes = Changes::default().unnamed("avatar", new.is_some() || !replaced.is_empty());
     let bot = changed(state, tx, &actor, bot_id, changes).await?;
     for key in &replaced {
@@ -347,9 +382,33 @@ async fn save_avatar(
     Ok(bot)
 }
 
+/// Points `bot_id` at `new` or at no picture. Returns the keys of the one it
+/// had, as [`drop_avatar`] does.
+pub(super) async fn set_avatar(
+    db: &mut PgConnection,
+    bot_id: Uuid,
+    new: Option<&StoredAvatar>,
+) -> Result<Vec<String>, ApiError> {
+    if let Some(StoredAvatar { keys, .. }) = new {
+        avatars::withdraw_pending(&mut *db, keys).await?;
+    }
+    let replaced = drop_avatar(&mut *db, bot_id).await?;
+    if let Some(StoredAvatar { avatar, .. }) = new {
+        sqlx::query("UPDATE users SET avatar_url = $2 WHERE id = $1")
+            .bind(bot_id)
+            .bind(avatar.url())
+            .execute(db)
+            .await?;
+    }
+    Ok(replaced)
+}
+
 /// Takes the bot's picture away and queues its objects for deletion.
 /// Returns their keys for [`avatars::discard`] after the commit.
-async fn drop_avatar(db: &mut PgConnection, bot_id: Uuid) -> Result<Vec<String>, ApiError> {
+pub(super) async fn drop_avatar(
+    db: &mut PgConnection,
+    bot_id: Uuid,
+) -> Result<Vec<String>, ApiError> {
     let url: Option<String> = sqlx::query_scalar("SELECT avatar_url FROM users WHERE id = $1")
         .bind(bot_id)
         .fetch_one(&mut *db)
@@ -361,7 +420,7 @@ async fn drop_avatar(db: &mut PgConnection, bot_id: Uuid) -> Result<Vec<String>,
     queue_avatars(db, url).await
 }
 
-async fn queue_avatars(
+pub(super) async fn queue_avatars(
     db: &mut PgConnection,
     urls: impl IntoIterator<Item = String>,
 ) -> Result<Vec<String>, ApiError> {
@@ -469,9 +528,9 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// What the bots of a server leave behind when it is deleted, their rows
-/// with it: the hashes of their tokens, whose sockets then end, and the keys
-/// of their pictures, queued for deletion.
+/// What the bots and webhooks of a server leave behind when it is deleted,
+/// their rows with it: the hashes of their tokens, whose sockets then end,
+/// and the keys of their pictures, queued for deletion.
 pub(super) async fn before_server_removal(
     db: &mut PgConnection,
     server_id: Uuid,

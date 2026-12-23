@@ -97,6 +97,11 @@ pub const INVITE_PICTURE_PER_MIN: u32 = 30;
 /// Template links an account looks up a minute, by opening one or making a
 /// server from it (handler bucket `template`, GEL-142).
 pub const TEMPLATE_PER_MIN: u32 = 30;
+/// Messages of one webhook a minute (GEL-337, bucket `webhook`), and what one
+/// client address sends to all of them (bucket `webhook_ip`), refused or not.
+/// Both count in Redis, for every API process together ([`shared_hit`]).
+pub const WEBHOOK_PER_MIN: u32 = 30;
+pub const WEBHOOK_REQUESTS_PER_MIN: u32 = 60;
 /// Pages of a conversation's shared files and links per account and minute
 /// (handler bucket `shared`, also on GET): far above scrolling through them.
 pub const SHARED_PER_MIN: u32 = 120;
@@ -689,6 +694,52 @@ pub fn shared_page(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
     })
 }
 
+/// KEYS[1]: a window's count, which ends ARGV[1] ms after its first hit.
+/// Counts one more and answers the count and the milliseconds left.
+const SHARED_HIT: &str = r#"
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+return {count, redis.call('PTTL', KEYS[1])}
+"#;
+
+/// Counts one hit of `id` in `bucket`, at most `max` a minute, for all API
+/// processes together. Without Redis this process counts alone, so an
+/// outage opens no limit.
+pub async fn shared_hit(
+    state: &AppState,
+    bucket: &'static str,
+    id: &str,
+    max: u32,
+) -> Result<(), ApiError> {
+    let key = format!(
+        "{}limit:{bucket}:{id}",
+        crate::gateway::protocol::REDIS_PREFIX
+    );
+    let key = &key;
+    let counted: Result<(u32, i64), redis::RedisError> = state
+        .gateway
+        .with_redis(|mut conn| async move {
+            redis::Script::new(SHARED_HIT)
+                .key(key)
+                .arg(MINUTE.as_millis() as u64)
+                .invoke_async(&mut conn)
+                .await
+        })
+        .await;
+    let outcome = match counted {
+        Ok((count, _)) if count <= max => Ok(()),
+        Ok((_, left)) => Err(u64::try_from(left).unwrap_or(0).div_ceil(1000).max(1)),
+        Err(err) => {
+            tracing::warn!(error = %err, bucket, "shared rate limit counted in this process");
+            state.limiter.hit(bucket, id, max, MINUTE)
+        }
+    };
+    outcome.map_err(|retry_after| {
+        state.metrics.rate_limited(bucket);
+        ApiError::RateLimited { retry_after }
+    })
+}
+
 fn is_board_path(path: &str) -> bool {
     path.starts_with("/api/servers/") && path.contains("/whiteboard/elements/")
 }
@@ -702,7 +753,10 @@ fn is_upload(method: &Method, path: &str) -> bool {
                     && (["/icon", "/banner", "/members/me/avatar"]
                         .iter()
                         .any(|end| path.ends_with(end))
-                        || (path.contains("/bots/") && path.ends_with("/avatar"))))))
+                        || (path.contains("/bots/") && path.ends_with("/avatar"))))
+                || (path.starts_with("/api/channels/")
+                    && path.contains("/webhooks/")
+                    && path.ends_with("/avatar"))))
         || (*method == Method::POST && path == "/api/feedback/images")
 }
 
@@ -1229,6 +1283,7 @@ mod tests {
             (Method::PUT, "/api/servers/x/banner"),
             (Method::PUT, "/api/servers/x/members/me/avatar"),
             (Method::PUT, "/api/servers/x/members/me/banner"),
+            (Method::PUT, "/api/channels/x/webhooks/y/avatar"),
             (Method::POST, "/api/feedback/images"),
         ] {
             assert!(is_upload(&method, path), "{method} {path}");

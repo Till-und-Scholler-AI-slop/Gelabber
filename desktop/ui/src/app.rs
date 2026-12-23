@@ -376,8 +376,13 @@ impl GelabberApp {
             self.toasts.text_size(said);
         }
         // The account's theme (or the one stored for the first paint), text
-        // size and motion, on every page.
-        screens::settings::apply_preferences(&ctx, &self.client);
+        // size and motion, on every page. A server's accent colour (GEL-232)
+        // stays off its settings, like every settings page.
+        let server = match self.nav.route() {
+            Route::ServerSettings(_) => None,
+            route => route.server(),
+        };
+        screens::settings::apply_preferences(&ctx, &self.client, server);
         let theme = Theme::of(&ctx);
         self.background.set(theme.c.bg);
         let screen = ctx.content_rect();
@@ -457,6 +462,9 @@ impl GelabberApp {
         }
         hand_over_jump(&ctx, app.nav);
         screens::show(ui, &mut app, &mut self.screen);
+        if signed_in {
+            screens::settings::themes::over_pages(&ctx, &mut app);
+        }
         let ready = signed_in && !in_call && is_workspace(app.nav.route());
         screens::shell::username_prompt::show(ui, &mut app, &mut self.username_prompt, ready);
         hand_over_jump(&ctx, &mut self.nav);

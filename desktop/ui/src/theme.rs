@@ -24,6 +24,60 @@ pub enum Style {
     Terminal,
 }
 
+/// How much of the themes' colour this device shows (GEL-248; model.ts
+/// `SATURATIONS`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Saturation {
+    #[default]
+    Full,
+    ThreeQuarters,
+    Half,
+    None,
+}
+
+impl Saturation {
+    pub const ALL: [Self; 4] = [Self::Full, Self::ThreeQuarters, Self::Half, Self::None];
+
+    /// As it is stored.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Full => "100",
+            Self::ThreeQuarters => "75",
+            Self::Half => "50",
+            Self::None => "0",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        use gelabber_i18n::settings as texts;
+        match self {
+            Self::Full => texts::appearance_saturation_s100(),
+            Self::ThreeQuarters => texts::appearance_saturation_s75(),
+            Self::Half => texts::appearance_saturation_s50(),
+            Self::None => texts::appearance_saturation_s0(),
+        }
+    }
+
+    /// `color` with this share of its HSL saturation: hue and lightness stay
+    /// (model.ts `fade`).
+    pub fn fade(self, color: Color32) -> Color32 {
+        let factor = match self {
+            Self::Full => return color,
+            Self::ThreeQuarters => 0.75,
+            Self::Half => 0.5,
+            Self::None => 0.0,
+        };
+        let [r, g, b] = [color.r(), color.g(), color.b()].map(f64::from);
+        let grey = (r.max(g).max(b) + r.min(g).min(b)) / 2.0;
+        let ch = |v: f64| (grey + (v - grey) * factor).round() as u8;
+        Color32::from_rgb(ch(r), ch(g), ch(b))
+    }
+}
+
 /// The editable colours (theme/model.ts `ThemeColors`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BaseColors {
@@ -122,6 +176,102 @@ impl Definition {
         }
     }
 
+    /// The high-contrast presets (GEL-248), named in the interface's
+    /// language.
+    pub fn high_contrast(mode: Mode) -> Self {
+        let (id, name, colors) = match mode {
+            Mode::Light => (
+                "high-contrast-light",
+                gelabber_i18n::themes::preset_high_contrast_light(),
+                BaseColors {
+                    background: hex(0xffffff),
+                    panel: hex(0xf7f7f7),
+                    surface: hex(0xededed),
+                    rail: hex(0xf2f2f2),
+                    text: hex(0x000000),
+                    muted: hex(0x333333),
+                    accent: hex(0x7a4a00),
+                    border: hex(0x595959),
+                    sidebars: None,
+                },
+            ),
+            Mode::Dark => (
+                "high-contrast-dark",
+                gelabber_i18n::themes::preset_high_contrast_dark(),
+                BaseColors {
+                    background: hex(0x000000),
+                    panel: hex(0x0a0a0a),
+                    surface: hex(0x1a1a1a),
+                    rail: hex(0x050505),
+                    text: hex(0xffffff),
+                    muted: hex(0xd6d6d6),
+                    accent: hex(0xffc65c),
+                    border: hex(0x999999),
+                    sidebars: None,
+                },
+            ),
+        };
+        Self {
+            id: id.into(),
+            name: name.into(),
+            mode,
+            style: Style::Clear,
+            colors,
+        }
+    }
+
+    /// Whether this is a high-contrast theme, told by its colours, so a copy
+    /// of such a preset is one too (model.ts `isHighContrast`): text at 7:1
+    /// and borders at 4.5:1 on every area.
+    pub fn is_high_contrast(&self) -> bool {
+        let c = &self.colors;
+        c.sidebars.is_none()
+            && [c.background, c.panel, c.surface, c.rail]
+                .iter()
+                .all(|area| {
+                    contrast(c.text, *area) >= HIGH.text
+                        && contrast(c.muted, *area) >= HIGH.text
+                        && contrast(c.border, *area) >= HIGH.edge
+                })
+    }
+
+    /// The contrast this theme keeps at least.
+    fn floors(&self) -> Floors {
+        if self.is_high_contrast() {
+            HIGH
+        } else {
+            NORMAL
+        }
+    }
+
+    /// This theme as a device shows it (model.ts `fadeTheme`): its colours
+    /// with less saturation, then readable again, a high-contrast theme as
+    /// much as before. The colours derived from them fade in
+    /// [`Theme::shown`].
+    pub fn faded(self, saturation: Saturation) -> Self {
+        if saturation == Saturation::Full {
+            return self;
+        }
+        let floors = self.floors();
+        let c = self.colors;
+        let fade = |color| saturation.fade(color);
+        let colors = BaseColors {
+            background: fade(c.background),
+            panel: fade(c.panel),
+            surface: fade(c.surface),
+            rail: fade(c.rail),
+            text: fade(c.text),
+            muted: fade(c.muted),
+            accent: fade(c.accent),
+            border: fade(c.border),
+            sidebars: c.sidebars.map(|ink| SidebarInk {
+                text: fade(ink.text),
+                muted: fade(ink.muted),
+            }),
+        };
+        fix_contrast(Self { colors, ..self }, floors)
+    }
+
     /// What it draws outside the sidebars (model.ts `chatPalette`): `panel`
     /// and `rail` belong to sidebars with their own text, so cards, fields
     /// and menus take a tone between the page and its surfaces.
@@ -202,6 +352,9 @@ pub struct Colors {
     pub speaking: Color32,
     /// `--lr-tile-1` … `--lr-tile-8`.
     pub tiles: [Color32; 8],
+    /// `--lr-role-*`, by [`gelabber_client::RoleColor::PALETTE`]
+    /// ([`Theme::role_color`]).
+    pub roles: [Color32; 12],
     /// `--lr-role-*-name`, by [`gelabber_client::RoleColor::PALETTE`]: the
     /// role's colour for a name where it reads at 4.5:1 on every surface
     /// names sit on, rows on hover included; `None` keeps the name's own
@@ -224,10 +377,10 @@ pub struct CodeColors {
 }
 
 impl CodeColors {
-    fn on(panel: Color32, mode: Mode) -> Self {
+    fn on(panel: Color32, mode: Mode, saturation: Saturation, ratio: f64) -> Self {
         let readable = |dark: u32, light: u32| {
             let color = hex(if mode == Mode::Dark { dark } else { light });
-            ensure_contrast(color, &[panel], 4.5)
+            ensure_contrast(saturation.fade(color), &[panel], ratio)
         };
         Self {
             keyword: readable(0xc9a8f5, 0x7a3fb0),
@@ -309,19 +462,28 @@ impl Theme {
         self.definition.mode == Mode::Dark
     }
 
-    /// `themeVariables(fixContrast(definition))` from theme/model.ts.
+    /// `definition` in its full colours.
     pub fn from_definition(definition: Definition) -> Self {
-        let definition = fix_contrast(definition);
+        Self::shown(definition, Saturation::Full)
+    }
+
+    /// `themeVariables(fadeTheme(fixContrast(definition)))` from
+    /// theme/model.ts.
+    pub fn shown(definition: Definition, saturation: Saturation) -> Self {
+        let definition = fixed(definition).faded(saturation);
         let sidebars = definition.sidebar_palette();
         Self {
-            sidebars: sidebars.map(|palette| Arc::new(Self::of_palette(palette))),
-            ..Self::of_palette(definition.page_palette()).named(definition)
+            sidebars: sidebars.map(|palette| Arc::new(Self::of_palette(palette, saturation))),
+            ..Self::of_palette(definition.page_palette(), saturation).named(definition)
         }
     }
 
-    /// The tokens of one palette; without sidebars of its own.
-    fn of_palette(definition: Definition) -> Self {
+    /// The tokens of one palette, already faded to `saturation`; without
+    /// sidebars of its own.
+    fn of_palette(definition: Definition, saturation: Saturation) -> Self {
         let c = definition.colors;
+        let floor = definition.floors();
+        let own = |rgb: u32| saturation.fade(hex(rgb));
         let dark = definition.mode == Mode::Dark;
         let elevated = if dark {
             mix(c.panel, c.text, 0.04)
@@ -331,53 +493,62 @@ impl Theme {
         let selected = mix(c.panel, c.accent, 0.18);
         let hover = mix(c.panel, c.text, 0.08);
         let online = ensure_contrast(
-            if dark { hex(0x85d69b) } else { hex(0x287a45) },
+            own(if dark { 0x85d69b } else { 0x287a45 }),
             &[c.background, c.panel, c.surface],
-            3.0,
+            floor.edge,
         );
-        let accent_text =
-            ensure_contrast(c.accent, &[c.background, c.panel, c.surface, selected], 4.5);
-        let muted = ensure_contrast(c.muted, &[c.panel, c.surface, hover], 4.5);
+        let accent_text = ensure_contrast(
+            c.accent,
+            &[c.background, c.panel, c.surface, selected],
+            floor.text,
+        );
+        let muted = ensure_contrast(c.muted, &[c.panel, c.surface, hover], floor.text);
         // On air: a warm coral apart from the danger red and the accent; it
         // stands out from the surfaces (3:1) unless that costs its ink 4.5:1.
-        let coral = live_apart_from(if dark { hex(0xff7b5c) } else { hex(0xdb5b24) }, c.accent);
-        let raised = ensure_contrast(coral, &[c.background, c.panel, c.surface], 3.0);
-        let live = if contrast(readable_ink(raised), raised) >= 4.5 {
-            raised
-        } else {
-            coral
-        };
+        let coral = saturation.fade(live_apart_from(
+            if dark { hex(0xff7b5c) } else { hex(0xdb5b24) },
+            c.accent,
+        ));
+        let live = readable_fill(
+            ensure_contrast(coral, &[c.background, c.panel, c.surface], floor.edge),
+            floor.text,
+        );
         // Hints, timestamps and disabled labels sit on every surface: fields on
         // the page colour, lists and disabled buttons on `surface`, rows on hover.
         let subtle = ensure_contrast(
             mix(muted, c.background, 0.25),
             &[c.background, c.panel, c.surface, elevated, hover],
-            4.5,
+            floor.text,
         );
         let border_strong = ensure_contrast(
             mix(c.border, c.text, 0.35),
             &[c.background, c.panel, c.surface, elevated],
-            3.0,
+            floor.edge,
         );
         let tiles = TILE_HUES.map(|hue| {
-            let tile = if dark {
+            let tile = saturation.fade(if dark {
                 hsl(hue, 0.3, 0.3)
             } else {
                 hsl(hue, 0.45, 0.85)
-            };
+            });
             (0..=100)
                 .step_by(5)
                 .map(|step| mix(tile, c.background, f64::from(step) / 100.0))
-                .find(|next| contrast(c.text, *next) >= 4.5)
+                .find(|next| contrast(c.text, *next) >= floor.text)
                 .unwrap_or(c.background)
         });
-        let role_names = gelabber_client::RoleColor::PALETTE.map(|role| {
-            role_color(role).filter(|color| {
-                [c.background, c.panel, c.surface, hover]
-                    .iter()
-                    .all(|bg| contrast(*color, *bg) >= 4.5)
-            })
+        let roles = gelabber_client::RoleColor::PALETTE
+            .map(|role| saturation.fade(role.hex().map_or(c.text, hex)));
+        let role_names = roles.map(|color| {
+            [c.background, c.panel, c.surface, hover]
+                .iter()
+                .all(|bg| contrast(color, *bg) >= floor.text)
+                .then_some(color)
         });
+        let veil = |rgb: u32, alpha: u8| {
+            let c = own(rgb);
+            Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
+        };
         let colors = Colors {
             bg: c.background,
             panel: c.panel,
@@ -396,27 +567,42 @@ impl Theme {
             hover,
             selected,
             online,
-            online_text: ensure_contrast(online, &[c.panel, c.surface], 4.5),
-            warning: ensure_contrast(hex(0xd8a657), &[c.background, c.panel, c.surface], 3.0),
-            danger: ensure_contrast(
-                if dark { hex(0xf39b98) } else { hex(0xa12b29) },
+            online_text: ensure_contrast(online, &[c.panel, c.surface], floor.text),
+            // Short texts take it too: a high-contrast theme keeps it at its
+            // floor for text.
+            warning: ensure_contrast(
+                own(0xd8a657),
                 &[c.background, c.panel, c.surface],
-                4.5,
+                if floor == HIGH {
+                    floor.text
+                } else {
+                    floor.edge
+                },
             ),
-            danger_bg: if dark { hex(0x8f302d) } else { hex(0xb33b38) },
+            danger: ensure_contrast(
+                own(if dark { 0xf39b98 } else { 0xa12b29 }),
+                &[c.background, c.panel, c.surface],
+                floor.text,
+            ),
+            danger_bg: ensure_contrast(
+                own(if dark { 0x8f302d } else { 0xb33b38 }),
+                &[Color32::WHITE],
+                floor.text,
+            ),
             on_danger: Color32::WHITE,
             live,
             on_live: readable_ink(live),
-            live_text: ensure_contrast(live, &[c.background, c.panel, c.surface], 4.5),
+            live_text: ensure_contrast(live, &[c.background, c.panel, c.surface], floor.text),
             backdrop: if dark {
-                Color32::from_rgba_unmultiplied(9, 12, 13, 184)
+                veil(0x090c0d, 184)
             } else {
-                Color32::from_rgba_unmultiplied(37, 40, 41, 115)
+                veil(0x252829, 115)
             },
             speaking: online,
             tiles,
+            roles,
             role_names,
-            code: CodeColors::on(c.panel, definition.mode),
+            code: CodeColors::on(c.panel, definition.mode, saturation, floor.text),
         };
         let [xs, sm, md, lg, xl] = match definition.style {
             Style::Clear => [3.0, 5.0, 7.0, 10.0, 14.0],
@@ -436,8 +622,8 @@ impl Theme {
             )
         } else {
             (
-                shadow(8, 24, Color32::from_rgba_unmultiplied(60, 45, 20, 31)),
-                shadow(18, 48, Color32::from_rgba_unmultiplied(60, 45, 20, 46)),
+                shadow(8, 24, veil(0x3c2d14, 31)),
+                shadow(18, 48, veil(0x3c2d14, 46)),
             )
         };
         let shadow_card = if definition.style == Style::Soft {
@@ -484,6 +670,17 @@ impl Theme {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, theme.clone()));
                 theme
             })
+    }
+
+    /// `--lr-role-*`: a role's colour, for dots and swatches, the same in
+    /// every theme but faded with it; dots get an inset `border` ring so they
+    /// stay visible on light themes. `None` for a role without a colour,
+    /// which shows no dot. A name takes [`Theme::role_name`].
+    pub fn role_color(&self, color: gelabber_client::RoleColor) -> Option<Color32> {
+        let at = gelabber_client::RoleColor::PALETTE
+            .iter()
+            .position(|c| *c == color)?;
+        Some(self.c.roles[at])
     }
 
     /// A name's colour for its role (GEL-321): the role's colour where the
@@ -731,6 +928,42 @@ pub fn is_dark_tone(background: Color32) -> bool {
     readable_ink(background) == Color32::WHITE
 }
 
+/// The least contrast a theme keeps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Floors {
+    /// Text on what it stands on.
+    text: f64,
+    /// Borders, dots and fills against what surrounds them.
+    edge: f64,
+}
+
+const NORMAL: Floors = Floors {
+    text: 4.5,
+    edge: 3.0,
+};
+const HIGH: Floors = Floors {
+    text: 7.0,
+    edge: 4.5,
+};
+
+/// `fill`, moved away from its ink until that reads on it at `ratio`
+/// (model.ts `readableFill`).
+fn readable_fill(fill: Color32, ratio: f64) -> Color32 {
+    let reads = |fill: Color32| contrast(readable_ink(fill), fill) >= ratio;
+    if reads(fill) {
+        return fill;
+    }
+    let away = if is_dark_tone(fill) {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    (1..100)
+        .map(|step| mix(fill, away, f64::from(step) / 100.0))
+        .find(|fill| reads(*fill))
+        .unwrap_or(away)
+}
+
 fn ensure_contrast(foreground: Color32, backgrounds: &[Color32], ratio: f64) -> Color32 {
     let passes = |c: Color32| backgrounds.iter().all(|bg| contrast(c, *bg) >= ratio);
     if passes(foreground) {
@@ -807,37 +1040,77 @@ fn text_areas(c: &BaseColors) -> Vec<Color32> {
     }
 }
 
-fn fix_contrast(mut definition: Definition) -> Definition {
+/// Raises text and secondary text to `floors`, in a high-contrast theme the
+/// borders too, and the accent where no ink reads on it.
+fn fix_contrast(mut definition: Definition, floors: Floors) -> Definition {
     let c = &mut definition.colors;
     let areas = text_areas(c);
-    c.text = ensure_contrast(c.text, &areas, 4.5);
-    c.muted = ensure_contrast(c.muted, &areas, 4.5);
+    c.text = ensure_contrast(c.text, &areas, floors.text);
+    c.muted = ensure_contrast(c.muted, &areas, floors.text);
     if let Some(ink) = &mut c.sidebars {
-        ink.text = ensure_contrast(ink.text, &[c.panel, c.rail], 4.5);
-        ink.muted = ensure_contrast(ink.muted, &[c.panel, c.rail], 4.5);
+        ink.text = ensure_contrast(ink.text, &[c.panel, c.rail], floors.text);
+        ink.muted = ensure_contrast(ink.muted, &[c.panel, c.rail], floors.text);
     }
-    let ink = readable_ink(c.accent);
-    if contrast(ink, c.accent) < 4.5 {
-        let away = if ink == Color32::WHITE {
-            Color32::BLACK
-        } else {
-            Color32::WHITE
-        };
-        let accent = c.accent;
-        for step in 1..=100 {
-            c.accent = mix(accent, away, f64::from(step) / 100.0);
-            if contrast(readable_ink(c.accent), c.accent) >= 4.5 {
-                break;
-            }
-        }
+    if floors == HIGH {
+        c.border = ensure_contrast(c.border, &areas, floors.edge);
     }
+    c.accent = readable_fill(c.accent, floors.text);
     definition
 }
 
 /// `fixContrast` of theme/model.ts, for the theme editor's "Kontraste
 /// verbessern" and the gallery swatches.
 pub fn fixed(definition: Definition) -> Definition {
-    fix_contrast(definition)
+    let floors = definition.floors();
+    fix_contrast(definition, floors)
+}
+
+/// `randomColors` of theme/model.ts: `definition` with eight new colours
+/// that pass the contrast check, drawn by `dice` (each from 0 up to 1).
+/// Mode, style and name stay; sidebar text of its own starts from the new
+/// text again.
+pub fn random_colors(definition: Definition, dice: [f64; 5]) -> Definition {
+    let [hue, saturation, turn, accent_s, accent_l] = dice;
+    let between = |from: f64, to: f64, at: f64| from + (to - from) * at;
+    let (hue, saturation) = (360.0 * hue, between(0.08, 0.35, saturation));
+    let tone = |lightness| hsl(hue, saturation, lightness);
+    // background, panel, surface, rail, text, muted, border; then the
+    // accent's saturation and lightness.
+    let ([bg, panel, surface, rail, text, muted, border], accent_s, accent_l) =
+        match definition.mode {
+            Mode::Dark => (
+                [0.12, 0.09, 0.19, 0.06, 0.91, 0.71, 0.27],
+                between(0.55, 0.9, accent_s),
+                between(0.6, 0.72, accent_l),
+            ),
+            Mode::Light => (
+                [0.96, 0.92, 0.88, 0.85, 0.15, 0.36, 0.79],
+                between(0.6, 0.9, accent_s),
+                between(0.36, 0.5, accent_l),
+            ),
+        };
+    let (text, muted) = (tone(text), tone(muted));
+    fixed(Definition {
+        colors: BaseColors {
+            background: tone(bg),
+            panel: tone(panel),
+            surface: tone(surface),
+            rail: tone(rail),
+            text,
+            muted,
+            accent: hsl(
+                (hue + between(60.0, 300.0, turn)) % 360.0,
+                accent_s,
+                accent_l,
+            ),
+            border: tone(border),
+            sidebars: definition
+                .colors
+                .sidebars
+                .map(|_| SidebarInk { text, muted }),
+        },
+        ..definition
+    })
 }
 
 /// `contrastIssues` of theme/model.ts: what the theme editor warns about,
@@ -873,7 +1146,7 @@ pub fn contrast_issues(definition: &Definition) -> Vec<&'static str> {
     ]
     .into_iter()
     .flatten()
-    .map(|palette| Theme::of_palette(palette).c)
+    .map(|palette| Theme::of_palette(palette, Saturation::Full).c)
     .collect();
     if palettes
         .iter()
@@ -1024,14 +1297,6 @@ pub enum NameFill {
     Gradient(Color32, Color32),
 }
 
-/// `--lr-role-*` (index.css): a role's colour, the same in every theme,
-/// for dots and swatches; dots get an inset `border` ring so they stay
-/// visible on light themes. `None` for a role without a colour, which
-/// shows no dot. A name takes [`Theme::role_name`].
-pub fn role_color(color: gelabber_client::RoleColor) -> Option<Color32> {
-    color.hex().map(hex)
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -1099,6 +1364,8 @@ mod tests {
         }
         // Only the colours a name takes; the others are `inherit` there.
         for role in gelabber_client::RoleColor::PALETTE {
+            let color = t.role_color(role).expect("a palette colour");
+            out.insert(format!("--lr-role-{}", role.name()), h(color));
             if let Some(name) = t.role_name(role) {
                 out.insert(format!("--lr-role-{}-name", role.name()), h(name));
             }
@@ -1122,6 +1389,7 @@ mod tests {
             fixture.keys().map(String::as_str).collect::<Vec<_>>(),
             "the presets"
         );
+        let mut compared = Vec::new();
         for preset in presets {
             let web = &fixture[&preset.id];
             let base = &web["colors"];
@@ -1158,14 +1426,26 @@ mod tests {
                     .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
                     .collect()
             };
-            let theme = Theme::from_definition(preset.clone());
-            assert_eq!(css_tokens(&theme), tokens(web), "{}", preset.id);
-            assert_eq!(
-                theme.sidebars.as_deref().map(css_tokens),
-                web.get("sidebars").map(tokens),
-                "{}'s sidebars",
-                preset.id
-            );
+            for saturation in Saturation::ALL {
+                let web = match saturation {
+                    Saturation::Full => web,
+                    // One theme stands for all.
+                    _ if web.get("faded").is_none() => continue,
+                    faded => &web["faded"][faded.key()],
+                };
+                let what = format!("{} at {} %", preset.id, saturation.key());
+                let theme = Theme::shown(preset.clone(), saturation);
+                assert_eq!(css_tokens(&theme), tokens(web), "{what}");
+                compared.push((preset.id.clone(), saturation));
+                assert_eq!(
+                    theme.sidebars.as_deref().map(css_tokens),
+                    web.get("sidebars").map(tokens),
+                    "{what}: the sidebars"
+                );
+            }
+        }
+        for saturation in Saturation::ALL {
+            assert!(compared.contains(&("light-dark-sidebars".into(), saturation)));
         }
     }
 
@@ -1192,6 +1472,32 @@ mod tests {
         let fixed = fixed(broken);
         assert_eq!(contrast_issues(&fixed), Vec::<&str>::new());
         assert_eq!(fixed.colors.text, theme.colors.text);
+    }
+
+    // "Zufällige Farben" (web model.test.ts "random colours").
+    #[test]
+    fn random_colours_can_be_read() {
+        let mut seed = 1_u32;
+        let mut dice = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed) / f64::from(u32::MAX)
+        };
+        for base in [
+            Definition::dark(),
+            Definition::light(),
+            Definition::light_dark_sidebars(),
+        ] {
+            for _ in 0..500 {
+                let drawn = random_colors(base.clone(), std::array::from_fn(|_| dice()));
+                assert_eq!(contrast_issues(&drawn), Vec::<&str>::new(), "{drawn:?}");
+                assert_ne!(drawn.colors, base.colors);
+                let kept = Definition {
+                    colors: base.colors,
+                    ..drawn
+                };
+                assert_eq!(kept, base);
+            }
+        }
     }
 
     // What a sidebar opens over the app is drawn like the page, and the
@@ -1327,12 +1633,105 @@ mod tests {
             d.min(360.0 - d)
         };
         for preset in crate::screens::settings::themes::presets() {
-            let accent = preset.colors.accent;
+            let (id, accent) = (preset.id.clone(), preset.colors.accent);
             let c = Theme::from_definition(preset).c;
             assert_ne!(c.live, c.danger_bg);
-            assert_eq!(c.on_live, INK_DARK);
+            // White reads better on the deep coral of the light
+            // high-contrast theme.
+            if id != "high-contrast-light" {
+                assert_eq!(c.on_live, INK_DARK);
+            }
             if to_hsl(accent).1 >= 0.3 {
                 assert!(hue_apart(c.live, accent) > 15.0, "{}", h(c.live));
+            }
+        }
+    }
+
+    // web model.test.ts "high-contrast presets": 7:1 for text and 4.5:1 for
+    // borders on every surface, at every saturation, and copies count too.
+    #[test]
+    fn high_contrast_themes_keep_their_promise() {
+        let ids: Vec<String> = crate::screens::settings::themes::presets()
+            .into_iter()
+            .filter(Definition::is_high_contrast)
+            .map(|preset| preset.id)
+            .collect();
+        assert_eq!(ids, ["high-contrast-light", "high-contrast-dark"]);
+        for (mode, saturation) in [Mode::Light, Mode::Dark]
+            .into_iter()
+            .flat_map(|mode| Saturation::ALL.map(|saturation| (mode, saturation)))
+        {
+            let theme = Theme::shown(Definition::high_contrast(mode), saturation);
+            let c = &theme.c;
+            let surfaces = [c.bg, c.panel, c.surface, c.rail];
+            for (name, color, least) in [
+                ("text", c.text, 7.0),
+                ("muted", c.muted, 7.0),
+                ("subtle", c.subtle, 7.0),
+                ("accent text", c.accent_text, 7.0),
+                ("online text", c.online_text, 7.0),
+                ("warning", c.warning, 7.0),
+                ("danger", c.danger, 7.0),
+                ("live text", c.live_text, 7.0),
+                ("border", c.border, 4.5),
+                ("strong border", c.border_strong, 4.5),
+            ] {
+                for bg in surfaces {
+                    let ratio = contrast(color, bg);
+                    assert!(ratio >= least, "{mode:?} {saturation:?} {name}: {ratio:.2}");
+                }
+            }
+            for (ink, fill) in [
+                (c.accent_ink, c.accent),
+                (c.on_live, c.live),
+                (c.on_danger, c.danger_bg),
+            ] {
+                assert!(contrast(ink, fill) >= 7.0, "{mode:?} {}", h(fill));
+            }
+        }
+    }
+
+    // GEL-248: every colour of the theme fades, the role colours too, and
+    // text stays readable.
+    #[test]
+    fn saturation_fades_every_colour_and_keeps_text_readable() {
+        for preset in crate::screens::settings::themes::presets() {
+            let id = preset.id.clone();
+            for saturation in Saturation::ALL {
+                let c = Theme::shown(preset.clone(), saturation).c;
+                for (name, ink, on) in [
+                    ("text", c.text, c.surface),
+                    ("muted", c.muted, c.surface),
+                    ("subtle", c.subtle, c.hover),
+                    ("accent", c.accent_ink, c.accent),
+                    ("accent text", c.accent_text, c.selected),
+                    ("online text", c.online_text, c.surface),
+                    ("danger", c.danger, c.surface),
+                    ("danger button", c.on_danger, c.danger_bg),
+                    ("live", c.on_live, c.live),
+                    ("live text", c.live_text, c.surface),
+                ] {
+                    let ratio = contrast(ink, on);
+                    assert!(ratio >= 4.5, "{id} {saturation:?} {name}: {ratio:.2}");
+                }
+            }
+            let c = Theme::shown(preset, Saturation::None).c;
+            let grey = |c: Color32| c.r() == c.g() && c.g() == c.b();
+            for (name, color) in [
+                ("background", c.bg),
+                ("accent", c.accent),
+                ("online", c.online),
+                ("warning", c.warning),
+                ("danger", c.danger),
+                ("danger button", c.danger_bg),
+                ("live", c.live),
+                ("code", c.code.keyword),
+                ("tile", c.tiles[0]),
+            ]
+            .into_iter()
+            .chain(c.roles.map(|role| ("role", role)))
+            {
+                assert!(grey(color), "{id} {name}: {}", h(color));
             }
         }
     }
@@ -1341,8 +1740,9 @@ mod tests {
     // six more and "Keine Farbe" since GEL-323.
     #[test]
     fn role_colours() {
+        let dark = Theme::dark();
         assert_eq!(
-            gelabber_client::RoleColor::ALL.map(|c| role_color(c).map(h)),
+            gelabber_client::RoleColor::ALL.map(|c| dark.role_color(c).map(h)),
             [
                 "#e0a04a", "#6fb3d9", "#85d69b", "#d98fb8", "#b29ae6", "#e08f6f", "#ef8a8a",
                 "#d9c95a", "#a8d65e", "#5ccdb8", "#8f9cf2", "#d77fe0", "",
@@ -1358,7 +1758,7 @@ mod tests {
         use gelabber_client::RoleColor;
         let dark = Theme::dark();
         for color in RoleColor::PALETTE {
-            assert_eq!(dark.role_name(color), role_color(color), "{color:?}");
+            assert_eq!(dark.role_name(color), dark.role_color(color), "{color:?}");
         }
         for preset in crate::screens::settings::themes::presets() {
             let theme = Theme::from_definition(preset);
@@ -1399,7 +1799,10 @@ mod tests {
                     match (theme.role_name(a), theme.role_name(b)) {
                         (Some(from), Some(to)) => {
                             // The palette's own colours, as the web's stops.
-                            assert_eq!((Some(from), Some(to)), (role_color(a), role_color(b)));
+                            assert_eq!(
+                                (Some(from), Some(to)),
+                                (theme.role_color(a), theme.role_color(b))
+                            );
                             assert_eq!(ink.fill, Some(NameFill::Gradient(from, to)), "{name}");
                             assert_eq!(ink.dot, None);
                             both_kinds.0 = true;

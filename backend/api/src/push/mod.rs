@@ -877,7 +877,7 @@ async fn deliver(
         state,
         server,
         author,
-        &message.author.name,
+        &message.author.notified_name(),
         message.author.avatar_url.as_deref(),
     )
     .await?;
@@ -1360,7 +1360,7 @@ impl From<&Message> for Recalled {
             channel_id: message.channel_id,
             created_at: message.created_at,
             author_id: message.author.id,
-            author_name: message.author.name.clone(),
+            author_name: message.author.notified_name(),
             mention_everyone: message.mention_everyone,
             mentioned: message.mentioned(),
             content: message.content.clone(),
@@ -2137,7 +2137,12 @@ fn label(locale: Locale, place: &Place) -> Option<String> {
         None => i18n::unnamed_channel(locale),
     };
     let channel = if let Some(forum) = forum {
-        format!("{} › {}", title_part(forum), title_part(channel))
+        // A media channel's post may have no title (GEL-276).
+        if channel.is_empty() {
+            title_part(forum)
+        } else {
+            format!("{} › {}", title_part(forum), title_part(channel))
+        }
     } else if *voice {
         title_part(&i18n::voice_chat(locale, channel))
     } else {
@@ -2463,6 +2468,24 @@ mod tests {
         }
     }
 
+    /// GEL-337: it can write under any name, also a member's.
+    #[test]
+    fn a_title_says_that_a_webhook_wrote() {
+        let mut author = crate::messages::Author {
+            id: Uuid::new_v4(),
+            name: "Ada Lovelace aus Runde".into(),
+            avatar_url: None,
+            deleted: false,
+            bot: true,
+            webhook: true,
+        };
+        let shown =
+            |author: &crate::messages::Author| title(Locale::De, &author.notified_name(), &runde());
+        assert_eq!(shown(&author), "Webhook Ada Lovelace… · #allgemein · Runde");
+        author.webhook = false;
+        assert_eq!(shown(&author), "Ada Lovelace aus Run… · #allgemein · Runde");
+    }
+
     /// GEL-201 design pass: one long name does not push the others out of
     /// a title shown on one line.
     #[test]
@@ -2526,6 +2549,13 @@ mod tests {
             title(Locale::De, "Ada", &place),
             "Ada · hilfe › Wie richte ich mein… · Runde"
         );
+        let untitled = Place::Channel {
+            channel: channel(""),
+            voice: false,
+            forum: Some("fotos".into()),
+            server: Some("Runde".into()),
+        };
+        assert_eq!(title(Locale::De, "Ada", &untitled), "Ada · fotos · Runde");
     }
 
     /// GEL-514, Rafi's decisions: a mention's title is the person, the

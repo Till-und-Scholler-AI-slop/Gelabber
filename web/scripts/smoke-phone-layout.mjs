@@ -175,6 +175,7 @@ function answer(path, method, body) {
       revision: 1,
       active: "dark",
       system: { light: "light", dark: "dark" },
+      useServerAccents: true,
       customThemes: [],
     };
   if (path === `/api/channels/${TEXT}/messages`)

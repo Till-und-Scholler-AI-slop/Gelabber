@@ -623,7 +623,7 @@ fn sender(
     let when = time::format_when(sent, input.now);
     let time = Block::single(ui, &when, WHEN, c.muted);
     let beside = if stacked { 0.0 } else { time.width() + 8.0 };
-    let bot = BotLabel::of(ui, author.bot);
+    let bot = BotLabel::of(ui, author.kind());
     let bot_w = bot_label::width(bot.as_ref());
     let name = one_line(ui, author.shown_name(), NAME, c.text, room - beside - bot_w);
     name.paint(ui.painter(), at);
@@ -651,7 +651,7 @@ fn sender(
         egui::Role::Label,
         &format!(
             "{}, {when}",
-            bot_label::spoken(author.shown_name(), author.bot)
+            bot_label::spoken(author.shown_name(), author.kind())
         ),
     );
 }

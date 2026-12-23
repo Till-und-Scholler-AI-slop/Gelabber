@@ -29,12 +29,15 @@ const LINE_GAP: f32 = 4.0;
 
 /// What a card shows of a post, as this reader sees it.
 pub struct Shown {
+    /// The post's title, or whose it is.
+    pub name: String,
     pub author: String,
     avatar: Option<String>,
     /// The start of the first message, how many files it has, or that a
     /// blocked person wrote it; "" for none of them.
     pub text: String,
-    unread: i64,
+    pub blocked: bool,
+    pub unread: i64,
     tags: Vec<String>,
 }
 
@@ -64,9 +67,11 @@ impl Shown {
             String::new()
         };
         Self {
+            name: s.post_title(post),
             author: author.name.to_owned(),
             avatar: author.avatar_url.filter(|_| !blocked).map(str::to_owned),
             text,
+            blocked,
             unread: s.post_unread(post.id),
             tags: chips::labels(tags, &post.tag_ids),
         }
@@ -99,7 +104,7 @@ pub fn show(ui: &mut Ui, images: &Images, post: &PostCard, shown: &Shown, now: T
     let weight = if unread { 750.0 } else { 600.0 };
     let title = Block::wrapped(
         ui,
-        &post.title,
+        &shown.name,
         TITLE.weight(weight),
         c.text,
         body - marks_width,
@@ -134,7 +139,7 @@ pub fn show(ui: &mut Ui, images: &Images, post: &PostCard, shown: &Shown, now: T
     let response = ui
         .interact(rect, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    announce(&response, egui::Role::Link, &post.title);
+    announce(&response, egui::Role::Link, &shown.name);
     let unread_label = texts::card_unread(shown.unread.max(0) as u64);
     ui.ctx().accesskit_node_builder(id, |node| {
         let marks = marks.iter().map(|(_, label)| *label);

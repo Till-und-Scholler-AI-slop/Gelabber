@@ -1,7 +1,12 @@
 import type { ChannelKind } from "../servers/types.ts";
-import { ForumIcon, HashIcon, SpeakerIcon } from "./Icons.tsx";
+import { ForumIcon, HashIcon, ImageIcon, SpeakerIcon } from "./Icons.tsx";
 
-const ICONS = { text: HashIcon, voice: SpeakerIcon, forum: ForumIcon };
+const ICONS = {
+  text: HashIcon,
+  voice: SpeakerIcon,
+  forum: ForumIcon,
+  media: ImageIcon,
+};
 
 /** The icon a channel has beside its name. A kind this client does not know
  * (a newer server's) looks like a text channel. */

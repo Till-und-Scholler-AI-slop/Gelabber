@@ -40,6 +40,7 @@ import { PostPage } from "../forums/PostPage.tsx";
 import { postName } from "../forums/postName.ts";
 import { ChannelIcon } from "../components/ChannelIcon.tsx";
 import { ApiError } from "../api/client.ts";
+import { holdsPosts } from "../servers/holdsPosts.ts";
 
 export function ChannelPage() {
   const { serverId, channelId } = useParams({
@@ -68,7 +69,7 @@ export function ChannelPage() {
   const place = channel ?? forum;
   usePlaceTitle(
     server && place
-      ? place.kind === "forum"
+      ? holdsPosts(place.kind)
         ? `${post.data && forum ? postName(forum.name, post.data.title) : place.name} · ${server.name}`
         : channelPlace(place.name, server.name)
       : null,
@@ -172,7 +173,7 @@ export function ChannelPage() {
     <ChannelTopicLine
       key={channel.id}
       topic={channel.topic}
-      guideline={channel.kind === "forum"}
+      guideline={holdsPosts(channel.kind)}
     />
   ) : null;
   const title = (
@@ -195,7 +196,7 @@ export function ChannelPage() {
       />
     ) : (
       <ChatColumn>
-        {channel.kind === "forum" ? (
+        {holdsPosts(channel.kind) ? (
           <ForumPage
             key={channel.id}
             server={server}

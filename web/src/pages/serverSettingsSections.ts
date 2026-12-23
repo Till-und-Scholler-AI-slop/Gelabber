@@ -12,6 +12,7 @@ export type SectionId =
   | "emojis"
   | "rollen"
   | "bots"
+  | "integrationen"
   | "einladungen"
   | "sicherheit"
   | "vorlagen"
@@ -36,14 +37,15 @@ export type SectionId =
  * requests. `directory` is that answer, `undefined` while unknown or after a
  * failed check. Flag moderators (`moderate_members` or `manage_messages`) see
  * the flagged messages after it (GEL-136). `manage_server` also sees the
- * bots (GEL-292), after the roles they get, and the statistics (GEL-288). A
- * v0.31 server has neither: its members do not say whether they are a bot,
- * and it names no start of its statistics (remove in v0.33).
+ * bots (GEL-292), after the roles they get, the webhooks (Integrationen,
+ * GEL-337) and the statistics (GEL-288). A v0.31 server has none of them: its
+ * members do not say whether they are a bot, and it names neither webhooks nor
+ * a start of its statistics (remove in v0.33).
  */
 export function serverSettingsSections(
   server: Pick<
     ServerDetail,
-    "role" | "permissions" | "members" | "stats_since"
+    "role" | "permissions" | "members" | "stats_since" | "webhooks"
   >,
   directory: boolean | undefined,
 ): SectionId[] {
@@ -56,6 +58,7 @@ export function serverSettingsSections(
     ...(manage && server.members.some((member) => member.bot !== undefined)
       ? (["bots"] as const)
       : []),
+    ...(manage && server.webhooks ? (["integrationen"] as const) : []),
     ...(manage ? (["einladungen", "sicherheit"] as const) : []),
     ...(server.role === "owner" ? (["vorlagen"] as const) : []),
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),

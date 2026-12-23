@@ -5,7 +5,7 @@
 //! as the browser tab does (GEL-315), behind the unread mark (`titleWith`,
 //! [`tray::Unread::title`]).
 
-use gelabber_client::{ChannelKind, State};
+use gelabber_client::State;
 
 use super::tray;
 use crate::route::Route;
@@ -45,7 +45,7 @@ pub fn place(route: &Route, state: &State) -> Option<String> {
             let found = detail.channels.iter().find(|c| c.id == listed)?;
             let name = match state.post_place(*channel) {
                 Some(post) => gelabber_i18n::forums::place(found.name(), &post.title),
-                None if found.kind == ChannelKind::Forum => found.name().to_owned(),
+                None if found.kind.holds_posts() => found.name().to_owned(),
                 None => format!("#{}", found.name()),
             };
             Some(format!("{name} · {}", detail.server.name))
@@ -81,6 +81,7 @@ pub fn window_title(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gelabber_client::ChannelKind;
     use gelabber_i18n::Locale;
 
     fn host(url: &str) -> Option<String> {

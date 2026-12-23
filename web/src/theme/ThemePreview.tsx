@@ -3,11 +3,14 @@ import { HashIcon, SpeakerIcon, ChatIcon } from "../components/Icons.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { themes } from "../i18n/catalogs/themes.ts";
 import { formatTime } from "../i18n/format.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import {
+  fadeTheme,
   sidebarPalette,
   themeVariables,
   type ThemeDefinition,
 } from "./model.ts";
+import "./themes.css";
 // Names in the sample, the same in every language.
 const SAMPLE = {
   brand: "Gelabber",
@@ -24,17 +27,21 @@ export function ThemePreview({
   small?: boolean;
 }) {
   const t = useT(themes);
-  const sidebars = sidebarPalette(theme);
+  const saturation = useInterfacePreferences((s) => s.saturation);
+  const shown = fadeTheme(theme, saturation);
+  const sidebars = sidebarPalette(shown);
   return (
     <div
       className={`theme-preview${small ? " theme-preview-small" : ""}`}
-      style={themeVariables(theme) as CSSProperties}
+      style={themeVariables(shown, saturation) as CSSProperties}
       aria-hidden="true"
     >
       <aside
         className="theme-preview-sidebar"
         style={
-          sidebars ? (themeVariables(sidebars) as CSSProperties) : undefined
+          sidebars
+            ? (themeVariables(sidebars, saturation) as CSSProperties)
+            : undefined
         }
       >
         <strong>{SAMPLE.brand}</strong>

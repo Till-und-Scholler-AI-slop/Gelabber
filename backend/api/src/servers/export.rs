@@ -57,6 +57,8 @@ struct Settings {
     join_message_required: bool,
     /// Marked "18+".
     adult: bool,
+    /// The accent colour it suggests to its members.
+    accent: Option<String>,
     /// The entry in the directory; `null` when the form was never saved.
     directory: Option<Directory>,
 }
@@ -123,7 +125,7 @@ impl From<Channel> for OwnedChannel {
             audio_quality: channel.audio_quality,
             topic: channel.topic.as_deref().map(without_members),
             content_warning: channel.content_warning,
-            forum: (channel.kind == ChannelKind::Forum).then_some(OwnedForum {
+            forum: channel.kind.holds_posts().then_some(OwnedForum {
                 require_tag: channel.require_tag,
                 tags: channel.tags.0,
             }),
@@ -192,6 +194,7 @@ pub async fn load(
             join_request_prompt: server.join_request_prompt,
             join_message_required: server.join_message_required,
             adult: server.adult,
+            accent: server.accent,
             directory,
         },
         template: template::of_server(db, server_id).await?,

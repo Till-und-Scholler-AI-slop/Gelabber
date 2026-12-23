@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ThemeDocument } from "./model.ts";
+import {
+  fadeTheme,
+  themeVariables,
+  toHsl,
+  type ThemeDocument,
+} from "./model.ts";
+import { accentShown } from "./serverAccent.ts";
 import {
   chooseTheme,
   ownThemeId,
@@ -106,6 +112,68 @@ describe("applied theme", () => {
     expect(() => applyDefinition(custom)).not.toThrow();
   });
 
+  it("shows and remembers a theme at the device's saturation", () => {
+    const { properties, meta } = page();
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+    const [light, dark] = [builtinTheme("rose-pine"), builtinTheme("nord")];
+    applyDefinition(dark, { light, dark }, { saturation: "0" });
+    for (const name of ["--lr-accent", "--lr-online", "--lr-role-blue"])
+      expect(toHsl(properties.get(name)!).s, name).toBe(0);
+    // The next first paint takes the cached colours as they are.
+    const cache = JSON.parse(stored.get("gelabber.theme.paint")!);
+    expect(cache).toEqual({
+      theme: fadeTheme(dark, "0"),
+      system: { light: fadeTheme(light, "0"), dark: fadeTheme(dark, "0") },
+      saturation: "0",
+    });
+    expect(cache.theme.colors.background).toBe(meta.get("content"));
+
+    applyDefinition(dark);
+    expect(properties.get("--lr-accent")).toBe(dark.colors.accent);
+    expect(properties.get("--lr-role-blue")).toBe("#6fb3d9");
+  });
+
+  it("draws a server's accent over the theme, and remembers the theme (GEL-232)", () => {
+    const { properties } = page();
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+    const own = builtinTheme("nord");
+    applyDefinition(own, false, { accent: "#3aa89f" });
+    const changed = Object.entries(themeVariables(own))
+      .filter(([name, value]) => properties.get(name) !== value)
+      .map(([name]) => name);
+    expect(properties.get("--lr-accent")).toBe("#3aa89f");
+    // What follows the accent, and no surface or text.
+    expect(changed.sort()).toEqual([
+      "--lr-accent",
+      "--lr-accent-text",
+      "--lr-field-border-focus",
+      "--lr-focus",
+      "--lr-selected",
+    ]);
+    const paint: unknown = JSON.parse(stored.get("gelabber.theme.paint")!);
+    expect(paint).toEqual({ theme: own, system: false, saturation: "100" });
+    // It fades with the rest at the device's saturation (GEL-248).
+    applyDefinition(own, false, { accent: "#3aa89f", saturation: "0" });
+    expect(toHsl(properties.get("--lr-accent")!).s).toBe(0);
+    applyDefinition(own);
+    expect(properties.get("--lr-accent")).toBe(own.colors.accent);
+  });
+
+  it("shows no server's accent once switched off, nor over a theme tried on", () => {
+    const on = { useServerAccents: true };
+    expect(accentShown(on, "#3aa89f", false)).toBe("#3aa89f");
+    expect(accentShown(on, "#3aa89f", true)).toBeNull();
+    expect(accentShown({ useServerAccents: false }, "#3aa89f", false)).toBe(
+      null,
+    );
+  });
+
   it("keeps the sidebar colours of a theme to the sidebars", () => {
     // The stylesheet API is a browser's; here only what goes into it counts.
     expect(sidebarCss(builtinTheme("light"))).toBe("");
@@ -127,6 +195,7 @@ describe("the theme this device shows", () => {
     revision: 1,
     active: "system",
     system: { light: "rose-pine", dark: "nord" },
+    useServerAccents: true,
     customThemes: [],
   };
 

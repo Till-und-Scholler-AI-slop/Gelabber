@@ -2,28 +2,25 @@
 //! picture and roles, a new token, and deleting it. A token shows once, in
 //! the dialog of the call that made it.
 
-use egui::{Id, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use gelabber_client::{ApiError, Bot, BotToken, Member, ServerDetail};
 use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
 
+use super::account_form::{Form, PictureChange, Pictured, Secret};
 use super::{Load, list_top, medium_date, medium_date_time, roles, row_frame};
 use crate::app::AppCtx;
 use crate::bot_label::BotLabel;
 use crate::icons::Icon;
 use crate::platform::update::REPOSITORY;
-use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_name};
-use crate::screens::settings::controls::{self, Confirm, ImageEvent, ImageFlow, Status};
+use crate::rules::{Failure, failure_message};
+use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::screens::settings::me;
 use crate::screens::shell::common::line;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, space};
-use crate::widgets::crop::CropTarget;
-use crate::widgets::{
-    Avatar, AvatarSize, Button, ButtonVariant, FormError, IconButton, InlineStatus, Link, Modal,
-    TextField, copy_button,
-};
+use crate::widgets::{Avatar, Button, IconButton, InlineStatus, Link, Modal};
 
 /// How many a server may have.
 const BOTS_MAX: usize = 10;
@@ -100,7 +97,7 @@ impl Bots {
             match pending.take() {
                 None => self.token = Some((name, pending)),
                 Some(Ok(made)) => {
-                    self.secret = Some(Secret::new(name, made));
+                    self.secret = Some(secret(&name, made));
                     self.reload(app, server);
                 }
                 Some(Err(e)) if e.code() == "permission_not_held" => {
@@ -162,7 +159,7 @@ impl Bots {
                         self.dialog = Some(dialog);
                     }
                     Next::Done(made) => {
-                        self.secret = made.map(|made| Secret::new(dialog.name, made));
+                        self.secret = made.map(|made| secret(dialog.form.name(), made));
                         self.reload(app, server);
                         app.client.refresh_server(server);
                     }
@@ -384,11 +381,9 @@ enum Next {
 struct Dialog {
     /// The bot to change; `None` creates one.
     bot: Option<Uuid>,
-    name: String,
-    errors: FormErrors,
+    form: Form,
     /// The token of a new bot; a renamed one has none to show.
     saving: Load<Option<BotToken>>,
-    image: Option<ImageFlow>,
     picture: Load<Bot>,
 }
 
@@ -396,10 +391,8 @@ impl Dialog {
     fn new(bot: Option<&Bot>) -> Self {
         Self {
             bot: bot.map(|b| b.user_id),
-            name: bot.map(|b| b.name.clone()).unwrap_or_default(),
-            errors: FormErrors::default(),
+            form: Form::new(bot.map_or("", |b| &b.name)),
             saving: None,
-            image: None,
             picture: None,
         }
     }
@@ -413,17 +406,15 @@ impl Dialog {
     ) -> Next {
         match poll(&mut self.saving) {
             Some(Ok(made)) => return Next::Done(made),
-            Some(Err(e)) => self.errors.from_failure(&Failure::from_api(&e), &["name"]),
+            Some(Err(e)) => self.form.failed(&e),
             None => {}
         }
         match poll(&mut self.picture) {
             Some(Ok(_)) => return Next::Changed,
-            Some(Err(e)) => self.errors.from_failure(&Failure::from_api(&e), &["name"]),
+            Some(Err(e)) => self.form.failed(&e),
             None => {}
         }
-        if let Some(bot) = bot {
-            self.follow_image(ctx, app, server, bot.user_id);
-        }
+        let mut change = self.form.picked(ctx);
         let pending = self.saving.is_some();
         let (title, submit, waiting) = match bot {
             None => (
@@ -434,45 +425,34 @@ impl Dialog {
             Some(_) => (texts::bots_edit(), common::save(), texts::general_saving()),
         };
         let output = Modal::new(("server-bot", server), title)
-            .covered(self.image.is_some())
+            .covered(self.form.covered())
             .show(
                 ctx,
                 |ui| {
                     if let Some(bot) = bot {
-                        self.picture_row(ui, app, server, bot);
+                        let of = Pictured {
+                            id: bot.user_id,
+                            name: &bot.name,
+                            url: bot.avatar_url.as_deref(),
+                            pick: texts::bots_picture_pick(),
+                        };
+                        let saving = self.picture.is_some();
+                        change = change
+                            .take()
+                            .or(self.form.picture_row(ui, app, &of, saving));
                         ui.add_space(space::S5);
                     }
-                    let field = TextField::new("server-bot-name", &mut self.name)
-                        .label(texts::bots_name_label())
-                        .autofocus(true)
-                        .error(self.errors.field("name"))
-                        .show(ui);
-                    if field.response.changed() {
-                        self.errors.clear_field("name");
-                    }
-                    if self.errors.focus.take().is_some() {
-                        field.response.request_focus();
-                    }
+                    let entered = self.form.name_field(ui, "server-bot-name");
                     ui.add_space(space::S5);
-                    if let Some(message) = &self.errors.form {
-                        ui.add(
-                            FormError::new(message)
-                                .on(Theme::of(ui.ctx()).c.elevated)
-                                .reference(self.errors.reference.as_deref()),
-                        );
-                        ui.add_space(space::S5);
-                    }
-                    controls::row(ui, 12.0, 36.0, |ui| {
-                        let submit = Button::new(submit)
-                            .primary()
-                            .pending(pending.then_some(waiting));
-                        let submitted = ui.add(submit).clicked() || field.submitted;
-                        let cancel = Button::new(common::cancel()).ghost();
-                        (submitted, ui.add(cancel).clicked())
-                    })
+                    let waiting = pending.then_some(waiting);
+                    let (submitted, cancelled) = self.form.actions(ui, submit, waiting);
+                    (entered || submitted, cancelled)
                 },
                 None,
             );
+        if let Some((bot, change)) = bot.zip(change) {
+            self.save_picture(app, server, bot.user_id, change);
+        }
         let (submitted, cancelled) = output.inner;
         if cancelled || output.close_requested {
             return Next::Close;
@@ -484,13 +464,10 @@ impl Dialog {
     }
 
     fn submit(&mut self, app: &AppCtx, server: Uuid) {
-        if let Some(code) = validate_name(&self.name) {
-            self.errors
-                .set_fields(vec![("name", field_message("name", code))]);
+        let Some(name) = self.form.checked_name() else {
             return;
-        }
-        self.name = self.name.trim().to_owned();
-        let (http, name, bot) = (app.client.http().clone(), self.name.clone(), self.bot);
+        };
+        let (http, bot) = (app.client.http().clone(), self.bot);
         self.saving = Some(Pending::spawn(app.client, async move {
             match bot {
                 None => http.create_bot(server, &name).await.map(Some),
@@ -499,109 +476,27 @@ impl Dialog {
         }));
     }
 
-    /// The picked file through the crop dialog to the server.
-    fn follow_image(&mut self, ctx: &egui::Context, app: &AppCtx, server: Uuid, bot: Uuid) {
-        let Some(flow) = self.image.take() else {
-            return;
-        };
-        let (next, event) = flow.step(ctx);
-        self.image = next;
-        match event {
-            Some(ImageEvent::Ready(data, kind)) => {
-                let http = app.client.http().clone();
-                self.picture = Some(Pending::spawn(app.client, async move {
+    fn save_picture(&mut self, app: &AppCtx, server: Uuid, bot: Uuid, change: PictureChange) {
+        let http = app.client.http().clone();
+        self.picture = Some(Pending::spawn(app.client, async move {
+            match change {
+                PictureChange::Upload(data, kind) => {
                     http.upload_bot_picture(server, bot, kind, data).await
-                }));
-            }
-            Some(ImageEvent::Failed(message)) => {
-                self.errors = FormErrors {
-                    form: Some(message),
-                    ..FormErrors::default()
-                };
-            }
-            Some(ImageEvent::Applied) | None => {}
-        }
-    }
-
-    /// The picture, "Bild hochladen", and "Entfernen" once there is one.
-    fn picture_row(&mut self, ui: &mut Ui, app: &AppCtx, server: Uuid, bot: &Bot) {
-        controls::row(ui, 16.0, 64.0, |ui| {
-            let (place, _) = ui.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
-            Avatar::new(Some(bot.user_id), &bot.name)
-                .image(bot.avatar_url.as_deref(), app.images)
-                .size(AvatarSize::Lg)
-                .paint(ui, place);
-            let busy = self.picture.is_some() || self.image.is_some();
-            let upload = Button::new(texts::bots_picture_upload())
-                .small()
-                .pending(busy.then_some(texts::icon_uploading()));
-            if ui.add(upload).clicked() && !busy {
-                self.errors = FormErrors::default();
-                let label = texts::bots_picture_pick();
-                self.image = Some(ImageFlow::pick(ui.ctx(), label, CropTarget::AVATAR));
-            }
-            if bot.avatar_url.is_some() {
-                let remove = Button::new(common::remove()).small().ghost().disabled(busy);
-                if ui.add(remove).clicked() {
-                    self.errors = FormErrors::default();
-                    let (http, bot) = (app.client.http().clone(), bot.user_id);
-                    self.picture = Some(Pending::spawn(app.client, async move {
-                        http.remove_bot_picture(server, bot).await
-                    }));
                 }
+                PictureChange::Remove => http.remove_bot_picture(server, bot).await,
             }
-        });
+        }));
     }
 }
 
-/// The one time a token shows. Closing it uncopied asks first.
-struct Secret {
-    name: String,
-    token: String,
-    copied: bool,
-}
-
-impl Secret {
-    fn new(name: String, made: BotToken) -> Self {
-        Self {
-            name,
-            token: made.token,
-            copied: false,
-        }
-    }
-
-    /// Draws the dialog; false once it closes.
-    fn show(&mut self, ctx: &egui::Context) -> bool {
-        let title = texts::bots_secret_title(&self.name);
-        let output = Modal::new("server-bot-secret", &title)
-            .dirty(!self.copied)
-            .show(
-                ctx,
-                |ui| {
-                    let c = Theme::of(ui.ctx()).c;
-                    let width = ui.available_width();
-                    let lead = texts::bots_secret_lead();
-                    let rect = controls::paragraph(ui, lead, text::BODY, c.text, width);
-                    let read = ui.interact(rect, Id::unique("server-bot-lead"), Sense::hover());
-                    crate::widgets::announce(&read, egui::Role::Label, lead);
-                    ui.add_space(space::S5);
-                    // Typing changes a copy: the token stays as it is, to
-                    // select and copy.
-                    let mut shown = self.token.clone();
-                    TextField::new("server-bot-secret", &mut shown)
-                        .label(texts::bots_secret_field())
-                        .show(ui);
-                    ui.add_space(space::S5);
-                    controls::row(ui, 12.0, 36.0, |ui| {
-                        let copy = texts::bots_secret_copy();
-                        self.copied |= copy_button(ui, copy, &self.token, ButtonVariant::Secondary);
-                        let done = Button::new(texts::bots_secret_done()).primary();
-                        ui.add(done).clicked()
-                    })
-                },
-                None,
-            );
-        !(output.inner || output.close_requested)
+fn secret(name: &str, made: BotToken) -> Secret {
+    Secret {
+        title: texts::bots_secret_title(name),
+        lead: texts::bots_secret_lead(),
+        field: texts::bots_secret_field(),
+        copy: texts::bots_secret_copy(),
+        value: made.token,
+        copied: false,
     }
 }
 

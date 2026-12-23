@@ -63,10 +63,12 @@ impl Client {
             list.loading_more = false;
             list.error = None;
             list.read += 1;
-            (list.query.clone(), list.read)
+            (list.query.clone(), list.read, s.posts_page(forum))
         });
-        let Some((query, read)) = started else { return };
-        let result = self.http().posts(forum, &query, None).await;
+        let Some((query, read, limit)) = started else {
+            return;
+        };
+        let result = self.http().posts(forum, &query, limit, None).await;
         self.write_in(epoch, |s| match result {
             Ok(page) => s.take_posts(forum, read, true, page),
             Err(error) => {
@@ -89,14 +91,14 @@ impl Client {
             let before = list.next.clone()?;
             list.loading_more = true;
             list.error = None;
-            Some((list.query.clone(), before, list.read))
+            Some((list.query.clone(), before, list.read, s.posts_page(forum)))
         });
-        let Some((query, before, read)) = started else {
+        let Some((query, before, read, limit)) = started else {
             return;
         };
         let this = self.clone();
         self.spawn(async move {
-            let result = this.http().posts(forum, &query, Some(before)).await;
+            let result = this.http().posts(forum, &query, limit, Some(before)).await;
             this.write_in(epoch, |s| match result {
                 Ok(page) => s.take_posts(forum, read, false, page),
                 Err(error) => {
@@ -202,12 +204,16 @@ impl Client {
     fn post_deleted(&self, forum: Uuid, post: Uuid) {
         let open = self.write(|s| {
             let open = s.post_place(post).filter(|_| s.view.channel == Some(post));
+            let open = open.map(|place| match s.posts.get(&post) {
+                Some(card) => s.post_title(card),
+                None => place.title,
+            });
             s.drop_post(post);
             s.gone_posts.insert(post, forum);
             open
         });
-        if let Some(place) = open {
-            let text = gelabber_i18n::forums::post_gone(&place.title);
+        if let Some(title) = open {
+            let text = gelabber_i18n::forums::post_gone(&title);
             self.notify(Notice::Info(text));
         }
         self.sync_topics();

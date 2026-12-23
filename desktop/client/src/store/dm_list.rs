@@ -78,7 +78,13 @@ impl State {
         };
         let last = self.dms[at].last_message();
         match event.t {
-            EventKind::D => event.i.is_some_and(|id| last.is_some_and(|l| l.id == id)),
+            EventKind::D => {
+                let gone = event.i.is_some_and(|id| last.is_some_and(|l| l.id == id));
+                if gone {
+                    self.dm_list_news.remove(&channel);
+                }
+                gone
+            }
             EventKind::C => {
                 let Some(message) = event.message() else {
                     return false;
@@ -87,21 +93,45 @@ impl State {
                 if last.is_some_and(|l| (l.created_at, l.id) > (message.created_at, message.id)) {
                     return false;
                 }
-                let mut dm = self.dms[at].clone();
-                *dm.last_message_mut() = Some(LastMessage::of(&message));
-                self.put_dm(dm);
+                self.set_last_message(at, LastMessage::of(&message));
                 false
             }
             EventKind::E => {
                 if let Some(message) = event.message()
-                    && let Some(last) = self.dms[at].last_message_mut().as_mut()
-                    && last.id == message.id
+                    && last.is_some_and(|l| l.id == message.id)
                 {
-                    *last = LastMessage::of(&message);
+                    self.set_last_message(at, LastMessage::of(&message));
                 }
                 false
             }
             EventKind::Unknown => false,
+        }
+    }
+
+    /// The last message of the DM at `at`, from an event.
+    fn set_last_message(&mut self, at: usize, last: LastMessage) {
+        let mut dm = self.dms[at].clone();
+        self.dm_list_news
+            .insert(dm.id(), (self.dm_list_reads_sent, last.clone()));
+        *dm.last_message_mut() = Some(last);
+        self.put_dm(dm);
+    }
+
+    /// The answer to read `read` is in the list: it may have been written
+    /// before a message whose event came since that read was sent. That
+    /// message stays, unless the answer has a newer one (GEL-746).
+    pub(super) fn keep_dm_news(&mut self, read: u64) {
+        self.dm_list_news.retain(|_, (sent, _)| *sent >= read);
+        for (id, (_, news)) in self.dm_list_news.clone() {
+            let Some(dm) = self.dms.iter().find(|d| d.id() == id) else {
+                continue;
+            };
+            let newer = |l: &LastMessage| (l.created_at, l.id) > (news.created_at, news.id);
+            if !dm.last_message().is_some_and(newer) {
+                let mut dm = dm.clone();
+                *dm.last_message_mut() = Some(news);
+                self.put_dm(dm);
+            }
         }
     }
 }
@@ -340,6 +370,51 @@ mod tests {
         s.show_dms(1, listed().dms);
         assert_eq!(order(&s), [id(101)]);
         assert!(s.take_dm(id(100)).is_none());
+    }
+
+    /// GEL-746: an answer the server wrote before a message or an edit whose
+    /// event came first does not take it out of the list again; the answer
+    /// to a read sent afterwards counts as it is.
+    #[test]
+    fn a_message_outlives_an_older_answer() {
+        let mut s = listed();
+        s.dm_list_reads_sent = 2;
+        let new = written(12, 101, KAI, 60, "neu");
+        s.patch_dm_list(&event(EventKind::C, 101, &new));
+        let edited = written(12, 101, KAI, 60, "neuer");
+        s.patch_dm_list(&event(EventKind::E, 101, &edited));
+        for read in [1, 2] {
+            s.show_dms(read, listed().dms);
+            assert_eq!(order(&s), [id(101), id(100)], "read {read}");
+            assert_eq!(last(&s, 101).excerpt, "neuer", "read {read}");
+            assert_eq!(last(&s, 100).excerpt, "m10", "read {read}");
+        }
+
+        s.dm_list_reads_sent = 3;
+        s.show_dms(3, listed().dms);
+        assert_eq!(order(&s), [id(100), id(101)]);
+        assert_eq!(last(&s, 101).excerpt, "m11");
+    }
+
+    /// GEL-746: what an older answer already has newer stays, and a deleted
+    /// message does not come back with one.
+    #[test]
+    fn an_older_answer_keeps_what_it_has_newer() {
+        let mut s = listed();
+        s.dm_list_reads_sent = 1;
+        let new = written(12, 101, KAI, 60, "neu");
+        s.patch_dm_list(&event(EventKind::C, 101, &new));
+        let mut newer = listed();
+        newer.dms[1] = dm(101, KAI, Some((13, 70))).into();
+        s.show_dms(1, newer.dms);
+        assert_eq!(last(&s, 101).excerpt, "m13");
+
+        let mut s = listed();
+        s.dm_list_reads_sent = 1;
+        s.patch_dm_list(&event(EventKind::C, 101, &new));
+        assert!(s.patch_dm_list(&event(EventKind::D, 101, &new)));
+        s.show_dms(1, listed().dms);
+        assert_eq!(last(&s, 101).excerpt, "m11");
     }
 
     #[test]

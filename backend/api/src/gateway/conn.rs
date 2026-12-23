@@ -1262,7 +1262,7 @@ async fn authorize(
     let channel = channel::get(&mut *db, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    if matches!(channel.kind, ChannelKind::Forum | ChannelKind::Post) {
+    if channel.kind.holds_posts() || channel.kind == ChannelKind::Post {
         knows.require_forums()?;
     }
     if channel.kind.is_conversation() {

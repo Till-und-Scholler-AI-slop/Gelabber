@@ -233,6 +233,8 @@ pub struct RowCx<'a> {
     pub author_frame: Option<AvatarFrame>,
     /// The account saved it for later (GEL-120).
     pub saved: bool,
+    /// Its files stand above the list (GEL-276): the row only counts them.
+    pub files_above: bool,
     /// The author as the reader sees them
     /// ([`gelabber_client::State::shown`]): the reader's nickname for them
     /// (GEL-313), in a server their nickname there (GEL-91); `None`: the
@@ -485,6 +487,7 @@ pub struct RowLayout {
     system: Option<system::Line>,
     gif: Option<(f32, Vec2)>,
     media: Option<(f32, Media)>,
+    files_above: Option<(f32, Block)>,
     previews: Option<(f32, Previews)>,
     invites: Option<f32>,
     reactions: Option<(f32, Chips)>,
@@ -557,6 +560,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         system: None,
         gif: None,
         media: None,
+        files_above: None,
         previews: None,
         invites: None,
         reactions: None,
@@ -630,7 +634,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 });
                 let author_block =
                     Block::single(ui, &author, REPLY.weight(600.0), mix(c.muted, c.text, 0.85));
-                let bot = BotLabel::of(ui, r.author.as_ref().is_some_and(|a| a.bot));
+                let bot = r.author.as_ref().and_then(|a| BotLabel::of(ui, a.kind()));
                 let bot_w = bot_label::width(bot.as_ref());
                 let room = (column - 13.0 - 6.0 - author_block.width() - bot_w - 6.0).max(10.0);
                 let mut job = crate::text::job(&summary, REPLY, c.muted, Some(room));
@@ -662,7 +666,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         out.head = Some(Head {
             name: styled.single(ui, cx.author_shown(), c.text),
             styled,
-            bot: BotLabel::of(ui, msg.author.bot),
+            bot: BotLabel::of(ui, msg.author.kind()),
             tag: cx
                 .author_style
                 .and_then(|style| style.tag.as_ref())
@@ -827,7 +831,13 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         let top = stack.add(4.0, size.y, 0.0);
         out.gif = Some((top, size));
     }
-    if let Some(media) = attachments::layout(
+    if cx.files_above {
+        let c = Theme::of(ui.ctx()).c;
+        let count = gelabber_i18n::forums::card_files(msg.attachments.len() as u64);
+        let line = Block::single(ui, &count, crate::text::UI, c.muted);
+        let top = stack.add(0.0, line.height(), 0.0);
+        out.files_above = Some((top, line));
+    } else if let Some(media) = attachments::layout(
         ui,
         cx.images,
         cx.call,
@@ -837,7 +847,7 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
             uploads: cx.uploads.as_deref(),
             editable: (cx.mine && !cx.pending() && msg.forward.is_none()).then_some(msg.id),
             spoilers_shown: cx.spoilers_shown,
-            small: false,
+            ..Default::default()
         },
     ) {
         let top = stack.add(6.0, media.height, 0.0);
@@ -1647,6 +1657,9 @@ pub fn paint(
             },
         );
     }
+    if let Some((y, line)) = &layout.files_above {
+        line.paint(ui.painter(), pos2(x, top + y));
+    }
     if let Some((y, previews)) = &layout.previews
         && let Some(a) = previews.paint(
             ui,
@@ -1790,7 +1803,13 @@ fn author_links(
     name: Rect,
 ) -> Option<RowAction> {
     let theme = Theme::of(ui.ctx());
-    let label = bot_label::spoken(cx.author_shown(), cx.msg.author.bot);
+    let label = bot_label::spoken(cx.author_shown(), cx.msg.author.kind());
+    // A webhook is nobody's account (GEL-337): there is nothing to open.
+    if cx.msg.author.webhook {
+        let name = ui.interact(name, id.with("author"), Sense::hover());
+        crate::widgets::announce(&name, egui::Role::Label, &label);
+        return None;
+    }
     let avatar = avatar.map(|at| ui.interact(at, id.with("author-avatar"), Sense::CLICK));
     let name = ui.interact(name.expand(2.0), id.with("author"), Sense::click());
     name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &*label));
@@ -2248,6 +2267,7 @@ mod tests {
             author_style: None,
             author_frame: None,
             saved: false,
+            files_above: false,
             author: None,
             reply_author: None,
         };
@@ -2403,6 +2423,7 @@ mod tests {
                 author_style: None,
                 author_frame: None,
                 saved: false,
+                files_above: false,
                 author: None,
                 reply_author: None,
             }
@@ -2682,6 +2703,7 @@ mod tests {
                     author_style: None,
                     author_frame: None,
                     saved: false,
+                    files_above: false,
                     author: None,
                     reply_author: None,
                 };
@@ -2808,6 +2830,7 @@ mod tests {
                         author_style: None,
                         author_frame: None,
                         saved: false,
+                        files_above: false,
                         author: None,
                         reply_author: None,
                     };
@@ -3163,6 +3186,7 @@ mod tests {
                     author_style: None,
                     author_frame: None,
                     saved: false,
+                    files_above: false,
                     author: None,
                     reply_author: None,
                 };
@@ -3532,6 +3556,7 @@ mod tests {
                         author_style: None,
                         author_frame: None,
                         saved: false,
+                        files_above: false,
                         author: None,
                         reply_author: None,
                     };

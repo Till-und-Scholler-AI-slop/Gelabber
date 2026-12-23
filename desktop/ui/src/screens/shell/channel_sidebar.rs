@@ -1287,7 +1287,7 @@ fn channel_row(
         let at = pos2(right, row.center().y + 9.0);
         // A forum's number counts replies.
         let r = match ch.kind {
-            ChannelKind::Forum => count_badge(&painter, ui, at, count, None),
+            kind if kind.holds_posts() => count_badge(&painter, ui, at, count, None),
             _ => mention_badge(&painter, ui, at, count, None),
         };
         name_right = r.left() - 10.0;

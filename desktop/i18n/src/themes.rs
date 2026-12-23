@@ -32,6 +32,13 @@ crate::strings! {
     preset_light = "Gelabber Hell" | "Gelabber Light";
     preset_light_dark_sidebars = "Gelabber Hell mit dunklen Seitenleisten"
         | "Gelabber Light with dark sidebars";
+    preset_high_contrast_light = "Hoher Kontrast hell" | "High contrast light";
+    preset_high_contrast_dark = "Hoher Kontrast dunkel" | "High contrast dark";
+
+    // The system asks for more contrast (GEL-248).
+    contrast_hint_text = "Dein Gerät ist auf mehr Kontrast eingestellt."
+        | "Your device is set to more contrast.";
+    contrast_hint_dismiss = "Nicht jetzt" | "Not now";
 
     gallery_label = "Themes" | "Themes";
     gallery_empty = "Keine eigenen Themes." | "No custom themes.";
@@ -53,6 +60,9 @@ crate::strings! {
         | "Use a different theme on this device";
     device_off = "Dieses Gerät zeigt das Theme deines Kontos."
         | "This device shows your account’s theme.";
+    server_accents_label = "Akzentfarben von Servern verwenden" | "Use server accent colours";
+    server_accents_hint = "Hat ein Server eine eigene Akzentfarbe, ersetzt sie dort die deines Themes."
+        | "If a server has its own accent colour, it replaces the one of your theme there.";
 
     /// The toolbar's and the chosen theme's way to a copy of it.
     action_copy = "Als eigenes Theme kopieren" | "Copy as custom theme";
@@ -64,7 +74,11 @@ crate::strings! {
     action_export = "Exportieren" | "Export";
     action_retry_apply = "Erneut anwenden" | "Apply again";
     action_load_saved = "Gespeicherten Stand laden" | "Load saved version";
+    action_try_on = "Anprobieren" | "Try on";
     action_keep = "Behalten" | "Keep";
+    action_random = "Zufällige Farben" | "Random colours";
+    action_send = "Senden an …" | "Send to…";
+    send_title = "Theme senden an …" | "Send theme to…";
 
     notice_saved = "Theme gespeichert und angewendet." | "Theme saved and applied.";
     notice_deleted = "Theme gelöscht." | "Theme deleted.";
@@ -77,9 +91,6 @@ crate::strings! {
     workbench_draft = "Dein Entwurf" | "Your draft";
     workbench_preview = "Vorschau" | "Preview";
     workbench_new_theme = "Neues Theme" | "New theme";
-    /// The preview bar; split with [`crate::pieces`], then `{name}` is
-    /// filled in, so a name cannot add tags.
-    preview_bar_showing = "<b>„{name}“</b> wird angezeigt" | "Showing <b>“{name}”</b>";
     contrast_title = "Kontrast prüfen" | "Check contrast";
     contrast_fix = "Kontraste verbessern" | "Improve contrast";
     editor_name = "Name" | "Name";
@@ -168,6 +179,14 @@ pub fn color_hex_label(name: &str) -> String {
     }
 }
 
+/// The button of the contrast hint: "„{name}“ verwenden".
+pub fn contrast_hint_use(name: &str) -> String {
+    match get() {
+        Locale::De => format!("„{name}“ verwenden"),
+        Locale::En => format!("Use “{name}”"),
+    }
+}
+
 /// A copied preset's name: "{name} – Eigene".
 pub fn copy_name(name: &str) -> String {
     match get() {
@@ -189,11 +208,35 @@ pub fn device_on(name: &str) -> String {
     }
 }
 
-/// "Zurück zu {name}".
-pub fn action_revert(name: &str) -> String {
+/// The bar of a theme tried on.
+pub fn preview_bar_showing(name: &str) -> String {
     match get() {
-        Locale::De => format!("Zurück zu {name}"),
-        Locale::En => format!("Back to {name}"),
+        Locale::De => format!("„{name}“ wird angezeigt"),
+        Locale::En => format!("Showing “{name}”"),
+    }
+}
+
+/// A theme file's card in a chat.
+pub fn card_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Theme „{name}“"),
+        Locale::En => format!("Theme “{name}”"),
+    }
+}
+
+/// `name`: the conversation it goes to.
+pub fn send_started(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Theme wird an {name} gesendet."),
+        Locale::En => format!("Sending the theme to {name}."),
+    }
+}
+
+/// `why`: a sentence of its own.
+pub fn send_failed(name: &str, why: &str) -> String {
+    match get() {
+        Locale::De => format!("Das Theme an {name} wurde nicht gesendet. {why}"),
+        Locale::En => format!("The theme was not sent to {name}. {why}"),
     }
 }
 

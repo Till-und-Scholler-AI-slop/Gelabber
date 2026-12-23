@@ -273,6 +273,16 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   export contains their bots with these times. A bot's program reads the
   messages of the channels its roles open to it, with their authors, and may
   store them outside the server. Your privacy text should say so.
+- **Webhooks:** who may manage a server can create webhooks for its text
+  channels, addresses that another service posts messages to. The server
+  stores who created a webhook and when, and everyone who may manage the
+  server sees both. They stay until the webhook, its channel or the server is
+  deleted; deleting the creator's account leaves the webhook without their
+  name. The creator's data export contains their webhooks. The IP address of a
+  service that posts is counted in Redis for up to a minute, against too many
+  requests, and not stored in the database. The server's log names the
+  webhook and the result of each request, not its text or address. A proxy of
+  your own in front with access logs writes the address to them.
 - **The Impressum itself** comes from the `GELABBER_OPERATOR_*` values in
   `.env`, not from a file. Without name, street, city and email it is not
   published.

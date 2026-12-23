@@ -80,6 +80,8 @@ fn shared(row: SharedRow) -> Option<SharedFile> {
             avatar_url: row.author_avatar_url,
             deleted: row.author_deleted,
             bot: row.author_bot,
+            // A webhook sends no files.
+            webhook: false,
         },
         created_at: row.sent_at,
         attachment: row.file.into(),

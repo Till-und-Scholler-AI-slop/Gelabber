@@ -28,7 +28,7 @@ export type Permission =
 
 export type Role = "owner" | "member";
 
-export type ChannelKind = "text" | "voice" | "forum";
+export type ChannelKind = "text" | "voice" | "forum" | "media";
 
 /** What a channel warns of before someone opens it for the first time
  * (GEL-264). */
@@ -114,6 +114,9 @@ export type Server = {
   /** The caller has not confirmed that yet. Absent likewise (remove in
    * v0.33). */
   adult_notice?: boolean;
+  /** The accent colour the server suggests (GEL-232), `#rrggbb`, `null` for
+   * none. Absent from a v0.31 server, which takes none (remove in v0.33). */
+  accent?: string | null;
   /** The server has a whiteboard (GEL-284). Absent from a v0.31 server, which
    * has none (remove in v0.33). */
   whiteboard?: boolean;
@@ -245,6 +248,25 @@ export type Bot = {
   last_used_at: string | null;
 };
 
+/** An address another service posts to (GEL-337), as the settings list it. */
+export type Webhook = {
+  /** Also the author id of its messages. */
+  id: string;
+  channel_id: string;
+  name: string;
+  avatar_url: string | null;
+  /** Its `@everyone`, `@here` and roles mention people. */
+  allow_mentions: boolean;
+  /** The last characters of its address. */
+  token_end: string;
+  /** `null` once the account of whoever created it is deleted. */
+  created_by: { id: string; name: string } | null;
+  created_at: string;
+};
+
+/** A webhook just made, or given a new address: the one answer with it. */
+export type NewWebhook = Webhook & { token: string };
+
 /** What a member shows in one server in place of their account's values
  * (GEL-91, GEL-94); null for the account's. */
 export type ServerProfile = {
@@ -342,6 +364,9 @@ export type ServerDetail = Server & {
   /** The server has forum channels (GEL-272). Absent from a v0.31 server:
    * nothing offers one (remove in v0.33). */
   forums?: boolean;
+  /** The server has webhooks (GEL-337). Absent from a v0.31 server (remove in
+   * v0.33). */
+  webhooks?: boolean;
 };
 
 export type Rules = {
@@ -514,6 +539,8 @@ export type UpdateServerInput = {
   rules_required?: boolean;
   /** Turned on, it takes the server out of the directory (GEL-264). */
   adult?: boolean;
+  /** `#rrggbb`, empty for none (GEL-232). */
+  accent?: string;
 };
 
 export type CreateInviteInput = {

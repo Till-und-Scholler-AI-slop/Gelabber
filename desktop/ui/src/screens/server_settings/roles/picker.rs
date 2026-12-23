@@ -9,7 +9,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::controls;
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, role_color};
+use crate::theme::{Theme, corner};
 use crate::widgets::{Checkbox, Popover, TextField};
 
 // --------------------------------------------------------- member rows
@@ -33,7 +33,7 @@ pub(crate) fn chip(ui: &Ui, rect: Rect, name: &str, color: RoleColor) {
     dot(
         painter,
         pos2(rect.left() + 13.0, rect.center().y),
-        role_color(color),
+        theme.role_color(color),
         &theme,
     );
     let b = Block::single(ui, name, text::META, theme.c.text);
@@ -137,7 +137,7 @@ impl RoleRow<'_> {
         dot(
             painter,
             pos2(check.right() + 12.0 + 5.0, mid),
-            role_color(self.color),
+            theme.role_color(self.color),
             &theme,
         );
         let nb = Block::single(ui, self.name, self.style, theme.c.text);

@@ -388,6 +388,7 @@ impl Replying {
                 name: self.author_name,
                 deleted: false,
                 bot: false,
+                webhook: false,
             },
         }
     }
@@ -2686,6 +2687,7 @@ mod tests {
                     name: "Jonas".into(),
                     deleted: false,
                     bot: false,
+                    webhook: false,
                 },
             })]
         );

@@ -16,7 +16,7 @@ import {
 import { fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useDirectoryStatus, useOwnJoinRequests } from "../discover/queries.ts";
-import { useT } from "../i18n/catalog.ts";
+import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import {
@@ -94,8 +94,10 @@ import { Select } from "./ui/Select.tsx";
 import "./channelTopic.css";
 import "./invite.css";
 import { ChannelIcon } from "./ChannelIcon.tsx";
+import { lazyPart } from "./lazyPart.tsx";
 import { ForumTagsField } from "../forums/ForumTagsField.tsx";
 import { useForumFields } from "../forums/useForumFields.ts";
+import { holdsPosts } from "../servers/holdsPosts.ts";
 
 // ---------------------------------------------------------------------------
 
@@ -586,6 +588,15 @@ function NamesInTopic({
   );
 }
 
+/** The channel's webhooks (GEL-337) come with the server settings' code. */
+const ChannelWebhooks = lazyPart(
+  () =>
+    import("../pages/ServerWebhooks.tsx").then(
+      (module) => module.ChannelWebhooks,
+    ),
+  () => translate(servers, "channel.webhooksFailed"),
+).Component;
+
 function ChannelForm({
   server,
   state,
@@ -658,9 +669,10 @@ function ChannelForm({
     voice?.quality ?? "standard",
   );
   const forum = useForumFields(
-    source?.kind === "forum" ? source : null,
+    source && holdsPosts(source.kind) ? source : null,
     copied !== null,
   );
+  const posts = holdsPosts(kind);
   const [checked, setChecked] = useState(false);
   const [savedTopic] = useState(source?.topic ?? "");
   const savedWarning = source?.content_warning ?? "";
@@ -673,14 +685,13 @@ function ChannelForm({
     warning !== savedWarning ||
     !sameAccess(access, baseline.access) ||
     !sameAccess(send, baseline.send) ||
-    (kind === "forum" && forum.dirty) ||
+    (posts && forum.dirty) ||
     (voice !== null && (limit !== voice.limit || quality !== voice.quality));
   useReportDirty(onDirty, dirty);
   // The roles are made in Server settings > Rollen (GEL-99): one click
   // there for whoever sees that section, asking first about unsaved input.
-  const manageRoles = serverSettingsSections(server, undefined).includes(
-    "rollen",
-  )
+  const sections = serverSettingsSections(server, undefined);
+  const manageRoles = sections.includes("rollen")
     ? () =>
         void requestClose({ dirty, onClose }).then((closed) => {
           if (closed)
@@ -695,7 +706,7 @@ function ChannelForm({
   const preview = kind === "voice" ? name.trim() : slugifyChannelName(name);
   const nameHint = [
     preview && preview !== name.trim()
-      ? t(kind === "forum" ? "channel.savedAsForum" : "channel.savedAs", {
+      ? t(posts ? "channel.savedAsForum" : "channel.savedAs", {
           name: preview,
         })
       : null,
@@ -721,7 +732,7 @@ function ChannelForm({
   const submit = useWhenTextReady(topic, () => {
     const code = validateChannelName(name, kind);
     const userLimit = voice ? parseUserLimit(limit) : null;
-    const tagsWrong = kind === "forum" && !forum.valid;
+    const tagsWrong = posts && !forum.valid;
     setChecked(true);
     if (code || topic.code || userLimit === undefined || tagsWrong) {
       setFields({
@@ -749,7 +760,7 @@ function ChannelForm({
           audio_quality: quality,
         }),
       },
-      ...(kind === "forum" && { requireTag: forum.requireTag }),
+      ...(posts && { requireTag: forum.requireTag }),
       ...(topic.dirty
         ? { topic: topic.wire }
         : copied && savedTopic && { topic: savedTopic }),
@@ -759,7 +770,7 @@ function ChannelForm({
     });
     if (request.mode === "edit") {
       update.mutate({ id: request.id, patch: request.patch });
-      if (kind === "forum") void forum.save(server.id, request.id);
+      if (posts) void forum.save(server.id, request.id);
     } else {
       const from = window.location.pathname;
       // The form is gone by the time the server answers. A failure shows
@@ -767,7 +778,7 @@ function ChannelForm({
       create.mutateAsync(request.input).then(
         (channel) => {
           showCreated(channel, from);
-          if (channel.kind !== "forum") return;
+          if (!holdsPosts(channel.kind)) return;
           // A new forum takes neither with its other fields.
           if (forum.requireTag)
             update.mutate({ id: channel.id, patch: { require_tag: true } });
@@ -801,6 +812,11 @@ function ChannelForm({
                           "forum",
                           t("channel.kindForum"),
                           t("channel.kindForumHint"),
+                        ],
+                        [
+                          "media",
+                          t("channel.kindMedia"),
+                          t("channel.kindMediaHint"),
                         ],
                       ] as const)
                     : []),
@@ -842,16 +858,8 @@ function ChannelForm({
           <div className="channel-topic-field">
             <MessageTextField
               text={topic}
-              label={t(
-                kind === "forum"
-                  ? "channel.guidelineLabel"
-                  : "channel.topicLabel",
-              )}
-              hint={t(
-                kind === "forum"
-                  ? "channel.guidelineHint"
-                  : "channel.topicHint",
-              )}
+              label={t(posts ? "channel.guidelineLabel" : "channel.topicLabel")}
+              hint={t(posts ? "channel.guidelineHint" : "channel.topicHint")}
               error={
                 topic.code
                   ? fieldMessage("topic", topic.code)
@@ -862,9 +870,7 @@ function ChannelForm({
             />
           </div>
         ) : null}
-        {kind === "forum" ? (
-          <ForumTagsField fields={forum} checked={checked} />
-        ) : null}
+        {posts ? <ForumTagsField fields={forum} checked={checked} /> : null}
         <FormField id="channel-category" label={t("channel.categoryLabel")}>
           <Select
             id="channel-category"
@@ -968,6 +974,9 @@ function ChannelForm({
         </div>
       </form>
       {topic.suggestions.dialog}
+      {editing?.kind === "text" && sections.includes("integrationen") ? (
+        <ChannelWebhooks server={server} channel={editing} />
+      ) : null}
     </>
   );
 }

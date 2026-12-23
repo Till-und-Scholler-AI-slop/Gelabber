@@ -10,7 +10,16 @@ use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, po
 use gelabber_client::{ApiError, Client, SystemPair, ThemeColors, ThemeDocument};
 use gelabber_i18n::{Text, common, intl, themes as texts};
 use parking_lot::Mutex;
+use uuid::Uuid;
 
+mod preview;
+mod send;
+
+use preview::Preview;
+pub(crate) use preview::{escape as escape_preview, keep_file, shows_draft, try_on_file};
+use send::{SendDialog, Sent};
+
+use super::color_field::{self, ColorEdit};
 use super::controls::{self, Confirm, Picked, Status};
 use super::op_pending;
 use crate::app::AppCtx;
@@ -49,6 +58,16 @@ fn def(id: &str, name: &str, mode: Mode, style: Style, c: [u32; 8]) -> Definitio
     }
 }
 
+/// The high-contrast preset to offer in place of `shown` (GEL-248): the
+/// system asks for more contrast, the theme has not got it, and nobody said
+/// "not now" since.
+fn contrast_offer(ctx: &egui::Context, shown: &Definition) -> Option<Definition> {
+    (crate::platform::contrast::system(ctx) == Some(true)
+        && !shown.is_high_contrast()
+        && !super::prefs::get(ctx).contrast_hint_dismissed)
+        .then(|| Definition::high_contrast(shown.mode))
+}
+
 /// `BUILTIN_THEMES`, contrast already fixed (computed once); the
 /// Gelabber presets named in the current interface language.
 pub fn presets() -> Vec<Definition> {
@@ -59,6 +78,8 @@ pub fn presets() -> Vec<Definition> {
             "dark" => d.name = texts::preset_dark().into(),
             "light" => d.name = texts::preset_light().into(),
             "light-dark-sidebars" => d.name = texts::preset_light_dark_sidebars().into(),
+            "high-contrast-light" => d.name = texts::preset_high_contrast_light().into(),
+            "high-contrast-dark" => d.name = texts::preset_high_contrast_dark().into(),
             _ => {}
         }
     }
@@ -72,6 +93,8 @@ fn build_presets() -> Vec<Definition> {
         Definition::dark(),
         Definition::light(),
         Definition::light_dark_sidebars(),
+        Definition::high_contrast(Light),
+        Definition::high_contrast(Dark),
         def(
             "catppuccin",
             "Catppuccin",
@@ -203,11 +226,11 @@ const DESKTOP: &str = "desktop";
 
 // ------------------------------------------------------------ conversion
 
-fn parse_hex(s: &str) -> Option<Color32> {
+pub(crate) fn parse_hex(s: &str) -> Option<Color32> {
     super::card::safe_color(Some(s))
 }
 
-fn hex_of(c: Color32) -> String {
+pub(crate) fn hex_of(c: Color32) -> String {
     super::card::color_hex(c)
 }
 
@@ -311,7 +334,14 @@ pub fn desktop_theme(ctx: &egui::Context) -> Option<(Definition, DesktopSource)>
     match theme::desktop_palette(ctx) {
         Some(theme::DesktopPalette::Omarchy { slug, colors }) => {
             // Gelabber's own presets are no Omarchy themes.
-            let own = ["dark", "light", "light-dark-sidebars"].contains(&slug.as_str());
+            let own = [
+                "dark",
+                "light",
+                "light-dark-sidebars",
+                "high-contrast-light",
+                "high-contrast-dark",
+            ]
+            .contains(&slug.as_str());
             let known = presets().into_iter().find(|t| t.id == slug && !own);
             let d = known.unwrap_or_else(|| theme::fixed(colors));
             let name = d.name.clone();
@@ -398,6 +428,30 @@ pub fn choose_theme(ctx: &egui::Context, app: &AppCtx, doc: &ThemeDocument, id: 
     true
 }
 
+/// Saves a custom theme for the account and applies it, by the same rule.
+fn save_theme(ctx: &egui::Context, app: &AppCtx, mut t: gelabber_client::Theme) -> bool {
+    t.name = t.name.trim().to_owned();
+    let here = own_theme(ctx, &sync_state(ctx, app).doc).map(|_| t.id.clone());
+    let op = Op::Save {
+        theme: Box::new(t),
+        keep_active: here.is_some(),
+    };
+    let saved = change(ctx, app, op);
+    if saved && here.is_some() {
+        set_own_theme(ctx, here);
+    }
+    saved
+}
+
+/// A theme chosen in "Darstellung" shows, whatever was tried on: also the
+/// one in use already.
+pub fn pick_theme(ctx: &egui::Context, app: &AppCtx, doc: &ThemeDocument, id: &str) {
+    preview::end(ctx);
+    if own_theme(ctx, doc).as_deref().unwrap_or(&doc.active) != id {
+        choose_theme(ctx, app, doc, id);
+    }
+}
+
 // ------------------------------------------------------------------ sync
 
 /// A change to the account's themes (`Operation` of account.ts).
@@ -410,6 +464,8 @@ pub enum Op {
         keep_active: bool,
     },
     System(SystemPair),
+    /// "Use server accent colours" (GEL-232).
+    ServerAccents(bool),
     Delete(String),
 }
 
@@ -436,6 +492,7 @@ fn apply_op(doc: &ThemeDocument, op: &Op) -> Result<ThemeDocument, String> {
             }
         }
         Op::System(pair) => next.system = pair.clone(),
+        Op::ServerAccents(on) => next.use_server_accents = Some(*on),
         Op::Apply(id) => next.active = id.clone(),
     }
     let is = |id: &str, mode| find(&next, id).is_some_and(|t| t.mode == mode);
@@ -472,9 +529,11 @@ struct Sync {
     /// Reapply `pending` on the reloaded document ("Erneut anwenden").
     reapply: bool,
     /// The definition last put on the window.
-    shown: Option<Definition>,
-    /// A gallery preview and the frame it was last asked for.
-    preview: Option<(Definition, u64)>,
+    shown: Option<(Definition, theme::Saturation)>,
+    /// The theme tried on, in place of the one in use.
+    preview: Option<Preview>,
+    /// Themes sent to a conversation, until they are there.
+    sent: Vec<Sent>,
     /// The client's account epoch this belongs to.
     epoch: Option<u64>,
 }
@@ -663,44 +722,69 @@ fn discard_pending(ctx: &egui::Context, app: &AppCtx) {
     retry(ctx, app);
 }
 
-/// Shows the gallery's try-on across the app for this frame.
-fn set_preview(ctx: &egui::Context, preview: Option<Definition>) {
-    let shared = sync(ctx);
-    let frame = ctx.cumulative_frame_nr();
-    shared.lock().preview = preview.map(|d| (d, frame));
+/// What themes show over every page: the bar of the one tried on, and the
+/// ones on their way to a conversation.
+pub fn over_pages(ctx: &egui::Context, app: &mut AppCtx) {
+    send::settle(ctx, app);
+    preview::bar(ctx, app);
 }
 
-/// Puts the account's theme (or a gallery preview) on the window; cheap
-/// to call every frame. The shell calls it so every page follows.
-pub fn apply_theme(ctx: &egui::Context, client: &Client) {
+/// The accent colour `server` suggests (GEL-232), unless the account
+/// switched those off.
+fn server_accent(client: &Client, doc: &ThemeDocument, server: Uuid) -> Option<Color32> {
+    if !doc.server_accents() {
+        return None;
+    }
+    client.with_state(|st| {
+        let server = st.server(server).filter(|s| !s.blocked)?;
+        parse_hex(server.accent.as_ref()?.as_ref()?)
+    })
+}
+
+/// Puts the account's theme (or the one tried on) on the window; cheap
+/// to call every frame. The shell calls it so every page follows. `server`:
+/// the one that is open, whose accent colour is drawn over the theme's.
+pub fn apply_theme(ctx: &egui::Context, client: &Client, server: Option<Uuid>) {
     let shared = sync(ctx);
     let mut s = shared.lock();
     poll_sync(client, &mut s);
-    let frame = ctx.cumulative_frame_nr();
-    // A preview lasts while the gallery keeps asking for it.
-    if s.preview.as_ref().is_some_and(|(_, f)| *f + 1 < frame) {
+    let doc = effective(client, &s);
+    let active = doc
+        .as_ref()
+        .map(|doc| own_theme(ctx, doc).unwrap_or_else(|| doc.active.clone()));
+    // Kept here or on another device: it is the theme in use now.
+    if matches!(&s.preview, Some(Preview::Listed(id)) if active.as_ref() == Some(id)) {
         s.preview = None;
     }
-    let wanted = match (&s.preview, effective(client, &s)) {
-        (Some((d, _)), _) => Some(d.clone()),
-        (None, Some(doc)) => {
-            let own = own_theme(ctx, &doc);
-            Some(resolve(ctx, &doc, own.as_ref().unwrap_or(&doc.active)))
+    let mut accent = None;
+    let wanted = match (&s.preview, doc.zip(active)) {
+        (Some(Preview::File(t) | Preview::Draft(t)), _) => definition_of(t),
+        (Some(Preview::Listed(id)), Some((doc, _))) => Some(resolve(ctx, &doc, id)),
+        (None, Some((doc, active))) => {
+            accent = server.and_then(|id| server_accent(client, &doc, id));
+            Some(resolve(ctx, &doc, &active))
         }
-        (None, None) => super::prefs::get(ctx)
+        (_, None) => super::prefs::get(ctx)
             .theme
             .as_ref()
             .and_then(definition_of),
     };
     let Some(wanted) = wanted else { return };
-    if s.shown.as_ref() == Some(&wanted) {
+    let mut drawn = wanted.clone();
+    if let Some(accent) = accent {
+        // `Theme::shown` makes it readable (model.ts `withAccent`).
+        drawn.colors.accent = accent;
+    }
+    let shown = (drawn, super::prefs::saturation(ctx));
+    if s.shown.as_ref() == Some(&shown) {
         return;
     }
-    s.shown = Some(wanted.clone());
+    s.shown = Some(shown.clone());
     let preview = s.preview.is_some();
     drop(s);
-    theme::set(ctx, Theme::from_definition(wanted.clone()));
-    // The first paint of the next start uses it (never a preview).
+    theme::set(ctx, Theme::shown(shown.0, shown.1));
+    // The first paint of the next start uses it (never a preview, nor a
+    // server's accent).
     if !preview {
         let stored = stored_of(&wanted);
         if super::prefs::get(ctx).theme.as_ref() != Some(&stored) {
@@ -711,9 +795,10 @@ pub fn apply_theme(ctx: &egui::Context, client: &Client) {
 
 // ------------------------------------------------------------- previews
 
-/// `ThemePreview`: the sidebar, chat and call bar of `def`'s own tokens.
+/// `ThemePreview`: the sidebar, chat and call bar of `def`'s own tokens, as
+/// this device shows them.
 fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect) {
-    let t = Theme::from_definition(def.clone());
+    let t = Theme::shown(def.clone(), super::prefs::saturation(ui.ctx()));
     // The sidebar first, in its own colours if the theme has some.
     let c = &t.sidebars.as_deref().unwrap_or(&t).c;
     let painter = ui.painter().with_clip_rect(rect.intersect(clip));
@@ -943,18 +1028,15 @@ enum Filter {
 #[derive(Default)]
 pub struct PanelState {
     filter: Filter,
-    /// The card tried on; `None` follows the account's theme.
-    picked: Option<String>,
     draft: Option<gelabber_client::Theme>,
     baseline: Option<gelabber_client::Theme>,
-    /// Hex fields while typed (`editing` of ColorField).
-    editing: [Option<String>; COLOR_LABELS.len()],
-    color_open: Option<usize>,
+    editing: [ColorEdit; COLOR_LABELS.len()],
     notice: Status,
     importing: Option<Picked>,
     keep_after_save: Option<&'static str>,
     /// The draft or card to open once "discard?" was answered yes.
     after_discard: Option<Box<Pending2>>,
+    sending: Option<SendDialog>,
     /// The workbench's height last frame, for its sticky stop.
     bench_h: f32,
 }
@@ -963,6 +1045,8 @@ pub struct PanelState {
 enum Pending2 {
     Open(Box<gelabber_client::Theme>, bool),
     Choose(String),
+    /// The high-contrast theme of the hint.
+    Use(String),
     Close,
 }
 
@@ -1019,9 +1103,13 @@ fn with_own_sidebars(t: &mut gelabber_client::Theme, own: bool) {
     c.sidebar_muted = own.then(|| c.muted.clone());
 }
 
+fn custom_id() -> String {
+    format!("custom-{}", uuid::Uuid::new_v4())
+}
+
 fn copy_theme(d: &Definition) -> gelabber_client::Theme {
     let mut t = stored_of(d);
-    t.id = format!("custom-{}", uuid::Uuid::new_v4());
+    t.id = custom_id();
     let name: String = d.name.chars().take(48).collect();
     t.name = texts::copy_name(&name);
     t
@@ -1062,11 +1150,27 @@ fn import_theme(bytes: &[u8]) -> Result<gelabber_client::Theme, String> {
     {
         return Err(invalid());
     }
-    t.id = format!("custom-{}", uuid::Uuid::new_v4());
+    t.id = custom_id();
     Ok(t)
 }
 
-fn export_theme(ctx: &egui::Context, t: &gelabber_client::Theme) {
+/// The end of a theme file's name: only such a file is read for its card.
+const FILE_ENDING: &str = ".gelabber-theme.json";
+
+/// Whether a file in a chat may be a theme (theme/themeFile.ts).
+pub(crate) fn named_like_theme(filename: &str, size: i64) -> bool {
+    filename.to_lowercase().ends_with(FILE_ENDING) && size <= MAX_IMPORT_BYTES as i64
+}
+
+/// The theme in a file's text, with how it looks; `None` where it is none.
+pub(crate) fn theme_in(text: &str) -> Option<(gelabber_client::Theme, Definition)> {
+    let t = import_theme(text.as_bytes()).ok()?;
+    let d = definition_of(&t)?;
+    Some((t, d))
+}
+
+/// `t` as a file: its name and its bytes.
+fn theme_file(t: &gelabber_client::Theme) -> (String, Vec<u8>) {
     let name: String = t
         .name
         .chars()
@@ -1078,9 +1182,13 @@ fn export_theme(ctx: &egui::Context, t: &gelabber_client::Theme) {
             }
         })
         .collect();
-    let file = format!("{name}.gelabber-theme.json");
-    let json = serde_json::to_string_pretty(t).unwrap_or_default();
-    controls::save_file(ctx, texts::action_export_title(), &file, json.into_bytes());
+    let json = serde_json::to_vec_pretty(t).unwrap_or_default();
+    (format!("{name}{FILE_ENDING}"), json)
+}
+
+fn export_theme(ctx: &egui::Context, t: &gelabber_client::Theme) {
+    let (name, bytes) = theme_file(t);
+    controls::save_file(ctx, texts::action_export_title(), &name, bytes);
 }
 
 /// Settings area "Themes".
@@ -1093,7 +1201,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     // What this device shows: its own theme, else the account's.
     let own = own_theme(&ctx, &doc);
     let active = own.clone().unwrap_or_else(|| doc.active.clone());
-    let selected = s.picked.clone().unwrap_or_else(|| active.clone());
+    let selected = match preview::current(&ctx) {
+        Some(Preview::Listed(id)) => id,
+        _ => active.clone(),
+    };
     let all: Vec<Definition> = presets()
         .into_iter()
         .chain(doc.custom_themes.iter().filter_map(definition_of))
@@ -1110,7 +1221,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
             s.importing = None;
             if let Some((bytes, _)) = file {
                 match import_theme(&bytes) {
-                    Ok(t) => open_draft(s, t, true),
+                    Ok(t) => open_draft(&ctx, s, t, true),
                     Err(e) => s.notice.error(ui, e),
                 }
             }
@@ -1119,15 +1230,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     if let Some(yes) = controls::answer(&ctx, "theme-discard")
         && let Some(next) = s.after_discard.take().filter(|_| yes)
     {
-        s.drop_draft();
         match *next {
-            Pending2::Open(t, new) => {
-                s.baseline = (!new).then(|| (*t).clone());
-                s.draft = Some(*t);
-                s.editing = Default::default();
+            Pending2::Open(t, new) => open_draft(&ctx, s, *t, new),
+            Pending2::Choose(id) => try_on(&ctx, s, id, &active),
+            Pending2::Close => {
+                s.drop_draft();
+                preview::end_draft(&ctx);
             }
-            Pending2::Choose(id) => s.picked = (id != active).then_some(id),
-            Pending2::Close => {}
+            Pending2::Use(id) => use_theme(ui, app, s, &doc, &id),
         }
     }
     if let Some(true) = controls::answer(&ctx, "theme-delete")
@@ -1136,7 +1246,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         if own.as_ref() == Some(&chosen.id) {
             set_own_theme(&ctx, None);
         }
-        s.picked = None;
+        preview::end(&ctx);
         s.keep_after_save = Some(texts::notice_deleted());
     }
     if let Some(true) = controls::answer(&ctx, "theme-account") {
@@ -1150,17 +1260,6 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
             s.notice.success(ui, message);
         } else {
             s.notice.error(ui, common::not_saved());
-        }
-    }
-
-    // The gallery tries a theme on across the app.
-    let previewing = s.draft.is_none() && s.picked.as_ref().is_some_and(|p| *p != active);
-    if previewing {
-        set_preview(&ctx, Some(chosen.clone()));
-        // Consumed: the settings close with the next press.
-        if super::close::escape(&ctx) {
-            s.picked = None;
-            s.notice.clear();
         }
     }
 
@@ -1195,80 +1294,65 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         }
     });
     // Sync box.
-    if sync_view.saving || sync_view.error.is_some() {
-        ui.add_space(16.0);
-        let msg = if sync_view.saving {
-            texts::sync_saving().to_owned()
-        } else {
-            sync_view.error.clone().unwrap_or_default()
-        };
-        let block = Block::wrapped(
+    if sync_view.saving {
+        status_box(ui, "sync", texts::sync_saving(), None);
+    } else if let Some(error) = &sync_view.error {
+        status_box(
             ui,
-            &msg,
-            TextStyle::new(13.0, 400.0, 1.5),
-            c.text,
-            width - 30.0,
+            "sync",
+            error,
+            Some(&mut |ui| {
+                let label = if sync_view.pending {
+                    texts::action_retry_apply()
+                } else {
+                    common::try_again()
+                };
+                if ui.add(Button::new(label).small()).clicked() {
+                    retry(&ctx, app);
+                }
+                if sync_view.pending
+                    && ui
+                        .add(Button::new(texts::action_load_saved()).small())
+                        .clicked()
+                {
+                    controls::ask(
+                        &ctx,
+                        Confirm::danger(
+                            "theme-account",
+                            texts::discard_pending_title(),
+                            Some(texts::discard_pending_message()),
+                            texts::action_load_saved(),
+                        ),
+                    );
+                }
+            }),
         );
-        let buttons_h = if sync_view.saving { 0.0 } else { 10.0 + 32.0 };
-        let h = 24.0 + 2.0 + block.height() + buttons_h;
-        let top = ui.cursor().min;
-        let rect = Rect::from_min_size(top, vec2(width, h));
-        ui.painter().rect(
-            rect,
-            corner(theme.radius.sm),
-            c.panel,
-            Stroke::new(1.0, c.border),
-            StrokeKind::Inside,
+    }
+    if let Some(offer) = contrast_offer(&ctx, &resolve(&ctx, &doc, &active)) {
+        let mut wanted = false;
+        status_box(
+            ui,
+            "contrast",
+            texts::contrast_hint_text(),
+            Some(&mut |ui| {
+                let label = texts::contrast_hint_use(&offer.name);
+                wanted = ui
+                    .add(Button::new(&label).small().disabled(blocked))
+                    .clicked();
+                if ui
+                    .add(Button::new(texts::contrast_hint_dismiss()).small().ghost())
+                    .clicked()
+                {
+                    super::prefs::update(&ctx, |p| p.contrast_hint_dismissed = true);
+                }
+            }),
         );
-        block.paint(ui.painter(), pos2(rect.left() + 15.0, rect.top() + 13.0));
-        let status = ui.interact(
-            Rect::from_min_size(pos2(rect.left() + 15.0, rect.top() + 13.0), block.size()),
-            Id::unique("gelabber-theme-sync-status"),
-            Sense::hover(),
-        );
-        crate::widgets::announce(&status, egui::Role::Status, &msg);
-        if !sync_view.saving {
-            let brect = Rect::from_min_size(
-                pos2(
-                    rect.left() + 15.0,
-                    rect.top() + 13.0 + block.height() + 10.0,
-                ),
-                vec2(width - 30.0, 32.0),
-            );
-            controls::place(
-                ui,
-                UiBuilder::new()
-                    .max_rect(brect)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let label = if sync_view.pending {
-                        texts::action_retry_apply()
-                    } else {
-                        common::try_again()
-                    };
-                    if ui.add(Button::new(label).small()).clicked() {
-                        retry(&ctx, app);
-                    }
-                    if sync_view.pending
-                        && ui
-                            .add(Button::new(texts::action_load_saved()).small())
-                            .clicked()
-                    {
-                        controls::ask(
-                            &ctx,
-                            Confirm::danger(
-                                "theme-account",
-                                texts::discard_pending_title(),
-                                Some(texts::discard_pending_message()),
-                                texts::action_load_saved(),
-                            ),
-                        );
-                    }
-                },
-            );
+        if wanted && s.draft_dirty() {
+            s.after_discard = Some(Box::new(Pending2::Use(offer.id)));
+            ask_discard(&ctx);
+        } else if wanted {
+            use_theme(ui, app, s, &doc, &offer.id);
         }
-        ui.allocate_exact_size(vec2(width, h), Sense::hover());
     }
     ui.add_space(8.0);
     let mut here = own.is_some();
@@ -1286,8 +1370,26 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         false,
     ) {
         set_own_theme(&ctx, here.then(|| active.clone()));
-        s.picked = None;
+        if selected != active {
+            preview::end(&ctx);
+        }
         s.notice.clear();
+    }
+    if let Some(mut on) = doc.use_server_accents
+        && controls::switch_row_open(
+            ui,
+            "server-accents",
+            texts::server_accents_label(),
+            Some(texts::server_accents_hint()),
+            &mut on,
+            blocked,
+        )
+    {
+        if change(&ctx, app, Op::ServerAccents(on)) {
+            s.keep_after_save = Some(common::saved());
+        } else {
+            s.notice.error(ui, common::not_saved());
+        }
     }
     if s.notice.current(ui).is_some() {
         ui.add_space(12.0);
@@ -1312,7 +1414,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     let bench_w = 340.0_f32.min((width - 24.0) / 2.0).max(280.0);
     let gallery_w = width - 24.0 - bench_w;
     let card_w = (gallery_w - 12.0) / 2.0;
-    let card_h = 207.5;
+    let card_h = 2.0 + PICTURE_H + FACE_TEXT_H;
     let mut options: Vec<(String, Option<Definition>)> = Vec::new();
     if s.filter == Filter::All {
         options.push((SYSTEM.into(), None));
@@ -1358,47 +1460,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
             StrokeKind::Inside,
         );
         match def {
-            Some(d) => {
-                let prev =
-                    Rect::from_min_size(rect.min + vec2(1.0, 1.0), vec2(card_w - 2.0, 115.0));
-                paint_preview_clipped(ui, prev, d, rect);
-                let desc_top = prev.bottom();
-                crate::widgets::rule_h(
-                    ui.painter(),
-                    c.border_strong,
-                    rect.left() + 1.0..=rect.right() - 1.0,
-                    desc_top,
-                );
-                let x = rect.left() + 13.0;
-                Block::single(ui, &d.name, TextStyle::new(13.0, 700.0, 1.5), c.text)
-                    .paint(ui.painter(), pos2(x, desc_top + 13.0));
-                let mode = if d.mode == Mode::Dark {
-                    texts::mode_dark()
-                } else {
-                    texts::mode_light()
-                };
-                let style = match d.style {
-                    Style::Clear => texts::style_clear(),
-                    Style::Soft => texts::style_soft(),
-                    Style::Terminal => texts::style_terminal(),
-                };
-                Block::single(ui, &format!("{mode} · {style}"), controls::HINT, c.muted)
-                    .paint(ui.painter(), pos2(x, desc_top + 13.0 + 19.5 + 4.0));
-                let sy = desc_top + 13.0 + 19.5 + 4.0 + 18.0 + 10.0;
-                for (k, col) in [
-                    d.colors.background,
-                    d.colors.surface,
-                    d.colors.text,
-                    d.colors.accent,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let center = pos2(x + 7.0 + k as f32 * 19.0, sy + 7.0);
-                    ui.painter().circle_filled(center, 7.0, c.border_strong);
-                    ui.painter().circle_filled(center, 6.0, *col);
-                }
-            }
+            Some(d) => paint_face(ui, rect.shrink(1.0), d, PICTURE_H),
             None => {
                 let content_h = 32.0 + 9.0 + 24.0 + 9.0 + 18.0;
                 let y = rect.top() + 1.0 + (card_h - 2.0 - content_h) / 2.0;
@@ -1523,78 +1585,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     let layout_h = gallery_h.max(bench_h);
     ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(width, layout_h)));
 
-    if previewing {
-        ui.add_space(20.0);
-        let natural = ui.cursor().min;
-        let name = theme_name(&doc, &selected);
-        let back = texts::action_revert(&theme_name(&doc, &active));
-        let h = 2.0 + 24.0 + 36.0;
-        let y = natural
-            .y
-            .min(viewport.bottom() - h)
-            .max(natural.y.min(viewport.top()));
-        let rect = Rect::from_min_size(pos2(natural.x, y), vec2(width, h));
-        let painter = ui.painter();
-        painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
-        painter.rect(
-            rect,
-            corner(theme.radius.lg),
-            c.elevated,
-            Stroke::new(1.0, c.border),
-            StrokeKind::Inside,
-        );
-        // Split first, then the name goes in, so it cannot add tags.
-        let mut rich = text::Rich::new(text::UI);
-        for piece in gelabber_i18n::pieces(texts::preview_bar_showing()) {
-            let shown = piece.text.replace("{name}", &name);
-            let style = match piece.tag {
-                Some(_) => text::UI.weight(700.0),
-                None => text::UI,
-            };
-            rich = rich.push(&shown, style, c.text);
-        }
-        let rich = rich.layout(ui);
-        rich.paint(
-            ui.painter(),
-            pos2(
-                rect.left() + 17.0,
-                rect.center().y - text::UI.line_px() / 2.0,
-            ),
-        );
-        let buttons = Rect::from_min_max(
-            pos2(rect.left() + 17.0, rect.top() + 13.0),
-            pos2(rect.right() - 17.0, rect.bottom() - 13.0),
-        );
-        controls::place(
-            ui,
-            UiBuilder::new()
-                .max_rect(buttons)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if ui.add(Button::new(&back).ghost()).clicked() {
-                    s.picked = None;
-                    s.notice.clear();
-                }
-                if ui
-                    .add(
-                        Button::new(texts::action_keep())
-                            .primary()
-                            .disabled(blocked),
-                    )
-                    .clicked()
-                {
-                    let message = texts::notice_applied(&theme_name(&doc, &selected));
-                    if choose_theme(&ctx, app, &doc, &selected) {
-                        s.picked = None;
-                        s.notice.success(ui, message);
-                    } else {
-                        s.notice.error(ui, common::not_saved());
-                    }
-                }
-            },
-        );
-        ui.advance_cursor_after_rect(Rect::from_min_size(natural, vec2(width, h)));
+    if let Some(dialog) = &mut s.sending
+        && !dialog.show(&ctx, app)
+    {
+        s.sending = None;
     }
 
     // Footnote.
@@ -1638,14 +1632,101 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     }
 }
 
-fn paint_preview_clipped(ui: &Ui, prev: Rect, d: &Definition, card: Rect) {
-    paint_preview(
+/// The picture on a gallery card, and what a [`paint_face`] has under it.
+const PICTURE_H: f32 = 115.0;
+pub(crate) const FACE_TEXT_H: f32 = 13.0 + 19.5 + 4.0 + 18.0 + 10.0 + 14.0 + 12.0;
+
+/// A theme on its card, in the gallery and in a chat (theme/ThemeFace.tsx):
+/// the small picture of the app, `picture` high, then name, mode, style and
+/// colours. `rect` is the card without its border.
+pub(crate) fn paint_face(ui: &Ui, rect: Rect, d: &Definition, picture: f32) {
+    let c = Theme::of(ui.ctx()).c;
+    let prev = Rect::from_min_size(rect.min, vec2(rect.width(), picture));
+    paint_preview(ui, prev, d, true, rect.intersect(ui.clip_rect()));
+    let top = prev.bottom();
+    crate::widgets::rule_h(ui.painter(), c.border_strong, rect.x_range(), top);
+    let x = rect.left() + 12.0;
+    crate::screens::shell::common::line(
         ui,
-        prev,
-        d,
-        true,
-        card.shrink(1.0).intersect(ui.clip_rect()),
+        &d.name,
+        TextStyle::new(13.0, 700.0, 1.5),
+        c.text,
+        rect.width() - 24.0,
+    )
+    .paint(ui.painter(), pos2(x, top + 13.0));
+    let mode = match d.mode {
+        Mode::Dark => texts::mode_dark(),
+        Mode::Light => texts::mode_light(),
+    };
+    let style = match d.style {
+        Style::Clear => texts::style_clear(),
+        Style::Soft => texts::style_soft(),
+        Style::Terminal => texts::style_terminal(),
+    };
+    Block::single(ui, &format!("{mode} · {style}"), controls::HINT, c.muted)
+        .paint(ui.painter(), pos2(x, top + 13.0 + 19.5 + 4.0));
+    let y = top + 13.0 + 19.5 + 4.0 + 18.0 + 10.0;
+    let shown = d.clone().faded(super::prefs::saturation(ui.ctx())).colors;
+    let swatches = [shown.background, shown.surface, shown.text, shown.accent];
+    for (k, color) in swatches.into_iter().enumerate() {
+        let center = pos2(x + 7.0 + k as f32 * 19.0, y + 7.0);
+        ui.painter().circle_filled(center, 7.0, c.border_strong);
+        ui.painter().circle_filled(center, 6.0, color);
+    }
+}
+
+/// Keeps the theme `id`, and says so.
+fn use_theme(ui: &Ui, app: &AppCtx, s: &mut PanelState, doc: &ThemeDocument, id: &str) {
+    if choose_theme(ui.ctx(), app, doc, id) {
+        s.drop_draft();
+        preview::end(ui.ctx());
+        let message = texts::notice_applied(&theme_name(doc, id));
+        s.notice.success(ui, message);
+    } else {
+        s.notice.error(ui, common::not_saved());
+    }
+}
+
+/// `.themes-sync`: a line that is read out, in a box over the gallery, with
+/// `buttons` under it.
+fn status_box(ui: &mut Ui, id: &str, message: &str, buttons: Option<&mut dyn FnMut(&mut Ui)>) {
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let width = ui.available_width();
+    ui.add_space(16.0);
+    let style = TextStyle::new(13.0, 400.0, 1.5);
+    let block = Block::wrapped(ui, message, style, c.text, width - 30.0);
+    let buttons_h = if buttons.is_some() { 10.0 + 32.0 } else { 0.0 };
+    let h = 24.0 + 2.0 + block.height() + buttons_h;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
+    ui.painter().rect(
+        rect,
+        corner(theme.radius.sm),
+        c.panel,
+        Stroke::new(1.0, c.border),
+        StrokeKind::Inside,
     );
+    let text = Rect::from_min_size(pos2(rect.left() + 15.0, rect.top() + 13.0), block.size());
+    block.paint(ui.painter(), text.min);
+    let status = ui.interact(
+        text,
+        Id::unique(("gelabber-theme-status", id)),
+        Sense::hover(),
+    );
+    crate::widgets::announce(&status, egui::Role::Status, message);
+    if let Some(buttons) = buttons {
+        let at = pos2(text.left(), text.bottom() + 10.0);
+        controls::place(
+            ui,
+            UiBuilder::new()
+                .max_rect(Rect::from_min_size(at, vec2(width - 30.0, 32.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                buttons(ui);
+            },
+        );
+    }
 }
 
 fn choose(ctx: &egui::Context, s: &mut PanelState, id: String, active: &str) {
@@ -1654,9 +1735,18 @@ fn choose(ctx: &egui::Context, s: &mut PanelState, id: String, active: &str) {
         ask_discard(ctx);
         return;
     }
+    try_on(ctx, s, id, active);
+}
+
+/// Shows the gallery's `id` across the app, in place of a draft.
+fn try_on(ctx: &egui::Context, s: &mut PanelState, id: String, active: &str) {
     s.drop_draft();
-    s.picked = (id != active).then_some(id);
     s.notice.clear();
+    if id == active {
+        preview::end(ctx);
+    } else {
+        preview::show(ctx, Preview::Listed(id));
+    }
 }
 
 fn ask_discard(ctx: &egui::Context) {
@@ -1676,11 +1766,12 @@ fn ask_open(ctx: &egui::Context, s: &mut PanelState, t: gelabber_client::Theme, 
         s.after_discard = Some(Box::new(Pending2::Open(Box::new(t), new)));
         ask_discard(ctx);
     } else {
-        open_draft(s, t, new);
+        open_draft(ctx, s, t, new);
     }
 }
 
-fn open_draft(s: &mut PanelState, t: gelabber_client::Theme, new: bool) {
+fn open_draft(ctx: &egui::Context, s: &mut PanelState, t: gelabber_client::Theme, new: bool) {
+    preview::end(ctx);
     s.baseline = (!new).then(|| t.clone());
     s.draft = Some(t);
     s.editing = Default::default();
@@ -1792,7 +1883,8 @@ fn workbench(
         editor(ui, app, s, blocked);
         return;
     }
-    controls::row(ui, 8.0, 32.0, |ui| {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         if ui
             .add(
                 Button::new(texts::action_copy())
@@ -1802,14 +1894,14 @@ fn workbench(
             .clicked()
         {
             let t = copy_theme(chosen);
-            open_draft(s, t, true);
+            open_draft(&ctx, s, t, true);
         }
         if chosen.id.starts_with("custom-") && selected == chosen.id {
             if ui
                 .add(Button::new(texts::action_edit()).small().disabled(blocked))
                 .clicked()
             {
-                open_draft(s, stored_of(chosen), false);
+                open_draft(&ctx, s, stored_of(chosen), false);
             }
             if ui
                 .add(
@@ -1836,6 +1928,9 @@ fn workbench(
             .clicked()
         {
             export_theme(&ctx, &stored_of(chosen));
+        }
+        if ui.add(Button::new(texts::action_send()).small()).clicked() {
+            s.sending = Some(SendDialog::new(stored_of(chosen)));
         }
     });
 }
@@ -1887,7 +1982,7 @@ fn system_pair(ui: &mut Ui, app: &AppCtx, s: &mut PanelState, doc: &ThemeDocumen
 }
 
 /// A 40px editor input on the panel colour (`.theme-editor input`).
-fn editor_field(
+pub(super) fn editor_field(
     ui: &mut Ui,
     id: &str,
     value: &mut String,
@@ -1937,15 +2032,12 @@ fn color_grid(
     draft: &mut gelabber_client::Theme,
     shown: std::ops::Range<usize>,
 ) {
-    let ctx = ui.ctx().clone();
-    let theme = Theme::of(&ctx);
-    let c = &theme.c;
     let width = ui.available_width();
     let half = (width - 10.0) / 2.0;
-    let label = TextStyle::new(12.0, 400.0, 1.5);
     let rows = shown.len().div_ceil(2) as f32;
     let grid_top = ui.cursor().min;
-    let cell_h = 18.0 + 6.0 + 40.0;
+    // The label, 6px, the field.
+    let cell_h = 18.0 + 6.0 + color_field::HEIGHT;
     for (at, i) in shown.clone().enumerate() {
         let col = (at % 2) as f32;
         let row = (at / 2) as f32;
@@ -1956,78 +2048,38 @@ fn color_grid(
             ),
             vec2(half, cell_h),
         );
-        let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
-        child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        controls::paint(&child, rect.min, COLOR_LABELS[i](), label, c.text);
-        child.add_space(18.0 + 6.0);
-        let slot = color_slot(&mut draft.colors, i);
-        let current = parse_hex(slot).unwrap_or(Color32::BLACK);
-        // `.ui-color` (#561): a field box the swatch fills, 3px in.
-        let sw = Rect::from_min_size(child.cursor().min + vec2(0.0, 2.0), vec2(36.0, 36.0));
-        let sid = Id::unique(("gelabber-theme-swatch", i));
-        let resp = child.interact(sw, sid, Sense::click());
-        let keyboard = resp.has_focus() && crate::widgets::keyboard_focus(child.ctx());
-        crate::widgets::field_box(child.painter(), sw, &theme, keyboard, false);
-        child.painter().rect_filled(
-            sw.shrink(4.0),
-            corner((theme.field.radius - 3.0).max(0.0)),
-            current,
+        let label = COLOR_LABELS[i]();
+        let style = TextStyle::new(12.0, 400.0, 1.5);
+        controls::paint(ui, rect.min, label, style, Theme::of(ui.ctx()).c.text);
+        let field = rect.with_min_y(rect.bottom() - color_field::HEIGHT);
+        let mut child = ui.new_child(UiBuilder::new().max_rect(field));
+        color_field::show(
+            &mut child,
+            &format!("theme-{i}"),
+            label,
+            color_slot(&mut draft.colors, i),
+            &mut s.editing[i],
         );
-        if resp.hovered() {
-            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if resp.clicked() {
-            s.color_open = if s.color_open == Some(i) {
-                None
-            } else {
-                Some(i)
-            };
-        }
-        let field_rect = Rect::from_min_max(
-            pos2(sw.right() + 5.0, sw.top() - 2.0),
-            pos2(rect.right(), sw.bottom() + 2.0),
-        );
-        let mut fchild = child.new_child(UiBuilder::new().max_rect(field_rect));
-        let mut text_value = s.editing[i].clone().unwrap_or_else(|| slot.clone());
-        let r = editor_field(
-            &mut fchild,
-            &format!("theme-hex-{i}"),
-            &mut text_value,
-            true,
-            7,
-        );
-        if r.changed() {
-            if parse_hex(&text_value).is_some() {
-                *slot = text_value.to_lowercase();
-            }
-            s.editing[i] = Some(text_value);
-        }
-        if r.lost_focus() {
-            s.editing[i] = None;
-        }
-        if s.color_open == Some(i) {
-            let mut col = current;
-            let shown = crate::widgets::Popover::new(("theme-color", i), sw).show(&ctx, |ui| {
-                egui::widgets::color_picker::color_picker_color32(
-                    ui,
-                    &mut col,
-                    egui::widgets::color_picker::Alpha::Opaque,
-                )
-            });
-            match shown {
-                Some(true) => {
-                    *slot = hex_of(col);
-                    s.editing[i] = None;
-                }
-                Some(false) => {}
-                None => s.color_open = None,
-            }
-        }
     }
     ui.advance_cursor_after_rect(Rect::from_min_size(
         grid_top,
         vec2(width, rows * cell_h + (rows - 1.0) * 10.0),
     ));
+}
+
+/// Five random numbers from 0 up to 1.
+fn dice() -> [f64; 5] {
+    let id = uuid::Uuid::new_v4();
+    let b = id.as_bytes();
+    // Not the bytes that hold the id's version and variant.
+    [
+        [b[0], b[1]],
+        [b[2], b[3]],
+        [b[4], b[5]],
+        [b[10], b[11]],
+        [b[12], b[13]],
+    ]
+    .map(|pair| f64::from(u16::from_be_bytes(pair)) / 65536.0)
 }
 
 fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
@@ -2094,6 +2146,14 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
         c.text,
     );
     ui.add_space(19.5 + 10.0);
+    let random = Button::new(texts::action_random()).small();
+    if ui.add(random).clicked()
+        && let Some(d) = definition_of(&draft)
+    {
+        draft = stored_of(&theme::random_colors(d, dice()));
+        s.editing = Default::default();
+    }
+    ui.add_space(10.0);
     color_grid(ui, s, &mut draft, 0..OWN_SIDEBARS);
     ui.add_space(4.0);
     let mut own = draft.colors.sidebar_text.is_some();
@@ -2114,38 +2174,36 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
     ui.add_space(16.0);
     let mut save = false;
     let mut cancel = false;
-    controls::row(ui, 8.0, 36.0, |ui| {
+    let mut shown = preview::shows_draft(&ctx);
+    let unnamed = draft.name.trim().is_empty();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         save = ui
             .add(
                 Button::new(texts::editor_save())
                     .primary()
-                    .disabled(blocked || draft.name.trim().is_empty()),
+                    .disabled(blocked || unnamed),
             )
             .clicked();
+        let try_on = Button::new(texts::action_try_on()).disabled(shown);
+        shown |= ui.add(try_on).clicked();
+        let send = Button::new(texts::action_send()).disabled(unnamed);
+        if ui.add(send).clicked() {
+            let mut t = draft.clone();
+            t.name = t.name.trim().to_owned();
+            s.sending = Some(SendDialog::new(t));
+        }
         cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
     });
     let dirty_now = match &s.baseline {
         Some(b) => *b != draft,
         None => true,
     };
-    if save {
-        let mut t = draft.clone();
-        t.name = t.name.trim().to_owned();
-        let own = sync_state(&ctx, app).doc;
-        let own = own_theme(&ctx, &own).map(|_| t.id.clone());
-        let op = Op::Save {
-            theme: Box::new(t),
-            keep_active: own.is_some(),
-        };
-        if change(&ctx, app, op) {
-            if own.is_some() {
-                set_own_theme(&ctx, own);
-            }
-            s.picked = None;
-            s.baseline = None;
-            s.keep_after_save = Some(texts::notice_saved());
-            return;
-        }
+    if save && save_theme(&ctx, app, draft.clone()) {
+        preview::end(&ctx);
+        s.baseline = None;
+        s.keep_after_save = Some(texts::notice_saved());
+        return;
     }
     if cancel {
         if dirty_now {
@@ -2154,8 +2212,14 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
             ask_discard(&ctx);
         } else {
             s.baseline = None;
+            preview::end_draft(&ctx);
         }
         return;
+    }
+    // The app follows the edits.
+    let now = Preview::Draft(Box::new(draft.clone()));
+    if shown && preview::current(&ctx).as_ref() != Some(&now) {
+        preview::show(&ctx, now);
     }
     s.draft = Some(draft);
 }
@@ -2168,7 +2232,7 @@ mod tests {
     #[test]
     fn presets_round_trip_and_ops() {
         let all = presets();
-        assert_eq!(all.len(), 15);
+        assert_eq!(all.len(), 17);
         for d in &all {
             assert_eq!(definition_of(&stored_of(d)).as_ref(), Some(d));
         }
@@ -2376,7 +2440,7 @@ mod tests {
             local: Some(ThemeDocument::default()),
             saving: true,
             error: Some("x".into()),
-            shown: Some(preset("light")),
+            shown: Some((preset("light"), theme::Saturation::Full)),
             ..Sync::default()
         };
         s.follow_account(1);
@@ -2385,7 +2449,7 @@ mod tests {
         assert!(s.saving);
         s.follow_account(2);
         assert!(!s.saving && s.local.is_none() && s.error.is_none());
-        assert_eq!(s.shown, Some(preset("light")));
+        assert_eq!(s.shown.unwrap().0, preset("light"));
         assert_eq!(s.epoch, Some(2));
     }
 
@@ -2405,7 +2469,7 @@ mod tests {
                 system_theme: Some(system),
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input, |ui| apply_theme(ui.ctx(), &client));
+            let mut out = ctx.run_ui(input, |ui| apply_theme(ui.ctx(), &client, None));
             out.textures_delta.clear();
             Theme::of(&ctx).is_dark()
         };
@@ -2415,6 +2479,38 @@ mod tests {
         // Linux: the portal's preference, where winit reports none.
         crate::theme::set_os_dark(&ctx, true);
         assert!(frame(egui::Theme::Light));
+    }
+
+    /// A theme tried on shows on every page without being asked for again,
+    /// is never kept for the next start, and goes with the account.
+    #[test]
+    fn a_theme_tried_on_is_only_shown() {
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-try-on");
+        let ctx = egui::Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        sync(&ctx).lock().local = Some(ThemeDocument::default());
+        let dark = || {
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    apply_theme(ui.ctx(), &client, None)
+                });
+                out.textures_delta.clear();
+            }
+            Theme::of(&ctx).is_dark()
+        };
+        let stored = || super::super::prefs::get(&ctx).theme.clone();
+        assert!(dark());
+        let before = stored();
+        try_on_file(&ctx, copy_theme(&preset("light")));
+        assert!(!dark());
+        assert_eq!(stored(), before);
+        preview::show(&ctx, Preview::Listed("flexoki-light".into()));
+        assert!(!dark());
+        assert_eq!(stored(), before);
+        // Signed out, or another account.
+        forget(&ctx);
+        sync(&ctx).lock().local = Some(ThemeDocument::default());
+        assert!(dark());
     }
 
     /// "System" shows the theme picked for the device's mode, the presets
@@ -2445,6 +2541,75 @@ mod tests {
         let doc = apply_op(&doc, &Op::Delete(custom.id)).unwrap();
         assert_eq!(doc.system.light, "light");
         assert_eq!(doc.system.dark, "nord");
+    }
+
+    /// GEL-248: the device's saturation fades the theme on the window, not
+    /// the one kept for the next start.
+    #[test]
+    fn the_theme_shows_at_the_devices_saturation() {
+        use crate::theme::Saturation;
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-saturation");
+        let ctx = egui::Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        sync(&ctx).lock().local = Some(ThemeDocument::default());
+        let accent = || {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                apply_theme(ui.ctx(), &client, None);
+            });
+            out.textures_delta.clear();
+            Theme::of(&ctx).c.accent
+        };
+        let full = preset("dark").colors.accent;
+        assert_eq!(accent(), full);
+        super::super::prefs::update(&ctx, |p| p.saturation = Saturation::None);
+        let grey = accent();
+        assert!(grey.r() == grey.g() && grey.g() == grey.b(), "{grey:?}");
+        let kept = super::super::prefs::get(&ctx).theme.clone();
+        assert_eq!(kept, Some(stored_of(&preset("dark"))));
+        super::super::prefs::update(&ctx, |p| p.saturation = Saturation::Full);
+        assert_eq!(accent(), full);
+    }
+
+    /// GEL-248: the hint shows while the system asks for more contrast than
+    /// the theme has, "Not now" keeps it away until the system asks anew,
+    /// and only its button switches.
+    #[test]
+    fn the_high_contrast_hint_offers_and_never_switches_by_itself() {
+        use crate::app::testkit::{FakeApi, launcher, wait_for};
+        use crate::platform::contrast;
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-contrast");
+        let api = FakeApi::start(true, |_, _, _| None);
+        let mut harness = launcher(&api, "/settings/themes");
+        harness.set_size(vec2(1280.0, 1600.0));
+        type Window<'a> = egui_kittest::Harness<'a, crate::setup::Launcher>;
+        let hinted = |h: &Window<'_>| h.query_by_label(texts::contrast_hint_text()).is_some();
+        let dismissed = |h: &Window<'_>| super::super::prefs::get(&h.ctx).contrast_hint_dismissed;
+        wait_for(&mut harness, "the area", |h| {
+            h.query_all_by_label(texts::action_copy()).next().is_some()
+        });
+        assert!(!hinted(&harness));
+        contrast::set_system(&harness.ctx, Some(true));
+        wait_for(&mut harness, "the hint", hinted);
+        click_role(&mut harness, Role::Button, texts::contrast_hint_dismiss());
+        wait_for(&mut harness, "no hint", |h| !hinted(h) && dismissed(h));
+        // Off and on again.
+        contrast::set_system(&harness.ctx, Some(false));
+        assert!(!dismissed(&harness));
+        contrast::set_system(&harness.ctx, Some(true));
+        wait_for(&mut harness, "the hint again", hinted);
+
+        super::super::prefs::update(&harness.ctx, |p| p.device_theme = Some("nord".into()));
+        wait_for(&mut harness, "Nord", |h| {
+            Theme::of(&h.ctx).definition.id == "nord"
+        });
+        let label = texts::contrast_hint_use(texts::preset_high_contrast_dark());
+        click_role(&mut harness, Role::Button, &label);
+        wait_for(&mut harness, "the high-contrast theme", |h| {
+            Theme::of(&h.ctx).definition.id == "high-contrast-dark" && !hinted(h)
+        });
     }
 
     /// The desktop's colours are a theme of their own: its palette first
@@ -2510,7 +2675,7 @@ mod tests {
         sync(&ctx).lock().local = Some(ThemeDocument::default());
         let shown = || {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                apply_theme(ui.ctx(), &client);
+                apply_theme(ui.ctx(), &client, None);
             });
             out.textures_delta.clear();
             Theme::of(&ctx).definition.id.clone()
@@ -2522,6 +2687,97 @@ mod tests {
         assert_eq!(shown(), "dark");
         set_own_theme(&ctx, None);
         assert_eq!(shown(), "dark");
+    }
+
+    /// In a server its accent colour replaces that of the account's theme
+    /// (GEL-232), and nothing else of it: not in direct messages or in the
+    /// server's settings, not once the account switched it off, and the next
+    /// start opens with the account's own.
+    #[test]
+    fn a_servers_accent_shows_in_the_server_alone() {
+        use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for, workspace};
+        use egui::accesskit::Role;
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-server-accent");
+        let saved = Arc::new(Mutex::new(ThemeDocument {
+            revision: 1,
+            active: "nord".into(),
+            ..ThemeDocument::default()
+        }));
+        let store = saved.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if path == "/me/themes/v2" {
+                let mut doc = store.lock();
+                if method == "PUT" {
+                    *doc = serde_json::from_str(body).expect("a document");
+                    doc.revision += 1;
+                }
+                return Some(Reply::json(serde_json::to_value(&*doc).unwrap()));
+            }
+            let mut reply = workspace(method, path)?;
+            if path == "/servers" {
+                reply.body[0]["accent"] = "#3aa89f".into();
+            } else if path == format!("/servers/{HOME}") {
+                reply.body["accent"] = "#3aa89f".into();
+            }
+            Some(reply)
+        });
+        let channel = format!("/s/{HOME}/c/{ALLGEMEIN}");
+        let mut h = launcher(&api, &channel);
+        h.set_size(vec2(1280.0, 1600.0));
+        let go = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, path: &str| {
+            h.state_mut().app().expect("signed in").navigate(path);
+        };
+        let shows = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, wanted: Color32| {
+            wait_for(h, &format!("{wanted:?}"), |h| {
+                Theme::of(&h.ctx).c.accent == wanted
+            });
+        };
+        let own = preset("nord").colors;
+        let teal = Color32::from_rgb(0x3a, 0xa8, 0x9f);
+        shows(&mut h, teal);
+        let drawn = Theme::of(&h.ctx).definition.colors;
+        assert_eq!(
+            drawn,
+            theme::BaseColors {
+                accent: teal,
+                ..own
+            }
+        );
+        let next_start = super::super::prefs::get(&h.ctx).theme;
+        assert_eq!(next_start, Some(stored_of(&preset("nord"))));
+
+        go(&mut h, "/dms");
+        shows(&mut h, own.accent);
+        go(&mut h, &channel);
+        shows(&mut h, teal);
+        go(&mut h, &format!("/s/{HOME}/settings"));
+        shows(&mut h, own.accent);
+
+        go(&mut h, "/settings/themes");
+        click_last(&mut h, Role::Switch, texts::server_accents_label());
+        wait_for(&mut h, "the switch", |_| {
+            saved.lock().use_server_accents == Some(false)
+        });
+        go(&mut h, &channel);
+        crate::app::testkit::wait_until_idle(&mut h);
+        assert_eq!(Theme::of(&h.ctx).c.accent, own.accent);
+    }
+
+    /// Whatever a server suggests, what is written on it reads at 4.5:1, in
+    /// every preset, and so does text in its colour.
+    #[test]
+    fn a_servers_accent_is_made_readable() {
+        for own in presets() {
+            for red in (0..=255).step_by(5) {
+                let mut d = own.clone();
+                d.colors.accent = Color32::from_rgb(red, 119, 119);
+                let c = Theme::from_definition(d).c;
+                let on_accent = theme::contrast(c.accent_ink, c.accent);
+                assert!(on_accent >= 4.5, "{} {red}: {on_accent}", own.id);
+                let as_text = theme::contrast(c.accent_text, c.bg);
+                assert!(as_text >= 4.5, "{} {red}: {as_text}", own.id);
+            }
+        }
     }
 
     /// Another device's change (the client read a newer document) shows at

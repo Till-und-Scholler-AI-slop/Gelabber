@@ -48,7 +48,7 @@ export function Themes({
     themeName(theme, locale);
   return (
     <section className="lp-themes" id="features">
-      <h2>{text("themes.title")}</h2>
+      <h2>{text("themes.title", { count: BUILTIN_THEMES.length })}</h2>
       <div className="lp-themes-try">
         <AppDemo text={text} label={text("themes.app")} start="pictures" />
         <div

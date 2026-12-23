@@ -230,6 +230,10 @@ impl VoiceRow {
         }
     }
 
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
     pub fn paint(&self, ui: &mut Ui, at: Pos2, id: egui::Id) -> Option<MediaAction> {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;

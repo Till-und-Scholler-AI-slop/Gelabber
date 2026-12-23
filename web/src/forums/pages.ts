@@ -1,7 +1,12 @@
 // The loaded pages of a forum's list, and where a changed post goes in them.
 import type { PostCard, PostPage, PostSort } from "./types.ts";
 
-export type PostView = { sort: PostSort; tags: readonly string[] };
+export type PostView = {
+  sort: PostSort;
+  tags: readonly string[];
+  /** A media channel, which lists only posts that still have a file. */
+  gallery?: boolean;
+};
 
 /** A page as it was read. */
 export type LoadedPage = PostPage & {
@@ -21,8 +26,9 @@ export function endOf(
   return last && at(last, sort);
 }
 
-const fits = (post: PostCard, tags: readonly string[]) =>
-  tags.length === 0 || post.tag_ids.some((id) => tags.includes(id));
+const fits = (post: PostCard, { tags, gallery }: PostView) =>
+  (!gallery || Boolean(post.media?.length)) &&
+  (tags.length === 0 || post.tag_ids.some((id) => tags.includes(id)));
 
 /** `pages` without the post. */
 export function withoutPost(
@@ -42,12 +48,13 @@ export function withoutPost(
 export function withPost(
   pages: readonly LoadedPage[],
   post: PostCard,
-  { sort, tags }: PostView,
+  view: PostView,
 ): LoadedPage[] {
+  const { sort } = view;
   const pinned = pages[0]?.pinned.findIndex((row) => row.id === post.id) ?? -1;
   const [first, ...rest] = withoutPost(pages, post.id);
   if (!first) return [];
-  if (!fits(post, tags)) return [first, ...rest];
+  if (!fits(post, view)) return [first, ...rest];
   if (post.pinned)
     return [
       {

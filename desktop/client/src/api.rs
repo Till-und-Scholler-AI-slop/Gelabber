@@ -8,8 +8,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::forums::{
-    CreatedPost, ForumTag, ForumTagPatch, POSTS_PAGE, PostBody, PostCard, PostPage, PostPatch,
-    PostQuery,
+    CreatedPost, ForumTag, ForumTagPatch, PostBody, PostCard, PostPage, PostPatch, PostQuery,
 };
 use crate::http::{ApiError, Download, Http, encode_component, query};
 use crate::models::*;
@@ -152,7 +151,8 @@ struct ThemeDocumentV1 {
 impl ThemeDocumentV1 {
     fn of(doc: &ThemeDocument) -> Self {
         let active = match doc.active.as_str() {
-            "light-dark-sidebars" => "light",
+            "light-dark-sidebars" | "high-contrast-light" => "light",
+            "high-contrast-dark" => "dark",
             id => id,
         };
         Self {
@@ -179,6 +179,10 @@ impl ThemeDocumentV1 {
 /// A version 1 answer as the document the app works with.
 fn themes_v1(answer: Result<ThemeDocument>) -> Result<ThemeDocument> {
     answer.map(|doc| ThemeDocument { version: 2, ..doc })
+}
+
+fn webhook_path(channel: Uuid, webhook: Uuid) -> String {
+    format!("/channels/{channel}/webhooks/{webhook}")
 }
 
 impl Http {
@@ -640,7 +644,8 @@ impl Http {
     /// Send the document with the revision last read; `409 theme_conflict`
     /// when another device saved meanwhile. A server without version 2
     /// stores it without what version 1 has no place for: the System pair,
-    /// sidebar colours and the preset with dark sidebars (remove in v0.33).
+    /// sidebar colours and the presets since then, which become the
+    /// Gelabber theme of their mode (remove in v0.33).
     pub async fn put_themes(&self, doc: &ThemeDocument) -> Result<ThemeDocument> {
         match self.send(Method::PUT, "/me/themes/v2", doc).await {
             Err(e) if e.status() == Some(404) => {
@@ -967,6 +972,59 @@ impl Http {
 
     pub async fn delete_bot(&self, server: Uuid, bot: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/servers/{server}/bots/{bot}"))
+            .await
+    }
+
+    /// The webhooks of the server's text channels the caller sees (GEL-337);
+    /// this and the next calls need `manage_server`.
+    pub async fn webhooks(&self, server: Uuid) -> Result<Vec<Webhook>> {
+        self.get(&format!("/servers/{server}/webhooks")).await
+    }
+
+    pub async fn create_webhook(&self, channel: Uuid, name: &str) -> Result<NewWebhook> {
+        self.send(
+            Method::POST,
+            &format!("/channels/{channel}/webhooks"),
+            &json!({"name": name}),
+        )
+        .await
+    }
+
+    pub async fn update_webhook(
+        &self,
+        channel: Uuid,
+        webhook: Uuid,
+        patch: &WebhookPatch,
+    ) -> Result<Webhook> {
+        self.send(Method::PATCH, &webhook_path(channel, webhook), patch)
+            .await
+    }
+
+    /// Ends the webhook's address and answers its new one.
+    pub async fn new_webhook_token(&self, channel: Uuid, webhook: Uuid) -> Result<NewWebhook> {
+        let path = format!("{}/token", webhook_path(channel, webhook));
+        self.send_empty(Method::POST, &path).await
+    }
+
+    pub async fn upload_webhook_picture(
+        &self,
+        channel: Uuid,
+        webhook: Uuid,
+        content_type: &str,
+        data: Vec<u8>,
+    ) -> Result<Webhook> {
+        let path = format!("{}/avatar", webhook_path(channel, webhook));
+        self.send_bytes(Method::PUT, &path, content_type, data)
+            .await
+    }
+
+    pub async fn remove_webhook_picture(&self, channel: Uuid, webhook: Uuid) -> Result<Webhook> {
+        let path = format!("{}/avatar", webhook_path(channel, webhook));
+        self.send_empty(Method::DELETE, &path).await
+    }
+
+    pub async fn delete_webhook(&self, channel: Uuid, webhook: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &webhook_path(channel, webhook))
             .await
     }
 
@@ -1382,6 +1440,7 @@ impl Http {
         let kind = match kind {
             ChannelKind::Voice => "voice",
             ChannelKind::Forum => "forum",
+            ChannelKind::Media => "media",
             _ => "text",
         };
         // The web always sends `category_id`, "" for none.
@@ -1409,18 +1468,20 @@ impl Http {
 
     // ------------------------------------------------------------ forums
 
-    /// A page of `forum`'s posts (GEL-272), after the cursor `before`.
+    /// A page of up to `limit` of `forum`'s posts (GEL-272), after the cursor
+    /// `before`.
     pub async fn posts(
         &self,
         forum: Uuid,
         of: &PostQuery,
+        limit: u32,
         before: Option<String>,
     ) -> Result<PostPage> {
         let tags: Vec<String> = of.tags.iter().map(Uuid::to_string).collect();
         let qs = query(&[
             ("sort", Some(of.sort.as_str().to_owned())),
             ("tags", (!tags.is_empty()).then(|| tags.join(","))),
-            ("limit", Some(POSTS_PAGE.to_string())),
+            ("limit", Some(limit.to_string())),
             ("before", before),
         ]);
         self.get(&format!("/channels/{forum}/posts{qs}")).await
@@ -3010,11 +3071,12 @@ mod tests {
         });
         let http = Http::new(&base).unwrap();
         let color = || "#101418".to_owned();
-        let read = runtime.block_on(async {
+        let (read, doc) = runtime.block_on(async {
             let read = http.themes().await.unwrap();
             let mut doc = read.clone();
             doc.active = "light-dark-sidebars".into();
             doc.system.dark = "nord".into();
+            doc.use_server_accents = Some(false);
             doc.custom_themes.push(Theme {
                 version: 2,
                 id: "custom-1".into(),
@@ -3035,21 +3097,39 @@ mod tests {
                 },
             });
             http.put_themes(&doc).await.unwrap();
-            read
+            (read, doc)
         });
         assert_eq!(read.version, 2);
         assert_eq!(read.system, SystemPair::default());
+        assert_eq!(read.use_server_accents, None);
         let (line, body) = seen.lock().last().cloned().unwrap();
         assert_eq!(line, "PUT /api/me/themes HTTP/1.1");
         let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(sent["version"], 1);
         assert_eq!(sent["active"], "light");
         assert_eq!(sent.get("system"), None);
+        assert_eq!(sent.get("useServerAccents"), None);
         assert_eq!(sent["customThemes"][0]["version"], 1);
         assert_eq!(
             sent["customThemes"][0]["colors"].as_object().unwrap().len(),
             8
         );
+
+        // It knows no high-contrast preset either, and refuses unknown ids.
+        for (active, stored) in [
+            ("high-contrast-light", "light"),
+            ("high-contrast-dark", "dark"),
+            ("nord", "nord"),
+        ] {
+            let doc = ThemeDocument {
+                active: active.into(),
+                ..doc.clone()
+            };
+            runtime.block_on(http.put_themes(&doc)).unwrap();
+            let (_, body) = seen.lock().last().cloned().unwrap();
+            let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(sent["active"], stored, "{active}");
+        }
     }
 
     /// The server tag's own routes (GEL-98); 404 is a server without them.

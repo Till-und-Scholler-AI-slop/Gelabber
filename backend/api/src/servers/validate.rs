@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 pub use crate::auth::validate::finish;
 use crate::error::FieldErrors;
-use crate::messages;
+use crate::{messages, themes};
 
 use super::channel::{AudioQuality, ChannelKind};
 use super::content_warning::ContentWarning;
@@ -70,6 +70,19 @@ pub fn description(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     line("description", raw, DESCRIPTION_MAX, errors)
 }
 
+/// The accent colour a server suggests (GEL-232): `#rrggbb`, kept in lower
+/// case, or `Some(None)` for none.
+pub fn accent(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    if raw.is_empty() {
+        return Some(None);
+    }
+    if !themes::is_color(raw) {
+        errors.insert("accent", "invalid");
+        return None;
+    }
+    Some(Some(raw.to_ascii_lowercase()))
+}
+
 /// One line of text a person typed: trimmed, no control characters (which
 /// includes line breaks; Postgres would also refuse NUL with a 500), at
 /// most `max` characters.
@@ -104,7 +117,7 @@ pub fn nickname(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option<St
     value.map(Some)
 }
 
-/// Channel names. Those of text channels and forums are normalised the way
+/// Channel names. Those of text channels, forums and media channels are normalised the way
 /// people expect from `#channel` mentions: lower-cased, whitespace and
 /// underscores become `-`, runs of `-` collapse, no leading/trailing `-`.
 /// Voice channels keep their display name as typed.
@@ -144,9 +157,12 @@ pub fn kind(raw: Option<&str>, errors: &mut FieldErrors) -> Option<ChannelKind> 
     match raw {
         None => Some(ChannelKind::Text),
         Some(raw) => match ChannelKind::from_name(raw) {
-            Some(kind @ (ChannelKind::Text | ChannelKind::Voice | ChannelKind::Forum)) => {
-                Some(kind)
-            }
+            Some(
+                kind @ (ChannelKind::Text
+                | ChannelKind::Voice
+                | ChannelKind::Forum
+                | ChannelKind::Media),
+            ) => Some(kind),
             // DMs and groups are opened via `/api/dms`, a post in its forum.
             Some(ChannelKind::Dm | ChannelKind::Group | ChannelKind::Post) | None => {
                 errors.insert("kind", "invalid");

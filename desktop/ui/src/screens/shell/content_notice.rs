@@ -56,7 +56,7 @@ fn place(s: &State, server: Uuid, notice: ContentNotice) -> Option<String> {
     };
     let channel = s.channel(id)?;
     Some(match channel.kind {
-        ChannelKind::Voice | ChannelKind::Forum => channel.name().to_owned(),
+        ChannelKind::Voice | ChannelKind::Forum | ChannelKind::Media => channel.name().to_owned(),
         _ => format!("#{}", channel.name()),
     })
 }

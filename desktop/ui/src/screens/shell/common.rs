@@ -21,6 +21,7 @@ pub fn channel_icon(kind: ChannelKind) -> Icon {
     match kind {
         ChannelKind::Voice => Icon::Speaker,
         ChannelKind::Forum | ChannelKind::Post => Icon::Forum,
+        ChannelKind::Media => Icon::Image,
         _ => Icon::Hash,
     }
 }
@@ -401,7 +402,7 @@ pub fn role_name_dot(
     center: Pos2,
     color: gelabber_client::RoleColor,
 ) {
-    let Some(fill) = crate::theme::role_color(color) else {
+    let Some(fill) = theme.role_color(color) else {
         return;
     };
     painter.circle_filled(center, 4.0, fill);

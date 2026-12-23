@@ -84,6 +84,18 @@
       ]
     },
     {
+      "name": "server-accent",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "accent lena home #3aa89f"
+    },
+    {
+      "name": "server-accent-settings",
+      "path": "/s/{home}/settings",
+      "user": "lena",
+      "before": "accent lena home #3aa89f"
+    },
+    {
       "name": "server-settings-emoji",
       "path": "/s/{home}/settings",
       "user": "lena",
@@ -102,6 +114,12 @@
       "path": "/s/{home}/c/{musik}",
       "user": "lena",
       "before": "bot lena home Wetterfrosch Morgen wird es sonnig."
+    },
+    {
+      "name": "message-webhook",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena",
+      "before": "webhook lena musik Build Version 0.32.0 ist **fertig**."
     },
     {
       "name": "message-formatted",
@@ -203,6 +221,23 @@
       "locale": "en",
       "before": "posts-unread lena",
       "actions": [{ "link": "/^hilfe/" }, { "wait": 1000 }]
+    },
+    {
+      "name": "media-grid",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "/^fotos/" }, { "wait": 1500 }]
+    },
+    {
+      "name": "media-post",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [
+        { "link": "/^fotos/" },
+        { "wait": 1500 },
+        { "link": "/^Unser Wohnzimmer/" },
+        { "wait": 1500 }
+      ]
     },
     {
       "name": "dm-list",
@@ -1853,6 +1888,24 @@
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
       "before": "theme lena flexoki-light"
+    },
+    {
+      "name": "theme-high-contrast-light",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "theme lena high-contrast-light"
+    },
+    {
+      "name": "theme-high-contrast-dark",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "theme lena high-contrast-dark"
+    },
+    {
+      "name": "saturation-none",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "prefs": { "saturation": "0" }
     },
     {
       "name": "theme-system-light",

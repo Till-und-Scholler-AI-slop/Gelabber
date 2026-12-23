@@ -22,6 +22,7 @@ vi.mock("../theme/account.ts", () => ({
       revision: 1,
       active: "dark",
       system: { light: "light", dark: "dark" },
+      useServerAccents: true,
       customThemes: [],
     },
     pending: null,
@@ -40,6 +41,9 @@ import {
   loadDisplaySettings,
   resetDisplaySettingsForTests,
 } from "../messages/displaySettings.ts";
+import { changeTheme } from "../theme/account.ts";
+import { builtinTheme } from "../theme/presets.ts";
+import { previewTheme, useThemePreview } from "../theme/preview.ts";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
 
 let stored: Record<string, boolean>;
@@ -62,7 +66,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   resetDisplaySettingsForTests();
-  useInterfacePreferences.getState().patch({ density: "comfortable" });
+  useInterfacePreferences
+    .getState()
+    .patch({ density: "comfortable", saturation: "100" });
 });
 
 const toggle = (name: RegExp) => page.getByRole("switch", { name });
@@ -122,3 +128,31 @@ it("changes the density at once and keeps it on the device (GEL-236)", async () 
     expect(parsePreferences(saved).density).toBe(density);
   }
 });
+
+it("fades the colours at once and keeps the step on the device (GEL-248)", async () => {
+  await render(<AppearanceSettings />);
+  const select = page.getByRole("combobox", { name: /^Farbsättigung/ });
+  await expect.element(select).toHaveValue("100");
+  const accent = () =>
+    getComputedStyle(document.querySelector(".settings-mode-swatch em")!)
+      .backgroundColor;
+  expect(accent()).toBe("rgb(232, 166, 56)");
+  await select.selectOptions("0");
+  await expect.element(select).toHaveValue("0");
+  expect(accent()).toMatch(/^rgb\((\d+), \1, \1\)$/);
+  const saved = JSON.parse(localStorage.getItem("gelabber.interface")!);
+  expect(parsePreferences(saved).saturation).toBe("0");
+});
+
+// GEL-224: also the theme in use, whose radio is chosen already.
+it.each(["Dunkel", "Hell"])(
+  "ends a theme tried on when %s is chosen",
+  async (name) => {
+    vi.mocked(changeTheme).mockClear().mockResolvedValue(true);
+    await render(<AppearanceSettings />);
+    previewTheme({ kind: "file", theme: builtinTheme("nord") });
+    await page.getByRole("radio", { name: new RegExp(`^${name}`) }).click();
+    expect(useThemePreview.getState().preview).toBeNull();
+    expect(changeTheme).toHaveBeenCalledTimes(name === "Hell" ? 1 : 0);
+  },
+);

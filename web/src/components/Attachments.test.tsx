@@ -10,7 +10,9 @@ vi.mock("../messages/displaySettings.ts", async (original) => ({
   useAutoplay: () => starts.autoplay,
 }));
 
+import { scopeGeneration } from "../auth/scope.ts";
 import type { Attachment } from "../messages/types.ts";
+import { builtinTheme } from "../theme/presets.ts";
 import {
   AttachmentImageFailed,
   AttachmentList,
@@ -410,5 +412,45 @@ describe("alt text (#575)", () => {
   it("goes with the picture to the lightbox", () => {
     expect(lightboxImage(described).alt).toBe(described.description);
     expect(lightboxImage(file("x", "x.png", "image/png")).alt).toBeUndefined();
+  });
+});
+
+describe("a theme file (GEL-224)", () => {
+  const nord = JSON.stringify(builtinTheme("nord"));
+  /** The markup once the file's text is here. */
+  const shows = (text: string, attachment: Attachment) => {
+    const client = new QueryClient();
+    client.setQueryData(
+      ["user", "", scopeGeneration(), "attachment-text", attachment.id],
+      text,
+    );
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <AttachmentList attachments={[attachment]} />
+      </QueryClientProvider>,
+    );
+  };
+  const named = (filename: string, size = 400) =>
+    file("t", filename, "application/json", size);
+
+  it("shows as the theme, with what to do with it", () => {
+    const html = shows(nord, named("Nord.gelabber-theme.json"));
+    expect(html).toContain('aria-label="Theme „Nord“"');
+    expect(html).toContain("Dunkel · Klar");
+    expect(html).toContain("theme-swatches");
+    expect(html).toContain("Anprobieren");
+    expect(html).toContain("Behalten");
+    expect(html).toContain('href="/api/attachments/t?download=1"');
+  });
+
+  it.each([
+    ["no theme", "{}", named("Nord.gelabber-theme.json")],
+    ["no JSON", "Nord", named("Nord.gelabber-theme.json")],
+    ["another name", nord, named("Nord.json")],
+    ["too large", nord, named("Nord.gelabber-theme.json", 64 * 1024 + 1)],
+  ])("stays a file with %s", (_, text, attachment) => {
+    const html = shows(text, attachment);
+    expect(html).toContain(attachment.filename);
+    expect(html).not.toContain("Anprobieren");
   });
 });

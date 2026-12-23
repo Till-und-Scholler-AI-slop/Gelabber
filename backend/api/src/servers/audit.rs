@@ -142,10 +142,16 @@ pub enum Action {
     ServerBotUpdate,
     ServerBotToken,
     ServerBotDelete,
+    /// A webhook (GEL-337), the target, by its name: created, its name,
+    /// picture or mentions changed, given a new address, deleted.
+    ServerWebhookCreate,
+    ServerWebhookUpdate,
+    ServerWebhookToken,
+    ServerWebhookDelete,
 }
 
 impl Action {
-    pub const ALL: [Action; 55] = [
+    pub const ALL: [Action; 59] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -201,6 +207,10 @@ impl Action {
         Self::ServerBotUpdate,
         Self::ServerBotToken,
         Self::ServerBotDelete,
+        Self::ServerWebhookCreate,
+        Self::ServerWebhookUpdate,
+        Self::ServerWebhookToken,
+        Self::ServerWebhookDelete,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -260,6 +270,10 @@ impl Action {
             Self::ServerBotUpdate => "server.bot_update",
             Self::ServerBotToken => "server.bot_token",
             Self::ServerBotDelete => "server.bot_delete",
+            Self::ServerWebhookCreate => "server.webhook_create",
+            Self::ServerWebhookUpdate => "server.webhook_update",
+            Self::ServerWebhookToken => "server.webhook_token",
+            Self::ServerWebhookDelete => "server.webhook_delete",
         }
     }
 }

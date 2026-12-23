@@ -400,6 +400,20 @@ describe("server settings sections", () => {
     ]);
     expect(bots(["manage_server"])).not.toContain("bots");
     expect(bots(["moderate_members"], false)).not.toContain("bots");
+    // Integrationen needs manage_server and a server with webhooks: a v0.31
+    // server has none (GEL-337, remove in v0.33).
+    const webhooks = (permissions: Permission[], webhooks?: boolean) =>
+      serverSettingsSections(
+        { role: "member", permissions, members: [], webhooks },
+        undefined,
+      );
+    expect(webhooks(["manage_server"], true).slice(3, 6)).toEqual([
+      "rollen",
+      "integrationen",
+      "einladungen",
+    ]);
+    expect(webhooks(["manage_server"])).not.toContain("integrationen");
+    expect(webhooks(["moderate_members"], true)).not.toContain("integrationen");
     // The template link is the owner's alone (GEL-142).
     expect(sections([], true)).toEqual([
       "allgemein",

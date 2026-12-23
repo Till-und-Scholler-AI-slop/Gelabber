@@ -27,7 +27,7 @@ pub const HEADER: &str = "x-gelabber-knows";
 /// The features a client named.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Knows {
-    /// Forum channels and their posts: the `forum` and `post` channel kinds,
+    /// Forum channels and their posts: the `forum`, `media` and `post` channel kinds,
     /// their routes and gateway frames.
     pub forums: bool,
     /// Server events ([`crate::servers::events`]) and their `ev` frames.
@@ -99,7 +99,7 @@ pub async fn hide_forums(
         && let Some(channel) = channel_of(request.uri().path())
     {
         let hidden: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM channels WHERE id = $1 AND kind IN ('forum', 'post'))",
+            "SELECT EXISTS (SELECT 1 FROM channels WHERE id = $1 AND kind IN ('forum', 'media', 'post'))",
         )
         .bind(channel)
         .fetch_one(&state.db)

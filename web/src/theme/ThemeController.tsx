@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useSession } from "../auth/session.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
+import { useContrastHintReset } from "./contrast.ts";
 import { applyDefinition } from "./theme.ts";
 import { getGateway } from "../ws/client.ts";
 import { systemThemes, themeShown } from "./presets.ts";
@@ -16,7 +18,14 @@ import {
   reloadDeviceTheme,
   useDeviceTheme,
 } from "./device.ts";
-import { displayedThemeId, useThemePreview } from "./preview.ts";
+import {
+  endThemePreview,
+  forgetThemePreview,
+  previewDefinition,
+  previewOver,
+  useThemePreview,
+} from "./preview.ts";
+import { accentShown, useServerAccent } from "./serverAccent.ts";
 
 export function ThemeController() {
   const sessionStatus = useSession((s) => s.status);
@@ -24,12 +33,30 @@ export function ThemeController() {
   const user = useSession((s) => s.user?.id ?? null);
   const doc = useAccountThemes((s) => s.doc);
   const device = useDeviceTheme((s) => s.id);
-  const preview = useThemePreview((s) => s.id);
+  const { preview: tried, draft } = useThemePreview();
+  const active = ownThemeId(doc, device) ?? doc.active;
+  const preview = previewOver(tried, active);
+  const previewing = preview !== null;
+  const definition = previewDefinition(preview, draft);
+  const shown = preview?.kind === "listed" ? preview.id : active;
+  const accent = accentShown(
+    doc,
+    useServerAccent((s) => s.accent),
+    previewing,
+  );
+  // Now the theme in use: over for good, not only while it is that one.
+  const over = tried !== null && !previewing;
+  useEffect(() => {
+    if (over) endThemePreview();
+  }, [over]);
   const reduced = useReducedMotion();
+  const saturation = useInterfacePreferences((s) => s.saturation);
+  useContrastHintReset();
   // The theme last put on the page: another one crossfades in.
   const appliedId = useRef<string | null>(null);
   useEffect(() => {
     if (sessionStatus === "unknown") return;
+    if (useAccountThemes.getState().owner !== user) forgetThemePreview();
     bindThemeAccount(user);
     void syncThemes();
     const refresh = () => {
@@ -57,17 +84,15 @@ export function ThemeController() {
   useEffect(() => {
     if (sessionStatus === "unknown" || owner !== user) return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const shown = displayedThemeId(
-      ownThemeId(doc, device) ?? doc.active,
-      preview,
-    );
     const apply = (fromSystem = false) => {
-      const theme = themeShown(shown, doc, media.matches);
+      const theme = definition ?? themeShown(shown, doc, media.matches);
       const id = theme.id;
       const put = () =>
-        applyDefinition(theme, shown === "system" && systemThemes(doc), {
-          remember: preview === null,
-        });
+        applyDefinition(
+          theme,
+          !definition && shown === "system" && systemThemes(doc),
+          { remember: !previewing, saturation, accent },
+        );
       // A different theme (picked, tried on, the system's turn) crossfades
       // the page where the browser can; the first paint and edits to the
       // theme shown apply at once. The system's turn does not hold up an
@@ -81,10 +106,21 @@ export function ThemeController() {
       else put();
     };
     apply();
-    if (shown !== "system") return;
+    if (definition || shown !== "system") return;
     const onSystem = () => apply(true);
     media.addEventListener("change", onSystem);
     return () => media.removeEventListener("change", onSystem);
-  }, [doc, device, preview, owner, user, sessionStatus, reduced]);
+  }, [
+    doc,
+    shown,
+    definition,
+    previewing,
+    accent,
+    owner,
+    user,
+    sessionStatus,
+    reduced,
+    saturation,
+  ]);
   return null;
 }

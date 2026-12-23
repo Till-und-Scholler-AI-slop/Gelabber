@@ -38,14 +38,15 @@ pub struct Surface {
 
 /// The card's background and border with `accent` mixed in: as much of it as
 /// leaves every text colour on the card, the name's included, at 4.5:1.
-/// The theme's own colours where there is no accent colour or none of it
-/// fits.
+/// The theme's own colours where there is no accent colour, none of it fits,
+/// or the theme is a high-contrast one.
 pub fn surface(theme: &Theme, accent: Option<Color32>, name: Option<NameFill>) -> Surface {
     let c = &theme.c;
     let plain = Surface {
         background: c.panel,
         border: c.border,
     };
+    let accent = accent.filter(|_| !theme.definition.is_high_contrast());
     let Some(accent) = accent else { return plain };
     let mut inks = vec![c.text, c.muted, c.accent_text];
     match name {

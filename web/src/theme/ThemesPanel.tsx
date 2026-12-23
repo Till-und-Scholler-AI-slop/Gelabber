@@ -17,9 +17,9 @@ import { randomUuid } from "../lib/uuid.ts";
 import { blockThemeLeave, confirmDiscardThemeDraft } from "./discardDraft.ts";
 import {
   BUILTIN_THEMES,
-  builtinTheme,
   themeName,
   themeShown,
+  themeTitle,
 } from "./presets.ts";
 import {
   COLOR_KEYS,
@@ -28,6 +28,7 @@ import {
   importTheme,
   MAX_IMPORT_BYTES,
   MAX_THEMES,
+  randomColors,
   SIDEBAR_COLOR_KEYS,
   withSidebarColors,
   type ThemeDefinition,
@@ -38,20 +39,30 @@ import {
   discardPendingTheme,
   retryThemes,
   syncThemes,
+  themesBusy,
   useAccountThemes,
 } from "./account.ts";
 import {
   chooseTheme,
   ownThemeId,
+  saveTheme,
   setDeviceTheme,
   useDeviceTheme,
 } from "./device.ts";
 import {
+  closeDraft,
+  draftChanged,
+  editDraft,
   endThemePreview,
-  escapeEndsPreview,
-  galleryPreview,
+  openDraft,
   previewTheme,
+  useThemePreview,
 } from "./preview.ts";
+import { ColorField } from "./ColorField.tsx";
+import { SendThemeDialog } from "./SendThemeDialog.tsx";
+import { ThemeFace } from "./ThemeFace.tsx";
+import { themeFile } from "./themeFile.ts";
+import { dismissContrastHint, useContrastOffer } from "./contrast.ts";
 import { ThemePreview } from "./ThemePreview.tsx";
 import "./themes.css";
 
@@ -73,58 +84,13 @@ function copyTheme(theme: ThemeDefinition): ThemeDefinition {
   };
 }
 function exportTheme(theme: ThemeDefinition) {
-  const url = URL.createObjectURL(
-    new Blob([JSON.stringify(theme, null, 2)], { type: "application/json" }),
-  );
+  const file = themeFile(theme);
+  const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${theme.name.replace(/[^\p{L}\p{N}-]+/gu, "-")}.gelabber-theme.json`;
+  link.download = file.name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function ColorField({
-  name,
-  value,
-  onChange,
-}: {
-  name: string;
-  value: string;
-  onChange: (color: string) => void;
-}) {
-  const [editing, setEditing] = useState<string | null>(null);
-  const t = useT(themes);
-  return (
-    <label className="theme-color-field">
-      <span>{name}</span>
-      <div>
-        <input
-          type="color"
-          className="ui-color"
-          aria-label={t("color.pickLabel", { name })}
-          value={value}
-          onChange={(e) => {
-            setEditing(null);
-            onChange(e.target.value);
-          }}
-        />
-        <Input
-          aria-label={t("color.hexLabel", { name })}
-          value={editing ?? value}
-          pattern="#[0-9a-fA-F]{6}"
-          required
-          maxLength={7}
-          onChange={(e) => {
-            setEditing(e.target.value);
-            if (/^#[0-9a-fA-F]{6}$/.test(e.target.value))
-              onChange(e.target.value);
-          }}
-          onFocus={(e) => e.target.select()}
-          onBlur={() => setEditing(null)}
-        />
-      </div>
-    </label>
-  );
 }
 
 export function ThemesPanel() {
@@ -132,11 +98,9 @@ export function ThemesPanel() {
   const tc = useT(common);
   const state = useAccountThemes();
   const [filter, setFilter] = useState<Filter>("all");
-  // The card tried on, or null for the account's theme, which then follows
-  // a sync or another device without turning into a preview of the old one.
-  const [picked, setPicked] = useState<string | null>(null);
-  const [draft, setDraft] = useState<ThemeDefinition | null>(null);
-  const [baseline, setBaseline] = useState("");
+  const [sending, setSending] = useState<ThemeDefinition | null>(null);
+  const { preview, draft: opened } = useThemePreview();
+  const draft = opened?.theme ?? null;
   const [notice, setNotice] = useState<InlineStatusValue>(null);
   const file = useRef<HTMLInputElement>(null);
   const cards = useRef<(HTMLButtonElement | null)[]>([]);
@@ -145,21 +109,12 @@ export function ThemesPanel() {
   const deviceTheme = useDeviceTheme((s) => s.id);
   const own = ownThemeId(state.doc, deviceTheme);
   const active = own ?? state.doc.active;
-  const selected = picked ?? active;
-  const nameOf = (id: string) =>
-    id === "system"
-      ? t("system.name")
-      : themeName(all.find((theme) => theme.id === id) ?? builtinTheme("dark"));
+  const selected = preview?.kind === "listed" ? preview.id : active;
   const chosen = themeShown(selected, state.doc, systemDark());
   const shown = draft ?? chosen;
-  const dirty = draft !== null && JSON.stringify(draft) !== baseline;
-  const preview = galleryPreview(picked, active, draft !== null);
-  const previewing = preview !== null;
-  const blocked =
-    state.status === "saving" ||
-    state.status === "loading" ||
-    state.status === "error" ||
-    !!state.pending;
+  const offer = useContrastOffer(themeShown(active, state.doc, systemDark()));
+  const dirty = draftChanged(opened);
+  const blocked = themesBusy(state);
   const issues = contrastIssues(shown);
   const canCreate = state.doc.customThemes.length < MAX_THEMES;
   const options: { id: string; theme: ThemeDefinition | null }[] = [
@@ -174,61 +129,42 @@ export function ThemesPanel() {
   ];
   const checkedIndex = options.findIndex((option) => option.id === selected);
   useBlocker({
-    shouldBlockFn: () => blockThemeLeave(dirty),
+    // A draft tried on comes along; any other ends here.
+    shouldBlockFn: async () => {
+      if (preview?.kind === "draft") return false;
+      if (await blockThemeLeave(dirty)) return true;
+      closeDraft();
+      return false;
+    },
     enableBeforeUnload: dirty,
   });
   useEffect(() => {
     void syncThemes();
   }, []);
-  // The gallery tries a theme on across the whole app. Leaving settings or
-  // this area puts the account's theme back.
-  useEffect(() => {
-    if (preview) previewTheme(preview);
-    else endThemePreview();
-  }, [preview]);
-  useEffect(() => endThemePreview, []);
-  const revert = () => {
-    setPicked(null);
-    setNotice(null);
-  };
-  useEffect(() => {
-    if (!previewing) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!escapeEndsPreview(event)) return;
-      event.preventDefault();
-      setPicked(null);
-      setNotice(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [previewing]);
   const abandon = async () => !dirty || (await confirmDiscardThemeDraft());
   const open = async (theme: ThemeDefinition, isNew: boolean) => {
     if (!(await abandon())) return;
-    setDraft(theme);
-    setBaseline(isNew ? "" : JSON.stringify(theme));
+    openDraft(theme, isNew ? null : theme);
     setNotice(null);
   };
   // Choosing only previews: no scrolling, and focus stays on the card.
   const choose = async (id: string) => {
     if (!(await abandon())) return;
-    setDraft(null);
-    setPicked(id === active ? null : id);
+    closeDraft();
+    if (id === active) endThemePreview();
+    else previewTheme({ kind: "listed", id });
     setNotice(null);
   };
-  const keep = async () => {
-    const name = nameOf(selected);
-    if (await chooseTheme(selected, state.doc)) {
-      setPicked(null);
+  const use = async (theme: ThemeDefinition) => {
+    if (!(await abandon())) return;
+    if (await chooseTheme(theme.id, state.doc)) {
+      closeDraft();
+      endThemePreview();
       setNotice({
         tone: "success",
-        message: t("notice.applied", { name }),
+        message: t("notice.applied", { name: themeName(theme) }),
       });
-    } else
-      setNotice({
-        tone: "error",
-        message: tc("notSaved"),
-      });
+    } else setNotice({ tone: "error", message: tc("notSaved") });
   };
   const chooseSystem = async (mode: ThemeMode, id: string) => {
     // Not disabled while a choice saves: the select would lose the focus.
@@ -236,6 +172,14 @@ export function ThemesPanel() {
     const system = { ...state.doc.system, [mode]: id };
     setNotice(
       (await changeTheme({ kind: "system", system }))
+        ? { tone: "success", message: tc("saved") }
+        : { tone: "error", message: tc("notSaved") },
+    );
+  };
+  const chooseServerAccents = async (on: boolean) => {
+    if (state.status === "saving") return;
+    setNotice(
+      (await changeTheme({ kind: "serverAccents", on }))
         ? { tone: "success", message: tc("saved") }
         : { tone: "error", message: tc("notSaved") },
     );
@@ -250,7 +194,7 @@ export function ThemesPanel() {
         name={t(`color.${key}`)}
         value={value}
         onChange={(color) =>
-          setDraft({ ...draft, colors: { ...draft.colors, [key]: color } })
+          editDraft({ ...draft, colors: { ...draft.colors, [key]: color } })
         }
       />
     ) : null;
@@ -337,20 +281,45 @@ export function ThemesPanel() {
           )}
         </div>
       )}
+      {offer && (
+        <div className="themes-sync" role="status">
+          <span>{t("contrastHint.text")}</span>
+          <div className="themes-actions">
+            <Button size="sm" disabled={blocked} onClick={() => use(offer)}>
+              {t("contrastHint.use", { name: themeName(offer) })}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => dismissContrastHint()}
+            >
+              {t("contrastHint.dismiss")}
+            </Button>
+          </div>
+        </div>
+      )}
       <Switch
         className="themes-device"
         label={t("device.label")}
         description={
           own === null
             ? t("device.off")
-            : t("device.on", { name: nameOf(state.doc.active) })
+            : t("device.on", { name: themeTitle(state.doc.active, state.doc) })
         }
         checked={own !== null}
         onChange={(event) => {
           setDeviceTheme(event.target.checked ? active : null);
-          setPicked(null);
+          if (preview?.kind === "listed") endThemePreview();
           setNotice(null);
         }}
+      />
+      <Switch
+        className="themes-device"
+        label={t("serverAccents.label")}
+        description={t("serverAccents.hint")}
+        checked={state.doc.useServerAccents}
+        disabled={blocked && state.status !== "saving"}
+        onChange={(event) => void chooseServerAccents(event.target.checked)}
       />
       <InlineStatus className="themes-notice" status={notice} />
       <ChipGroup
@@ -397,25 +366,7 @@ export function ThemesPanel() {
                 }}
               >
                 {theme ? (
-                  <>
-                    <ThemePreview theme={theme} small />
-                    <span className="theme-card-description">
-                      <strong>{themeName(theme)}</strong>
-                      <span>
-                        {t(`mode.${theme.mode}`)} · {t(`style.${theme.style}`)}
-                      </span>
-                      <span className="theme-swatches" aria-hidden="true">
-                        {[
-                          theme.colors.background,
-                          theme.colors.surface,
-                          theme.colors.text,
-                          theme.colors.accent,
-                        ].map((color, i) => (
-                          <i key={i} style={{ background: color }} />
-                        ))}
-                      </span>
-                    </span>
-                  </>
+                  <ThemeFace theme={theme} />
                 ) : (
                   <>
                     <span className="theme-system-symbol">
@@ -487,7 +438,7 @@ export function ThemesPanel() {
                 {draft && (
                   <Button
                     size="sm"
-                    onClick={() => setDraft(fixContrast(draft))}
+                    onClick={() => editDraft(fixContrast(draft))}
                   >
                     {t("contrast.fix")}
                   </Button>
@@ -500,16 +451,8 @@ export function ThemesPanel() {
               className="theme-editor"
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (
-                  await changeTheme({
-                    kind: "save",
-                    theme: { ...draft, name: draft.name.trim() },
-                    keepActive: own !== null,
-                  })
-                ) {
-                  if (own !== null) setDeviceTheme(draft.id);
-                  setPicked(null);
-                  setDraft(null);
+                if (await saveTheme(draft)) {
+                  closeDraft();
                   setNotice({
                     tone: "success",
                     message: t("notice.saved"),
@@ -523,7 +466,9 @@ export function ThemesPanel() {
                   required
                   maxLength={60}
                   value={draft.name}
-                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  onChange={(e) =>
+                    editDraft({ ...draft, name: e.target.value })
+                  }
                 />
               </label>
               <div className="theme-editor-pair">
@@ -532,7 +477,7 @@ export function ThemesPanel() {
                   <Select
                     value={draft.mode}
                     onChange={(e) =>
-                      setDraft({
+                      editDraft({
                         ...draft,
                         mode: e.target.value as ThemeDefinition["mode"],
                       })
@@ -547,7 +492,7 @@ export function ThemesPanel() {
                   <Select
                     value={draft.style}
                     onChange={(e) =>
-                      setDraft({
+                      editDraft({
                         ...draft,
                         style: e.target.value as ThemeDefinition["style"],
                       })
@@ -563,6 +508,13 @@ export function ThemesPanel() {
               </div>
               <fieldset>
                 <legend>{t("editor.colors")}</legend>
+                <Button
+                  size="sm"
+                  className="theme-random"
+                  onClick={() => editDraft(randomColors(draft))}
+                >
+                  {t("action.random")}
+                </Button>
                 <div className="theme-color-grid">
                   {COLOR_KEYS.map(colorField)}
                 </div>
@@ -570,7 +522,7 @@ export function ThemesPanel() {
                   label={t("editor.sidebars")}
                   checked={draft.colors.sidebarText !== undefined}
                   onChange={(e) =>
-                    setDraft(withSidebarColors(draft, e.target.checked))
+                    editDraft(withSidebarColors(draft, e.target.checked))
                   }
                 />
                 {draft.colors.sidebarText && (
@@ -588,9 +540,23 @@ export function ThemesPanel() {
                   {t("editor.save")}
                 </Button>
                 <Button
+                  disabled={preview?.kind === "draft"}
+                  onClick={() => previewTheme({ kind: "draft" })}
+                >
+                  {t("action.tryOn")}
+                </Button>
+                <Button
+                  disabled={!draft.name.trim()}
+                  onClick={() =>
+                    setSending({ ...draft, name: draft.name.trim() })
+                  }
+                >
+                  {t("action.send")}
+                </Button>
+                <Button
                   variant="ghost"
                   onClick={async () => {
-                    if (await abandon()) setDraft(null);
+                    if (await abandon()) closeDraft();
                   }}
                 >
                   {tc("cancel")}
@@ -629,7 +595,7 @@ export function ThemesPanel() {
                         })) &&
                         (await changeTheme({ kind: "delete", id: chosen.id }))
                       ) {
-                        setPicked(null);
+                        endThemePreview();
                         setNotice({
                           tone: "success",
                           message: t("notice.deleted"),
@@ -644,34 +610,14 @@ export function ThemesPanel() {
               <Button size="sm" onClick={() => exportTheme(chosen)}>
                 {t("action.export")}
               </Button>
+              <Button size="sm" onClick={() => setSending(chosen)}>
+                {t("action.send")}
+              </Button>
             </div>
           )}
         </div>
       </div>
-      {previewing ? (
-        <div
-          className="themes-preview-bar"
-          role="region"
-          aria-label={t("workbench.preview")}
-        >
-          <span>
-            <T
-              catalog={themes}
-              k="previewBar.showing"
-              params={{ name: nameOf(selected) }}
-              tags={{ b: (text) => <strong>{text}</strong> }}
-            />
-          </span>
-          <div className="themes-actions">
-            <Button variant="primary" disabled={blocked} onClick={keep}>
-              {t("action.keep")}
-            </Button>
-            <Button variant="ghost" onClick={revert}>
-              {t("action.revert", { name: nameOf(active) })}
-            </Button>
-          </div>
-        </div>
-      ) : null}
+      <SendThemeDialog theme={sending} onClose={() => setSending(null)} />
       <p className="themes-footnote">
         {state.status === "ready"
           ? t("footnote.synced")

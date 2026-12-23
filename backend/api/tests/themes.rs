@@ -174,7 +174,7 @@ fn with_sidebars(n: u8, mode: &str) -> Value {
 
 fn full(revision: i64, active: &str, light: &str, dark: &str, custom: Value) -> Value {
     json!({"version":2,"revision":revision,"active":active,
-        "system":{"light":light,"dark":dark},"customThemes":custom})
+        "system":{"light":light,"dark":dark},"useServerAccents":true,"customThemes":custom})
 }
 
 async fn account(pool: PgPool, email: &str) -> Client {
@@ -213,6 +213,24 @@ async fn system_takes_one_theme_of_each_mode(pool: PgPool) {
         assert_eq!(res.status, StatusCode::BAD_REQUEST, "{light}, {dark}");
     }
     assert_eq!(a.send(Method::GET, V2, None).await.body, stored);
+}
+
+/// "Use server accent colours" (GEL-232) is on until it is switched off, for
+/// a client too that leaves it out.
+#[sqlx::test]
+async fn server_accents_are_on_until_switched_off(pool: PgPool) {
+    let mut a = account(pool, "themes-accents@example.com").await;
+    let mut doc = full(0, "nord", "light", "dark", json!([]));
+    doc.as_object_mut().unwrap().remove("useServerAccents");
+    let saved = a.send(Method::PUT, V2, Some(doc)).await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.body["useServerAccents"], true);
+    let mut off = saved.body;
+    off["useServerAccents"] = json!(false);
+    let res = a.send(Method::PUT, V2, Some(off)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let read = a.send(Method::GET, V2, None).await.body;
+    assert_eq!(read["useServerAccents"], false);
 }
 
 #[sqlx::test]
@@ -266,13 +284,14 @@ async fn a_version_1_client_keeps_what_it_cannot_see(pool: PgPool) {
     let mut a = account(pool, "themes-v1@example.com").await;
     let (light, dark) = (with_sidebars(1, "light"), with_sidebars(2, "dark"));
     let (light_id, dark_id) = (light["id"].clone(), dark["id"].clone());
-    let doc = full(
+    let mut doc = full(
         0,
         "light-dark-sidebars",
         light_id.as_str().unwrap(),
         dark_id.as_str().unwrap(),
         json!([light, dark]),
     );
+    doc["useServerAccents"] = json!(false);
     let res = a.send(Method::PUT, V2, Some(doc.clone())).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
@@ -280,6 +299,7 @@ async fn a_version_1_client_keeps_what_it_cannot_see(pool: PgPool) {
     assert_eq!(seen["version"], 1);
     assert_eq!(seen["active"], "light");
     assert_eq!(seen.get("system"), None);
+    assert_eq!(seen.get("useServerAccents"), None);
     for theme in seen["customThemes"].as_array().unwrap() {
         assert_eq!(theme["version"], 1);
         assert_eq!(theme["colors"].as_object().unwrap().len(), 8);
@@ -303,6 +323,30 @@ async fn a_version_1_client_keeps_what_it_cannot_see(pool: PgPool) {
     let read = a.send(Method::GET, V2, None).await.body;
     assert_eq!(read["active"], "nord");
     assert_eq!(read["system"], json!({ "light": light_id, "dark": "dark" }));
+}
+
+#[sqlx::test]
+async fn the_high_contrast_themes_reach_every_client(pool: PgPool) {
+    let mut a = account(pool, "themes-contrast@example.com").await;
+    let (light, dark) = ("high-contrast-light", "high-contrast-dark");
+    for (revision, active, shown) in [(0, dark, "dark"), (1, light, "light")] {
+        let doc = full(revision, active, light, dark, json!([]));
+        let res = a.send(Method::PUT, V2, Some(doc)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["active"], active);
+        // A version 1 client knows neither: it shows Gelabber's own theme
+        // of the same mode, and may not send the id itself.
+        let mut old = a.send(Method::GET, "/api/me/themes", None).await.body;
+        assert_eq!(old["active"], shown);
+        old["active"] = json!(active);
+        let res = a.send(Method::PUT, "/api/me/themes", Some(old)).await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    }
+    // What it saves without picking a theme keeps the one it could not name.
+    let old = a.send(Method::GET, "/api/me/themes", None).await.body;
+    let res = a.send(Method::PUT, "/api/me/themes", Some(old)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(a.send(Method::GET, V2, None).await.body["active"], light);
 }
 
 #[sqlx::test]

@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use egui::{Context, Rect, Sense, Ui, pos2, vec2};
 use gelabber_client::store::SendStage;
 use gelabber_client::{
-    ApiError, Badge, ChannelKind, Client, ForwardTarget, Message, OpState, Permission, State,
-    Timestamp,
+    ApiError, AuthorKind, Badge, ChannelKind, Client, ForwardTarget, Message, OpState, Permission,
+    State, Timestamp,
 };
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
@@ -41,7 +41,7 @@ pub struct ForwardDialog {
     /// The message's own address.
     path: String,
     author: String,
-    bot: bool,
+    kind: AuthorKind,
     excerpt: String,
     /// It has files: a target has to take them.
     files: bool,
@@ -138,7 +138,7 @@ impl ForwardDialog {
             message: message.id,
             path,
             author: message.author.shown_name().to_owned(),
-            bot: message.author.bot,
+            kind: message.author.kind(),
             excerpt,
             files,
             text_only: !files && message.gif.is_none(),
@@ -284,7 +284,7 @@ impl ForwardDialog {
 
         let width = ui.available_width();
         let who = line(ui, &self.author, text::UI.weight(600.0), c.text, width);
-        let bot = BotLabel::of(ui, self.bot);
+        let bot = BotLabel::of(ui, self.kind);
         let end = who.width() + bot_label::width(bot.as_ref());
         let room = (width - end - 6.0).max(0.0);
         let what = line(ui, &self.excerpt, text::UI, c.muted, room);
@@ -294,7 +294,7 @@ impl ForwardDialog {
             bot.paint(ui, quote.min + vec2(who.width(), who.height() / 2.0));
         }
         what.paint(ui.painter(), quote.min + vec2(end + 6.0, 0.0));
-        let author = bot_label::spoken(&self.author, self.bot);
+        let author = bot_label::spoken(&self.author, self.kind);
         let said = format!("{author} {}", self.excerpt);
         announce(&response, egui::Role::Label, &said);
 
@@ -395,7 +395,7 @@ impl ForwardDialog {
 /// The conversations the user writes in, and sends files in if `files`, the
 /// one with the newest message first; also the servers whose details are
 /// missing.
-fn conversations(
+pub(crate) fn conversations(
     s: &State,
     files: bool,
     text_only: bool,

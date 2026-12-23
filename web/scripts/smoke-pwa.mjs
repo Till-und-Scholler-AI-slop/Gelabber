@@ -895,6 +895,7 @@ async function themeColour() {
       revision: 3,
       active: custom.id,
       system: { light: "light", dark: "dark" },
+      useServerAccents: true,
       customThemes: [custom],
     },
   });

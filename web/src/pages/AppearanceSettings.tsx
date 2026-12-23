@@ -47,7 +47,13 @@ import {
 } from "../messages/displaySettings.ts";
 import { retryThemes, syncThemes, useAccountThemes } from "../theme/account.ts";
 import { chooseTheme, ownThemeId, useDeviceTheme } from "../theme/device.ts";
-import type { ThemeDefinition } from "../theme/model.ts";
+import { endThemePreview } from "../theme/preview.ts";
+import {
+  fadeTheme,
+  isSaturation,
+  SATURATIONS,
+  type ThemeDefinition,
+} from "../theme/model.ts";
 import {
   BUILTIN_THEMES,
   builtinTheme,
@@ -85,7 +91,8 @@ const MODES = ["light", "dark", "system"] as const;
 
 /** A small picture of the theme on its card: page, panel, text and accent. */
 function ModeSwatch({ theme }: { theme: ThemeDefinition }) {
-  const { colors } = theme;
+  const saturation = useInterfacePreferences((s) => s.saturation);
+  const { colors } = fadeTheme(theme, saturation);
   return (
     <span
       className="settings-mode-swatch"
@@ -210,7 +217,7 @@ function MessageSettings() {
 
 /** Settings area "Darstellung": light or dark, text size, how messages are
  * laid out and their own text size, density, the DM list's message
- * preview, smaller uploads, and what messages show. */
+ * preview, smaller uploads, colour saturation, and what messages show. */
 export function AppearanceSettings() {
   const t = useT(settings);
   const tc = useT(common);
@@ -259,6 +266,10 @@ export function AppearanceSettings() {
                 className="ui-check"
                 checked={active === mode}
                 disabled={unavailable}
+                // Also on the theme in use, which is no change.
+                onClick={() => {
+                  if (!saving) endThemePreview();
+                }}
                 onChange={async () => {
                   if (saving) return;
                   status.show(
@@ -433,6 +444,26 @@ export function AppearanceSettings() {
             preferences.patch({ uploadSaver: event.target.checked })
           }
         />
+        <div className="settings-row settings-row--stacked">
+          <label htmlFor="saturation" className="ui-choice-text">
+            {t("appearance.saturation")}
+            <small>{t("appearance.saturationHint")}</small>
+          </label>
+          <Select
+            id="saturation"
+            value={preferences.saturation}
+            onChange={(event) => {
+              const saturation = event.target.value;
+              if (isSaturation(saturation)) preferences.patch({ saturation });
+            }}
+          >
+            {SATURATIONS.map(({ key }) => (
+              <option key={key} value={key}>
+                {t(`appearance.saturation.s${key}`)}
+              </option>
+            ))}
+          </Select>
+        </div>
         <div className="settings-row settings-row--stacked">
           <label htmlFor="reduced-motion" className="ui-choice-text">
             {t("appearance.reducedMotion")}

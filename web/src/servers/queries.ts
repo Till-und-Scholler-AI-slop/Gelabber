@@ -98,6 +98,8 @@ export const serverKeys = {
     ] as const,
   bots: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "bots", id] as const,
+  webhooks: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "webhooks", id] as const,
   prunable: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "prunable", id] as const,
   /** Every filter of a server's audit log; the filter follows. */
@@ -435,6 +437,7 @@ function toListItem(detail: ServerDetail): Server {
     rail_folder,
     adult,
     adult_notice,
+    accent,
   } = detail;
   return {
     id,
@@ -463,6 +466,7 @@ function toListItem(detail: ServerDetail): Server {
     rail_folder,
     adult,
     adult_notice,
+    accent,
   };
 }
 
@@ -912,6 +916,7 @@ export function useUpdateServer(serverId: string) {
         if (patch.join_message_required !== undefined)
           next.join_message_required = patch.join_message_required;
         if (patch.adult !== undefined) next.adult = patch.adult;
+        if (patch.accent !== undefined) next.accent = patch.accent || null;
         if (patch.member_permissions !== undefined) {
           next.member_permissions = patch.member_permissions;
           if (server.role === "member")
@@ -1024,6 +1029,39 @@ export function useBotChange<Input, Answer>(
       refreshAudit(client, stamp, serverId);
       void client.invalidateQueries({
         queryKey: serverKeys.bots(stamp.userId, stamp.generation, serverId),
+      });
+    },
+  });
+}
+
+/** The webhooks of the server's channels (GEL-337). No event tells of them:
+ * read again each time a list shows them. */
+export function useWebhooks(serverId: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.webhooks(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.listWebhooks(serverId, signal),
+    enabled: userId.length > 0,
+    staleTime: STALE_MS,
+    refetchOnMount: "always",
+  });
+}
+
+/** One change of the server's webhooks. The list is read again after it. */
+export function useWebhookChange<Input, Answer>(
+  serverId: string,
+  change: (input: Input) => Promise<Answer>,
+) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: change,
+    onMutate: () => takeStamp(),
+    onSettled: (_answer, _error, _input, stamp) => {
+      if (!stamp || !stampHolds(stamp)) return;
+      refreshAudit(client, stamp, serverId);
+      return client.invalidateQueries({
+        queryKey: serverKeys.webhooks(stamp.userId, stamp.generation, serverId),
       });
     },
   });

@@ -15,7 +15,7 @@ use crate::app::AppCtx;
 use crate::screens::server_settings::roles::dot;
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
-use crate::theme::{Theme, role_color};
+use crate::theme::Theme;
 use crate::timeout;
 use crate::widgets::{Button, Modal, Switch};
 
@@ -134,7 +134,7 @@ fn role_row(ui: &mut Ui, role: &ServerRole, on: bool, disabled: bool) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let fill = role_color(role.color);
+    let fill = theme.role_color(role.color);
     let indent = if fill.is_some() { 20.0 } else { 0.0 };
     let text_w = width - 38.0 - 12.0;
     let name = Block::wrapped(ui, &role.name, text::UI, c.text, text_w - indent);

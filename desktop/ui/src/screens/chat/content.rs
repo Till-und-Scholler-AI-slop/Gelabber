@@ -1489,7 +1489,7 @@ impl Laid {
                                     | Span::Role { me: true, .. } => (c.warning, 66),
                                     Span::UnknownChannel | Span::Time(_) => (c.muted, 41),
                                     Span::Role { color, .. } => {
-                                        (crate::theme::role_color(color).unwrap_or(c.muted), 41)
+                                        (theme.role_color(color).unwrap_or(c.muted), 41)
                                     }
                                     _ => (c.accent, 46),
                                 };

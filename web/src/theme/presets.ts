@@ -43,6 +43,40 @@ const palettes: ThemeDefinition[] = [
   },
   {
     version: 1,
+    id: "high-contrast-light",
+    name: "Hoher Kontrast hell",
+    mode: "light",
+    style: "clear",
+    colors: {
+      background: "#ffffff",
+      panel: "#f7f7f7",
+      surface: "#ededed",
+      rail: "#f2f2f2",
+      text: "#000000",
+      muted: "#333333",
+      accent: "#7a4a00",
+      border: "#595959",
+    },
+  },
+  {
+    version: 1,
+    id: "high-contrast-dark",
+    name: "Hoher Kontrast dunkel",
+    mode: "dark",
+    style: "clear",
+    colors: {
+      background: "#000000",
+      panel: "#0a0a0a",
+      surface: "#1a1a1a",
+      rail: "#050505",
+      text: "#ffffff",
+      muted: "#d6d6d6",
+      accent: "#ffc65c",
+      border: "#999999",
+    },
+  },
+  {
+    version: 1,
     id: "catppuccin",
     name: "Catppuccin",
     mode: "dark",
@@ -246,7 +280,7 @@ const palettes: ThemeDefinition[] = [
     },
   },
 ];
-export const BUILTIN_THEMES = palettes.map(fixContrast);
+export const BUILTIN_THEMES = palettes.map((theme) => fixContrast(theme));
 export function builtinTheme(id: string): ThemeDefinition {
   return BUILTIN_THEMES.find((t) => t.id === id) ?? BUILTIN_THEMES[0];
 }
@@ -281,6 +315,8 @@ const NAMES = {
   dark: "preset.dark",
   light: "preset.light",
   "light-dark-sidebars": "preset.lightDarkSidebars",
+  "high-contrast-light": "preset.highContrastLight",
+  "high-contrast-dark": "preset.highContrastDark",
 } as const;
 
 /**
@@ -296,4 +332,14 @@ export function themeName(
   return theme.id in NAMES
     ? translateIn(locale, themes, NAMES[theme.id as keyof typeof NAMES])
     : theme.name;
+}
+
+/** The name of the theme `id`, "system" included. */
+export function themeTitle(id: string, doc: ThemeDocument): string {
+  return id === "system"
+    ? translateIn(currentLocale(), themes, "system.name")
+    : themeName(
+        [...BUILTIN_THEMES, ...doc.customThemes].find((t) => t.id === id) ??
+          builtinTheme("dark"),
+      );
 }

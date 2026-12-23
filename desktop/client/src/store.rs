@@ -676,6 +676,10 @@ pub struct State {
     pub(crate) server_list_read_written: u64,
     pub(crate) dm_list_reads_sent: u64,
     pub(crate) dm_list_read_written: u64,
+    /// Per DM the last message an event brought, with the number of reads of
+    /// the DM list sent by then: the answer to one of those may be older
+    /// than the message (GEL-746).
+    pub(crate) dm_list_news: HashMap<Uuid, (u64, LastMessage)>,
     /// Bumped by every account reset; answers started before are dropped.
     pub(crate) epoch: u64,
     /// The queued send the outbox's flush has on its way: a new send in its
@@ -1563,6 +1567,7 @@ impl State {
             post.author.avatar_url = None;
             post.first_message_id = None;
             post.excerpt = None;
+            post.media.clear();
             post.files = 0;
         }
     }
@@ -1602,6 +1607,7 @@ impl State {
         self.dm_list_read_written = read;
         self.dms = list;
         self.dms_loaded = true;
+        self.keep_dm_news(read);
     }
 
     /// Kicked, banned, left or deleted: drop everything of that server.
@@ -1720,7 +1726,7 @@ impl State {
         if let Some(server) = self.view.server.or(self.last_server) {
             topics.push(Topic::server(server));
             if let Some(detail) = self.server_details.get(&server) {
-                let forum = |c: &&Channel| c.kind == ChannelKind::Forum;
+                let forum = |c: &&Channel| c.kind.holds_posts();
                 for channel in detail.channels.iter().filter(|c| !forum(c)) {
                     topics.push(Topic::channel(server, channel.id));
                 }

@@ -216,6 +216,35 @@ fn a_bot_is_labelled_and_takes_no_messages() {
     }
 }
 
+/// GEL-337: a webhook's messages say so, and its name opens nothing: there
+/// is no member behind it.
+#[test]
+fn a_webhook_is_labelled_and_opens_no_profile() {
+    let _config = TempConfig::new("people-webhook");
+    let sent: Sent = Arc::default();
+    let api = FakeApi::start(true, move |method, path, body| {
+        let world = World {
+            friends: false,
+            nicknames: json!([]),
+        };
+        let mut reply = api_route(&sent, &world, method, path, body)?;
+        if path == format!("/channels/{ALLGEMEIN}/messages") {
+            let author = &mut reply.body["messages"][0]["author"];
+            author["bot"] = true.into();
+            author["webhook"] = true.into();
+        }
+        Some(reply)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Kauft billige Uhren!");
+    harness.get_by_role_and_label(Role::Label, "Jonas, Webhook");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Link, "Jonas, Webhook")
+            .is_none()
+    );
+}
+
 /// A click on Jonas's name opens his member profile.
 #[test]
 fn a_click_on_the_author_opens_the_profile() {

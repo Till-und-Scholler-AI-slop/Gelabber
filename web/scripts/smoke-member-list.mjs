@@ -159,6 +159,7 @@ function answer(path, count) {
       revision: 1,
       active: "dark",
       system: { light: "light", dark: "dark" },
+      useServerAccents: true,
       customThemes: [],
     };
   if (path === "/api/friends")

@@ -35,6 +35,7 @@ use crate::rules;
 use crate::screens::chat::forum;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::message_text;
+use crate::screens::server_settings::webhooks::Webhooks;
 use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -178,6 +179,9 @@ fn show_channel_form(
                 initial: source.and_then(|c| c.content_warning),
             },
             tags: Box::new(TagsEdit::of(source, editing.is_none())),
+            webhooks: editing
+                .filter(|_| source.is_some_and(|c| c.kind == ChannelKind::Text))
+                .map(|channel| Box::new(Webhooks::of_channel(channel))),
             follow: source.is_none(),
         });
     });
@@ -289,6 +293,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             topic,
             warning,
             tags,
+            webhooks,
             follow,
         } => channel_dialog(
             ui,
@@ -305,6 +310,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             topic,
             warning,
             tags,
+            webhooks.as_deref_mut(),
             follow,
         ),
         Dialog::Category {
@@ -1387,6 +1393,7 @@ fn channel_dialog(
     topic: &mut TopicEdit,
     warning: &mut WarningEdit,
     tags: &mut TagsEdit,
+    webhooks: Option<&mut Webhooks>,
     follow: &mut bool,
 ) -> bool {
     let ctx = ui.ctx().clone();
@@ -1417,6 +1424,14 @@ fn channel_dialog(
         access.talk = chosen.and_then(|x| List::Talk.of_category(x));
     }
     tags.takes_escape(&ctx);
+    // Whoever manages the server; a v0.31 one has none (remove in v0.33).
+    let mut webhooks = webhooks.filter(|_| {
+        detail.webhooks && detail.server.can(gelabber_client::Permission::ManageServer)
+    });
+    if let Some(webhooks) = webhooks.as_deref_mut() {
+        webhooks.poll(ui, app, server);
+    }
+    let webhooks_open = webhooks.as_deref().is_some_and(|w| w.covers(&ctx));
     for list in [select_id, access_id, talk_id, quality_id, warning_id] {
         if ctx.data(|d| d.get_temp::<bool>(list)).unwrap_or(false)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -1429,13 +1444,13 @@ fn channel_dialog(
         || voice_edit.as_ref().is_some_and(|v| v.value != v.initial)
         || topic.text.dirty()
         || warning.value != warning.initial
-        || *kind == ChannelKind::Forum && tags.dirty()
+        || kind.holds_posts() && tags.dirty()
         || !*follow
             && (!super::access::same(&access.value, &access.initial)
                 || !super::access::same(&access.talk, &access.initial_talk));
     let modal = Modal::new(("channel-dialog", server), title)
         .dirty(dirty)
-        .covered(topic.text.takes_esc() || tags.picking(&ctx));
+        .covered(topic.text.takes_esc() || tags.picking(&ctx) || webhooks_open);
     let output = modal.show(
         &ctx,
         |ui| {
@@ -1445,22 +1460,16 @@ fn channel_dialog(
                     // The legend sits 2px higher in its fieldset than a label.
                     ui.spacing_mut().item_spacing.y = 6.0;
                     text::label(ui, servers::channel_kind_legend(), text::UI, c.text);
-                    let width = ui.available_width();
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let half = (width - 8.0) / 2.0;
-                        kind_card(ui, half, ChannelKind::Text, kind);
-                        kind_card(ui, half, ChannelKind::Voice, kind);
-                    });
-                    // A v0.31 server has no forums (remove in v0.33).
+                    kind_cards(ui, [ChannelKind::Text, ChannelKind::Voice], kind);
+                    // A v0.31 server has neither (remove in v0.33).
                     if detail.forums {
                         ui.add_space(2.0);
-                        kind_card(ui, width, ChannelKind::Forum, kind);
+                        kind_cards(ui, [ChannelKind::Forum, ChannelKind::Media], kind);
                     }
                 });
             }
             let voice = *kind == ChannelKind::Voice;
-            let forum = *kind == ChannelKind::Forum;
+            let forum = kind.holds_posts();
             let saved_as = (!voice)
                 .then(|| slug(name))
                 .filter(|s| !s.is_empty() && *s != name.trim())
@@ -1676,9 +1685,19 @@ fn channel_dialog(
                     }
                 }
             }
+            if let Some(webhooks) = webhooks.as_deref_mut() {
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    webhooks.channel_section(ui, app, &detail);
+                });
+            }
         },
         None,
     );
+    if let Some(webhooks) = webhooks {
+        webhooks.dialogs(&ctx, app, &detail);
+        controls::show_confirm(&ctx);
+    }
     !(output.close_requested || done)
 }
 
@@ -1742,24 +1761,46 @@ fn warning_field(ui: &mut Ui, id: Id, value: &mut Option<ContentWarning>) {
     });
 }
 
-/// One choice of "Kanalart", a `RadioCard`: the radio, then the label and
-/// its hint.
-fn kind_card(ui: &mut Ui, width: f32, kind: ChannelKind, chosen: &mut ChannelKind) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let (label, detail) = match kind {
+fn kind_words(kind: ChannelKind) -> (&'static str, &'static str) {
+    match kind {
         ChannelKind::Voice => (
             servers::channel_kind_voice(),
             servers::channel_kind_voice_hint(),
         ),
         ChannelKind::Forum => (forums::kind(), forums::kind_hint()),
+        ChannelKind::Media => (forums::kind_media(), forums::kind_media_hint()),
         _ => (
             servers::channel_kind_text(),
             servers::channel_kind_text_hint(),
         ),
-    };
+    }
+}
+
+/// Two choices of "Kanalart" side by side, as high as the longer hint asks.
+fn kind_cards(ui: &mut Ui, kinds: [ChannelKind; 2], chosen: &mut ChannelKind) {
+    let c = Theme::of(ui.ctx()).c;
+    let width = (ui.available_width() - 8.0) / 2.0;
+    let hints = kinds.map(|kind| {
+        let room = width - 46.0 - 13.0;
+        Block::wrapped(ui, kind_words(kind).1, text::META, c.muted, room)
+    });
+    let lines = hints[0].height().max(hints[1].height());
+    let size = Vec2::new(width, 63.0 + lines - text::META.line_px());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        for (kind, hint) in kinds.into_iter().zip(&hints) {
+            kind_card(ui, size, kind, hint, chosen);
+        }
+    });
+}
+
+/// A `RadioCard`: the radio, then the label and its hint.
+fn kind_card(ui: &mut Ui, size: Vec2, kind: ChannelKind, hint: &Block, chosen: &mut ChannelKind) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let label = kind_words(kind).0;
     let on = *chosen == kind;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 63.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, label));
     let fill = if on {
         c.selected
@@ -1787,8 +1828,7 @@ fn kind_card(ui: &mut Ui, width: f32, kind: ChannelKind, chosen: &mut ChannelKin
     );
     let strong = Block::single(ui, label, text::UI.weight(600.0), c.text);
     strong.paint(ui.painter(), pos2(x + 14.0 + 6.0, rect.top() + 13.0));
-    let small = Block::single(ui, detail, text::META, c.muted);
-    small.paint(
+    hint.paint(
         ui.painter(),
         pos2(x, rect.top() + 13.0 + strong.height() + 3.0),
     );

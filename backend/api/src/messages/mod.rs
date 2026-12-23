@@ -21,9 +21,9 @@
 macro_rules! message_columns {
     ($n:literal) => {
         concat!(
-            "m.id, m.channel_id, m.author_id, u.name AS author_name, \
+            "m.id, m.channel_id, m.author_id, COALESCE(m.webhook_name, u.name) AS author_name, \
              u.avatar_url AS author_avatar_url, u.deleted_at IS NOT NULL AS author_deleted, \
-             u.kind = 'bot' AS author_bot, \
+             u.kind = 'bot' AS author_bot, u.webhook AS author_webhook, \
              CASE WHEN m.author_id = $", $n, " THEN COALESCE(m.sender_only_content, m.content) \
                   ELSE m.content END AS content, \
              m.created_at, \
@@ -70,6 +70,7 @@ mod search_words;
 pub mod system;
 pub mod tokens;
 pub mod validate;
+pub(crate) mod webhook;
 mod workflows;
 
 pub(crate) use workflows::{read_latest, unread_counts};
@@ -146,6 +147,23 @@ pub struct Author {
     /// otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bot: bool,
+    /// The author is a webhook (GEL-337), whose account is a bot too. The
+    /// clients label it "Webhook" instead; `name` may be this message's own.
+    /// Absent otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webhook: bool,
+}
+
+impl Author {
+    /// The name in a notification, which has no room for the label. In front,
+    /// so that cutting a long name keeps it.
+    pub fn notified_name(&self) -> String {
+        if self.webhook {
+            format!("Webhook {}", self.name)
+        } else {
+            self.name.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -261,6 +279,7 @@ struct MessageRow {
     author_avatar_url: Option<String>,
     author_deleted: bool,
     author_bot: bool,
+    author_webhook: bool,
     content: String,
     created_at: DateTime<Utc>,
     edited_at: Option<DateTime<Utc>>,
@@ -297,6 +316,7 @@ impl From<MessageRow> for Message {
                 avatar_url: row.author_avatar_url,
                 deleted: row.author_deleted,
                 bot: row.author_bot,
+                webhook: row.author_webhook,
             },
             content: row.content,
             created_at: row.created_at,
@@ -390,6 +410,8 @@ impl MessageInsert {
                 avatar_url: user.avatar_url.clone(),
                 deleted: false,
                 bot: user.bot,
+                // Only `webhook::write` writes as one.
+                webhook: false,
             },
             content: self.content,
             created_at: self.created_at,
@@ -2215,6 +2237,8 @@ pub(crate) async fn attachments_ready(state: &AppState, message_id: Uuid) -> Res
     persist_event(&mut tx, server_id, EventKind::E, &mut message, None).await?;
     tx.commit().await?;
     delivery::wake(state);
+    // A media channel's grid shows it without the post open (GEL-276).
+    posts::changed_in(state, channel_id).await;
     Ok(())
 }
 
@@ -2260,9 +2284,9 @@ impl MessagingChannel {
     /// A post follows its forum, which takes no message itself (GEL-272).
     pub(crate) fn require_send(&self) -> Result<(), ApiError> {
         match self {
-            Self::Server { channel, .. } if channel.kind == ChannelKind::Forum => Err(
-                ApiError::Forbidden("A forum takes posts. Write in one of them."),
-            ),
+            Self::Server { channel, .. } if channel.kind.holds_posts() => Err(ApiError::Forbidden(
+                "A forum takes posts. Write in one of them.",
+            )),
             Self::Server { member, channel } => writes(member, channel),
             Self::Dm { .. } | Self::Group { .. } => Ok(()),
         }
@@ -2271,7 +2295,7 @@ impl MessagingChannel {
     /// Opening a post in this forum, by the rules of [`Self::require_send`].
     pub(crate) fn require_post(&self) -> Result<(), ApiError> {
         match self {
-            Self::Server { member, channel } if channel.kind == ChannelKind::Forum => {
+            Self::Server { member, channel } if channel.kind.holds_posts() => {
                 writes(member, channel)
             }
             _ => Err(ApiError::NotFound),
@@ -2355,7 +2379,7 @@ impl MessagingChannel {
     }
 }
 
-fn writes(member: &Membership, channel: &channel::Channel) -> Result<(), ApiError> {
+pub(crate) fn writes(member: &Membership, channel: &channel::Channel) -> Result<(), ApiError> {
     member.require(Permission::SendMessages)?;
     if channel.kind != ChannelKind::Voice && !member.talks_in(channel) {
         return Err(ApiError::Forbidden(

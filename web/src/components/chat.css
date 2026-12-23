@@ -1822,6 +1822,18 @@ video.lr-preview-media {
   height: 100%;
   object-fit: cover;
 }
+/* One picture alone above a conversation (LargeAttachment). */
+.lr-attachment-image.is-large {
+  max-width: 100%;
+}
+.lr-attachment-image.is-large.is-unsized {
+  height: var(--lr-large-height);
+}
+/* The files of a message shown above the list (FilesAbove). */
+.lr-files-above {
+  color: var(--lr-muted);
+  font-size: 13px;
+}
 .lr-attachment-badge,
 .lr-attachment-more {
   position: absolute;
@@ -2536,6 +2548,20 @@ video.lr-preview-media {
     min-width: 44px;
     min-height: 44px;
   }
+}
+
+/* A theme file's card (AttachmentTheme.tsx). */
+.lr-attachment-theme {
+  width: min(100%, 320px);
+  overflow: hidden;
+  border: 1px solid var(--lr-border-strong);
+  border-radius: var(--lr-radius);
+  background: var(--lr-panel);
+}
+/* As high as the file was until its text came (.lr-attachment-text). */
+.lr-attachment-theme .theme-preview-small {
+  height: 102px;
+  min-height: 102px;
 }
 
 /* A text file's full view (TextFileDialog.tsx): only its text scrolls. */

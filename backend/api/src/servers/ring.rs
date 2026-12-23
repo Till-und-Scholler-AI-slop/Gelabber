@@ -248,6 +248,7 @@ async fn deliver(
         avatar_url: caller.avatar_url,
         deleted: false,
         bot: false,
+        webhook: false,
     };
     let at = chrono::Utc::now();
     if may_push && !quiet {
