@@ -1,0 +1,8 @@
+/// What the server does to the bytes of an upload: which type they have, what they must not tell, and smaller versions.
+Package {
+    name: "upload"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "image", source: .Blood }
+    ]
+}

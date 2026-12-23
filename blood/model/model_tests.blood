@@ -77,3 +77,9 @@ test "a text channel is written small and with dashes, a voice channel as typed"
     let empty = try Room.clean_name(.Forum, "#--_")
     assert empty.err() == .Some(Refusal.Bad { field: .Name, why: .Empty })
 }
+
+test "voice settings of an older version keep their values, and numbers outside the limits come back inside" {
+    let old = std.json.decode<Voice.Settings>("{\"voices\":900,\"gate\":{\"Above\":{\"0\":-200}},\"upload\":1,\"gone\":true}")?
+    assert old.filter == .Standard && old.echo
+    assert old.tidy() == Voice.Settings { voices: VOICE_LOUDEST, gate: .Above(VOICE_GATE_LEAST), upload: .Some(VOICE_UPLOAD_LEAST) }
+}
