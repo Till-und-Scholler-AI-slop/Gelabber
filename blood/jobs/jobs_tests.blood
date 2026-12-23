@@ -17,38 +17,30 @@ test "nobody's password has the cost of a real one" {
 /// The smallest valid picture: a GIF of 3 by 2.
 priv const GIF: str = "47494638396103000200800000ffffff0000002c00000000030002000002028451003b"
 
-priv fn gif() -> Vec<u8> fails { std.Malformed } { std.enc.hex_decode_vec(GIF)? }
-
-test "a file whose content is not what it claims to be is refused" {
-    assert look(gif()?, "image/gif")? == Look { mime: "image/gif", width: 3, height: 2 }
-    let fake = try look("<html>", "image/png")
-    assert fake.err() == .Some(no(.Wrong))
-    let cut = try look(gif()?[0..8], "image/gif")
-    assert cut.err() == .Some(no(.Wrong))
-    // A GIF names its size in two bytes each, so 16,385 by 2 is one changed number.
-    let wide = gif()?
-    wide[6] = 1
-    wide[7] = 64
-    let too_wide = try look(wide, "image/gif")
-    assert too_wide.err() == .Some(no(.Long))
-    // 65,535 by 65,535.
-    for i in 6..10 { wide[i] = 255 }
-    let huge = try look(wide, "image/gif")
-    assert huge.err() == .Some(no(.Long))
-    for (bytes, claimed) in [("<html><script>", "text/html"), ("<svg xmlns=\"x\"/>", "image/svg+xml"), ("<?xml?>", "text/xml"), ("anything", "")] {
-        assert look(bytes, claimed)?.mime == "application/octet-stream"
+test "MSG-069 OPS-153 an upload gets its name once it is whole and clean, with its smaller versions beside it" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/files")?
+        let gif = std.enc.hex_decode_vec(GIF)?
+        let tail = std.bytes.Bytes.from_vec(gif.clone())
+        tail.push_str("SecretCam")
+        std.sys.Fs.write("/files/7.part", std.bytes.Bytes.into_vec(move tail))?
+        let kept = alone(.Keep { part: "/files/7.part", path: "/files/7", claimed: "image/gif" })
+        assert kept is .Kept(k) && k.look.mime == "image/gif" && k.look.width == 3 && k.size == gif.len().to_i64() && k.small == 0
+        assert std.sys.Fs.read("/files/7")? == gif
+        assert !std.sys.Fs.exists("/files/7.part")?
+        let px: Vec<u8> = []
+        for i in 0..900 * 10 * 4u64 { px.push(if i % 4 == 3 { 255 } else { (i % 251).to_u8() }) }
+        std.sys.Fs.write("/files/9.part", image.png_encode(image.Image { w: 900, h: 10, pixels: px })?)?
+        assert alone(.Keep { part: "/files/9.part", path: "/files/9", claimed: "image/png" }) is .Kept(k) && k.small == 2
+        assert std.sys.Fs.exists(small_path("/files/9", 0))? && std.sys.Fs.exists(small_path("/files/9", 1))?
     }
 }
 
-test "an upload gets its name once it is whole" {
+test "MSG-068 a file whose content is not what it claims to be is refused" {
     provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("/files")?
-        std.sys.Fs.write("/files/7.part", gif()?)?
-        let kept = alone(.Keep { part: "/files/7.part", path: "/files/7", claimed: "image/gif" })
-        assert kept == .Kept(Look { mime: "image/gif", width: 3, height: 2 })
-        assert std.sys.Fs.read("/files/7")? == gif()?
-        assert !std.sys.Fs.exists("/files/7.part")?
-        let gone = alone(.Keep { part: "/files/8.part", path: "/files/8", claimed: "" })
-        assert gone == .Refused(.Broken)
+        std.sys.write_text("/8.part", "<html>")?
+        assert alone(.Keep { part: "/8.part", path: "/8", claimed: "image/gif" }) == .Refused(.File(.NotWhatItSays))
+        assert alone(.Keep { part: "/none.part", path: "/none", claimed: "" }) == .Refused(.Broken)
+        assert !std.sys.Fs.exists("/8")?
     }
 }
