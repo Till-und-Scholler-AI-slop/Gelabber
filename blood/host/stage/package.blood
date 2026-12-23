@@ -4,7 +4,7 @@ Package {
     name: "host.stage"
     deps: [
         Dep { name: "view" }
-        Dep { name: "kit" }
+        Dep { name: "kit", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "app.shell", caps: [.Clock] }
         Dep { name: "app.play", caps: [.Clock] }

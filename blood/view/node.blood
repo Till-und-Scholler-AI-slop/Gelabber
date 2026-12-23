@@ -23,11 +23,28 @@ pub enum Kind {
     Icon
     Button, Image, Video
     Form, Field, Area, FilePick
-    /// Layers over the rest. A `Menu` holds buttons and is walked with the arrow keys.
+    /// Layers over the rest. A `Menu` holds buttons and is walked with the arrow keys. A `Popover` stands
+    /// where a menu would and holds anything. `Build.layer` and a child of the first level both work.
     Dialog, Menu
     /// Text that a screen reader speaks when it changes; an `Alert` interrupts.
     Status, Alert
+    /// Controls that are on or off, by the flag `CHECKED`. A `Check` can also be `MIXED`. The words
+    /// inside are the name.
+    Switch, Check
+    /// A choice of one: a `Group` of `Radio`, or `Tabs` of `Tab`. Each is one stop of the Tab key, and
+    /// the arrow keys press the next one inside. A `Radio` in a `Menu` is an item that is chosen or not.
+    Group, Radio, Tabs, Tab
+    /// A number between two others, given by `More.Range`; `text` is the value in words. Each move of a
+    /// `Slider` is an `Input`, letting go of it a `Settle`.
+    Slider, Progress
+    /// The edge of a pane. Dragging it is an `Input` with the new width, Enter a `Press`, a double
+    /// click `Twice`. `More.Range` holds the width now; a negative step says that it grows to the left.
+    Grip
+    Popover
 }
+
+/// Whether the node stands over the rest.
+pub fn Kind.is_layer(k: Kind) -> bool { k is .Dialog | .Menu | .Popover }
 
 pub fn Kind.code(k: Kind) -> u8 {
     match k {
@@ -36,18 +53,85 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Strong => 16, .Em => 17, .Strike => 18, .Code => 19, .Link => 20, .Mention => 21, .Spoiler => 22, .Emoji => 23, .Time => 24
         .Icon => 25, .Button => 26, .Image => 27, .Video => 28, .Form => 29, .Field => 30, .Area => 31, .FilePick => 32
         .Dialog => 33, .Menu => 34, .Status => 35, .Alert => 36
+        .Switch => 37, .Check => 38, .Group => 39, .Radio => 40, .Tabs => 41, .Tab => 42, .Slider => 43, .Progress => 44, .Grip => 45, .Popover => 46
     }
 }
 
 /// Something a person does to a node, or a feed that came near one of its ends.
 @derive(Copy, Eq, Show)
-pub enum Event { Press, Input, Submit, Context, Files, Dismiss, Older, Newer, Cancel }
+pub enum Event {
+    Press, Input, Submit
+    /// The right mouse button, a long press, or the menu key.
+    Context
+    Files, Dismiss, Older, Newer, Cancel
+    /// The person let go of a slider, or left a field.
+    Settle
+    /// Something was dropped here; the text is a `Dropped`.
+    Drop
+    /// Ctrl or ⌘ with Shift and an arrow key: move this one up (`-1`) or down (`1`).
+    Nudge
+    /// A finger moved across a row, or in from the left edge of the screen.
+    SwipeLeft, SwipeRight, SwipeEdge
+    /// A double click.
+    Twice
+    /// The button is held down, and let go. For keys that only work while pressed.
+    Hold, Free
+    /// While a field offers suggestions: the arrow keys (`-1`, `1`), and Enter or Tab.
+    Walk, Take
+    /// A plain key on a row that has the focus, such as `e` or `Delete`.
+    Key
+}
 
 /// The events by the number a host sends.
-pub const EVENTS: [Event; 9] = [.Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel]
+pub const EVENTS: [Event; 21] = [
+    .Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel, .Settle
+    .Drop, .Nudge, .SwipeLeft, .SwipeRight, .SwipeEdge, .Twice, .Hold, .Free, .Walk, .Take, .Key
+]
 
 pub fn Event.bit(e: Event) -> u32 {
-    match e { .Press => 1, .Input => 2, .Submit => 4, .Context => 8, .Files => 16, .Dismiss => 32, .Older => 64, .Newer => 128, .Cancel => 256 }
+    match e {
+        .Press => 1, .Input => 2, .Submit => 4, .Context => 8, .Files => 16, .Dismiss => 32, .Older => 64, .Newer => 128, .Cancel => 256, .Settle => 512
+        .Drop => 1024, .Nudge => 2048, .SwipeLeft => 4096, .SwipeRight => 8192, .SwipeEdge => 16384, .Twice => 32768, .Hold => 65536, .Free => 131072, .Walk => 262144, .Take => 524288, .Key => 1048576
+    }
+}
+
+/// Where something was dropped: next to the row, or into it.
+@derive(Copy, Eq, Show)
+pub enum Beside { Before, After, Into }
+
+/// The text of `Event.Drop`: the name of what was dropped (`More.Drag`) and where.
+@derive(Eq, Show)
+pub struct Dropped { name: str, at: Beside }
+
+pub fn Dropped.of(text: str) -> Option<Dropped> {
+    let cut = text.find(" ") catch { NotFound => return .None }
+    let at: Beside = match text[cut + 1..text.len()] { "before" => .Before, "after" => .After, "into" => .Into, _ => return .None }
+    .Some(Dropped { name: text[0..cut].clone(), at })
+}
+
+/// The number after the colon of a name such as `room:12`.
+pub fn Dropped.number(d: Dropped) -> i64 {
+    let cut = d.name.find(":") catch { NotFound => return 0 }
+    std.num.parse_i64(d.name[cut + 1..d.name.len()]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+}
+
+/// What only some nodes have. A new one needs a line in `Screen.more`, in `more` of
+/// `host/web/site/dom.js` and wherever the desktop shows it.
+@derive(Eq, Show)
+pub enum More {
+    /// Shown beside a control when the pointer rests on it or the keyboard reaches it, under the name of
+    /// a control without words. `keys` is its shortcut. A disabled control with a tip stays reachable, so
+    /// that the tip can say why it is off.
+    Tip { text: str = "", keys: str = "" }
+    Range { least: i32, most: i32, value: i32, step: i32 = 1 }
+    /// Can be dragged. The part before the colon says what it is: `room:12`.
+    Drag { name: str }
+    /// Hears `Drop` of these, parted by spaces: `room category`. With `into` also onto its middle.
+    Takes { kinds: str, into: bool = false }
+    /// A name for `Core.focus` and `Core.sight`.
+    Mark { name: str }
+    /// What a field is for: `search`, `number`, `code`, `date`, `time`.
+    Typing { kind: str }
 }
 
 pub const DISABLED: u32 = 1
@@ -69,8 +153,15 @@ pub const SHOWN: u32 = 256
 pub const STICKY: u32 = 512
 /// Only decoration: a screen reader skips it.
 pub const QUIET: u32 = 1024
+pub const CHECKED: u32 = 2048
+/// A checkbox over several things of which some are ticked.
+pub const MIXED: u32 = 4096
+/// A menu of suggestions: the focus stays in the field, which hears `Walk`, `Take` and `Cancel`.
+pub const ASIDE: u32 = 8192
+/// A field whose text can be selected but not changed.
+pub const FIXED: u32 = 16384
 
-/// A node's reaction to an event. `act` is the number of its message in the frame. (A generic struct
+/// A node's reaction to an event. `act` is the number of what it does in the frame. (A generic struct
 /// that holds itself does not link in Blood 0.0.20, so a node cannot hold the message.)
 @derive(Copy, Eq)
 pub struct On { event: Event, act: u32 }
@@ -94,6 +185,7 @@ pub struct Node {
     label: str = ""
     hint: str = ""
     fill: str = ""
+    more: Vec<More> = []
     on: Vec<On> = []
     kids: Vec<Node> = []
     /// Given by `Screen`.
@@ -103,6 +195,15 @@ pub struct Node {
 
 pub fn Node.gone() -> Node { Node { kind: .Keep } }
 pub fn Node.has(n: Node, flag: u32) -> bool { n.flags & flag != 0 }
+/// What a slider, a progress bar or a grip measures.
+pub fn Node.range(n: Node) -> Option<(i32, i32, i32, i32)> {
+    for m in n.more { if m is .Range { least, most, value, step } { return .Some((least, most, value, step)) } }
+    .None
+}
+pub fn Node.tip(n: Node) -> Option<(str, str)> {
+    for m in n.more { if m is .Tip { text, keys } { return .Some((text.clone(), keys.clone())) } }
+    .None
+}
 /// Whether the node reacts to `e`.
 pub fn Node.hears(n: Node, e: Event) -> bool { n.bits & e.bit() != 0 }
 

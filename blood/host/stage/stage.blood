@@ -30,6 +30,9 @@ pub fn Stage.calm(mut s: Stage, mut c: ui.Cmds<host.desk.Msg>) needs { host.desk
     for a in std.mem.replace(mut s.desk.asks, []) { s.asks.push(a.clone()) }
 }
 
+/// The first list on the screen, the conversation.
+pub fn Stage.list(s: Stage) -> u32 { if s.desk.flow.feeds.is_empty() { 0 } else { s.desk.flow.feeds[0] } }
+
 /// What a person would do in the window for a step of a scene.
 pub fn Stage.message(s: Stage, step: app.play.Step) -> host.desk.Msg {
     let root: view view.Node = s.play.app.screen.root
@@ -38,10 +41,11 @@ pub fn Stage.message(s: Stage, step: app.play.Step) -> host.desk.Msg {
         .Type { into, text } => .Edit { id: s.play.control(into), op: .Type { text: text.clone() } }
         .Menu { on } => {
             let at = s.desk.rect_of(root, app.play.article(root, on)) ?? ui.Rect.zero()
-            let list = s.desk.rect_of(root, s.desk.flow.feed ?? 0) ?? ui.Rect.zero()
-            .Context { x: 200.0, y: at.y - list.y + 20.0 }
+            let list = s.list()
+            let box = s.desk.rect_of(root, list) ?? ui.Rect.zero()
+            .ContextRow { id: list, x: 200.0, y: at.y - box.y + 20.0 }
         }
-        .Up => .Scroll { dy: -2000.0 }
+        .Up => .Scroll { id: s.list(), dy: -2000.0 }
     }
 }
 

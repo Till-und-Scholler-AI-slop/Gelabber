@@ -1,0 +1,172 @@
+/// Controls that hold a value.
+namespace kit
+
+/// A setting that works at once. The whole row is the target. `saved` says for a moment that the server has
+/// it, and `error` why it did not take it.
+pub struct Switch { label: str, hint: str = "", on: bool, flags: u32 = 0, key: u64 = 0, why: str = "", mark: str = "", saved: bool = false, error: str = "" }
+
+pub fn switch<Msg: std.Storable>(mut b: view.Build<Msg>, p: Switch, move msg: Msg) {
+    let on = b.on(.Press, move msg)
+    b.enter(view.Node { kind: .Switch, look: "switch-row", key: p.key, flags: p.flags | (if p.on { view.CHECKED } else { 0 }), label: p.label.clone(), hint: p.hint.clone(), more: extras(p.why, "", p.mark), on: [on] })
+    words_of(mut b, p.label, p.hint)
+    if p.saved { saved(mut b) }
+    track(mut b, p.on)
+    b.leave()
+    wrong(mut b, p.error)
+}
+
+fn wrong<Msg: std.Storable>(mut b: view.Build<Msg>, text: str) { if !text.is_empty() { b.words(.Alert, "field-error", text) } }
+
+/// The label over a control, which names itself, and beside it that the server has the new value.
+fn label_of<Msg: std.Storable>(mut b: view.Build<Msg>, label: str, done: bool) {
+    b.enter(view.Node { kind: .Row, look: "slider-head" })
+    b.enter(view.Node { kind: .Para, look: "grow-label", flags: view.QUIET })
+    b.run(label)
+    b.leave()
+    if done { saved(mut b) }
+    b.leave()
+}
+
+/// The picture of a switch, for a row that is one itself.
+pub fn track<Msg: std.Storable>(mut b: view.Build<Msg>, on: bool) {
+    b.enter(view.Node { kind: .Row, look: if on { "track-on" } else { "track" }, flags: view.QUIET })
+    if on { icon(mut b, "check", 12) }
+    b.leaf(view.Node { kind: .Col, look: if on { "knob-on" } else { "knob" }, w: 14, h: 14 })
+    b.leave()
+}
+
+fn words_of<Msg: std.Storable>(mut b: view.Build<Msg>, label: str, hint: str) {
+    b.el(.Col, "grow") { mut b =>
+        b.words(.Para, "choice-words", label)
+        if !hint.is_empty() { b.words(.Para, "field-hint", hint) }
+    }
+}
+
+/// One of several things to tick before a button applies them. `some` stands for a group of which only
+/// some are ticked.
+pub struct Check { label: str, hint: str = "", on: bool, some: bool = false, flags: u32 = 0, key: u64 = 0, why: str = "" }
+
+pub fn check<Msg: std.Storable>(mut b: view.Build<Msg>, p: Check, move msg: Msg) {
+    let on = b.on(.Press, move msg)
+    b.enter(view.Node { kind: .Check, look: "choice-row", key: p.key, flags: p.flags | (if p.some { view.MIXED } else if p.on { view.CHECKED } else { 0 }), label: p.label.clone(), hint: p.hint.clone(), more: extras(p.why, "", ""), on: [on] })
+    tick(mut b, p.on || p.some, p.some)
+    words_of(mut b, p.label, p.hint)
+    b.leave()
+}
+
+pub fn tick<Msg: std.Storable>(mut b: view.Build<Msg>, on: bool, some: bool) {
+    b.enter(view.Node { kind: .Row, look: if on { "tick-on" } else { "tick" }, flags: view.QUIET })
+    if on { icon(mut b, if some { "minus" } else { "check" }, 14) }
+    b.leave()
+}
+
+/// One of a few things that are all on the screen, or in the list of a `select`.
+pub struct Choice { label: str, hint: str = "", icon: str = "" }
+
+/// A choice of up to five. `at` is the chosen one; `choose` makes the message for another.
+pub struct Radios { label: str, of: Vec<Choice>, at: Option<u64>, shown: bool = true, flags: u32 = 0, key: u64 = 0, saved: bool = false, error: str = "" }
+
+pub fn radios<Msg: std.Storable>(mut b: view.Build<Msg>, p: Radios, choose: (u64) -> Msg) {
+    b.enter(view.Node { kind: .Col, look: "field", key: p.key })
+    if p.shown { label_of(mut b, p.label, p.saved) }
+    b.enter(view.Node { kind: .Group, look: "radios", label: p.label.clone() })
+    for i in 0..p.of.len() {
+        let on = b.on(.Press, choose(i))
+        let mine = p.at == .Some(i)
+        let c: view Choice = p.of[i]
+        b.enter(view.Node { kind: .Radio, look: "choice-row", flags: p.flags | (if mine { view.CHECKED } else { 0 }), label: c.label.clone(), hint: c.hint.clone(), on: [on] })
+        ring(mut b, mine)
+        words_of(mut b, c.label, c.hint)
+        b.leave()
+    }
+    b.leave()
+    wrong(mut b, p.error)
+    b.leave()
+}
+
+pub fn ring<Msg: std.Storable>(mut b: view.Build<Msg>, on: bool) {
+    b.enter(view.Node { kind: .Row, look: if on { "ring-on" } else { "ring" }, flags: view.QUIET })
+    if on { b.leaf(view.Node { kind: .Col, look: "ring-dot", w: 8, h: 8 }) }
+    b.leave()
+}
+
+/// A field that opens a list and shows the chosen row. `key` names the list for good. With more than
+/// eight rows somebody can type to find one. `none` stands there while nothing is chosen.
+pub struct Select { label: str, of: Vec<Choice>, at: Option<u64>, key: u64, none: str = "", hint: str = "", flags: u32 = 0, shown: bool = true, saved: bool = false, error: str = "" }
+
+pub fn select<Msg: std.Storable>(mut b: view.Build<Msg>, p: Select, choose: (u64) -> Msg) {
+    b.enter(view.Node { kind: .Col, look: "field", key: p.key })
+    if p.shown { label_of(mut b, p.label, p.saved) }
+    let none = if p.none.is_empty() { say(b, lang.kit.CHOOSE) } else { p.none.clone() }
+    let now = match p.at { .Some(i) => if i < p.of.len() { p.of[i].label.clone() } else { none }, .None => none }
+    let open = b.opens(.Press, p.key)
+    b.enter(view.Node { kind: .Button, look: "select", flags: p.flags | (if b.is_open(p.key) { view.EXPANDED } else { 0 }), label: "${p.label}: $now", hint: p.hint.clone(), on: [open] })
+    if p.at is .Some(i) && i < p.of.len() && !p.of[i].icon.is_empty() { icon(mut b, p.of[i].icon, 16) }
+    b.words(.Para, "menu-words", now)
+    icon(mut b, "chevron", 16)
+    b.leave()
+    if !p.hint.is_empty() { b.words(.Para, "field-hint", p.hint) }
+    wrong(mut b, p.error)
+    b.leave()
+    b.layer(p.key, view.Node { kind: .Menu, look: "menu-select", label: p.label.clone() }) { mut b =>
+        let find = if p.of.len() > 8 { std.text.lower(b.filter(p.key)) } else { "" }
+        if p.of.len() > 8 {
+            let typed = b.filters(p.key)
+            let more: Vec<view.More> = [.Typing { kind: "search" }]
+            b.leaf(view.Node { kind: .Field, look: "menu-find", text: b.filter(p.key), label: say(b, lang.kit.SEARCH), hint: say(b, lang.kit.SEARCH), more: move more, flags: view.AUTOFOCUS, on: [typed] })
+        }
+        let hits: u64 = 0
+        for i in 0..p.of.len() {
+            let c: view Choice = p.of[i]
+            if !find.is_empty() && !std.text.lower(c.label).contains(find) { continue }
+            hits += 1
+            menu_row(mut b, Item { icon: c.icon.clone(), label: c.label.clone(), on: .Some(p.at == .Some(i)), one_of: true, key: i + 1 }, choose(i))
+        }
+        if hits == 0 { b.words(.Para, "menu-none", say(b, lang.kit.NOTHING)) }
+    }
+}
+
+/// `shown` is the value in words, such as "80 %". `moved` hears each step with the value as text, and
+/// `done` the last one, when the hand lets go.
+pub struct Slider { label: str, least: i32 = 0, most: i32 = 100, value: i32, step: i32 = 1, shown: str, hint: str = "", flags: u32 = 0, key: u64 = 0, saved: bool = false, error: str = "" }
+
+pub fn slider<Msg: std.Storable>(mut b: view.Build<Msg>, p: Slider, move moved: Msg, move done: Msg) {
+    let on = b.on(.Input, move moved)
+    let let_go = b.on(.Settle, move done)
+    b.enter(view.Node { kind: .Col, look: "field", key: p.key })
+    b.enter(view.Node { kind: .Row, look: "slider-head", flags: view.QUIET })
+    b.words(.Para, "grow-label", p.label)
+    if p.saved { saved(mut b) }
+    b.words(.Para, "slider-value", p.shown)
+    b.leave()
+    b.leaf(view.Node { kind: .Slider, look: "slider", label: p.label.clone(), hint: p.hint.clone(), text: p.shown.clone(), flags: p.flags, more: [.Range { least: p.least, most: p.most, value: p.value, step: p.step }], on: [on, let_go] })
+    if !p.hint.is_empty() { b.words(.Para, "field-hint", p.hint) }
+    wrong(mut b, p.error)
+    b.leave()
+}
+
+/// How far something is, from 0 to 100, with the same in words for a screen reader.
+pub fn progress<Msg: std.Storable>(mut b: view.Build<Msg>, label: str, percent: i32, words: str) {
+    b.leaf(view.Node { kind: .Progress, look: "progress", label: label.clone(), text: words.clone(), more: [.Range { least: 0, most: 100, value: percent }] })
+}
+
+pub struct Tab { label: str, count: u64 = 0 }
+
+/// Tabs change what one pane shows. They come with the line under them.
+pub fn tabs<Msg: std.Storable>(mut b: view.Build<Msg>, label: str, of: Vec<Tab>, at: u64, choose: (u64) -> Msg) {
+    b.enter(view.Node { kind: .Col, look: "tabs-frame" })
+    b.enter(view.Node { kind: .Tabs, look: "tabs", label: label.clone() })
+    for i in 0..of.len() {
+        let on = b.on(.Press, choose(i))
+        b.enter(view.Node { kind: .Tab, look: "tab", label: if of[i].count > 0 { "${of[i].label}, ${of[i].count}" } else { "" }, flags: if i == at { view.CHECKED } else { 0 }, on: [on] })
+        b.enter(view.Node { kind: .Row, look: "tab-words" })
+        b.run(of[i].label)
+        if of[i].count > 0 { b.words(.Para, "tab-count", "${of[i].count}") }
+        b.leave()
+        b.leaf(view.Node { kind: .Col, look: if i == at { "tab-line-on" } else { "tab-line" }, flags: view.QUIET })
+        b.leave()
+    }
+    b.leave()
+    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    b.leave()
+}

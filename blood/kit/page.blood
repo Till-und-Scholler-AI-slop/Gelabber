@@ -1,0 +1,21 @@
+/// What a page of settings or a form is made of.
+namespace kit
+
+/// Some settings that belong together. `here` says that they hold for this device only, `saved` answers a
+/// change of a group that is a single control.
+pub struct Group { title: str, text: str = "", here: bool = false, saved: bool = false, key: u64 = 0, mark: str = "" }
+
+pub fn group<Msg: std.Storable>(mut b: view.Build<Msg>, p: Group, body: (mut view.Build<Msg>) -> ()) {
+    b.enter(view.Node { kind: .Section, look: "set-group", label: p.title.clone(), key: if p.key == 0 { view.key_of(p.title) } else { p.key }, more: extras("", "", p.mark) })
+    b.el(.Row, "set-head") { mut b =>
+        b.words(.Heading, "set-title", p.title)
+        if p.here { b.words(.Para, "field-count", say(b, lang.settings.HERE_ONLY)) }
+        if p.saved { saved(mut b) }
+    }
+    if !p.text.is_empty() { b.words(.Para, "dialog-text", p.text) }
+    body(mut b)
+    b.leave()
+}
+
+/// A line between two settings of a group.
+pub fn line<Msg: std.Storable>(mut b: view.Build<Msg>) { b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET }) }

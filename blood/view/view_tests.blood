@@ -185,20 +185,20 @@ test "a feed mounts a few hundred rows, starts at its end and moves in steps" {
     // A new row at the end pushes the oldest one out.
     long(mut b, mut s, 1000, 2001)
     assert ends(s) == ("1761", "2000", MOUNT_MOST)
-    assert b.tree.feeds.slide(0, true)
+    assert b.tree.feeds.slide(5, true)
     long(mut b, mut s, 1000, 2001)
     assert ends(s) == ("1681", "1920", MOUNT_MOST)
     // Older rows arrive above: the same rows stay mounted.
     long(mut b, mut s, 900, 2001)
     assert ends(s) == ("1681", "1920", MOUNT_MOST)
-    assert b.tree.feeds.show(0, 951)
+    assert b.tree.feeds.show(5, 951)
     long(mut b, mut s, 900, 2001)
     assert ends(s) == ("900", "1139", MOUNT_MOST)
-    assert !b.tree.feeds.slide(0, true)
-    b.tree.feeds.to_end(0)
+    assert !b.tree.feeds.slide(5, true)
+    b.tree.feeds.to_end(5)
     long(mut b, mut s, 900, 2001)
     assert ends(s) == ("1761", "2000", MOUNT_MOST)
-    assert !b.tree.feeds.slide(0, false)
+    assert !b.tree.feeds.slide(5, false)
 }
 
 test "the focus stays inside the layer on top" {
@@ -214,4 +214,86 @@ test "the focus stays inside the layer on top" {
     s.show(mut b)
     assert s.root.tabs() == ["name", "ok"]
     assert s.root.unnamed().is_empty()
+}
+
+/// A button with a menu, from which a question opens, in which a select opens.
+fn layered(mut b: Build<Say>, mut s: Screen<Say>, rows: bool) {
+    b.begin()
+    b.el(.List, "") { mut b =>
+        if rows {
+            b.memo(9, 1) { mut b =>
+                let on = b.opens(.Press, 1)
+                b.enter(Node { kind: .Button, label: "more", on: [on] })
+                b.layer(1, Node { kind: .Menu, label: "menu" }) { mut b =>
+                    let ask = b.opens(.Press, 2)
+                    b.leaf(Node { kind: .Button, label: "delete", on: [ask] })
+                }
+                b.layer(2, Node { kind: .Dialog, label: "sure?" }) { mut b =>
+                    let pick = b.opens(.Press, 3)
+                    b.leaf(Node { kind: .Button, label: "how long", on: [pick] })
+                    let tell = b.on(.Press, Say.B(4))
+                    let shut = b.shuts(.Press)
+                    b.leaf(Node { kind: .Button, label: "yes", on: [tell, shut] })
+                    b.layer(3, Node { kind: .Menu, label: "choices" }) { mut b =>
+                        let shut = b.shuts(.Press)
+                        b.leaf(Node { kind: .Button, label: "a day", on: [shut] })
+                    }
+                }
+                b.leave()
+            }
+        }
+    }
+    s.show(mut b)
+}
+
+fn press(mut b: Build<Say>, mut s: Screen<Say>, name: str) -> Vec<Say> {
+    let out: Vec<Say> = []
+    let id = s.root.find(.Button, name)
+    assert id != 0
+    for a in s.does(id, .Press, "") { if a is .Tell(m) { out.push(m) } else { b.tree.open_now.act(a, "") } }
+    layered(mut b, mut s, true)
+    out
+}
+
+fn over(s: Screen<Say>) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in s.root.kids { if k.kind is .Menu | .Dialog { out.push(k.label.clone()) } }
+    out
+}
+
+test "a menu gives way to a question, a question stays under its select, and the last answer closes all" {
+    let b = Build.new<Say>()
+    let s = Screen.new<Say>()
+    layered(mut b, mut s, true)
+    assert over(s) == []
+    let _ = press(mut b, mut s, "more")
+    assert over(s) == ["menu"]
+    // Frames in which nothing changes keep it open, also from a row that is not drawn again.
+    layered(mut b, mut s, true)
+    assert over(s) == ["menu"]
+    let _ = press(mut b, mut s, "delete")
+    assert over(s) == ["sure?"]
+    let _ = press(mut b, mut s, "how long")
+    assert over(s) == ["sure?", "choices"]
+    let _ = press(mut b, mut s, "a day")
+    assert over(s) == ["sure?"]
+    assert press(mut b, mut s, "yes") == [Say.B(4)]
+    assert over(s) == []
+}
+
+test "a menu closes when the row with its button goes" {
+    let b = Build.new<Say>()
+    let s = Screen.new<Say>()
+    layered(mut b, mut s, true)
+    let _ = press(mut b, mut s, "more")
+    layered(mut b, mut s, false)
+    assert over(s) == []
+    layered(mut b, mut s, true)
+    assert over(s) == []
+}
+
+test "what was dropped says its name and its place" {
+    assert Dropped.of("room:12 before") == .Some(Dropped { name: "room:12", at: .Before })
+    assert Dropped { name: "room:12", at: .Into }.number() == 12
+    assert Dropped.of("room:12") == .None
 }

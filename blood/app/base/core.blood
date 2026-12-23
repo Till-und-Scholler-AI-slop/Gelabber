@@ -10,10 +10,6 @@ pub enum Shape {
     Wide
 }
 
-/// Which pane a phone shows.
-@derive(Copy, Eq, Show)
-pub enum Pane { Rooms, Talk, People }
-
 @derive(Copy, Eq, Show)
 pub enum Session {
     /// We do not know yet whether the browser holds a valid cookie.
@@ -42,10 +38,25 @@ pub enum News {
     Desk(DeskNews)
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
+    /// `Core.place` or `Core.side` is another one.
+    Went
+    /// The person pressed the button of a notice. `tag` is the one given to `Core.offer`.
+    Chosen { tag: str }
+    /// The bar "Ungespeicherte Änderungen": store what is changed, or forget it. Every subject with a
+    /// draft does it for its own.
+    Store
+    Discard
     SignedOut
 }
 
-pub struct Toast { text: str, key: u64 }
+/// Something on the screen that should get the focus or come into sight once it is drawn. `mark` is a
+/// `view.More.Mark`, `list` and `row` are the keys of a feed and of its row.
+@derive(Eq, Show)
+pub enum Want {
+    Focus { mark: str }
+    Sight { mark: str }
+    Row { list: u64, row: u64 }
+}
 
 pub struct Core {
     link: Link = Link {}
@@ -81,25 +92,39 @@ pub struct Core {
 
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
-    pane: Pane = .Rooms
-    toast: Option<Toast> = .None
+    place: Place = .Start
+    side: Option<Side> = .None
+    /// The page under the settings.
+    behind: Place = .Start
+    /// Set by `app.shell` while something typed is not saved. `leaving` is where the person wants to go
+    /// all the same.
+    guard: bool = false
+    leaving: Option<str> = .None
+    /// `mac`, `windows`, `linux` or `android`, and whether this is a browser.
+    system: str = "linux"
+    browser: bool = false
+    toasts: Vec<Toast> = []
+    stored: Vec<str> = []
+    /// `App` carries them out after the next frame.
+    wants: Vec<Want> = []
     /// Changes with everything that many rows of a list show: names, language, width, the day.
     rev: u64 = 0
 }
 
-pub const TOAST: str = "toast"
-const TOAST_MS: i64 = 5000
-
 pub fn Core.new(b: Begin) -> Core {
-    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, coarse: b.coarse, saved: b.saved.clone() }
+    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser }
     c.shape = shape_of(b.width)
+    let at = Address.of(b.path)
+    c.place = at.place.clone()
+    c.side = at.side
+    if !at.mark.is_empty() { c.sight(at.mark) }
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
-    if c.kept("dark") is .Some(d) { c.dark = .Some(d == "yes") }
+    c.dark = match c.kept("dark") ?? "" { "yes" => .Some(true), "no" => .Some(false), _ => .None }
     c
 }
 
-fn shape_of(width: i64) -> Shape { if width < 720 { .Phone } else if width < 1100 { .Narrow } else { .Wide } }
+fn shape_of(width: i64) -> Shape { if width < 720 { .Phone } else if width < 1120 { .Narrow } else { .Wide } }
 
 /// What `save` kept under `key`, also in an earlier run.
 pub fn Core.kept(c: Core, key: str) -> Option<str> {
@@ -140,11 +165,15 @@ pub fn Core.key(mut c: Core) -> str {
     "${c.now_ms}-$n"
 }
 
-/// Says something for a few seconds at the edge of the screen.
-pub fn Core.say(mut c: Core, move text: str) {
-    c.toast = .Some(Toast { text: move text, key: c.link.draw() | 1 })
-    c.fx.push(.After { tag: TOAST.clone(), ms: TOAST_MS })
-}
+/// Puts the focus on the node with this mark, as soon as it is on the screen.
+pub fn Core.focus(mut c: Core, mark: str) { c.wants.push(.Focus { mark: mark.clone() }) }
+/// Scrolls the node with this mark to the top of its pane.
+pub fn Core.sight(mut c: Core, mark: str) { c.wants.push(.Sight { mark: mark.clone() }) }
+/// Scrolls the row `row` of the feed `list` into the middle, also when it is not mounted yet.
+pub fn Core.reveal(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list, row }) }
+
+/// Tells a screen reader what others see happen.
+pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
 
 /// The name under which people see somebody here: on a server the one they chose for it.
 pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
@@ -170,35 +199,6 @@ pub fn Core.rooms_of(c: Core, server: model.Id<model.Server>, kind: model.RoomKi
     out
 }
 
-/// Shows a server and, if it has one, the text channel that was open there before.
-pub fn Core.open_server(mut c: Core, id: model.Id<model.Server>) {
-    c.server = .Some(id)
-    let rooms = c.rooms_of(id, .Text)
-    let last = c.kept("room.${id.n}") ?? ""
-    let pick: Option<model.Id<model.Room>> = if rooms.is_empty() { .None } else { .Some(rooms[0].id) }
-    for r in rooms { if "${r.id.n}" == last { pick = .Some(r.id) } }
-    c.save("server", "${id.n}")
-    if pick is .Some(room) { c.show(room) } else { c.room = .None }
-}
-
-/// Shows a room, and on a phone its pane.
-pub fn Core.open_room(mut c: Core, id: model.Id<model.Room>) {
-    c.pane = .Talk
-    c.show(id)
-}
-
-fn Core.show(mut c: Core, id: model.Id<model.Room>) {
-    if c.room_at(id) is .Some(r) && r.server is .Some(s) {
-        c.server = .Some(s)
-        c.save("server", "${s.n}")
-        // Coming back to a server opens a conversation, not the page of a call.
-        if r.kind is .Text { c.save("room.${s.n}", "${id.n}") }
-    }
-    if c.room == .Some(id) { return }
-    c.room = .Some(id)
-    c.news.push(.Opened(id))
-}
-
 /// Takes the news from the host. Subjects hear of it through `Core.news`.
 pub fn Core.input(mut c: Core, now: i64, move i: Input) {
     c.clock(now)
@@ -211,19 +211,27 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.news.push(.Http { tag: move tag, status, body: move body })
         }
         .Timer { tag } => {
-            if tag == TIMER { c.link.timer(now, mut c.fx) } else if tag == TOAST { c.toast = .None } else { c.news.push(.Timer { tag: move tag }) }
+            if tag == TIMER { c.link.timer(now, mut c.fx) } else if !c.rang(tag) { c.news.push(.Timer { tag: move tag }) }
         }
         .Sized { width, coarse, dark } => {
             c.system_dark = dark
-            if shape_of(width) != c.shape || coarse != c.coarse { c.rev += 1 }
+            let was = c.shape
+            if shape_of(width) != was || coarse != c.coarse { c.rev += 1 }
             c.shape = shape_of(width)
             c.coarse = coarse
+            c.reshape(was)
         }
         .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
         .Call(t) => {
             c.calls.hear(t)
             c.news.push(.Call(move t))
+        }
+        .Went { path } => {
+            let to = Address.of(path)
+            // Back from an open pane closes it for good, also where it would stand by itself.
+            if to.side.is_none() && to.place == c.place && c.side.is_some() { c.keep_side("none") }
+            c.travel(move to, .Told)
         }
         .Front { front } => {
             if front == c.front { return }
@@ -249,6 +257,7 @@ fn Core.take(mut c: Core, move h: Heard) {
         .Start(s) => {
             c.begin(move s)
             c.news.push(.Started)
+            c.stand()
         }
         .Event(e) => {
             c.apply(e)
@@ -262,6 +271,7 @@ fn Core.take(mut c: Core, move h: Heard) {
 
 /// Forgets everything about the account, when it signs out or its session has ended.
 pub fn Core.forget(mut c: Core) {
+    let was = c.session
     c.session = .Out
     c.people = Map.new()
     c.servers = []
@@ -271,7 +281,10 @@ pub fn Core.forget(mut c: Core) {
     c.calls = Calls {}
     c.server = .None
     c.room = .None
-    c.pane = .Rooms
+    c.guard = false
+    c.leaving = .None
+    // Somebody who opened a link without being signed in goes there after signing in.
+    if was is .In { c.turn(.Start) }
     c.save("signed-in", "no")
     c.news.push(.SignedOut)
 }
@@ -297,6 +310,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
         open.insert(r, History { fresh: false, rows: std.mem.replace(mut h.rows, []) })
     }
     c.histories = move open
+    if c.side.is_none() && c.shape is .Wide { c.side = c.kept_side(c.place) }
 }
 
 /// What an event changes for all subjects.
@@ -324,7 +338,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.servers.retain { s => s.id != id }
             c.rooms.retain { r => r.server != .Some(id) }
             let _ = c.realms.remove(id)
-            if c.server == .Some(id) { c.leave_place() }
+            if c.place.server() == .Some(id) || c.server == .Some(id) { c.turn(.Start) }
         }
         .Server(.Room(r)) => c.put_room(r)
         .Server(.RoomGone(id)) => {
@@ -333,7 +347,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
             let _ = c.histories.remove(id)
             if c.room == .Some(id) {
                 c.room = .None
-                if c.server is .Some(s) { c.open_server(s) }
+                if c.place.is_settings() && c.behind is .Room { server, .. } { c.behind = .Server(server) }
+                if c.place.room() == .Some(id) && c.server is .Some(s) { c.turn(.Server(s)) }
             }
         }
         .Server(.Arrived { server, member, user }) => {
@@ -396,13 +411,6 @@ fn Core.apply_message(mut c: Core, e: model.Message.Event) {
         .Typing { .. } => {}
     }
     c.histories.insert(room, move h)
-}
-
-fn Core.leave_place(mut c: Core) {
-    c.server = .None
-    c.room = .None
-    c.pane = .Rooms
-    if !c.servers.is_empty() { c.open_server(c.servers[0].id) }
 }
 
 /// Learns or updates a person.

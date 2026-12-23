@@ -19,10 +19,6 @@ pub struct State {
     key: str = ""
     busy: bool = false
     wrong: Option<model.Refusal> = .None
-    /// The list of people beside the conversation, where there is room for it.
-    hidden: bool = false
-    /// The same list over the conversation, where there is not.
-    over: bool = false
     menu: bool = false
     giving: Giving = Giving {}
     into: Coming = Coming {}
@@ -51,21 +47,9 @@ impl view.Typed for Msg {
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
-        .Open(id) => {
-            s.over = false
-            c.open_server(id)
-        }
+        .Open(id) => c.open_server(id)
         .Room(id) => c.open_room(id)
-        .People => {
-            match c.shape {
-                .Phone => c.pane = .People
-                .Narrow => s.over = !s.over
-                .Wide => {
-                    s.hidden = !s.hidden
-                    c.save("people", if s.hidden { "hidden" } else { "shown" })
-                }
-            }
-        }
+        .People => c.flip_side(.Members)
         .New(form) => {
             s.menu = false
             s.into = Coming {}
@@ -120,7 +104,6 @@ fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Ref
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
-        .Started => started(mut s, mut c)
         .Yes { command: .Server(cmd), reply } => {
             match reply {
                 .Server(.Created(id)) => arrive(mut s, id, mut c)
@@ -139,9 +122,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Event(.Server(.Joined { server, .. })) => {
             if s.coming == .Some(server.id) { arrive(mut s, server.id, mut c) }
-            else if c.server.is_none() { c.open_server(server.id) }
+            else if c.place is .Start { c.open_server(server.id) }
         }
-        .Opened(_) => s.over = false
         .SignedOut => s = State {}
         _ => {}
     }
@@ -162,20 +144,4 @@ fn arrive(mut s: State, id: model.Id<model.Server>, mut c: app.base.Core) {
     }
     s.coming = .None
     c.open_server(id)
-}
-
-/// After a fresh start: stay where we were, or go where the person was the last time.
-fn started(mut s: State, mut c: app.base.Core) {
-    s.hidden = c.kept("people") == .Some("hidden")
-    let there = match c.room { .Some(r) => c.room_at(r).is_some(), .None => false }
-    if there { return }
-    c.room = .None
-    let last = c.kept("server") ?? ""
-    let pick = c.server
-    if pick is .Some(id) && c.server_at(id).is_none() { pick = .None }
-    if pick.is_none() {
-        for x in c.servers { if pick.is_none() || "${x.id.n}" == last { pick = .Some(x.id) } }
-    }
-    c.server = .None
-    if pick is .Some(id) { c.open_server(id) }
 }

@@ -7,7 +7,7 @@ out=${1:?usage: tools/shot.sh OUT SCENE...}; shift
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 cd "$(dirname "$0")/.."
 if [ "${1:-}" = all ]; then
-  set -- $(sed -n '/^pub const SCENES/,/^]/p' app/play/scenes.blood | grep -o '"[a-z-]*"' | tr -d '"')
+  set -- $(sed -n '/^pub fn scenes/,/^}/p' app/play/scenes.blood | grep -o '"[a-z-]*"' | tr -d '"')
 fi
 .out/tools.shot "$out" "$@" & desk=$!
 (cd host/web/test && node shot.mjs "$out" "$@") & web=$!
