@@ -278,7 +278,8 @@ mod tests {
                 Some(
                     Reply::json(json!({
                         "result": "signed_in", "user": crate::app::testkit::lena(),
-                        "csrf_token": "c2", "operator": false, "server_version": "0.23.0"
+                        "csrf_token": "c2", "operator": false,
+                        "server_version": env!("CARGO_PKG_VERSION")
                     }))
                     .header("Set-Cookie", "gelabber_session=approved; Path=/; HttpOnly"),
                 )

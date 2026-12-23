@@ -104,7 +104,7 @@ fn api(user: Value, detail: Value) -> (FakeApi, Arc<Mutex<Held>>) {
             _ => match (method, path) {
                 ("GET", "/auth/session") => Some(Reply::json(json!({
                     "user": user, "csrf_token": "csrf", "operator": false,
-                    "server_version": "0.30.0",
+                    "server_version": env!("CARGO_PKG_VERSION"),
                 }))),
                 ("GET", "/servers") => Some(Reply::json(json!([held.detail]))),
                 _ => workspace(method, path),
