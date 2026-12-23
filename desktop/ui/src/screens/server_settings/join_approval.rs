@@ -27,7 +27,7 @@ struct Form {
 impl Form {
     fn of(server: &Server) -> Self {
         Self {
-            approval: server.join_approval.unwrap_or_default(),
+            approval: server.join_approval,
             prompt: server.join_request_prompt.clone().unwrap_or_default(),
             required: server.join_message_required,
         }
@@ -153,8 +153,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, HOME, Reply, click_last, click_role, launcher, wait_for, wait_for_label,
-        wait_until_idle, workspace,
+        FakeApi, HOME, Reply, click_last, click_role, click_save, launcher, wait_for,
+        wait_for_label, wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
 
@@ -179,7 +179,7 @@ mod tests {
             let home = format!("/servers/{HOME}");
             let link = |code: &str, direct: bool| {
                 json!({"code": code, "server_id": HOME, "created_by": HOME, "creator_name": "Kai",
-                    "creator_avatar_url": null, "created_at": "2026-12-01T10:00:00Z",
+                    "creator_avatar_url": null, "role_ids": [], "admits_directly": false, "created_at": "2026-12-01T10:00:00Z",
                     "expires_at": null, "max_uses": null, "uses": 0, "admits_directly": direct})
             };
             if (method, path) == ("PATCH", home.as_str()) {
@@ -211,14 +211,6 @@ mod tests {
         (h, sent)
     }
 
-    /// Einladungen's Speichern: the second, after Allgemein's.
-    fn save(h: &mut Harness) {
-        let buttons = h.query_all_by_role_and_label(Role::Button, "Speichern");
-        let button = buttons.into_iter().nth(1).expect("Speichern");
-        button.click();
-        h.run_steps(2);
-    }
-
     fn is_unsaved(h: &egui_kittest::Harness<'_, crate::Launcher>) -> bool {
         h.query_by_label("Zurücksetzen").is_some()
     }
@@ -244,7 +236,7 @@ mod tests {
         wait_until_idle(&mut h);
         click_role(&mut h, Role::Switch, "Nachricht erforderlich");
         wait_until_idle(&mut h);
-        save(&mut h);
+        click_save(&mut h);
         wait_for(&mut h, "the save", |h| !is_unsaved(h));
         let expected = json!({"join_approval": true, "join_message_required": true,
             "join_request_prompt": "Woher kennst du uns?"});
@@ -270,16 +262,8 @@ mod tests {
         wait_for(&mut h, "the question gone", |h| {
             h.query_by_label(PROMPT).is_none()
         });
-        save(&mut h);
+        click_save(&mut h);
         wait_for(&mut h, "the save", |h| !is_unsaved(h));
         assert_eq!(*sent.lock(), [json!({"join_approval": false})]);
-    }
-
-    /// Remove in v0.31.
-    #[test]
-    fn a_v029_server_offers_no_approval() {
-        let _config = TempConfig::new("join-approval-v029");
-        let (h, _) = page(json!({}));
-        assert!(h.query_by_label(SWITCH).is_none());
     }
 }

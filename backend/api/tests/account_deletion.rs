@@ -1142,6 +1142,7 @@ async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
                 "listed": true,
                 "description": "Kommt vorbei.",
                 "language": "de",
+                "topic": "other",
                 "join_mode": "request",
             })),
         )

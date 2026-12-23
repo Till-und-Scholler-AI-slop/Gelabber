@@ -86,16 +86,13 @@ fn steps(detail: &ServerDetail, kept: Kept, now: DateTime<Utc>) -> Option<Vec<(S
         .channels
         .iter()
         .any(|c| c.created_at - server.created_at > FIRST_CHANNELS);
-    let mut steps = vec![
+    let steps = vec![
         (Step::Invite, detail.members.len() > 1),
         (Step::Picture, server.icon_url.is_some()),
+        (Step::Welcome, detail.welcome.is_some()),
         (Step::Channel, created),
         (Step::Settings, kept.opened_settings),
     ];
-    // A v0.29 server has no such text (remove in v0.31).
-    if let Some(welcome) = &detail.welcome {
-        steps.insert(2, (Step::Welcome, welcome.is_some()));
-    }
     steps.iter().any(|(_, done)| !done).then_some(steps)
 }
 
@@ -302,15 +299,12 @@ mod tests {
         assert_eq!(done(&d, kept, now), Some(vec![Step::Channel]));
         d.server.icon_url = Some("/api/server-icons/1".into());
         d.members.push(d.members[0].clone());
-        // A v0.29 server has no welcome text (remove in v0.31).
-        assert_eq!(steps(&d, kept, now).unwrap().len(), 4);
-        d.welcome = Some(None);
         let without_text = vec![Step::Invite, Step::Picture, Step::Channel];
         assert_eq!(done(&d, kept, now), Some(without_text));
-        d.welcome = Some(Some(gelabber_client::Welcome {
+        d.welcome = Some(gelabber_client::Welcome {
             text: "Hallo".into(),
             updated_at: now,
-        }));
+        });
         let all_but_settings = vec![Step::Invite, Step::Picture, Step::Welcome, Step::Channel];
         assert_eq!(done(&d, kept, now), Some(all_but_settings));
         let opened = Kept {

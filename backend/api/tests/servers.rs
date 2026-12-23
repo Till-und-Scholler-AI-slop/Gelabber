@@ -932,7 +932,7 @@ async fn a_channel_topic_reaches_every_member(pool: PgPool) {
         .unwrap();
     assert_eq!(seen["topic"], "Neu", "{seen}");
 
-    // A change without it, as an older client sends, keeps it.
+    // A change without it keeps it.
     let res = owner
         .send(Method::PATCH, &path, Some(json!({ "name": "werkzeug" })))
         .await;
@@ -1843,9 +1843,9 @@ async fn a_new_servers_first_channels_say_which_they_are(pool: PgPool) {
     assert!(made.body.get("starter_key").is_none(), "{}", made.body);
 }
 
-/// GEL-115: only a rename makes a starter name the server's own. A v0.29
-/// client sends the stored name along with any other change; one that shows
-/// the translated name says when the stored one was chosen.
+/// GEL-115: only a rename makes a starter name the server's own. The stored
+/// name sent along with another change is none; a client that shows the
+/// translated name says when the stored one was chosen.
 #[sqlx::test]
 async fn renaming_a_starter_channel_or_category_clears_its_key(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;

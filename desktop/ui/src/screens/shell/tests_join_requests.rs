@@ -43,9 +43,8 @@ fn decided(id: u32, user: &str, name: &str, decision: &str, by: Value) -> Value 
 }
 
 /// Wohnzimmer, whose directory is switched off, with the requests of Kai
-/// and Mia; Noah asks once "Alle ablehnen" went through. The server names
-/// `version`.
-fn api(version: &'static str, sent: &Sent) -> FakeApi {
+/// and Mia; Noah asks once "Alle ablehnen" went through.
+fn api(sent: &Sent) -> FakeApi {
     let sent = sent.clone();
     let queue = Mutex::new(vec![
         request(KAI, "Kai", "Darf ich mitmachen?"),
@@ -58,11 +57,9 @@ fn api(version: &'static str, sent: &Sent) -> FakeApi {
             sent.lock().push((path.to_owned(), body));
         }
         match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": version
-            }))),
-            ("GET", "/directory") => Some(Reply::json(json!({"enabled": false, "languages": []}))),
+            ("GET", "/directory") => Some(Reply::json(
+                json!({"enabled": false, "languages": [], "topics": []}),
+            )),
             ("GET", p) if p == requests => Some(Reply::json(json!(*queue.lock()))),
             ("POST", p) if p == format!("{requests}/decline-all") => {
                 *queue.lock() = vec![request(NOAH, "Noah", "")];
@@ -112,7 +109,7 @@ fn shown(h: &Harness<'_>, label: &str) -> bool {
 #[test]
 fn whoever_answers_requests_sees_how_many_wait() {
     let _config = TempConfig::new("join-requests-count");
-    let api = api("0.30.0", &Sent::default());
+    let api = api(&Sent::default());
     api.gateway.push(count(2));
     let mut h = launcher(&api, &format!("/s/{HOME}"));
     wait_for_label(&mut h, "2 Personen möchten beitreten");
@@ -160,7 +157,7 @@ fn a_member_sees_no_requests() {
 #[test]
 fn a_link_to_the_queue_scrolls_there_on_the_open_page() {
     let _config = TempConfig::new("join-requests-link");
-    let api = api("0.30.0", &Sent::default());
+    let api = api(&Sent::default());
     api.gateway.push(count(2));
     let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
     let top = |h: &Harness<'_>| {
@@ -185,12 +182,14 @@ fn a_link_to_the_queue_scrolls_there_on_the_open_page() {
 fn owners_api(listing: Arc<Mutex<()>>) -> FakeApi {
     FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
         ("GET", "/directory") => Some(Reply::json(json!({
-            "enabled": true, "languages": [{"code": "de", "name": "Deutsch", "listings": 1}]
+            "enabled": true, "languages": [{"code": "de", "name": "Deutsch", "listings": 1}],
+            "topics": []
         }))),
         ("GET", p) if p == format!("/servers/{HOME}/listing") => {
             drop(listing.lock());
             Some(Reply::json(json!({
                 "listed": true, "description": "Wir bauen Modelle.", "language": "de",
+                "topic": "tech", "message_required": false,
                 "join_mode": "request", "delisted": false,
                 "listed_at": "2026-11-11T10:00:00Z", "tag": null, "tag_emoji": null
             })))
@@ -281,7 +280,7 @@ fn the_queue_stays_in_view_while_the_form_loads() {
 fn a_request_leads_to_the_person() {
     let _config = TempConfig::new("join-requests-person");
     let sent = Sent::default();
-    let api = api("0.30.0", &sent);
+    let api = api(&sent);
     let mut h = launcher(&api, &settings());
     click_role(&mut h, Role::Button, "Kai Darf ich mitmachen?");
     wait_for_label(&mut h, "Konto erstellt");
@@ -304,7 +303,7 @@ fn a_request_leads_to_the_person() {
 fn decline_all_answers_the_requests_on_screen() {
     let _config = TempConfig::new("join-requests-all");
     let sent = Sent::default();
-    let api = api("0.30.0", &sent);
+    let api = api(&sent);
     let mut h = launcher(&api, &settings());
     click_role(&mut h, Role::Button, "Alle ablehnen");
     wait_for_label(&mut h, "2 Anfragen ablehnen?");
@@ -326,7 +325,7 @@ fn decline_all_answers_the_requests_on_screen() {
 #[test]
 fn the_history_names_who_decided() {
     let _config = TempConfig::new("join-requests-history");
-    let api = api("0.30.0", &Sent::default());
+    let api = api(&Sent::default());
     let mut h = launcher(&api, &settings());
     // The roles' colours have a "Verlauf", too.
     click_last(&mut h, Role::RadioButton, "Verlauf");
@@ -341,23 +340,4 @@ fn the_history_names_who_decided() {
     });
     assert!(h.query_by_label_contains("Kai: Abgelehnt").is_some());
     assert!(!shown(&h, "Mehr laden"));
-}
-
-/// A v0.29 server knows neither the history nor "Alle ablehnen" nor a
-/// question: only what it can do is offered. Remove in v0.31.
-#[test]
-fn an_older_server_is_asked_for_nothing_it_does_not_know() {
-    let _config = TempConfig::new("join-requests-old");
-    let api = api("0.29.0", &Sent::default());
-    let mut h = launcher(&api, &settings());
-    wait_for(&mut h, "the queue", |h| {
-        h.query_all_by_label("Annehmen").count() == 2
-    });
-    assert!(!shown(&h, "Alle ablehnen"));
-    assert!(!shown(&h, "Rückfrage stellen"));
-    assert!(
-        h.query_by_role_and_label(Role::RadioButton, "Offen")
-            .is_none()
-    );
-    assert!(!shown(&h, "Kai Darf ich mitmachen?"));
 }

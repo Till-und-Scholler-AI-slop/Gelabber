@@ -237,6 +237,8 @@ fn calls_state() -> State {
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [voice(10, "Lounge"), voice(11, "Kino"), voice(12, "Werkstatt")],
@@ -451,6 +453,8 @@ fn every_channel_of_the_server_is_subscribed() {
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [], "members": [],
         "channels": [channel(100, "text"), channel(200, "voice")], "emoji": [],
@@ -476,6 +480,8 @@ fn a_blocked_server_stays_listed_and_marked() {
             "id": id(n), "name": name, "owner_id": id(9), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
             "default_notify_level": "all", "afk_timeout_s": 900,
+            "description": "", "join_approval": false, "join_message_required": false,
+            "role_choice": false, "needs_rules": false,
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -1179,6 +1185,8 @@ fn voice_server(permissions: &[&str], user_limit: Option<u8>) -> State {
         "id": home, "name": "Wohnzimmer", "owner_id": ada, "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
         "default_notify_level": "all", "afk_timeout_s": 900, "permissions": permissions,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "blocked": false, "member_permissions": [],
     });
     s.servers = vec![serde_json::from_value(server.clone()).unwrap()];
@@ -1932,6 +1940,8 @@ pub(super) fn workspace() -> State {
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [{"id": id(100), "server_id": id(1), "limited": false, "role_ids": [], "category_id": null,
@@ -2432,6 +2442,8 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [
             role(50, "Stammgäste", 2, true),

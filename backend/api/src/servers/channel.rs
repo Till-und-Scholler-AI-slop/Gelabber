@@ -772,8 +772,7 @@ pub struct CreateChannelBody {
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateChannelBody {
     /// A name other than the stored one is a rename and clears
-    /// `starter_key`. A v0.29 client sends the stored name with every
-    /// change, so that one alone is none.
+    /// `starter_key`; the stored one alone is none.
     pub name: Option<String>,
     /// `""` clears it: the user, who saw the starter's name in their
     /// language, chose the stored one.

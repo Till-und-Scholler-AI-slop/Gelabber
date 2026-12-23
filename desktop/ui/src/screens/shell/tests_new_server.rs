@@ -13,8 +13,7 @@ use uuid::Uuid;
 use super::state::{self, AddStep, Dialog};
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, english_account, film_night, launcher,
-    raw_body, v029_session, wait_for, wait_for_label, wait_for_path, wait_for_text,
-    wait_until_idle, workspace,
+    raw_body, wait_for, wait_for_label, wait_for_path, wait_for_text, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::controls::{ImageFile, ImageFlow};
@@ -156,25 +155,6 @@ fn a_starter_layout_can_be_chosen() {
     let (_, body) = writes.iter().find(|(l, _)| l == "POST /servers").unwrap();
     let body: Value = serde_json::from_slice(body).unwrap();
     assert_eq!(body, json!({"name": "Werkstatt", "template": "friends"}));
-}
-
-/// It would make an ordinary server whatever was chosen (remove in v0.31).
-#[test]
-fn a_v029_server_offers_no_layouts() {
-    let _config = TempConfig::new("new-server-v029");
-    let api = FakeApi::start(true, |method, path, _| {
-        v029_session(method, path).or_else(|| workspace(method, path))
-    });
-    let mut h = launcher(&api, &format!("/s/{HOME}"));
-    wait_for_label(&mut h, "allgemein");
-    super::dialogs::open_add(&h.ctx.clone(), AddStep::Create);
-    wait_until_idle(&mut h);
-    let name = h.get_by_role_and_label(Role::TextInput, "Name");
-    assert_eq!(
-        name.accesskit_node().description().as_deref(),
-        Some("Mit #allgemein und einem Sprachkanal.")
-    );
-    assert!(!api.saw("GET /templates"));
 }
 
 /// Esc in the crop dialog closes that one alone; the next one is the

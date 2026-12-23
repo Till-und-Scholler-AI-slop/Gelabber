@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, SPIELE, click_node, click_role, id_of, launcher, member_workspace,
-    press_at, wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
+    FakeApi, HOME, Reply, SPIELE, click_role, click_save, launcher, member_workspace, press_at,
+    wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -150,18 +150,11 @@ fn a_channel_in_the_text_opens() {
     wait_for_path(&mut h, &format!("/s/{HOME}/c/{SPIELE}"));
 }
 
-/// Without a text, whoever may write one is asked for it, nobody else, and
-/// not on a v0.29 server, which has none (remove in v0.31).
+/// Without a text, whoever may write one is asked for it, nobody else.
 #[test]
 fn a_missing_text_asks_only_those_who_may_write_it() {
     let _config = TempConfig::new("welcome-missing");
     let (mut h, _api, _) = opened(false, "", Value::Null);
-    wait_until_idle(&mut h);
-    assert!(h.query_by_label(ADD).is_none());
-    drop(h);
-
-    let old = FakeApi::start(true, |method, path, _| workspace(method, path));
-    let mut h = launcher(&old, &format!("/s/{HOME}"));
     wait_until_idle(&mut h);
     assert!(h.query_by_label(ADD).is_none());
     drop(h);
@@ -179,13 +172,6 @@ fn the_text_is_written_in_the_settings() {
     let (mut h, _api, held) = opened(true, "/settings", Value::Null);
     wait_for_label(&mut h, "Servername");
     wait_until_idle(&mut h);
-    let save = |h: &mut Harness| {
-        click_node(h, "the save", |h| {
-            h.query_all_by_role_and_label(Role::Button, "Speichern")
-                .find(|n| !n.accesskit_node().is_disabled())
-                .map(id_of)
-        });
-    };
     field(&h).focus();
     h.run_steps(2);
     field(&h).type_text("**Hallo**, schau in #spiele");
@@ -199,7 +185,7 @@ fn the_text_is_written_in_the_settings() {
     field(&h).type_text("Bis dann");
     h.run_steps(2);
     assert!(h.state_mut().app().expect("the app").nav().unsaved());
-    save(&mut h);
+    click_save(&mut h);
     wait_for(&mut h, "the save", |_| held.lock().sent.len() == 1);
     let wire = format!("**Hallo**, schau in <#{SPIELE}> vorbei\nBis dann");
     assert_eq!(held.lock().sent, [wire]);
@@ -215,7 +201,7 @@ fn the_text_is_written_in_the_settings() {
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.key_press(egui::Key::Backspace);
     wait_for_label(&mut h, "Zurücksetzen");
-    save(&mut h);
+    click_save(&mut h);
     wait_for(&mut h, "the save", |_| held.lock().sent.len() == 2);
     assert_eq!(held.lock().sent[1], "");
 }
@@ -231,11 +217,7 @@ fn a_text_over_the_limit_is_not_saved() {
     h.run_steps(2);
     field(&h).type_text(&"a".repeat(2001));
     wait_for_painted(&mut h, "/ 2000 Zeichen");
-    click_node(&mut h, "the save", |h| {
-        h.query_all_by_role_and_label(Role::Button, "Speichern")
-            .find(|n| !n.accesskit_node().is_disabled())
-            .map(id_of)
-    });
+    click_save(&mut h);
     wait_until_idle(&mut h);
     assert!(held.lock().sent.is_empty());
     let node = field(&h);

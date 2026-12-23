@@ -75,6 +75,7 @@ async fn list_in_directory(client: &mut Client, server: Uuid, join_mode: &str) {
                 "listed": true,
                 "description": "Kommt vorbei.",
                 "language": "de",
+                "topic": "other",
                 "join_mode": join_mode,
             })),
         )

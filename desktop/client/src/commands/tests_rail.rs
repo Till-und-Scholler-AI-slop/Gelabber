@@ -18,6 +18,8 @@ fn list() -> serde_json::Value {
                 "id": id, "name": "S", "owner_id": Uuid::from_u128(9),
                 "icon_url": null, "created_at": "2026-12-01T00:00:00Z", "role": "member",
                 "default_notify_level": "all", "afk_timeout_s": 900,
+                "description": "", "join_approval": false, "join_message_required": false,
+                "role_choice": false, "needs_rules": false,
                 "permissions": [], "blocked": false, "member_permissions": [],
                 "rail_folder": null,
             })

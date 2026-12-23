@@ -9,8 +9,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, STAMMGAESTE, click, click_last, click_node, click_role, id_of, launcher,
-    lena, member_workspace, wait_for, wait_for_label, wait_until_idle, workspace,
+    FakeApi, HOME, Reply, STAMMGAESTE, click, click_last, click_role, click_save, launcher, lena,
+    member_workspace, wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -123,7 +123,7 @@ fn open(api: &FakeApi) -> Harness {
 /// The settings with "Regeln" in sight.
 fn settings(api: &FakeApi) -> Harness {
     let mut h = launcher(api, &format!("/s/{HOME}/settings"));
-    h.set_size(egui::vec2(1280.0, 3000.0));
+    h.set_size(egui::vec2(1280.0, 4000.0));
     wait_for_label(&mut h, "Servername");
     wait_until_idle(&mut h);
     h
@@ -152,15 +152,6 @@ fn field<'t>(h: &'t Harness) -> egui_kittest::Node<'t> {
 fn required(h: &egui_kittest::Harness<'_, crate::Launcher>) -> bool {
     h.query_all_by_role_and_label(Role::Switch, REQUIRED)
         .any(|switch| switch.accesskit_node().toggled() == Some(Toggled::True))
-}
-
-/// Presses the one "Speichern" that has something to save.
-fn save(h: &mut Harness) {
-    click_node(h, "the save", |h| {
-        h.query_all_by_role_and_label(Role::Button, "Speichern")
-            .find(|n| !n.accesskit_node().is_disabled())
-            .map(id_of)
-    });
 }
 
 /// The roles come once the rules are accepted, and no notice stays.
@@ -283,24 +274,19 @@ fn the_overview_and_the_server_menu_open_the_rules() {
     wait_for_label(&mut h, TITLE);
 }
 
-/// Without rules, and on a v0.29 server, which has none (remove in v0.31),
-/// nothing names them; the settings offer them only where they exist.
+/// Without rules nothing names them but the settings, which offer them.
 #[test]
 fn nothing_shows_without_rules() {
     let _config = TempConfig::new("rules-none");
-    let mut old = own(Value::Null);
-    old.as_object_mut().unwrap().remove("rules");
-    for (detail, offered) in [(own(Value::Null), true), (old, false)] {
-        let (api, _) = api(lena(), detail);
-        let mut h = open(&api);
-        wait_until_idle(&mut h);
-        menu(&mut h);
-        assert!(h.query_by_label("Regeln").is_none());
-        drop(h);
-        let h = settings(&api);
-        assert_eq!(h.query_all_by_label("Regeln").count() > 0, offered);
-        assert!(h.query_by_label(REQUIRED).is_none(), "no rules to accept");
-    }
+    let (api, _) = api(lena(), own(Value::Null));
+    let mut h = open(&api);
+    wait_until_idle(&mut h);
+    menu(&mut h);
+    assert!(h.query_by_label("Regeln").is_none());
+    drop(h);
+    let h = settings(&api);
+    assert!(h.query_all_by_label("Regeln").count() > 0);
+    assert!(h.query_by_label(REQUIRED).is_none(), "no rules to accept");
 }
 
 #[test]
@@ -312,7 +298,7 @@ fn the_rules_are_written_in_the_settings() {
     h.run_steps(2);
     field(&h).type_text(&"a".repeat(4001));
     wait_for_painted(&mut h, "4001 / 4000 Zeichen");
-    save(&mut h);
+    click_save(&mut h);
     wait_until_idle(&mut h);
     assert!(held.lock().sent.is_empty(), "too long");
     assert!(h.state_mut().app().expect("the app").nav().unsaved());
@@ -321,7 +307,7 @@ fn the_rules_are_written_in_the_settings() {
     h.run_steps(2);
     field(&h).type_text("Kein Spam");
     wait_for_painted(&mut h, "9 / 4000 Zeichen");
-    save(&mut h);
+    click_save(&mut h);
     wait_for_painted(&mut h, REQUIRED);
     assert!(required(&h));
     click_last(&mut h, Role::Switch, REQUIRED);

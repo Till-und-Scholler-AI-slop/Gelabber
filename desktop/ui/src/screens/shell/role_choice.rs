@@ -5,7 +5,7 @@
 
 use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::rank::self_assignable;
-use gelabber_client::{Hold, Role, ServerRole, version};
+use gelabber_client::{Hold, Role, ServerRole};
 use gelabber_i18n::{common, servers as texts};
 use uuid::Uuid;
 
@@ -36,15 +36,14 @@ impl Edit {
 }
 
 /// Whether the server menu has "Rollen wählen": there are such roles, for
-/// anyone but the owner. A v0.29 server has none (remove in v0.31).
+/// anyone but the owner.
 pub fn offered(app: &AppCtx, server: Uuid) -> bool {
-    version::self_assignable_roles(app.client.http().server_version().as_deref())
-        && app.client.with_state(|s| {
-            !s.previewing(server)
-                && s.raw_detail(server).is_some_and(|detail| {
-                    detail.server.role != Role::Owner && !self_assignable(detail).is_empty()
-                })
-        })
+    app.client.with_state(|s| {
+        !s.previewing(server)
+            && s.raw_detail(server).is_some_and(|detail| {
+                detail.server.role != Role::Owner && !self_assignable(detail).is_empty()
+            })
+    })
 }
 
 pub fn open(ctx: &egui::Context, server: Uuid) {

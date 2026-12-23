@@ -119,7 +119,7 @@ fn api(lena_is: Lena, sent: Sent) -> FakeApi {
                 let invite = |code: &str| {
                     json!({
                         "code": code, "server_id": HOME, "created_by": LENA,
-                        "creator_name": "Lena", "creator_avatar_url": null, "uses": 0,
+                        "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false, "uses": 0,
                         "max_uses": null, "expires_at": null,
                         "created_at": "2026-12-01T10:00:00Z"
                     })

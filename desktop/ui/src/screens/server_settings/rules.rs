@@ -27,7 +27,7 @@ impl Section {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail) {
-        let rules = detail.rules.as_ref().and_then(Option::as_ref);
+        let rules = detail.rules.as_ref();
         controls::column(ui, 560.0, |ui| {
             let saved = rules.map_or("", |rules| rules.text.as_str());
             self.text.show(ui, app, detail, &RULES, saved);

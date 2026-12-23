@@ -40,6 +40,8 @@ fn state() -> State {
         "created_at": "2026-01-01T00:00:00Z", "role": "member",
         "permissions": ["join_voice", "go_live", "create_invites"], "blocked": false,
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "member_permissions": []
     });
     let mut detail = server.clone();

@@ -1090,7 +1090,7 @@ function CustomRolePanel({
                   </span>
                 ) : null}
                 <Switch
-                  checked={role.self_assignable ?? false}
+                  checked={role.self_assignable}
                   disabled={locked || role.permissions.length > 0}
                   onChange={() => flip("self_assignable")}
                 />

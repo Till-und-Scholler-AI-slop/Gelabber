@@ -446,6 +446,8 @@ describe("role mentions (GEL-107)", () => {
             position: 0,
             hoist: false,
             mentionable: true,
+            self_assignable: false,
+            description: null,
             created_at: "2026-12-01T00:00:00Z",
           },
         ],

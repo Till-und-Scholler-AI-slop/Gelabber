@@ -22,10 +22,6 @@ crate::strings! {
 
     general_hint = "Bild und Banner gelten sofort, Namen, Beschreibung und Willkommenstext übernimmst du mit Speichern."
         | "The picture and banner apply at once; the name, description and welcome text apply when you save.";
-    /// Of a v0.29 server, which has no banner, description or welcome text of its own
-    /// (remove in v0.31).
-    general_hint_v029 = "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern."
-        | "A new picture applies at once; the name applies when you save.";
     general_name_label = "Servername" | "Server name";
     general_description_hint = "Wer einen Einladungslink hat, sieht die Beschreibung auch ohne Konto."
         | "Anyone with an invite link sees the description, even without an account.";

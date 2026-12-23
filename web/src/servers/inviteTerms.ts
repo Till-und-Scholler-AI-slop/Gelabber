@@ -86,7 +86,7 @@ export function termsOf(
   );
   return expiry === undefined || uses === undefined
     ? null
-    : { expiry, uses, roles: invite.role_ids ?? [] };
+    : { expiry, uses, roles: invite.role_ids };
 }
 
 /** The first of `own` (newest first) made with `terms`: a link with roles

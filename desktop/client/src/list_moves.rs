@@ -471,6 +471,8 @@ pub(crate) mod testing {
             "id": server, "name": "S", "owner_id": Uuid::from_u128(9), "icon_url": null,
             "created_at": created_at, "role": "owner", "default_notify_level": "all",
             "afk_timeout_s": 900, "permissions": ["manage_channels"], "blocked": false,
+            "description": "", "join_approval": false, "join_message_required": false,
+            "role_choice": false, "needs_rules": false,
             "member_permissions": [], "rail_folder": null, "categories": categories,
             "channels": channels, "members": [], "roles": [], "emoji": [],
         }))

@@ -995,12 +995,12 @@ fn unsaved_settings(
 fn the_window_closes_on_the_update_notice_after_an_unsaved_edit() {
     use crate::platform::{Page, Platform};
     use egui::{ViewportCommand, ViewportEvent, ViewportId};
-    use testkit::{click_role, wait_for_label};
+    use testkit::{click_save, wait_for_label};
     let _config = crate::platform::paths::testing::TempConfig::new("app-update-unsaved");
     let refuses = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
     let (_api, mut harness) = unsaved_settings(refuses.clone());
     refuses.store(true, std::sync::atomic::Ordering::SeqCst);
-    click_role(&mut harness, egui::accesskit::Role::Button, "Speichern");
+    click_save(&mut harness);
     wait_for_label(&mut harness, "Update herunterladen");
 
     let app = harness.state_mut().app().expect("the app");

@@ -24,9 +24,9 @@ export function JoinApprovalForm({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const tc = useT(common);
   const saved: Form = {
-    approval: server.join_approval ?? false,
+    approval: server.join_approval,
     prompt: server.join_request_prompt ?? "",
-    required: server.join_message_required ?? false,
+    required: server.join_message_required,
   };
   // What was edited; a field left alone follows what the server holds.
   const [draft, setDraft] = useState<Partial<Form>>({});

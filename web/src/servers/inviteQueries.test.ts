@@ -21,6 +21,8 @@ const link = (uses: number): Invite => ({
   uses,
   creator_name: "Lena",
   creator_avatar_url: null,
+  role_ids: [],
+  admits_directly: false,
 });
 
 describe("the invite list", () => {

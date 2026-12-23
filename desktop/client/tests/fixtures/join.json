@@ -19,5 +19,10 @@
     "join_voice",
     "go_live"
   ],
-  "blocked": false
+  "blocked": false,
+  "description": "",
+  "role_choice": false,
+  "join_approval": false,
+  "join_message_required": false,
+  "needs_rules": false
 }

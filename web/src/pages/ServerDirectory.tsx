@@ -87,17 +87,14 @@ type Form = {
  * is what a request is asked, which "Einladungen" does (GEL-153). */
 const formOf = (settings: ListingSettings, server: ServerDetail): Form => ({
   listed: settings.listed,
-  description: server.description ?? settings.description,
+  description: server.description,
   language: settings.language ?? "",
   topic: settings.topic ?? "",
   join_mode: settings.join_mode,
   tag: settings.tag ?? "",
   tag_emoji: settings.tag_emoji ?? "",
-  request_prompt:
-    (server.join_request_prompt === undefined
-      ? settings.request_prompt
-      : server.join_request_prompt) ?? "",
-  message_required: server.join_message_required ?? settings.message_required,
+  request_prompt: server.join_request_prompt ?? "",
+  message_required: server.join_message_required,
 });
 
 function ListingForm({
@@ -125,7 +122,7 @@ function ListingForm({
   const offersTag = form.listed;
   // Every way in takes a request (GEL-153): the listing's own choice waits,
   // and what a request is asked is edited with that setting.
-  const approval = server.join_approval ?? false;
+  const approval = server.join_approval;
   // What a request has to say (GEL-150): only where there are requests.
   const offersPrompt = !approval && form.join_mode === "request";
   const dirty =

@@ -287,32 +287,23 @@ impl JoinRequests {
     /// `JoinRequestQueue`: "Beitrittsanfragen" with "Offen" and "Verlauf",
     /// then the one chosen.
     pub(super) fn section(&mut self, ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
-        let version = app.client.http().server_version();
-        // An older server keeps no history, declines one at a time, and
-        // lets nobody look up the person or write to them. Remove in v0.31.
-        let full = gelabber_client::version::join_request_history(version.as_deref());
-        self.head(ui, full);
+        self.head(ui);
         ui.add_space(10.0);
         if let Some((message, tone)) = self.status.current(ui) {
             ui.add(InlineStatus::new(Some(&message), tone));
             ui.add_space(10.0);
         }
         match self.view {
-            View::Open => self.open_requests(ui, app, server, full),
+            View::Open => self.open_requests(ui, app, server),
             View::History => self.answered(ui, app, server),
         }
     }
 
-    fn head(&mut self, ui: &mut Ui, full: bool) {
+    fn head(&mut self, ui: &mut Ui) {
         let c = Theme::of(ui.ctx()).c;
         let title = texts::join_requests_title();
         let block = Block::single(ui, title, text::UI.weight(600.0), c.text);
-        let height = if full {
-            32.0
-        } else {
-            layout_unit(block.height())
-        };
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
         let at = pos2(row.left(), row.center().y - block.height() / 2.0);
         block.paint(ui.painter(), at);
         let heading = ui.interact(
@@ -321,9 +312,6 @@ impl JoinRequests {
             Sense::hover(),
         );
         crate::widgets::announce(&heading, egui::Role::Heading, title);
-        if !full {
-            return;
-        }
         let views = [View::Open, View::History];
         let labels = [texts::join_requests_open(), texts::join_requests_history()];
         let chosen = usize::from(self.view == View::History);
@@ -337,7 +325,7 @@ impl JoinRequests {
         }
     }
 
-    fn open_requests(&mut self, ui: &mut Ui, app: &mut AppCtx, server: Uuid, full: bool) {
+    fn open_requests(&mut self, ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         let list = match &self.open {
             None => {
                 controls::hint(ui, texts::join_requests_loading());
@@ -362,15 +350,12 @@ impl JoinRequests {
         super::list_top(ui);
         let busy = self.answer.as_ref().map(|(answer, _)| answer.clone());
         for request in &list {
-            match request_row(ui, app, request, now, busy.as_ref(), full) {
+            match request_row(ui, app, request, now, busy.as_ref()) {
                 Some(Pressed::Reply(reply)) => self.reply(ui, app, server, request, reply),
                 Some(Pressed::Ask) => self.ask_back(app, request.user_id),
                 Some(Pressed::Profile) => overlays::open_user(ui.ctx(), request.user_id),
                 None => {}
             }
-        }
-        if !full {
-            return;
         }
         ui.add_space(16.0);
         let label = texts::join_requests_decline_all();
@@ -471,7 +456,6 @@ fn request_row(
     request: &JoinRequest,
     now: DateTime<Utc>,
     busy: Option<&Answer>,
-    full: bool,
 ) -> Option<Pressed> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
@@ -489,15 +473,13 @@ fn request_row(
         };
         (button, Pressed::Reply(reply))
     };
-    let mut buttons = vec![
+    let ask = Button::new(texts::join_requests_ask()).small();
+    let buttons = [
         answer(texts::join_requests_accept(), Reply::Accept),
         answer(texts::join_requests_decline(), Reply::Decline),
+        (ask, Pressed::Ask),
+        answer(moderation::moderation_ban(), Reply::Ban),
     ];
-    if full {
-        let ask = Button::new(texts::join_requests_ask()).small();
-        buttons.push((ask, Pressed::Ask));
-    }
-    buttons.push(answer(moderation::moderation_ban(), Reply::Ban));
     let widths: Vec<f32> = buttons.iter().map(|(b, _)| b.natural_width(ui)).collect();
     let buttons_w = widths.iter().sum::<f32>() + 8.0 * (widths.len() - 1) as f32;
 
@@ -555,24 +537,22 @@ fn request_row(
     let row = Rect::from_min_max(top, pos2(top.x + width, bottom + 1.0));
 
     let mut pressed = None;
-    if full {
-        let id = Id::unique(("join-request-person", user));
-        let response = ui.interact(person, id, Sense::click());
-        response.widget_info(|| {
-            let parts = [Some(&request.name), via.as_ref(), Some(&request.message)];
-            let label: Vec<&str> = parts.into_iter().flatten().map(String::as_str).collect();
-            egui::WidgetInfo::labeled(egui::Role::Button, true, label.join(" ").trim_end())
-        });
-        let shown = person.shrink2(vec2(0.0, 4.0)).expand2(vec2(4.0, 0.0));
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            ui.painter()
-                .rect_filled(shown, corner(theme.radius.md), c.hover);
-        }
-        crate::screens::shell::common::focus_visible(ui, &response, shown, theme.radius.md);
-        if response.clicked() {
-            pressed = Some(Pressed::Profile);
-        }
+    let id = Id::unique(("join-request-person", user));
+    let response = ui.interact(person, id, Sense::click());
+    response.widget_info(|| {
+        let parts = [Some(&request.name), via.as_ref(), Some(&request.message)];
+        let label: Vec<&str> = parts.into_iter().flatten().map(String::as_str).collect();
+        egui::WidgetInfo::labeled(egui::Role::Button, true, label.join(" ").trim_end())
+    });
+    let shown = person.shrink2(vec2(0.0, 4.0)).expand2(vec2(4.0, 0.0));
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter()
+            .rect_filled(shown, corner(theme.radius.md), c.hover);
+    }
+    crate::screens::shell::common::focus_visible(ui, &response, shown, theme.radius.md);
+    if response.clicked() {
+        pressed = Some(Pressed::Profile);
     }
     Avatar::new(Some(user), &request.name)
         .image(request.avatar_url.as_deref(), app.images)

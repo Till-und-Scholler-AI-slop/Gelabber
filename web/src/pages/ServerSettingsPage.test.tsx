@@ -175,6 +175,8 @@ const role = (
   position,
   hoist: false,
   mentionable: false,
+  self_assignable: false,
+  description: null,
   created_at,
 });
 const member = (
@@ -241,11 +243,21 @@ function detail(
     afk_channel_id: null,
     afk_timeout_s: 900,
     system_channel_id: null,
+    banner_url: null,
+    description: "",
+    role_choice: false,
+    join_approval: false,
+    join_request_prompt: null,
+    join_message_required: false,
+    needs_rules: false,
     categories: [],
     channels: [],
     members: [],
     roles: [],
     emoji: [],
+    welcome: null,
+    directory_join_mode: null,
+    rules: null,
     ...overrides,
   };
 }
@@ -314,6 +326,7 @@ describe("server settings sections", () => {
   it("follow manage_server and moderate_members", () => {
     expect(sections(["manage_server", "moderate_members"])).toEqual([
       "allgemein",
+      "regeln",
       "emojis",
       "rollen",
       "einladungen",
@@ -328,6 +341,7 @@ describe("server settings sections", () => {
     // log either (GEL-140).
     expect(sections(["manage_server"])).toEqual([
       "allgemein",
+      "regeln",
       "emojis",
       "rollen",
       "einladungen",
@@ -349,21 +363,10 @@ describe("server settings sections", () => {
       "mitglieder",
       "gefahrenzone",
     ]);
-    // The rules need manage_server and a server that knows them (GEL-160).
-    const rules = (permissions: Permission[]) =>
-      serverSettingsSections(
-        { role: "member", permissions, rules: null },
-        undefined,
-      );
-    expect(rules(["manage_server"]).slice(0, 3)).toEqual([
-      "allgemein",
-      "regeln",
-      "emojis",
-    ]);
-    expect(rules(["moderate_members"])).not.toContain("regeln");
     // The template link is the owner's alone (GEL-142).
     expect(sections([], true)).toEqual([
       "allgemein",
+      "regeln",
       "emojis",
       "rollen",
       "einladungen",
@@ -380,6 +383,7 @@ describe("server settings sections", () => {
   it("show in the anchor row, with Rollen where Rechte was", () => {
     expect(anchors(page(["manage_server", "moderate_members"]))).toEqual([
       "Allgemein",
+      "Regeln",
       "Emoji",
       "Rollen",
       "Einladungen",
@@ -1221,6 +1225,8 @@ describe("invites section", () => {
     uses: 2,
     creator_name: "Jonas",
     creator_avatar_url: null,
+    role_ids: [],
+    admits_directly: false,
   };
   /** The list row of that link. */
   const row = (html: string) =>
@@ -1261,8 +1267,6 @@ describe("invites section", () => {
     expect(page(["manage_server"], { join_approval: true })).not.toContain(
       setting,
     );
-    // A v0.29 server has no such setting.
-    expect(page([], { role: "owner" })).not.toContain(setting);
   });
 
   it("speaks English", () => {
@@ -1319,9 +1323,15 @@ describe("server settings Verzeichnis", () => {
     avatar_url: null,
     message: "Ich bin Jonas’ Bruder.",
     created_at,
+    invite: null,
   };
   const owner = (overrides: Partial<ServerDetail> = {}) =>
-    page([], { role: "owner", members: MEMBERS, ...overrides });
+    page([], {
+      role: "owner",
+      members: MEMBERS,
+      description: fixture.listing?.description ?? "",
+      ...overrides,
+    });
   const text = (html: string) =>
     html
       .replace(/<[^>]+>/g, " ")
@@ -1347,6 +1357,7 @@ describe("server settings Verzeichnis", () => {
       );
     expect(sections([], true)).toEqual([
       "allgemein",
+      "regeln",
       "emojis",
       "rollen",
       "einladungen",
@@ -1387,6 +1398,7 @@ describe("server settings Verzeichnis", () => {
   it("shows in the anchor row once the instance answered", () => {
     expect(anchors(owner())).toEqual([
       "Allgemein",
+      "Regeln",
       "Emoji",
       "Rollen",
       "Einladungen",

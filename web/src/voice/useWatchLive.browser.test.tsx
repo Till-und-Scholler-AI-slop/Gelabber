@@ -50,6 +50,9 @@ const server = (permissions: Permission[] = ["join_voice"]) =>
     categories: [],
     roles: [],
     emoji: [],
+    welcome: null,
+    directory_join_mode: null,
+    rules: null,
     members: [member("lena", "Lena"), member("jonas", "Jonas")],
     channels: [
       { id: "sofa", name: "Sofa", kind: "voice" },
