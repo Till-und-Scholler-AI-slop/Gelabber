@@ -7,13 +7,20 @@ export function useMinute(
   moments: readonly number[] = [],
 ): Date {
   const [now, setNow] = useState(() => new Date());
-  const at = now.getTime();
-  const next = Math.min(at + 60_000, ...moments.filter((ms) => ms > at));
   useEffect(() => {
     if (!ticking) return;
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [ticking]);
+  const at = now.getTime();
+  // Later ones come up as the minutes pass.
+  const next = Math.min(...moments.filter((ms) => ms > at));
+  useEffect(() => {
+    const wait = next - Date.now();
+    if (!ticking || wait > 60_000) return;
     const timer = window.setTimeout(
       () => setNow(new Date()),
-      Math.max(0, next - Date.now()),
+      Math.max(0, wait),
     );
     return () => window.clearTimeout(timer);
   }, [ticking, at, next]);
