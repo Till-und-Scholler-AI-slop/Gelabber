@@ -1,0 +1,74 @@
+namespace app.desktop
+
+/// The strips over the content: a new version, and a server that does not fit.
+pub fn draw_notices(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let f = fit(c)
+    if !(f is .Good) && s.unfit_later != c.link.release {
+        b.enter(view.Node { kind: .Row, look: "notice", key: 71 })
+        kit.icon(mut b, "warning", 16)
+        b.words(.Status, "grow", c.t(if f is .AppOld { lang.desktop.APP_OLD } else { lang.desktop.SERVER_OLD }))
+        // The page of an update is known only after a search, so without one this only says it.
+        if f is .AppOld && waiting(s, c) is .Some(n) { offer(s, c, n, mut b) }
+        kit.button(mut b, kit.Button { label: c.t(lang.desktop.LATER), tone: .Bare, small: true }, Msg.UnfitLater)
+        b.leave()
+        return
+    }
+    let .Some(n) = waiting(s, c) else { return }
+    let busy = s.phase is .Loading { .. } | .Restarting
+    if s.later == n.version && !busy { return }
+    b.enter(view.Node { kind: .Row, look: "notice", key: 72 })
+    kit.icon(mut b, "download", 16)
+    b.words(.Status, "grow", state_text(s, c, n))
+    if !busy {
+        offer(s, c, n, mut b)
+        kit.button(mut b, kit.Button { label: c.t(lang.desktop.LATER), tone: .Bare, small: true }, Msg.Later)
+    }
+    b.leave()
+}
+
+/// The button that gets the new version, if there is one for this way of installing.
+fn offer(s: State, c: app.base.Core, n: Newest, mut b: view.Build<Msg>) {
+    let .Some(d) = c.desk else { return }
+    if n.installs { kit.button(mut b, kit.Button { label: c.t(lang.desktop.INSTALL), small: true }, Msg.Install) }
+    else if !(d.setup is .Pacman | .Flatpak) {
+        b.enter(view.Node { kind: .Link, look: "quiet-sm", href: n.page.clone() })
+        b.run(c.t(lang.desktop.DOWNLOAD))
+        b.leave()
+    }
+}
+
+/// Where the update stands, in one or two sentences.
+fn state_text(s: State, c: app.base.Core, n: Newest) -> str {
+    match s.phase {
+        .Loading { percent } => return lang.desktop.loading(c.language, percent)
+        .Restarting => return c.t(lang.desktop.RESTARTING)
+        .Failed { why, .. } => return c.t(why_text(why))
+        .Idle | .Asking => {}
+    }
+    let first = lang.desktop.here(c.language, n.version)
+    let how: Option<lang.Text> = match c.desk {
+        .Some(d) => match d.setup { .Pacman => .Some(lang.desktop.PACMAN), .Flatpak => .Some(lang.desktop.FLATPAK), _ => if n.installs { .Some(lang.desktop.RESTARTS) } else { .None } }
+        .None => .None
+    }
+    if how is .Some(h) { "$first ${c.t(h)}" } else { first }
+}
+
+fn why_text(why: app.base.NoUpdate) -> lang.Text {
+    match why {
+        .Offline => lang.desktop.NO_ANSWER
+        .Refused => lang.desktop.REJECTED
+        .Unreadable => lang.desktop.UNREADABLE
+        .TooLarge => lang.desktop.TOO_LARGE
+        .Forged => lang.desktop.FORGED
+        .NotStored => lang.desktop.NOT_STORED
+    }
+}
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(t) = s.asks else { return }
+    let phone = c.shape is .Phone
+    kit.dialog(mut b, phone, lang.desktop.switch_to(c.language, t.host), Msg.Stay) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.desktop.LINK_ELSEWHERE))
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Stay, kit.Button { label: c.t(lang.desktop.SWITCH), tone: .Main }, Msg.Go)
+    }
+}

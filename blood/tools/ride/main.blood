@@ -1,4 +1,4 @@
-/// usage: tools.ride ADDRESS FOLDER : the scripts FOLDER/stop and FOLDER/start stop and start the server.
+/// usage: tools.ride ADDRESS FOLDER [window] : with `window` in a real window on the screen. The scripts FOLDER/stop and FOLDER/start stop and start the server.
 /// Leaves the state file, the pictures of the window and the downloads there.
 namespace tools.ride
 
@@ -11,6 +11,7 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
     fn browse(href: str) { let _ = try std.sys.write_text("$folder/browser", href) }
     fn reveal(path: str) { let _ = try std.sys.write_text("$folder/revealed", path) }
+    fn order(o: app.base.DeskOrder) {}
 }
 
 bundle Needs = { ui.WindowHost, host.window.System, host.net.Pipes, std.sys.Clock, std.sys.Process, std.sys.Stdio }
@@ -125,7 +126,7 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
 }
 
 /// One run of the program. Answers whether all steps worked.
-fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>) -> bool needs { ui.WindowHost, host.net.Reach, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.net.Reach, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
     let start = std.sys.Clock.now()
     let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: 1280, coarse: false, dark: true, language: "de-DE" }
     let c = host.window.Client.new(at, host.window.read_kept("$folder/state.json"), move b, 800.0, folder)
@@ -140,7 +141,7 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>) -> bool need
             host.window.hang_up(orders, line, bells)
             std.tasks.Task.join_ok(move net)
         }
-        let r = ui.app.Runner.open_headless<ui.app.Main, host.desk.Msg>()
+        let r = if seen { ui.app.Runner.open<ui.app.Main, host.desk.Msg>() } else { ui.app.Runner.open_headless<ui.app.Main, host.desk.Msg>() }
         defer r.close()
         host.desk.fonts(mut r)
         r.set_idle_wait_ms(5)
@@ -172,9 +173,10 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>) -> bool need
 pub fn main() -> u8 {
     provide { ui.WindowHost, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
-        if args.len() != 2 { return 2 }
+        if args.len() < 2 { return 2 }
+        let seen = args.len() > 2 && args[2] == "window"
         let .Some(at) = host.net.Place.read(args[0]) else { return 2 }
-        let ok = try { live(at, args[1], "the desktop program at the real server", first_life())? && live(at, args[1], "the desktop program started again", second_life())? } catch { std.os.Errno { .. } => false }
+        let ok = try { live(at, args[1], "the desktop program at the real server", first_life(), seen)? && live(at, args[1], "the desktop program started again", second_life(), seen)? } catch { std.os.Errno { .. } => false }
         if ok { 0 } else { 1 }
     }
 }

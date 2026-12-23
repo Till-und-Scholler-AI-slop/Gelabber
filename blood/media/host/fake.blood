@@ -20,6 +20,8 @@ pub shareable service World {
     /// The system answers no call that opens or closes something, until `wake`.
     fn hang()
     fn wake()
+    /// Work between two looks at the clock takes this long from now on.
+    fn toil(us: u64)
     /// Handles never closed.
     fn left_open() -> u64
 }
@@ -87,6 +89,8 @@ pub const LIVE_RIGHT: f64 = 1_500.0
 
 priv struct Machine {
     hangs: bool = false
+    toil: u64 = 0
+    worked: u64 = 0
     blocks: u64 = 0
     sounds: Vec<FakeSound> = []
     frames: Vec<FakeFrame> = []
@@ -401,6 +405,13 @@ pub layer Fake: Devices, World {
     fn unplug(sound: u32) { shop.with_mutex { mut m => if (try m.sound(sound)) is .Ok(s) { m.sounds[s].gone = true } } }
     fn starve_encoder(encoder: u32) { shop.with_mutex { mut m => if (try m.encoder(encoder)) is .Ok(e) { m.encoders[e].starve = true } } }
     fn frame_step(frame: u32) -> u32 { shop.with_mutex { mut m => if (try m.frame(frame)) is .Ok(f) { m.frames[f].step } else { 0 } } }
+    fn clock_us() -> u64 {
+        shop.with_mutex { mut m =>
+            m.worked += m.toil
+            m.worked
+        }
+    }
+    fn toil(us: u64) { shop.with_mutex { mut m => m.toil = us } }
     fn left_open() -> u64 {
         shop.with_mutex { mut m =>
             let n: u64 = 0

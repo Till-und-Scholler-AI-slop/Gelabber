@@ -20,7 +20,7 @@ priv fn comes_through(mode: Threshold, levels: [f64]) -> Vec<bool> {
 
 priv fn level_db(db: f64) -> f64 { std.f64.exp(db / 20.0 * std.f64.ln(10.0)) * std.f64.sqrt(3.0) }
 
-test "a click of 20 ms does not open the gate, 30 ms do, and the first block is heard" {
+test "VOX-051 a click of 20 ms does not open the gate, 30 ms do, and the first block is heard" {
     let quiet = level_db(-70.0)
     let loud = level_db(-20.0)
     let click = comes_through(.Fixed(-50.0), [quiet, quiet, loud, loud, quiet, quiet, quiet])
@@ -30,14 +30,14 @@ test "a click of 20 ms does not open the gate, 30 ms do, and the first block is 
     assert !word[3] && word[4]
 }
 
-test "the gate stays open for 250 ms and then closes" {
+test "VOX-051 the gate stays open for 250 ms and then closes" {
     let levels: Vec<f64> = [if i < 5 { level_db(-20.0) } else { level_db(-70.0) } for i in 0u64..60]
     let out = comes_through(.Fixed(-50.0), levels)
     assert out[25] && out[30]
     assert !out[40]
 }
 
-test "between threshold and 3 dB below, the gate neither opens nor closes" {
+test "VOX-051 between threshold and 3 dB below, the gate neither opens nor closes" {
     let between = level_db(-52.0)
     let never = comes_through(.Fixed(-50.0), Vec.filled(40, between))
     assert !never.contains(true)
@@ -45,7 +45,7 @@ test "between threshold and 3 dB below, the gate neither opens nor closes" {
     assert comes_through(.Fixed(-50.0), levels)[79]
 }
 
-test "the automatic threshold follows the noise of the room" (seed: u64) {
+test "VOX-052 the automatic threshold follows the noise of the room" (seed: u64) {
     let noise = -62.0 + (seed % 8).to_f64() * 2.0
     // Half a minute of noise alone: the floor finds it, and the gate stays closed.
     let levels: Vec<f64> = [level_db(if i >= 3000 && i < 3050 { noise + 25.0 } else { noise }) for i in 0u64..3100]
@@ -54,7 +54,7 @@ test "the automatic threshold follows the noise of the room" (seed: u64) {
     assert out[3010]
 }
 
-test "with a noise filter the automatic gate needs a likely voice" {
+test "VOX-052 with a noise filter the automatic gate needs a likely voice" {
     let rng = std.rand.seeded(3)
     for (likely, expect) in [(0.3f32, false), (0.9, true)] {
         let g = Gate.new(.Automatic)

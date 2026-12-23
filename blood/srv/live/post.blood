@@ -1,0 +1,86 @@
+/// Mail that has to go out. A command writes it into a table, so it is sent exactly when the command
+/// stays, and also after a restart. `srv.app` sends it.
+namespace srv.live
+
+/// Who gets a mail.
+@derive(Eq, Show)
+pub enum Recipient {
+    /// The address and language of the account at the time of sending.
+    Person(model.Id<model.User>)
+    Address { address: str, language: model.Language }
+}
+
+/// Mails wait this long after each failure. After the last one they are given up.
+priv const PAUSES_MS: [i64; 6] = [60_000, 300_000, 1_800_000, 7_200_000, 21_600_000, 43_200_000]
+
+/// A mail in the table. `link` names what it carries, for a subject that wants to know when it arrived.
+@derive(Eq, Show, sql.Row)
+pub struct Posted {
+    id: model.Id<Posted>
+    user: Option<model.Id<model.User>>
+    address: str
+    language: str
+    title_de: str
+    title_en: str
+    body_de: str
+    body_en: str
+    reply_to: str
+    link: i64
+    tries: i64
+}
+
+/// Puts a mail into the outgoing post. Without a mail server nothing happens; ask `sends_mail` where
+/// that makes a difference to people.
+pub fn World.mail(mut w: World, to: Recipient, letter: lang.Letter) needs { sql.Db, std.sys.Clock } fails { sql.Error } { w.mail_with(to, letter, "", 0)? }
+
+/// `reply_to` is empty when answers go nowhere, `link` as in `Posted`.
+pub fn World.mail_with(mut w: World, to: Recipient, letter: lang.Letter, reply_to: str, link: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !w.sends_mail() { return }
+    let (user, address, language): (Option<model.Id<model.User>>, str, str) = match to {
+        .Person(id) => (.Some(id), "", "")
+        .Address { address, language } => (.None, address.clone(), language.code())
+    }
+    let id: model.Id<Posted> = w.new_id()
+    let _ = sql"INSERT INTO mails(id, user, address, language, title_de, title_en, body_de, body_en, reply_to, link, tries, next_ms) VALUES($id, $user, $address, $language, ${letter.title.de}, ${letter.title.en}, ${letter.body.de}, ${letter.body.en}, $reply_to, $link, 0, ${now_ms()})".exec()?
+    w.mail_at = 0
+}
+
+pub fn World.sends_mail(w: World) -> bool { w.settings.mail is .Some(_) }
+
+/// The name of the instance in a mail.
+pub fn Settings.instance(s: Settings) -> str { s.public.replace("https://", "").replace("http://", "") }
+
+/// Mails whose time has come and that nobody is sending.
+pub fn World.mails_due(mut w: World, most: i64) -> Vec<Posted> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_ms()
+    if !w.sends_mail() || w.mail_at > now { return [] }
+    let out: Vec<Posted> = []
+    for p in sql"SELECT id, user, address, language, title_de, title_en, body_de, body_en, reply_to, link, tries FROM mails WHERE next_ms <= $now ORDER BY next_ms LIMIT ${most + w.mailing.len().to_i64()}".query_as<Posted>()? {
+        if !w.mailing.contains(p.id) { out.push(p.clone()) }
+    }
+    if out.is_empty() { w.mail_at = now + MINUTE_MS }
+    out
+}
+
+/// Somebody sends it now.
+pub fn World.mail_taken(mut w: World, id: model.Id<Posted>) { let _ = w.mailing.insert(id) }
+
+/// Nobody does any more, and it is tried again.
+pub fn World.mail_left(mut w: World, id: model.Id<Posted>) { let _ = w.mailing.remove(id) }
+
+/// It is with the mail server, or there is no use in trying again.
+pub fn World.mail_done(mut w: World, id: model.Id<Posted>) needs { sql.Db } fails { sql.Error } {
+    w.mail_left(id)
+    let _ = sql"DELETE FROM mails WHERE id = $id".exec()?
+}
+
+pub fn World.mail_failed(mut w: World, p: Posted, again: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let over = !again || p.tries >= PAUSES_MS.len().to_i64()
+    w.mail_broke_ms = .Some(now_ms())
+    w.meters.count("gelabber_mail_failed_total{given_up=\"${if over { "yes" } else { "no" }}\"}")
+    w.note(.Warn, "a mail was not sent", [("mail", "${p.id.n}"), ("tries", "${p.tries + 1}")].to_vec())
+    if over { return w.mail_done(p.id)? }
+    w.mail_left(p.id)
+    let next = now_ms() + PAUSES_MS[p.tries.to_u64()]
+    let _ = sql"UPDATE mails SET tries = ${p.tries + 1}, next_ms = $next WHERE id = ${p.id}".exec()?
+}

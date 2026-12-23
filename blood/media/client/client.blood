@@ -19,6 +19,7 @@ pub linear struct Client {
     /// Last packets of connections that ended.
     priv last: Vec<(media.wire.Lane, std.bytes.Bytes)>
     priv events: Vec<call.Event>
+    priv loads: Vec<call.Model>
     priv trouble: Option<media.host.Trouble>
 }
 
@@ -28,7 +29,7 @@ pub fn Client.join(j: model.Call.Join, move address: Address, now_ns: u64) -> Cl
     errdefer tls.close()
     Client {
         engine: call.Engine.open(j.ticket, us(now_ns))?, desk: Desk.new(), tls: move tls, address: move address
-        cables: Vec.new_linear<Cable>(), last: [], events: [], trouble: .None
+        cables: Vec.new_linear<Cable>(), last: [], events: [], loads: [], trouble: .None
     }
 }
 
@@ -70,6 +71,9 @@ pub fn Client.picture(c: Client, seat: u16, source: media.wire.Source) -> Option
 /// What the last `tick` put on the screen.
 pub fn Client.shown(c: Client) -> Vec<Shown> { c.desk.shown.clone() }
 pub fn Client.events(mut c: Client) -> Vec<call.Event> { std.mem.take(mut c.events) }
+
+/// The models that the host has to hand to `engine.loaded`.
+pub fn Client.loads(mut c: Client) -> Vec<call.Model> { std.mem.take(mut c.loads) }
 
 // ---- packets ----
 
@@ -171,6 +175,7 @@ priv fn Client.obey(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native
                 let data = object.view_of()[media.wire.PICTURE_HEADER_LEN..object.len()]
                 if !c.desk.decode(seat, source, fresh, codec, time_us.to_i64(), show_at, data) { c.engine.broke(seat, source, us(now_ns)) }
             }
+            .Load { model } => c.loads.push(model)
             .Blank { seat, source } => c.desk.blank(seat, source)
             .Tell(event) => {
                 // The server ended what is not allowed any more; the devices have to go dark too.

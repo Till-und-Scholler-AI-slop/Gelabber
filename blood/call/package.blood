@@ -4,6 +4,8 @@
 Package {
     name: "call"
     caps: [.Clock]
+    // Its tests read the models of the noise filters.
+    test_caps: [.Fs]
     // Its tests wire the real Opus, which needs the capability but no symbol of its own.
     ffi: Ffi { symbols: [] }
     deps: [

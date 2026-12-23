@@ -22,6 +22,10 @@ pub struct Fake {
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
     refuse: Option<model.Refusal> = .None
+    /// The version this server says it has.
+    release: str = ""
+    /// What the desktop program was asked for. A test takes them out.
+    orders: Vec<app.base.DeskOrder> = []
     /// Commands in the order they came, also the repeated ones.
     asked: Vec<model.Command> = []
     /// What the client asked of its host and nobody carries out here.
@@ -40,7 +44,7 @@ pub struct Fake {
 
 const SESSION: str = "fake"
 
-pub fn Fake.new(now_ms: i64) -> Fake { Fake { now_ms } }
+pub fn Fake.new(now_ms: i64) -> Fake { Fake { now_ms, release: model.RELEASE.clone() } }
 
 pub fn Fake.id(mut f: Fake) -> i64 {
     f.next += 1
@@ -176,6 +180,7 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
             f.timers.retain { t => t.tag != tag }
             f.timers.push(Timer { tag: tag.clone(), at_ms: f.now_ms + ms })
         }
+        .Desk(o) => f.orders.push(o.clone())
         .Upload { tag, file, path } => f.upload(tag, file, path)
         _ => f.done.push(x.clone())
     }
@@ -279,7 +284,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
         for id in f.members[i].people { if id != me { people.push(f.user(id)) } }
     }
-    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, start: model.Start {
+    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members }
     } })
 }
@@ -350,6 +355,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             .Done
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
+        .File(c) => .File(f.file_act(c)?)
     }
 }
 

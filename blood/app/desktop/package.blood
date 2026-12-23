@@ -1,0 +1,12 @@
+/// What the client does because it runs as a program of its own: the tray, new versions, the start with
+/// the system and links from outside. In a browser it stays silent, except that it offers the program.
+Package {
+    name: "app.desktop"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

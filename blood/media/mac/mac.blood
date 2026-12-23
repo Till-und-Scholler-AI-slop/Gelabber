@@ -54,6 +54,7 @@ pub shareable extern service Native {
     priv fn capture_sound(id: u32, mut stereo: [f32]) -> i32 = "gab_capture_sound"
     priv fn capture_stats(id: u32, mut s: RawCaptureStats) -> i32 = "gab_capture_get_stats"
     priv fn capture_close(id: u32) -> i32 = "gab_capture_close"
+    priv fn clock_us() -> u64 = "gab_clock_us"
 }
 
 priv const TIMEOUT: i32 = -7
@@ -236,4 +237,6 @@ pub layer Mac: media.host.Devices needs { Native } {
         media.host.CaptureStats { delivered: s.delivered, idle: s.idle, replaced: s.replaced, sound_samples: s.sound_samples, stopped_with: s.stopped_with }
     }
     fn capture_close(screen: u32) { let _ = Native.capture_close(screen) }
+
+    fn clock_us() -> u64 { Native.clock_us() }
 }

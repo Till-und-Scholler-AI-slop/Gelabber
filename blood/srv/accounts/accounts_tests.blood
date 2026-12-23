@@ -13,7 +13,7 @@ priv fn send(mut s: srv.live.Stage, path: str, token: str, body: str) -> Got nee
         }?
         match got {
             .Some(.Json { status, body, cookie }) => return Got { status, body: body.clone(), cookie: cookie ?? "" }
-            .Some(.Later(job)) => done = .Some(jobs.run(job, 64))
+            .Some(.Later(job)) => done = .Some(jobs.alone(job))
             _ => fail .Missing
         }
     }
@@ -131,7 +131,7 @@ test "a new password ends every other sign-in, and the wrong old one changes not
             let cmd = model.Account.Command.ChangePassword { old: old.clone(), new: "new horse 1" }
             let asked = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, me, cmd.clone())? }?
             let .Later(job) = asked else { assert false }
-            let done = jobs.run(job, 64)
+            let done = jobs.alone(job)
             let got: Option<srv.live.Answer> = try s.world.act<srv.live.Answer>(.Some(done)) { mut w => handle(mut w, me, cmd.clone())? }
             assert (got == .Some(.Yes(.Done))) == fine
             assert (who(s.world, there)? is .Some(_)) == !fine

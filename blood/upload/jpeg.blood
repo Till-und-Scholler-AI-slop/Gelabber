@@ -1,0 +1,160 @@
+/// JPEG and WebP without what their maker hid in them. The picture itself is copied byte for byte.
+namespace upload
+
+/// A piece of a JPEG from its mark to the next one, with the picture data that follows a scan.
+@derive(Copy)
+priv struct Seg { mark: u64, from: u64, body: u64, end: u64, to: u64 }
+
+/// The pieces up to the end of the main picture. Phones write a second picture or a film behind it.
+priv fn segments(b: [u8]) -> Vec<Seg> fails { Odd } {
+    if big(b, 0, 2)? != 0xFFD8 { fail Odd {} }
+    let out: Vec<Seg> = []
+    let at: u64 = 2
+    while true {
+        let from = at
+        if byte(b, at)? != 0xFF { fail Odd {} }
+        while byte(b, at)? == 0xFF { at += 1 }
+        let mark = byte(b, at)?
+        at += 1
+        if mark == 0xD9 {
+            out.push(Seg { mark, from, body: at, end: at, to: at })
+            return out
+        }
+        if mark == 0x01 || (mark >= 0xD0 && mark <= 0xD7) { continue }
+        if mark == 0 || mark == 0xD8 { fail Odd {} }
+        let n = big(b, at, 2)?
+        if n < 2 { fail Odd {} }
+        let _ = part(b, at, n)?
+        let body = at + 2
+        at += n
+        let end = at
+        if mark == 0xDA { at = scan_end(b, at) }
+        out.push(Seg { mark, from, body, end, to: at })
+        // An upload that was cut off still shows its upper part.
+        if mark == 0xDA && at == b.len() { return out }
+    }
+    out
+}
+
+/// Where the data of a scan ends: at a mark that is not part of it, or with the file.
+priv fn scan_end(b: [u8], start: u64) -> u64 {
+    let at = start
+    while at + 1 < b.len() {
+        if b[at] != 0xFF {
+            at += 1
+            continue
+        }
+        let next = b[at + 1]
+        if next == 0xFF {
+            at += 1
+            continue
+        }
+        if next != 0 && !(next >= 0xD0 && next <= 0xD7) { return at }
+        at += 2
+    }
+    b.len()
+}
+
+priv const EXIF: str = "Exif\0\0"
+priv const PROFILE: str = "ICC_PROFILE\0"
+
+priv fn jpeg_turn(b: [u8]) -> u64 {
+    let got: Option<Vec<Seg>> = try segments(b)
+    for s in got ?? [] { if s.mark == 0xE1 && is_at(b, s.body, EXIF) { return turn_of(b[s.body + 6..s.end]) } }
+    1
+}
+
+/// Which application pieces say how to read the colours. All others go.
+priv fn draws(b: [u8], s: Seg) -> bool {
+    match s.mark {
+        0xE0 => is_at(b, s.body, "JFIF\0") || is_at(b, s.body, "JFXX\0")
+        0xE2 => is_at(b, s.body, PROFILE)
+        0xEE => is_at(b, s.body, "Adobe")
+        0xFE => false
+        _ => s.mark < 0xE0 || s.mark > 0xEF
+    }
+}
+
+priv fn clean_jpeg(b: [u8]) -> Vec<u8> fails { Odd } {
+    let all = segments(b)?
+    let turn = jpeg_turn(b)
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    out.push_u16_be(0xFFD8)
+    if turn != 1 {
+        out.push_u16_be(0xFFE1)
+        out.push_u16_be((2 + 6 + TURN_LEN).to_u16())
+        out.push_str(EXIF)
+        push_turn(mut out, turn)
+    }
+    for s in all { if draws(b, s) { out.push_bytes(b[s.from..s.to]) } }
+    if all.is_empty() || all[all.len() - 1].mark != 0xD9 { out.push_u16_be(0xFFD9) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The colour profile as whole pieces, to put into a smaller version of the same picture.
+priv fn profile_of(b: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let got: Option<Vec<Seg>> = try segments(b)
+    for s in got ?? [] { if s.mark == 0xE2 && is_at(b, s.body, PROFILE) { out.push_bytes(b[s.from..s.to]) } }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// A named piece of a PNG or a WebP.
+@derive(Copy)
+priv struct Chunk { name: u64, body: u64, end: u64, to: u64 }
+
+priv const WEBP_DRAWS: str = "VP8XVP8 VP8LALPHANIMANMFICCP"
+
+priv fn webp_chunks(b: [u8]) -> Vec<Chunk> fails { Odd } {
+    if !is_at(b, 0, "RIFF") || !is_at(b, 8, "WEBP") { fail Odd {} }
+    let last = std.num.min(b.len(), 8 + little(b, 4, 4)?)
+    let out: Vec<Chunk> = []
+    let at: u64 = 12
+    while at + 8 <= last {
+        let n = little(b, at + 4, 4)?
+        let _ = part(b, at + 8, n)?
+        let to = at + 8 + n + (n & 1)
+        out.push(Chunk { name: at, body: at + 8, end: at + 8 + n, to: std.num.min(to, b.len()) })
+        at = to
+    }
+    if out.is_empty() { fail Odd {} }
+    out
+}
+
+priv fn webp_turn(b: [u8]) -> u64 {
+    let got: Option<Vec<Chunk>> = try webp_chunks(b)
+    for c in got ?? [] { if is_at(b, c.name, "EXIF") { return turn_of(b[c.body..c.end]) } }
+    1
+}
+
+/// Bits of the first byte of `VP8X`, which says what else the file holds.
+priv const WEBP_HAS_XMP: u8 = 4
+priv const WEBP_HAS_EXIF: u8 = 8
+priv const WEBP_MOVES: u8 = 2
+
+priv fn clean_webp(b: [u8]) -> Vec<u8> fails { Odd } {
+    let all = webp_chunks(b)?
+    let turn = webp_turn(b)
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    out.push_str("RIFF\0\0\0\0WEBP")
+    for c in all {
+        if !is_one_of(b, c.name, WEBP_DRAWS) { continue }
+        let at = out.len()
+        out.push_bytes(b[c.name..c.to])
+        if (out.len() - at) % 2 == 1 { out.push_byte(0) }
+        if is_at(b, c.name, "VP8X") && c.end > c.body + 1 {
+            let has = b[c.body] & ~(WEBP_HAS_XMP | WEBP_HAS_EXIF)
+            let now: u8 = if turn != 1 { has | WEBP_HAS_EXIF } else { has }
+            out.put_u16_le(at + 8, now.to_u16() | (b[c.body + 1].to_u16() << 8))
+        }
+    }
+    if turn != 1 {
+        out.push_str("EXIF")
+        out.push_u32_le(TURN_LEN.to_u32())
+        push_turn(mut out, turn)
+    }
+    out.put_u32_le(4, (out.len() - 8).to_u32())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn webp_moves(b: [u8]) -> bool { is_at(b, 12, "VP8X") && b.len() > 20 && (b[20] & WEBP_MOVES) != 0 }

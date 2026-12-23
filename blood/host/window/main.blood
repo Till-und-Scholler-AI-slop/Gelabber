@@ -10,6 +10,7 @@ layer System.Live(window: u64, file: str): System needs { ui.WindowHost, ui.desk
     fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
     fn browse(href: str) { let _ = try ui.desktop.open_url(href) }
     fn reveal(path: str) { let _ = try ui.desktop.reveal_file(path) }
+    fn order(o: app.base.DeskOrder) {}
 }
 
 /// The folder that only this person can read, because the session lies in it.

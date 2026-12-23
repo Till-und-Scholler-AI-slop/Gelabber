@@ -1,0 +1,54 @@
+/// The fake server's side of files.
+namespace app.fake
+
+fn Fake.file_act(mut f: Fake, c: model.File.Command) -> model.File.Reply fails { model.Refusal } {
+    match c {
+        .Rename { id, name } => {
+            let old = f.file(id)?
+            .File(f.keep_file(model.File { name: model.File.renamed(old.name, name)?, ..old.clone() }))
+        }
+        .Describe { id, alt } => .File(f.keep_file(model.File { alt: model.File.clean_alt(alt)?, ..f.file(id)? }))
+        .Cover { id, spoiler } => .File(f.keep_file(model.File { spoiler, ..f.file(id)? }))
+        .Shared { room, kind, before } => f.shared(room, kind, before ?? std.i64.MAX)
+        .Allowance => .Allowance(model.File.Allowance { file_most: 26_214_400, message_most: 104_857_600, used: 212_000_000, most: .Some(1_073_741_824), until_ms: (f.now_ms / 86_400_000 + 1) * 86_400_000 })
+    }
+}
+
+fn Fake.file(f: Fake, id: model.Id<model.File>) -> model.File fails { model.Refusal } {
+    for x in f.files { if x.id == id { return x.clone() } }
+    for m in f.messages { for x in m.files { if x.id == id { return x.clone() } } }
+    fail .Missing
+}
+
+/// Changes a file wherever it is, and tells who sees its message.
+fn Fake.keep_file(mut f: Fake, file: model.File) -> model.File {
+    for x in mut f.files { if x.id == file.id { x = file.clone() } }
+    let told: Vec<model.Event> = []
+    for m in mut f.messages {
+        for x in mut m.files {
+            if x.id == file.id {
+                x = file.clone()
+                told.push(.File(.Changed { room: m.room, message: m.id, file: file.clone() }))
+            }
+        }
+    }
+    for e in told { f.tell(e.clone()) }
+    file.clone()
+}
+
+fn Fake.shared(f: Fake, room: model.Id<model.Room>, kind: model.File.Kind, before: i64) -> model.File.Reply {
+    let out: Vec<model.File.Shared> = []
+    for i in 0..f.messages.len() {
+        let m = f.messages[f.messages.len() - 1 - i].clone()
+        if m.room != room { continue }
+        for n in 0..m.files.len() {
+            let x = m.files[n].clone()
+            let at = m.id.n * 16 + 15 - n.to_i64()
+            if at >= before || (x.width > 0 && x.voice.is_none()) != (kind is .Pictures) { continue }
+            out.push(model.File.Shared { file: x, message: m.id, author: m.author, made_ms: m.made_ms, at })
+        }
+    }
+    let more = out.len() > model.SHARED_PAGE.to_u64()
+    out.truncate(model.SHARED_PAGE.to_u64())
+    .Shared { files: out, people: [], more }
+}
