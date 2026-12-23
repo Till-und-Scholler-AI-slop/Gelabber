@@ -1,0 +1,61 @@
+namespace store
+
+priv fn count(table: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM ${sql.ident(table)}".scalar<i64>()?
+}
+
+/// The step that `bring_up` objects to, or 0.
+priv fn refused_step(move t: Tables) -> u64 needs { sql.Db } fails { sql.Error } {
+    bring_up([move t]) catch { Mismatch { step, .. } => return step, _ => ? }
+    0
+}
+
+test "each subject counts its own steps, and a step runs once" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, Single } {
+        prepare()?
+        let a = Tables { subject: "a", steps: ["CREATE TABLE a(n INTEGER); INSERT INTO a VALUES(1);"] }
+        bring_up([a.clone()])?
+        let b = Tables { subject: "b", steps: ["CREATE TABLE b(n INTEGER)"] }
+        a.steps.push("INSERT INTO a VALUES(2)")
+        bring_up([b.clone(), a.clone()])?
+        bring_up([b.clone(), a.clone()])?
+        assert count("a")? == 2
+        assert count("b")? == 0
+    }
+}
+
+test "a changed step and a database of a newer version are refused" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, Single } {
+        bring_up([Tables { subject: "a", steps: ["CREATE TABLE a(n INTEGER)", "INSERT INTO a VALUES(1)"] }])?
+        assert refused_step(Tables { subject: "a", steps: ["CREATE TABLE a(n INTEGER)", "INSERT INTO a VALUES(7)"] })? == 2
+        assert refused_step(Tables { subject: "a", steps: ["CREATE TABLE a(n INTEGER)"] })? == 2
+    }
+}
+
+test "a step that fails halfway leaves nothing behind" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, Single } {
+        let broken: Option<()> = try bring_up([Tables { subject: "a", steps: ["CREATE TABLE a(n INTEGER); INSERT INTO nowhere VALUES(1)"] }])
+        assert broken is .None
+        bring_up([Tables { subject: "a", steps: ["CREATE TABLE a(n INTEGER)"] }])?
+        assert count("a")? == 0
+    }
+}
+
+struct No {}
+
+priv fn add_and_fail() needs { sql.Db } fails { sql.Error, No } {
+    let _ = sql"INSERT INTO a VALUES(1)".exec()?
+    fail No {}
+}
+
+test "work that fails writes nothing" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, Single } {
+        prepare()?
+        bring_up([Tables { subject: "a", steps: ["CREATE TABLE a(n INTEGER)"] }])?
+        let got: Option<()> = try whole<()>() { => add_and_fail()? }
+        assert got is .None
+        assert count("a")? == 0
+        whole<()>() { => let _ = sql"INSERT INTO a VALUES(1)".exec()? }?
+        assert count("a")? == 1
+    }
+}

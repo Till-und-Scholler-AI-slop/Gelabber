@@ -1,0 +1,54 @@
+namespace jobs
+
+test "a password hash is the text other programs read, and only its password fits" {
+    let h = hash_password("correct horse", b"0123456789abcdef", MEMORY_KIB)
+    assert h.starts_with("$$argon2id$$v=19$$m=19456,t=2,p=1$$MDEyMzQ1Njc4OWFiY2RlZg$$")
+    assert check_password("correct horse", h)
+    assert !check_password("wrong horse", h)
+    assert !check_password("correct horse", "")
+    assert !check_password("correct horse", "$$argon2id$$v=19$$m,t,p$$x$$y")
+}
+
+test "nobody's password has the cost of a real one" {
+    assert NOBODY.split("$$")[3] == hash_password("x", b"0123456789abcdef", MEMORY_KIB).split("$$")[3]
+    assert !check_password("x", NOBODY)
+}
+
+/// The smallest valid picture: a GIF of 3 by 2.
+priv const GIF: str = "47494638396103000200800000ffffff0000002c00000000030002000002028451003b"
+
+priv fn gif() -> Vec<u8> fails { std.Malformed } { std.enc.hex_decode_vec(GIF)? }
+
+test "a file whose content is not what it claims to be is refused" {
+    assert look(gif()?, "image/gif")? == Look { mime: "image/gif", width: 3, height: 2 }
+    let fake = try look("<html>", "image/png")
+    assert fake.err() == .Some(no(.Wrong))
+    let cut = try look(gif()?[0..8], "image/gif")
+    assert cut.err() == .Some(no(.Wrong))
+    // A GIF names its size in two bytes each, so 16,385 by 2 is one changed number.
+    let wide = gif()?
+    wide[6] = 1
+    wide[7] = 64
+    let too_wide = try look(wide, "image/gif")
+    assert too_wide.err() == .Some(no(.Long))
+    // 65,535 by 65,535.
+    for i in 6..10 { wide[i] = 255 }
+    let huge = try look(wide, "image/gif")
+    assert huge.err() == .Some(no(.Long))
+    for (bytes, claimed) in [("<html><script>", "text/html"), ("<svg xmlns=\"x\"/>", "image/svg+xml"), ("<?xml?>", "text/xml"), ("anything", "")] {
+        assert look(bytes, claimed)?.mime == "application/octet-stream"
+    }
+}
+
+test "an upload gets its name once it is whole" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/files")?
+        std.sys.Fs.write("/files/7.part", gif()?)?
+        let kept = run(.Keep { part: "/files/7.part", path: "/files/7", claimed: "image/gif" }, 64)
+        assert kept == .Kept(Look { mime: "image/gif", width: 3, height: 2 })
+        assert std.sys.Fs.read("/files/7")? == gif()?
+        assert !std.sys.Fs.exists("/files/7.part")?
+        let gone = run(.Keep { part: "/files/8.part", path: "/files/8", claimed: "" }, 64)
+        assert gone == .Refused(.Broken)
+    }
+}

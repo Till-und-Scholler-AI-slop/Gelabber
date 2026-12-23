@@ -1,6 +1,6 @@
-/// Deterministic sans-I/O RFC 9114 / 9204 / 9297 tests for `http.h3.Connection`,
+/// Deterministic sans-I/O RFC 9114 / 9204 / 9297 tests for `h3.Connection`,
 /// plus live loopback UDP IPv4/IPv6 `Client` <-> `Server` integration tests.
-namespace http.h3
+namespace h3
 
 /// Test-only ECDSA P-256 CA certificate (CN=Blood QUIC Test CA, valid for localhost / 127.0.0.1 / ::1).
 priv const TEST_CA_PEM: str = """

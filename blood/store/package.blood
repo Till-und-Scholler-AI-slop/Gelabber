@@ -1,0 +1,9 @@
+/// The database: tables that grow step by step, uploads, one-time keys and the backup.
+Package {
+    name: "store"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

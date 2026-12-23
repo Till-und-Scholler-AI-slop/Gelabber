@@ -29,7 +29,11 @@ pub struct Account.Register { email: str, password: str, name: str, username: st
 pub struct Account.SignIn { email: str, password: str }
 
 @derive(Eq, Show, std.Json)
-pub enum Account.Command { Rename { name: str } }
+pub enum Account.Command {
+    Rename { name: str }
+    /// Ends every other sign-in of the account.
+    ChangePassword { old: str, new: str }
+}
 
 @derive(Eq, Show, std.Json)
 pub enum Account.Event { Changed(User) }

@@ -1,6 +1,6 @@
-# http.h3
+# h3
 
-Pure-Blood HTTP/3 (RFC 9114), QPACK header compression (RFC 9204), and HTTP/3 Datagrams (RFC 9297) client and server (`namespace http.h3`) layered cleanly over `pkg/quic`.
+Pure-Blood HTTP/3 (RFC 9114), QPACK header compression (RFC 9204), and HTTP/3 Datagrams (RFC 9297) client and server (`namespace h3`) layered cleanly over `pkg/quic`.
 
 All HTTP/3 framing, QPACK encoding/decoding (99-entry static table, dynamic table with FIFO eviction and blocked-stream tracking, RFC 7541 Appendix B Huffman codec), header/message validation, and protocol state transitions are implemented in pure Blood with zero `std.Unsafe`; QUIC v1 transport and TLS 1.3 delegate to `pkg/quic`.
 

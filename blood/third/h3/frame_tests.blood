@@ -1,5 +1,5 @@
 /// RFC 9114 §7 framing, settings, GOAWAY, datagram, and header validation tests.
-namespace http.h3
+namespace h3
 
 test "frame header and DATA/HEADERS round-trip across varint boundaries" {
     let buf = std.bytes.Bytes.new()

@@ -1,0 +1,26 @@
+/// The newest part of a list that never ends.
+namespace srv.live
+
+/// Entries count from 0. At least the newest `most` are there, at most twice as many.
+pub struct Tail<T> { priv most: u64, priv base: u64, priv old: Vec<T>, priv new: Vec<T> }
+
+pub fn Tail.new<T>(most: u64) -> Tail<T> { Tail<T> { most, base: 0, old: [], new: [] } }
+
+/// The number the next entry gets.
+pub fn Tail.end<T>(t: Tail<T>) -> u64 { t.base + t.old.len() + t.new.len() }
+
+pub fn Tail.push<T: std.Storable>(mut t: Tail<T>, move x: T) {
+    if t.new.len() == t.most {
+        t.base += t.old.len()
+        t.old = std.mem.replace(mut t.new, [])
+    }
+    t.new.push(move x)
+}
+
+/// None for what is forgotten or not there yet.
+pub fn Tail.get<T: std.Clone>(t: Tail<T>, n: u64) -> Option<T> {
+    if n < t.base { return .None }
+    let i = n - t.base
+    if i < t.old.len() { return .Some(t.old[i].clone()) }
+    t.new.get_cloned(i - t.old.len())
+}

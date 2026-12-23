@@ -1,0 +1,89 @@
+/// HTTP as a subject sees it: no socket, no header names.
+namespace srv.live
+
+@derive(Copy, Eq, Show)
+pub enum Method { Get, Post, Put, Delete, Other }
+
+/// `path` and `query` are as they were sent; `asked` reads one value of the query.
+@derive(Eq, Show)
+pub struct Request {
+    method: Method
+    path: str
+    query: str = ""
+    /// The session cookie.
+    token: str = ""
+    kind: str = ""
+    length: u64 = 0
+    body: str = ""
+    /// The upload that lies under this id in the folder of the uploads, still as a part.
+    stored: Option<model.Id<model.File>> = .None
+}
+
+/// What to do with a body, decided from the head alone. So nobody sends a large file in vain.
+@derive(Eq, Show)
+pub enum Plan {
+    Read { most: u64 }
+    Store { id: model.Id<model.File>, most: u64 }
+}
+
+@derive(Eq, Show)
+pub enum Response {
+    /// `cookie` replaces the session cookie; an empty one ends it.
+    Json { status: u16, body: str, cookie: Option<str> = .None }
+    File(model.File)
+    /// As in `Answer`.
+    Later(jobs.Job)
+}
+
+pub fn Request.asked(r: Request, name: str) -> Option<str> {
+    for part in r.query.split("&") {
+        if !part.starts_with("$name=") { continue }
+        let out = ""
+        std.enc.push_percent_decode_form_lossy(mut out, part[name.len() + 1..])
+        return .Some(out)
+    }
+    .None
+}
+
+/// Where an upload lies, while it arrives and afterwards.
+pub fn Settings.part_path(s: Settings, id: model.Id<model.File>) -> str { "${s.files}/${id.n}.part" }
+pub fn Settings.file_path(s: Settings, id: model.Id<model.File>) -> str { "${s.files}/${id.n}" }
+
+/// Only a browser on the operator's own computer may use plain HTTP.
+pub fn Settings.is_local(s: Settings) -> bool {
+    let .Some(host) = plain_host(s.public) else { return false }
+    is_loopback(host)
+}
+
+/// The host of a plain `http` address, without the port.
+priv fn plain_host(address: str) -> Option<str> {
+    if !address.starts_with("http://") { return .None }
+    let host = address[7..].clone()
+    let end = host.find_from(":", host.find("]") ?? 0) ?? host.len()
+    .Some(host[..end].clone())
+}
+
+priv fn is_loopback(host: str) -> bool { host == "localhost" || host == "127.0.0.1" || host == "[::1]" }
+
+/// Whether a changing request or a live connection may come from a page at `origin`. Browsers
+/// always say it; programs do not, and they do not send somebody else's cookie either.
+pub fn Settings.trusts(s: Settings, origin: str) -> bool {
+    if origin.is_empty() || origin == s.public { return true }
+    // `localhost` and `127.0.0.1` are the same computer, the port has to be right.
+    if !s.is_local() { return false }
+    let .Some(host) = plain_host(origin) else { return false }
+    let own = plain_host(s.public) ?? ""
+    is_loopback(host) && origin[7 + host.len()..] == s.public[7 + own.len()..]
+}
+
+pub fn status_of(r: model.Refusal) -> u16 {
+    match r {
+        .SignedOut | .Bad { why: .Wrong, .. } => 401
+        .Disabled { .. } | .Forbidden => 403
+        .Missing => 404
+        .Bad { why: .Taken, .. } => 409
+        .Bad { .. } => 422
+        .TooOften { .. } => 429
+        .Broken => 500
+    }
+}

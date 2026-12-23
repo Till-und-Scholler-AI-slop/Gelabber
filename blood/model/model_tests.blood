@@ -70,3 +70,10 @@ test "a message is trimmed, has one kind of line break, and is never empty" {
     let many = try Message.clean("a", 11)
     assert many.err() == .Some(Refusal.Bad { field: .Files, why: .Long })
 }
+
+test "a text channel is written small and with dashes, a voice channel as typed" {
+    assert (Room.clean_name(.Text, "  #Über_uns  -- Alle ")?) == "über-uns-alle"
+    assert (Room.clean_name(.Voice, " Living  room ")?) == "Living  room"
+    let empty = try Room.clean_name(.Forum, "#--_")
+    assert empty.err() == .Some(Refusal.Bad { field: .Name, why: .Empty })
+}

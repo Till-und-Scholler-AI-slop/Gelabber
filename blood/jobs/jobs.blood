@@ -1,0 +1,76 @@
+/// Work that must not run on the event loop. A job is plain data and its result too; it reaches
+/// neither the database nor a connection.
+namespace jobs
+
+@derive(Eq, Show)
+pub enum Job {
+    Hash { password: str, salt: Vec<u8> }
+    Check { password: str, stored: str }
+    /// Hashes `new` if `old` is right.
+    Rehash { old: str, stored: str, new: str, salt: Vec<u8> }
+    /// Looks into an upload and moves it from `part` to `path`.
+    Keep { part: str, path: str, claimed: str }
+}
+
+/// `Checked` and `Rehashed` name the hash they compared with, because it can change meanwhile.
+@derive(Eq, Show)
+pub enum Done {
+    Hashed(str)
+    Checked { stored: str, right: bool }
+    Rehashed { stored: str, hash: Option<str> }
+    Kept(Look)
+    Refused(model.Refusal)
+}
+
+/// `memory_kib` is what a new password hash costs.
+pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs } {
+    match job {
+        .Hash { password, salt } => .Hashed(hash_password(password, salt, memory_kib))
+        .Check { password, stored } => .Checked { stored: stored.clone(), right: check_password(password, stored) }
+        .Rehash { old, stored, new, salt } => {
+            let hash: Option<str> = if check_password(old, stored) { .Some(hash_password(new, salt, memory_kib)) } else { .None }
+            .Rehashed { stored: stored.clone(), hash }
+        }
+        .Keep { part, path, claimed } => {
+            let got = try keep(part, path, claimed)
+            match got {
+                .Ok(look) => .Kept(look)
+                .Err(no) => .Refused(no)
+            }
+        }
+    }
+}
+
+/// `ticket` names who waits for the result.
+pub service Jobs {
+    fn submit(ticket: u64, move job: Job)
+    fn finished() -> Option<(u64, Done)>
+}
+
+/// For tests: runs a job when the loop asks for results. No thread, always the same order, and
+/// cheap password hashes.
+pub layer Jobs.Inline(): Jobs needs { std.sys.Fs } {
+    let queue: std.sync.Mutex<Vec<(u64, Job)>> = std.sync.Mutex.new(Vec.new<(u64, Job)>())
+    fn submit(ticket: u64, move job: Job) { queue.with { mut q => q.push((ticket, move job)) } }
+    fn finished() -> Option<(u64, Done)> {
+        let next: Option<(u64, Job)> = queue.with { mut q => q.try_remove(0) }
+        let .Some((ticket, job)) = next else { return .None }
+        .Some((ticket, run(job, 64)))
+    }
+}
+
+/// Hands jobs to the threads that run `work`.
+pub layer Jobs.Threads(todo: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>): Jobs {
+    fn submit(ticket: u64, move job: Job) { let _ = todo.try_send((ticket, move job)) }
+    fn finished() -> Option<(u64, Done)> { done.try_recv().ok() }
+}
+
+/// One worker thread. `waker` ends the wait of the loop's `turn`.
+pub fn work(todo: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>, waker: std.sys.Waker) needs { std.sys.Fs } {
+    loop {
+        let next: Option<(u64, Job)> = try todo.recv()
+        let .Some((ticket, job)) = next else { break }
+        let _ = done.try_send((ticket, run(job, MEMORY_KIB)))
+        waker.wake()
+    }
+}

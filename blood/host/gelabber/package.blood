@@ -1,0 +1,15 @@
+/// The server program.
+Package {
+    name: "gelabber"
+    entry: "gelabber.main"
+    caps: [.Clock, .Fs, .Net, .Env, .Stdio, .Random, .Scheduler, .Process]
+    deps: [
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.app", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "edge", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

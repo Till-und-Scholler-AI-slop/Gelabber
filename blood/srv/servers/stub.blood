@@ -1,0 +1,2 @@
+namespace srv.servers
+pub const STUB: u64 = 1

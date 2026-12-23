@@ -3,7 +3,7 @@
 /// Implements the complete 99-entry RFC 9204 Appendix A static table, dynamic table with FIFO
 /// eviction and absolute/relative/post-base addressing, incremental encoder/decoder stream
 /// codecs, blocked-stream signaling, and RFC 7541 Appendix B Huffman coding.
-namespace http.h3
+namespace h3
 
 /// Number of entries in the RFC 9204 Appendix A static table.
 pub const QPACK_STATIC_LEN: u64 = 99u64

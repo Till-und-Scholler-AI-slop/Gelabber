@@ -1,0 +1,2 @@
+namespace srv.accounts
+pub const STUB: u64 = 1

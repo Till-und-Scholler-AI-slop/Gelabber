@@ -1,0 +1,69 @@
+/// A small community for the tests of a subject.
+namespace srv.live
+
+/// Till owns a server with a text and a voice room, Rafi is a member, Eva is not. Each of them has
+/// one client connected.
+pub struct Stage {
+    world: World
+    till: Actor
+    rafi: Actor
+    eva: Actor
+    server: model.Id<model.Server>
+    text: model.Id<model.Room>
+    voice: model.Id<model.Room>
+}
+
+/// `own` are the tables of the subject under test.
+pub fn Stage.open(own: Vec<store.Tables>) -> Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    store.prepare()?
+    let all: Vec<store.Tables> = [store.tables(), tables()]
+    all.append_cloned(own)
+    store.bring_up(all)?
+    let w = World.open(Settings {})?
+    let now = now_ms()
+    let till = person(mut w, "till")?
+    let rafi = person(mut w, "rafi")?
+    let eva = person(mut w, "eva")?
+    let server: model.Id<model.Server> = w.new_id()
+    w.put_server(model.Server { id: server, name: "Home", owner: till.user })?
+    w.put_member(server, till.user, now)?
+    w.put_member(server, rafi.user, now)?
+    let text: model.Id<model.Room> = w.new_id()
+    w.put_room(model.Room { id: text, kind: .Text, name: "general", server: .Some(server), place: 1 })?
+    let voice: model.Id<model.Room> = w.new_id()
+    w.put_room(model.Room { id: voice, kind: .Voice, name: "Living room", server: .Some(server), place: 2 })?
+    Stage { world: w, till, rafi, eva, server, text, voice }
+}
+
+priv fn person(mut w: World, name: str) -> Actor needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let who = Actor { user: w.new_id(), sign_in: w.new_id() }
+    w.put_person(model.User { id: who.user, name: name.clone(), username: name.clone() })?
+    let _ = w.enter(conn_of(who), who.clone())
+    who
+}
+
+/// The connection of a person's client is numbered like the person.
+priv fn conn_of(who: Actor) -> u64 { who.user.n.to_u64() }
+
+/// The events this person's client got since the last call.
+pub fn Stage.heard(mut s: Stage, who: Actor) -> Vec<model.Event> fails { std.json.Bad } {
+    let mine: Vec<model.Event> = []
+    let others: Vec<Out> = []
+    for o in move s.world.take_out() {
+        if o is .Text { conn, text } && conn == conn_of(who) {
+            if std.json.decode<model.FromServer>(text)? is .Event { event, .. } { mine.push(event.clone()) }
+        } else { others.push(o.clone()) }
+    }
+    s.world.out = move others
+    mine
+}
+
+/// Random bytes that are new at each call and the same in each run.
+pub layer Dice: std.sys.Random {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1)
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let call = calls.load(.Relaxed)
+        calls.store(call + 1, .Relaxed)
+        std.rand.stream_bytes(call, n)
+    }
+}

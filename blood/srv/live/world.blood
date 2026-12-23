@@ -1,0 +1,111 @@
+/// What the server holds in memory, and how a subject changes it.
+namespace srv.live
+
+pub struct Settings {
+    /// The address people type into the browser, without a slash at the end.
+    public: str = "http://localhost:8080"
+    /// The folder of the uploads.
+    files: str = "files"
+    upload_most: u64 = 26_214_400
+    /// A sign-in ends after this long without use.
+    idle_ms: i64 = 1_209_600_000
+}
+
+/// Who asks. `sign_in` is one device or browser of a person.
+@derive(Eq, Show)
+pub struct Actor { user: model.Id<model.User>, sign_in: model.Id<model.Account.SignIn> }
+
+/// What a command leads to. A refusal is a failure (`fail .Missing`), and then nothing of what
+/// the command did stays.
+@derive(Eq, Show)
+pub enum Answer {
+    Yes(model.Reply)
+    /// Slow work first. Then the same command runs again from its first line, with the result in
+    /// `World.job_done`, so everything it checks is checked against the world as it is then.
+    Later(jobs.Job)
+}
+
+/// Who hears an event. Each session is asked `may` when the event goes out.
+@derive(Eq, Show)
+pub enum Audience {
+    User(model.Id<model.User>)
+    Room(model.Id<model.Room>)
+    Server(model.Id<model.Server>)
+    /// This person and everybody who shares a server with them.
+    Near(model.Id<model.User>)
+}
+
+priv struct Told { audience: Audience, event: model.Event }
+
+/// Memory that all subjects share. It repeats what the tables of `community.blood` hold, so that
+/// a right costs no query. What only one subject needs is a type of its own in its own package.
+pub struct World {
+    settings: Settings
+    people: Map<model.Id<model.User>, model.User>
+    servers: Map<model.Id<model.Server>, Community>
+    rooms: Map<model.Id<model.Room>, model.Room>
+    priv sessions: Vec<Session>
+    priv texts: Tail<str>
+    priv out: Vec<Out>
+    priv told: Vec<Told>
+    priv done: Option<jobs.Done>
+    priv last_id: i64
+    /// Memory was changed since the last commit, so a rollback has to load it again.
+    priv touched: bool
+}
+
+/// The server as the database knows it. Its tables have to be there already.
+pub fn World.open(move settings: Settings) -> World needs { sql.Db } fails { sql.Error } {
+    let w = World {
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, touched: false
+    }
+    load(mut w)?
+    w
+}
+
+pub fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000 }
+
+/// The start of 2026 in UTC, from which ids count.
+priv const EPOCH_MS: i64 = 1_767_225_600_000
+
+/// Grows with time, and never the same twice, even when the clock steps back over a restart.
+pub fn World.new_id<K>(mut w: World) -> model.Id<K> needs { std.sys.Clock } {
+    w.last_id = std.num.max(w.last_id + 1, (now_ms() - EPOCH_MS) * 1000)
+    model.Id<K> { n: w.last_id }
+}
+
+/// Tells an event once the command has succeeded.
+pub fn World.tell(mut w: World, move audience: Audience, move event: model.Event) { w.told.push(Told { audience, event }) }
+
+/// The result of the job this command or request waited for, once.
+pub fn World.job_done(mut w: World) -> Option<jobs.Done> { std.mem.replace(mut w.done, .None) }
+
+/// Runs a command, a request or a clean-up as one: in the database, in memory and in what others
+/// hear, all of it happens or nothing.
+pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails E) -> T needs { sql.Db } fails { sql.Error, E } {
+    let kept = false
+    let before = w.last_id
+    w.done = done.clone()
+    defer { if !kept { forget(mut w) } }
+    let out = store.whole<T>() { =>
+        let got = work(mut w)?
+        if w.last_id != before { store.keep_last_id(w.last_id)? }
+        got
+    }?
+    kept = true
+    w.done = .None
+    w.touched = false
+    deliver(mut w)
+    out
+}
+
+priv fn forget(mut w: World) needs { sql.Db } {
+    w.done = .None
+    w.told.clear()
+    if !w.touched { return }
+    let loaded: Option<()> = try load(mut w)
+    // Rights would be guesses without it. The next start reads the database afresh.
+    stop_unless(loaded is .Some(_))
+}
+
+priv fn stop_unless(ok: bool) requires ok {}

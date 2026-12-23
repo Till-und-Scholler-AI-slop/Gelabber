@@ -2,7 +2,7 @@
 ///
 /// Shared identically by sans-I/O `Connection`, live UDP `Client`, and multi-connection `Server`,
 /// and directly testable against raw byte streams and malformed inputs without QUIC FFI.
-namespace http.h3
+namespace h3
 
 priv const BUF_POOL_SMALL_MAX: u64 = 64u64
 priv const BUF_POOL_SMALL_CAP: u64 = 8_192u64

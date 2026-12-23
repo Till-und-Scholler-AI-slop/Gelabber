@@ -1,5 +1,5 @@
 /// RFC 9114 §4.1–§4.3 & RFC 9110 §5.5 HTTP/3 header and message semantics validation.
-namespace http.h3
+namespace h3
 
 /// Validated metadata extracted from a request or response header section.
 @derive(Copy, Eq, Show)

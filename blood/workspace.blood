@@ -1,9 +1,15 @@
 Workspace {
     members: [
-        "model", "srv/*", "app/*", "host/*"
+        "model", "store", "jobs", "edge", "edge/client", "srv/*", "app/*", "host/*"
         "tools/progress", "tools/testkit"
         "third/quic", "third/h3", "third/abi"
         "third/ui", "third/ui/app", "third/ui/authority", "third/ui/desktop", "third/ui/doc", "third/ui/handoff", "third/ui/render_plan", "third/ui/tokens"
+    ]
+    grants: [
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
     ]
     toolchain: "0.0.20"
 }
