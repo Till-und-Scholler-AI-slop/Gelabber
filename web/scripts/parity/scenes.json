@@ -22,6 +22,18 @@
       "user": "lena"
     },
     {
+      "name": "channel-allgemein-compact",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "prefs": { "messageDisplay": "compact" }
+    },
+    {
+      "name": "channel-allgemein-large-text",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "prefs": { "messageScale": "125" }
+    },
+    {
       "name": "channel-list-collapsed",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",

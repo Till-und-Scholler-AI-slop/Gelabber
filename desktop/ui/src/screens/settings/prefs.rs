@@ -223,6 +223,103 @@ impl Motion {
     }
 }
 
+/// "Nachrichtenanzeige" (GEL-240): how a conversation's messages stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MessageDisplay {
+    /// The avatar, and the name and time above the text.
+    #[default]
+    Cozy,
+    /// The time, the name and the text on one line.
+    Compact,
+}
+
+impl MessageDisplay {
+    pub const ALL: [Self; 2] = [Self::Cozy, Self::Compact];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cozy => gelabber_i18n::settings::appearance_message_display_cozy(),
+            Self::Compact => gelabber_i18n::settings::appearance_message_display_compact(),
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Cozy => gelabber_i18n::settings::appearance_message_display_cozy_hint(),
+            Self::Compact => gelabber_i18n::settings::appearance_message_display_compact_hint(),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Cozy => "cozy",
+            Self::Compact => "compact",
+        }
+    }
+
+    pub fn parse(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|choice| choice.key() == key)
+            .unwrap_or_default()
+    }
+}
+
+/// "Textgröße der Nachrichten" (GEL-240), on top of [`UiScale`]:
+/// `MESSAGE_SCALES` of interface/preferences.ts, smallest first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MessageScale {
+    Percent87,
+    #[default]
+    Percent100,
+    Percent112,
+    Percent125,
+}
+
+impl MessageScale {
+    pub const ALL: [Self; 4] = [
+        Self::Percent87,
+        Self::Percent100,
+        Self::Percent112,
+        Self::Percent125,
+    ];
+
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Percent87 => 0.875,
+            Self::Percent100 => 1.0,
+            Self::Percent112 => 1.125,
+            Self::Percent125 => 1.25,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        use gelabber_i18n::settings as texts;
+        match self {
+            Self::Percent87 => texts::appearance_scale_87(),
+            Self::Percent100 => texts::appearance_scale_compact(),
+            Self::Percent112 => texts::appearance_scale_standard(),
+            Self::Percent125 => texts::appearance_scale_large(),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Percent87 => "87.5",
+            Self::Percent100 => "100",
+            Self::Percent112 => "112.5",
+            Self::Percent125 => "125",
+        }
+    }
+
+    pub fn parse(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|scale| scale.key() == key)
+            .unwrap_or_default()
+    }
+}
+
 /// The camera's backgrounds, as the media core names them: none, the blur and
 /// the built-in pictures (web voice/settings.ts).
 pub const CAMERA_BACKGROUNDS: [&str; 6] = ["off", "blur", "dusk", "sea", "forest", "sand"];
@@ -231,6 +328,8 @@ pub const CAMERA_BACKGROUNDS: [&str; 6] = ["off", "blur", "dusk", "sea", "forest
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     pub ui_scale: UiScale,
+    pub message_display: MessageDisplay,
+    pub message_scale: MessageScale,
     pub compact_rooms: bool,
     /// A full voice channel's people show with their names in the channel
     /// list, not as one row of avatars (GEL-165).
@@ -374,6 +473,8 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             ui_scale: UiScale::Compact,
+            message_display: MessageDisplay::Cozy,
+            message_scale: MessageScale::Percent100,
             compact_rooms: false,
             participant_names: false,
             motion: Motion::System,
@@ -530,6 +631,8 @@ impl Prefs {
         let s = |k: &str, def: &str| v.get(k).and_then(Value::as_str).unwrap_or(def).to_owned();
         Self {
             ui_scale: UiScale::parse(&s("uiScale", "compact")),
+            message_display: MessageDisplay::parse(&s("messageDisplay", "")),
+            message_scale: MessageScale::parse(&s("messageScale", "")),
             compact_rooms: b("compactRooms", d.compact_rooms),
             participant_names: b("participantNames", d.participant_names),
             motion: Motion::stored(v),
@@ -677,6 +780,8 @@ impl Prefs {
             m.insert(k.to_owned(), v);
         };
         put("uiScale", json!(self.ui_scale.key()));
+        put("messageDisplay", json!(self.message_display.key()));
+        put("messageScale", json!(self.message_scale.key()));
         put("compactRooms", json!(self.compact_rooms));
         put("participantNames", json!(self.participant_names));
         put("motion", json!(self.motion.key()));
@@ -1300,6 +1405,27 @@ mod tests {
             ["a.example", "b.example"]
         );
         assert!(read(json!("example.org")).is_empty());
+    }
+
+    /// GEL-240: under the web's keys; anything else is the default.
+    #[test]
+    fn the_message_display_and_text_size_stay_on_this_device() {
+        for display in MessageDisplay::ALL {
+            for scale in MessageScale::ALL {
+                let p = Prefs {
+                    message_display: display,
+                    message_scale: scale,
+                    ..Prefs::default()
+                };
+                let written = p.to_json();
+                assert_eq!(written["messageDisplay"], json!(display.key()));
+                assert_eq!(written["messageScale"], json!(scale.key()));
+                assert_eq!(Prefs::from_json(&written), p);
+            }
+        }
+        let p = Prefs::from_json(&json!({"messageDisplay": "tiny", "messageScale": 100}));
+        assert_eq!(p.message_display, MessageDisplay::Cozy);
+        assert_eq!(p.message_scale, MessageScale::Percent100);
     }
 
     /// GEL-252: the switch of v0.30 and before is taken over, and what is

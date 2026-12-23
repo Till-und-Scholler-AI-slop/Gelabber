@@ -42,8 +42,8 @@ const PICTURE: f32 = 1.35;
 const PICTURE_BELOW: f32 = 0.3;
 /// `0.88em` of the body.
 const MONO_SIZE: f32 = 12.76;
-/// `pre`: 14.5px strut × 1.45, in Blink's 1/64 px layout units.
-const PRE_LINE: f32 = 1345.0 / 64.0;
+/// `pre`: its strut × 1.45.
+const PRE_HEIGHT: f32 = 1.45;
 /// A search hit's text (`.lr-search-results`): 14px / 1.5.
 const HIT_BODY: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
 /// A hit's code line: the 21px strut plus the mono run hanging below it,
@@ -64,6 +64,30 @@ const ROLE_DOT: f32 = 6.0 + 8.0;
 
 /// The room of a channel's icon before its name: 1px, 14px wide, 2px.
 const CHANNEL_ICON: f32 = 1.0 + 14.0 + 2.0;
+
+/// How the chat's rows show their text (GEL-240).
+#[derive(Clone, Copy, Debug)]
+pub struct RowText {
+    /// "Textgröße der Nachrichten": what every size of the text is times.
+    pub scale: f32,
+    /// The room at the start of the text's first line, where "Kompakt" has
+    /// the name; [`Laid::indented`] tells whether the text begins there.
+    pub indent: f32,
+}
+
+impl Default for RowText {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            indent: 0.0,
+        }
+    }
+}
+
+/// `style` in a row whose text is `scale` times its size.
+pub fn scaled(style: TextStyle, scale: f32) -> TextStyle {
+    style.size(style.size * scale)
+}
 
 /// Who the mentions of one message name and whether they reached me.
 pub struct Mentions<'a> {
@@ -208,6 +232,8 @@ pub struct TextPart {
     links: Vec<Link>,
     lead: Lead,
     inset: f32,
+    /// [`RowText::indent`], where this part begins with it.
+    indent: f32,
     /// The emoji in this part's plain text: char range in the block and
     /// tooltip (GEL-177).
     emoji: Vec<((usize, usize), String)>,
@@ -257,11 +283,22 @@ pub struct Laid {
     /// The text column width it was laid out for.
     pub width: f32,
     body: TextStyle,
+    /// [`RowText::scale`].
+    scale: f32,
     /// A search hit: code blocks without their bar.
     hit: bool,
 }
 
 impl Laid {
+    /// The style of the first line, if it begins after [`RowText::indent`].
+    /// A quote, a heading, a list or a code block begins on a line below.
+    pub fn indented(&self) -> Option<TextStyle> {
+        match &self.parts.first()?.kind {
+            PartKind::Text(t) if t.indent > 0.0 => Some(t.block.style),
+            _ => None,
+        }
+    }
+
     /// The text as it reads: paragraphs and code blocks on lines of their
     /// own, hidden spoilers left out.
     pub fn visible_text(&self) -> String {
@@ -756,6 +793,11 @@ fn mono_size(body: TextStyle) -> f32 {
     }
 }
 
+/// A code block's line at `scale`, in Blink's 1/64 px layout units.
+fn pre_line(scale: f32) -> f32 {
+    (BODY.size * scale * PRE_HEIGHT * 64.0).floor() / 64.0
+}
+
 /// How wide a tab of `format` is.
 fn tab_width(ctx: &egui::Context, format: egui::TextFormat) -> f32 {
     let mut job = LayoutJob::default();
@@ -797,8 +839,24 @@ pub fn layout(
     revealed: &HashSet<usize>,
     edited: Option<DateTime<Utc>>,
 ) -> Laid {
+    let look = RowText::default();
+    layout_row(ui, content, width, mentions, revealed, edited, look)
+}
+
+/// [`layout`] as the chat's rows show it.
+pub fn layout_row(
+    ui: &Ui,
+    content: &str,
+    width: f32,
+    mentions: &Mentions,
+    revealed: &HashSet<usize>,
+    edited: Option<DateTime<Utc>>,
+    row: RowText,
+) -> Laid {
     let blocks = parse_message(content);
-    layout_as(ui, &blocks, width, mentions, revealed, edited, None, None)
+    layout_as(
+        ui, &blocks, width, mentions, revealed, edited, None, None, row,
+    )
 }
 
 /// What a message says outside its conversation: its text, or the one plain
@@ -829,6 +887,7 @@ pub fn layout_hit(
         None,
         Some(terms),
         None,
+        RowText::default(),
     )
 }
 
@@ -850,6 +909,7 @@ pub fn layout_plain(
         None,
         Some(&[]),
         Some(color),
+        RowText::default(),
     )
 }
 
@@ -888,6 +948,7 @@ pub fn layout_profile(
         color,
         hereish: false,
         theme: &theme,
+        row: RowText::default(),
     };
     let blocks = parse_profile_text(src);
     layout_blocks(ui, &blocks, width, None, &look, &Counts::default())
@@ -905,6 +966,7 @@ fn layout_as(
     hit: Option<&[String]>,
     // The text's colour instead of the hit's or the chat's.
     color: Option<Color32>,
+    row: RowText,
 ) -> Laid {
     let theme = Theme::of(ui.ctx());
     let terms = hit.unwrap_or_default();
@@ -914,7 +976,7 @@ fn layout_as(
     let body = if hit {
         HIT_BODY
     } else {
-        jumbo(blocks, mentions.own).unwrap_or(BODY)
+        scaled(jumbo(blocks, mentions.own).unwrap_or(BODY), row.scale)
     };
     let named = named_tokens(blocks, mentions);
     let hereish = mentions.everyone
@@ -936,11 +998,13 @@ fn layout_as(
         color,
         hereish,
         theme: &theme,
+        row,
     };
     layout_blocks(ui, blocks, width, edited, &look, &Counts::default())
 }
 
 /// What the parts of one message have in common.
+#[derive(Clone, Copy)]
 struct Look<'a> {
     mentions: &'a Mentions<'a>,
     revealed: &'a HashSet<usize>,
@@ -950,6 +1014,7 @@ struct Look<'a> {
     color: Color32,
     hereish: bool,
     theme: &'a Theme,
+    row: RowText,
 }
 
 /// How many spoilers and code blocks of the message are laid out so far.
@@ -995,61 +1060,70 @@ fn layout_blocks(
         color,
         hereish,
         theme,
+        row: RowText { scale, indent },
     } = *look;
     // One text part, as wide as `inset` leaves it; `edited` appends
     // the "(bearbeitet)" marker.
-    let text_part =
-        |nodes: &[Inline], style: TextStyle, color: Color32, inset: f32, edited: Option<_>| {
-            let mut b = Builder {
-                job: LayoutJob::default(),
-                sections: Vec::new(),
-                links: Vec::new(),
-                chars: 0,
-                pending_space: 0.0,
-                spoilers: counts.spoilers.get(),
-                revealed,
-                mentions,
-                hereish,
-                color,
-                theme,
-                body: style,
-                terms,
-                titles: !hit,
-                emoji: Vec::new(),
-                pictures: Vec::new(),
-                ctx: ui.ctx(),
-                relative: false,
-            };
-            match edited {
-                Some(at) => {
-                    b.inline(nodes, Marks::default());
-                    push_edited(&mut b, theme, at);
-                }
-                None => b.inline(&without_last_break(nodes), Marks::default()),
-            }
-            counts.spoilers.set(b.spoilers);
-            if b.relative {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_secs(60));
-            }
-            b.job.wrap.max_width = (width - inset).max(1.0);
-            b.job.wrap.break_anywhere = false;
-            let mut block = hide_unread(Block::new(ui, b.job, style), &b.sections);
-            let mut pictures = Vec::new();
-            for Picture { at, code, texture } in b.pictures {
-                block.picture(at, code);
-                pictures.push(texture);
-            }
-            TextPart {
-                block,
-                sections: b.sections,
-                links: b.links,
-                lead: Lead::None,
-                inset,
-                emoji: b.emoji,
-                pictures,
-            }
+    let text_part_after = |indent: f32,
+                           nodes: &[Inline],
+                           style: TextStyle,
+                           color: Color32,
+                           inset: f32,
+                           edited: Option<_>| {
+        let mut b = Builder {
+            job: LayoutJob::default(),
+            sections: Vec::new(),
+            links: Vec::new(),
+            chars: 0,
+            pending_space: indent,
+            spoilers: counts.spoilers.get(),
+            revealed,
+            mentions,
+            hereish,
+            color,
+            theme,
+            body: style,
+            terms,
+            titles: !hit,
+            emoji: Vec::new(),
+            pictures: Vec::new(),
+            ctx: ui.ctx(),
+            relative: false,
         };
+        match edited {
+            Some(at) => {
+                b.inline(nodes, Marks::default());
+                push_edited(&mut b, theme, at);
+            }
+            None => b.inline(&without_last_break(nodes), Marks::default()),
+        }
+        counts.spoilers.set(b.spoilers);
+        if b.relative {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(60));
+        }
+        b.job.wrap.max_width = (width - inset).max(1.0);
+        b.job.wrap.break_anywhere = false;
+        let mut block = hide_unread(Block::new(ui, b.job, style), &b.sections);
+        let mut pictures = Vec::new();
+        for Picture { at, code, texture } in b.pictures {
+            block.picture(at, code);
+            pictures.push(texture);
+        }
+        TextPart {
+            block,
+            sections: b.sections,
+            links: b.links,
+            lead: Lead::None,
+            inset,
+            indent,
+            emoji: b.emoji,
+            pictures,
+        }
+    };
+    let text_part = |nodes: &[Inline], style, color, inset, edited| {
+        text_part_after(0.0, nodes, style, color, inset, edited)
+    };
     // (height, margin top, margin bottom) per block, stacked with collapsing.
     let mut boxes: Vec<(f32, f32, f32, PartKind)> = Vec::new();
     let boxed = |part: TextPart, above: f32, below: f32| {
@@ -1060,7 +1134,9 @@ fn layout_blocks(
         let edited = edited.filter(|_| n + 1 == count);
         match block {
             MdBlock::Paragraph(nodes) => {
-                boxes.push(boxed(text_part(nodes, body, color, 0.0, edited), 0.0, 0.0));
+                let indent = if n == 0 { indent } else { 0.0 };
+                let part = text_part_after(indent, nodes, body, color, 0.0, edited);
+                boxes.push(boxed(part, 0.0, 0.0));
             }
             MdBlock::Quote(nodes) => {
                 let mut part = text_part(nodes, body, color, QUOTE_INSET, edited);
@@ -1068,20 +1144,20 @@ fn layout_blocks(
                 boxes.push(boxed(part, 2.0, 2.0));
             }
             MdBlock::Heading(level, nodes) => {
-                let style = heading(*level, body, hit);
+                let style = heading(*level, body, scale, hit);
                 boxes.push(boxed(text_part(nodes, style, color, 0.0, None), 4.0, 2.0));
             }
             MdBlock::Subtext(nodes) => {
-                let part = text_part(nodes, text::META, theme.c.muted, 0.0, None);
+                let part = text_part(nodes, scaled(text::META, scale), theme.c.muted, 0.0, None);
                 boxes.push(boxed(part, 0.0, 0.0));
             }
             MdBlock::List(list) => {
                 let mut items: Vec<(&[Inline], Option<u32>, f32, bool)> = Vec::new();
-                let inset = list_inset(list.start, list.items.len());
+                let inset = scale * list_inset(list.start, list.items.len());
                 for (item, number) in list.items.iter().zip(numbers(list.start)) {
                     items.push((&item.children, number, inset, false));
                     for sub in &item.lists {
-                        let inset = inset + list_inset(sub.start, sub.items.len());
+                        let inset = inset + scale * list_inset(sub.start, sub.items.len());
                         items.extend(
                             sub.items
                                 .iter()
@@ -1107,7 +1183,7 @@ fn layout_blocks(
                 let lang_block = lang
                     .as_deref()
                     .map(|l| Block::single(ui, l, TextStyle::new(11.0, 400.0, 1.5), theme.c.muted));
-                let line = if hit { HIT_PRE_LINE } else { PRE_LINE };
+                let line = if hit { HIT_PRE_LINE } else { pre_line(scale) };
                 let format = egui::TextFormat {
                     font_id: FontId::new(mono_size(body), FontFamily::Monospace),
                     line_height: Some(line),
@@ -1123,7 +1199,7 @@ fn layout_blocks(
                     2.0 + 12.0 + (lines.rows() as f32 * line).min(HIT_CODE_MAX)
                 } else {
                     // Border, bar (2 + 20.5 button), pre padding 2 … 8.
-                    2.0 + 22.5 + 2.0 + lines.rows() as f32 * PRE_LINE + 8.0
+                    2.0 + 22.5 + 2.0 + lines.rows() as f32 * line + 8.0
                 };
                 boxes.push((
                     height,
@@ -1139,8 +1215,12 @@ fn layout_blocks(
             }
             MdBlock::Spoiler(inside) => {
                 let index = counts.spoilers.replace(counts.spoilers.get() + 1);
+                let look = Look {
+                    row: RowText { scale, indent: 0.0 },
+                    ..*look
+                };
                 let laid =
-                    layout_blocks(ui, inside, width - 2.0 * SPOILER_PAD.x, None, look, counts);
+                    layout_blocks(ui, inside, width - 2.0 * SPOILER_PAD.x, None, &look, counts);
                 let part = SpoilerPart {
                     index,
                     shown: mentions.spoilers_shown || revealed.contains(&index),
@@ -1164,7 +1244,9 @@ fn layout_blocks(
         )
     {
         // After any other block (or alone) the marker gets a line of its own.
-        boxes.push(boxed(text_part(&[], body, color, 0.0, edited), 0.0, 0.0));
+        let indent = if blocks.is_empty() { indent } else { 0.0 };
+        let part = text_part_after(indent, &[], body, color, 0.0, edited);
+        boxes.push(boxed(part, 0.0, 0.0));
     }
     // `.lr-message-text` has a 1px top margin, a hit's text paragraph 2px.
     let floor = if hit { 2.0 } else { 1.0 };
@@ -1188,6 +1270,7 @@ fn layout_blocks(
         margin_bottom,
         width,
         body,
+        scale,
         hit,
     }
 }
@@ -1244,10 +1327,10 @@ fn token_color(theme: &Theme, kind: TokenKind) -> Color32 {
 }
 
 /// `.lr-md-h1` to `.lr-md-h3`; in a search hit only bold.
-fn heading(level: u8, body: TextStyle, hit: bool) -> TextStyle {
+fn heading(level: u8, body: TextStyle, scale: f32, hit: bool) -> TextStyle {
     match level {
-        1 if !hit => text::TITLE,
-        2 if !hit => text::TITLE_SM,
+        1 if !hit => scaled(text::TITLE, scale),
+        2 if !hit => scaled(text::TITLE_SM, scale),
         _ => body.weight(600.0),
     }
 }
@@ -1341,7 +1424,9 @@ impl Laid {
                 PartKind::Text(t) => {
                     let left = origin.x + t.inset;
                     // Under the spoilers and links sensed below.
-                    let selection = t.block.select(ui, id.with(("text", p)), pos2(left, top));
+                    let selection =
+                        t.block
+                            .select_beside(ui, id.with(("text", p)), pos2(left, top), t.indent);
                     crate::text::join(&mut text, selection.clone());
                     let body = t.block.style;
                     match &t.lead {
@@ -1367,12 +1452,13 @@ impl Laid {
                         Lead::Bullet { nested } => {
                             // 5px wide, 17px before the text, from 7px
                             // above the baseline on.
-                            let center = pos2(left - 14.5, top + body.baseline() - 4.5);
+                            let em = self.scale;
+                            let center = pos2(left - 14.5 * em, top + body.baseline() - 4.5 * em);
                             if *nested {
                                 let ring = Stroke::new(1.0, c.muted);
-                                ui.painter().circle_stroke(center, 2.0, ring);
+                                ui.painter().circle_stroke(center, 2.0 * em, ring);
                             } else {
-                                ui.painter().circle_filled(center, 2.5, c.muted);
+                                ui.painter().circle_filled(center, 2.5 * em, c.muted);
                             }
                         }
                         Lead::Number(number) => {
@@ -1381,7 +1467,7 @@ impl Laid {
                     }
                     let line = body.line_px();
                     // The chips' heights are the message text's.
-                    let scale = body.size / self.body.size;
+                    let scale = self.scale * body.size / self.body.size;
                     let baseline =
                         |r: usize| ((top + r as f32 * line + body.baseline()) * ppp).round() / ppp;
                     // Chips under the glyphs.

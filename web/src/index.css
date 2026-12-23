@@ -147,6 +147,9 @@
   --lr-type-input-touch: 16px;
   /* The Textgröße drawn now, 0.75 to 2 (interface/preferences.ts). */
   --lr-ui-scale: 1;
+  /* The size of the messages' text, 0.875 to 1.25 (GEL-240). Only the
+     chat's rows read it (chat.css). */
+  --lr-message-font-scale: 1;
 
   /* 4px grid. */
   --lr-space-0_5: 2px;

@@ -115,6 +115,17 @@ crate::strings! {
     appearance_scale_150 = "150 %" | "150%";
     appearance_scale_175 = "175 %" | "175%";
     appearance_scale_200 = "200 %" | "200%";
+    appearance_message_display = "Nachrichtenanzeige" | "Message display";
+    appearance_message_display_cozy = "Gemütlich" | "Cozy";
+    appearance_message_display_cozy_hint = "Mit Avatar, Name und Zeit über dem Text."
+        | "With the avatar, and the name and time above the text.";
+    appearance_message_display_compact = "Kompakt" | "Compact";
+    appearance_message_display_compact_hint = "Zeit, Name und Text in einer Zeile, ohne Avatare."
+        | "Time, name and text on one line, without avatars.";
+    appearance_message_scale = "Textgröße der Nachrichten" | "Message text size";
+    appearance_message_scale_hint = "Gilt nur für den Text der Nachrichten, zusätzlich zur Textgröße der Oberfläche."
+        | "Applies only to the text of messages, on top of the interface’s text size.";
+    appearance_scale_87 = "87,5 %" | "87.5%";
     appearance_compact_rooms = "Kompakte Sprachkanäle" | "Compact voice channels";
     appearance_compact_rooms_hint = "Kleinere Avatare und weniger Abstand."
         | "Smaller avatars and less spacing.";

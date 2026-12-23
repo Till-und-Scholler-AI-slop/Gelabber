@@ -1,6 +1,7 @@
 //! "Darstellung" (pages/AppearanceSettings.tsx): the account's language,
-//! light, dark or system, text size, compact voice rooms, reduced motion
-//! the DM list's message preview and the app icon.
+//! light, dark or system, text size, how messages stand and their own text
+//! size, compact voice rooms, reduced motion, the DM list's message preview
+//! and the app icon.
 
 use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_client::OpState;
@@ -8,7 +9,7 @@ use gelabber_i18n::{Locale, Text, common, language, settings as texts};
 
 use super::Section;
 use super::controls::{self, Scope, Status};
-use super::prefs::{self, Motion, UiScale};
+use super::prefs::{self, MessageDisplay, MessageScale, Motion, UiScale};
 use super::themes::{self, preset};
 use crate::app::AppCtx;
 use crate::app_icon::{self, AppIcon};
@@ -416,6 +417,24 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             );
         }
     });
+    let name = texts::appearance_message_display();
+    let hint = p.message_display.hint();
+    stacked_row(ui, "message-display-hint", name, hint, |ui| {
+        let options = MessageDisplay::ALL.map(|d| (d.key().to_owned(), d.label().to_owned()));
+        let mut key = p.message_display.key().to_owned();
+        if stacked_select(ui, "message-display", name, &options, &mut key) {
+            p.message_display = MessageDisplay::parse(&key);
+        }
+    });
+    let name = texts::appearance_message_scale();
+    let hint = texts::appearance_message_scale_hint();
+    stacked_row(ui, "message-text-size-hint", name, hint, |ui| {
+        let options = MessageScale::ALL.map(|s| (s.key().to_owned(), s.label().to_owned()));
+        let mut key = p.message_scale.key().to_owned();
+        if stacked_select(ui, "message-text-size", name, &options, &mut key) {
+            p.message_scale = MessageScale::parse(&key);
+        }
+    });
     controls::switch_row(
         ui,
         "compact-rooms",
@@ -727,7 +746,7 @@ mod tab_tests {
     };
     use crate::app_icon::AppIcon;
     use crate::platform::paths::testing::TempConfig;
-    use crate::screens::settings::prefs::{self, Motion};
+    use crate::screens::settings::prefs::{self, MessageDisplay, MessageScale, Motion};
 
     /// Lena, German; `PUT /me/locale` saves or fails.
     fn language_api(saves: bool) -> FakeApi {
@@ -963,6 +982,32 @@ mod tab_tests {
         }
     }
 
+    /// GEL-240: both are kept, and the hint says what the display does.
+    #[test]
+    fn the_message_display_and_text_size_are_chosen_here() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("appearance-messages");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, "Mit Avatar, Name und Zeit über dem Text.");
+        let below = harness.query_all_by_label("Nachrichtenvorschau in der DM-Liste");
+        below.last().expect("the row below").scroll_to_me();
+        wait_until_idle(&mut harness);
+        click_role(&mut harness, Role::ComboBox, "Nachrichtenanzeige");
+        click_role(&mut harness, Role::ListBoxOption, "Kompakt");
+        wait_for_label(
+            &mut harness,
+            "Zeit, Name und Text in einer Zeile, ohne Avatare.",
+        );
+        click_role(&mut harness, Role::ComboBox, "Textgröße der Nachrichten");
+        click_role(&mut harness, Role::ListBoxOption, "87,5 %");
+        harness.run_steps(4);
+        let kept = prefs::get(&harness.ctx);
+        assert_eq!(kept.message_display, MessageDisplay::Compact);
+        assert_eq!(kept.message_scale, MessageScale::Percent87);
+        assert_eq!(harness.ctx.zoom_factor(), 1.0);
+    }
+
     /// The area's heading holds the focus on arrival, then the controls
     /// are named Tab stops, each radio group once (the checked radio), as
     /// the browser has them; the radio marks inside the cards used to
@@ -995,6 +1040,8 @@ mod tab_tests {
                 "Dunkel",
                 "Weitere Themes",
                 "Textgröße",
+                "Nachrichtenanzeige",
+                "Textgröße der Nachrichten",
                 "Kompakte Sprachkanäle",
                 "Teilnehmernamen immer anzeigen",
                 "Bewegung reduzieren",

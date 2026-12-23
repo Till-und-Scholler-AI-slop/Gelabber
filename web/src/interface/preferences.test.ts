@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   drawnScale,
+  MESSAGE_SCALES,
+  messageScaleFactor,
   parsePreferences,
   scaleFactor,
   UI_SCALES,
@@ -69,6 +71,29 @@ describe("interface preferences", () => {
     expect(parsePreferences({ appIcon: "dark" }).appIcon).toBe("dark");
     expect(parsePreferences({ appIcon: "winter" }).appIcon).toBe("amber");
     expect(parsePreferences({ appIcon: "toString" }).appIcon).toBe("amber");
+  });
+
+  it("lays messages out as before until Compact is chosen (GEL-240)", () => {
+    expect(parsePreferences(null).messageDisplay).toBe("cozy");
+    expect(parsePreferences({ messageDisplay: "tiny" }).messageDisplay).toBe(
+      "cozy",
+    );
+    expect(parsePreferences({ messageDisplay: "compact" }).messageDisplay).toBe(
+      "compact",
+    );
+  });
+
+  it("offers message text from 87.5 to 125 % (GEL-240)", () => {
+    expect(MESSAGE_SCALES.map((step) => step.factor)).toEqual([
+      0.875, 1, 1.125, 1.25,
+    ]);
+    const factor = (saved: unknown) =>
+      messageScaleFactor(
+        parsePreferences({ messageScale: saved }).messageScale,
+      );
+    expect(factor("125")).toBe(1.25);
+    expect(factor("300")).toBe(1);
+    expect(factor(undefined)).toBe(1);
   });
 
   it("shortens busy voice channels until names are asked for (GEL-165)", () => {

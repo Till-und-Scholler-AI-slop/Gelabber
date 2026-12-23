@@ -290,6 +290,15 @@ for (const scene of scenes) {
         // about:blank has no storage; the scene's own page sets it.
       }
     });
+    // `prefs`: settings of this device (interface/preferences.ts).
+    if (scene.prefs)
+      await page.addInitScript((prefs) => {
+        try {
+          window.localStorage.setItem("gelabber.interface", JSON.stringify(prefs));
+        } catch {
+          // As above.
+        }
+      }, scene.prefs);
     if (process.env.GELABBER_PARITY_LOG_INVOKE)
       page.on("console", (message) => {
         if (message.text().startsWith("invoke ")) console.log(`${scene.name}: ${message.text()}`);

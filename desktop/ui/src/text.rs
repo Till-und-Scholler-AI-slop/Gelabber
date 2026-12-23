@@ -368,8 +368,33 @@ impl Block {
     /// keyboard focus. Sense it before the links and buttons over the
     /// text, so they stay on top; paint with [`Self::paint_selectable`].
     pub fn select(&self, ui: &Ui, id: egui::Id, top_left: Pos2) -> egui::Response {
+        self.select_beside(ui, id, top_left, 0.0)
+    }
+
+    /// [`Self::select`] of text whose first line leaves `indent` free at its
+    /// start, for controls that stand there.
+    pub fn select_beside(
+        &self,
+        ui: &Ui,
+        id: egui::Id,
+        top_left: Pos2,
+        indent: f32,
+    ) -> egui::Response {
         let rect = Rect::from_min_size(top_left, self.size());
-        let response = ui.interact(rect, id, Sense::click_and_drag() - Sense::FOCUSABLE);
+        let sense = Sense::click_and_drag() - Sense::FOCUSABLE;
+        let response = if indent > 0.0 {
+            let below = top_left.y + self.style.line_px();
+            let (mut first, rest) = rect.split_top_bottom_at_y(below);
+            first.min.x = (first.min.x + indent).min(first.max.x);
+            let first = ui.interact(first, id, sense);
+            if self.rows() > 1 {
+                first | ui.interact(rest, id.with("rest"), sense)
+            } else {
+                first
+            }
+        } else {
+            ui.interact(rect, id, sense)
+        };
         let text = self.visible_text();
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
         response

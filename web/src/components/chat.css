@@ -334,6 +334,9 @@ button.dm-peer-button:hover {
 
 /* Messages */
 .lr-message-row {
+  /* "Textgröße der Nachrichten" (GEL-240): the rows' text, not the text of
+     other places that look like a message. */
+  --lr-message-scale: var(--lr-message-font-scale);
   position: relative;
   padding: 6px 20px 4px;
 }
@@ -426,7 +429,8 @@ button.dm-peer-button:hover {
 .lr-message-gutter {
   flex-shrink: 0;
   width: 36px;
-  padding-top: 4px;
+  /* On the baseline of the text's first line, whatever its size. */
+  padding-top: calc(4px + 16px * (var(--lr-message-scale, 1) - 1));
   text-align: right;
   font-size: 10.5px;
   line-height: 18px;
@@ -446,6 +450,89 @@ button.dm-peer-button:hover {
 .lr-message-time {
   font-size: 11px;
   color: var(--lr-muted);
+}
+/* "Kompakt" (GEL-240), a choice in the settings that MessagePane.tsx puts on
+   the list: the time in the avatar's column, then the name and the text on
+   one line. The DOM is that of the other display, for screen readers. */
+[data-message-display="compact"] .lr-message-row {
+  padding-block: 1px;
+}
+[data-message-display="compact"] .lr-message-saved {
+  top: 7px;
+}
+[data-message-display="compact"] .lr-message-actions {
+  top: -16px;
+}
+[data-message-display="compact"] .lr-message-avatar {
+  visibility: hidden;
+  width: 36px;
+  height: 0;
+  margin: 0;
+}
+[data-message-display="compact"] .lr-message-line {
+  position: relative;
+  margin-top: 1px;
+}
+/* The line's height is the text's, not the page's. */
+[data-message-display="compact"]
+  .lr-message-line:not(:has(> :is(.lr-message-edit, .lr-poll))) {
+  font-size: calc(14.5px * var(--lr-message-scale, 1));
+  line-height: 1.5;
+}
+[data-message-display="compact"]
+  .lr-message-line
+  > :is(.lr-message-head, .lr-message-text) {
+  display: inline;
+}
+/* Over an editor or a poll the name has a line of its own. */
+[data-message-display="compact"]
+  .lr-message-line:has(> :is(.lr-message-edit, .lr-poll))
+  > .lr-message-head {
+  display: block;
+  font-size: 14px;
+  line-height: 1.5;
+}
+[data-message-display="compact"] .lr-message-author {
+  line-height: 1;
+}
+[data-message-display="compact"]
+  .lr-message-head
+  :is(.lr-message-author, .server-tag, .lr-message-status) {
+  margin-right: 8px;
+}
+/* The time of day alone: the day lines of the list have the date. Its words,
+   and those of a message on its way, stay for screen readers. */
+[data-message-display="compact"]
+  .lr-message-head
+  :is(.lr-message-time, .lr-message-status.is-sending) {
+  position: absolute;
+  top: calc(3px + 16px * (var(--lr-message-scale, 1) - 1));
+  right: calc(100% + 12px);
+  margin: 0;
+  font-size: 0;
+  line-height: 18px;
+  white-space: nowrap;
+}
+/* Emoji alone are larger than text, and so is their line. */
+[data-message-display="compact"]
+  .lr-message-line:has(.lr-md-jumbo)
+  :is(.lr-message-time, .lr-message-status.is-sending) {
+  top: calc(
+    3px + 16px * (var(--lr-message-scale, 1) - 1) + 12.5px *
+      var(--lr-message-scale, 1)
+  );
+}
+/* The quote belongs to its answer, not to the message above. */
+[data-message-display="compact"] .lr-reply-header {
+  margin-top: 4px;
+}
+[data-message-display="compact"] .lr-message-time::before {
+  content: attr(data-clock);
+  content: attr(data-clock) / "";
+  font-size: 10.5px;
+}
+[data-message-display="compact"] .lr-message-status.is-sending {
+  height: 18px;
 }
 .lr-reply-header {
   display: flex;
@@ -510,14 +597,14 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   margin-top: 1px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 14.5px;
+  font-size: calc(14.5px * var(--lr-message-scale, 1));
   line-height: 1.5;
   color: color-mix(in srgb, var(--lr-text) 90%, var(--lr-muted));
 }
 /* A message of only emoji (GEL-177): twice the text size, in the chat's
    rows only (the community overview keeps text size). */
 .lr-message-text .lr-md-jumbo {
-  font-size: 29px;
+  font-size: calc(29px * var(--lr-message-scale, 1));
   line-height: 1.25;
 }
 /* A server's own emoji (GEL-349): as large as the Unicode emoji of the text
@@ -850,9 +937,11 @@ html[data-reduced-motion="true"] .lr-message-spinner {
 }
 h3.lr-md-h1 {
   font: var(--lr-type-title);
+  font-size: calc(20px * var(--lr-message-scale, 1));
 }
 h4.lr-md-h2 {
   font: var(--lr-type-title-sm);
+  font-size: calc(16px * var(--lr-message-scale, 1));
 }
 h5.lr-md-h3 {
   font-size: inherit;
@@ -863,13 +952,16 @@ h5.lr-md-h3 {
 .lr-md-subtext {
   display: block;
   font: var(--lr-type-meta);
+  font-size: calc(12px * var(--lr-message-scale, 1));
   color: var(--lr-muted);
 }
 .lr-md-list {
   display: block;
   margin: 2px 0;
   /* Room for markers of two digits, and for each digit more. */
-  padding-left: calc(24px + 9px * var(--lr-md-more-digits, 0));
+  padding-left: calc(
+    (24px + 9px * var(--lr-md-more-digits, 0)) * var(--lr-message-scale, 1)
+  );
   list-style: disc;
 }
 .lr-md-list .lr-md-list {
@@ -2438,6 +2530,10 @@ video.lr-preview-media {
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius);
   background: var(--lr-panel);
+}
+/* A file's text, opened from a message, keeps its size. */
+.lr-text-file-pane {
+  --lr-message-scale: 1;
 }
 .lr-text-file-pane > .lr-message-text {
   margin: 0;
