@@ -11,6 +11,8 @@ struct System {
     /// Sets still on their way; as many looks at a volume miss them.
     delay: u32,
     on_the_way: Vec<(String, Vec<f32>, u32)>,
+    /// So many of the next sets are taken and never arrive.
+    loses: u32,
     /// Every volume anyone set, and the file's text just before.
     file: PathBuf,
     written_first: bool,
@@ -49,7 +51,9 @@ impl Programs for Fake {
         if !system.playing.iter().any(|s| s.id == stream) {
             return false;
         }
-        if system.delay == 0 {
+        if system.loses > 0 {
+            system.loses -= 1;
+        } else if system.delay == 0 {
             system.arrive(stream, volumes.to_vec());
         } else {
             let looks = system.delay;
@@ -220,6 +224,39 @@ fn a_volume_that_arrives_after_the_fade_turned_is_still_ours() {
         assert_eq!(run.volumes(&game), [0.7], "{when}");
         assert_eq!(run.file_text(), None, "{when}");
     }
+}
+
+/// GEL-263: PipeWire took a volume in CI that never arrived. The app sets it
+/// again, whether on the way down, back up or at the end of the call.
+#[test]
+fn a_volume_that_never_arrives_is_set_again() {
+    let mut run = Run::new("lost");
+    let game = run.plays("game", &[0.7]);
+    let lose = |run: &Run| run.system.lock().unwrap().loses = u32::MAX;
+    let recover = |run: &Run| run.system.lock().unwrap().loses = 0;
+
+    lose(&run);
+    run.passes(500, &speech(12));
+    assert_eq!(run.volumes(&game), [0.7], "all lost");
+    recover(&run);
+    run.passes(1_500, &speech(12));
+    let lowered = db(0.7, run.volumes(&game)[0]);
+    assert!((lowered + 12.0).abs() < 0.01, "{lowered} dB");
+
+    lose(&run);
+    run.passes(3_000, &speech(0));
+    recover(&run);
+    run.passes(1_500, &speech(0));
+    assert_eq!(run.volumes(&game), [0.7], "back after a pause");
+
+    run.passes(500, &speech(12));
+    lose(&run);
+    run.passes(1, &Wanted::NOTHING);
+    recover(&run);
+    assert!(run.file_text().is_some(), "not forgotten");
+    run.passes(1_500, &Wanted::NOTHING);
+    assert_eq!(run.volumes(&game), [0.7], "back after the call");
+    assert_eq!(run.file_text(), None);
 }
 
 /// GEL-263: the end of the call needs no pause and no fade.
