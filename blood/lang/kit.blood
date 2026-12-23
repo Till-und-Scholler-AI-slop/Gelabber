@@ -11,5 +11,7 @@ pub const AWAY: lang.Text = lang.Text { de: "abwesend", en: "away" }
 pub const BUSY: lang.Text = lang.Text { de: "nicht stören", en: "do not disturb" }
 pub const OFFLINE: lang.Text = lang.Text { de: "offline", en: "offline" }
 pub const LIVE: lang.Text = lang.Text { de: "LIVE", en: "LIVE" }
+pub const UNSAVED: lang.Text = lang.Text { de: "Ungespeicherte Änderungen", en: "Unsaved changes" }
+pub const RESET: lang.Text = lang.Text { de: "Zurücksetzen", en: "Reset" }
 pub const SAVED: lang.Text = lang.Text { de: "Gespeichert", en: "Saved" }
 pub const CHOOSE: lang.Text = lang.Text { de: "Auswählen", en: "Choose" }

@@ -1,0 +1,364 @@
+/// The page of the roles.
+namespace app.roles
+
+/// A menu for each role, and one for its icon.
+const MENU: u64 = 7101
+const DROP: u64 = 7102
+const FILTER_FROM: u64 = 8
+
+pub fn draw_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    if phone && s.inside {
+        editor(s, c, mut b)
+        return
+    }
+    b.el(.Row, "roles-head") { mut b =>
+        b.words(.Heading, "roles-title", c.t(lang.roles.TITLE))
+        let full = roles_of(c).len() >= model.ROLES_MOST
+        kit.button(mut b, kit.Button { label: c.t(lang.roles.NEW), tone: .Main, icon: "plus", flags: if full { view.DISABLED } else { 0 }, why: if full { c.t(lang.roles.FULL) } else { "" } }, .New)
+    }
+    b.words(.Para, "roles-hint", c.t(lang.roles.HINT))
+    if phone { list(s, c, mut b) } else {
+        b.el(.Row, "roles") { mut b =>
+            list(s, c, mut b)
+            editor(s, c, mut b)
+        }
+    }
+}
+
+fn list(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    let phone = c.shape is .Phone
+    b.enter(view.Node { kind: .Col, look: if phone { "roles-list-phone" } else { "roles-list" }, key: 1 })
+    let all = roles_of(c)
+    if all.len() >= FILTER_FROM { kit.search(mut b, kit.Search { label: c.t(lang.roles.FILTER), value: s.filter.clone() }, .Filter { text: "" }) }
+    let find = if all.len() >= FILTER_FROM { std.text.lower(s.filter.trim()) } else { "" }
+    let counts = Map.new<model.Id<model.Role>, u64>()
+    let people = c.members_of(server)
+    for u in people { if c.member(server, u) is .Some(m) { for r in m.roles { counts.insert(r, (counts.lookup(r) ?? 0) + 1) } } }
+    b.enter(view.Node { kind: .List, look: "roles-rows", label: c.t(lang.roles.TITLE) })
+    for i in 0..all.len() {
+        let r: view model.Role = all[i]
+        if !find.is_empty() && !std.text.lower(r.name).contains(find) { continue }
+        row(s, c, r, i, counts.lookup(r.id) ?? 0, find.is_empty(), mut b)
+    }
+    let open = b.on(.Press, .Open(.None))
+    let here = s.role.is_none() && !phone
+    b.enter(view.Node { kind: .Item, look: if here { "roles-here" } else { "roles-row" }, key: 1 })
+    b.enter(view.Node { kind: .Button, look: "roles-open", flags: if here { view.SELECTED } else { 0 }, label: "${c.t(lang.roles.EVERYBODY)}, ${lang.servers.member_count(c.language, people.len())}", on: [open] })
+    kit.swatch(mut b, 0)
+    b.words(.Para, "roles-name", c.t(lang.roles.EVERYBODY))
+    b.words(.Para, "roles-count", "${people.len()}")
+    b.leave()
+    b.leave()
+    b.leave()
+    b.leave()
+}
+
+fn row(s: State, c: app.base.Core, r: model.Role, at: u64, count: u64, moves: bool, mut b: view.Build<Msg>) {
+    let key = r.id.n.to_u64()
+    let here = s.role == .Some(r.id) && !(c.shape is .Phone)
+    let drop = b.on(.Drop, .Dropped { on: r.id, text: "" })
+    let nudge = b.on(.Nudge, .Nudge { role: r.id, text: "" })
+    b.enter(view.Node { kind: .Item, look: if here { "roles-here" } else { "roles-row" }, key: view.mix(key, 1) | 1, more: if moves { [.Takes { kinds: "role" }] } else { [] }, on: [drop, nudge] })
+    let open = b.on(.Press, .Open(.Some(r.id)))
+    let more: Vec<view.More> = [.Mark { name: "role:${r.id.n}" }]
+    if moves && (may_move(c, r.id, at + 1) || at > 0 && may_move(c, r.id, at - 1)) { more.push(.Drag { name: "role:${r.id.n}" }) }
+    b.enter(view.Node { kind: .Button, look: "roles-open", label: "${r.name}, ${lang.servers.member_count(c.language, count)}", flags: if here { view.SELECTED } else { 0 }, more: move more, on: [open] })
+    kit.swatch(mut b, r.colour)
+    b.words(.Para, "roles-name", if r.icon.is_empty() { r.name.clone() } else { "${r.name} ${r.icon}" })
+    b.words(.Para, "roles-count", "$count")
+    b.leave()
+    menu(s, c, r, at, mut b)
+    b.leave()
+}
+
+fn menu(s: State, c: app.base.Core, r: model.Role, at: u64, mut b: view.Build<Msg>) {
+    let key = r.id.n.to_u64()
+    kit.menu_button(mut b, kit.Button { label: lang.roles.menu(c.language, r.name), icon: "more", words: false, tone: .Bare, small: true }, view.mix(MENU, key)) { mut b =>
+        kit.menu_row(mut b, kit.Item { icon: "up", label: c.t(lang.roles.UP), flags: if at > 0 && may_move(c, r.id, at - 1) { 0 } else { view.DISABLED } }, .Move { role: r.id, up: true })
+        kit.menu_row(mut b, kit.Item { icon: "down", label: c.t(lang.roles.DOWN), flags: if may_move(c, r.id, at + 1) { 0 } else { view.DISABLED } }, .Move { role: r.id, up: false })
+        let no = why_not(c, .Copy { at })
+        kit.menu_row(mut b, kit.Item { icon: "copy", label: c.t(lang.roles.COPY), flags: if no.is_some() { view.DISABLED } else { 0 }, why: why(c, no) }, .Copy(r.id))
+        kit.menu_row(mut b, kit.Item { icon: "eye", label: c.t(lang.roles.VIEW_AS) }, .ViewAs(r.id))
+        kit.menu_line(mut b)
+        let kept = why_not(c, .Delete { at })
+        kit.menu_row(mut b, kit.Item { icon: "delete", label: c.t(lang.roles.DROP), danger: true, flags: if kept.is_some() { view.DISABLED } else { 0 }, why: why(c, kept) }, .Drop(r.id))
+    }
+}
+
+fn why(c: app.base.Core, no: Option<model.Refusal>) -> str { match no { .Some(n) => lang.refusal(c.language, n), .None => "" } }
+
+fn editor(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    b.enter(view.Node { kind: .Col, look: "roles-editor", key: 2 })
+    match current(s, c) {
+        .Some(r) => role(s, c, r, mut b)
+        .None => {
+            if phone { phone_head(c, c.t(lang.roles.EVERYBODY), mut b) } else { b.words(.Heading, "roles-part", c.t(lang.roles.EVERYBODY)) }
+            b.words(.Para, "field-hint", c.t(lang.roles.EVERYBODY_HINT))
+            rights_page(s, c, .None, mut b)
+        }
+    }
+    b.leave()
+}
+
+fn phone_head(c: app.base.Core, name: str, mut b: view.Build<Msg>) {
+    b.el(.Row, "roles-back") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.BACK), tone: .Bare, icon: "back", words: false }, .List)
+        b.words(.Heading, "roles-part", name)
+    }
+}
+
+fn role(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
+    if c.shape is .Phone { phone_head(c, r.name, mut b) }
+    let of: Vec<kit.Tab> = [
+        kit.Tab { label: c.t(lang.roles.TAB_LOOK) }
+        kit.Tab { label: c.t(lang.roles.TAB_RIGHTS) }
+        kit.Tab { label: c.t(lang.roles.TAB_MEMBERS), count: holders(c, r.id).len() }
+        kit.Tab { label: c.t(lang.roles.TAB_ROOMS) }
+    ]
+    let at: u64 = 0
+    for i in 0..TABS.len() { if TABS[i] == s.tab { at = i } }
+    kit.tabs(mut b, r.name, of, at) { i => Msg.Tab(i) }
+    match s.tab {
+        .Look => look(s, c, r, mut b)
+        .Rights => rights_page(s, c, .Some(r.clone()), mut b)
+        .Members => people(s, c, r, mut b)
+        .Rooms => rooms(c, r, mut b)
+    }
+}
+
+/// Why nothing about this role can be changed.
+fn locked(c: app.base.Core, r: model.Role) -> Option<model.Refusal> { why_not(c, .Edit { at: place(c, r.id), flags: r.flags, self_assignable: r.self_assignable }) }
+
+fn look(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
+    let no = locked(c, r)
+    let off = if no.is_some() { view.DISABLED } else { 0 }
+    if no is .Some(n) { kit.notice(mut b, kit.Notice { text: lang.refusal(c.language, n), icon: "info", inside: true }) { mut _ => {} } }
+    let wrong: Option<str> = match s.wrong { .Some(w) => .Some(lang.refusal(c.language, w)), .None => .None }
+    let send = b.on(.Submit, .Save)
+    b.enter(view.Node { kind: .Form, look: "form", label: r.name.clone(), on: [send] })
+    let name = s.name.clone() ?? r.name.clone()
+    kit.field(mut b, kit.Field { label: c.t(lang.roles.NAME), value: name, limit: model.ROLE_NAME_MOST, flags: off, mark: "role-name", error: if s.wrong is .Some(.Bad { field: .Name, .. }) { wrong.clone() } else { .None } }, .Name { text: "" })
+    kit.field(mut b, kit.Field { label: c.t(lang.roles.ABOUT), value: s.about.clone() ?? r.about.clone(), hint: c.t(lang.roles.ABOUT_HINT), limit: model.ROLE_ABOUT_MOST, flags: off, error: if s.wrong is .Some(.Bad { field: .Line, .. }) { wrong.clone() } else { .None } }, .About { text: "" })
+    kit.field(mut b, kit.Field { label: c.t(lang.roles.ICON), value: s.icon.clone() ?? r.icon.clone(), hint: c.t(lang.roles.ICON_HINT), flags: off, error: if s.wrong is .Some(.Bad { field: .Icon, .. }) { wrong.clone() } else { .None } }, .Icon { text: "" })
+    if unsaved(s) {
+        kit.save_bar(mut b, s.saving, .Reset, .Save)
+    }
+    b.leave()
+    colours(c, c.t(lang.roles.COLOUR), r.colour, 0, off, mut b) { n => Msg.Set { edit: .Colour { first: n, second: if n == 0 || n == r.second { 0 } else { r.second } }, at: 1 } }
+    if r.colour != 0 { colours(c, c.t(lang.roles.SECOND), r.second, r.colour, off, mut b) { n => Msg.Set { edit: .Colour { first: r.colour, second: n }, at: 1 } } }
+    b.el(.Col, "roles-switches") { mut b =>
+        set_row(s, 2, kit.Switch { label: c.t(lang.roles.APART), hint: c.t(lang.roles.APART_HINT), on: r.apart, flags: off }, .Set { edit: .Apart(!r.apart), at: 2 }, mut b)
+        set_row(s, 3, kit.Switch { label: c.t(lang.roles.MENTIONABLE), hint: c.t(lang.roles.MENTIONABLE_HINT), on: r.mentionable, flags: off }, .Set { edit: .Mentionable(!r.mentionable), at: 3 }, mut b)
+        let picks: Option<model.Refusal> = if r.self_assignable { .None } else { why_not(c, .Edit { at: place(c, r.id), flags: r.flags, self_assignable: true }) }
+        set_row(s, 4, kit.Switch { label: c.t(lang.roles.PICKED), hint: if picks is .Some(p) { lang.refusal(c.language, p) } else { c.t(lang.roles.PICKED_HINT) }, on: r.self_assignable, flags: if picks.is_some() { view.DISABLED } else { off } }, .Set { edit: .SelfAssignable(!r.self_assignable), at: 4 }, mut b)
+    }
+}
+
+/// A switch with its answer, and the line under it.
+fn set_row(s: State, at: u64, move p: kit.Switch, move msg: Msg, mut b: view.Build<Msg>) {
+    kit.switch(mut b, kit.Switch { saved: s.saved == at, key: at, ..move p }, move msg)
+    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET, key: at + 500 })
+}
+
+fn colours(c: app.base.Core, label: str, now: u32, without: u32, off: u32, mut b: view.Build<Msg>, choose: (u32) -> Msg) {
+    b.enter(view.Node { kind: .Col, look: "field", key: view.key_of(label) })
+    b.enter(view.Node { kind: .Para, look: "field-label", flags: view.QUIET })
+    b.run(label)
+    b.leave()
+    b.enter(view.Node { kind: .Group, look: "roles-colours", label: label.clone() })
+    let chip = if c.shape is .Phone { "roles-colour-phone" } else { "roles-colour" }
+    for n in 0..=model.ROLE_COLOURS {
+        if n != 0 && n == without { continue }
+        let on = b.on(.Press, choose(n))
+        b.enter(view.Node { kind: .Radio, look: if n == now { "$chip-on" } else { chip.clone() }, key: n.to_u64() + 1, label: c.t(lang.roles.colour(n)), flags: off | (if n == now { view.CHECKED } else { 0 }), more: kit.extras(c.t(lang.roles.colour(n)), "", ""), on: [on] })
+        b.leaf(view.Node { kind: .Col, look: if n == 0 { "swatch-large" } else { "swatch-large-$n" }, flags: view.QUIET })
+        b.leave()
+    }
+    b.leave()
+    b.leave()
+}
+
+const GROUPS: [(lang.Text, u64, u64); 4] = [(lang.roles.GENERAL, 0, 4), (lang.roles.PEOPLE, 4, 7), (lang.roles.TEXT, 7, 14), (lang.roles.VOICE, 14, 19)]
+/// The order of the switches; the groups cut it into pieces.
+const SHOWN: [model.Flag; 19] = [
+    .Administrator, .ViewChannels, .ManageServer, .ManageChannels
+    .ModerateMembers, .CreateInvites, .MentionEveryone
+    .SendMessages, .SendFiles, .EmbedLinks, .AddReactions, .PinMessages, .ManageMessages, .ReadHistory
+    .JoinVoice, .Speak, .OpenMic, .Camera, .GoLive
+]
+
+fn rights_page(s: State, c: app.base.Core, role: Option<model.Role>, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    let .Some(realm) = c.realms.get_view(server) else { return }
+    let now = match role { .Some(r) => r.flags, .None => realm.board.base }
+    if s.undo is .Some(f) {
+        let name = match role { .Some(r) => r.name.clone(), .None => c.t(lang.roles.EVERYBODY) }
+        kit.notice(mut b, kit.Notice { text: lang.roles.switched(c.language, c.t(lang.flag(f.flag)), name, f.on), icon: "check", inside: true, key: 77 }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.roles.UNDO), small: true }, .Undo) }
+    }
+    for (title, first, end) in GROUPS {
+        b.enter(view.Node { kind: .Section, look: "roles-group", key: first + 1, label: c.t(title) })
+        b.words(.Heading, "roles-caps", c.t(title))
+        for flag in SHOWN[first..end] {
+            if role.is_none() && flag is .Administrator { continue }
+            right(s, c, role, now, flag, mut b)
+        }
+        b.leave()
+    }
+}
+
+fn right(s: State, c: app.base.Core, role: Option<model.Role>, now: model.Flags, flag: model.Flag, mut b: view.Build<Msg>) {
+    let on = now.has(flag)
+    let next = now.with(flag, !on)
+    let change: rights.RoleChange = match role {
+        .Some(r) => .Edit { at: place(c, r.id), flags: next, self_assignable: r.self_assignable }
+        .None => .EditBase { flags: next }
+    }
+    let no = why_not(c, change)
+    let whole = now.has(.Administrator) && !(flag is .Administrator)
+    let hint = if whole { c.t(lang.roles.IN_ADMINISTRATOR) } else if no is .Some(n) { lang.refusal(c.language, n) } else { c.t(lang.roles.about(flag)) }
+    set_row(s, spot(flag), kit.Switch { label: c.t(lang.flag(flag)), hint, on: on || whole, flags: if no.is_some() || whole { view.DISABLED } else { 0 } }, .Flip { flag, on: !on }, mut b)
+}
+
+fn people(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
+    let all = holders(c, r.id)
+    let no = locked(c, r)
+    b.el(.Row, "roles-tools") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.roles.ADD_PEOPLE), icon: "plus", flags: if no.is_some() { view.DISABLED } else { 0 }, why: why(c, no) }, .Adding)
+        if !s.adding && !s.ticked.is_empty() { kit.button(mut b, kit.Button { label: lang.roles.take_count(c.language, s.ticked.len()), tone: .Danger }, .Take) }
+    }
+    if all.is_empty() {
+        b.words(.Para, "field-hint", c.t(lang.roles.NOBODY))
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "roles-people", label: c.t(lang.roles.TAB_MEMBERS) })
+    for u in all {
+        b.enter(view.Node { kind: .Item, key: view.mix(u.n.to_u64(), 1) | 1 })
+        person(s, c, u, no.is_some(), mut b)
+        b.leave()
+    }
+    b.leave()
+}
+
+fn person(s: State, c: app.base.Core, u: model.Id<model.User>, off: bool, mut b: view.Build<Msg>) {
+    let on = !s.adding && s.ticked.contains(u) || s.adding && s.ticked.contains(u)
+    let name = c.person(u)
+    let press = b.on(.Press, .Tick(u))
+    b.enter(view.Node { kind: .Check, look: "choice-row", label: name.clone(), flags: (if on { view.CHECKED } else { 0 }) | (if off { view.DISABLED } else { 0 }), on: [press] })
+    kit.tick(mut b, on, false)
+    kit.avatar(mut b, name, u.n, 24)
+    b.words(.Para, "roles-person", name)
+    if c.people.get_view(u) is .Some(p) { b.words(.Para, "field-hint", "@${p.username}") }
+    b.leave()
+}
+
+/// What somebody with only this role sees, and what of it the role itself opens.
+fn rooms(c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    let .Some(realm) = c.realms.get_view(server) else { return }
+    let one = realm.law.member(rights.MemberFacts { user: model.Id<model.User> { n: 0 }, roles: [r.id], accepted_rules: true })
+    let n: u64 = 0
+    b.enter(view.Node { kind: .List, look: "roles-people", label: c.t(lang.roles.TAB_ROOMS) })
+    for kind in [model.RoomKind.Text, .Forum, .Voice] {
+        for room in c.rooms_of(server, kind) {
+            let a = one.access(realm.law.room_of(room))
+            if !a.sees { continue }
+            n += 1
+            let named = room.seen_by is .Some(l) && l.roles.contains(r.id)
+            let voice = kind is .Voice
+            let uses = if voice { (try a.check_speaks(c.now_ms)).is_ok() } else { a.may(.Write(rights.Letter {}), c.now_ms) }
+            let joins = !voice || a.may(.Join { inside: 0, moved: false, back: false }, c.now_ms)
+            b.enter(view.Node { kind: .Item, look: "roles-room", key: view.mix(room.id.n.to_u64(), 1) | 1 })
+            kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
+            b.words(.Para, "roles-person", room.name)
+            b.words(.Para, "field-hint", c.t(if named { lang.roles.UNLOCKS } else { lang.roles.SEES }))
+            b.words(.Para, "field-hint", c.t(if !joins { lang.roles.STAYS_OUT } else if voice { if uses { lang.roles.SPEAKS } else { lang.roles.ONLY_LISTENS } } else if uses { lang.roles.WRITES } else { lang.roles.ONLY_READS }))
+            b.leave()
+        }
+    }
+    b.leave()
+    if n == 0 { b.words(.Para, "field-hint", c.t(lang.roles.NO_ROOMS)) }
+}
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    if s.new is .Some(name) {
+        kit.dialog(mut b, phone, c.t(lang.roles.NEW), Msg.Shut) { mut b =>
+            let on = b.on(.Submit, .Create)
+            b.enter(view.Node { kind: .Form, look: "form", label: c.t(lang.roles.NEW), on: [on] })
+            let error: Option<str> = match s.wrong { .Some(w) => .Some(lang.refusal(c.language, w)), .None => .None }
+            kit.field(mut b, kit.Field { label: c.t(lang.roles.NAME), value: name.clone(), limit: model.ROLE_NAME_MOST, error: move error, flags: view.AUTOFOCUS }, .NewName { text: "" })
+            kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.CREATE), tone: .Main, flags: view.SENDS | (if s.saving { view.BUSY } else { 0 }) }, .Create)
+            b.leave()
+        }
+    }
+    if s.ask is .Some(a) { ask(c, a, phone, mut b) }
+    if s.adding && current(s, c) is .Some(r) { adder(s, c, r, phone, mut b) }
+    if s.picking || choosing(c) { picks(s, c, phone, mut b) }
+}
+
+fn ask(c: app.base.Core, a: Ask, phone: bool, mut b: view.Build<Msg>) {
+    let (title, text, yes, danger): (str, str, str, bool) = match a {
+        .Drop(role) => (lang.roles.drop_title(c.language, name_of(c, .Some(role))), c.t(lang.roles.DROP_TEXT), c.t(lang.DELETE), true)
+        .Flip(f) => match f.flag {
+            .Administrator => (lang.roles.grant_title(c.language, name_of(c, f.role)), c.t(lang.roles.GRANT_TEXT), c.t(lang.roles.GRANT), false)
+            .ManageServer => (c.t(lang.roles.OWN), c.t(lang.roles.OWN_TEXT), c.t(lang.roles.SWITCH_OFF), true)
+            _ => (c.t(lang.roles.BLIND), if f.role.is_none() { c.t(lang.roles.BLIND_ALL) } else { lang.roles.blind_text(c.language, blinded(c, f)) }, c.t(lang.roles.SWITCH_OFF), true)
+        }
+    }
+    kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+        b.words(.Para, "dialog-text", text)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: yes.clone(), tone: if danger { .Danger } else { .Main } }, .Sure)
+    }
+}
+
+fn name_of(c: app.base.Core, role: Option<model.Id<model.Role>>) -> str {
+    if role is .Some(id) && c.server is .Some(server) && c.role(server, id) is .Some(r) { return r.name.clone() }
+    c.t(lang.roles.EVERYBODY)
+}
+
+fn adder(s: State, c: app.base.Core, r: model.Role, phone: bool, mut b: view.Build<Msg>) {
+    kit.dialog(mut b, phone, c.t(lang.roles.ADD_PEOPLE), Msg.Shut) { mut b =>
+        kit.search(mut b, kit.Search { label: c.t(lang.roles.FIND_PEOPLE), value: s.find.clone(), flags: view.AUTOFOCUS }, .Find { text: "" })
+        let all = candidates(s, c, r.id)
+        b.enter(view.Node { kind: .List, look: "roles-adder", label: c.t(lang.roles.TAB_MEMBERS) })
+        // Whoever is not among the first can be searched for.
+        for i in 0..std.num.min(all.len(), 100) {
+            b.enter(view.Node { kind: .Item, key: view.mix(all[i].n.to_u64(), 1) | 1 })
+            person(s, c, all[i], false, mut b)
+            b.leave()
+        }
+        if all.is_empty() { b.words(.Para, "field-hint", c.t(lang.roles.NOBODY_FOUND)) }
+        b.leave()
+        if s.ticked.len() >= model.ROLE_MEMBERS_MOST { b.words(.Status, "field-hint", c.t(lang.roles.AT_ONCE)) }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: lang.roles.add_count(c.language, s.ticked.len()), tone: .Main, flags: if s.ticked.is_empty() { view.DISABLED } else { 0 } }, .Add)
+    }
+}
+
+/// The roles that members give themselves. Right after joining it comes by itself, once.
+fn picks(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    let mine: Vec<model.Id<model.Role>> = match c.member(server, c.me) { .Some(m) => m.roles.clone(), .None => [] }
+    kit.dialog(mut b, phone, c.t(lang.roles.PICK_TITLE), Msg.Chosen) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.roles.PICK_HINT))
+        b.enter(view.Node { kind: .List, look: "roles-adder", label: c.t(lang.roles.PICK_TITLE) })
+        for r in roles_of(c) {
+            if !r.self_assignable { continue }
+            let on = mine.contains(r.id)
+            b.enter(view.Node { kind: .Item, key: view.mix(r.id.n.to_u64(), 1) | 1 })
+            kit.check(mut b, kit.Check { label: if r.icon.is_empty() { r.name.clone() } else { "${r.icon} ${r.name}" }, hint: r.about.clone(), on }, .Pick { role: r.id, on: !on })
+            b.leave()
+        }
+        b.leave()
+        if choosing(c) { kit.dialog_end(mut b, phone, c.t(lang.roles.PICK_SKIP), Msg.Chosen, kit.Button { label: c.t(lang.roles.DONE), tone: .Main }, .Chosen) }
+        else { kit.button(mut b, kit.Button { label: c.t(lang.roles.DONE), tone: .Main, wide: true }, .Chosen) }
+    }
+}
+
+/// The strip that says whose eyes somebody looks through.
+pub fn draw_notice(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(v) = c.viewed_as else { return }
+    kit.notice(mut b, kit.Notice { text: lang.roles.viewing(c.language, name_of(c, .Some(v.role))), icon: "eye", key: 78 }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.roles.VIEW_END), small: true }, .ViewEnd) }
+}

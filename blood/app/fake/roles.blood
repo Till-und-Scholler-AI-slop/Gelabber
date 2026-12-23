@@ -22,7 +22,7 @@ fn Fake.names(f: Fake, i: u64, but: Option<model.Id<model.Role>>) -> Vec<str> {
     out
 }
 
-fn Fake.role(mut f: Fake, me: model.Id<model.User>, c: model.Role.Command) -> model.Reply fails { model.Refusal } {
+pub fn Fake.role(mut f: Fake, me: model.Id<model.User>, c: model.Role.Command) -> model.Reply fails { model.Refusal } {
     let now = f.now_ms
     match c {
         .Add { server, name, .. } => {

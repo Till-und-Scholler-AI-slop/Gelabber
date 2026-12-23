@@ -1,0 +1,26 @@
+/// The colours of roles.
+namespace kit
+
+/// A name in the colour of a role, or in two: the first half in one and the rest in the other. Zero
+/// leaves the ink as it is.
+pub fn tinted<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, first: u32, second: u32) {
+    let look = if first == 0 { "tint" } else { "tint-$first" }
+    if second == 0 {
+        b.words(.Para, look, name)
+        return
+    }
+    let at = name.floor_char_boundary((name.len() + 1) / 2)
+    b.enter(view.Node { kind: .Row, look: "tint-row", label: name.clone() })
+    b.enter(view.Node { kind: .Para, look: move look, flags: view.QUIET })
+    b.run(name[0..at])
+    b.leave()
+    b.enter(view.Node { kind: .Para, look: "tint-$second", flags: view.QUIET })
+    b.run(name[at..])
+    b.leave()
+    b.leave()
+}
+
+/// The dot of a role in a list.
+pub fn swatch<Msg: std.Storable>(mut b: view.Build<Msg>, colour: u32) {
+    b.leaf(view.Node { kind: .Col, look: if colour == 0 { "swatch" } else { "swatch-$colour" }, flags: view.QUIET })
+}

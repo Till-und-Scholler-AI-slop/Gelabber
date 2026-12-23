@@ -1,0 +1,508 @@
+namespace app.roles
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Look, Rights, Members, Rooms }
+
+/// A right that somebody is about to switch, or has just switched.
+@derive(Eq, Show)
+pub struct Flip { server: model.Id<model.Server>, role: Option<model.Id<model.Role>>, flag: model.Flag, on: bool }
+
+@derive(Eq, Show)
+pub enum Ask {
+    /// Switching this has consequences that somebody may not expect.
+    Flip(Flip)
+    Drop(model.Id<model.Role>)
+}
+
+@derive(Eq, Show)
+pub enum Who { Role(model.Id<model.Role>), Person(model.Id<model.User>) }
+
+pub struct State {
+    /// The role on the page. Without one it is what every member may do.
+    role: Option<model.Id<model.Role>> = .None
+    /// A phone shows either the list or one role.
+    inside: bool = false
+    tab: Tab = .Look
+    filter: str = ""
+    /// What is typed and not saved yet.
+    name: Option<str> = .None
+    about: Option<str> = .None
+    icon: Option<str> = .None
+    wrong: Option<model.Refusal> = .None
+    saving: bool = false
+    /// The form of a new role.
+    new: Option<str> = .None
+    key: str = ""
+    ask: Option<Ask> = .None
+    undo: Option<Flip> = .None
+    /// The control that has just saved something, by a number of its own.
+    saved: u64 = 0
+    /// The people ticked in the list of holders, or in the dialog that adds some.
+    ticked: Vec<model.Id<model.User>> = []
+    adding: bool = false
+    find: str = ""
+    /// A new or copied role, shown as soon as it is there.
+    coming: Option<model.Id<model.Role>> = .None
+    /// The dialog in which members pick roles, opened from the menu.
+    picking: bool = false
+    /// The access of a channel as it is being chosen.
+    lists: Option<Lists> = .None
+    /// The channels ticked to take over the access of their category.
+    shared: Vec<model.Id<model.Room>> = []
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Nothing
+    Open(Option<model.Id<model.Role>>)
+    /// A phone goes back to the list.
+    List
+    Tab(u64)
+    Filter { text: str }
+    Name { text: str }
+    About { text: str }
+    Icon { text: str }
+    Save
+    Reset
+    /// A choice that saves at once. `at` is the number of its control.
+    Set { edit: model.Role.Edit, at: u64 }
+    Flip { flag: model.Flag, on: bool }
+    Undo
+    New
+    NewName { text: str }
+    Create
+    Shut
+    Copy(model.Id<model.Role>)
+    Drop(model.Id<model.Role>)
+    /// Yes to whatever is asked.
+    Sure
+    Move { role: model.Id<model.Role>, up: bool }
+    Dropped { on: model.Id<model.Role>, text: str }
+    Nudge { role: model.Id<model.Role>, text: str }
+    Tick(model.Id<model.User>)
+    Adding
+    Find { text: str }
+    Add
+    Take
+    TakeOne(model.Id<model.User>)
+    ViewAs(model.Id<model.Role>)
+    ViewEnd
+    Pick { role: model.Id<model.Role>, on: bool }
+    Picking
+    Chosen
+    /// Whether only some see a channel, or write or speak in it with `uses`.
+    Limit { room: model.Id<model.Room>, uses: bool, on: bool }
+    Admit { room: model.Id<model.Room>, uses: bool, who: Who, on: bool }
+    SaveLists
+    ResetLists
+    ShareTick(model.Id<model.Room>)
+    Share(model.Id<model.Room>)
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match move m {
+            .Filter { .. } => .Filter { text: text.clone() }
+            .Name { .. } => .Name { text: text.clone() }
+            .About { .. } => .About { text: text.clone() }
+            .Icon { .. } => .Icon { text: text.clone() }
+            .NewName { .. } => .NewName { text: text.clone() }
+            .Find { .. } => .Find { text: text.clone() }
+            .Dropped { on, .. } => .Dropped { on, text: text.clone() }
+            .Nudge { role, .. } => .Nudge { role, text: text.clone() }
+            other => other
+        }
+    }
+}
+
+const TABS: [Tab; 4] = [.Look, .Rights, .Members, .Rooms]
+const UNDO: str = "roles.undo"
+const UNDO_MS: i64 = 10_000
+const SAVED: str = "roles.saved"
+const SAVED_MS: i64 = 2_000
+
+/// The role that is on the page, if its server still has it.
+pub fn current(s: State, c: app.base.Core) -> Option<model.Role> {
+    let .Some(server) = c.server else { return .None }
+    let .Some(id) = s.role else { return .None }
+    c.role(server, id)
+}
+
+/// Whether something typed is not saved yet.
+pub fn unsaved(s: State) -> bool { s.name.is_some() || s.about.is_some() || s.icon.is_some() }
+
+/// Why somebody may not do this with a role, or nothing.
+pub fn why_not(c: app.base.Core, change: rights.RoleChange) -> Option<model.Refusal> {
+    let .Some(server) = c.server else { return .Some(.Missing) }
+    if c.viewed_as.is_some() { return .Some(.Denied(.OnlyLooking)) }
+    let .Some(realm) = c.realms.get_view(server) else { return .Some(.Missing) }
+    let .Some(me) = c.mine(server) else { return .Some(.Missing) }
+    let done = try realm.law.check_roles(me, change, c.now_ms)
+    done.err()
+}
+
+fn place(c: app.base.Core, role: model.Id<model.Role>) -> u64 {
+    let roles = roles_of(c)
+    for i in 0..roles.len() { if roles[i].id == role { return i } }
+    roles.len()
+}
+
+pub fn roles_of(c: app.base.Core) -> Vec<model.Role> {
+    let .Some(server) = c.server else { return [] }
+    let .Some(realm) = c.realms.get_view(server) else { return [] }
+    realm.board.roles.clone()
+}
+
+/// The order after `role` has moved to `to`, as the old places.
+fn order(c: app.base.Core, role: model.Id<model.Role>, to: u64) -> Vec<u64> {
+    let from = place(c, role)
+    let out: Vec<u64> = []
+    for i in 0..roles_of(c).len() {
+        if i == from { continue }
+        if out.len() == to { out.push(from) }
+        out.push(i)
+    }
+    if out.len() <= to { out.push(from) }
+    out
+}
+
+/// Whether a role may move to this place.
+pub fn may_move(c: app.base.Core, role: model.Id<model.Role>, to: u64) -> bool {
+    to < roles_of(c).len() && place(c, role) != to && why_not(c, .Reorder { from: order(c, role, to) }) is .None
+}
+
+fn move_to(mut s: State, role: model.Id<model.Role>, to: u64, mut c: app.base.Core) {
+    let .Some(server) = c.server else { return }
+    if !may_move(c, role, to) { return }
+    let roles = roles_of(c)
+    let ids: Vec<model.Id<model.Role>> = []
+    for i in order(c, role, to) { ids.push(roles[i].id) }
+    c.ask(.Role(.Order { server, roles: ids }))
+    c.focus("role:${role.n}")
+}
+
+/// Everybody who has the role, by name.
+pub fn holders(c: app.base.Core, role: model.Id<model.Role>) -> Vec<model.Id<model.User>> {
+    let .Some(server) = c.server else { return [] }
+    let out: Vec<model.Id<model.User>> = []
+    for u in c.members_of(server) { if c.member(server, u) is .Some(m) && m.roles.contains(role) { out.push(u) } }
+    by_name(c, mut out)
+    out
+}
+
+fn by_name(c: app.base.Core, mut ids: Vec<model.Id<model.User>>) {
+    let named: Vec<(str, model.Id<model.User>)> = []
+    for id in ids { named.push((std.text.lower(c.person(id)), id)) }
+    named.sort_by { a, b => a.0.cmp(b.0) }
+    ids.clear()
+    for n in named { ids.push(n.1) }
+}
+
+/// Members without the role whom this person may give it, as far as the search finds them.
+pub fn candidates(s: State, c: app.base.Core, role: model.Id<model.Role>) -> Vec<model.Id<model.User>> {
+    let .Some(server) = c.server else { return [] }
+    let find = std.text.lower(s.find.trim())
+    let out: Vec<model.Id<model.User>> = []
+    for u in c.members_of(server) {
+        let .Some(m) = c.member(server, u) else { continue }
+        let .Some(there) = c.seat(server, u) else { continue }
+        if there.owner || m.roles.contains(role) { continue }
+        let user = match c.people.get_view(u) { .Some(p) => p.username.clone(), .None => "" }
+        if !find.is_empty() && !std.text.lower(c.person(u)).contains(find) && !std.text.lower(user).contains(find) { continue }
+        out.push(u)
+    }
+    by_name(c, mut out)
+    out
+}
+
+/// What to ask before a right is switched. Most need no question.
+fn asks(c: app.base.Core, f: Flip) -> bool {
+    if f.on { return f.flag is .Administrator }
+    match f.flag {
+        .ViewChannels => f.role.is_none() || blinded(c, f) > 0
+        .ManageServer => match (f.role, c.member(f.server, c.me), c.mine(f.server)) { (.Some(r), .Some(m), .Some(me)) => !me.owner && m.roles.contains(r), _ => false }
+        _ => false
+    }
+}
+
+/// How many members would see no channel any more.
+pub fn blinded(c: app.base.Core, f: Flip) -> u64 {
+    let .Some(realm) = c.realms.get_view(f.server) else { return 0 }
+    let after = realm.board.clone()
+    match f.role {
+        .None => after.base = after.base.with(f.flag, f.on)
+        .Some(id) => for r in mut after.roles { if r.id == id { r.flags = r.flags.with(f.flag, f.on) } }
+    }
+    let law = rights.Server.of(realm.server, after)
+    let n: u64 = 0
+    for seat in realm.members.values_view() {
+        if seat.is.held.has(f.flag) && !law.member_of(seat.member, model.Hold { user: seat.member.user }, seat.is.bot).held.has(f.flag) { n += 1 }
+    }
+    n
+}
+
+fn flip(mut s: State, f: Flip, mut c: app.base.Core) {
+    s.undo = .None
+    let command: model.Role.Command = match f.role {
+        .None => .AllowAll { server: f.server, flag: f.flag, on: f.on }
+        .Some(role) => .Change { server: f.server, role, edits: [.Allow { flag: f.flag, on: f.on }] }
+    }
+    c.ask(.Role(move command))
+}
+
+/// The number of the control for a right.
+pub fn spot(f: model.Flag) -> u64 { 100 + f.bit().to_u64() }
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    if m is .ViewEnd {
+        c.view_normally()
+        return
+    }
+    let .Some(server) = c.server else { return }
+    match move m {
+        .Nothing | .ViewEnd => {}
+        .Open(role) => {
+            leave(mut s)
+            s.role = role
+            s.inside = true
+            if role is .None || s.tab is .Look && c.shape is .Phone { s.tab = if role is .None { .Rights } else { .Look } }
+        }
+        .List => {
+            leave(mut s)
+            s.inside = false
+        }
+        .Tab(i) => {
+            s.tab = TABS[i]
+            s.ticked = []
+        }
+        .Filter { text } => s.filter = move text
+        .Name { text } => typed(mut s.name, text, match current(s, c) { .Some(r) => r.name.clone(), .None => "" })
+        .About { text } => typed(mut s.about, text, match current(s, c) { .Some(r) => r.about.clone(), .None => "" })
+        .Icon { text } => typed(mut s.icon, text, match current(s, c) { .Some(r) => r.icon.clone(), .None => "" })
+        .Save => save(mut s, server, mut c)
+        .Reset => forget(mut s)
+        .Set { edit, at } => {
+            let .Some(role) = s.role else { return }
+            s.saved = at
+            c.ask(.Role(.Change { server, role, edits: [move edit] }))
+        }
+        .Flip { flag, on } => {
+            let f = Flip { server, role: s.role, flag, on }
+            if asks(c, f) { s.ask = .Some(.Flip(move f)) } else { flip(mut s, f, mut c) }
+        }
+        .Undo => { if s.undo is .Some(f) { flip(mut s, Flip { on: !f.on, ..f.clone() }, mut c) } }
+        .New => {
+            s.new = .Some("")
+            s.wrong = .None
+            s.key = c.key()
+        }
+        .NewName { text } => s.new = .Some(move text)
+        .Create => {
+            if s.saving { return }
+            let names: Vec<str> = []
+            for r in roles_of(c) { names.push(r.name.clone()) }
+            let name = try model.Role.clean_name(s.new ?? "", names)
+            match move name {
+                .Err(no) => s.wrong = .Some(move no)
+                .Ok(name) => {
+                    s.saving = true
+                    c.ask(.Role(.Add { key: s.key.clone(), server, name }))
+                }
+            }
+        }
+        .Shut => {
+            s.new = .None
+            s.ask = .None
+            s.adding = false
+            s.ticked = []
+            s.wrong = .None
+        }
+        .Copy(role) => c.ask(.Role(.Copy { key: c.key(), server, role }))
+        .Drop(role) => s.ask = .Some(.Drop(role))
+        .Sure => {
+            match std.mem.replace(mut s.ask, .None) {
+                .Some(.Flip(f)) => flip(mut s, f, mut c)
+                .Some(.Drop(role)) => c.ask(.Role(.Delete { server, role }))
+                .None => {}
+            }
+        }
+        .Move { role, up } => {
+            let at = place(c, role)
+            if up { if at > 0 { move_to(mut s, role, at - 1, mut c) } } else { move_to(mut s, role, at + 1, mut c) }
+        }
+        .Dropped { on, text } => {
+            let .Some(d) = view.Dropped.of(text) else { return }
+            let role = model.Id<model.Role> { n: d.number() }
+            let from = place(c, role)
+            let to = place(c, on)
+            if d.at is .After { to += 1 }
+            move_to(mut s, role, if from < to { to - 1 } else { to }, mut c)
+        }
+        .Nudge { role, text } => update(mut s, .Move { role, up: text == "-1" }, mut c)
+        .Tick(u) => {
+            let had = s.ticked.contains(u)
+            if had { s.ticked.retain { x => x != u } } else if s.ticked.len() < model.ROLE_MEMBERS_MOST { s.ticked.push(u) }
+        }
+        .Adding => {
+            s.adding = true
+            s.ticked = []
+            s.find = ""
+        }
+        .Find { text } => s.find = move text
+        .Add => members(mut s, true, mut c)
+        .Take => members(mut s, false, mut c)
+        .TakeOne(u) => {
+            s.ticked = [u]
+            members(mut s, false, mut c)
+        }
+        .ViewAs(role) => {
+            c.view_as(server, role)
+            if c.shape is .Phone { c.pane = .Rooms }
+        }
+        .Pick { role, on } => c.ask(.Role(.Pick { server, role, on }))
+        .Picking => s.picking = true
+        .Chosen => {
+            s.picking = false
+            if choosing(c) { c.ask(.Role(.Chosen { server })) }
+        }
+        .Limit { room, uses, on } => put_list(mut s, c, room, uses) { mut l => if on != l.is_some() { l = if on { .Some(model.Admits {}) } else { .None } } }
+        .Admit { room, uses, who, on } => put_list(mut s, c, room, uses) { mut l => l = admitted(l, who, on) }
+        .SaveLists => save_lists(mut s, mut c)
+        .ResetLists => {
+            s.lists = .None
+            s.wrong = .None
+        }
+        .ShareTick(room) => { if s.shared.contains(room) { s.shared.retain { x => x != room } } else { s.shared.push(room) } }
+        .Share(category) => {
+            if s.shared.is_empty() { return }
+            c.ask(.Role(.ShareAccess { category, rooms: std.mem.replace(mut s.shared, []) }))
+        }
+    }
+}
+
+fn members(mut s: State, add: bool, mut c: app.base.Core) {
+    let .Some(server) = c.server else { return }
+    let .Some(role) = s.role else { return }
+    if s.ticked.is_empty() { return }
+    let who = std.mem.replace(mut s.ticked, [])
+    let none: Vec<model.Id<model.User>> = []
+    s.adding = false
+    c.ask(.Role(if add { .Members { server, role, add: move who, remove: move none } } else { .Members { server, role, add: move none, remove: move who } }))
+}
+
+/// Keeps what is typed, unless it is what the server has.
+fn typed(mut draft: Option<str>, text: str, stored: str) { draft = if text == stored { .None } else { .Some(text.clone()) } }
+
+fn forget(mut s: State) {
+    s.name = .None
+    s.about = .None
+    s.icon = .None
+    s.wrong = .None
+    s.saving = false
+}
+
+fn leave(mut s: State) {
+    forget(mut s)
+    s.ticked = []
+    s.undo = .None
+    s.saved = 0
+}
+
+fn save(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    let .Some(role) = s.role else { return }
+    if s.saving || !unsaved(s) { return }
+    s.wrong = .None
+    let edits: Vec<model.Role.Edit> = []
+    let checked: Result<(), model.Refusal> = try {
+        if s.name is .Some(name) {
+            let others: Vec<str> = []
+            for r in roles_of(c) { if r.id != role { others.push(r.name.clone()) } }
+            edits.push(.Name(model.Role.clean_name(name, others)?))
+        }
+        if s.about is .Some(about) { edits.push(.About(model.clean_line(.Line, about, model.ROLE_ABOUT_MOST)?)) }
+        if s.icon is .Some(icon) { edits.push(.Icon(icon.trim().clone())) }
+    }
+    if checked is .Err(no) {
+        s.wrong = .Some(no.clone())
+        return
+    }
+    s.saving = true
+    c.ask(.Role(.Change { server, role, edits: move edits }))
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Yes { command: .Role(cmd), reply } => done(mut s, cmd, reply, mut c)
+        .No { command: .Role(cmd), refusal } => {
+            s.saved = 0
+            let typing = s.saving && (cmd is .Add { .. } | .Change { .. } | .Access { .. })
+            s.saving = false
+            if typing { s.wrong = .Some(refusal.clone()) } else { c.say(lang.refusal(c.language, refusal)) }
+        }
+        .Event(.Server(.Board(_) | .Joined { .. })) => arrive(mut s, mut c)
+        .Timer { tag } => { if tag == UNDO { s.undo = .None } else if tag == SAVED { s.saved = 0 } }
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+fn done(mut s: State, cmd: model.Role.Command, reply: model.Reply, mut c: app.base.Core) {
+    if reply is .Role(.Added(id)) {
+        s.coming = .Some(id)
+        s.saving = false
+        s.new = .None
+        arrive(mut s, mut c)
+        return
+    }
+    if cmd is .Access { .. } {
+        s.saving = false
+        s.lists = .None
+        s.wrong = .None
+        return
+    }
+    if cmd is .ShareAccess { .. } {
+        c.say(c.t(lang.roles.SHARED))
+        return
+    }
+    let flipped: Option<Flip> = match cmd {
+        .AllowAll { server, flag, on } => .Some(Flip { server, role: .None, flag, on })
+        .Change { server, role, edits } => {
+            let one: Option<Flip> = .None
+            if edits.len() == 1 && edits[0] is .Allow { flag, on } { one = .Some(Flip { server, role: .Some(role), flag, on }) }
+            one
+        }
+        _ => .None
+    }
+    if flipped is .Some(f) {
+        s.saved = spot(f.flag)
+        s.undo = .Some(move f)
+        c.fx.push(.After { tag: UNDO.clone(), ms: UNDO_MS })
+        c.fx.push(.After { tag: SAVED.clone(), ms: SAVED_MS })
+        return
+    }
+    if cmd is .Change { .. } {
+        if s.saving { forget(mut s) }
+        c.fx.push(.After { tag: SAVED.clone(), ms: SAVED_MS })
+    }
+}
+
+/// The answer and the new board come in either order.
+fn arrive(mut s: State, mut c: app.base.Core) {
+    let .Some(id) = s.coming else { return }
+    let .Some(server) = c.server else { return }
+    if c.role(server, id).is_none() { return }
+    s.coming = .None
+    leave(mut s)
+    s.role = .Some(id)
+    s.inside = true
+    s.tab = .Look
+    c.focus("role-name")
+}
+
+/// Whether the person has yet to see the step in which roles are picked.
+pub fn choosing(c: app.base.Core) -> bool {
+    let .Some(server) = c.server else { return false }
+    let .Some(realm) = c.realms.get_view(server) else { return false }
+    for h in realm.holds { if h.user == c.me && h.choosing { return true } }
+    false
+}

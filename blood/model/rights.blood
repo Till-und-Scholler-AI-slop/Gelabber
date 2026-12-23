@@ -203,6 +203,8 @@ pub enum Denial {
 
     /// The server lets one message name only so many people and roles.
     TooManyMentions { most: i64 }
+    /// Only the client says this: the person looks at the server as somebody else.
+    OnlyLooking
 
     /// They blocked the other person.
     Blocked

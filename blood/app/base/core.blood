@@ -86,6 +86,8 @@ pub struct Core {
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
+    /// While a manager looks at a server as the holder of a role.
+    viewed_as: Option<ViewedAs> = .None
 
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
@@ -154,7 +156,13 @@ pub fn Core.look(mut c: Core) {
 pub fn Core.t(c: Core, text: lang.Text) -> str { text.to(c.language) }
 
 /// Sends a command. The answer comes as `News.Yes` or `News.No`; without a connection it waits.
-pub fn Core.ask(mut c: Core, move command: model.Command) { c.link.ask(c.now_ms, move command, mut c.fx) }
+pub fn Core.ask(mut c: Core, move command: model.Command) {
+    if c.viewed_as.is_some() && !only_reads(command) {
+        c.news.push(.No { command: move command, refusal: .Denied(.OnlyLooking) })
+        return
+    }
+    c.link.ask(c.now_ms, move command, mut c.fx)
+}
 
 /// A new key for a command that creates something.
 pub fn Core.key(mut c: Core) -> str {
@@ -191,7 +199,7 @@ pub fn Core.room_at(c: Core, id: model.Id<model.Room>) -> Option<model.Room> {
 /// The channels of a server in the order of its owner.
 pub fn Core.rooms_of(c: Core, server: model.Id<model.Server>, kind: model.RoomKind) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
-    for r in c.rooms { if r.server == .Some(server) && r.kind == kind { out.push(r.clone()) } }
+    for r in c.rooms { if r.server == .Some(server) && r.kind == kind && c.shows(r) { out.push(r.clone()) } }
     out.sort_by { a, b => if a.place == b.place { a.id.n.cmp(b.id.n) } else { a.place.cmp(b.place) } }
     out
 }
@@ -271,6 +279,7 @@ pub fn Core.forget(mut c: Core) {
     c.rooms = []
     c.realms = Map.new()
     c.histories = Map.new()
+    c.viewed_as = .None
     c.server = .None
     c.room = .None
     c.guard = false
@@ -295,6 +304,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }
     }
+    c.check_view()
     // The open conversation stays readable until its newest page is here; the others load anew.
     let open = Map.new<model.Id<model.Room>, History>()
     if c.room is .Some(r) && c.histories.remove(r) is .Some(h) {

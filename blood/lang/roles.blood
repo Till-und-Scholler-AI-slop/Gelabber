@@ -1,0 +1,175 @@
+/// Roles, their permissions and who sees what.
+namespace lang.roles
+
+pub const TITLE: lang.Text = lang.Text { de: "Rollen", en: "Roles" }
+pub const HINT: lang.Text = lang.Text { de: "Die Reihenfolge ist der Rang. Wer weiter oben steht, verwaltet die Rollen darunter.", en: "The order is the rank. Whoever stands higher manages the roles below." }
+pub const NEW: lang.Text = lang.Text { de: "Rolle erstellen", en: "Create role" }
+pub const NAME: lang.Text = lang.Text { de: "Name", en: "Name" }
+pub const EVERYBODY: lang.Text = lang.Text { de: "Alle Mitglieder", en: "All members" }
+pub const EVERYBODY_HINT: lang.Text = lang.Text { de: "Was hier an ist, darf jedes Mitglied, auch ohne eine Rolle.", en: "What is on here, every member may do, also without a role." }
+pub const FULL: lang.Text = lang.Text { de: "Ein Server hat höchstens 50 Rollen.", en: "A server has at most 50 roles." }
+pub const FILTER: lang.Text = lang.Text { de: "Rollen filtern", en: "Filter roles" }
+
+pub const TAB_LOOK: lang.Text = lang.Text { de: "Anzeige", en: "Display" }
+pub const TAB_RIGHTS: lang.Text = lang.Text { de: "Rechte", en: "Permissions" }
+pub const TAB_MEMBERS: lang.Text = lang.Text { de: "Mitglieder", en: "Members" }
+pub const TAB_ROOMS: lang.Text = lang.Text { de: "Sichtbarkeit", en: "Visibility" }
+
+pub const ABOUT: lang.Text = lang.Text { de: "Beschreibung", en: "Description" }
+pub const ABOUT_HINT: lang.Text = lang.Text { de: "Steht bei der Rolle, wo Mitglieder Rollen wählen.", en: "Shown with the role where members pick roles." }
+pub const COLOUR: lang.Text = lang.Text { de: "Farbe", en: "Colour" }
+pub const SECOND: lang.Text = lang.Text { de: "Zweite Farbe", en: "Second colour" }
+pub const NO_COLOUR: lang.Text = lang.Text { de: "Keine Farbe", en: "No colour" }
+pub const ICON: lang.Text = lang.Text { de: "Symbol", en: "Icon" }
+pub const ICON_HINT: lang.Text = lang.Text { de: "Ein Emoji. Es steht hinter dem Namen derer, die die Rolle haben.", en: "One emoji. It stands after the names of those who have the role." }
+pub const APART: lang.Text = lang.Text { de: "Getrennt anzeigen", en: "List separately" }
+pub const APART_HINT: lang.Text = lang.Text { de: "Wer die Rolle hat und online ist, steht in der Mitgliederliste unter ihr.", en: "Those with this role who are online stand under it in the member list." }
+pub const MENTIONABLE: lang.Text = lang.Text { de: "Jeder darf diese Rolle erwähnen", en: "Anyone can mention this role" }
+pub const MENTIONABLE_HINT: lang.Text = lang.Text { de: "Sonst erreicht sie nur, wer „@everyone und @here“ verwenden darf.", en: "Otherwise only those who may use “@everyone and @here” reach it." }
+pub const PICKED: lang.Text = lang.Text { de: "Mitglieder können diese Rolle selbst wählen", en: "Members can pick this role" }
+pub const PICKED_HINT: lang.Text = lang.Text { de: "Sie zählt nicht für den Rang. Wer sie hat, behält sie, wenn du das ausschaltest.", en: "It does not count for the rank. Whoever has it keeps it when you switch this off." }
+
+pub const GENERAL: lang.Text = lang.Text { de: "Allgemein", en: "General" }
+pub const PEOPLE: lang.Text = lang.Text { de: "Mitglieder", en: "Members" }
+pub const TEXT: lang.Text = lang.Text { de: "Text", en: "Text" }
+pub const VOICE: lang.Text = lang.Text { de: "Sprache", en: "Voice" }
+pub const IN_ADMINISTRATOR: lang.Text = lang.Text { de: "In „Administrator“ enthalten.", en: "Included in “Administrator”." }
+
+pub const UP: lang.Text = lang.Text { de: "Nach oben", en: "Move up" }
+pub const DOWN: lang.Text = lang.Text { de: "Nach unten", en: "Move down" }
+pub const COPY: lang.Text = lang.Text { de: "Duplizieren", en: "Duplicate" }
+pub const VIEW_AS: lang.Text = lang.Text { de: "Als diese Rolle ansehen", en: "View as this role" }
+pub const DROP: lang.Text = lang.Text { de: "Rolle löschen", en: "Delete role" }
+pub const DROP_TEXT: lang.Text = lang.Text { de: "Mitglieder verlieren die Rechte dieser Rolle. Kanäle, die nur für sie sind, sehen danach nur der Inhaber und Administratoren.", en: "Members lose the permissions of this role. Channels that are only for it are then seen by the owner and administrators only." }
+pub const UNDO: lang.Text = lang.Text { de: "Rückgängig", en: "Undo" }
+pub const SWITCH_OFF: lang.Text = lang.Text { de: "Ausschalten", en: "Turn off" }
+pub const GRANT: lang.Text = lang.Text { de: "Administrator geben", en: "Grant Administrator" }
+pub const GRANT_TEXT: lang.Text = lang.Text { de: "Wer diese Rolle hat, bekommt jedes Recht und sieht jeden Kanal, auch eingeschränkte und neue. Den Server löschen oder übertragen kann weiter nur der Inhaber.", en: "Whoever has this role gets every permission and sees every channel, also limited and new ones. Only the owner can still delete or transfer the server." }
+pub const OWN: lang.Text = lang.Text { de: "„Server verwalten“ an deiner eigenen Rolle ausschalten?", en: "Turn off “Manage server” on your own role?" }
+pub const OWN_TEXT: lang.Text = lang.Text { de: "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen.", en: "You hold this role yourself. Afterwards you keep “Manage server” only through your other roles." }
+pub const BLIND: lang.Text = lang.Text { de: "„Kanäle sehen“ ausschalten?", en: "Turn off “View channels”?" }
+pub const BLIND_ALL: lang.Text = lang.Text { de: "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue.", en: "Members without a role that has “View channels” then see no channel, new ones included." }
+
+pub const NOBODY: lang.Text = lang.Text { de: "Noch niemand hat diese Rolle.", en: "Nobody has this role yet." }
+pub const ADD_PEOPLE: lang.Text = lang.Text { de: "Mitglieder hinzufügen", en: "Add members" }
+pub const FIND_PEOPLE: lang.Text = lang.Text { de: "Mitglieder suchen", en: "Search members" }
+pub const NOBODY_FOUND: lang.Text = lang.Text { de: "Niemand gefunden.", en: "Nobody found." }
+pub const AT_ONCE: lang.Text = lang.Text { de: "Höchstens 50 auf einmal.", en: "At most 50 at once." }
+
+pub const SEES: lang.Text = lang.Text { de: "Sieht", en: "Sees" }
+pub const UNLOCKS: lang.Text = lang.Text { de: "Schaltet frei", en: "Unlocks" }
+pub const WRITES: lang.Text = lang.Text { de: "Darf schreiben", en: "May write" }
+pub const SPEAKS: lang.Text = lang.Text { de: "Darf sprechen", en: "May speak" }
+pub const ONLY_READS: lang.Text = lang.Text { de: "Liest nur", en: "Only reads" }
+pub const ONLY_LISTENS: lang.Text = lang.Text { de: "Hört nur zu", en: "Only listens" }
+pub const STAYS_OUT: lang.Text = lang.Text { de: "Kann nicht beitreten", en: "Cannot join" }
+pub const NO_ROOMS: lang.Text = lang.Text { de: "Wer nur diese Rolle hat, sieht keinen Kanal.", en: "Whoever has only this role sees no channel." }
+
+pub const PICK_TITLE: lang.Text = lang.Text { de: "Rollen wählen", en: "Pick roles" }
+pub const PICK_HINT: lang.Text = lang.Text { de: "Wähle, was zu dir passt. Du kannst es jederzeit im Servermenü ändern.", en: "Pick what suits you. You can change it any time in the server menu." }
+pub const PICK_SKIP: lang.Text = lang.Text { de: "Überspringen", en: "Skip" }
+pub const DONE: lang.Text = lang.Text { de: "Fertig", en: "Done" }
+pub const VIEW_END: lang.Text = lang.Text { de: "Beenden", en: "Stop" }
+
+pub fn viewing(l: model.Language, role: str) -> str {
+    match l { .German => "Du siehst den Server als „$role“. Ändern kannst du dabei nichts.", .English => "You see the server as “$role”. You cannot change anything meanwhile." }
+}
+
+pub fn drop_title(l: model.Language, role: str) -> str { match l { .German => "Rolle „$role“ löschen?", .English => "Delete role “$role”?" } }
+pub fn grant_title(l: model.Language, role: str) -> str { match l { .German => "„$role“ zum Administrator machen?", .English => "Make “$role” an administrator?" } }
+pub fn cut_title(l: model.Language, right: str, role: str) -> str { match l { .German => "„$right“ für „$role“ ausschalten?", .English => "Turn off “$right” for “$role”?" } }
+
+/// So many people in voice lose the right to be there.
+pub fn cut_text(l: model.Language, n: u64) -> str {
+    match l {
+        .German => if n == 1 { "1 Person im Sprachkanal verliert das Recht und wird sofort getrennt." } else { "$n Personen im Sprachkanal verlieren das Recht und werden sofort getrennt." }
+        .English => if n == 1 { "1 person in a voice channel loses the permission and is disconnected at once." } else { "$n people in voice channels lose the permission and are disconnected at once." }
+    }
+}
+
+pub fn blind_text(l: model.Language, n: u64) -> str {
+    match l {
+        .German => if n == 1 { "1 Mitglied sieht dann keinen Kanal mehr." } else { "$n Mitglieder sehen dann keinen Kanal mehr." }
+        .English => if n == 1 { "1 member then sees no channel." } else { "$n members then see no channel." }
+    }
+}
+
+/// What just changed, beside the button that takes it back.
+pub fn switched(l: model.Language, right: str, role: str, on: bool) -> str {
+    match l {
+        .German => "„$right“ für „$role“ ${if on { "eingeschaltet" } else { "ausgeschaltet" }}."
+        .English => "“$right” turned ${if on { "on" } else { "off" }} for “$role”."
+    }
+}
+
+pub fn add_count(l: model.Language, n: u64) -> str { match l { .German => "$n hinzufügen", .English => "Add $n" } }
+pub fn take_count(l: model.Language, n: u64) -> str { match l { .German => "$n entfernen", .English => "Remove $n" } }
+pub fn menu(l: model.Language, role: str) -> str { match l { .German => "Mehr zu „$role“", .English => "More for “$role”" } }
+
+/// By the number of the colour, from 1.
+pub fn colour(n: u32) -> lang.Text {
+    match n {
+        1 => lang.Text { de: "Bernstein", en: "Amber" }
+        2 => lang.Text { de: "Blau", en: "Blue" }
+        3 => lang.Text { de: "Grün", en: "Green" }
+        4 => lang.Text { de: "Rosa", en: "Pink" }
+        5 => lang.Text { de: "Violett", en: "Violet" }
+        6 => lang.Text { de: "Koralle", en: "Coral" }
+        7 => lang.Text { de: "Rot", en: "Red" }
+        8 => lang.Text { de: "Gelb", en: "Yellow" }
+        9 => lang.Text { de: "Limette", en: "Lime" }
+        10 => lang.Text { de: "Türkis", en: "Teal" }
+        11 => lang.Text { de: "Indigo", en: "Indigo" }
+        12 => lang.Text { de: "Fuchsie", en: "Fuchsia" }
+        _ => NO_COLOUR
+    }
+}
+
+/// What a permission lets its holders do.
+pub fn about(f: model.Flag) -> lang.Text {
+    match f {
+        .Administrator => lang.Text { de: "Jedes Recht und jeder Kanal, auch eingeschränkte und neue. Nur der Inhaber vergibt es.", en: "Every permission and every channel, also limited and new ones. Only the owner grants it." }
+        .ViewChannels => lang.Text { de: "Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals.", en: "Without it, a member sees no channel. With it, the access of each channel applies." }
+        .ManageServer => lang.Text { de: "Name, Bild und Einladungen des Servers und die Rollen unter der eigenen höchsten Rolle.", en: "Name, picture and invites of the server, and the roles below one's own highest role." }
+        .ManageChannels => lang.Text { de: "Kategorien und Kanäle anlegen, ändern, verschieben und löschen und ihren Zugriff beschränken.", en: "Create, change, move and delete categories and channels, and limit who has access." }
+        .ModerateMembers => lang.Text { de: "Entfernen, sperren, eine Auszeit geben und über Beitrittsanfragen entscheiden.", en: "Remove, ban and time out members, and decide on requests to join." }
+        .ManageMessages => lang.Text { de: "Nachrichten anderer löschen, ihre Link-Vorschauen entfernen und Nachrichten anheften.", en: "Delete other people's messages, remove their link previews and pin messages." }
+        .PinMessages => lang.Text { de: "Nachrichten im Kanal anheften und wieder lösen.", en: "Pin and unpin messages in a channel." }
+        .CreateInvites => lang.Text { de: "Einladungslinks anlegen und die eigenen sehen.", en: "Create invite links and see one's own." }
+        .MentionEveryone => lang.Text { de: "Alle auf einmal erwähnen und benachrichtigen.", en: "Mention and notify everybody at once." }
+        .SendMessages => lang.Text { de: "Nachrichten schreiben und bearbeiten, auch im Chat eines Sprachkanals.", en: "Write and edit messages, also in the chat of a voice channel." }
+        .SendFiles => lang.Text { de: "Dateien und Bilder an Nachrichten anhängen.", en: "Attach files and pictures to messages." }
+        .AddReactions => lang.Text { de: "Mit Emojis auf Nachrichten reagieren.", en: "React to messages with emoji." }
+        .EmbedLinks => lang.Text { de: "Links in den eigenen Nachrichten bekommen eine Vorschau.", en: "Links in one's own messages get a preview." }
+        .ReadHistory => lang.Text { de: "Nachrichten von vor dem eigenen Beitritt lesen und durchsuchen.", en: "Read and search messages from before one joined." }
+        .JoinVoice => lang.Text { de: "Sprachkanälen beitreten und dort zuhören.", en: "Join voice channels and listen there." }
+        .Speak => lang.Text { de: "Im Sprachkanal sprechen. Ohne dieses Recht hört man nur zu.", en: "Speak in voice channels. Without it, one only listens." }
+        .Camera => lang.Text { de: "Im Sprachkanal die Kamera einschalten.", en: "Turn on the camera in voice channels." }
+        .OpenMic => lang.Text { de: "Das Mikrofon öffnet sich, sobald man spricht. Ohne dieses Recht geht es nur mit gedrückter Taste.", en: "The microphone opens when one speaks. Without it, a key has to be held." }
+        .GoLive => lang.Text { de: "Im Sprachkanal einen Bildschirm oder ein Fenster zeigen.", en: "Show a screen or a window in the voice channel." }
+    }
+}
+
+pub const WHO_SEES: lang.Text = lang.Text { de: "Wer sieht den Kanal", en: "Who sees the channel" }
+pub const WHO_SEES_CATEGORY: lang.Text = lang.Text { de: "Wer sieht neue Kanäle in dieser Kategorie", en: "Who sees new channels in this category" }
+pub const WHO_WRITES: lang.Text = lang.Text { de: "Wer schreibt", en: "Who writes" }
+pub const WHO_SPEAKS: lang.Text = lang.Text { de: "Wer spricht", en: "Who speaks" }
+pub const WHO_USES: lang.Text = lang.Text { de: "Wer dort schreibt und spricht", en: "Who writes and speaks there" }
+pub const ALL: lang.Text = lang.Text { de: "Alle", en: "Everybody" }
+pub const ONLY_SOME: lang.Text = lang.Text { de: "Nur bestimmte", en: "Only some" }
+pub const ONLY_ADMINS: lang.Text = lang.Text { de: "Ohne Auswahl sind es nur der Inhaber und Administratoren.", en: "With nobody chosen it is only the owner and administrators." }
+pub const ALWAYS_ADMINS: lang.Text = lang.Text { de: "Der Inhaber und Administratoren gehören immer dazu.", en: "The owner and administrators are always included." }
+pub const ADD_ACCESS: lang.Text = lang.Text { de: "Hinzufügen", en: "Add" }
+pub const ROLES_AND_PEOPLE: lang.Text = lang.Text { de: "Rollen und Mitglieder suchen", en: "Search roles and members" }
+pub const ONLY_ROLES: lang.Text = lang.Text { de: "Rollen suchen", en: "Search roles" }
+pub const SHARE: lang.Text = lang.Text { de: "Kanäle angleichen", en: "Align channels" }
+pub const SHARE_HINT: lang.Text = lang.Text { de: "Die gewählten Kanäle bekommen den Zugriff dieser Kategorie. Was dort bisher galt, geht verloren.", en: "The chosen channels get the access of this category. What applied there until now is lost." }
+pub const SHARE_YES: lang.Text = lang.Text { de: "Zugriff übernehmen", en: "Apply access" }
+pub const SHARED: lang.Text = lang.Text { de: "Zugriff übernommen.", en: "Access applied." }
+
+/// How many members see a channel, above their names.
+pub fn seen_by(l: model.Language, n: u64) -> str {
+    match l { .German => if n == 1 { "Das sieht 1 Mitglied" } else { "Das sehen $n Mitglieder" }, .English => if n == 1 { "1 member sees this" } else { "$n members see this" } }
+}
+pub fn and_more(l: model.Language, n: u64) -> str { match l { .German => "und $n weitere", .English => "and $n more" } }
+pub fn take_name(l: model.Language, name: str) -> str { match l { .German => "$name entfernen", .English => "Remove $name" } }

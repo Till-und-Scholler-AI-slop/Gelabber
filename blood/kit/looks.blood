@@ -34,6 +34,15 @@ fn toned() -> Vec<Look> {
         out.push(Look { name: "avatar-${i + 1}", is: Style { bg: tiles[i], ..AVATAR } })
         out.push(Look { name: "avatar-large-${i + 1}", is: Style { bg: tiles[i], text: .Display, ..AVATAR } })
     }
+    out.push(Look { name: "swatch", is: Style { w: .Px(12), h: .Px(12), bg: .Offline, ..DOT } })
+    for i in 0..ROLES.len() {
+        out.push(Look { name: "tint-${i + 1}", is: Style { ink: ROLES[i], cut: true } })
+        out.push(Look { name: "swatch-${i + 1}", is: Style { w: .Px(12), h: .Px(12), bg: ROLES[i], ..DOT } })
+        out.push(Look { name: "swatch-large-${i + 1}", is: Style { w: .Px(20), h: .Px(20), bg: ROLES[i], ..DOT } })
+    }
+    out.push(Look { name: "swatch-large", is: Style { w: .Px(20), h: .Px(20), line: .Outline, ..DOT } })
+    out.push(Look { name: "tint", is: Style { cut: true } })
+    out.push(Look { name: "tint-row", is: Style { row: true } })
     for (name, c) in [("bg", Color.Bg), ("panel", Color.Panel), ("rail", Color.Rail), ("raised", Color.Raised), ("field", Color.Field)] {
         out.push(Look { name: "on-$name", is: Style { bg: c, ..DOT } })
         out.push(Look { name: "on-$name-in", is: Style { bg: c, ..DOT } })
@@ -79,6 +88,7 @@ fn plain() -> Vec<Look> { [
     Look { name: "field-error", is: Style { w: .Fill, text: .Small, ink: .DangerText } }
     Look { name: "field-count", is: Style { text: .Small, ink: .Muted } }
     Look { name: "field-over", is: Style { text: .Small, ink: .DangerText, strong: true } }
+    Look { name: "save-bar", is: Style { row: true, w: .Fill, wrap: true, pad: all(12), gap: 8, align: .Center, radius: .Lg, bg: .Raised, shadow: 1, text: .Body } }
     Look { name: "saved", is: Style { row: true, gap: 4, align: .Center, text: .Small, ink: .SuccessText } }
 
     Look { name: "switch-row", is: CHOICE_ROW }
