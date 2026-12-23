@@ -1,0 +1,73 @@
+/// How one device takes part in calls. Its settings stay on the device; the call engine follows them.
+namespace model
+
+pub const VOICE_RELEASE_MOST_MS: u32 = 1_000
+pub const VOICE_LOUDEST: u32 = 400
+pub const VOICE_MICROPHONE_LOUDEST: u32 = 200
+/// The manual threshold of the input gate, in dB of full scale.
+pub const VOICE_GATE_LEAST: i32 = -80
+pub const VOICE_GATE_MOST: i32 = 0
+/// Limits for the upload of pictures, in bits per second.
+pub const VOICE_UPLOAD_LEAST: u64 = 500_000
+pub const VOICE_UPLOAD_MOST: u64 = 100_000_000
+
+/// What cleans the microphone.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Voice.Filter {
+    Standard
+    /// Takes typing and clicks out too, for more computing and 10 ms.
+    Strong
+    /// The filter of the browser or the system.
+    System
+    /// Nothing: music in stereo, as it is.
+    Original
+}
+
+/// When the microphone is heard.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Voice.Gate {
+    Automatic
+    /// Above this many dB of full scale.
+    Above(i32)
+    Always
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Voice.Settings {
+    filter: Voice.Filter = Voice.Filter.Standard
+    /// The system's own filter, for `Filter.System` only.
+    system_filter: bool = true
+    echo: bool = true
+    even_out: bool = true
+    /// Percent.
+    microphone: u32 = 100
+    gate: Voice.Gate = Voice.Gate.Automatic
+    /// The microphone is open only while a key is held, and this long after it.
+    by_key: bool = false
+    release_ms: u32 = 200
+    /// Percent, of all voices and of all Lives.
+    voices: u32 = 100
+    lives: u32 = 100
+    /// By how many dB Lives get quieter while somebody speaks; 0 leaves them.
+    duck_db: u32 = 0
+    /// Whether the own voice counts for that too.
+    duck_for_me: bool = false
+    /// Each voice comes from where its person is on the screen.
+    spatial: bool = false
+    economy: bool = false
+    /// Kilobits per second of the microphone in economy mode.
+    economy_voice: u32 = 64
+    /// Most that the pictures of this device may use, in bits per second.
+    upload: Option<u64> = .None
+}
+
+/// The settings with every number inside its limits, whatever was stored.
+pub fn Voice.Settings.tidy(s: Voice.Settings) -> Voice.Settings {
+    let gate: Voice.Gate = if s.gate is .Above(db) { .Above(std.num.clamp(db, VOICE_GATE_LEAST, VOICE_GATE_MOST)) } else { s.gate }
+    let upload: Option<u64> = if s.upload is .Some(b) { .Some(std.num.clamp(b, VOICE_UPLOAD_LEAST, VOICE_UPLOAD_MOST)) } else { .None }
+    Voice.Settings {
+        gate, upload, microphone: std.num.min(s.microphone, VOICE_MICROPHONE_LOUDEST), release_ms: std.num.min(s.release_ms, VOICE_RELEASE_MOST_MS)
+        voices: std.num.min(s.voices, VOICE_LOUDEST), lives: std.num.min(s.lives, VOICE_LOUDEST), duck_db: std.num.min(s.duck_db, 18)
+        economy_voice: std.num.clamp(s.economy_voice, 24, 128), ..s
+    }
+}

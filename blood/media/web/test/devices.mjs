@@ -85,13 +85,15 @@ for (const name of ["frames from the browser", "frames from a video element"]) {
     await join(other, { synthetic: { hears: [440] } });
 
     await me.evaluate(async () => {
+      // A steady tone is what every filter takes away.
+      call.tune({ filter: "System", system_filter: false, gate: "Always", even_out: false });
       await call.openSound({ microphone: { device: "headset" }, speaker: "box" });
       await call.shareCamera({ device: "cam" });
       await call.shareScreen({ width: 1920, height: 1080, fps: 30 });
     });
     const asked = await me.evaluate(() => asked);
     check(!JSON.stringify(asked).includes("all"), `"all" was asked for: ${JSON.stringify(asked)}`);
-    same(asked[0], ["user", { audio: { deviceId: { exact: "headset" }, channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: true }, video: false }], `${name}, microphone`);
+    same(asked[0], ["user", { audio: { deviceId: { exact: "headset" }, channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: false }, video: false }], `${name}, microphone`);
     check(asked[1][1].audio === false && asked[1][1].video.deviceId.exact === "cam", `${name}, camera: ${JSON.stringify(asked[1])}`);
     check(asked[2][0] === "display" && asked[2][1].audio.echoCancellation === false, `${name}, screen: ${JSON.stringify(asked[2])}`);
 
