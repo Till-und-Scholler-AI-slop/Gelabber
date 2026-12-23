@@ -5,7 +5,7 @@ import { openWebTransport, openWebSocket } from "./link.js";
 import { Coder, Source, Tile, gear } from "./pictures.js";
 
 const TURN = 5;
-let engine, join, url, wsUrl, blocked = false, over = false, timer = 0;
+let engine, join, url, wsUrl, forced = false, blocked = false, away = false, over = false, timer = 0;
 const links = {};
 const coders = new Map();
 const sources = {};
@@ -25,16 +25,25 @@ function obey(acts) {
 // For what is found out while an act is done: the engine's memory still holds the acts after it.
 const soon = (ask) => queueMicrotask(() => { if (engine) obey(ask()); });
 
+// Whether anything is there at all. Chromium makes every next WebTransport wait longer after some
+// that failed, so that a call would come back over WebSocket for no other reason.
+async function answers() {
+  const r = await fetch(import.meta.url, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(5000) });
+  if (!r.ok) throw new Error(`the server answers ${r.status}`);
+}
+
 async function connect(lane) {
   const mine = { ready: false, dead: false };
   links[lane] = mine;
   const events = {
     url, wsUrl, hashes: join.hashes,
     onObject: (object) => { if (links[lane] === mine) obey(engine.receive(lane, object)); },
-    onClose: () => { if (links[lane] === mine) { links[lane] = null; obey(engine.down(lane)); } },
+    onClose: () => { if (links[lane] === mine) { links[lane] = null; away = true; obey(engine.down(lane)); } },
   };
   let link;
   try {
+    if (away) await answers();
+    if (links[lane] !== mine) return;
     try {
       if (blocked || !("WebTransport" in globalThis)) throw new Error("no WebTransport");
       link = await openWebTransport(events);
@@ -46,10 +55,12 @@ async function connect(lane) {
   } catch (e) {
     // UDP may work again next time, for example in another network.
     blocked = false;
+    away = true;
     return events.onClose();
   }
   if (links[lane] !== mine) return void link.close();
   mine.link = link;
+  away = false;
   tell("Way", { lane, kind: link.kind });
   obey(engine.up(lane));
 }
@@ -75,7 +86,8 @@ const DO = {
   Decode: (a, data) => tile(a.seat, a.source).decode(a, data),
   Blank({ seat, source }) { tiles.get(`${seat} ${source}`)?.shut(); tell("Blank", { seat, source }); },
   Tell({ event }) {
-    const [name, fields] = Object.entries(event)[0];
+    // What carries nothing is only its name.
+    const [name, fields] = typeof event === "string" ? [event, {}] : Object.entries(event)[0];
     if (name === "Ended") end();
     // The server has ended what is not allowed any more; the devices have to go dark too.
     if (name === "Rights") { const r = fields[0]; if (!r.camera) drop("Camera"); if (!r.live) drop("Live"); }
@@ -144,7 +156,7 @@ const HEAR = {
     join = j;
     url = `https://${host}:${join.udp}/media`;
     wsUrl = ws;
-    blocked = Boolean(detour);
+    blocked = forced = Boolean(detour);
     engine = await Engine.load(module);
     if (how) synthetic = (await import("./synthetic.js")).pretend(how, { engine, obey, pictures, tell });
     obey(engine.open(join.ticket));
@@ -157,6 +169,14 @@ const HEAR = {
   Wish({ wish }) {
     if (wish.Share && !wish.Share.width) drop(wish.Share.source);
     obey(engine.wish(wish));
+  },
+  // The same call with another seat; see `Engine.renew`.
+  Renew({ join: j }) {
+    join = j;
+    // The old hashes did not fit the new server, which says nothing about UDP.
+    blocked = forced;
+    url = `https://${new URL(url).hostname}:${join.udp}/media`;
+    obey(engine.wish({ Renew: { ticket: join.ticket } }));
   },
   Canvas({ seat, source, canvas }) { tile(seat, source).canvas = canvas; },
   // Ports of the sound worklets: samples of 10 ms come and go.

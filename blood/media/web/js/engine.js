@@ -75,7 +75,7 @@ export class Engine {
   }
 
   close() { if (this.call) this.wasm.call_close(this.call); this.call = 0n; }
-  up(lane) { return this.acts(this.wasm.call_up(this.call, LANES.indexOf(lane))); }
+  up(lane) { return this.acts(this.wasm.call_up(this.call, LANES.indexOf(lane), now())); }
   down(lane) { return this.acts(this.wasm.call_down(this.call, LANES.indexOf(lane), now())); }
   receive(lane, object) { return this.acts(this.wasm.call_receive(this.call, LANES.indexOf(lane), this.bytes(object), object.length, now())); }
   microphone(pcm) {

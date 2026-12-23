@@ -55,6 +55,9 @@ export class Call {
     return new Promise((answer) => { this.waiting.push(answer); this.send("State"); });
   }
 
+  // After NeedsTicket: `join` is a new `model.Call.Join` for the same channel.
+  renew(join) { this.send("Renew", { join }); }
+
   // ---- sound ----
 
   // Opens microphone and loudspeaker, or other ones. `microphone: null` only listens.

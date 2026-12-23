@@ -192,8 +192,8 @@ fn joined(rights: model.Call.Rights) -> Engine needs { opus.Native } fails { opu
     let e = Engine.open("ticket", 0)?
     errdefer e.close()
     e.gear(Gear { shows: [.H264], codes: [WAY] })
-    e.up(.Main)
-    e.up(.Sound)
+    e.up(.Main, 0)
+    e.up(.Sound, 0)
     e.receive(.Main, say(.Welcome { seat: 1, rights, people: [person(2)] }, 0), 0)?
     e
 }
@@ -213,8 +213,8 @@ test "a client says who it is on both connections, and everything it wants after
         e.share(.Camera, .Some(CAM), 30)
         e.set(true, false)
         assert uttered(e.take()) == []
-        e.up(.Main)
-        e.up(.Sound)
+        e.up(.Main, 0)
+        e.up(.Sound, 0)
         let hello = media.wire.ToServer.Hello { version: media.wire.VERSION, ticket: "ticket", lane: .Main }
         assert uttered(e.take()) == [hello, .Hello { version: media.wire.VERSION, ticket: "ticket", lane: .Sound }]
         e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [person(2)] }, 0), 0)?
@@ -300,31 +300,6 @@ test "a standstill here does not make the voices of the others late afterwards" 
         }
         assert (e.sound_way(2, .Voice) ?? 0) < 60 * SMS
         assert (e.sound_way(2, .Voice) ?? 0) > 0
-    }
-}
-
-test "a broken connection is opened again, later each time, and the seat's wishes are said again" {
-    provide { opus.Native } {
-        let e = joined(model.Call.Rights {})?
-        defer e.close()
-        e.show(2, .Camera, .Small)
-        let _ = e.take()
-        e.down(.Main, 0)
-        assert told(e.take()) == [.Broken]
-        let opened: Vec<i64> = []
-        for t in 1i64..200 {
-            e.on_time(t * 50 * SMS)
-            for d in e.take() {
-                if d is .Connect { lane } && lane == .Main {
-                    opened.push(t * 50)
-                    e.down(.Main, t * 50 * SMS)
-                }
-            }
-        }
-        assert opened == [200, 600, 1_400, 3_000, 6_200]
-        e.up(.Main)
-        e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [media.wire.Person { seat: 2, user: person(2).user, camera: .Some(CAM) }] }, 0), 9_000 * SMS)?
-        assert uttered(e.take()).contains(.Want { seat: 2, source: .Camera, size: .Small })
     }
 }
 

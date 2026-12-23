@@ -50,7 +50,7 @@ test "a script gets what it has to do as records, and can say what the person wa
         assert first.len() == 2
         assert first[0].0 == "{\"Connect\":{\"lane\":\"Main\"}}"
         b.clear()
-        b.up(.Main)
+        b.up(.Main, 0)
         let hello = split(b.records())
         assert hello[0].0.starts_with("{\"Send\":{\"lane\":\"Main\",\"sure\":true")
         assert hello[0].1 > media.wire.HEADER_LEN

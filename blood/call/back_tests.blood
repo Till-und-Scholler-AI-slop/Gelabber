@@ -1,0 +1,194 @@
+/// How a call comes back after its connection broke.
+namespace call
+
+/// Lets `ms` pass in steps of 50 ms, from `at`. `there` says whether a connection can be made; the
+/// server answers whoever speaks. Answers what the person hears, with the time.
+fn Engine.live(mut e: Engine, at: i64, ms: i64, there: bool, mut seq: u32) -> Vec<(i64, Event)> needs { opus.Native } fails { opus.Error } {
+    let all: Vec<(i64, Event)> = []
+    for t in 1..=ms / 50 {
+        let now = (at + t * 50) * SMS
+        e.on_time(now)
+        for d in e.take() {
+            match d {
+                .Tell(.Cleaning(_)) => ()
+                .Tell(x) => all.push((at + t * 50, x))
+                .Connect { lane } => if !there { e.down(lane, now) }
+                .Send { lane, object, .. } => if there && media.wire.read_control<media.wire.ToServer>(object.view_of()) is .Some(.Here) {
+                    if lane is .Main { seq += 1 }
+                    e.receive(lane, say(.Here, seq), now)?
+                }
+                _ => {}
+            }
+        }
+    }
+    all
+}
+
+/// When the main connection was asked for in `ms` from `at` on, with nobody at the other end.
+fn Engine.tries(mut e: Engine, at: i64, ms: i64) -> (Vec<i64>, Vec<Event>) {
+    let asked: Vec<i64> = []
+    let heard: Vec<Event> = []
+    for t in 1..=ms / 50 {
+        let now = at + t * 50
+        e.on_time(now * SMS)
+        for d in e.take() {
+            if d is .Tell(x) && !(x is .Cleaning(_)) { heard.push(x) }
+            if d is .Connect { lane } {
+                if lane is .Main { asked.push(now) }
+                e.down(lane, now * SMS)
+            }
+        }
+    }
+    (asked, heard)
+}
+
+priv fn anna(camera: Option<media.wire.Offer>) -> media.wire.Person { media.wire.Person { seat: 2, user: person(2).user, camera } }
+
+test "VOX-160 a connection that broke, or says nothing for ten seconds, is made again without leaving the call" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.show(2, .Camera, .Small)
+        let _ = e.take()
+        e.down(.Main, 0)
+        assert told(e.take()) == [.Broken]
+        e.on_time(400 * SMS)
+        assert e.take().any { d => d is .Connect { lane } && lane is .Main }
+        e.up(.Main, 500 * SMS)
+        e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [anna(.Some(CAM))] }, 0), 500 * SMS)?
+        let back = e.take()
+        assert told(back).contains(.Joined { seat: 1 }) && !told(back).contains(.Gone { seat: 2 })
+        assert uttered(back).contains(.Want { seat: 2, source: .Camera, size: .Small })
+        // The server answers for a while, then the way is silent.
+        let seq: u32 = 0
+        assert e.live(500, 60_000, true, mut seq)? == []
+        let after: Vec<Event> = []
+        for t in 1i64..=230 {
+            e.on_time((60_500 + t * 50) * SMS)
+            for x in told(e.take()) { if !(x is .Cleaning(_)) { after.push(x) } }
+        }
+        assert after == [.Broken]
+    }
+}
+
+test "VOX-161 a call that was there is tried again for three minutes, a new one for a quarter of one" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let _ = e.take()
+        e.down(.Main, 0)
+        let _ = e.take()
+        let (asked, heard) = e.tries(0, 179_000)
+        // Twice as long each time up to 4 s, a fifth more or less.
+        let wish: [i64; 7] = [250, 500, 1_000, 2_000, 4_000, 4_000, 4_000]
+        for i in 0..wish.len() {
+            let gap = asked[i] - (if i == 0 { 0 } else { asked[i - 1] })
+            assert gap >= wish[i] * 8 / 10 && gap <= wish[i] * 12 / 10 + 50
+        }
+        assert asked.len() > 40 && asked[asked.len() - 1] > 174_000
+        // The seat is gone by then, so the main server is asked for another one.
+        assert heard.len() > 30 && heard.all { x => x is .NeedsTicket }
+        let (_, end) = e.tries(179_000, 3_000)
+        assert end[end.len() - 1] == .Ended { why: .Lost }
+        let new = Engine.open("ticket", 0)?
+        defer new.close()
+        let _ = new.take()
+        new.down(.Main, 0)
+        let (times, last) = new.tries(0, 60_000)
+        assert times.len() == 6 && times[5] > 9_000 && times[5] < 17_000 && last == [.Ended { why: .Lost }]
+    }
+}
+
+test "VOX-161 a server that started anew takes the call back under a new ticket" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let _ = e.take()
+        e.receive(.Main, say(.Bye { why: .Closing }, 1), 0)?
+        assert told(e.take()) == [.Broken, .NeedsTicket]
+        // While the server is not there yet the question is repeated.
+        let seq: u32 = 0
+        assert e.live(0, 9_000, false, mut seq)? == [(4_000, .NeedsTicket), (8_000, .NeedsTicket)]
+        e.renew("other", 9_000 * SMS)
+        let todo = e.take()
+        assert todo.count { d => d is .Connect { .. } } == 2
+        e.up(.Main, 9_100 * SMS)
+        assert uttered(e.take()) == [.Hello { version: media.wire.VERSION, ticket: "other", lane: .Main }]
+        // The numbers of the seats start anew: 2 is somebody else now.
+        e.receive(.Main, say(.Welcome { seat: 2, rights: model.Call.Rights {}, people: [anna(.None), person(1)] }, 0), 9_200 * SMS)?
+        assert told(e.take()) == [.Gone { seat: 2 }, .Joined { seat: 2 }, .Changed { seat: 2 }, .Changed { seat: 1 }]
+    }
+}
+
+test "VOX-161 a new ticket gets the time it needs, and a server that refuses it is not flooded with questions" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let _ = e.take()
+        let seq: u32 = 0
+        e.down(.Main, 0)
+        let _ = e.take()
+        assert e.live(0, 9_000, false, mut seq)? == [(6_000, .NeedsTicket)]
+        // Over a slow line it takes seconds until the connection is there.
+        e.renew("other", 9_000 * SMS)
+        assert e.live(9_000, 5_000, true, mut seq)? == []
+        e.up(.Main, 14_000 * SMS)
+        e.receive(.Main, say(.Bye { why: .Ticket }, 0), 14_000 * SMS)?
+        assert e.live(14_000, 5_000, false, mut seq)? == [(18_000, .NeedsTicket)]
+        e.renew("third", 19_000 * SMS)
+        e.up(.Main, 19_100 * SMS)
+        e.receive(.Main, say(.Welcome { seat: 3, rights: model.Call.Rights {}, people: [] }, 0), 19_100 * SMS)?
+        let _ = e.take()
+        // The late answer to a question that was repeated does not tear the call down again.
+        e.renew("fourth", 19_200 * SMS)
+        assert e.take().is_empty()
+    }
+}
+
+test "VOX-163 mute, deafen, camera and Live go on by themselves after a reconnect, also in another seat" {
+    provide { opus.Native } {
+        for renewed in [false, true] {
+            let e = joined(model.Call.Rights {})?
+            defer e.close()
+            e.set(true, true)
+            e.share(.Camera, .Some(CAM), 30)
+            e.share(.Live, .Some(SCREEN), 30)
+            e.show(2, .Live, .Large)
+            let _ = e.take()
+            if renewed {
+                e.receive(.Main, say(.Bye { why: .Lost }, 1), 0)?
+                e.renew("other", 0)
+            } else { e.down(.Main, 0) }
+            e.up(.Main, 300 * SMS)
+            let _ = e.take()
+            e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [media.wire.Person { seat: 2, user: person(2).user, live: .Some(SCREEN) }] }, 0), 300 * SMS)?
+            let said = uttered(e.take())
+            assert said.contains(.Set { muted: true, deafened: true })
+            assert said.contains(.Share { source: .Camera, offer: .Some(CAM) }) && said.contains(.Share { source: .Live, offer: .Some(SCREEN) })
+            // In another seat the numbers mean other people, so whoever shows the pictures asks again.
+            assert said.contains(.Want { seat: 2, source: .Live, size: .Large }) == !renewed
+        }
+    }
+}
+
+test "VOX-165 a call that broke while the page was paused says that it is back, and any other does not" {
+    provide { opus.Native } {
+        for (paused, answers) in [(true, false), (true, true), (false, false)] {
+            let e = joined(model.Call.Rights {})?
+            defer e.close()
+            let _ = e.take()
+            let at: i64 = if paused { 60_000 } else { 50 }
+            e.on_time(at * SMS)
+            let seq: u32 = 0
+            // Whether the connection survived shows within two seconds, not only after ten.
+            let heard = e.live(at, 2_500, answers || !paused, mut seq)?
+            assert heard.any({ x => x.1 == .Broken }) == (paused && !answers)
+            if paused && answers { continue }
+            if !paused { e.down(.Main, (at + 2_500) * SMS) }
+            let _ = e.take()
+            e.up(.Main, (at + 3_000) * SMS)
+            e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [] }, 0), (at + 3_000) * SMS)?
+            assert told(e.take()).contains(.Returned) == paused
+        }
+    }
+}

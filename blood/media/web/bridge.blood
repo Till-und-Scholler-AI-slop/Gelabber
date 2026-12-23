@@ -40,6 +40,8 @@ pub enum Wish {
     Show { seat: u16, source: media.wire.Source, size: media.wire.Size }
     SpeakerDelay { us: i64 }
     RetryFilter
+    /// A new ticket, after `NeedsTicket`.
+    Renew { ticket: str }
     Leave
 }
 
@@ -114,8 +116,8 @@ priv fn Bridge.put(mut b: Bridge, a: Act, data: [u8]) {
     b.out.push_bytes(data)
 }
 
-pub fn Bridge.up(mut b: Bridge, lane: media.wire.Lane) {
-    b.engine.up(lane)
+pub fn Bridge.up(mut b: Bridge, lane: media.wire.Lane, now_us: i64) {
+    b.engine.up(lane, now_us)
     b.collect()
 }
 
@@ -198,6 +200,7 @@ pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) needs { opus.Native } 
         }
         .Show { seat, source, size } => b.engine.show(seat, source, size)
         .SpeakerDelay { us } => b.engine.speaker_delay(us)
+        .Renew { ticket } => b.engine.renew(ticket, now_us)
         .RetryFilter => b.engine.retry_filter()
         .Leave => b.engine.leave()
     }
