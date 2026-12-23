@@ -49,12 +49,15 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO accounts(user, email, password, language) VALUES($n, ${"other$n@example.org"}, 'x', 'German')")?
             let _ = tx.exec(sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms) VALUES($n, $n, ${"$long$n"}, 0, 9000000000000)")?
             let _ = tx.exec(sql"INSERT INTO feedback(id, state, kind, text, user, visitor, about, made_ms, active_ms, fresh) VALUES($n, ${1 + n % 2}, ${if i % 3 == 0 { "idea" } else { "praise" }}, $long, $n, '', '', 0, $n, 0)")?
+            if i <= 500 { let _ = tx.exec(sql"INSERT INTO servers(id, name, owner) VALUES($n, 'Other', $user)")? }
             let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, server, place) VALUES($n, 'text', $long, $server, $n)")?
         }
+        let _ = tx.exec(sql"INSERT INTO invites(code, server, maker, made_ms) VALUES('aaaaaaaaaaaa', $server, $user, 0)")?
         for i in 1..=20_000 {
             let n = i.to_i64()
             let where = if i % 3 == 0 { room } else { 1 + n % 2000 }
             let _ = tx.exec(sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($n, $where, $user, $long, 0, $n)")?
+            if i % 20 == 0 { let _ = tx.exec(sql"INSERT INTO invites(code, server, maker, made_ms, ends_ms) VALUES(${"old$n"}, ${if i == 20 { server } else { 1 + n % 500 }}, $user, 0, 9000000000000)")? }
             let _ = tx.exec(sql"INSERT INTO keys(user, key, made, at_ms) VALUES($user, ${"old$n"}, $n, 9000000000000)")?
             if i % 2 == 0 { let _ = tx.exec(sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms, room, message, shown, body, pos) VALUES($n, $user, $long, 'image/png', 1, 1, 1, 1, $n, $where, $n, ${1 + n / 2 % 2}, $n, ${n * 16})")? }
         }
@@ -90,7 +93,11 @@ test "no command reads a whole table" {
             model.Command.Account(.Rename { name: "Anna B" })
             .Account(.ChangePassword { old: "right horse", new: "right horse 2" })
             .Server(.Create { key: "s2", name: "Two" })
-            .Server(.Join { server })
+            .Invite(.Make { key: "i", server, terms: model.Invite.Terms {} })
+            .Invite(.List { server })
+            .Invite(.Look { code: "aaaaaaaaaaaa" })
+            .Invite(.Take { code: "aaaaaaaaaaaa" })
+            .Invite(.Revoke { code: "aaaaaaaaaaaa" })
             .Server(.AddRoom { key: "r", server, kind: .Text, name: "x", parent: .None })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Send { key: "m", room, text: "x" })
