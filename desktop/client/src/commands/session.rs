@@ -274,7 +274,8 @@ impl Client {
         let http = self.http().clone();
         let epoch = self.epoch();
         self.write(|s| s.ops.insert("bootstrap".into(), OpState::Pending));
-        let (servers, dms, unread, settings, categories, privacy, themes, mode) = tokio::join!(
+        let display = self.next_display_change();
+        let (servers, dms, unread, settings, categories, privacy, themes, mode, shown) = tokio::join!(
             self.read_servers(),
             self.read_dms(),
             http.unread(),
@@ -283,6 +284,7 @@ impl Client {
             http.notification_privacy(),
             http.themes(),
             http.presence_mode(),
+            http.display_settings(),
         );
         let mut failure: Option<ApiError> = None;
         let current = self.write_in(epoch, |s| {
@@ -311,6 +313,12 @@ impl Client {
             // Automatic after a failure, until a frame says otherwise.
             if let Ok(mode) = mode {
                 s.presence_mode = mode;
+            }
+            // Everything on after a failure, until a frame or a reconnect.
+            if let Ok(shown) = shown
+                && self.newest_display_change(display)
+            {
+                s.display_settings = shown;
             }
             s.bootstrapped = true;
             s.ops.insert(

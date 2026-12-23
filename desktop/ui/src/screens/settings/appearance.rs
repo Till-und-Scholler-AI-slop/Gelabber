@@ -47,6 +47,7 @@ pub struct State {
     /// The language chosen last, until the server answers: for the status
     /// line only; [`settle_language`] goes back on a failure.
     language_saving: Option<Locale>,
+    messages: super::messages::State,
 }
 
 /// `ModeSwatch`: page, panel strip, a text bar and an accent bar.
@@ -486,6 +487,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if p != before {
         prefs::update(ui.ctx(), |x| *x = p);
     }
+    super::messages::group(ui, app, &mut s.messages);
 }
 
 /// `.settings-row--stacked`: the name, its hint, the control below and the

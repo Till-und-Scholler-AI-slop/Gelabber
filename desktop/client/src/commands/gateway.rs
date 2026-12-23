@@ -93,7 +93,11 @@ impl Client {
                 });
                 let this = self.clone();
                 self.spawn(async move {
-                    tokio::join!(this.reload_presence_mode(), this.reload_account());
+                    tokio::join!(
+                        this.reload_presence_mode(),
+                        this.reload_account(),
+                        this.reload_display_settings(),
+                    );
                 });
                 // Before the call is joined again (GEL-198).
                 let presence = self.inner.local.lock().presence.set_connected(true);
@@ -297,6 +301,10 @@ impl Client {
             ServerFrame::NotificationSettings => {
                 let this = self.clone();
                 self.spawn(async move { this.reload_notification_settings().await });
+            }
+            ServerFrame::DisplaySettings => {
+                let this = self.clone();
+                self.spawn(async move { this.reload_display_settings().await });
             }
             ServerFrame::Read { d } => {
                 let recount = self.write(|s| s.apply_read_sync(&d));

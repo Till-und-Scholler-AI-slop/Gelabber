@@ -1837,6 +1837,8 @@ mod tests_jumps;
 #[cfg(test)]
 mod tests_links;
 #[cfg(test)]
+mod tests_message_content;
+#[cfg(test)]
 mod tests_message_display;
 #[cfg(test)]
 mod tests_moderation;

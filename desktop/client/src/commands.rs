@@ -243,6 +243,8 @@ mod tests;
 #[cfg(test)]
 mod tests_bookmarks;
 #[cfg(test)]
+mod tests_display;
+#[cfg(test)]
 mod tests_events;
 #[cfg(test)]
 mod tests_forwards;

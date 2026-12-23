@@ -835,6 +835,12 @@ pub mod motion {
     pub fn reduced(ctx: &egui::Context) -> bool {
         crate::screens::settings::prefs::motion(ctx).reduced(ctx)
     }
+
+    /// Whether GIFs and animated pictures play on their own (GEL-244): not
+    /// with the account's switch off, nor under reduced motion.
+    pub fn autoplay(ctx: &egui::Context) -> bool {
+        crate::screens::settings::messages::shown(ctx).autoplay_gifs && !reduced(ctx)
+    }
 }
 
 /// A name's colour in a theme ([`Theme::name_ink`]).

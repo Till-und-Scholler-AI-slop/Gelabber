@@ -2009,6 +2009,21 @@ impl Http {
             .await
     }
 
+    /// How the account wants messages shown (GEL-244); `None` from a v0.31
+    /// server, which has no switches (remove in v0.33).
+    pub async fn display_settings(&self) -> Result<Option<DisplaySettings>> {
+        match self.get("/me/display-settings").await {
+            Ok(settings) => Ok(Some(settings)),
+            Err(e) if e.status() == Some(404) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn set_display_settings(&self, change: DisplayChange) -> Result<DisplaySettings> {
+        self.send(Method::PUT, "/me/display-settings", &change)
+            .await
+    }
+
     pub async fn typing_style(&self) -> Result<TypingStyleBody> {
         self.get("/me/typing-style").await
     }

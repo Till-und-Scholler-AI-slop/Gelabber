@@ -4201,6 +4201,50 @@ impl TypingStyle {
     }
 }
 
+/// `GET /api/me/display-settings`: how the account wants messages shown, on
+/// every device (GEL-244).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DisplaySettings {
+    /// GIFs and uploaded animated pictures play on their own.
+    pub autoplay_gifs: bool,
+    /// The cards under messages with links.
+    pub link_previews: bool,
+    /// The reactions under messages.
+    pub reactions: bool,
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self {
+            autoplay_gifs: true,
+            link_previews: true,
+            reactions: true,
+        }
+    }
+}
+
+/// `PUT /api/me/display-settings`: only what changes, so that a switch
+/// another device just turned stays as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autoplay_gifs: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_previews: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reactions: Option<bool>,
+}
+
+impl DisplayChange {
+    pub fn applied_to(self, before: DisplaySettings) -> DisplaySettings {
+        DisplaySettings {
+            autoplay_gifs: self.autoplay_gifs.unwrap_or(before.autoplay_gifs),
+            link_previews: self.link_previews.unwrap_or(before.link_previews),
+            reactions: self.reactions.unwrap_or(before.reactions),
+        }
+    }
+}
+
 /// `GET` and `PUT /api/me/typing-style`, both ways.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypingStyleBody {
@@ -5840,6 +5884,9 @@ pub enum ServerFrame {
     Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
     #[serde(rename = "ns")]
     NotificationSettings,
+    /// Another device changed how messages are shown (GEL-244): fetch it.
+    #[serde(rename = "ds")]
+    DisplaySettings,
     #[serde(rename = "rd")]
     Read {
         #[serde(deserialize_with = "lenient_list")]

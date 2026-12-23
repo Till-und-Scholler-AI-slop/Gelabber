@@ -47,6 +47,8 @@ const FILE_PAD: f32 = FILE_H - 13.0 * 1.5;
 const PLAYER_INDENT: f32 = 6.0;
 pub(super) const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
 pub(super) const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+/// `.lr-attachment-play`.
+const PLAY_STYLE: TextStyle = TextStyle::new(11.0, 700.0, 1.5).tracking(0.04);
 /// `.lr-spoiler-label`.
 const SPOILER_STYLE: TextStyle = TextStyle::new(13.0, 700.0, 1.5);
 pub(super) const STATE_STYLE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
@@ -1316,9 +1318,103 @@ fn picture_ring(ui: &Ui, response: &egui::Response, rect: Rect) {
     }
 }
 
-/// The browser animates pictures unless motion is reduced.
+/// Whether animated pictures play on their own; else they show a still that
+/// the reader starts (GEL-244).
 fn animate(ui: &Ui) -> bool {
-    !crate::theme::motion::reduced(ui.ctx())
+    crate::theme::motion::autoplay(ui.ctx())
+}
+
+/// Whether an animated picture plays: the reader's choice, else on its own
+/// or while the pointer or the keyboard's focus is on it.
+fn picture_plays(chosen: Option<bool>, autoplay: bool, pointed: bool) -> bool {
+    chosen.unwrap_or(autoplay || pointed)
+}
+
+fn keyboard_focused(ui: &Ui, id: egui::Id) -> bool {
+    ui.memory(|m| m.has_focus(id)) && crate::widgets::keyboard_focus(ui.ctx())
+}
+
+/// An uploaded animation where nothing plays on its own: a still with a
+/// button that starts and stops it (`.lr-attachment-play`), as a click on
+/// the picture opens it large.
+struct Startable {
+    /// The picture's own widget.
+    picture: egui::Id,
+    playing: bool,
+}
+
+impl Startable {
+    fn new(
+        ui: &Ui,
+        images: &Images,
+        att: &Attachment,
+        url: &str,
+        rect: Rect,
+        picture: egui::Id,
+    ) -> Option<Self> {
+        let inline = att.animated && url == attachment_url(att.id);
+        if animate(ui) || !inline || images.capped(url, Fit::Inline) {
+            return None;
+        }
+        let chosen = shown(ui.ctx()).lock().pictures.get(&picture).copied();
+        let pointed = ui.rect_contains_pointer(rect)
+            || keyboard_focused(ui, picture)
+            || keyboard_focused(ui, Self::button(picture));
+        Some(Self {
+            picture,
+            playing: picture_plays(chosen, false, pointed),
+        })
+    }
+
+    fn button(picture: egui::Id) -> egui::Id {
+        picture.with("play")
+    }
+
+    fn paint(&self, ui: &Ui, att: &Attachment, rect: Rect) {
+        const ICON: f32 = 12.0;
+        let theme = Theme::of(ui.ctx());
+        let word = Block::single(ui, texts::attachment_animated(), PLAY_STYLE, Color32::WHITE);
+        let size = vec2(7.0 + ICON + 4.0 + word.width() + 7.0, 24.0);
+        let badge = Rect::from_min_size(rect.max - Vec2::splat(6.0) - size, size);
+        let response = ui.interact(badge, Self::button(self.picture), Sense::click());
+        let name = att.description.as_deref().unwrap_or(&att.filename);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::Button,
+                true,
+                self.playing,
+                texts::gif_animation_label(name),
+            )
+        });
+        let painter = ui.painter();
+        painter.rect_filled(
+            badge,
+            corner(theme.radius.sm),
+            Color32::from_black_alpha(166),
+        );
+        let icon = if self.playing {
+            Icon::Pause
+        } else {
+            Icon::Play
+        };
+        let left = badge.left() + 7.0;
+        let at = pos2(left, badge.center().y - ICON / 2.0);
+        icons::paint(painter, icon, at, ICON, Color32::WHITE);
+        word.paint(
+            painter,
+            pos2(left + ICON + 4.0, badge.center().y - word.height() / 2.0),
+        );
+        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+            crate::widgets::focus_ring(painter, badge, 3.0, &theme);
+        }
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            let state = shown(ui.ctx());
+            state.lock().pictures.insert(self.picture, !self.playing);
+        }
+    }
 }
 
 /// A 1px dashed rounded box (`border: 1px dashed`), dashes 3 and gaps 3.
@@ -1558,7 +1654,7 @@ impl Media {
         id: egui::Id,
         text: &mut Option<egui::Response>,
     ) -> Option<MediaAction> {
-        let play = animate(ui);
+        let autoplay = animate(ui);
         let mut action = None;
         for (n, (y, piece)) in self.pieces.iter().enumerate() {
             let top = origin.y + y;
@@ -1572,12 +1668,15 @@ impl Media {
                     gallery,
                 } => {
                     let rect = Rect::from_min_size(pos2(origin.x, top), *size);
+                    let picture = id.with(("image", n));
+                    let start = Startable::new(ui, images, att, url, rect, picture);
+                    let play = start.as_ref().map_or(autoplay, |s| s.playing);
                     paint_image(ui, images, att, url, rect, *cropped, play);
                     paint_animated_badge(ui, att, url, rect);
                     paint_capped_badge(ui, images, url, Fit::Inline, rect);
                     let hovered = ui.rect_contains_pointer(rect);
                     paint_upload_badge(ui, rect, *upload);
-                    let response = ui.interact(rect, id.with(("image", n)), Sense::click());
+                    let response = ui.interact(rect, picture, Sense::click());
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::Role::Link,
@@ -1588,6 +1687,9 @@ impl Media {
                         )
                     });
                     picture_ring(ui, &response, rect);
+                    if let Some(start) = start {
+                        start.paint(ui, att, rect);
+                    }
                     if let Some(a) =
                         paint_alt_badge(ui, att, rect, id.with(("alt", n)), self.editable, hovered)
                     {
@@ -1661,6 +1763,12 @@ impl Media {
                             }
                             continue;
                         }
+                        let picture = id.with(("cell", n, i));
+                        // Not under a "+N", which stands for more pictures.
+                        let start = (hidden == 0)
+                            .then(|| Startable::new(ui, images, att, url, rect, picture))
+                            .flatten();
+                        let play = start.as_ref().map_or(autoplay, |s| s.playing);
                         paint_image(ui, images, att, url, rect, true, play);
                         paint_animated_badge(ui, att, url, rect);
                         paint_capped_badge(ui, images, url, Fit::Inline, rect);
@@ -1669,7 +1777,7 @@ impl Media {
                             paint_more(ui, rect, hidden);
                         }
                         paint_upload_badge(ui, rect, *upload);
-                        let response = ui.interact(rect, id.with(("cell", n, i)), Sense::click());
+                        let response = ui.interact(rect, picture, Sense::click());
                         response.widget_info(|| {
                             let label = if hidden > 0 {
                                 texts::attachment_more(hidden)
@@ -1681,6 +1789,9 @@ impl Media {
                             egui::WidgetInfo::labeled(egui::Role::Link, true, label)
                         });
                         picture_ring(ui, &response, rect);
+                        if let Some(start) = start {
+                            start.paint(ui, att, rect);
+                        }
                         if let Some(a) = paint_alt_badge(
                             ui,
                             att,
@@ -2250,9 +2361,9 @@ pub fn gif_box(gif: &Gif) -> Vec2 {
     vec2((w * scale).round().max(1.0), (h * scale).round().max(1.0))
 }
 
-/// A GIF message (`GifMessageButton`): it plays, unless motion is reduced,
-/// then the still with the "GIF" badge plays while hovered; a click
-/// starts or stops it for good.
+/// A GIF message (`GifMessageButton`): it plays on its own ([`animate`]),
+/// else the still with the "GIF" badge plays while hovered or focused; a
+/// click starts or stops it for good.
 pub fn paint_gif(
     ui: &mut Ui,
     images: &Images,
@@ -2271,7 +2382,8 @@ pub fn paint_gif(
     });
     let state = shown(ui.ctx());
     let chosen = state.lock().gifs.get(&message).copied();
-    let playing = chosen.unwrap_or(animate(ui) || response.hovered());
+    let pointed = response.hovered() || keyboard_focused(ui, response.id);
+    let playing = picture_plays(chosen, animate(ui), pointed);
     if response.clicked() {
         state.lock().gifs.insert(message, !playing);
     }
@@ -2361,12 +2473,6 @@ pub fn hides_link_text(content: &str, previews: &[LinkPreview]) -> bool {
         ),
         _ => false,
     }
-}
-
-/// Whether an animated preview picture plays: the reader's choice, else
-/// unless motion is reduced, else while hovered (`GifMessageButton`).
-fn picture_plays(chosen: Option<bool>, reduced: bool, hovered: bool) -> bool {
-    chosen.unwrap_or(!reduced || hovered)
 }
 
 /// `linkFileName`: the last non-empty path segment, percent-decoded and
@@ -2929,7 +3035,8 @@ impl PictureCard {
         }
         let playing = self.animated && {
             let chosen = shown(ui.ctx()).lock().pictures.get(&id).copied();
-            picture_plays(chosen, !animate(ui), response.hovered())
+            let pointed = response.hovered() || keyboard_focused(ui, id);
+            picture_plays(chosen, animate(ui), pointed)
         };
         ui.painter().rect_filled(rect, corner(7.0), c.panel);
         if let ImageState::Ready(texture) =
@@ -3082,7 +3189,7 @@ impl MediaCard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::kittest::Queryable as _;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
     /// "Öffnen" goes by the name the file is saved under: a name that
     /// loses its extension there is no video and no audio.
@@ -3221,6 +3328,11 @@ mod tests {
     }
 
     /// A GIF89a, 1×1, two frames (red, then blue), 10 s each, looping.
+    fn serve_attachment(id: Uuid, bytes: Vec<u8>) -> String {
+        let path: &'static str = attachment_url(id).leak();
+        crate::images::tests::serve(vec![(path, bytes)])
+    }
+
     fn two_frames() -> Vec<u8> {
         crate::images::tests::animated_gif(1, 1, 2)
     }
@@ -3486,11 +3598,77 @@ mod tests {
 
     #[test]
     fn reduced_motion_waits_for_hover_or_click() {
-        assert!(!picture_plays(None, true, false));
-        assert!(picture_plays(None, true, true));
-        assert!(picture_plays(Some(true), true, false));
-        assert!(!picture_plays(Some(false), false, true));
-        assert!(picture_plays(None, false, false));
+        assert!(!picture_plays(None, false, false));
+        assert!(picture_plays(None, false, true));
+        assert!(picture_plays(Some(true), false, false));
+        assert!(!picture_plays(Some(false), true, true));
+        assert!(picture_plays(None, true, false));
+    }
+
+    /// What the mouse and the keyboard do to an upload where nothing plays
+    /// on its own (GEL-244).
+    fn an_upload_waits_to_be_started(stop: impl Fn(&egui::Context)) {
+        let of = Uuid::from_u128(1);
+        let origin = serve_attachment(of, two_frames());
+        let att = Attachment {
+            animated: true,
+            thumbnail: true,
+            width: Some(300),
+            height: Some(200),
+            ..attachment(1, "katze.gif", "image/gif")
+        };
+        let (mut harness, images) = served_harness(vec![att], None, &origin);
+        stop(&harness.ctx);
+        settle(&mut harness, &images);
+        let name = "katze.gif, Animation";
+        let plays = |h: &egui_kittest::Harness<'_>| {
+            let node = h.get_by_label(name).accesskit_node();
+            node.toggled() == Some(egui::accesskit::Toggled::True)
+        };
+        assert!(!plays(&harness), "at rest");
+
+        let picture = harness.get_by_label("katze.gif vergrößern").rect();
+        harness.hover_at(picture.left_top() + vec2(30.0, 30.0));
+        harness.run_steps(2);
+        assert!(plays(&harness), "under the pointer");
+        harness.hover_at(pos2(690.0, 490.0));
+        harness.run_steps(2);
+        assert!(!plays(&harness), "the pointer left");
+
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(3);
+        assert!(plays(&harness), "with the keyboard on it");
+
+        // As the button says: pressed while it plays, it stops for good.
+        let button = harness.get_by_label(name).rect().center();
+        for playing in [false, true] {
+            crate::app::testkit::press_at(&mut harness, button);
+            harness.run_steps(2);
+            assert_eq!(plays(&harness), playing);
+            harness.hover_at(pos2(690.0, 490.0));
+            harness.run_steps(2);
+            assert_eq!(plays(&harness), playing, "stays as chosen");
+        }
+    }
+
+    #[test]
+    fn an_upload_waits_with_autoplay_off() {
+        an_upload_waits_to_be_started(|ctx| {
+            crate::screens::settings::messages::show(
+                ctx,
+                gelabber_client::DisplaySettings {
+                    autoplay_gifs: false,
+                    ..Default::default()
+                },
+            );
+        });
+    }
+
+    #[test]
+    fn an_upload_waits_under_reduced_motion() {
+        use crate::screens::settings::prefs::{self, Motion};
+        let _config = crate::platform::paths::testing::TempConfig::new("upload-motion");
+        an_upload_waits_to_be_started(|ctx| prefs::update(ctx, |p| p.motion = Motion::Reduce));
     }
 
     #[test]

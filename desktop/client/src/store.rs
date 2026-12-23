@@ -525,6 +525,9 @@ pub struct State {
     /// v0.32).
     pub category_settings: bool,
     pub notification_privacy: Option<NotificationPrivacy>,
+    /// How the account wants messages shown (GEL-244); `None`, which means
+    /// everything on, until read and from a v0.31 server (remove in v0.33).
+    pub display_settings: Option<DisplaySettings>,
     /// How the account's typing looks to others; read when the settings
     /// show it.
     pub typing_style: Option<TypingStyle>,

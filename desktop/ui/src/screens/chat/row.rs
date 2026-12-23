@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Attachment, FileEdit, Forward, Message, Poll};
+use gelabber_client::{Attachment, FileEdit, Forward, LinkPreview, Message, Poll};
 use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
@@ -26,6 +26,7 @@ use super::{system, time};
 use crate::icons::{self, Icon};
 use crate::images::{Images, cover_uv};
 use crate::initials::{initials, person_tone};
+use crate::screens::settings::messages;
 use crate::screens::settings::prefs::MessageDisplay;
 use crate::server_tag::{self as chip, Chip};
 use crate::text::{Block, TextStyle};
@@ -671,7 +672,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             head.line = Some(HeadLine::new(stack.add(1.0, style.line_px(), 0.0), style));
         }
     };
-    let link_only = attachments::hides_link_text(&msg.content, &msg.previews);
+    let link_only = attachments::hides_link_text(&msg.content, link_previews(ui, msg));
     if let Some(draft) = cx.edit {
         name_alone(&mut out, &mut stack, NAME);
         let editor = edit_field_height(ui, draft, column);
@@ -824,9 +825,13 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         let top = stack.add(6.0, media.height, 0.0);
         out.media = Some((top, media));
     }
-    if let Some(previews) =
-        attachments::layout_previews(ui, msg.id, &msg.previews, column, cx.spoilers_shown)
-    {
+    if let Some(previews) = attachments::layout_previews(
+        ui,
+        msg.id,
+        link_previews(ui, msg),
+        column,
+        cx.spoilers_shown,
+    ) {
         let top = stack.add(6.0, previews.height, 0.0);
         out.previews = Some((top, previews));
     }
@@ -834,10 +839,20 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         let top = stack.add(6.0, super::invite_card::height(&cx.invites), 0.0);
         out.invites = Some(top);
     }
-    if !cx.pending() && !cx.reactions.is_empty() {
+    if messages::shown(ui.ctx()).reactions && !cx.pending() && !cx.reactions.is_empty() {
         let chips = reactions::layout(ui, &cx.reactions, cx.own, column);
         let top = stack.add(6.0, chips.height, 0.0);
         out.reactions = Some((top, chips));
+    }
+}
+
+/// The previews to draw under `msg`: none where the account wants no cards
+/// (GEL-244), and the links stay.
+fn link_previews<'a>(ui: &Ui, msg: &'a Message) -> &'a [LinkPreview] {
+    if messages::shown(ui.ctx()).link_previews {
+        &msg.previews
+    } else {
+        &[]
     }
 }
 

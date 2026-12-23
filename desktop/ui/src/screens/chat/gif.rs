@@ -251,10 +251,11 @@ pub fn paint_picture(
     }
 }
 
-/// Whether a GIF under `resp` plays: with reduced motion only under the
-/// pointer or the focus.
+/// Whether a GIF under `resp` plays: on its own
+/// ([`crate::theme::motion::autoplay`]), else only under the pointer or the
+/// focus.
 fn plays(ui: &Ui, resp: &egui::Response) -> bool {
-    !crate::theme::motion::reduced(ui.ctx()) || resp.hovered() || resp.has_focus()
+    crate::theme::motion::autoplay(ui.ctx()) || resp.hovered() || resp.has_focus()
 }
 
 /// What a click in a grid asks for.

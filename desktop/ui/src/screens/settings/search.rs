@@ -13,7 +13,7 @@ use super::{AREAS, section};
 use crate::app::{AppCtx, Location};
 
 /// Name and keywords; push-to-talk is a setting of its section.
-const SECTIONS: [(Section, Text, Text); 22] = [
+const SECTIONS: [(Section, Text, Text); 23] = [
     (
         Password,
         texts::security_sign_in_password,
@@ -46,6 +46,11 @@ const SECTIONS: [(Section, Text, Text); 22] = [
         keywords::appearance_color_scheme,
     ),
     (View, texts::appearance_view, keywords::appearance_view),
+    (
+        MessageContent,
+        texts::appearance_messages,
+        keywords::appearance_messages,
+    ),
     (Input, texts::media_input_microphone, keywords::audio_input),
     (Input, texts::media_ptt_ptt, keywords::audio_push_to_talk),
     (Output, texts::media_output_title, keywords::audio_output),

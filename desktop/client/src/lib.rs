@@ -155,6 +155,12 @@ struct Inner {
     star_change: AtomicU64,
     /// Stars reach the server in the order they were set.
     star_turn: tokio::sync::Mutex<()>,
+    /// Counts reads and changes of [`State::display_settings`]: only the
+    /// newest one's answer counts.
+    display_change: AtomicU64,
+    /// Counts the changes alone: the newest one's answer settles their
+    /// operation, also when a read has overtaken it.
+    display_save: AtomicU64,
     frame_tap: RwLock<Option<FrameTap>>,
     /// Attachments fetched to disk to open or play (GEL-271).
     media: MediaCache,
@@ -224,6 +230,8 @@ impl Client {
                 locale_change: AtomicU64::new(0),
                 locale_meanwhile: Mutex::new(None),
                 star_change: AtomicU64::new(0),
+                display_change: AtomicU64::new(0),
+                display_save: AtomicU64::new(0),
                 star_turn: Default::default(),
                 frame_tap: RwLock::new(None),
                 media: MediaCache::default(),
