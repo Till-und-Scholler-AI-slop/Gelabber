@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 
+import type { EventNews } from "../events/notices.ts";
 import type { RequestNotice } from "../friends/notices.ts";
 import {
   MENTION_HOLD_MS,
@@ -44,6 +45,10 @@ export type MessageToast = {
    * (GEL-150): `preview` says it, and the popup leads to the queue or to
    * one's own requests. */
   joinRequests?: "queue" | "own";
+  /** News of an event of `serverId` the user is going to (GEL-280):
+   * `preview` says it. The popup of a start leads into its voice channel,
+   * the others to the server's overview. */
+  event?: { news: EventNews; channelId: string; voice: string };
   /** Reactions to one of the account's messages (GEL-231) or the reminder
    * of a saved one (GEL-120): `by` is whose picture it shows. Opening it
    * opens the conversation at the message. It neither stacks with nor
@@ -65,6 +70,8 @@ type MessageToastState = {
   /** Resumes it once nothing holds the toast any more. */
   release: (id: number, reason: MessageToastHold) => void;
 };
+
+export const EVENT_START_HOLD_MS = 60_000;
 
 /** Back from a hold, there is always a moment left to finish reading. */
 export const RELEASE_MIN_MS = 1500;
@@ -110,10 +117,14 @@ function schedule(id: number, ms = TOAST_HOLD_MS): void {
   );
 }
 
-/** How long a toast stays: one that mentions me (GEL-217) and a reminder
- * twice as long. */
-function holdFor(toast: Pick<MessageToast, "mentioned" | "about">): number {
-  return toast.mentioned || toast.about?.kind === "reminder"
+/** How long a toast stays: one that mentions me (GEL-217), a reminder and
+ * news of an event twice as long, the start of an event a minute, as its
+ * button leads to the others. */
+function holdFor(
+  toast: Pick<MessageToast, "mentioned" | "about" | "event">,
+): number {
+  if (toast.event?.news === "started") return EVENT_START_HOLD_MS;
+  return toast.event || toast.mentioned || toast.about?.kind === "reminder"
     ? MENTION_HOLD_MS
     : TOAST_HOLD_MS;
 }

@@ -1,23 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
+import { useMinute } from "../lib/useMinute.ts";
 import type { TimeStyle } from "../messages/markdown.ts";
 import { longPressGesture, swallowNextClick } from "./longPress.ts";
 import { formatMoment, formatMomentFull } from "./messageTime.ts";
 import { Popover } from "./ui/Popover.tsx";
-
-/** Now, again every minute while `ticking`. */
-function useMinute(ticking: boolean): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    if (!ticking) return;
-    const timer = window.setInterval(() => setNow(new Date()), 60_000);
-    return () => window.clearInterval(timer);
-  }, [ticking]);
-  return now;
-}
 
 /** A time in a message (GEL-338), in the reader's time zone and language.
  * Hovering shows the full date with the time zone; a click or a long press
