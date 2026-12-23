@@ -40,6 +40,8 @@ pub enum News {
     Opened(model.Id<model.Room>)
     /// `Core.place` or `Core.side` is another one.
     Went
+    /// The card of a person was opened.
+    Card(model.Id<model.User>)
     /// The person pressed the button of a notice. `tag` is the one given to `Core.offer`.
     Chosen { tag: str }
     /// The bar "Ungespeicherte Änderungen": store what is changed, or forget it. Every subject with a
@@ -185,6 +187,19 @@ pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
     if c.social.nicks.get_view(id) is .Some(own) { return own.to_owned() }
     if c.server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+}
+
+/// The picture of a person as others see it here, or nothing. A `small` one stands still.
+pub fn Core.picture(c: Core, id: model.Id<model.User>, small: bool = true) -> str {
+    let here: Option<model.Id<model.File>> = if c.server is .Some(s) && c.member(s, id) is .Some(m) { m.picture } else { .None }
+    let own: Option<model.Id<model.File>> = match c.people.get_view(id) { .Some(u) => u.picture, .None => .None }
+    let .Some(f) = (if here.is_some() { here } else { own }) else { return "" }
+    if small { "/api/files/${f.n}?small=0" } else { "/api/files/${f.n}" }
+}
+
+/// The face of a person, for `kit.face`.
+pub fn Core.face(c: Core, id: model.Id<model.User>, size: u32) -> kit.Face {
+    kit.Face { name: c.person(id), id: id.n, size, picture: c.picture(id) }
 }
 
 pub fn Core.server_at(c: Core, id: model.Id<model.Server>) -> Option<model.Server> {

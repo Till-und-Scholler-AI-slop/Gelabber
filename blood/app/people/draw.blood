@@ -78,7 +78,7 @@ pub fn dot(p: model.Presence) -> kit.Presence { match p { .Online => .Online, .A
 
 /// The face, the name and one line of a person, in a row.
 fn who(c: app.base.Core, id: model.Id<model.User>, line: str, mut b: view.Build<Msg>) {
-    kit.face(mut b, kit.Face { name: c.person(id), id: id.n, size: 32, presence: .Some(dot(c.social.presence(id))), on: .Bg })
+    kit.face(mut b, kit.Face { presence: .Some(dot(c.social.presence(id))), on: .Bg, ..c.face(id, 32) })
     b.el(.Col, "grow") { mut b =>
         b.words(.Para, "friend-name", c.person(id))
         b.words(.Para, "friend-under", line)

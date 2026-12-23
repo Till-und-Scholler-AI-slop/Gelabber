@@ -9,7 +9,7 @@ pub fn draw_me(c: app.base.Core, mut b: view.Build<Msg>) {
     let line = my_line(c)
     let on = b.opens(.Press, MY_MENU)
     b.enter(view.Node { kind: .Button, look: "me-who", label: "$name, $line", hint: c.t(lang.people.CHANGE_PRESENCE), flags: if b.is_open(MY_MENU) { view.EXPANDED } else { 0 }, on: [on] })
-    kit.face(mut b, kit.Face { name: name.clone(), id: c.me.n, size: 32, presence: .Some(dot(c.social.presence(c.me))) })
+    kit.face(mut b, kit.Face { presence: .Some(dot(c.social.presence(c.me))), ..c.face(c.me, 32) })
     b.el(.Col, "grow") { mut b =>
         b.words(.Para, "me-name", name)
         b.words(.Para, "me-user", line)
@@ -44,6 +44,8 @@ fn my_line(c: app.base.Core) -> str {
 /// The forms for a nickname and for the status.
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
+    draw_fresh(s.edit, c, phone, mut b)
+    if s.large is .Some(id) { draw_large(c, id, mut b) }
     match s.form {
         .None => {}
         .Nick { user, text } => {
@@ -87,13 +89,17 @@ fn form(c: app.base.Core, phone: bool, title: str, mut b: view.Build<Msg>, body:
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
-    [app.base.Section { key: "privacy", title: lang.people.PRIVACY, icon: "lock", group: lang.settings.GROUP_ACCOUNT, rank: 60, holds: [lang.people.LET_REQUESTS, lang.people.CARD_FRIENDS, lang.people.LET_FRIENDS, lang.people.BLOCKED] }]
+    [
+        app.base.Section { key: "profile", title: lang.people.PROFILE, icon: "person", group: lang.settings.GROUP_ACCOUNT, rank: 10, holds: [lang.profile.FACE, lang.profile.BANNER, lang.profile.NAME, lang.profile.USERNAME, lang.profile.PRONOUNS, lang.profile.ABOUT, lang.profile.COLOURS, lang.profile.BADGES] }
+        app.base.Section { key: "privacy", title: lang.people.PRIVACY, icon: "lock", group: lang.settings.GROUP_ACCOUNT, rank: 60, holds: [lang.people.LET_REQUESTS, lang.people.CARD_FRIENDS, lang.people.LET_FRIENDS, lang.people.BLOCKED] }
+    ]
 }
 
 /// What `Core.done` marks as stored: message requests, the card, friend requests.
 const LET_KEYS: [str; 3] = ["let.requests", "let.card", "let.friends"]
 
-pub fn draw_section(c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+    if key == "profile" { return draw_page(s, c, mut b) }
     let l = c.social.mine.let_in
     kit.group(mut b, kit.Group { title: c.t(lang.people.WHO_REACHES) }) { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.people.LET_REQUESTS), hint: c.t(lang.people.LET_REQUESTS_HINT), on: l.message_requests, saved: c.is_done(LET_KEYS[0]) }, Msg.LetRequests)

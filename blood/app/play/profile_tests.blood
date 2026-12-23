@@ -1,0 +1,168 @@
+/// One's own profile and the cards of others, as a person uses them.
+namespace app.play
+
+fn profile() -> (Play, Sample) { friendly("/settings/profile", 1280) }
+
+/// Mira's card, opened from the list of friends.
+fn card_of_mira(change: (mut Sample) -> ()) -> (Play, Sample) {
+    let s = sample()
+    s.befriend()
+    s.introduce()
+    change(mut s)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/d/friends", ..begin_wide() })
+    p.press("Mehr: Mira Lang")
+    p.press("Profil")
+    (move p, move s)
+}
+
+test "ACC-127 the display name is changed on the page of the profile, and an empty one is refused there" {
+    let (p, s) = profile()
+    p.type_into("Anzeigename", "  ")
+    p.press("Speichern")
+    assert p.hint("Anzeigename") != "" && p.fake.user(s.rafi).name == "Rafi"
+    p.type_into("Anzeigename", "Rafi vom See")
+    p.press("Speichern")
+    assert p.fake.user(s.rafi).name == "Rafi vom See" && !p.has("Speichern")
+    assert p.has("Rafi vom See, 🎬 Im Kino")
+}
+
+test "ACC-128 ACC-129 a username that is taken or changed too often says so under its field" {
+    let (p, s) = profile()
+    p.type_into("Benutzername", "mira")
+    p.press("Speichern")
+    assert p.hint("Benutzername") == lang.refusal(.German, .Bad { field: .Username, why: .Taken })
+    for name in ["rafi.eins", "rafi.zwei", "rafi.drei"] {
+        p.type_into("Benutzername", name)
+        p.press("Speichern")
+    }
+    assert p.fake.user(s.rafi).username == "rafi.zwei"
+    assert p.hint("Benutzername") == "Du hast ihn schon zweimal geändert. In 5 Tagen geht es wieder."
+}
+
+test "ACC-132 ACC-133 a picture is uploaded, cut under a frame and shown everywhere" {
+    let (p, s) = profile()
+    p.fake.hold_uploads = true
+    p.pick("Profilbild wählen", "see.png")
+    p.tell(.Progress { tag: "people.picture", sent: 24_100 })
+    assert p.says("Wird hochgeladen, 50 %")
+    for i in p.fake.finish_uploads() { p.tell(i.clone()) }
+    let cutter = p.app.screen.root.find(.Cutter, "Ausschnitt für dein Profilbild")
+    assert cutter != 0
+    p.at(cutter, .Input, "move 256 0")
+    p.press("Speichern")
+    // 600 of 960 points are inside the frame, which began in the middle.
+    assert p.fake.asked.any({ x => x is .Profile(.Picture { part: .Face, server: .None, cut: .Some(cut), .. }) && cut == model.Cut { x: 0, y: 0, w: 600 } })
+    let .Some(file) = p.fake.user(s.rafi).picture else { assert false; return }
+    assert p.says("Dein Profilbild ist gespeichert.") && shows(p.app.screen.root, "/api/files/${file.n}?small=0")
+    p.press("Profilbild entfernen")
+    assert p.fake.user(s.rafi).picture == .None && !p.has("Profilbild entfernen")
+}
+
+fn shows(n: view.Node, href: str) -> bool {
+    if n.href == href { return true }
+    for k in n.kids { if shows(k, href) { return true } }
+    false
+}
+
+test "ACC-132 a file that is no picture is refused before it is uploaded" {
+    let (p, _) = profile()
+    p.pick("Profilbild wählen", "liste.txt")
+    assert p.says("Das ist kein Bild, das hier geht. Nimm PNG, JPEG, WebP oder GIF.")
+    assert !p.fake.done.any({ x => x is .Upload { .. } }) && p.fake.done.contains(app.base.Fx.Forget { file: "f1" })
+}
+
+test "ACC-135 ACC-136 an earlier picture is used again or deleted" {
+    let (p, s) = profile()
+    for _ in 0..2 {
+        p.pick("Profilbild wählen", "see.png")
+        p.press("Speichern")
+    }
+    let now = p.fake.user(s.rafi).picture
+    p.press("Wieder benutzen 2")
+    assert p.fake.user(s.rafi).picture != now
+    p.press("Bild löschen 1")
+    assert p.fake.user(s.rafi).picture == .None && p.has("Wieder benutzen 1") && !p.has("Wieder benutzen 2")
+}
+
+test "ACC-138 a banner is cut three times as wide as high" {
+    let (p, s) = profile()
+    p.pick("Banner wählen", "see.png")
+    assert p.app.screen.root.find(.Cutter, "Ausschnitt für dein Banner") != 0
+    p.press("Speichern")
+    assert p.fake.asked.any({ x => x is .Profile(.Picture { part: .Banner, cut: .Some(cut), .. }) && cut == model.Cut { x: 0, y: 140, w: 960 } })
+    assert p.says("Dein Banner ist gespeichert.") && p.fake.cards.get_cloned(s.rafi) is .Some(c) && c.banner.is_some()
+}
+
+test "ACC-139 a colour is one of eight or typed, and a wrong one is not stored" {
+    let (p, s) = profile()
+    p.press("Farbe ohne Banner: Blau")
+    p.press("Speichern")
+    assert p.fake.cards.get_cloned(s.rafi) is .Some(a) && a.colour == .Some(0x3F72C4)
+    p.type_into("Akzentfarbe: Eigene Farbe", "#12zz")
+    p.press("Speichern")
+    assert p.hint("Akzentfarbe: Eigene Farbe") != "Sechs Zeichen wie 3366ff" && p.has("Speichern")
+    p.type_into("Akzentfarbe: Eigene Farbe", "#1234AB")
+    p.press("Speichern")
+    assert p.fake.user(s.rafi).wear is .Some(w) && w.accent == .Some(0x1234AB)
+}
+
+test "ACC-145 ACC-146 ACC-147 pronouns and a text about oneself stand on the preview at once and are stored together" {
+    let (p, s) = profile()
+    p.type_into("Pronomen", "er/ihm")
+    p.type_into("Über mich", "Ich baue **Drachen**.")
+    assert p.says("@rafi · er/ihm") && p.says("Drachen") && p.fake.cards.get_cloned(s.rafi).is_none()
+    p.press("Speichern")
+    assert p.fake.cards.get_cloned(s.rafi) is .Some(c) && c.pronouns == "er/ihm" && c.about == "Ich baue **Drachen**."
+}
+
+test "ACC-151 a server can have its own name, pronouns and text" {
+    let (p, s) = profile()
+    p.press("Profil für: Überall")
+    p.press("Sofa")
+    assert !p.has("Benutzername")
+    p.type_into("Anzeigename", "Käpt'n")
+    p.type_into("Über mich", "Nur hier.")
+    p.press("Speichern")
+    assert p.fake.here.get_cloned((s.sofa, s.rafi)) is .Some(h) && h.about == "Nur hier."
+    assert p.fake.user(s.rafi).name == "Rafi"
+    p.press("Profil für: Sofa")
+    p.press("Überall")
+    assert !p.says("Nur hier.")
+}
+
+test "ACC-153 ACC-161 badges stand on the card and say what they mean" {
+    let (p, _) = card_of_mira({ s => })
+    assert p.says("Betreiber")
+    let (q, _) = profile()
+    assert q.says("Betreibt diese Gelabber-Instanz.")
+}
+
+test "ACC-155 ACC-156 a card says since when, and leads to servers and friends in common" {
+    let (p, _) = card_of_mira({ s => })
+    assert p.says("Dabei seit ") && p.says("Befreundet seit ")
+    assert p.says("Gemeinsame Server") && p.says("Gemeinsame Freunde") && p.has("Till")
+    p.press("Klettergruppe Nord")
+    assert p.app.s.core.place is .Server(_) | .Room { .. } | .Overview(_)
+}
+
+test "ACC-158 the picture of a card opens large" {
+    let (p, s) = card_of_mira({ mut s => for x in mut s.fake.people { if x.user.id == s.mira { x.user.picture = .Some(model.Id<model.File> { n: 9001 }) } } })
+    p.press("Bild vergrößern")
+    assert p.app.screen.root.find(.Image, "Bild Mira Lang") != 0
+    p.press("Schließen")
+    assert p.app.screen.root.find(.Image, "Bild Mira Lang") == 0
+    let _ = s
+}
+
+test "ACC-162 whoever shares nothing sees name, picture and age of the account only" {
+    let (p, _) = card_of_mira({ mut s => s.fake.shy.push(s.mira) })
+    assert p.says("@mira") && p.says("Dabei seit ")
+    assert !p.says("Brotbäckerin") && !p.says("sie/ihr") && !p.says("Gemeinsame Server")
+}
+
+test "leaving out a change brings the page back to what is stored" {
+    let (p, _) = profile()
+    p.type_into("Pronomen", "xyz")
+    p.press("Zurücksetzen")
+    assert !p.says("xyz") && !p.has("Zurücksetzen")
+}

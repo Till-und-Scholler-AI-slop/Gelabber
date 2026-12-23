@@ -1,0 +1,74 @@
+/// The page of one's own profile, and what stands on a card.
+namespace lang.profile
+
+pub const PICTURES: lang.Text = lang.Text { de: "Bilder", en: "Pictures" }
+pub const FACE: lang.Text = lang.Text { de: "Profilbild", en: "Profile picture" }
+pub const FACE_HINT: lang.Text = lang.Text { de: "PNG, JPEG, WebP oder GIF, höchstens 20 MB", en: "PNG, JPEG, WebP or GIF, at most 20 MB" }
+pub const BANNER: lang.Text = lang.Text { de: "Banner", en: "Banner" }
+pub const BANNER_HINT: lang.Text = lang.Text { de: "Steht oben auf deiner Karte, drei Mal so breit wie hoch", en: "Stands at the top of your card, three times as wide as high" }
+pub const PICK_FACE: lang.Text = lang.Text { de: "Profilbild wählen", en: "Choose profile picture" }
+pub const PICK_BANNER: lang.Text = lang.Text { de: "Banner wählen", en: "Choose banner" }
+pub const DROP_FACE: lang.Text = lang.Text { de: "Profilbild entfernen", en: "Remove profile picture" }
+pub const DROP_BANNER: lang.Text = lang.Text { de: "Banner entfernen", en: "Remove banner" }
+pub const USED: lang.Text = lang.Text { de: "Zuletzt benutzt", en: "Used lately" }
+pub const WEAR_AGAIN: lang.Text = lang.Text { de: "Wieder benutzen", en: "Use again" }
+pub const DELETE_PICTURE: lang.Text = lang.Text { de: "Bild löschen", en: "Delete picture" }
+pub const CUT_FACE: lang.Text = lang.Text { de: "Ausschnitt für dein Profilbild", en: "Crop your profile picture" }
+pub const CUT_BANNER: lang.Text = lang.Text { de: "Ausschnitt für dein Banner", en: "Crop your banner" }
+pub const CUT_HOW: lang.Text = lang.Text { de: "Zieh das Bild an die richtige Stelle.", en: "Drag the picture into place." }
+pub const CUT_FIRST: lang.Text = lang.Text { de: "Ein bewegtes Bild muss quadratisch sein, höchstens 512 × 512 Pixel, 2 MB und 200 Einzelbilder. Dieses passt nicht, deshalb wird sein erstes Bild genommen.", en: "A moving picture must be square, at most 512 × 512 pixels, 2 MB and 200 frames. This one does not fit, so its first frame is used." }
+pub const ZOOM: lang.Text = lang.Text { de: "Größe", en: "Zoom" }
+pub const UPLOADING: lang.Text = lang.Text { de: "Wird hochgeladen", en: "Uploading" }
+pub const UPLOAD_FAILED: lang.Text = lang.Text { de: "Das Bild konnte nicht hochgeladen werden.", en: "The picture could not be uploaded." }
+pub const NO_PICTURE: lang.Text = lang.Text { de: "Das ist kein Bild, das hier geht. Nimm PNG, JPEG, WebP oder GIF.", en: "This is no picture that works here. Use PNG, JPEG, WebP or GIF." }
+pub const FACE_KEPT: lang.Text = lang.Text { de: "Dein Profilbild ist gespeichert.", en: "Your profile picture is saved." }
+pub const BANNER_KEPT: lang.Text = lang.Text { de: "Dein Banner ist gespeichert.", en: "Your banner is saved." }
+pub const ABOUT_YOU: lang.Text = lang.Text { de: "Über dich", en: "About you" }
+pub const NAME: lang.Text = lang.Text { de: "Anzeigename", en: "Display name" }
+pub const USERNAME: lang.Text = lang.Text { de: "Benutzername", en: "Username" }
+pub const USERNAME_HINT: lang.Text = lang.Text { de: "Damit finden dich andere. Zweimal in sieben Tagen änderbar, der alte bleibt 30 Tage für dich frei.", en: "Others find you by it. It changes twice in seven days, and the old one stays yours for 30 days." }
+pub const PRONOUNS: lang.Text = lang.Text { de: "Pronomen", en: "Pronouns" }
+pub const ABOUT: lang.Text = lang.Text { de: "Über mich", en: "About me" }
+pub const ABOUT_HINT: lang.Text = lang.Text { de: "**fett**, *kursiv* und Links gehen auch.", en: "**bold**, *italic* and links work too." }
+pub const COLOURS: lang.Text = lang.Text { de: "Farben", en: "Colours" }
+pub const GROUND: lang.Text = lang.Text { de: "Farbe ohne Banner", en: "Colour without a banner" }
+pub const ACCENT: lang.Text = lang.Text { de: "Akzentfarbe", en: "Accent colour" }
+pub const USUAL: lang.Text = lang.Text { de: "Standard", en: "Default" }
+pub const OWN: lang.Text = lang.Text { de: "Eigene Farbe", en: "Your own colour" }
+pub const OWN_HINT: lang.Text = lang.Text { de: "Sechs Zeichen wie 3366ff", en: "Six characters such as 3366ff" }
+pub const PREVIEW: lang.Text = lang.Text { de: "So sehen dich andere", en: "How others see you" }
+pub const WHERE: lang.Text = lang.Text { de: "Profil für", en: "Profile for" }
+pub const EVERYWHERE: lang.Text = lang.Text { de: "Überall", en: "Everywhere" }
+pub const HERE_TEXT: lang.Text = lang.Text { de: "Was du leer lässt, kommt aus deinem Profil für überall.", en: "What you leave empty comes from your profile for everywhere." }
+pub const HERE: lang.Text = lang.Text { de: "Profil auf diesem Server", en: "Profile on this server" }
+pub const COMMON_SERVERS: lang.Text = lang.Text { de: "Gemeinsame Server", en: "Servers in common" }
+pub const COMMON_FRIENDS: lang.Text = lang.Text { de: "Gemeinsame Freunde", en: "Friends in common" }
+pub const ROLES: lang.Text = lang.Text { de: "Rollen", en: "Roles" }
+pub const BADGES: lang.Text = lang.Text { de: "Abzeichen", en: "Badges" }
+pub const OPERATOR: lang.Text = lang.Text { de: "Betreiber", en: "Operator" }
+pub const OPERATOR_HOW: lang.Text = lang.Text { de: "Betreibt diese Gelabber-Instanz. Betreiber schalten das Abzeichen in ihren Einstellungen ein.", en: "Runs this Gelabber instance. Operators turn the badge on in their settings." }
+pub const OWNER: lang.Text = lang.Text { de: "Besitzt diesen Server", en: "Owns this server" }
+pub const OWNER_HOW: lang.Text = lang.Text { de: "Steht nur auf dem Server, der dieser Person gehört.", en: "Shows only on the server that belongs to this person." }
+pub const AGE_HOW: lang.Text = lang.Text { de: "Das Konto besteht seit einem, zwei oder fünf Jahren.", en: "The account has existed for one, two or five years." }
+pub const ENLARGE: lang.Text = lang.Text { de: "Bild vergrößern", en: "Enlarge picture" }
+pub const DELETED: lang.Text = lang.Text { de: "Gelöschter Nutzer", en: "Deleted user" }
+pub const RESTING: lang.Text = lang.Text { de: "Dieses Konto ist deaktiviert.", en: "This account is deactivated." }
+
+/// The name and the value of a colour that everybody can pick.
+pub const HUES: [(lang.Text, u32); 8] = [
+    (lang.Text { de: "Rot", en: "Red" }, 0xC2453D), (lang.Text { de: "Orange", en: "Orange" }, 0xC9762B), (lang.Text { de: "Gelb", en: "Yellow" }, 0xC2A02E), (lang.Text { de: "Grün", en: "Green" }, 0x4C8F4F)
+    (lang.Text { de: "Türkis", en: "Teal" }, 0x2F8F8B), (lang.Text { de: "Blau", en: "Blue" }, 0x3F72C4), (lang.Text { de: "Violett", en: "Violet" }, 0x7E57C2), (lang.Text { de: "Rosa", en: "Pink" }, 0xBF4F8F)
+]
+
+pub fn account_since(l: model.Language, date: str) -> str { match l { .German => "Dabei seit $date", .English => "Here since $date" } }
+pub fn member_since(l: model.Language, date: str) -> str { match l { .German => "Auf diesem Server seit $date", .English => "On this server since $date" } }
+pub fn years(l: model.Language, n: i64) -> str {
+    if n == 1 { return match l { .German => "Seit einem Jahr dabei", .English => "Here for a year" } }
+    match l { .German => "Seit $n Jahren dabei", .English => "Here for $n years" }
+}
+pub fn more(l: model.Language, n: i64) -> str { match l { .German => "und $n weitere", .English => "and $n more" } }
+pub fn changes_again(l: model.Language, wait_ms: u64) -> str {
+    let days = std.num.max(1u64, (wait_ms + 86_399_999) / 86_400_000)
+    if days == 1 { return match l { .German => "Du hast ihn schon zweimal geändert. Morgen geht es wieder.", .English => "You have changed it twice already. It works again tomorrow." } }
+    match l { .German => "Du hast ihn schon zweimal geändert. In $days Tagen geht es wieder.", .English => "You have changed it twice already. It works again in $days days." }
+}

@@ -93,7 +93,7 @@ pub fn Node.unnamed(n: Node) -> Vec<str> {
 }
 
 priv fn gather_unnamed(n: Node, mut out: Vec<str>) {
-    let needs = n.kind is .Switch | .Check | .Radio | .Tab | .Group | .Tabs | .Slider | .Progress | .Grip | .Button | .Link | .Field | .Area | .Image | .Video | .Dialog | .Menu | .Popover | .FilePick | .Feed | .Nav | .Form | .Emoji
+    let needs = n.kind is .Switch | .Check | .Radio | .Tab | .Group | .Tabs | .Slider | .Progress | .Grip | .Cutter | .Button | .Link | .Field | .Area | .Image | .Video | .Dialog | .Menu | .Popover | .FilePick | .Feed | .Nav | .Form | .Emoji
     if needs && n.name().trim().is_empty() { out.push("${n.kind} ${n.look}") }
     for kid in n.kids { gather_unnamed(kid, mut out) }
 }
@@ -183,7 +183,7 @@ priv fn gather_stops(n: Node, mut out: Vec<u32>) {
         if stop != 0 { out.push(stop) }
         return
     }
-    if n.kind is .Button | .Link | .Mention | .Field | .Area | .FilePick | .Feed | .Switch | .Check | .Slider | .Grip && !n.has(DISABLED) { out.push(n.id) }
+    if n.kind is .Button | .Link | .Mention | .Field | .Area | .FilePick | .Feed | .Switch | .Check | .Slider | .Grip | .Cutter && !n.has(DISABLED) { out.push(n.id) }
     // Of a group only the chosen one is a stop.
     if n.kind is .Radio | .Tab && n.has(CHECKED) { out.push(n.id) }
     if n.kind is .Spoiler && !n.has(SHOWN) { out.push(n.id) }

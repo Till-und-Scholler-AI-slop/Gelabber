@@ -1,0 +1,59 @@
+/// Choosing a part of a picture: it is moved and made larger under a frame that stands still.
+namespace kit
+
+/// The largest zoom, in thousandths.
+pub const ZOOM_MOST: i64 = 4000
+
+/// A picture and the part of it that is inside the frame, in hundredths of its points, so that a slow hand loses
+/// nothing. `across` by `down` is the shape of the frame, as it is shown.
+@derive(Copy, Eq, Show)
+pub struct Crop { width: i64, height: i64, across: i64, down: i64, x: i64 = 0, y: i64 = 0, w: i64 = 0 }
+
+/// As much of the picture as fits, from its middle.
+pub fn Crop.of(width: i64, height: i64, across: i64, down: i64) -> Crop {
+    let c = Crop { width: std.num.max(1i64, width) * 100, height: std.num.max(1i64, height) * 100, across, down }
+    let w = c.widest()
+    Crop { x: (c.width - w) / 2, y: (c.height - w * down / across) / 2, w, ..c }
+}
+
+priv fn Crop.widest(c: Crop) -> i64 { std.num.min(c.width, c.height * c.across / c.down) }
+
+/// How much larger than at first, in thousandths.
+pub fn Crop.zoom(c: Crop) -> i64 { c.widest() * 1000 / std.num.max(1i64, c.w) }
+
+/// The same place in the middle, larger or smaller.
+pub fn Crop.zoomed(c: Crop, zoom: i64) -> Crop {
+    let w = std.num.max(100i64, c.widest() * 1000 / std.num.clamp(zoom, 1000, ZOOM_MOST))
+    let (dx, dy) = ((c.w - w) / 2, (c.w - w) * c.down / c.across / 2)
+    Crop { x: c.x + dx, y: c.y + dy, w, ..c }.inside()
+}
+
+priv fn Crop.inside(c: Crop) -> Crop {
+    Crop { x: std.num.clamp(c.x, 0, c.width - c.w), y: std.num.clamp(c.y, 0, std.num.max(0i64, c.height - c.w * c.down / c.across)), ..c }
+}
+
+/// What a `Cutter` heard: `move 3 -5` in points of the screen, or `zoom 1100` in thousandths of what it is.
+pub fn Crop.heard(c: Crop, text: str) -> Crop {
+    let parts = text.split(" ")
+    let n: Vec<i64> = []
+    for p in parts { n.push(std.num.parse_i64(p) ?? 0) }
+    if parts[0] == "move" && n.len() == 3 { return Crop { x: c.x - n[1] * c.w / c.across, y: c.y - n[2] * c.w / c.across, ..c }.inside() }
+    if parts[0] == "zoom" && n.len() == 2 { return c.zoomed(c.zoom() * n[1] / 1000) }
+    c
+}
+
+/// The picture under its frame, and how far it is zoomed. `round` when only a circle of it will be seen.
+pub struct Cutter { label: str, picture: str, at: Crop, round: bool = false, zoom: str, key: u64 = 0 }
+
+/// `zoomed` hears the number of the slider, in hundredths.
+pub fn cutter<Msg: std.Storable>(mut b: view.Build<Msg>, p: Cutter, move moved: Msg, move zoomed: Msg, move done: Msg) {
+    b.enter(view.Node { kind: .Col, look: "cutter", key: p.key })
+    let on = b.on(.Input, move moved)
+    let c = p.at
+    b.leaf(view.Node {
+        kind: .Cutter, look: if p.round { "cutter-round" } else { "cutter-frame" }, label: p.label.clone(), href: p.picture.clone(), w: c.across.to_u32(), h: c.down.to_u32()
+        more: [.Window { width: c.width.to_i32(), height: c.height.to_i32(), x: c.x.to_i32(), y: c.y.to_i32(), w: c.w.to_i32() }], on: [on]
+    })
+    slider(mut b, Slider { label: p.zoom.clone(), least: 100, most: (ZOOM_MOST / 10).to_i32(), value: (c.zoom() / 10).to_i32(), step: 5, shown: "${c.zoom() / 10} %" }, move zoomed, move done)
+    b.leave()
+}

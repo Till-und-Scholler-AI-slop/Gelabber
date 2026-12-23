@@ -14,7 +14,7 @@ fn draw_persons(s: State, mut b: view.Build<Msg>) {
         }
         if b.wants(card) {
             b.layer(card, view.Node { kind: .Popover, look: "popover", label: c.person(id) }) { mut b =>
-                b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_card(c, id, mut b) }
+                b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_card(s.people, c, id, mut b) }
             }
         }
     }
