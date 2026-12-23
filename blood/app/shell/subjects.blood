@@ -105,12 +105,16 @@ pub fn hear(mut s: State) {
 struct Found { of: By, it: app.base.Section }
 
 @derive(Copy, Eq, Show)
-enum By { Settings }
+enum By {
+    Settings
+    Servers
+}
 
 /// The sections that this person may use, in their order.
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
+    for x in app.servers.sections(s.core, of) { out.push(Found { of: .Servers, it: x.clone() }) }
     out.sort_by { a, b => a.it.rank.cmp(b.it.rank) }
     out
 }
@@ -118,12 +122,15 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
 fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
     match by {
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
+        .Servers => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_section(s.servers, s.core, key, mut b) }
     }
 }
 
 /// Whether anybody has something typed that is not stored.
 fn draft(s: State) -> app.base.Draft {
-    let all: Vec<app.base.Draft> = []
+    let all: Vec<app.base.Draft> = [
+        app.servers.draft(s.servers)
+    ]
     for d in all { if !(d is .None) { return d } }
     .None
 }

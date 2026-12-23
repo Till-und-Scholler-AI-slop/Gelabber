@@ -21,6 +21,7 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
         .Change { server, changes } => {
             let s = f.owned(me, server)?
             for x in changes {
+                if x is .Name(name) { model.check_line(.Name, name, model.SERVER_NAME_MOST)? }
                 match x {
                     .Name(name) => s.name = name.trim().clone()
                     .About(about) => s.about = about.trim().clone()

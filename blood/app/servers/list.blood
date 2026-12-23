@@ -1,0 +1,324 @@
+/// The channels of the open server in the order its managers gave them, and what a person does with them
+/// there: fold, pin, copy a link, move, delete.
+namespace app.servers
+
+@derive(Eq, Show)
+pub enum ListMsg {
+    Fold(model.Id<model.Room>)
+    Link(model.Id<model.Room>)
+    Pin(model.Id<model.Room>)
+    Settings(model.Id<model.Room>)
+    Drop { on: Spot, text: str }
+    /// One place up or down by the keyboard, as the text says: `-1` or `1`.
+    Nudge { of: Spot, text: str }
+    /// The same from a menu.
+    Step { of: Spot, up: bool }
+    Into { room: model.Id<model.Room>, parent: Option<model.Id<model.Room>> }
+    Delete(model.Id<model.Room>)
+}
+
+/// A row of the list.
+@derive(Eq, Show)
+pub enum Spot {
+    /// The heading over the channels without a category.
+    Loose
+    Category(model.Id<model.Room>)
+    Room(model.Id<model.Room>)
+    /// The second row of a channel, in the group of pinned ones.
+    Pin(model.Id<model.Room>)
+}
+
+const UP: str = "-1"
+const PINS: str = "pins"
+const FOLDS: str = "folds"
+
+fn ListMsg.with_text(move m: ListMsg, text: str) -> ListMsg {
+    match move m {
+        .Drop { on, .. } => .Drop { on, text: text.clone() }
+        .Nudge { of, .. } => .Nudge { of, text: text.clone() }
+        other => other
+    }
+}
+
+/// Rooms that the person marked on this device, in the order they stand there.
+fn marked(c: app.base.Core, what: str, server: model.Id<model.Server>) -> Vec<model.Id<model.Room>> {
+    let out: Vec<model.Id<model.Room>> = []
+    for w in (c.kept("$what.${c.me.n}.${server.n}") ?? "").split(",") {
+        let n = std.num.parse_i64(w) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+        if n > 0 { out.push(model.Id<model.Room> { n }) }
+    }
+    out
+}
+
+fn mark(mut c: app.base.Core, what: str, server: model.Id<model.Server>, rooms: Vec<model.Id<model.Room>>) {
+    let words: Vec<str> = []
+    // One that was deleted leaves the list the next time it changes.
+    for id in rooms { if c.room_at(id).is_some() { words.push("${id.n}") } }
+    c.save("$what.${c.me.n}.${server.n}", std.text.join(words, ","))
+}
+
+fn flip(mut c: app.base.Core, what: str, id: model.Id<model.Room>) {
+    let .Some(r) = c.room_at(id) else { return }
+    let .Some(server) = r.server else { return }
+    let now = marked(c, what, server)
+    if now.contains(id) { now.retain { x => x != id } } else { now.push(id) }
+    mark(mut c, what, server, now)
+}
+
+fn on_list(mut s: State, move m: ListMsg, mut c: app.base.Core) {
+    match move m {
+        .Fold(id) => flip(mut c, FOLDS, id)
+        .Pin(id) => flip(mut c, PINS, id)
+        .Link(id) => {
+            let .Some(r) = c.room_at(id) else { return }
+            let .Some(server) = r.server else { return }
+            c.fx.push(.Copy { text: "${c.public}${app.base.Place.Room { server, room: id }.path()}" })
+            c.say(c.t(lang.COPIED))
+        }
+        .Settings(id) => {
+            let .Some(r) = c.room_at(id) else { return }
+            if r.server is .Some(server) { c.go(.Settings { of: .Room { server, room: id }, section: "" }) }
+        }
+        .Drop { on, text } => { if view.Dropped.of(text) is .Some(d) { drop(mut c, d, on) } }
+        .Nudge { of, text } => nudge(mut c, of, text == UP)
+        .Step { of, up } => nudge(mut c, of, up)
+        .Into { room, parent } => {
+            c.ask(.Server(.MoveRoom { room, parent, before: .None }))
+            c.focus("room:${room.n}")
+        }
+        .Delete(room) => c.ask(.Server(.DeleteRoom { room }))
+    }
+}
+
+/// `before` for something that shall stand behind `on` in `row`.
+fn behind(row: Vec<model.Id<model.Room>>, on: model.Id<model.Room>, moving: model.Id<model.Room>) -> Option<model.Id<model.Room>> {
+    let seen = false
+    for x in row {
+        if seen && x != moving { return .Some(x) }
+        if x == on { seen = true }
+    }
+    .None
+}
+
+fn ids(rooms: Vec<model.Room>) -> Vec<model.Id<model.Room>> {
+    let out: Vec<model.Id<model.Room>> = []
+    for r in rooms { out.push(r.id) }
+    out
+}
+
+fn drop(mut c: app.base.Core, d: view.Dropped, on: Spot) {
+    let moving = model.Id<model.Room> { n: d.number() }
+    let .Some(m) = c.room_at(moving) else { return }
+    match on {
+        .Loose => c.ask(.Server(.MoveRoom { room: moving, parent: .None, before: .None }))
+        .Pin(id) => {
+            let .Some(server) = m.server else { return }
+            let now = marked(c, PINS, server)
+            let before: Option<model.Id<model.Room>> = if d.at is .Before { .Some(id) } else { behind(now, id, moving) }
+            put_pin(mut c, server, moving, before)
+        }
+        .Category(id) => {
+            if m.kind is .Category {
+                if id == moving { return }
+                let .Some(server) = m.server else { return }
+                let before: Option<model.Id<model.Room>> = if d.at is .Before { .Some(id) } else { behind(ids(c.categories(server)), id, moving) }
+                c.ask(.Server(.MoveRoom { room: moving, parent: .None, before }))
+            } else { c.ask(.Server(.MoveRoom { room: moving, parent: .Some(id), before: .None })) }
+        }
+        .Room(id) => {
+            if id == moving { return }
+            let .Some(o) = c.room_at(id) else { return }
+            let before: Option<model.Id<model.Room>> = if d.at is .Before { .Some(id) } else { behind(ids(c.beside(o)), id, moving) }
+            c.ask(.Server(.MoveRoom { room: moving, parent: o.parent, before }))
+        }
+    }
+}
+
+fn put_pin(mut c: app.base.Core, server: model.Id<model.Server>, id: model.Id<model.Room>, before: Option<model.Id<model.Room>>) {
+    if before == .Some(id) { return }
+    let next: Vec<model.Id<model.Room>> = []
+    for x in marked(c, PINS, server) {
+        if x == id { continue }
+        if before == .Some(x) { next.push(id) }
+        next.push(x)
+    }
+    if before is .None { next.push(id) }
+    mark(mut c, PINS, server, next)
+}
+
+/// The rows among which this one moves.
+fn row_around(c: app.base.Core, of: Spot) -> Vec<model.Id<model.Room>> {
+    match of {
+        .Loose => []
+        .Pin(id) => match c.room_at(id) { .Some(r) => match r.server { .Some(server) => marked(c, PINS, server), .None => [] }, .None => [] }
+        .Category(id) | .Room(id) => match c.room_at(id) { .Some(r) => ids(c.beside(r)), .None => [] }
+    }
+}
+
+fn nudge(mut c: app.base.Core, of: Spot, up: bool) {
+    let id = match of { .Pin(id) | .Category(id) | .Room(id) => id, .Loose => return }
+    let row = row_around(c, of)
+    for i in 0..row.len() {
+        if row[i] != id { continue }
+        if up && i == 0 || !up && i + 1 == row.len() { return }
+        let before: Option<model.Id<model.Room>> = if up { .Some(row[i - 1]) } else if i + 2 < row.len() { .Some(row[i + 2]) } else { .None }
+        let .Some(r) = c.room_at(id) else { return }
+        if of is .Pin(_) { if r.server is .Some(server) { put_pin(mut c, server, id, before) } } else { c.ask(.Server(.MoveRoom { room: id, parent: r.parent, before })) }
+        c.focus(spot_name(of))
+        let place = if up { i } else { i + 2 }
+        c.announce(lang.rooms.place(c.language, c.room_name(r), place, row.len()))
+        return
+    }
+}
+
+/// The name of a row for dragging and for the focus.
+fn spot_name(of: Spot) -> str { match of { .Loose => "loose:0", .Category(id) => "category:${id.n}", .Room(id) => "room:${id.n}", .Pin(id) => "pin:${id.n}" } }
+
+/// The channels of the open server.
+pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(id) = c.server else { return }
+    let .Some(here) = c.server_at(id) else { return }
+    let manage = c.can(id, .ManageRooms)
+    draw_head(c, here, mut b)
+    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
+    let pins: Vec<model.Room> = []
+    for p in marked(c, PINS, id) { if c.room_at(p) is .Some(r) && r.server == .Some(id) { pins.push(r) } }
+    let texts = c.row_of(id, .None, false)
+    let voices = c.row_of(id, .None, true)
+    let categories = c.categories(id)
+    b.enter(view.Node { kind: .List, look: "room-list" })
+    if !pins.is_empty() {
+        b.enter(view.Node { kind: .Item, look: "group", key: 5 })
+        b.words(.Heading, "group-title", c.t(lang.rooms.PINNED))
+        b.leave()
+        for r in pins { draw_room(c, r, .Pin(r.id), manage, mut b) }
+    }
+    // Without any category the headings are where a manager begins.
+    let bare = manage && categories.is_empty()
+    if bare || !texts.is_empty() { draw_loose(c, .Text, manage, mut b) }
+    for r in texts { draw_room(c, r, .Room(r.id), manage, mut b) }
+    if bare || !voices.is_empty() { draw_loose(c, .Voice, manage, mut b) }
+    for r in voices { draw_room(c, r, .Room(r.id), manage, mut b) }
+    let folds = marked(c, FOLDS, id)
+    for x in categories {
+        let shut = folds.contains(x.id)
+        draw_category(c, x, shut, manage, mut b)
+        for r in c.row_of(id, .Some(x.id), false) { if !shut || stays(c, r) { draw_room(c, r, .Room(r.id), manage, mut b) } }
+    }
+    b.leave()
+    if !manage && texts.is_empty() && voices.is_empty() && categories.is_empty() { b.words(.Para, "rooms-none", c.t(lang.rooms.NONE)) }
+    b.leave()
+}
+
+/// Whether a channel shows although its category is folded.
+fn stays(c: app.base.Core, r: model.Room) -> bool { c.room == .Some(r.id) }
+
+fn draw_loose(c: app.base.Core, kind: model.RoomKind, manage: bool, mut b: view.Build<Msg>) {
+    let voice = kind is .Voice
+    let on: Vec<view.On> = if manage { [b.on(.Drop, Msg.List(.Drop { on: .Loose, text: "" }))] } else { [] }
+    let more: Vec<view.More> = if manage { [.Takes { kinds: "room", into: true }] } else { [] }
+    b.enter(view.Node { kind: .Item, look: "group", key: if voice { 2 } else { 1 }, more, on })
+    b.words(.Heading, "group-title", c.t(if voice { lang.servers.VOICE_ROOMS } else { lang.servers.TEXT_ROOMS }))
+    if manage {
+        kit.button(mut b, kit.Button { label: c.t(if voice { lang.servers.NEW_VOICE_ROOM } else { lang.servers.NEW_TEXT_ROOM }), tone: .Bare, icon: "plus", words: false, small: true }, Msg.New(.NewRoom { kind, parent: .None, from: .None }))
+    }
+    b.leave()
+}
+
+fn draw_category(c: app.base.Core, x: model.Room, shut: bool, manage: bool, mut b: view.Build<Msg>) {
+    let name = c.room_name(x)
+    let key = view.mix(x.id.n.to_u64(), 72) | 1
+    let on: Vec<view.On> = []
+    let more: Vec<view.More> = []
+    let grip: Vec<view.More> = []
+    if manage {
+        on = [b.opens(.Context, key), b.on(.Drop, Msg.List(.Drop { on: .Category(x.id), text: "" })), b.on(.Nudge, Msg.List(.Nudge { of: .Category(x.id), text: "" }))]
+        more = [.Takes { kinds: "room category", into: true }]
+        grip = [.Drag { name: spot_name(.Category(x.id)) }, .Mark { name: spot_name(.Category(x.id)) }]
+    }
+    b.enter(view.Node { kind: .Item, look: "group", key: view.mix(x.id.n.to_u64(), 1) | 1, more, on })
+    let fold = b.on(.Press, Msg.List(.Fold(x.id)))
+    b.enter(view.Node { kind: .Button, look: "group-fold", flags: if shut { 0 } else { view.EXPANDED }, label: name.clone(), more: grip, on: [fold] })
+    kit.icon(mut b, if shut { "next" } else { "chevron" }, 16)
+    b.words(.Para, "group-name", name)
+    b.leave()
+    if manage {
+        b.el(.Row, "group-more") { mut b => kit.menu_button(mut b, kit.Button { label: lang.rooms.menu_of(c.language, name), tone: .Bare, icon: "more", words: false, small: true }, key) { mut b => category_menu(c, x, mut b) } }
+        kit.button(mut b, kit.Button { label: lang.rooms.new_in(c.language, name), tone: .Bare, icon: "plus", words: false, small: true }, Msg.New(.NewRoom { kind: .Text, parent: .Some(x.id), from: .None }))
+    }
+    b.leave()
+}
+
+fn category_menu(c: app.base.Core, x: model.Room, mut b: view.Build<Msg>) {
+    let name = c.room_name(x)
+    kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text, parent: .Some(x.id), from: .None }))
+    kit.menu_item(mut b, "edit", c.t(lang.rooms.EDIT_CATEGORY), false, Msg.List(.Settings(x.id)))
+    kit.menu_line(mut b)
+    draw_steps(c, .Category(x.id), mut b)
+    kit.menu_line(mut b)
+    kit.menu_ask(mut b, "delete", c.t(lang.rooms.DELETE_CATEGORY), view.mix(x.id.n.to_u64(), 73) | 1, kit.Ask { title: lang.rooms.delete_title(c.language, name), text: c.t(lang.rooms.DELETE_CATEGORY_TEXT), yes: c.t(lang.rooms.DELETE_CATEGORY) }, Msg.List(.Delete(x.id)))
+}
+
+/// "Nach oben" and "Nach unten", as far as there is room.
+fn draw_steps(c: app.base.Core, of: Spot, mut b: view.Build<Msg>) {
+    let id = match of { .Pin(id) | .Category(id) | .Room(id) => id, .Loose => return }
+    let row = row_around(c, of)
+    if row.is_empty() { return }
+    if row[0] != id { kit.menu_item(mut b, "up", c.t(lang.rooms.UP), false, Msg.List(.Step { of: of.clone(), up: true })) }
+    if row[row.len() - 1] != id { kit.menu_item(mut b, "down", c.t(lang.rooms.DOWN), false, Msg.List(.Step { of: of.clone(), up: false })) }
+}
+
+/// One channel. Everything that a row shows about it stands here.
+fn draw_room(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: view.Build<Msg>) {
+    let voice = r.kind is .Voice
+    let here = c.room == .Some(r.id)
+    let name = c.room_name(r)
+    let pinned = of is .Pin(_)
+    let moves = manage || pinned
+    let key = view.mix(r.id.n.to_u64(), if pinned { 71 } else { 70 }) | 1
+    let on: Vec<view.On> = [b.opens(.Context, key)]
+    let more: Vec<view.More> = []
+    let grip: Vec<view.More> = [.Mark { name: spot_name(of) }]
+    if moves {
+        on.push(b.on(.Drop, Msg.List(.Drop { on: of.clone(), text: "" })))
+        on.push(b.on(.Nudge, Msg.List(.Nudge { of: of.clone(), text: "" })))
+        more = [.Takes { kinds: if pinned { "pin" } else { "room" } }]
+        grip.push(.Drag { name: spot_name(of) })
+    }
+    b.enter(view.Node { kind: .Item, look: "room-item", key: view.mix(r.id.n.to_u64(), if pinned { 3 } else { 1 }) | 1, more, on })
+    let open = b.on(.Press, if voice { Msg.Voice } else { Msg.Room(r.id) })
+    b.enter(view.Node { kind: .Button, look: if here { "room-here" } else { "room" }, flags: if here { view.SELECTED } else { 0 }, more: grip, on: [open] })
+    kit.icon(mut b, app.base.room_icon(r), 16)
+    b.words(.Para, "room-name", name)
+    if r.seen_by.is_some() { kit.icon(mut b, "lock", 16) }
+    b.leave()
+    b.el(.Row, "room-more") { mut b => kit.menu_button(mut b, kit.Button { label: lang.rooms.menu_of(c.language, name), tone: .Bare, icon: "more", words: false, small: true }, key) { mut b => room_menu(c, r, of, manage, mut b) } }
+    b.leave()
+}
+
+fn room_menu(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: view.Build<Msg>) {
+    let pinned = r.server is .Some(server) && marked(c, PINS, server).contains(r.id)
+    kit.menu_item(mut b, "link", c.t(lang.rooms.COPY_LINK), false, Msg.List(.Link(r.id)))
+    kit.menu_item(mut b, "pin", c.t(if pinned { lang.rooms.UNPIN } else { lang.rooms.PIN }), false, Msg.List(.Pin(r.id)))
+    if of is .Pin(_) { draw_steps(c, of, mut b) }
+    if !manage { return }
+    kit.menu_line(mut b)
+    kit.menu_item(mut b, "edit", c.t(lang.rooms.EDIT), false, Msg.List(.Settings(r.id)))
+    kit.menu_item(mut b, "copy", c.t(lang.rooms.DUPLICATE), false, Msg.New(.NewRoom { kind: r.kind, parent: r.parent, from: .Some(r.id) }))
+    if !(of is .Pin(_)) { draw_steps(c, of, mut b) }
+    let server = r.server ?? model.Id<model.Server> { n: 0 }
+    let categories = c.categories(server)
+    if !categories.is_empty() {
+        kit.menu_more(mut b, "folder", c.t(lang.rooms.MOVE_TO), view.mix(r.id.n.to_u64(), 74) | 1) { mut b =>
+            for x in categories { kit.menu_row(mut b, kit.Item { label: c.room_name(x), on: .Some(r.parent == .Some(x.id)), one_of: true, key: x.id.n.to_u64() }, Msg.List(.Into { room: r.id, parent: .Some(x.id) })) }
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.rooms.NO_CATEGORY), on: .Some(r.parent is .None), one_of: true }, Msg.List(.Into { room: r.id, parent: .None }))
+        }
+    }
+    kit.menu_line(mut b)
+    ask_delete(c, r, view.mix(r.id.n.to_u64(), 75) | 1, mut b)
+}
+
+fn ask_delete(c: app.base.Core, r: model.Room, key: u64, mut b: view.Build<Msg>) {
+    kit.menu_ask(mut b, "delete", c.t(lang.rooms.DELETE), key, kit.Ask { title: lang.rooms.delete_title(c.language, c.room_name(r)), text: c.t(lang.rooms.DELETE_TEXT), yes: c.t(lang.rooms.DELETE) }, Msg.List(.Delete(r.id)))
+}

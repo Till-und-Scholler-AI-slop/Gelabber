@@ -8,7 +8,7 @@ fn setting_title(c: app.base.Core, of: app.base.Area) -> str {
         .You => c.t(lang.settings.TITLE)
         .Operator => c.t(lang.settings.OPERATOR)
         .Server { server } => match c.server_at(server) { .Some(x) => x.name.clone(), .None => "" }
-        .Room { room, .. } => match c.room_at(room) { .Some(r) => "#${r.name}", .None => "" }
+        .Room { room, .. } => match c.room_at(room) { .Some(r) => if r.kind is .Text { "#${c.room_name(r)}" } else { c.room_name(r) }, .None => "" }
     }
 }
 

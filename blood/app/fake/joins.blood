@@ -1,6 +1,27 @@
 /// The fake server's side of requests to join and of the directory.
 namespace app.fake
 
+/// Puts a server into the directory.
+pub fn Fake.list(mut f: Fake, server: model.Id<model.Server>, about: str, listing: model.Listing) {
+    f.directory = true
+    for x in mut f.servers {
+        if x.id != server { continue }
+        x.about = about.clone()
+        x.listing = .Some(listing.clone())
+    }
+}
+
+/// A moderator of somebody else's server decides.
+pub fn Fake.settle_join(mut f: Fake, id: model.Id<model.Join>, by: model.Id<model.User>, state: model.JoinState) {
+    for i in 0..f.joins.len() {
+        if f.joins[i].id != id { continue }
+        let j = model.Join { state, by: .Some(f.user(by)), decided_ms: f.now_ms, ..f.joins[i].clone() }
+        f.joins[i] = j.clone()
+        if state is .Accepted { f.join(j.person.id, j.server) }
+        f.tell(.Join(.Mine(f.asked(j))))
+    }
+}
+
 /// Somebody asks to join a server of the person who is signed in.
 pub fn Fake.add_join(mut f: Fake, server: model.Id<model.Server>, person: model.Id<model.User>, text: str) -> model.Join {
     let j = model.Join { id: model.Id<model.Join> { n: f.id() }, server, person: f.user(person), text: text.clone(), made_ms: f.now_ms }
@@ -87,7 +108,7 @@ fn Fake.find_act(mut f: Fake, me: model.Id<model.User>, c: model.Found.Command) 
             let themes = Vec.filled(model.THEMES.len(), 0u64)
             for i in 0..f.servers.len() {
                 let .Some(x) = f.found(me, i) else { continue }
-                if !std.text.lower(x.name).contains(std.text.lower(text)) { continue }
+                if !std.text.lower("${x.name} ${x.about}").contains(std.text.lower(text)) { continue }
                 for n in 0..tongues.len() { if model.TONGUES[n] == x.listing.tongue { tongues[n] += 1 } }
                 for n in 0..themes.len() { if model.THEMES[n] == x.listing.theme { themes[n] += 1 } }
                 if tongue is .Some(t) && t != x.listing.tongue { continue }
@@ -104,6 +125,6 @@ fn Fake.find_act(mut f: Fake, me: model.Id<model.User>, c: model.Found.Command) 
             f.join(me, server)
             .Found(.In(server))
         }
-        .Standing { .. } => .Found(.Standing(.None))
+        .Standing { .. } => .Found(.Standing(f.delisted.clone()))
     }
 }
