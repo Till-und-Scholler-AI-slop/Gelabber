@@ -90,6 +90,8 @@ pub enum CallTold {
     Unheard { on: bool }
     /// The browser holds the sound back until somebody presses something.
     Blocked { on: bool }
+    /// Every `model.CALL_MEASURED_EVERY_MS` while we are in.
+    Health { health: model.Call.Health }
     Devices { devices: CallDevices }
     Gauge { gauge: CallGauge }
 }

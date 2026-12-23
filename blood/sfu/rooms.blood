@@ -54,6 +54,8 @@ priv struct Member {
     speaks: bool = false
     loud_at: u64 = 0
     voice: Voice = Voice {}
+    /// Sound objects that were passed on to it.
+    passed: u64 = 0
     /// What it watches, and how well its line carries that.
     views: Map<Watched, View> = Map.new()
     strain: Strain = Strain {}
@@ -199,6 +201,7 @@ fn Rooms.heard(mut r: Rooms, line: Line, m: media.wire.ToServer, now_ns: u64, mu
         .Missing { seat, permille } => if r.find(i, seat) is .Some(s) {
             r.members[s].voice.missing.insert(r.members[i].seat, std.num.min(permille, 1000))
         }
+        .Ping { n } => r.say(line, .Pong { n, lost: r.members[i].voice.lost, passed: r.members[i].passed }, mut out)
         .Leave => r.leave(i, .Left, now_ns, mut out)
     }
 }

@@ -109,6 +109,8 @@ pub struct Here {
     blocked: bool = false
     cleaning: CallCleaning = CallCleaning {}
     coded: CallCoded = CallCoded {}
+    /// The last measurement, `.None` before the first and while the connection is broken.
+    health: Option<model.Call.Health> = .None
 }
 
 pub fn Calls.at(c: Calls, room: model.Id<model.Room>) -> Option<model.Call> {
@@ -200,6 +202,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Cleaning { cleaning } => h.cleaning = cleaning
         .Broken => {
             h.reach = .Broken
+            h.health = .None
             h.loud = false
             for p in mut h.people { p.speaks = false }
         }
@@ -214,6 +217,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Unheard { on } => h.unheard = on
         .Blocked { on } => h.blocked = on
         .Coded { coded } => h.coded = coded
+        .Health { health } => h.health = .Some(health.clone())
         .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned => {}
     }
     c.here = .Some(move h)
