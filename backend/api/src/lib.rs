@@ -20,6 +20,7 @@ pub mod health;
 pub mod i18n;
 pub mod image_size;
 pub mod json;
+pub mod knows;
 pub mod limits;
 pub mod mail;
 pub mod media;
@@ -80,6 +81,7 @@ pub fn app(state: AppState) -> Router {
     servers::audit::start(state.clone());
     servers::afk::start(state.clone());
     dms::calls::start(state.clone());
+    servers::events::start(state.clone());
     directory::tags::start(state.clone());
     directory::requests::start(state.clone());
     operator::report_mail::start(state.clone());

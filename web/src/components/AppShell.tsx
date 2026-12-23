@@ -16,6 +16,7 @@ import { useDirectoryBridge } from "../discover/queries.ts";
 import { BookmarkDialogs } from "../bookmarks/BookmarkDialogs.tsx";
 import { useBookmarksBridge } from "../bookmarks/queries.ts";
 import { useReminderNoticeBridge } from "../bookmarks/reminderNotices.ts";
+import { useEventNoticeBridge } from "../events/notices.ts";
 import { useBlocksBridge } from "../blocks/queries.ts";
 import { useNicknamesBridge } from "../people/nicknames.ts";
 import { usePrivacyBridge } from "../account/privacy.ts";
@@ -94,6 +95,7 @@ function AuthenticatedRealtime() {
   useScheduledBridge();
   useBookmarksBridge();
   useReminderNoticeBridge();
+  useEventNoticeBridge();
   useNoticeBridge();
   useOperatorBridge();
   useOperatorInboxBridge();

@@ -168,6 +168,10 @@ crate::strings! {
     undo = "Rückgängig" | "Undo";
     /// A due reminder (GEL-120) while the content is hidden.
     reminder_hidden = "Erinnerung an eine gespeicherte Nachricht" | "Reminder of a saved message";
+    /// News of an event (GEL-280) while the content is hidden.
+    event_started_hidden = "Ein Event beginnt" | "An event is starting";
+    event_moved_hidden = "Ein Event wurde verschoben" | "An event was moved";
+    event_cancelled_hidden = "Ein Event wurde abgesagt" | "An event was cancelled";
 }
 
 /// A reaction notice (GEL-231): the system notification's title and the
@@ -185,6 +189,36 @@ pub fn reaction_sentence(name: &str, emoji: &str, others: u32) -> String {
         (Locale::En, 0) => format!("{name} reacted with {emoji} to your message"),
         (Locale::En, 1) => format!("{name} and 1 other reacted with {emoji} to your message"),
         (Locale::En, n) => format!("{name} and {n} others reacted with {emoji} to your message"),
+    }
+}
+
+/// An event the user is going to begins (GEL-280).
+pub fn event_started(title: &str) -> String {
+    match get() {
+        Locale::De => format!("{title} beginnt"),
+        Locale::En => format!("{title} is starting"),
+    }
+}
+
+pub fn event_moved(title: &str) -> String {
+    match get() {
+        Locale::De => format!("{title} wurde verschoben"),
+        Locale::En => format!("{title} was moved"),
+    }
+}
+
+pub fn event_cancelled(title: &str) -> String {
+    match get() {
+        Locale::De => format!("{title} wurde abgesagt"),
+        Locale::En => format!("{title} was cancelled"),
+    }
+}
+
+/// When a moved event is now.
+pub fn event_new_time(when: &str) -> String {
+    match get() {
+        Locale::De => format!("Neue Zeit: {when}"),
+        Locale::En => format!("New time: {when}"),
     }
 }
 

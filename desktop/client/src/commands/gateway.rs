@@ -6,7 +6,7 @@ use crate::models::{
     EventKind, ModeState, Notifiers, ServerFrame, SigKind, Topic, TypingStyle, VOICE_SEAT,
     VOICE_STATUS,
 };
-use crate::store::{CallAnswers, Notice, PAGE_SIZE, SessionEnd};
+use crate::store::{CallAnswers, Notice, PAGE_SIZE, SessionEnd, State};
 use futures_util::future::join_all;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -186,6 +186,7 @@ impl Client {
                     self.load_pins(channel);
                 }
                 self.shared_event(&event);
+                self.events_event(&event);
                 self.schedule_unread_refresh();
                 let tap = self.inner.event_tap.read().clone();
                 if let Some(tap) = tap {
@@ -389,6 +390,7 @@ impl Client {
                     people,
                 });
             }),
+            ServerFrame::EventNews { n } => self.write(|s| s.event_notices.push(n)),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             ServerFrame::VoiceRemoved { s, c, to, r } => self.voice_removed(s, c, to, r),
             _ => {}
@@ -565,6 +567,10 @@ impl Client {
         self.load_scheduled();
         // And `bm`: a bookmark changed or a reminder came due (GEL-120).
         self.load_bookmarks();
+        // And `{"k":"ev"}` on a server's topic (GEL-280).
+        if let Some(server) = self.with_state(State::overview_shown) {
+            self.load_events(server);
+        }
         self.reload_flag_counts();
         let http = self.http().clone();
         let epoch = self.epoch();

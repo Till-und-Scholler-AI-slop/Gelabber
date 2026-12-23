@@ -196,6 +196,9 @@ pub enum ApiError {
     /// 409: the account saved as many messages as allowed
     /// (`messages::bookmarks::MAX`).
     BookmarksFull,
+    /// 409: the server plans as many events as allowed
+    /// (`servers::events::MAX`).
+    EventsFull,
     /// 409: the channel pins as many messages as allowed
     /// (`messages::pins::MAX`).
     PinsFull,
@@ -375,6 +378,7 @@ impl ApiError {
             Self::ScheduledFull => "scheduled_full",
             Self::PinsFull => "pins_full",
             Self::BookmarksFull => "bookmarks_full",
+            Self::EventsFull => "events_full",
             Self::AccountsFull => "accounts_full",
             Self::TwoFactorOn => "two_factor_on",
             Self::PasskeyRejected => "passkey_rejected",
@@ -450,7 +454,8 @@ impl ApiError {
             | Self::GifFavouritesFull
             | Self::ScheduledFull
             | Self::PinsFull
-            | Self::BookmarksFull => StatusCode::CONFLICT,
+            | Self::BookmarksFull
+            | Self::EventsFull => StatusCode::CONFLICT,
             Self::AccountsFull => StatusCode::CONFLICT,
             Self::TwoFactorOn => StatusCode::CONFLICT,
             Self::PasskeyRejected => StatusCode::UNAUTHORIZED,
@@ -564,6 +569,7 @@ impl ApiError {
             }
             Self::PinsFull => "This channel already has 50 pinned messages. Unpin one first.",
             Self::BookmarksFull => "You can save up to 500 messages. Remove some first.",
+            Self::EventsFull => "This server already plans 100 events. Cancel one first.",
             Self::AccountsFull => "As many accounts as allowed are signed in here.",
             Self::TwoFactorOn => "Two-factor sign-in is already on.",
             Self::PasskeyRejected => "This passkey belongs to no account here or was removed.",
@@ -871,6 +877,7 @@ mod tests {
             ApiError::ScheduledFull,
             ApiError::PinsFull,
             ApiError::BookmarksFull,
+            ApiError::EventsFull,
         ] {
             let json = serde_json::to_value(err.body()).unwrap();
             assert!(json.get("fields").is_none(), "{json}");

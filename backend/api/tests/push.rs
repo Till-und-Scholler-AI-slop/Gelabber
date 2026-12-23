@@ -4706,3 +4706,98 @@ async fn a_group_message_pushes_every_other_member_but_one_who_muted_it(pool: Pg
     post(&mut b, &group, "Heute um acht?").await;
     assert_eq!(pushed_to(&state, &mut hits).await, ["sub/ada", "sub/dan"]);
 }
+
+/// GEL-280: an event's start pushes to those going, opens the voice channel
+/// and says only that an event starts where the account hides the content.
+/// A muted server, Do not disturb, a device without server pushes and a page
+/// in front hold it back.
+#[sqlx::test]
+async fn the_start_of_an_event_pushes_to_those_going(pool: PgPool) {
+    let World {
+        mut state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    state.workers.events = None;
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    let phone = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &phone).await;
+    subscribe(&mut a, &Browser::new(&service, "sub/ada")).await;
+    let r = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/events"),
+            Some(json!({
+                "title": "Spieleabend",
+                "channel_id": lounge,
+                "starts_at": chrono::Utc::now() + chrono::TimeDelta::hours(1),
+            })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let event = format!("/api/events/{}", r.body["id"].as_str().unwrap());
+    let r = b.send(Method::PUT, &format!("{event}/going"), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let begin = async || {
+        sqlx::query("UPDATE server_events SET starts_at = now(), notified_at = NULL")
+            .execute(&pool)
+            .await
+            .unwrap();
+        gelabber_api::servers::events::start_due(&state)
+            .await
+            .unwrap();
+        settled(&state).await;
+    };
+
+    begin().await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.path, "sub/bob");
+    assert_eq!(hit.headers["urgency"], "high");
+    let payload = phone.open(&hit);
+    assert_eq!(payload["title"], "Spieleabend beginnt");
+    assert_eq!(payload["body"], "Lounge · Chat");
+    assert_eq!(payload["path"], format!("/s/{server}/c/{lounge}"));
+
+    sqlx::query("UPDATE users SET notifications_hide_content=true WHERE name='Bob'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    begin().await;
+    let payload = phone.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Ein Event beginnt");
+    assert_eq!(payload["body"], "");
+
+    let settings = format!("/api/servers/{server}/notification-settings");
+    for (muted, dnd) in [(true, "auto"), (false, "dnd")] {
+        let body = json!({ "level": null, "muted": muted });
+        let r = b.send(Method::PUT, &settings, Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        let body = json!({ "mode": dnd });
+        let r = b.send(Method::PUT, "/api/me/presence", Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        begin().await;
+        assert!(hits.try_recv().is_err(), "muted {muted}, {dnd}");
+    }
+    let r = b
+        .send(
+            Method::PUT,
+            "/api/me/presence",
+            Some(json!({ "mode": "auto" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    subscribe_with(&mut b, &phone, json!({ "kinds": ["dm", "voice"] })).await;
+    begin().await;
+    assert!(hits.try_recv().is_err(), "a device without server pushes");
+    subscribe(&mut b, &phone).await;
+    let addr = serve(&state).await;
+    let mut page = ws::connect(addr, &b).await;
+    ws::send(&mut page, json!({"op": "f", "on": true})).await;
+    focus_is(&state, b.user_id(), true).await;
+    begin().await;
+    assert!(hits.try_recv().is_err(), "a page in front");
+}

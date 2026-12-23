@@ -19,6 +19,7 @@ pub mod dialogs;
 mod dm_index;
 mod dm_sidebar;
 mod edges;
+pub mod events;
 pub mod first_steps;
 pub mod friends;
 pub mod groups;
@@ -46,6 +47,8 @@ mod rules;
 pub(crate) mod server_profile;
 mod state;
 pub(crate) mod status_editor;
+#[cfg(test)]
+mod tests_events;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]

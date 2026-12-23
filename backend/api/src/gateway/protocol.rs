@@ -1115,6 +1115,10 @@ pub enum ServerFrame {
     /// How the ring of the account's own call in `c` goes (GEL-322).
     #[serde(rename = "cs")]
     CallStatus(CallStatus),
+    /// News of a server event the account is going to (GEL-280). Only to
+    /// sockets that know events ([`crate::knows`]).
+    #[serde(rename = "ev")]
+    ServerEvent { n: EventNotice },
     /// Someone blocked or unblocked the account (GEL-316). Never written to
     /// a socket: the connection task updates whom it hides
     /// ([`BlockChange::apply`]) and sends what follows from it.
@@ -1187,6 +1191,40 @@ pub struct RingNotice {
     pub u: crate::messages::Author,
     /// Do not disturb is on or the server muted: the notice comes without a
     /// sound and without a system notification.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub q: bool,
+}
+
+/// What happened to a server event (GEL-280).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventNews {
+    Started,
+    /// Its start is another now.
+    Moved,
+    Cancelled,
+}
+
+/// News of a server event for someone going (GEL-280): the `ev` frame and
+/// the push (`push::events`) say the same.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventNotice {
+    /// This notice's own: its notification on a page and its push share the
+    /// tag made of it.
+    pub id: Uuid,
+    pub k: EventNews,
+    pub event: Uuid,
+    pub server: Uuid,
+    /// The voice channel, which may be gone with a cancelled event.
+    pub channel: Uuid,
+    pub title: String,
+    pub server_name: String,
+    /// The voice channel's name, in the account's language.
+    pub voice: String,
+    pub starts_at: DateTime<Utc>,
+    pub at: DateTime<Utc>,
+    /// As [`RingNotice::q`]: shown without a sound and without a system
+    /// notification.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub q: bool,
 }
@@ -1277,6 +1315,18 @@ impl ServerFrame {
             r: event.r,
             i: event.i,
             d: event.d,
+        }
+    }
+
+    /// Whether it is about server events, for `crate::knows`. remove in
+    /// v0.33.
+    pub fn is_server_events(&self) -> bool {
+        match self {
+            Self::ServerEvent { .. } => true,
+            Self::Event { c: None, d, .. } => d
+                .as_ref()
+                .is_some_and(|d| d.get("k").is_some_and(|k| k == "ev")),
+            _ => false,
         }
     }
 
@@ -1881,6 +1931,8 @@ pub enum UserFrame {
     },
     #[serde(rename = "cs")]
     CallStatus(CallStatus),
+    #[serde(rename = "ev")]
+    ServerEvent { n: EventNotice },
     /// To the account someone blocked or unblocked (GEL-316). It stays
     /// between API processes; sockets get [`ServerFrame::BlockedBy`].
     #[serde(rename = "bb")]
@@ -1921,6 +1973,7 @@ impl UserFrame {
             UserFrame::Ring { s, c, n } => ServerFrame::Ring { s, c, n },
             UserFrame::CallRing { c, n } => ServerFrame::CallRing { c, n },
             UserFrame::CallStatus(status) => ServerFrame::CallStatus(status),
+            UserFrame::ServerEvent { n } => ServerFrame::ServerEvent { n },
             UserFrame::BlockedBy(change) => ServerFrame::BlockedBy(Box::new(change)),
             UserFrame::VoiceModerated { .. } => return None,
         })
@@ -3068,6 +3121,35 @@ mod tests {
             assert_eq!(serde_json::from_str::<UserFrame>(&raw).unwrap(), frame);
             assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
         }
+    }
+
+    /// GEL-280: news of an event, and which frames only a client that knows
+    /// events gets.
+    #[test]
+    fn server_event_frames_wire_format() {
+        let frame = UserFrame::ServerEvent {
+            n: EventNotice {
+                id: Uuid::from_u128(1),
+                k: EventNews::Started,
+                event: Uuid::from_u128(2),
+                server: Uuid::from_u128(3),
+                channel: Uuid::from_u128(4),
+                title: "Game night".into(),
+                server_name: "Club".into(),
+                voice: "Lounge".into(),
+                starts_at: DateTime::UNIX_EPOCH,
+                at: DateTime::UNIX_EPOCH,
+                q: false,
+            },
+        };
+        let raw = serde_json::to_string(&frame).unwrap();
+        assert_eq!(serde_json::from_str::<UserFrame>(&raw).unwrap(), frame);
+        let sent = frame.for_sockets().unwrap();
+        assert_eq!(
+            sent.to_json().unwrap(),
+            r#"{"op":"ev","n":{"id":"00000000-0000-0000-0000-000000000001","k":"started","event":"00000000-0000-0000-0000-000000000002","server":"00000000-0000-0000-0000-000000000003","channel":"00000000-0000-0000-0000-000000000004","title":"Game night","server_name":"Club","voice":"Lounge","starts_at":"1970-01-01T00:00:00Z","at":"1970-01-01T00:00:00Z"}}"#
+        );
+        assert!(sent.is_server_events());
     }
 
     /// Only the join that moves the call here carries `x`; older clients'

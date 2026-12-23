@@ -6,6 +6,7 @@
 use chrono::{DateTime, Utc};
 
 use super::Locale;
+use crate::gateway::protocol::EventNews;
 
 /// Title of a hidden notification (#268): who wrote, nothing else.
 pub fn new_message_from(locale: Locale, author: &str) -> String {
@@ -168,6 +169,45 @@ pub fn reminder_due(locale: Locale) -> &'static str {
     match locale {
         Locale::De => "Erinnerung an eine gespeicherte Nachricht",
         Locale::En => "Reminder of a saved message",
+    }
+}
+
+/// News of a server event someone is going to (GEL-280), by its title. The
+/// pages and the desktop app say the same.
+pub fn event_news(locale: Locale, news: EventNews, title: &str) -> String {
+    match (locale, news) {
+        (Locale::De, EventNews::Started) => format!("{title} beginnt"),
+        (Locale::En, EventNews::Started) => format!("{title} is starting"),
+        (Locale::De, EventNews::Moved) => format!("{title} wurde verschoben"),
+        (Locale::En, EventNews::Moved) => format!("{title} was moved"),
+        (Locale::De, EventNews::Cancelled) => format!("{title} wurde abgesagt"),
+        (Locale::En, EventNews::Cancelled) => format!("{title} was cancelled"),
+    }
+}
+
+/// The line under it. The server does not know the reader's time zone, so a
+/// moved event's push says where the new time is, not when.
+pub fn event_news_place(locale: Locale, news: EventNews, voice: &str, server: &str) -> String {
+    match (locale, news) {
+        (_, EventNews::Started) => format!("{voice} · {server}"),
+        (Locale::De, EventNews::Moved) => {
+            format!("Die neue Zeit steht in der Übersicht von {server}.")
+        }
+        (Locale::En, EventNews::Moved) => format!("The new time is in the overview of {server}."),
+        (_, EventNews::Cancelled) => server.to_owned(),
+    }
+}
+
+/// The same for an account that hides the content of its notifications
+/// (#268).
+pub fn some_event(locale: Locale, news: EventNews) -> &'static str {
+    match (locale, news) {
+        (Locale::De, EventNews::Started) => "Ein Event beginnt",
+        (Locale::En, EventNews::Started) => "An event is starting",
+        (Locale::De, EventNews::Moved) => "Ein Event wurde verschoben",
+        (Locale::En, EventNews::Moved) => "An event was moved",
+        (Locale::De, EventNews::Cancelled) => "Ein Event wurde abgesagt",
+        (Locale::En, EventNews::Cancelled) => "An event was cancelled",
     }
 }
 

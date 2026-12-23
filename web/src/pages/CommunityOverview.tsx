@@ -47,6 +47,7 @@ import { buttonClass } from "../components/ui/buttonClass.ts";
 import { FieldShell } from "../components/ui/FieldShell.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { useOpenJoinRequests } from "../discover/queries.ts";
+import { EventsSection } from "../events/EventsSection.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
@@ -128,7 +129,8 @@ import { memberPicture } from "../people/displayName.ts";
  * The server's front door (GEL-69, GEL-75): the sidebar has the channels,
  * the member list who is online, the call bar the call; here are the
  * account's handled reports (GEL-136), the server's welcome text (GEL-156) and rules,
- * who is in which call with the way in, the Lives, what was missed and what
+ * who is in which call with the way in, the Lives, the planned events
+ * (GEL-280), what was missed and what
  * was shared.
  */
 export function CommunityOverview({ server }: { server: ServerDetail }) {
@@ -160,6 +162,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
               <FirstSteps server={server} />
               <Calls server={server} />
               <Streams server={server} />
+              <EventsSection key={server.id} server={server} />
               {missed.cards.length > 0 ? (
                 <ServerEmojiContext.Provider value={server.emoji}>
                   <Missed server={server} missed={missed} />

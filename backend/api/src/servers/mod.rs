@@ -14,6 +14,7 @@ pub mod afk;
 pub mod audit;
 pub mod channel;
 pub mod emoji;
+pub mod events;
 pub mod export;
 pub mod flags;
 pub mod image;
@@ -81,6 +82,7 @@ pub fn router() -> Router<AppState> {
         .merge(audit::router())
         .merge(channel::router())
         .merge(emoji::router())
+        .merge(events::router())
         .merge(flags::router())
         .merge(image::router())
         .merge(invite::router())

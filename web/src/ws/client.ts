@@ -73,13 +73,15 @@ const DEFAULT_DEAD_MS = 30_000;
 const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
 
-/** The gateway's address. */
+/** The gateway's address. It says that this client knows server events
+ * (GEL-280): without that the server sends none (remove in v0.33). */
 export function gatewayUrl(): string {
+  const path = "/ws?knows=events";
   if (typeof location === "undefined") {
-    return "/ws";
+    return path;
   }
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  return `${proto}://${location.host}/ws`;
+  return `${proto}://${location.host}${path}`;
 }
 
 export type GapNotice = Topic;
@@ -800,6 +802,7 @@ export class Gateway {
       case "rg":
       case "cr":
       case "cs":
+      case "ev":
       case "vm":
       case "vr":
         for (const listener of this.accountListeners) {

@@ -246,6 +246,8 @@ describe("ws protocol", () => {
       },
       { op: "cr", c: "dm1" },
       { op: "cs", c: "dm1", left: 30_000, people: { u2: "ringing" } },
+      // An event the account is going to begins (GEL-280).
+      { op: "ev", n: { id: "n1", k: "started", event: "e1" } },
       // A message of the conversation was pinned (GEL-116).
       { op: "pin", s: "srv", c: "ch", m: "m1", on: true },
       // The call moved to another device of the account (GEL-304).

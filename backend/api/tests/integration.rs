@@ -30,6 +30,7 @@ mod device_sign_in;
 mod devices;
 mod directory;
 mod dms;
+mod events;
 mod feedback;
 mod feedback_operator;
 mod feedback_public;

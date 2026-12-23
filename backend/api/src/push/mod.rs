@@ -51,6 +51,7 @@
 //! The words of a push come from `crate::i18n`, in each recipient's locale
 //! (#314).
 
+pub mod events;
 pub mod join_requests;
 pub mod last_call;
 pub mod reaction;
