@@ -1,0 +1,231 @@
+/// What sets the languages apart as far as colours need it.
+namespace mark
+
+@derive(Copy)
+enum Syntax {
+    Code
+    /// Tags with attributes, and text between them.
+    Tags
+    /// Lines that were added and taken away.
+    Changes
+}
+
+struct Quote {
+    open: str
+    close: str
+    /// May hold line breaks.
+    lines: bool = false
+    /// A backslash in it is a plain character.
+    raw: bool = false
+    /// Holds one character, so that the `'a` of Rust stays a lifetime.
+    single: bool = false
+}
+
+@derive(Copy)
+struct Sigil { mark: u8, colour: Colour }
+
+struct Language {
+    syntax: Syntax = .Code
+    /// Empty where there is none, as with the block comment.
+    line_comment: str = ""
+    /// A comment begins only after white space, unlike in `a#b`.
+    spaced_comment: bool = false
+    comment_open: str = ""
+    comment_close: str = ""
+    /// Longer ones first.
+    quotes: Vec<Quote> = []
+    /// Characters that colour the word after them.
+    sigils: Vec<Sigil> = []
+    /// What a word holds after its first character, besides letters, digits and `_`.
+    in_words: str = ""
+    /// What follows the name of something that is called.
+    calls: Vec<str> = []
+    /// Words and strings before a colon are keys.
+    keys: bool = false
+    any_case: bool = false
+    /// Each between spaces.
+    keywords: str = " "
+    constants: str = " "
+}
+
+/// None for a language without colours, which is shown plain.
+priv fn language_of(name: str) -> Option<Language> {
+    match name {
+        "js" | "javascript" | "jsx" | "mjs" | "cjs" | "ts" | "typescript" | "tsx" | "mts" | "cts" => .Some(js_language())
+        "py" | "python" | "python3" => .Some(py_language())
+        "rs" | "rust" => .Some(rs_language())
+        "json" | "jsonc" | "json5" => .Some(json_language())
+        "sh" | "bash" | "shell" | "zsh" => .Some(sh_language())
+        "html" | "htm" | "xml" | "svg" => .Some(html_language())
+        "css" | "scss" | "less" => .Some(css_language())
+        "sql" | "mysql" | "postgres" | "postgresql" | "sqlite" => .Some(sql_language())
+        "diff" | "patch" => .Some(diff_language())
+        "yaml" | "yml" => .Some(yaml_language())
+        "go" | "golang" => .Some(go_language())
+        "java" => .Some(java_language())
+        "c" | "h" | "cpp" | "c++" | "cc" | "cxx" | "hpp" | "hxx" => .Some(c_language())
+        _ => .None
+    }
+}
+
+priv fn js_language() -> Language {
+    Language {
+        line_comment: "//", comment_open: "/*", comment_close: "*/"
+        quotes: [
+            Quote { open: "`", close: "`", lines: true }
+            Quote { open: "\"", close: "\"" }
+            Quote { open: "'", close: "'" }
+        ]
+        sigils: [Sigil { mark: '@', colour: .Call }], calls: ["("]
+        keywords: " abstract any as async await boolean break case catch class const continue debugger declare default delete do else enum export extends finally for from function if implements import in instanceof interface keyof let namespace never new number object of private protected public readonly return satisfies static string super switch symbol this throw try type typeof unknown var void while with yield "
+        constants: " true false null undefined NaN Infinity "
+    }
+}
+
+priv fn py_language() -> Language {
+    Language {
+        line_comment: "#"
+        quotes: [
+            Quote { open: "\"\"\"", close: "\"\"\"", lines: true }
+            Quote { open: "'''", close: "'''", lines: true }
+            Quote { open: "\"", close: "\"" }
+            Quote { open: "'", close: "'" }
+        ]
+        sigils: [Sigil { mark: '@', colour: .Call }], calls: ["("]
+        keywords: " and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try while with yield "
+        constants: " True False None "
+    }
+}
+
+priv fn rs_language() -> Language {
+    Language {
+        line_comment: "//", comment_open: "/*", comment_close: "*/"
+        quotes: [
+            Quote { open: "r#\"", close: "\"#", lines: true, raw: true }
+            Quote { open: "\"", close: "\"", lines: true }
+            Quote { open: "'", close: "'", single: true }
+        ]
+        calls: ["(", "!(", "![", "!{"]
+        keywords: " as async await bool break char const continue crate dyn else enum extern f32 f64 fn for i8 i16 i32 i64 i128 if impl in isize let loop match mod move mut pub ref return self Self static str struct super trait type u8 u16 u32 u64 u128 union unsafe use usize where while "
+        constants: " true false "
+    }
+}
+
+priv fn json_language() -> Language {
+    Language {
+        line_comment: "//", comment_open: "/*", comment_close: "*/"
+        quotes: [
+            Quote { open: "\"", close: "\"" }
+        ]
+        keys: true
+        constants: " true false null "
+    }
+}
+
+priv fn sh_language() -> Language {
+    Language {
+        line_comment: "#", spaced_comment: true
+        quotes: [
+            Quote { open: "\"", close: "\"", lines: true }
+            Quote { open: "'", close: "'", lines: true, raw: true }
+        ]
+        sigils: [Sigil { mark: '$', colour: .Number }], in_words: "-", calls: ["("]
+        keywords: " alias break case cd continue declare do done echo elif else esac eval exec exit export fi for function if in local printf readonly return set shift source then trap unset until while "
+        constants: " true false "
+    }
+}
+
+priv fn html_language() -> Language {
+    Language {
+        syntax: .Tags
+        comment_open: "<!--", comment_close: "-->"
+        quotes: [
+            Quote { open: "\"", close: "\"", lines: true, raw: true }
+            Quote { open: "'", close: "'", lines: true, raw: true }
+        ]
+        in_words: "-:."
+    }
+}
+
+priv fn css_language() -> Language {
+    Language {
+        comment_open: "/*", comment_close: "*/"
+        quotes: [
+            Quote { open: "\"", close: "\"" }
+            Quote { open: "'", close: "'" }
+        ]
+        sigils: [Sigil { mark: '@', colour: .Keyword }, Sigil { mark: '!', colour: .Keyword }, Sigil { mark: '#', colour: .Number }], in_words: "-", calls: ["("], keys: true
+    }
+}
+
+priv fn sql_language() -> Language {
+    Language {
+        line_comment: "--", comment_open: "/*", comment_close: "*/"
+        quotes: [
+            Quote { open: "'", close: "'", lines: true, raw: true }
+            Quote { open: "\"", close: "\"", raw: true }
+        ]
+        calls: ["("], any_case: true
+        keywords: " add all alter and any as asc begin between bigint boolean by cascade case check column commit conflict constraint create cross database default delete desc distinct do drop else end except exists explain foreign from full grant group having if in index inner insert int integer intersect into is join key left like limit not numeric offset on or order outer over partition primary references returning revoke right rollback row rows select set table text then timestamp to transaction trigger truncate union unique update using uuid values varchar view when where with "
+        constants: " true false null "
+    }
+}
+
+priv fn diff_language() -> Language {
+    Language {
+        syntax: .Changes
+    }
+}
+
+priv fn yaml_language() -> Language {
+    Language {
+        line_comment: "#", spaced_comment: true
+        quotes: [
+            Quote { open: "\"", close: "\"" }
+            Quote { open: "'", close: "'", raw: true }
+        ]
+        in_words: "'-./", keys: true
+        constants: " true false null "
+    }
+}
+
+priv fn go_language() -> Language {
+    Language {
+        line_comment: "//", comment_open: "/*", comment_close: "*/"
+        quotes: [
+            Quote { open: "`", close: "`", lines: true, raw: true }
+            Quote { open: "\"", close: "\"" }
+            Quote { open: "'", close: "'", single: true }
+        ]
+        calls: ["("]
+        keywords: " any bool break byte case chan const continue default defer else error fallthrough float32 float64 for func go goto if import int int8 int16 int32 int64 interface map package range return rune select string struct switch type uint uint8 uint16 uint32 uint64 uintptr var "
+        constants: " true false nil iota "
+    }
+}
+
+priv fn java_language() -> Language {
+    Language {
+        line_comment: "//", comment_open: "/*", comment_close: "*/"
+        quotes: [
+            Quote { open: "\"\"\"", close: "\"\"\"", lines: true }
+            Quote { open: "\"", close: "\"" }
+            Quote { open: "'", close: "'", single: true }
+        ]
+        sigils: [Sigil { mark: '@', colour: .Call }], calls: ["("]
+        keywords: " abstract assert boolean break byte case catch char class continue default do double else enum extends final finally float for if implements import instanceof int interface long native new package private protected public record return short static super switch synchronized this throw throws transient try var void volatile while yield "
+        constants: " true false null "
+    }
+}
+
+priv fn c_language() -> Language {
+    Language {
+        line_comment: "//", comment_open: "/*", comment_close: "*/"
+        quotes: [
+            Quote { open: "\"", close: "\"" }
+            Quote { open: "'", close: "'", single: true }
+        ]
+        sigils: [Sigil { mark: '#', colour: .Keyword }], calls: ["("]
+        keywords: " alignas alignof auto bool break case catch char class const constexpr continue decltype default delete do double else enum explicit extern final float for friend goto if inline int long mutable namespace new noexcept operator override private protected public register return short signed sizeof static struct switch template this throw try typedef typename union unsigned using virtual void volatile while "
+        constants: " true false NULL nullptr "
+    }
+}

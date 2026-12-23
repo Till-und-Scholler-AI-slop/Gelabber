@@ -1,0 +1,54 @@
+/// Tests of the colours of code.
+namespace mark
+
+test "code has the colours of the old app" {
+    for c in old_code() {
+        let code = ""
+        for (_, text) in c.runs { code.push(text) }
+        let got: Vec<(Colour, str)> = []
+        for t in colours(c.lang, code) { got.push((t.colour, code[t.at.from..t.at.to].clone())) }
+        if got != c.runs { dbg("${c.what}\n  got  $got\n  want ${c.runs}") }
+        assert got == c.runs
+    }
+}
+
+priv fn code_pieces() -> Vec<str> {
+    [
+        "\"", "'", "`", "\"\"\"", "'''", "r#\"", "\"#", "\\", "/*", "*/", "//", "#", "--", "<!--", "-->", "<", ">", "&", ";", ":", "\n"
+        " ", "a", "if", "ä", "🙂", "1", ".", "(", "@", "$", "=", "+", "-", "null", "<a href=", "+++ "
+    ]
+}
+
+priv fn known() -> Vec<str> {
+    ["ts", "py", "rs", "json", "sh", "html", "css", "sql", "diff", "yaml", "go", "java", "c", "none"]
+}
+
+test "the colours of any code leave nothing out" {
+    let all = code_pieces()
+    let langs = known()
+    verify.property(seed: 6, trials: 20000) { mut t =>
+        let code = ""
+        for _ in 0..t.pick(30) { code.push(all[t.pick(all.len())]) }
+        let at: u64 = 0
+        for run in colours(langs[t.pick(langs.len())], code) {
+            let next = run.at.from == at && run.at.to > at && code.is_char_boundary(run.at.to)
+            at = if next { run.at.to } else { std.u64.MAX }
+        }
+        at == code.len()
+    }
+}
+
+/// For 16,000 bytes, where a scanner that read the rest again and again would need 128 million.
+@budget(max_steps: 40000000)
+priv fn colours_in_budget(lang: str, code: str) -> u64 { colours(lang, code).len() }
+
+test "code written to be slow takes no longer than other code" {
+    for lang in known() { for unit in code_pieces() { assert colours_in_budget(lang, unit.repeat(16000 / unit.len())) <= 16000 } }
+}
+
+pub fn bench_colours(mut b: std.perf.Bencher) -> u64 {
+    let code = "const a: string = `x`; // no\nif (a !== null) list.delete(a, 0xff, 1.5);\n".repeat(10)
+    let n: u64 = 0
+    while b.step() { n = n.wrapping_add(colours("ts", code).len()) }
+    n
+}
