@@ -1,0 +1,105 @@
+/// The notice over the app, official messages and feedback.
+namespace app.play
+
+const HOUR: i64 = 3_600_000
+
+fn notice(kind: model.Notice.Kind, starts_ms: Option<i64>, ends_ms: Option<i64>) -> model.Notice {
+    model.Notice { id: model.Id<model.Notice> { n: 9001 }, kind, german: "Wir ziehen um. Anrufe brechen kurz ab.", english: "We are moving. Calls break off for a moment.", starts_ms, ends_ms }
+}
+
+fn visit(path: str, move s: Sample) -> Play { Play.start(move s.fake, app.base.Begin { path: path.clone(), ..begin_wide() }) }
+
+test "APP-026 the operators' notice stands over the app in one's own language and time, until its end or until it is closed" {
+    let s = sample()
+    s.fake.contact.notice = .Some(notice(.Maintenance, .Some(NOW + HOUR), .Some(NOW + 3 * HOUR)))
+    let p = visit("/", move s)
+    assert p.says("Geplante Wartung am 23. Dezember, 15:20 bis 17:20 Uhr") && p.says("Wir ziehen um.")
+    p.wait(3 * HOUR + 1000)
+    assert !p.says("Wir ziehen um.")
+    // A new one appears at once, and stays closed on this device.
+    let outage = notice(.Outage, .None, .None)
+    p.fake.notify(.Some(outage.clone()))
+    p.wait(1)
+    assert p.says("Störung") && p.says("Wir ziehen um.")
+    p.press("Hinweis schließen")
+    assert !p.says("Störung")
+    let t = sample()
+    t.fake.contact.notice = .Some(outage.clone())
+    let again = Play.start(move t.fake, app.base.Begin { saved: p.app.s.core.saved.clone(), language: "en-GB", ..begin_wide() })
+    assert !again.says("Outage")
+    again.fake.notify(.Some(model.Notice { id: model.Id<model.Notice> { n: 9002 }, ..outage }))
+    again.wait(1)
+    assert again.says("Outage") && again.says("We are moving.")
+}
+
+test "OPS-046 OPS-050 a person sends feedback, sees the answer and writes back" {
+    let s = sample()
+    s.fake.run_it()
+    let p = visit("/settings/feedback", move s)
+    assert p.says("Du hast noch kein Feedback geschickt.")
+    p.press("Senden")
+    assert p.says("Schreib ein paar Worte.") && p.fake.feedback.is_empty()
+    p.press("Lob")
+    p.type_into("Deine Nachricht", "Der Grillkanal ist toll")
+    p.press("Senden")
+    assert p.fake.feedback.len() == 1 && p.fake.feedback[0].kind is .Praise
+    assert p.says("Danke! Dein Feedback ist angekommen.") && p.says("Der Grillkanal ist toll") && p.says("Offen")
+    p.fake.answer_feedback(p.fake.feedback[0].id, "Das freut uns!")
+    p.wait(1)
+    assert p.says("Neu") && p.app.s.core.contact.feedback == .Some(1)
+    p.press("Verlauf ansehen")
+    assert p.says("Das freut uns!") && !p.says("ada@example.test") && p.app.s.core.contact.feedback == .Some(0)
+    p.type_into("Deine Antwort", "Gern")
+    p.press("Antworten")
+    assert p.fake.feedback[0].answers.len() == 2 && p.says("Gern")
+}
+
+test "without an operator there is no feedback" {
+    let p = visit("/settings", sample())
+    assert !p.has("Feedback")
+}
+
+test "OPS-047 feedback takes one picture, of a kind and size that can be shown" {
+    let s = sample()
+    s.fake.run_it()
+    let p = visit("/settings/feedback", move s)
+    p.at(p.control("Bild anhängen"), .Files, "[{\"file\":\"1\",\"name\":\"a.gif\",\"size\":10,\"mime\":\"image/gif\"}]")
+    assert p.says("Nur PNG, JPEG oder WebP.")
+    p.at(p.control("Bild anhängen"), .Files, "[{\"file\":\"2\",\"name\":\"a.png\",\"size\":6000000,\"mime\":\"image/png\"}]")
+    assert p.says("Das Bild ist größer als 5 MB.")
+    p.at(p.control("Bild anhängen"), .Files, "[{\"file\":\"3\",\"name\":\"a.png\",\"size\":4000,\"mime\":\"image/png\"}]")
+    p.wait(1000)
+    assert p.says("a.png") && p.has("Bild entfernen")
+    p.type_into("Deine Nachricht", "So sieht es aus")
+    p.press("Senden")
+    assert p.fake.feedback[0].picture is .Some(f) && f.name == "a.png"
+}
+
+test "OPS-049 the form lists what goes along, and sends nothing else" {
+    let s = sample()
+    s.fake.run_it()
+    let p = Play.start(move s.fake, app.base.Begin { system: "linux", browser: true, ..begin_wide() })
+    let place = p.app.s.core.place.path()
+    p.tell(.Went { path: "/settings/feedback" })
+    for x in ["Web-App", "Linux", "Deutsch", place.clone(), "Sonst nichts"] { assert p.says(x) }
+    p.type_into("Deine Nachricht", "Hallo")
+    p.press("Senden")
+    assert p.fake.feedback[0].inside is .Some(i) && i.about == model.Feedback.About { program: "web", system: "linux", version: model.RELEASE.clone(), language: .German, page: place.clone() }
+}
+
+test "official messages have a place of their own without an answer, and count as read when they are seen" {
+    let s = sample()
+    s.fake.contact.reach = "hilfe@example.test"
+    s.fake.write_officially("Dein Server **Sofa** ist wieder im Verzeichnis.")
+    let p = visit("/", move s)
+    assert p.app.s.core.contact.unread == 1
+    p.tell(.Went { path: "/d/operator" })
+    assert p.says("Betreiber von chat.example.test") && p.says("Offiziell") && p.says("ist wieder im Verzeichnis") && p.says("Hier kannst du nicht antworten.")
+    assert p.app.s.core.contact.unread == 0 && p.has("Betreiber kontaktieren")
+    p.tell(.Front { front: false })
+    p.fake.write_officially("Noch etwas.")
+    p.wait(1)
+    assert p.says("Noch etwas.") && p.app.s.core.contact.unread == 1
+    p.tell(.Front { front: true })
+    assert p.app.s.core.contact.unread == 0
+}

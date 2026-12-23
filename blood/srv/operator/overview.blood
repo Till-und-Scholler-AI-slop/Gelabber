@@ -17,10 +17,6 @@ priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, s
     let (day_all, _) = written_since(w, model.first_id<model.Message>(now - srv.live.DAY_MS).n)?
     let (week_all, direct_week) = written_since(w, week)?
     let today = model.first_id<model.Message>(now - now % srv.live.DAY_MS).n
-    let warnings: Vec<model.Operator.Warning> = []
-    if !w.sends_mail() { warnings.push(.NoMail) }
-    if w.backup_broke_ms is .Some(ms) { warnings.push(.BackupBroke { ms }) }
-    if w.proxy_silent { warnings.push(.ProxySilent) }
     model.Operator.Overview {
         accounts
         servers: model.Operator.Servers { all: w.servers.len().to_i64() }
@@ -31,7 +27,7 @@ priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, s
             today: sql"SELECT COALESCE(SUM(size), 0) FROM files WHERE id >= $today".scalar<i64>()?
         }
         connections: w.connections().to_i64()
-        mail_broke_ms: w.mail_broke_ms, warnings
+        mail_broke_ms: w.mail_broke_ms, warnings: warnings(w)
     }
 }
 
@@ -44,4 +40,12 @@ priv fn written_since(w: srv.live.World, first: i64) -> (i64, i64) needs { sql.D
         if w.rooms.get_view(r.room) is .Some(room) && room.server is .None { direct += r.n } else { servers += r.n }
     }
     (servers, direct)
+}
+
+priv fn warnings(w: srv.live.World) -> Vec<model.Operator.Warning> {
+    let out: Vec<model.Operator.Warning> = []
+    if !w.sends_mail() { out.push(.NoMail) }
+    if w.backup_broke_ms is .Some(ms) { out.push(.BackupBroke { ms }) }
+    if w.proxy_silent { out.push(.ProxySilent) }
+    out
 }
