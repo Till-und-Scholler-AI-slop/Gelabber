@@ -5,8 +5,8 @@ namespace srv.servers
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     match cmd {
         .Create { key, name, language } => .Yes(.Server(.Created(create(mut w, who, key, name, language)?)))
-        .Join { server } => {
-            join(mut w, who, server)?
+        .Leave { server } => {
+            leave(mut w, who, server)?
             .Yes(.Done)
         }
         .AddRoom { key, server, kind, name, parent } => .Yes(.Server(.Added(add_room(mut w, who, key, server, kind, name, parent)?)))
@@ -55,9 +55,15 @@ priv fn put_group(mut w: srv.live.World, server: model.Id<model.Server>, place: 
     w.put_room(model.Room { id: w.new_id(), kind, name: name.clone(), server: .Some(server), parent: .Some(parent), place: place + 1 })?
 }
 
-priv fn join(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    if !w.servers.contains(server) { fail .Missing }
-    if !srv.live.is_member(w, who.user, server) { w.put_member(server, who.user, srv.live.now_ms())? }
+/// Makes somebody a member. Whether they may is asked before.
+priv fn admit(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !w.people.contains(user) { fail .Missing }
+    w.put_member(server, user, srv.live.now_ms())?
+}
+
+priv fn leave(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    if srv.live.seat_of(w, who.user, server)?.owner { fail .Denied(.TheOwner) }
+    w.drop_member(server, who.user)?
 }
 
 priv fn add_room(mut w: srv.live.World, who: srv.live.Actor, key: str, server: model.Id<model.Server>, kind: model.RoomKind, name: str, parent: Option<model.Id<model.Room>>) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {

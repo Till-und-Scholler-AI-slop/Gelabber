@@ -1,0 +1,38 @@
+namespace srv.servers
+
+/// The usual small community, with the tables of this package.
+priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    srv.live.Stage.open([invite_tables()])?
+}
+
+/// Runs a command as the server does: all of it or nothing.
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(.None) { mut w =>
+        match cmd.clone() {
+            .Server(c) => handle(mut w, who, move c)?
+            .Invite(c) => handle_invite(mut w, who, move c)?
+            _ => fail model.Refusal.Missing
+        }
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+/// The code of a link that this person makes.
+priv fn link(mut s: srv.live.Stage, who: srv.live.Actor, terms: model.Invite.Terms) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let server = s.server
+    let .Yes(.Invite(.Made { invite, .. })) = ask(mut s, who, .Invite(.Make { key: "link${s.world.new_id<model.Invite>().n}", server, terms: terms.clone(), another: true }))? else { fail .Broken }
+    invite.code.clone()
+}
+
+priv const HOUR: i64 = 3_600_000
+
+/// Lets time pass.
+priv fn wait(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.TestControl.advance(std.time.nanos(ms.to_u64() * 1_000_000)) }
+
+priv fn take_it(code: str) -> model.Command { .Invite(.Take { code: code.clone() }) }
+priv fn look_at(code: str) -> model.Command { .Invite(.Look { code: code.clone() }) }
+priv fn revoke_it(code: str) -> model.Command { .Invite(.Revoke { code: code.clone() }) }

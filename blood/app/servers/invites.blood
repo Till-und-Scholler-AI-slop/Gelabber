@@ -1,0 +1,199 @@
+/// Links into a server: handing one out, and getting in with one.
+namespace app.servers
+
+/// The dialog that hands out a link.
+pub struct Giving {
+    server: Option<model.Id<model.Server>> = .None
+    terms: model.Invite.Terms = model.Invite.Terms {}
+    invite: Option<model.Invite> = .None
+    /// Made for this dialog, and nobody got it yet. Such a link is taken back in the end.
+    loose: bool = false
+    wrong: Option<model.Refusal> = .None
+}
+
+/// What the person found behind a link that they pasted or opened.
+pub struct Coming {
+    typed: str = ""
+    card: Option<model.Invite.Card> = .None
+    host: str = ""
+    address: str = ""
+    busy: bool = false
+    wrong: Option<lang.Text> = .None
+    refused: Option<model.Refusal> = .None
+}
+
+@derive(Eq, Show)
+pub enum InviteMsg {
+    /// Opens the dialog for a server.
+    Give(model.Id<model.Server>)
+    Hours(i64)
+    Uses(i64)
+    Another
+    Copy
+    Pasted { text: str }
+    Check
+    /// A link that somebody opened or pressed.
+    Follow { code: str }
+    Take
+}
+
+fn InviteMsg.with_text(move m: InviteMsg, text: str) -> InviteMsg { match move m { .Pasted { .. } => .Pasted { text: text.clone() }, other => other } }
+
+fn on_invite(mut s: State, move m: InviteMsg, mut c: app.base.Core) {
+    match move m {
+        .Give(id) => {
+            s.menu = false
+            s.form = .Invite
+            s.giving = Giving { server: .Some(id) }
+            make(mut s, false, mut c)
+        }
+        .Hours(n) => {
+            s.giving.terms.hours = if n == 0 { .None } else { .Some(n) }
+            make(mut s, false, mut c)
+        }
+        .Uses(n) => {
+            s.giving.terms.uses = if n == 0 { .None } else { .Some(n) }
+            make(mut s, false, mut c)
+        }
+        .Another => make(mut s, true, mut c)
+        .Copy => {
+            if s.giving.invite is .Some(i) {
+                s.giving.loose = false
+                c.fx.push(.Copy { text: model.Invite.link(c.public, i.code) })
+                c.say(c.t(lang.COPIED))
+            }
+        }
+        .Pasted { text } => s.into = Coming { typed: move text }
+        .Check => check_pasted(mut s, mut c)
+        .Follow { code } => {
+            s.menu = false
+            s.form = .Join
+            s.into = Coming { typed: move code }
+            check_pasted(mut s, mut c)
+        }
+        .Take => {
+            if s.into.card is .Some(card) && !s.into.busy {
+                s.into.busy = true
+                c.ask(.Invite(.Take { code: card.code.clone() }))
+            }
+        }
+    }
+}
+
+/// Asks for a link with the terms on the screen.
+fn make(mut s: State, another: bool, mut c: app.base.Core) {
+    let .Some(server) = s.giving.server else { return }
+    take_back(mut s, mut c)
+    s.giving.wrong = .None
+    c.ask(.Invite(.Make { key: c.key(), server, terms: s.giving.terms.clone(), another }))
+}
+
+/// Revokes the link on the screen if nobody can have it, so that no unseen link keeps working.
+fn take_back(mut s: State, mut c: app.base.Core) {
+    let old = std.mem.replace(mut s.giving.invite, .None)
+    if s.giving.loose && old is .Some(i) { c.ask(.Invite(.Revoke { code: i.code.clone() })) }
+    s.giving.loose = false
+}
+
+fn check_pasted(mut s: State, mut c: app.base.Core) {
+    if s.into.busy { return }
+    s.into.wrong = .None
+    s.into.refused = .None
+    match model.Invite.read(c.public, s.into.typed) {
+        .Code(code) => {
+            s.into.busy = true
+            c.ask(.Invite(.Look { code }))
+        }
+        .Elsewhere { host, address } => {
+            s.into.host = move host
+            s.into.address = move address
+        }
+        .Nothing => s.into.wrong = .Some(lang.invites.NOT_ONE)
+    }
+}
+
+fn hear_invite(mut s: State, cmd: model.Invite.Command, reply: model.Reply, mut c: app.base.Core) {
+    match reply {
+        .Invite(.Made { invite, fresh }) => {
+            let wanted = s.form is .Invite && s.giving.server == .Some(invite.server) && s.giving.terms == invite.terms && s.giving.invite.is_none()
+            if wanted {
+                s.giving.invite = .Some(invite.clone())
+                s.giving.loose = fresh
+            } else if fresh { c.ask(.Invite(.Revoke { code: invite.code.clone() })) }
+        }
+        .Invite(.Card(card)) => {
+            s.into.busy = false
+            s.into.card = .Some(card.clone())
+        }
+        .Invite(.In(id)) => arrive(mut s, id, mut c)
+        _ => {}
+    }
+}
+
+fn hear_no_invite(mut s: State, cmd: model.Invite.Command, no: model.Refusal) {
+    match cmd {
+        .Make { .. } => s.giving.wrong = .Some(no.clone())
+        .Look { .. } | .Take { .. } => {
+            s.into.busy = false
+            if no is .Missing { s.into.wrong = .Some(lang.invites.DEAD) } else { s.into.refused = .Some(no.clone()) }
+            if no is .Missing { s.into.card = .None }
+        }
+        _ => {}
+    }
+}
+
+fn draw_giving(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    let name = match s.giving.server { .Some(id) => match c.server_at(id) { .Some(x) => x.name, .None => "" }, .None => "" }
+    kit.dialog(mut b, phone, lang.invites.title(c.language, name), Msg.Shut) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.invites.HINT))
+        b.el(.Row, "link-row") { mut b =>
+            let link = match s.giving.invite { .Some(i) => model.Invite.link(c.public, i.code).replace("https://", ""), .None => c.t(lang.LOADING) }
+            b.enter(view.Node { kind: .Para, look: "link-box", label: c.t(lang.invites.LINK) })
+            b.run(link)
+            b.leave()
+            kit.button(mut b, kit.Button { label: c.t(lang.invites.COPY), tone: .Main, icon: "copy", flags: if s.giving.invite is .None { view.DISABLED } else { view.AUTOFOCUS } }, Msg.Invite(.Copy))
+        }
+        if s.giving.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
+        if s.giving.invite is .Some(i) { b.words(.Para, "field-hint", lang.invites.state(c.language, i, c.zone_min)) }
+        b.words(.Para, "field-label", c.t(lang.invites.HOW_LONG))
+        b.el(.Row, "choices") { mut b =>
+            for n in lang.invites.HOURS { choice(mut b, lang.invites.hours(c.language, n), s.giving.terms.hours == if n == 0 { .None } else { .Some(n) }, Msg.Invite(.Hours(n))) }
+        }
+        b.words(.Para, "field-label", c.t(lang.invites.HOW_OFTEN))
+        b.el(.Row, "choices") { mut b =>
+            for n in lang.invites.USES { choice(mut b, lang.invites.uses(c.language, n), s.giving.terms.uses == if n == 0 { .None } else { .Some(n) }, Msg.Invite(.Uses(n))) }
+        }
+        kit.dialog_end(mut b, phone, c.t(lang.CLOSE), Msg.Shut, kit.Button { label: c.t(lang.invites.ANOTHER) }, Msg.Invite(.Another))
+    }
+}
+
+/// The part of "Server hinzufügen" that takes a link.
+fn draw_coming(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    let x = s.into.clone()
+    if x.card is .Some(card) {
+        b.el(.Row, "invite-card") { mut b =>
+            kit.avatar(mut b, card.name, card.server.n, 40)
+            b.el(.Col, "grow") { mut b =>
+                b.words(.Heading, "invite-name", card.name)
+                b.words(.Para, "field-hint", lang.servers.member_count(c.language, card.members.to_u64()))
+                if card.maker is .Some(u) && u.id != c.me { b.words(.Para, "field-hint", lang.invites.from(c.language, u.name)) }
+            }
+        }
+        if x.refused is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(if card.inside { lang.invites.OPEN } else { lang.servers.JOIN }), tone: .Main, flags: if x.busy { view.BUSY } else { view.AUTOFOCUS } }, Msg.Invite(.Take))
+        return
+    }
+    let label = c.t(lang.invites.PASTE)
+    let on = b.on(.Submit, Msg.Invite(.Check))
+    b.enter(view.Node { kind: .Form, look: "form", label: label.clone(), on: [on] })
+    let error: Option<str> = match x.wrong { .Some(t) => .Some(c.t(t)), .None => match x.refused { .Some(r) => .Some(lang.refusal(c.language, r)), .None => .None } }
+    let hint = if x.host.is_empty() { c.t(lang.invites.PASTE_HINT) } else { lang.invites.elsewhere(c.language, x.host) }
+    kit.field(mut b, kit.Field { label: label.clone(), value: x.typed.clone(), hint, error: move error, flags: view.AUTOFOCUS, key: view.key_of(label) }, Msg.Invite(.Pasted { text: "" }))
+    if !x.address.is_empty() {
+        b.enter(view.Node { kind: .Link, look: "open-there", href: x.address.clone() })
+        b.run(c.t(lang.invites.OPEN_THERE))
+        b.leave()
+    }
+    kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.invites.CHECK), tone: .Main, flags: view.SENDS | (if x.busy { view.BUSY } else { 0 }) }, Msg.Invite(.Check))
+    b.leave()
+}

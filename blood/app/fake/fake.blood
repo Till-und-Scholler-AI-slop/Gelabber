@@ -13,6 +13,7 @@ pub struct Fake {
     members: Vec<model.Server.Members> = []
     boards: Vec<model.Board> = []
     rooms: Vec<model.Room> = []
+    invites: Vec<model.Invite> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
     /// While false every attempt to connect fails, and what is said gets lost.
@@ -44,6 +45,7 @@ pub struct Fake {
 }
 
 const SESSION: str = "fake"
+pub const PUBLIC: str = "https://chat.example"
 
 pub fn Fake.new(now_ms: i64) -> Fake { Fake { now_ms, release: model.RELEASE.clone() } }
 
@@ -300,6 +302,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
+        public: PUBLIC.clone()
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members }
     } })
 }
@@ -308,6 +311,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
 fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal } {
     let key = match c {
         .Server(.Create { key, .. } | .AddRoom { key, .. }) => key.clone()
+        .Invite(.Make { key, .. }) => key.clone()
         .Message(.Send { key, .. }) => key.clone()
         _ => ""
     }
@@ -341,15 +345,18 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             for s in f.servers { if s.id == server && s.owner != me { fail .Forbidden } }
             .Server(.Added(f.add_room(server, kind, clean)))
         }
-        .Server(.Join { server }) => {
+        .Server(.Leave { server }) => {
             for i in 0..f.servers.len() {
                 if f.servers[i].id != server { continue }
-                if !f.members[i].members.any({ m => m.user == me }) { f.members[i].members.push(model.Member { user: me, joined_ms: f.now_ms }) }
-                f.tell_joined(i)
+                if f.servers[i].owner == me { fail .Denied(.TheOwner) }
+                let at = f.members[i].members.find_index({ m => m.user == me }) ?? fail model.Refusal.Missing
+                let _ = try f.members[i].members.remove(at)
+                f.tell(.Server(.Left(server)))
                 return .Done
             }
             fail .Missing
         }
+        .Invite(x) => f.invite(me, x)?
         .Message(.Send { key, room, text, files }) => {
             let clean = model.Message.clean(text, files.len())?
             let with: Vec<model.File> = []
@@ -383,4 +390,64 @@ fn Fake.page(f: Fake, room: model.Id<model.Room>, part: model.Message.Part) -> m
         .Around(_) => (if at > n / 2 { at - n / 2 } else { 0 }, std.num.min(at + n / 2, all.len()))
     }
     .Page { messages: all.slice(first, end), people: [], older: first > 0, newer: end < all.len() }
+}
+
+/// Makes a link of this person.
+pub fn Fake.add_invite(mut f: Fake, server: model.Id<model.Server>, maker: model.Id<model.User>, terms: model.Invite.Terms) -> model.Invite {
+    let code = ""
+    let n = f.id().to_u64()
+    for i in 0..model.INVITE_LENGTH { code.push(model.INVITE_LETTERS[(n + i) % 31..(n + i) % 31 + 1]) }
+    let ends: Option<i64> = match terms.hours { .Some(h) => .Some(f.now_ms + h * 3_600_000), .None => .None }
+    let i = model.Invite { code, server, maker: f.user(maker), made_ms: f.now_ms, terms: terms.clone(), ends_ms: ends, uses: 0 }
+    f.invites.push(i.clone())
+    i
+}
+
+fn Fake.join(mut f: Fake, me: model.Id<model.User>, server: model.Id<model.Server>) {
+    for i in 0..f.servers.len() {
+        if f.servers[i].id != server || f.members[i].members.any({ m => m.user == me }) { continue }
+        f.members[i].members.push(model.Member { user: me, joined_ms: f.now_ms })
+        f.tell_joined(i)
+    }
+}
+
+fn Fake.invite(mut f: Fake, me: model.Id<model.User>, c: model.Invite.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Make { server, terms, another, .. } => {
+            for i in f.invites { if !another && i.server == server && i.maker.id == me && i.terms == terms { return .Invite(.Made { invite: i.clone(), fresh: false }) } }
+            .Invite(.Made { invite: f.add_invite(server, me, terms), fresh: true })
+        }
+        .List { server } => {
+            let out: Vec<model.Invite> = []
+            for i in f.invites { if i.server == server { out.push(i.clone()) } }
+            out.reverse()
+            .Invite(.List(out))
+        }
+        .Revoke { code } => {
+            f.invites.retain { i => i.code != code }
+            .Done
+        }
+        .RevokeAll { server } => {
+            let before = f.invites.len()
+            f.invites.retain { i => i.server != server }
+            .Invite(.Revoked { count: (before - f.invites.len()).to_i64() })
+        }
+        .Look { code } => .Invite(.Card(f.card(me, code)?))
+        .Take { code } => {
+            let server = f.card(me, code)?.server
+            f.join(me, server)
+            .Invite(.In(server))
+        }
+    }
+}
+
+fn Fake.card(f: Fake, me: model.Id<model.User>, code: str) -> model.Invite.Card fails { model.Refusal } {
+    for i in f.invites {
+        if i.code != code { continue }
+        for at in 0..f.servers.len() {
+            if f.servers[at].id != i.server { continue }
+            return model.Invite.Card { code: code.clone(), server: i.server, name: f.servers[at].name.clone(), members: f.members[at].members.len().to_i64(), ends_ms: i.ends_ms, maker: .Some(i.maker.clone()), inside: f.members[at].members.any({ m => m.user == me }) }
+        }
+    }
+    fail .Missing
 }

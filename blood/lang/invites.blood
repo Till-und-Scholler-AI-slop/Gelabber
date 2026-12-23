@@ -1,0 +1,58 @@
+namespace lang.invites
+
+pub const INVITE: lang.Text = lang.Text { de: "Leute einladen", en: "Invite people" }
+pub const HINT: lang.Text = lang.Text { de: "Wer diesen Link öffnet, kann beitreten.", en: "Whoever opens this link can join." }
+pub const LINK: lang.Text = lang.Text { de: "Einladungslink", en: "Invite link" }
+pub const COPY: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link" }
+pub const ANOTHER: lang.Text = lang.Text { de: "Neuer Link", en: "New link" }
+pub const HOW_LONG: lang.Text = lang.Text { de: "Wie lange er gilt", en: "How long it works" }
+pub const HOW_OFTEN: lang.Text = lang.Text { de: "Für wie viele Leute", en: "For how many people" }
+pub const PASTE: lang.Text = lang.Text { de: "Einladungslink oder Code", en: "Invite link or code" }
+pub const PASTE_HINT: lang.Text = lang.Text { de: "Den bekommst du von jemandem, der schon auf dem Server ist.", en: "You get it from someone who is already on the server." }
+pub const NOT_ONE: lang.Text = lang.Text { de: "Das ist kein Einladungslink. Ein Code hat 12 Zeichen.", en: "This is not an invite link. A code has 12 characters." }
+pub const DEAD: lang.Text = lang.Text { de: "Diese Einladung gilt nicht mehr. Bitte um eine neue.", en: "This invite no longer works. Ask for a new one." }
+pub const CHECK: lang.Text = lang.Text { de: "Weiter", en: "Continue" }
+pub const OPEN: lang.Text = lang.Text { de: "Zum Server", en: "Go to server" }
+pub const OPEN_THERE: lang.Text = lang.Text { de: "Im Browser öffnen", en: "Open in browser" }
+pub const LEAVE: lang.Text = lang.Text { de: "Server verlassen", en: "Leave server" }
+
+pub const HOURS: [i64; 4] = [1, 24, 168, 0]
+pub const USES: [i64; 4] = [1, 5, 25, 0]
+
+/// `0` stands for no limit.
+pub fn hours(l: model.Language, n: i64) -> str {
+    match n {
+        0 => (lang.Text { de: "Ohne Ende", en: "No end" }).to(l)
+        1 => (lang.Text { de: "1 Stunde", en: "1 hour" }).to(l)
+        24 => (lang.Text { de: "24 Stunden", en: "24 hours" }).to(l)
+        168 => (lang.Text { de: "7 Tage", en: "7 days" }).to(l)
+        _ => match l { .German => "$n Stunden", .English => "$n hours" }
+    }
+}
+
+pub fn uses(l: model.Language, n: i64) -> str { if n == 0 { (lang.Text { de: "Unbegrenzt", en: "No limit" }).to(l) } else { "$n" } }
+
+/// Until when the link works and how often it was used.
+pub fn state(l: model.Language, i: model.Invite, zone_min: i64) -> str {
+    let end = match i.ends_ms {
+        .Some(ms) => {
+            let at = lang.Moment.at(ms, zone_min).full(l)
+            match l { .German => "Gilt bis $at", .English => "Works until $at" }
+        }
+        .None => match l { .German => "Gilt, bis ihn jemand widerruft", .English => "Works until someone revokes it" }
+    }
+    let used = match i.terms.uses {
+        _ if i.uses == 0 => match l { .German => "noch nicht genutzt", .English => "not used yet" }
+        .Some(most) => match l { .German => "${i.uses} von $most genutzt", .English => "used ${i.uses} of $most times" }
+        .None => match l { .German => "${i.uses}-mal genutzt", .English => if i.uses == 1 { "used once" } else { "used ${i.uses} times" } }
+    }
+    "$end · $used"
+}
+
+pub fn title(l: model.Language, server: str) -> str { match l { .German => "Leute zu „$server“ einladen", .English => "Invite people to “$server”" } }
+pub fn from(l: model.Language, name: str) -> str { match l { .German => "$name lädt dich ein.", .English => "$name invites you." } }
+pub fn elsewhere(l: model.Language, host: str) -> str {
+    match l { .German => "Diese Einladung gehört zu $host. Öffne sie dort.", .English => "This invite belongs to $host. Open it there." }
+}
+pub fn leave_title(l: model.Language, server: str) -> str { match l { .German => "„$server“ verlassen?", .English => "Leave “$server”?" } }
+pub const LEAVE_TEXT: lang.Text = lang.Text { de: "Deine Nachrichten bleiben. Zurück kommst du nur mit einer neuen Einladung.", en: "Your messages stay. You can only come back with a new invite." }

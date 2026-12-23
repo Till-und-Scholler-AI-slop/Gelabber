@@ -1,0 +1,152 @@
+/// Links into a server: who makes, sees and revokes them, and who gets in through one.
+namespace srv.servers
+
+/// A link that ended this long ago is forgotten. Until then members still get in again with it.
+priv const INVITE_KEPT_MS: i64 = 2_592_000_000
+
+pub fn invite_tables() -> store.Tables {
+    store.Tables {
+        subject: "invites"
+        steps: [
+            """
+            CREATE TABLE invites(
+                code TEXT PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, maker INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                made_ms INTEGER NOT NULL, hours INTEGER, ends_ms INTEGER, uses_most INTEGER, uses INTEGER NOT NULL DEFAULT 0
+            ) WITHOUT ROWID;
+            CREATE INDEX invites_server ON invites(server, made_ms);
+            CREATE INDEX invites_maker ON invites(maker);
+            CREATE INDEX invites_end ON invites(ends_ms);
+            """
+        ]
+    }
+}
+
+@derive(sql.Row)
+priv struct InviteRow { code: str, server: model.Id<model.Server>, maker: model.Id<model.User>, made_ms: i64, hours: Option<i64>, ends_ms: Option<i64>, uses_most: Option<i64>, uses: i64 }
+
+@derive(sql.Row)
+priv struct CodeRow { code: str }
+
+priv fn InviteRow.works(r: InviteRow, now: i64) -> bool {
+    if r.ends_ms is .Some(end) && end <= now { return false }
+    if r.uses_most is .Some(most) && r.uses >= most { return false }
+    true
+}
+
+pub fn handle_invite(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Invite.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Make { key, server, terms, another } => .Yes(.Invite(make_invite(mut w, who, key, server, terms, another)?))
+        .List { server } => {
+            let _ = srv.live.need_server(w, who, server, .Manage)?
+            let out: Vec<model.Invite> = []
+            for r in working(server)? { out.push(invite_of(w, r)) }
+            .Yes(.Invite(.List(out)))
+        }
+        .Revoke { code } => {
+            revoke(w, who, code)?
+            .Yes(.Done)
+        }
+        .RevokeAll { server } => {
+            let _ = srv.live.need_server(w, who, server, .RevokeInvite { yours: false })?
+            let rows = working(server)?
+            for r in rows { drop_invite(r.code)? }
+            .Yes(.Invite(.Revoked { count: rows.len().to_i64() }))
+        }
+        .Look { code } => .Yes(.Invite(.Card(look(w, .Some(who.clone()), code)?)))
+        .Take { code } => .Yes(.Invite(take(mut w, who, code)?))
+    }
+}
+
+/// `GET /api/invites/<code>`: what the page of a link shows to somebody who is not signed in.
+pub fn request(w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !(r.method is .Get) || !r.path.starts_with("/api/invites/") { return .None }
+    .Some(.Json { status: 200, body: std.json.encode(look(w, who, r.path["/api/invites/".len()..])?) })
+}
+
+pub fn tick() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let before = srv.live.now_ms() - INVITE_KEPT_MS
+    for r in sql"SELECT code FROM invites WHERE ends_ms < $before".query_as<CodeRow>()? { drop_invite(r.code)? }
+}
+
+priv fn make_invite(mut w: srv.live.World, who: srv.live.Actor, key: str, server: model.Id<model.Server>, terms: model.Invite.Terms, another: bool) -> model.Invite.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .Invite)?
+    terms.check()?
+    // Sent twice, the second one finds the link of the first, which has the same terms.
+    let twice = store.made_before(who.user, key)?.is_some()
+    let rows = working(server)?
+    if !another || twice {
+        for r in rows { if r.maker == who.user && r.hours == terms.hours && r.uses_most == terms.uses { return .Made { invite: invite_of(w, r), fresh: twice } } }
+    }
+    if rows.len().to_i64() >= model.INVITES_MOST { fail .Denied(.TooMany) }
+    let now = srv.live.now_ms()
+    let ends: Option<i64> = match terms.hours { .Some(h) => .Some(now + h * 3_600_000), .None => .None }
+    let code = new_code()
+    let _ = sql"INSERT INTO invites(code, server, maker, made_ms, hours, ends_ms, uses_most) VALUES($code, $server, ${who.user}, $now, ${terms.hours}, $ends, ${terms.uses})".exec()?
+    store.remember(who.user, key, 0, now)?
+    let .Some(made) = find_invite(code)? else { fail .Broken }
+    .Made { invite: invite_of(w, made), fresh: true }
+}
+
+/// Every letter as likely as the others.
+priv fn new_code() -> str needs { std.sys.Random } {
+    let n = model.INVITE_LETTERS.len()
+    let fair = 256 - 256 % n
+    let out = ""
+    while out.len() < model.INVITE_LENGTH {
+        for b in srv.live.random(16) {
+            let at = b.to_u64()
+            if at < fair && out.len() < model.INVITE_LENGTH { out.push(model.INVITE_LETTERS[at % n..at % n + 1]) }
+        }
+    }
+    out
+}
+
+priv fn revoke(w: srv.live.World, who: srv.live.Actor, code: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(r) = find_invite(code)? else { fail .Missing }
+    let _ = srv.live.need_server(w, who, r.server, .RevokeInvite { yours: r.maker == who.user })?
+    drop_invite(r.code)?
+}
+
+/// A link that is unknown, over, used up or revoked is `Missing`, so that trying codes teaches nothing.
+priv fn look(w: srv.live.World, who: Option<srv.live.Actor>, code: str) -> model.Invite.Card needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(r) = find_invite(code)? else { fail .Missing }
+    let .Some(c) = w.servers.get_view(r.server) else { fail .Missing }
+    let inside = match who { .Some(me) => c.members.contains(me.user), .None => false }
+    if !inside && !r.works(srv.live.now_ms()) { fail .Missing }
+    model.Invite.Card {
+        code: r.code.clone(), server: r.server, name: c.server.name.clone(), picture: c.server.picture, members: c.members.len().to_i64(), ends_ms: r.ends_ms
+        maker: if who.is_some() { w.people.get_cloned(r.maker) } else { .None }, inside
+    }
+}
+
+priv fn take(mut w: srv.live.World, who: srv.live.Actor, code: str) -> model.Invite.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let card = look(w, .Some(who.clone()), code)?
+    if card.inside { return .In(card.server) }
+    let _ = sql"UPDATE invites SET uses = uses + 1 WHERE code = ${card.code}".exec()?
+    // Used up is over, and is forgotten like it.
+    let _ = sql"UPDATE invites SET ends_ms = ${srv.live.now_ms()} WHERE code = ${card.code} AND uses >= uses_most".exec()?
+    admit(mut w, who.user, card.server)?
+    .In(card.server)
+}
+
+/// The links of a server that work now, the newest first.
+priv fn working(server: model.Id<model.Server>) -> Vec<InviteRow> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let rows = sql"SELECT code, server, maker, made_ms, hours, ends_ms, uses_most, uses FROM invites WHERE server = $server ORDER BY made_ms DESC".query_as<InviteRow>()?
+    let now = srv.live.now_ms()
+    rows.retain { r => r.works(now) }
+    rows
+}
+
+priv fn find_invite(code: str) -> Option<InviteRow> needs { sql.Db } fails { sql.Error } {
+    let .Some(clean) = model.Invite.clean_code(code) else { return .None }
+    sql"SELECT code, server, maker, made_ms, hours, ends_ms, uses_most, uses FROM invites WHERE code = $clean".query_opt<InviteRow>()?
+}
+
+priv fn drop_invite(code: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM invites WHERE code = $code".exec()?
+}
+
+priv fn invite_of(w: srv.live.World, r: InviteRow) -> model.Invite {
+    let maker = w.people.get_cloned(r.maker) ?? model.User { id: r.maker, name: "", username: "" }
+    model.Invite { code: r.code.clone(), server: r.server, maker, made_ms: r.made_ms, terms: model.Invite.Terms { hours: r.hours, uses: r.uses_most }, ends_ms: r.ends_ms, uses: r.uses }
+}
