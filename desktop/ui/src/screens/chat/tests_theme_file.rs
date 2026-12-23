@@ -13,9 +13,11 @@ use serde_json::{Value, json};
 
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, Reply, click_node, click_role, id_of, launcher, wait_for,
-    wait_for_label, wait_for_text, wait_until_idle, workspace,
+    wait_for_label, wait_for_text, wait_until, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
+use crate::route::Route;
+use crate::screens::settings::controls;
 use crate::setup::Launcher;
 use crate::theme::Theme;
 
@@ -239,6 +241,40 @@ fn a_draft_is_tried_on_across_the_app() {
     });
     has_in_view(&harness, &["Bearbeiten", "Exportieren", "Senden an …"]);
     assert_eq!(Theme::of(&harness.ctx).c.accent, tried);
+}
+
+/// Discarding what was typed into the profile discards only that: the draft
+/// is still in the editor.
+#[test]
+fn a_draft_outlives_a_discarded_profile() {
+    let _config = TempConfig::new("theme-draft-profile");
+    let api = api(&Arc::new(Server::default()));
+    let mut harness = launcher(&api, "/settings/themes");
+    harness.set_size(egui::vec2(1280.0, 1600.0));
+    click_first(&mut harness, "Als eigenes Theme kopieren");
+    click_role(&mut harness, Role::Button, "Zufällige Farben");
+    click_role(&mut harness, Role::Button, "Anprobieren");
+    wait_for_label(&mut harness, "„Gelabber Dunkel – Eigene“ wird angezeigt");
+    let tried = Theme::of(&harness.ctx).c.accent;
+
+    go(&mut harness, "/settings/profile");
+    wait_for_label(&mut harness, "Name");
+    click_role(&mut harness, Role::Button, "Zurück");
+    crate::screens::auth::tests::type_into(&mut harness, "Name", " Marie");
+    wait_for_label(&mut harness, "Speichern");
+    harness.key_press(Key::Escape);
+    wait_for_label(&mut harness, "Ungespeicherte Änderungen verwerfen?");
+    controls::answer_for_test(&harness.ctx.clone(), "card-leave", true);
+    wait_until(&mut harness, "the settings to close", |h| {
+        let app = h.state_mut().app().expect("the app");
+        !matches!(app.nav().route(), Route::Settings(_))
+    });
+
+    go(&mut harness, "/settings/themes");
+    click_role(&mut harness, Role::Button, "Anprobieren");
+    wait_for(&mut harness, "the draft's colours", |h| {
+        Theme::of(&h.ctx).c.accent == tried
+    });
 }
 
 /// "Senden an …" puts the theme's file and name into the channel, and says

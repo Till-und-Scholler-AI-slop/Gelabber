@@ -625,8 +625,13 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
         if let Some(yes) = controls::answer(&ctx, key)
             && let Some(href) = s.leave_to.take().filter(|_| yes)
         {
-            s.card.dirty = false;
-            s.themes.drop_draft();
+            // Only what the question was about: a theme's draft outlives the
+            // profile's page.
+            if key == "theme-leave" {
+                s.themes.drop_draft();
+            } else {
+                s.card.dirty = false;
+            }
             app.nav.navigate(&href);
             return;
         }
