@@ -767,6 +767,12 @@ pub struct ThemeDocument {
     /// reads from an older server.
     #[serde(default)]
     pub system: SystemPair,
+    /// Whether a server's accent colour replaces the theme's while the
+    /// account is in it (GEL-232). `None` from version 1, which has no place
+    /// for it (remove in v0.33); read it through
+    /// [`ThemeDocument::server_accents`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_server_accents: Option<bool>,
     pub custom_themes: Vec<Theme>,
 }
 
@@ -793,8 +799,16 @@ impl Default for ThemeDocument {
             revision: 0,
             active: "dark".into(),
             system: SystemPair::default(),
+            use_server_accents: Some(true),
             custom_themes: Vec::new(),
         }
+    }
+}
+
+impl ThemeDocument {
+    /// Whether servers' accent colours are drawn: until switched off.
+    pub fn server_accents(&self) -> bool {
+        self.use_server_accents.unwrap_or(true)
     }
 }
 
@@ -1039,6 +1053,15 @@ pub struct Server {
     /// [`crate::State::content_notice`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adult_notice: bool,
+    /// The accent colour the server suggests (GEL-232), `#rrggbb`,
+    /// `Some(None)` for none. `None` from a v0.31 server, which takes none
+    /// (remove in v0.33).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub accent: Option<Option<String>>,
     /// The server has a whiteboard (GEL-284). Never from a v0.31 server
     /// (remove in v0.33).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2546,6 +2569,9 @@ pub struct ServerPatch {
     /// directory.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adult: Option<bool>,
+    /// `#rrggbb`, `Some("")` for none; needs `manage_server` (GEL-232).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
