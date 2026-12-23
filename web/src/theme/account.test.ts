@@ -3,6 +3,7 @@ import { api, ApiError } from "../api/client.ts";
 import {
   bindThemeAccount,
   changeTheme,
+  followThemes,
   retryThemes,
   syncThemes,
   themesAnnounced,
@@ -193,6 +194,26 @@ describe("account theme sync", () => {
     expect(call).toHaveBeenCalledTimes(1);
     expect(useAccountThemes.getState().doc).toEqual(doc("gruvbox", 3));
   });
+  it.each(["ready", "resync"] as const)(
+    "shows a change missed while the socket was down after a %s",
+    async (event) => {
+      const on: Partial<Record<"ready" | "resync", () => void>> = {};
+      const stop = followThemes({
+        onAccount: () => () => {},
+        onReady: (listener) => ((on.ready = listener), () => {}),
+        onResync: (listener) => ((on.resync = listener), () => {}),
+      });
+      bindThemeAccount("a");
+      call.mockResolvedValueOnce(doc());
+      await syncThemes();
+      call.mockResolvedValueOnce(doc("nord", 2));
+      on[event]?.();
+      await vi.waitFor(() =>
+        expect(useAccountThemes.getState().doc).toEqual(doc("nord", 2)),
+      );
+      stop();
+    },
+  );
   it("adopts the account another tab initialised first", async () => {
     localStorage.setItem("gelabber.theme", "light");
     bindThemeAccount("a");

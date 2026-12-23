@@ -6,8 +6,8 @@ import { getGateway } from "../ws/client.ts";
 import { systemThemes, themeShown } from "./presets.ts";
 import {
   bindThemeAccount,
+  followThemes,
   syncThemes,
-  themesAnnounced,
   useAccountThemes,
 } from "./account.ts";
 import {
@@ -45,18 +45,7 @@ export function ThemeController() {
     };
   }, [user, sessionStatus]);
   // Another device of the account changed its themes.
-  useEffect(() => {
-    if (!user) return;
-    const gateway = getGateway();
-    const offAccount = gateway.onAccount((frame) => {
-      if (frame.op === "th") void themesAnnounced(frame.n);
-    });
-    const offResync = gateway.onResync(() => void syncThemes());
-    return () => {
-      offAccount();
-      offResync();
-    };
-  }, [user]);
+  useEffect(() => (user ? followThemes(getGateway()) : undefined), [user]);
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === DEVICE_THEME_KEY || event.key === null)

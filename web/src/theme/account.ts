@@ -16,6 +16,7 @@ import {
   type ThemeMode,
 } from "./model.ts";
 import { loadThemePreference } from "./theme.ts";
+import type { Gateway } from "../ws/client.ts";
 
 type Operation =
   | { kind: "apply"; id: string }
@@ -288,6 +289,23 @@ export async function themesAnnounced(revision: number): Promise<void> {
 async function catchUp(): Promise<void> {
   const { pending, doc } = useAccountThemes.getState();
   if (!busy && !pending && doc.revision < announced) await syncThemes();
+}
+/** Follows the changes of the account's other devices. A `th` sent while the
+ * socket was down reached nobody here, so a reconnect reads the themes again. */
+export function followThemes(
+  gateway: Pick<Gateway, "onAccount" | "onReady" | "onResync">,
+): () => void {
+  const refresh = () => void syncThemes();
+  const off = [
+    gateway.onAccount((frame) => {
+      if (frame.op === "th") void themesAnnounced(frame.n);
+    }),
+    gateway.onReady(refresh),
+    gateway.onResync(refresh),
+  ];
+  return () => {
+    for (const stop of off) stop();
+  };
 }
 export async function retryThemes(): Promise<void> {
   if (useAccountThemes.getState().pending) await sendPending(true);

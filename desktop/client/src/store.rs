@@ -534,7 +534,8 @@ pub struct State {
     /// socket hears otherwise.
     pub notifiers: Notifiers,
     pub themes: Option<ThemeDocument>,
-    /// The newest revision of them the gateway told of (GEL-220).
+    /// The newest revision of them the gateway told of (GEL-220), or may
+    /// have told of while the socket was down.
     pub(crate) themes_announced: i64,
     pub mail: Option<MailStatus>,
     pub gifs: Option<GifStatus>,

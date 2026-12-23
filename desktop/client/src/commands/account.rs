@@ -138,6 +138,14 @@ impl Client {
         self.spawn(async move { this.catch_up_themes().await });
     }
 
+    /// The socket is back: a `th` sent while it was down reached nobody
+    /// here, so the next revision counts as announced. A save on its way
+    /// brings that revision itself, or fails and reads the themes.
+    pub(super) fn themes_may_have_changed(&self) {
+        let next = self.with_state(|s| s.themes.as_ref().map_or(0, |t| t.revision + 1));
+        self.themes_announced(next);
+    }
+
     /// Reads the themes again when another device changed them. The own
     /// change is announced too, often before its answer: [`Self::save_themes`]
     /// ends here, so a save on its way is waited for.
