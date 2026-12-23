@@ -4,6 +4,7 @@ const LANES = ["Main", "Sound"];
 export const SLOTS = ["Voice", "Camera", "CameraSmall", "Live", "LiveSmall", "LiveSound"];
 export const CODECS = ["H264", "Vp8", "Vp9", "Av1", "Hevc"];
 const SOURCES = ["Camera", "Live"];
+export const MODELS = ["Standard", "Strong"];
 export const BLOCK = 480;
 
 // Microseconds since 1970 that never step back, so that all threads of a page share one clock.
@@ -85,11 +86,11 @@ export class Engine {
   }
   broke(seat, source) { return this.acts(this.wasm.call_broke(this.call, seat, SOURCES.indexOf(source), now())); }
   onTime() { return this.acts(this.wasm.call_on_time(this.call, now())); }
-  weights(data) { return this.wasm.call_weights(this.call, this.bytes(data), data.length) !== 0; }
+  loaded(model, data) { return this.acts(this.wasm.call_loaded(this.call, MODELS.indexOf(model), this.bytes(data), data.length, now())); }
 
   wish(wish) {
     const t = utf8.encode(JSON.stringify(wish));
-    return this.acts(this.wasm.call_wish(this.call, this.bytes(t), t.length));
+    return this.acts(this.wasm.call_wish(this.call, this.bytes(t), t.length, now()));
   }
 
   // The next 10 ms for the loudspeaker, left and right in turn.

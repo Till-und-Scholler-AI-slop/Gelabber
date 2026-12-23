@@ -59,9 +59,9 @@ test "a script gets what it has to do as records, and can say what the person wa
         b.receive(.Main, welcome.view_of(), 1_000)?
         assert split(b.records()).any { r => r.0 == "{\"Tell\":{\"event\":{\"Joined\":{\"seat\":7}}}}" }
         assert std.json.decode<State>(b.state())?.seat == 7
-        assert b.wish("{\"Set\":{\"muted\":true,\"deafened\":false}}")
-        assert b.wish("{\"Gate\":{\"mode\":{\"Fixed\":{\"level\":0.02}}}}")
-        assert b.wish("{\"Leave\":{}}")
-        assert !b.wish("{\"Dance\":{}}")
+        assert b.wish("{\"Set\":{\"muted\":true,\"deafened\":false}}", 0)
+        assert b.wish("{\"Tune\":{\"settings\":{\"by_key\":true,\"gate\":{\"Above\":{\"0\":-40}}}}}", 0)
+        assert b.wish("{\"Leave\":{}}", 0)
+        assert !b.wish("{\"Dance\":{}}", 0)
     }
 }

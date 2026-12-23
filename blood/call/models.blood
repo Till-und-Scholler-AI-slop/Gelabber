@@ -1,0 +1,88 @@
+/// The models of the noise filters: when they are fetched, whether they are ours, and what runs
+/// while one is missing or too slow.
+namespace call
+
+/// A file that the host fetches from the instance, or reads from the program.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Model { Standard, Strong }
+
+/// Why the filter that was chosen does not run.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Without { Loading, NotLoaded, Damaged, Slow }
+
+/// What cleans the microphone right now.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Cleaning {
+    /// `.None`: only the gate.
+    pub runs: Option<Model> = .None
+    /// Set while that is not what was chosen.
+    pub why: Option<Without> = .None
+}
+
+/// Only these very files are used, whoever delivered them.
+priv fn Model.sum(m: Model) -> str {
+    match m {
+        .Standard => "47edcad7baeffb6442d9bfe8ea3b3ae728b50055c3abca1d69b4e31a806da27d"
+        .Strong => ""
+    }
+}
+
+/// A download without an end by then has failed.
+priv const LOADS_WITHIN: i64 = 8_000 * MS
+/// Tried again after 30 s, 2 min, and then every 10 min.
+priv const AGAIN: [i64; 3] = [30_000 * MS, 120_000 * MS, 600_000 * MS]
+
+@derive(Copy, Eq)
+priv enum Stand { Away, Asked(i64), Waits(i64), Here, Bad }
+
+/// Where one model is.
+@derive(Copy)
+struct Shelf { stand: Stand = Stand.Away, tries: u64 = 0 }
+
+/// Whether the host has to fetch it now.
+fn Shelf.look(mut s: Shelf, now_us: i64) -> bool {
+    if s.stand is .Asked(at) && now_us >= at + LOADS_WITHIN { s.missing(now_us) }
+    let due = match s.stand { .Away => true, .Waits(at) => now_us >= at, _ => false }
+    if due { s.stand = .Asked(now_us) }
+    due
+}
+
+fn Shelf.missing(mut s: Shelf, now_us: i64) {
+    if s.stand is .Here { return }
+    s.stand = .Waits(now_us + AGAIN[std.num.min(s.tries, 2)])
+    s.tries += 1
+}
+
+/// Whether `bytes` are the model. Others are never looked at.
+fn Shelf.take(mut s: Shelf, m: Model, bytes: [u8]) -> bool {
+    let good = std.enc.hex_32(std.crypto.sha256(bytes)) == m.sum()
+    s.stand = if good { .Here } else { .Bad }
+    good
+}
+
+/// The person asks for another try.
+fn Shelf.again(mut s: Shelf) { if !(s.stand is .Here) { s = Shelf {} } }
+
+fn Shelf.why(s: Shelf) -> Option<Without> {
+    match s.stand { .Here => .None, .Bad => .Some(.Damaged), .Waits(_) => .Some(.NotLoaded), .Away | .Asked(_) => .Some(.Loading) }
+}
+
+/// Blocks over which the speed of the strong filter is judged, after a few to warm up.
+priv const JUDGED: u64 = 100
+priv const WARM: u64 = 3
+/// Half of real time: more, and a busy moment would be heard.
+priv const SLOW_US: u64 = 5_000
+
+/// How long the microphone's work takes.
+@derive(Copy)
+struct Pace { blocks: u64 = 0, sum: u64 = 0, slow: bool = false }
+
+fn Pace.took(mut p: Pace, us: u64) {
+    p.blocks += 1
+    if p.blocks <= WARM { return }
+    p.sum += us
+    if p.blocks < WARM + JUDGED { return }
+    p.slow = p.sum > SLOW_US * JUDGED
+    p.blocks = WARM
+    p.sum = 0
+}

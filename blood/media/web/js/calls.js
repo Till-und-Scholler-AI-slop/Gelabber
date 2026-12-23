@@ -168,15 +168,12 @@ export class Call {
 
   set({ muted, deafened }) { this.wish({ Set: { muted, deafened } }); }
   volume(user, gain) { this.wish({ Volume: { user, gain } }); }
-  gate(mode) { this.wish({ Gate: { mode } }); }
-  async filter(on) {
-    if (on && !this.weighed) {
-      this.weighed = true;
-      const bytes = await fetch(new URL("./noise.weights", import.meta.url)).then((r) => r.arrayBuffer());
-      this.send("Weights", { bytes }, [bytes]);
-    }
-    this.wish({ Filter: { on } });
-  }
+  liveVolume(user, gain) { this.wish({ LiveVolume: { user, gain } }); }
+  // `settings` is model.Voice.Settings; what is missing keeps its default.
+  tune(settings) { this.wish({ Tune: { settings } }); }
+  talk(down) { this.wish({ Talk: { down } }); }
+  place(places) { this.wish({ Place: { places } }); }
+  retryFilter() { this.wish("RetryFilter"); }
 
   async leave() {
     await this.closeSound();

@@ -1,0 +1,339 @@
+/// What the settings of a device do to its microphone and to what it hears.
+namespace call
+
+/// Speaks `blocks` of 10 ms from block `from` on and answers what was sent.
+fn Engine.speaks_for(mut e: Engine, from: u64, blocks: u64, level: f32) -> Vec<media.wire.Header> needs { opus.Native } fails { opus.Error } {
+    let _ = e.take()
+    for n in from..from + blocks { e.mic(tone(n, level), n.to_i64() * 10 * SMS)? }
+    sounds(e.take())
+}
+
+/// How loud the left (0) or right (1) side of stereo sound is.
+fn side(pcm: [f32], which: u64) -> f32 {
+    let one: Vec<f32> = [pcm[2 * i + which] for i in 0..pcm.len() / 2]
+    dsp.rms(one)
+}
+
+fn words(all: Vec<media.wire.Header>) -> u64 { all.count { h => !h.has(media.wire.FLAG_END) } }
+
+/// Somebody else in the call, whose voice is a tone.
+linear struct Other { sender: Sender, seat: u16, n: u64 }
+
+fn Other.new(seat: u16) -> Other needs { opus.Native } fails { opus.Error } { Other { sender: Sender.open(Sort {}, VOICE_BITS)?, seat, n: 0 } }
+fn Other.close(move o: Other) needs { opus.Native } {
+    let Other { sender, .. } = move o
+    sender.close()
+}
+
+/// Lets the call run for `blocks`, while `o` talks or not, and answers how loud each side is at the end.
+fn Engine.hears_for(mut e: Engine, mut o: Other, slot: media.wire.Slot, blocks: u64, level: f32) -> dsp.Volume needs { opus.Native } fails { opus.Error } {
+    let out = Vec.filled(2 * dsp.BLOCK, 0.0f32)
+    let sum = dsp.Volume {}
+    for k in 0..blocks {
+        let now = o.n.to_i64() * 10 * SMS + 10 * SMS
+        let track = media.wire.Track { seat: o.seat, slot }
+        let pcm = tone(o.n, level)
+        if slot is .LiveSound { pcm = [pcm[i / 2] for i in 0..2 * dsp.BLOCK] }
+        if o.sender.take(pcm, level > 0.0, track, level > 0.0, false, now)? is .Some(b) { e.receive(.Sound, b.clone(), now)? }
+        e.on_time(now)
+        e.play(mut out, now)
+        o.n += 1
+        if k + 10 < blocks { continue }
+        for i in 0..dsp.BLOCK {
+            sum.left = sum.left + out[2 * i] * out[2 * i] / 4_800.0
+            sum.right = sum.right + out[2 * i + 1] * out[2 * i + 1] / 4_800.0
+        }
+    }
+    dsp.Volume { left: std.f32.sqrt(sum.left), right: std.f32.sqrt(sum.right) }
+}
+
+test "VOX-031 with push-to-talk the microphone sends while the key is held and 200 ms longer, and muting wins" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.tune(model.Voice.Settings { by_key: true })
+        // Without a key it stays silent, however loud somebody is.
+        assert e.speaks_for(1, 100, 0.5)? == []
+        e.talk(true, 1_010 * SMS)
+        // The key says that somebody speaks: quiet words count too, and nothing waits for a gate.
+        assert words(e.speaks_for(101, 100, 0.001)?) >= 49
+        e.talk(false, 2_010 * SMS)
+        let after = e.speaks_for(201, 100, 0.3)?
+        assert words(after) >= 9 && words(after) <= 11
+        assert after[after.len() - 1].has(media.wire.FLAG_END)
+        for (muted, deafened) in [(true, false), (false, true)] {
+            e.set(muted, deafened)
+            e.talk(true, 3_010 * SMS)
+            assert words(e.speaks_for(301, 50, 0.3)?) == 0
+        }
+        e.set(false, false)
+        e.tune(model.Voice.Settings { by_key: true, release_ms: 5_000 })
+        e.talk(false, 3_510 * SMS)
+        let longest = words(e.speaks_for(352, 200, 0.3)?)
+        assert longest >= 48 && longest <= 51
+    }
+}
+
+test "VOX-042 the music mode sends both sides of the microphone as they are, also the quiet parts" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let ear = opus.Decoder.open(2)?
+        defer opus.Decoder.close(ear)
+        let _ = e.take()
+        e.tune(model.Voice.Settings { filter: .Original, microphone: 10, gate: .Above(-20) })
+        let left: f32 = 0.0
+        let right: f32 = 0.0
+        let bytes: u64 = 0
+        for n in 1u64..=200 {
+            // A tone at the left, 40 dB below any gate at the right.
+            let l = tone(n, 0.4)
+            let r = tone(2 * n, 0.004)
+            let both: Vec<f32> = [if i % 2 == 0 { l[i / 2] } else { r[i / 2] } for i in 0..2 * dsp.BLOCK]
+            e.mic(both, n.to_i64() * 10 * SMS)?
+        }
+        let pcm = Vec.filled(2 * dsp.PACKET, 0.0f32)
+        let packets: u64 = 0
+        for d in e.take() {
+            let .Send { object, .. } = d else { continue }
+            if media.wire.Header.read(object.view_of()) is .Some(h) && h.kind != .Sound { continue }
+            packets += 1
+            bytes += object.len() - media.wire.HEADER_LEN
+            let _ = ear.decode(object.view_of()[media.wire.HEADER_LEN..object.len()], mut pcm)?
+            left = side(pcm, 0)
+            right = side(pcm, 1)
+        }
+        assert packets == 100
+        assert left > 0.26 && left < 0.30
+        assert right > 0.002 && right < 0.004
+        // About 510 kbit/s, and silence is sent like everything else.
+        assert bytes * 8 / 2 > 300_000 && bytes * 8 / 2 < 520_000
+        assert words(e.speaks_for(201, 100, 0.0)?) == 50
+    }
+}
+
+test "somebody whose microphone changes to stereo is heard on both sides" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let o = Other.new(2)?
+        defer o.close()
+        let _ = e.hears_for(mut o, .Voice, 50, 0.3)?
+        o.sender.change(Sort { music: true, channels: 2 }, 256_000)?
+        let out = Vec.filled(2 * dsp.BLOCK, 0.0f32)
+        for _ in 0u64..50 {
+            let pcm = tone(o.n, 0.3)
+            let now = o.n.to_i64() * 10 * SMS + 10 * SMS
+            let both: Vec<f32> = [if i % 2 == 0 { pcm[i / 2] } else { 0.0 } for i in 0..2 * dsp.BLOCK]
+            if o.sender.take(both, true, media.wire.Track { seat: 2, slot: .Voice }, true, false, now)? is .Some(b) { e.receive(.Sound, b.clone(), now)? }
+            e.play(mut out, now)
+            o.n += 1
+        }
+        assert side(out, 0) > 0.15
+        assert side(out, 1) < 0.02
+    }
+}
+
+test "VOX-047 the automatic gain makes a quiet microphone louder, unless it is off or the mode is music" {
+    provide { opus.Native } {
+        for (settings, louder) in [(model.Voice.Settings { gate: .Always }, true), (model.Voice.Settings { gate: .Always, even_out: false }, false), (model.Voice.Settings { filter: .Original }, false)] {
+            let e = joined(model.Call.Rights {})?
+            defer e.close()
+            e.tune(settings)
+            let _ = e.speaks_for(1, 1_000, 0.01)?
+            assert (e.mic_level() > 0.05) == louder
+            assert louder || (e.mic_level() > 0.006 && e.mic_level() < 0.008)
+        }
+    }
+}
+
+test "VOX-050 the gate lets the microphone through above the threshold that was set, and not with a key or music" {
+    provide { opus.Native } {
+        // The tone lies at -33 dB.
+        for (settings, through) in [
+            (model.Voice.Settings { gate: .Above(-50) }, true), (model.Voice.Settings { gate: .Above(-20) }, false), (model.Voice.Settings {}, true)
+            (model.Voice.Settings { gate: .Above(-20), filter: .Original }, true), (model.Voice.Settings { gate: .Always }, true)
+        ] {
+            let e = joined(model.Call.Rights {})?
+            defer e.close()
+            e.tune(settings)
+            assert (words(e.speaks_for(1, 100, 0.03)?) > 40) == through
+        }
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.tune(model.Voice.Settings { gate: .Above(-20), by_key: true })
+        e.talk(true, 0)
+        assert words(e.speaks_for(1, 100, 0.03)?) > 40
+    }
+}
+
+test "VOX-054 a client says that it speaks from -34 dB on and 400 ms over a pause, and never while muted" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        // Nothing but the mark leaves the device: how loud somebody is stays there.
+        e.tune(model.Voice.Settings { even_out: false, gate: .Always })
+        assert !(e.speaks_for(1, 50, 0.025)?.any { h => h.has(media.wire.FLAG_LOUD) }) && !e.speaks()
+        assert e.speaks_for(51, 50, 0.04)?.any { h => h.has(media.wire.FLAG_LOUD) }
+        assert e.speaks()
+        let _ = e.speaks_for(101, 38, 0.0)?
+        assert e.speaks()
+        let _ = e.speaks_for(139, 4, 0.0)?
+        assert !e.speaks()
+        e.set(true, false)
+        let _ = e.speaks_for(143, 50, 0.4)?
+        assert !e.speaks()
+        e.set(false, true)
+        let _ = e.speaks_for(193, 50, 0.4)?
+        assert !e.speaks()
+    }
+}
+
+test "VOX-057 two loud people at 400 % do not clip, and stay as loud as the ceiling allows" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.tune(model.Voice.Settings { voices: 400 })
+        e.volume(person(2).user, 4.0)
+        let o = Other.new(2)?
+        defer o.close()
+        let _ = e.hears_for(mut o, .Voice, 60, 0.9)?
+        let out = Vec.filled(2 * dsp.BLOCK, 0.0f32)
+        let worst: f32 = 0.0
+        for _ in 0u64..60 {
+            let now = o.n.to_i64() * 10 * SMS + 10 * SMS
+            if o.sender.take(tone(o.n, 0.9), true, media.wire.Track { seat: 2, slot: .Voice }, true, false, now)? is .Some(b) { e.receive(.Sound, b.clone(), now)? }
+            e.play(mut out, now)
+            o.n += 1
+            for x in out { worst = std.f32.max(worst, x.abs()) }
+        }
+        assert worst < dsp.CEILING + 0.00001 && worst > 0.9
+        // A sine and not a square: its loudness is 3 dB below its peak.
+        assert dsp.rms(out) < 0.75
+    }
+}
+
+test "VOX-062 a Live gets 12 dB quieter while somebody speaks, for the own voice only when wanted" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.receive(.Main, say(.Person(media.wire.Person { seat: 3, user: person(3).user, live: .Some(SCREEN) }), 1), 0)?
+        e.show(3, .Live, .Large)
+        let live = Other.new(3)?
+        defer live.close()
+        live.sender.change(Sort { music: true, channels: 2 }, 128_000)?
+        let voice = Other.new(2)?
+        defer voice.close()
+        for (duck_db, duck_for_me, volume, other, me, want) in [
+            (0u32, false, 1.0f32, true, false, 1.0f32), (12, false, 1.0, true, false, 0.2512), (12, false, 1.0, false, true, 1.0), (12, true, 1.0, false, true, 0.2512)
+            // Somebody who is turned off is no reason.
+            (12, false, 0.0, true, false, 1.0)
+        ] {
+            e.tune(model.Voice.Settings { duck_db, duck_for_me })
+            e.volume(person(2).user, volume)
+            for _ in 0u64..200 {
+                let now = live.n.to_i64() * 10 * SMS + 10 * SMS
+                if voice.sender.take(tone(voice.n, 0.4), other, media.wire.Track { seat: 2, slot: .Voice }, true, false, now)? is .Some(b) { e.receive(.Sound, b.clone(), now)? }
+                voice.n += 1
+                e.mic(tone(live.n, if me { 0.4 } else { 0.0 }), now)?
+                let _ = e.hears_for(mut live, .LiveSound, 1, 0.2)?
+            }
+            let .Some(i) = e.ear(3, .LiveSound) else { assert false }
+            assert (e.ears[i].volume.left - want).abs() < 0.03
+            // The voice itself keeps its level.
+            let .Some(v) = e.ear(2, .Voice) else { assert false }
+            assert (e.ears[v].volume.left - volume).abs() < 0.001
+        }
+    }
+}
+
+test "VOX-065 each voice comes from the place of its person, in 200 ms, and from the middle when there is only one" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let o = Other.new(2)?
+        defer o.close()
+        let _ = e.hears_for(mut o, .Voice, 60, 0.3)?
+        e.place([(2, -1.0)])
+        e.tune(model.Voice.Settings { spatial: true })
+        let alone = e.hears_for(mut o, .Voice, 40, 0.3)?
+        assert (alone.left - alone.right).abs() < 0.001
+        e.receive(.Main, say(.Person(person(3)), 1), 0)?
+        let _ = e.hears_for(mut o, .Voice, 20, 0.3)?
+        let there = e.hears_for(mut o, .Voice, 11, 0.3)?
+        assert there.left > 2.5 * there.right
+        // Somebody without a place, and everybody once it is off, is in the middle.
+        e.place([(3, 1.0)])
+        let _ = e.hears_for(mut o, .Voice, 20, 0.3)?
+        let middle = e.hears_for(mut o, .Voice, 11, 0.3)?
+        assert (middle.left - middle.right).abs() < 0.001
+        e.place([(2, 1.0)])
+        e.tune(model.Voice.Settings {})
+        let off = e.hears_for(mut o, .Voice, 31, 0.3)?
+        assert (off.left - off.right).abs() < 0.001
+    }
+}
+
+fn loads(todo: Vec<Do>) -> u64 { todo.count { d => d is .Load { model } && model == .Standard } }
+
+test "VOX-055 a filter's model is used only when it is the very file, and a download that hangs is tried again later" {
+    provide { std.sys.Host, opus.Native } {
+        let weights = std.sys.Fs.read("dsp/rnnoise.weights")?
+        let e = Engine.open("ticket", 0)?
+        defer e.close()
+        let tries: Vec<i64> = []
+        for s in 0i64..1_000 {
+            e.on_time((s * 1_000 + 100) * SMS)
+            if loads(e.take()) > 0 { tries.push(s) }
+        }
+        // It gives up after 8 s, and waits 30 s, 2 min, then 10 min.
+        assert tries == [0, 38, 166, 774]
+        assert e.cleaning() == Cleaning { runs: .None, why: .Some(.NotLoaded) }
+        let wrong = weights.clone()
+        wrong[70_000] = wrong[70_000] ^ 1
+        e.loaded(.Standard, .Some(move wrong), 1_000_000 * SMS)
+        assert e.cleaning() == Cleaning { runs: .None, why: .Some(.Damaged) }
+        e.retry_filter()
+        e.on_time(1_001_000 * SMS)
+        assert loads(e.take()) == 1
+        e.loaded(.Standard, .Some(move weights), 1_002_000 * SMS)
+        assert told(e.take()) == [.Cleaning(Cleaning { runs: .Some(.Standard) })]
+        // Once is enough.
+        e.on_time(3_000_000 * SMS)
+        assert loads(e.take()) == 0
+    }
+}
+
+test "VOX-167 lost packets come back from the next one, a pause costs nothing, and a Live is sent all the time" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let o = Other.new(2)?
+        defer o.close()
+        let out = Vec.filled(2 * dsp.BLOCK, 0.0f32)
+        // Every tenth packet is lost, single ones, at first without and then with a copy in the next.
+        let lacks: Vec<u64> = []
+        for repeat in [false, true] {
+            let before = if e.hearing(2, .Voice) is .Some(h) { h.concealed } else { 0 }
+            for k in 0u64..1_000 {
+                let now = o.n.to_i64() * 10 * SMS + 10 * SMS
+                if o.sender.take(tone(o.n, 0.3), true, media.wire.Track { seat: 2, slot: .Voice }, true, repeat, now)? is .Some(b) && k / 2 % 10 != 5 { e.receive(.Sound, b.clone(), now)? }
+                e.play(mut out, now)
+                o.n += 1
+            }
+            let .Some(after) = e.hearing(2, .Voice) else { assert false }
+            lacks.push(after.concealed - before)
+            assert after.recovered > 35
+        }
+        assert lacks[1] <= lacks[0] && lacks[1] <= 2
+        // The own microphone: a second of words, then ten of silence.
+        assert words(e.speaks_for(1, 100, 0.3)?) >= 45
+        assert e.speaks_for(101, 1_000, 0.0)?.len() <= 20
+        e.share(.Live, .Some(SCREEN), 30)
+        e.receive(.Main, say(.Send { source: .Live, small: false, large: true }, 1), 0)?
+        let _ = e.take()
+        let silence = Vec.filled(2 * dsp.BLOCK, 0.0f32)
+        for n in 0i64..100 { e.live_sound(silence, 12_000 * SMS + n * 10 * SMS)? }
+        assert words(sounds(e.take())) == 50
+    }
+}

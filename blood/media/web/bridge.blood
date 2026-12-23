@@ -13,6 +13,7 @@ pub enum Act {
     Key { slot: media.wire.Slot }
     Stop { slot: media.wire.Slot }
     Decode { seat: u16, source: media.wire.Source, fresh: bool, codec: media.wire.Codec, key: bool, taken_us: u64, show_us: Option<i64> }
+    Load { model: call.Model }
     Blank { seat: u16, source: media.wire.Source }
     Tell { event: call.Event }
 }
@@ -22,17 +23,21 @@ pub enum Act {
 pub enum Wish {
     Set { muted: bool, deafened: bool }
     Volume { user: i64, gain: f32 }
-    Gate { mode: Gate }
-    Filter { on: bool }
+    LiveVolume { user: i64, gain: f32 }
+    Tune { settings: model.Voice.Settings }
+    Talk { down: bool }
+    Place { places: Vec<Place> }
     /// No size ends it.
     Share { source: media.wire.Source, width: u32, height: u32, fps: u32, sound: bool }
     Show { seat: u16, source: media.wire.Source, size: media.wire.Size }
     SpeakerDelay { us: i64 }
+    RetryFilter
     Leave
 }
 
+/// Where somebody is on the screen, from -1 at the left to 1.
 @derive(std.Json)
-pub enum Gate { Always, Automatic, Fixed { level: f32 } }
+pub struct Place { pub seat: u16, pub x: f32 }
 
 /// How somebody's sound arrives, for people who look for a fault.
 @derive(std.Json)
@@ -45,6 +50,7 @@ pub struct State {
     pub people: Vec<media.wire.Person>
     pub mic_level: f32
     pub speaks: bool
+    pub cleaning: call.Cleaning
     pub bits: u64
     pub hearing: Vec<Hearing>
 }
@@ -84,6 +90,7 @@ priv fn Bridge.collect(mut b: Bridge) {
             .Decode { seat, source, fresh, codec, key, time_us, show_at, object, .. } => {
                 b.put(.Decode { seat, source, fresh, codec, key, taken_us: time_us, show_us: show_at }, object.view_of()[media.wire.PICTURE_HEADER_LEN..object.len()])
             }
+            .Load { model } => b.put(.Load { model }, [])
             .Blank { seat, source } => b.put(.Blank { seat, source }, [])
             .Tell(event) => b.put(.Tell { event }, [])
         }
@@ -115,9 +122,9 @@ pub fn Bridge.receive(mut b: Bridge, lane: media.wire.Lane, object: [u8], now_us
     b.collect()
 }
 
-pub fn Bridge.microphone(mut b: Bridge, mut pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } {
-    if pcm.len() != dsp.BLOCK { return }
-    b.engine.mic(mut pcm, now_us)?
+pub fn Bridge.microphone(mut b: Bridge, pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } {
+    if pcm.len() != dsp.BLOCK && pcm.len() != 2 * dsp.BLOCK { return }
+    b.engine.mic(pcm, now_us)?
     b.collect()
 }
 
@@ -150,27 +157,29 @@ pub fn Bridge.on_time(mut b: Bridge, now_us: i64) {
     b.collect()
 }
 
-/// Hands the weights of the noise filter over. `false` when they are damaged.
-pub fn Bridge.weights(mut b: Bridge, bytes: [u8]) -> bool {
-    let copy: Vec<u8> = [x for x in bytes]
-    try { b.engine.filter(true, .Some(copy))? } catch { std.Malformed { .. } => return false }
-    true
+/// Hands a model over that `Act.Load` asked for; no bytes when it could not be fetched.
+pub fn Bridge.loaded(mut b: Bridge, model: call.Model, bytes: [u8], now_us: i64) {
+    b.engine.loaded(model, if bytes.is_empty() { .None } else { .Some([x for x in bytes]) }, now_us)
+    b.collect()
 }
 
 /// Does what the person wants. `false` when `json` says nothing we know.
-pub fn Bridge.wish(mut b: Bridge, json: str) -> bool needs { opus.Native } {
+pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) -> bool needs { opus.Native } {
     let .Ok(w) = (try std.json.decode<Wish>(json)) else { return false }
     match w {
         .Set { muted, deafened } => b.engine.set(muted, deafened)
         .Volume { user, gain } => b.engine.volume(model.Id<model.User> { n: user }, gain)
-        .Gate { mode } => b.engine.gate(match mode { .Always => .Always, .Automatic => .Automatic, .Fixed { level } => .Fixed(level) })
-        .Filter { on } => { let _ = try b.engine.filter(on, .None) }
+        .LiveVolume { user, gain } => b.engine.live_volume(model.Id<model.User> { n: user }, gain)
+        .Tune { settings } => b.engine.tune(settings)
+        .Talk { down } => b.engine.talk(down, now_us)
+        .Place { places } => b.engine.place([(p.seat, p.x) for p in places])
         .Share { source, width, height, fps, sound } => {
             let offer: Option<media.wire.Offer> = if width == 0 { .None } else { .Some(media.wire.Offer { width, height, sound }) }
             b.engine.share(source, offer, fps)
         }
         .Show { seat, source, size } => b.engine.show(seat, source, size)
         .SpeakerDelay { us } => b.engine.speaker_delay(us)
+        .RetryFilter => b.engine.retry_filter()
         .Leave => b.engine.leave()
     }
     b.collect()
@@ -187,5 +196,5 @@ pub fn Bridge.state(b: Bridge) -> str {
         }
     }
     let people: Vec<media.wire.Person> = [p.clone() for p in b.engine.people()]
-    std.json.encode(State { seat: b.engine.seat(), rights: b.engine.rights(), people, mic_level: b.engine.mic_level(), speaks: b.engine.speaks(), bits: b.engine.bits(), hearing })
+    std.json.encode(State { seat: b.engine.seat(), rights: b.engine.rights(), people, mic_level: b.engine.mic_level(), speaks: b.engine.speaks(), cleaning: b.engine.cleaning(), bits: b.engine.bits(), hearing })
 }

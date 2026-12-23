@@ -4,7 +4,11 @@ namespace call
 
 /// How often the mark is sent, 20 ms apart. One may get lost.
 priv const MARKS: u64 = 3
-priv const VOICE_BITS: i32 = 40_000
+const VOICE_BITS: i32 = 64_000
+/// Music as it is, and the sound of a Live.
+priv const ORIGINAL_BITS: i32 = 510_000
+const LIVE_BITS: i32 = 256_000
+const LIVE_ECONOMY_BITS: i32 = 128_000
 
 /// Times of a stream of blocks, freed from the jumps with which a system hands them over.
 @derive(Copy)
@@ -26,6 +30,7 @@ fn Steady.at(mut s: Steady, now_us: i64) -> Option<i64> {
 linear struct Sender {
     encoder: opus.Encoder
     channels: u64
+    bits: i32
     steady: Steady
     pcm: Vec<f32>
     filled: u64
@@ -39,11 +44,19 @@ linear struct Sender {
     ended: i64
 }
 
-fn Sender.open(channels: u32) -> Sender needs { opus.Native } fails { opus.Error } {
-    let c = if channels == 1 { opus.Config { bitrate: VOICE_BITS } } else { opus.Config { channels, application: .Music, bitrate: 128_000, fec: false } }
-    let samples = opus.FRAME * channels.to_u64()
+/// How a track is coded. A voice is one channel that costs almost nothing while it is silent;
+/// music is sent as it is, all the time.
+@derive(Copy, Eq)
+struct Sort { music: bool = false, channels: u64 = 1 }
+
+priv fn coded(s: Sort, bits: i32) -> opus.Config {
+    let c = opus.Config { channels: s.channels.to_u32(), bitrate: bits }
+    if s.music { opus.Config { application: .Music, fec: false, dtx: false, ..c } } else { c }
+}
+
+fn Sender.open(s: Sort, bits: i32) -> Sender needs { opus.Native } fails { opus.Error } {
     Sender {
-        encoder: opus.Encoder.open(c)?, channels: channels.to_u64(), steady: Steady {}, pcm: Vec.filled(samples, 0.0), filled: 0, stamp: 0
+        encoder: opus.Encoder.open(coded(s, bits))?, channels: s.channels, bits, steady: Steady {}, pcm: Vec.filled(opus.FRAME * s.channels, 0.0), filled: 0, stamp: 0
         audible: false, seq: 0, before: [], packet: Vec.filled(opus.MAX_PACKET, 0), marks: 0, ended: 0
     }
 }
@@ -51,6 +64,23 @@ fn Sender.open(channels: u32) -> Sender needs { opus.Native } fails { opus.Error
 fn Sender.close(move s: Sender) needs { opus.Native } {
     let Sender { encoder, .. } = move s
     opus.Encoder.close(move encoder)
+}
+
+/// Codes the same track in another way from now on.
+fn Sender.change(mut s: Sender, to: Sort, bits: i32) needs { opus.Native } fails { opus.Error } {
+    let new = opus.Encoder.open(coded(to, bits))?
+    opus.Encoder.close(std.mem.replace(mut s.encoder, move new))
+    s.channels = to.channels
+    s.bits = bits
+    s.pcm = Vec.filled(opus.FRAME * to.channels, 0.0)
+    s.filled = 0
+    s.before.clear()
+}
+
+fn Sender.set_bits(mut s: Sender, bits: i32) needs { opus.Native } fails { opus.Error } {
+    if bits == s.bits { return }
+    s.encoder.set_bitrate(bits)?
+    s.bits = bits
 }
 
 /// Takes 10 ms and answers the object that is due, at most one every 20 ms.
@@ -90,19 +120,28 @@ fn Sender.take(mut s: Sender, pcm: [f32], audible: bool, track: media.wire.Track
 /// The microphone of this client.
 linear struct Mic {
     sender: Sender
+    sort: Sort
     gate: dsp.Gate
     filter: Option<dsp.NoiseModel>
-    filtering: bool
+    standard: Shelf
     denoiser: dsp.Denoiser
+    evener: dsp.Evener
     speaking: dsp.Speaking
     loud: bool
     level: f32
+    settings: model.Voice.Settings
+    /// Most bits per second that the channel allows.
+    most: i32
+    held: bool
+    /// The key was let go, but the end of the word may still come.
+    open_until: i64
+    mono: Vec<f32>
 }
 
 fn Mic.open() -> Mic needs { opus.Native } fails { opus.Error } {
     Mic {
-        sender: Sender.open(1)?, gate: dsp.Gate.new(.Automatic), filter: .None, filtering: false, denoiser: dsp.Denoiser.new()
-        speaking: dsp.Speaking.new(), loud: false, level: 0.0
+        sender: Sender.open(Sort {}, VOICE_BITS)?, sort: Sort {}, gate: dsp.Gate.new(.Automatic), filter: .None, standard: Shelf {}, denoiser: dsp.Denoiser.new(), evener: dsp.Evener.new()
+        speaking: dsp.Speaking.new(), loud: false, level: 0.0, settings: model.Voice.Settings {}, most: VOICE_BITS, held: false, open_until: 0, mono: Vec.filled(dsp.BLOCK, 0.0)
     }
 }
 
@@ -111,13 +150,73 @@ fn Mic.close(move m: Mic) needs { opus.Native } {
     sender.close()
 }
 
-/// Works on 10 ms in place and answers the object that is due.
-fn Mic.take(mut m: Mic, mut pcm: [f32], open: bool, track: media.wire.Track, repeat: bool, now_us: i64)
+fn Mic.tune(mut m: Mic, s: model.Voice.Settings) {
+    m.settings = s
+    // A key says better than any level when somebody speaks.
+    m.gate.set(if s.by_key { .Always } else { match s.gate { .Automatic => .Automatic, .Above(db) => .Fixed(db.to_f32()), .Always => .Always } })
+}
+
+/// The key of push-to-talk went down or up.
+fn Mic.talk(mut m: Mic, down: bool, now_us: i64) {
+    if m.held && !down { m.open_until = now_us + m.settings.release_ms.to_i64() * MS }
+    m.held = down
+}
+
+priv fn Mic.bits(m: Mic) -> i32 {
+    if m.settings.economy { return m.settings.economy_voice.to_i32() * 1_000 }
+    if m.sort.music { ORIGINAL_BITS } else { m.most }
+}
+
+/// Works on 10 ms, one channel or two in turn, and answers the object that is due.
+fn Mic.take(mut m: Mic, pcm: [f32], open: bool, track: media.wire.Track, repeat: bool, now_us: i64)
     -> Option<std.bytes.Bytes> needs { opus.Native } fails { opus.Error } {
+    let music = m.settings.filter is .Original
+    let sort = Sort { music, channels: if music { pcm.len() / dsp.BLOCK } else { 1 } }
+    let changed = sort != m.sort
+    m.sort = sort
+    let bits = m.bits()
+    if changed { m.sender.change(sort, bits)? } else { m.sender.set_bits(bits)? }
+    let may = open && (!m.settings.by_key || m.held || now_us < m.open_until)
+    if music {
+        m.level = dsp.rms(pcm)
+        m.loud = m.speaking.now(if may { m.level } else { 0.0 })
+        return m.sender.take(pcm, may, track, m.loud, repeat, now_us)?
+    }
+    if pcm.len() == dsp.BLOCK {
+        for i in 0..dsp.BLOCK { m.mono[i] = pcm[i] }
+    } else {
+        for i in 0..dsp.BLOCK { m.mono[i] = (pcm[2 * i] + pcm[2 * i + 1]) * 0.5 }
+    }
     let voice: Option<f32> = .None
-    if m.filtering && m.filter is .Some(f) { voice = .Some(m.denoiser.process(f, mut pcm)) }
-    let audible = m.gate.process(mut pcm, voice)
-    m.level = if audible { dsp.rms(pcm) } else { 0.0 }
-    m.loud = m.speaking.now(if open { m.level } else { 0.0 })
-    m.sender.take(pcm, audible && open, track, m.loud, repeat, now_us)?
+    if m.settings.filter is .Standard && m.filter is .Some(f) { voice = .Some(m.denoiser.process(f, mut m.mono)) }
+    let audible = m.gate.process(mut m.mono, voice)
+    let word = audible && (if voice is .Some(p) { p > 0.5 } else { dsp.rms(m.mono) > 0.003 })
+    m.evener.process(mut m.mono, m.settings.even_out, word, m.settings.microphone.to_f32() / 100.0)
+    m.level = if audible { dsp.rms(m.mono) } else { 0.0 }
+    m.loud = m.speaking.now(if may { m.level } else { 0.0 })
+    m.sender.take(m.mono, audible && may, track, m.loud, repeat, now_us)?
+}
+
+/// The models that the chosen filter needs and nobody fetched yet.
+fn Mic.wants(mut m: Mic, now_us: i64) -> Vec<Model> {
+    let all: Vec<Model> = []
+    // The strong filter needs the standard one for the time in which it does not run.
+    if m.settings.filter is .Standard | .Strong && m.standard.look(now_us) { all.push(.Standard) }
+    all
+}
+
+/// A model that the host fetched, or `.None` when it could not.
+fn Mic.loaded(mut m: Mic, model: Model, bytes: Option<Vec<u8>>, now_us: i64) {
+    let .Some(b) = bytes else {
+        m.standard.missing(now_us)
+        return
+    }
+    if model is .Standard && m.standard.take(.Standard, b) { m.filter = (try dsp.NoiseModel.parse(b)).ok() }
+}
+
+fn Mic.again(mut m: Mic) { m.standard.again() }
+
+fn Mic.cleaning(m: Mic) -> Cleaning {
+    if m.settings.filter is .System | .Original { return Cleaning {} }
+    Cleaning { runs: if m.filter.is_some() { .Some(.Standard) } else { .None }, why: m.standard.why() }
 }
