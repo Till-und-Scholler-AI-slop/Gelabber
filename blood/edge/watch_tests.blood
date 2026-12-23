@@ -49,7 +49,7 @@ test "OPS-069 OPS-070 the server says that it runs, and whether the database and
     }
 }
 
-test "OPS-073 OPS-074 every request has a line in the log under the number the client got, and no secret in it" {
+test "OPS-073 every request has a line in the log under the number the client got, and no secret in it" {
     provide { Sims } {
         std.sim.Env.seed(1)
         provide { Host, sql.sqlite.Memory } {
