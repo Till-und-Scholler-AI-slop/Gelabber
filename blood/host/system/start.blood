@@ -1,0 +1,98 @@
+/// How the program was started, and how the system starts it by itself.
+namespace host.system
+
+@derive(Eq, Show)
+pub struct Start {
+    /// The address of a server, for this start and the next ones.
+    server: str = ""
+    /// A `gelabber://` address that somebody opened.
+    link: str = ""
+    /// The system started it at sign-in.
+    by_system: bool = false
+    /// Draw without the graphics card, this once.
+    software: bool = false
+    unknown: str = ""
+}
+
+pub const BY_SYSTEM: str = "--autostart"
+pub const SOFTWARE: str = "--software-render"
+
+/// The longest link that is looked at.
+pub const LINK_MOST: u64 = 2048
+
+/// Reads the arguments. A link is somebody else's text, so a start by a link takes no server from them.
+pub fn Start.read(args: [str]) -> Start {
+    let s = Start {}
+    let wants = false
+    for a in args {
+        if wants {
+            s.server = a.clone()
+            wants = false
+        } else if a == BY_SYSTEM { s.by_system = true } else if a == SOFTWARE { s.software = true } else if a == "--server" { wants = true } else if a.starts_with("--server=") { s.server = a["--server=".len()..].clone() } else if a.starts_with("gelabber:") { s.link = if a.len() <= LINK_MOST && !a.contains("\n") { a.clone() } else { "gelabber:" } } else if a.starts_with("-") { s.unknown = a.clone() } else { s.server = a.clone() }
+    }
+    if !s.link.is_empty() { s.server = "" }
+    s
+}
+
+/// The Arch package puts the program here and `gelabber` into the path.
+pub const PACKAGED: str = "/opt/gelabber/gelabber"
+const AGENT: str = "io.github.till-und-scholler-ai-slop.gelabber"
+
+/// The file that makes the system start the program at sign-in. `folder` is `~/.config` or `~/Library`.
+pub fn start_file(system: app.base.System, folder: str) -> str {
+    if system is .Mac { "$folder/LaunchAgents/$AGENT.plist" } else { "$folder/autostart/gelabber.desktop" }
+}
+
+pub fn start_text(system: app.base.System, program: str) -> str {
+    if system is .Mac {
+        let p = program.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>$AGENT</string>\n<key>ProgramArguments</key><array><string>$p</string><string>$BY_SYSTEM</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n"
+    }
+    let command = "gelabber"
+    if program != PACKAGED {
+        // Escaped once for the quotes and once more for the file.
+        command = "\""
+        for c in program.chars() {
+            match c {
+                '"' | '`' | '$' => command.push("\\\\")
+                '\\' => command.push("\\\\\\")
+                '%' => command.push("%")
+                _ => {}
+            }
+            std.text.push_char(mut command, c)
+        }
+        command.push("\"")
+    }
+    "[Desktop Entry]\nType=Application\nName=Gelabber\nIcon=gelabber\nTerminal=false\nX-GNOME-Autostart-enabled=true\nExec=$command $BY_SYSTEM\n"
+}
+
+/// What the system has, also when the person switched it off in the desktop's own settings.
+pub fn starts_with(file: str) -> app.base.AutoStart needs { std.sys.Fs } {
+    let read: Option<str> = try std.sys.Fs.read_text(file)
+    let .Some(text) = read else { return .Off }
+    for l in text.lines() {
+        let l = l.trim()
+        if l == "Hidden=true" || l == "X-GNOME-Autostart-enabled=false" { return .Off }
+    }
+    .On
+}
+
+/// False when the system does not take it.
+pub fn start_with(system: app.base.System, file: str, program: str, on: bool) -> bool needs { std.sys.Fs } {
+    if !on {
+        let gone = try std.sys.Fs.remove(file)
+        return match gone {
+            .Ok(_) => true
+            .Err(why) => why.kind is .NotFound
+        }
+    }
+    let _ = try std.sys.Fs.make_dir_all(std.path.parent(file) ?? "/")
+    (try std.sys.Fs.write_atomic(file, std.bytes.of_str(start_text(system, program)))).is_ok()
+}
+
+/// An entry of a program that was moved is pointed at the one that runs.
+pub fn start_again(system: app.base.System, file: str, program: str) needs { std.sys.Fs } {
+    let text = start_text(system, program)
+    let now: Option<str> = try std.sys.Fs.read_text(file)
+    if starts_with(file) is .On && now is .Some(t) && t != text { let _ = start_with(system, file, program, true) }
+}
