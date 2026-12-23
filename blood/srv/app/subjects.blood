@@ -12,6 +12,8 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.post.tables())
     all.push(srv.links.tables())
     all.push(srv.gifs.tables())
+    all.push(srv.notify.tables())
+    all.push(srv.search.tables())
     all.push(srv.servers.invite_tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
@@ -29,6 +31,8 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
+        .Notify(c) => srv.notify.handle(mut w, who, move c)?
+        .Search(c) => srv.search.handle(mut w, who, move c)?
         .Contact(c) => srv.contact.handle(mut w, who, move c)?
         .Operator(c) => srv.operator.handle(mut w, who, move c)?
         .File(c) => srv.files.handle(mut w, who, move c)?
@@ -37,7 +41,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 }
 
 /// Reading is not limited by the number of changes.
-priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .File(.Shared { .. } | .Links { .. } | .Allowance) | .Gif(.Trending { .. } | .Search { .. } | .Kept) | .Contact(.Official) | .Operator(_) }
+priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .File(.Shared { .. } | .Links { .. } | .Allowance) | .Gif(.Trending { .. } | .Search { .. } | .Kept) | .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. }) | .Contact(.Official) | .Operator(_) }
 
 /// What a client needs for its first screen.
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -46,9 +50,16 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)
         gifs: srv.gifs.start(w)
+        notify: srv.notify.start(w, who)?
         contact: srv.contact.start(w, who)?
         operator: srv.operator.start(w, who)?
     }
+}
+
+/// What a command told, before it is kept. A subject takes what it knows and may tell more.
+priv fn hear(mut w: srv.live.World, event: model.Event) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    srv.notify.hear(mut w, event)?
+    srv.search.hear(event)?
 }
 
 /// What to do with the body of a request. None when no subject knows better.
@@ -72,6 +83,7 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.files.tick(mut w)?
     srv.links.tick(mut w)?
     srv.gifs.tick(mut w)?
+    srv.search.tick(w)?
     srv.servers.tick()?
     srv.contact.tick(mut w)?
 }

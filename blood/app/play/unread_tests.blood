@@ -1,0 +1,122 @@
+/// What is unread: in the lists, in the conversation, and on other devices.
+namespace app.play
+
+const MINUTE_MS: i64 = 60_000
+
+fn sight(mut p: Play, front: bool, newest: bool) {
+    p.tell(.Newest { newest })
+    p.tell(.Front { front })
+}
+
+/// Mira writes into a room and calls `calls`.
+fn says(mut p: Play, room: model.Id<model.Room>, who: model.Id<model.User>, text: str, calls: Option<model.Message.Calls>) {
+    let _ = p.fake.write_to(who, room, text, calls)
+    p.settle()
+}
+
+fn seen(p: Play) -> Vec<model.Notify.Command> {
+    let out: Vec<model.Notify.Command> = []
+    for c in p.fake.asked { if c is .Notify(x) && x is .Seen { .. } { out.push(x.clone()) } }
+    out
+}
+
+test "MSG-149 a channel shows a dot for messages and a number for mentions, and its server adds them up" {
+    let s = sample()
+    let (mira, rafi, plans, general) = (s.mira, s.rafi, s.plans, s.general)
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.has("pläne") && p.has("Sofa")
+    says(mut p, plans, mira, "Hallo", .None)
+    assert p.has("pläne, ungelesen") && p.has("Sofa, ungelesen")
+    says(mut p, plans, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    says(mut p, plans, mira, "Alle?", .Some(model.Message.Calls { everyone: true }))
+    assert p.has("pläne, 2 ungelesene Benachrichtigungen") && p.has("Sofa, 2 ungelesene Benachrichtigungen")
+    // Counting ends at 100, and says so.
+    for _ in 0..120 { says(mut p, plans, mira, "Rafi!", .Some(model.Message.Calls { people: [rafi] })) }
+    assert p.has("pläne, mehr als 99 ungelesene Benachrichtigungen") && p.says("99+")
+    // The room in front of the person shows nothing.
+    says(mut p, general, mira, "Hier bin ich", .None)
+    assert p.has("allgemein")
+    p.press("pläne, mehr als 99 ungelesene Benachrichtigungen")
+    assert p.has("pläne") && p.has("Sofa")
+}
+
+test "MSG-147 a room is read only while its newest message is on the screen and the window in front, and on all devices" {
+    let s = sample()
+    let (mira, general, plans) = (s.mira, s.general, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, general, mira, "Eins", .None)
+    assert seen(p).len() == 1
+    sight(mut p, false, true)
+    says(mut p, general, mira, "Zwei", .None)
+    assert seen(p).len() == 1 && p.has("allgemein, ungelesen")
+    // In front again, but scrolled up.
+    sight(mut p, true, false)
+    assert seen(p).len() == 1
+    sight(mut p, true, true)
+    assert seen(p).len() == 2 && p.has("allgemein")
+    // Another device reads another room.
+    says(mut p, plans, mira, "Drei", .None)
+    assert p.has("pläne, ungelesen")
+    let last = p.fake.messages[p.fake.messages.len() - 1].id
+    p.fake.stand(p.fake.me ?? mira, plans, last)
+    p.settle()
+    assert p.has("pläne")
+}
+
+test "what came while nobody looked stands under a line, and a bar says how many and since when" {
+    let s = sample()
+    let (mira, general) = (s.mira, s.general)
+    let p = Play.start(move s.fake, begin_wide())
+    assert !p.says("Neu")
+    sight(mut p, true, false)
+    says(mut p, general, mira, "Eins", .None)
+    p.wait(MINUTE_MS)
+    says(mut p, general, mira, "Zwei", .None)
+    assert p.says("2 neue Nachrichten seit 14:20") && p.says("Neu")
+    p.press("Als gelesen markieren")
+    assert !p.says("neue Nachrichten") && p.has("allgemein")
+}
+
+test "APP-267 the title names the unread, the room and its server" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    assert title(p) == "#allgemein · Sofa – Gelabber"
+    says(mut p, plans, mira, "Hallo", .None)
+    assert title(p) == "• #allgemein · Sofa – Gelabber"
+    for _ in 0..3 { says(mut p, plans, mira, "Rafi", .Some(model.Message.Calls { people: [rafi] })) }
+    assert title(p) == "(3) #allgemein · Sofa – Gelabber"
+    for _ in 0..100 { says(mut p, plans, mira, "Rafi", .Some(model.Message.Calls { people: [rafi] })) }
+    assert title(p) == "(99+) #allgemein · Sofa – Gelabber"
+}
+
+fn title(p: Play) -> str {
+    let out = ""
+    for x in p.fake.done { if x is .Title { text } { out = text.clone() } }
+    out
+}
+
+test "MSG-155 a room kept unread stays so until the person comes back to its end or leaves it" {
+    let s = sample()
+    let (mira, general) = (s.mira, s.general)
+    let p = Play.start(move s.fake, begin_wide())
+    p.context("Ich bin dabei")
+    p.press("Ab hier als ungelesen markieren")
+    assert p.has("allgemein, ungelesen") && p.says("Neu") && p.says("neue Nachrichten seit")
+    says(mut p, general, mira, "Noch eine", .None)
+    p.wait(10_000)
+    assert p.has("allgemein, ungelesen")
+    // Away from the end and back, but only for a moment.
+    sight(mut p, true, false)
+    sight(mut p, true, true)
+    p.wait(1000)
+    assert p.has("allgemein, ungelesen")
+    p.wait(1000)
+    assert p.has("allgemein")
+    p.context("Ich bin dabei")
+    p.press("Ab hier als ungelesen markieren")
+    p.press("pläne")
+    assert p.has("allgemein, ungelesen")
+    p.press("allgemein, ungelesen")
+    assert p.has("allgemein")
+}

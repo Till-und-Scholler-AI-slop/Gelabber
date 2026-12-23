@@ -15,6 +15,8 @@ Package {
         Dep { name: "srv.contact", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.operator", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.messages", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.notify", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.search", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.servers", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
     ]

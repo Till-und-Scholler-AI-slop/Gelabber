@@ -42,6 +42,8 @@ pub enum Command {
     Server(Server.Command)
     Invite(Invite.Command)
     Message(Message.Command)
+    Notify(Notify.Command)
+    Search(Search.Command)
     Contact(Contact.Command)
     Operator(Operator.Command)
     File(File.Command)
@@ -55,6 +57,8 @@ pub enum Reply {
     Server(Server.Reply)
     Invite(Invite.Reply)
     Message(Message.Reply)
+    Notify(Notify.Reply)
+    Search(Search.Reply)
     Contact(Contact.Reply)
     Operator(Operator.Reply)
     File(File.Reply)
@@ -66,6 +70,7 @@ pub enum Event {
     Account(Account.Event)
     Server(Server.Event)
     Message(Message.Event)
+    Notify(Notify.Event)
     Contact(Contact.Event)
     Operator(Operator.Event)
     File(File.Event)
@@ -80,6 +85,7 @@ pub struct Start {
     accounts: Account.Start
     servers: Server.Start
     gifs: Gif.Start = Gif.Start {}
+    notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
     /// None for everybody who runs nothing here.
     operator: Option<Operator.Start> = .None

@@ -1,0 +1,80 @@
+/// What is unread, as this client knows it. The server says it at the start and after every reading;
+/// between that the client counts what arrives.
+namespace app.base
+
+/// What holds for this person in a room.
+pub fn Core.rule(c: Core, room: model.Room) -> notice.Rule { c.notice.rule(room, c.now_ms) }
+
+/// Whether this message calls the person at the screen.
+pub fn Core.is_called(c: Core, m: model.Message) -> bool {
+    let .Some(calls) = m.calls else { return false }
+    let .Some(room) = c.room_at(m.room) else { return false }
+    m.author != c.me && notice.calls_them(calls, c.me, c.my_roles(room.server), c.rule(room).no_everyone)
+}
+
+fn Core.my_roles(c: Core, server: Option<model.Id<model.Server>>) -> Vec<model.Id<model.Role>> {
+    let .Some(id) = server else { return [] }
+    match c.member(id, c.me) { .Some(m) => m.roles, .None => [] }
+}
+
+/// What the entry of a room shows. Nothing for the one that is being read.
+pub fn Core.badge(c: Core, room: model.Room) -> notice.Badge {
+    if c.unread.get_view(room.id) is .Some(u) && !(c.room == .Some(room.id) && c.is_reading()) { c.rule(room).badge(u) } else { notice.Badge {} }
+}
+
+/// Whether the newest messages of the open room are in front of the person.
+pub fn Core.is_reading(c: Core) -> bool { c.front && c.newest && !c.held && !c.place.is_settings() && (!(c.shape is .Phone) || c.level() is .Page) }
+
+/// All badges of the rooms of a server; without one, of the direct conversations.
+pub fn Core.server_badge(c: Core, server: Option<model.Id<model.Server>>) -> notice.Badge {
+    let sum = notice.Badge {}
+    for r in c.rooms { if r.server == server { sum = sum.plus(c.badge(r)) } }
+    sum
+}
+
+/// What the title of the window, the icon and the tray count.
+pub fn Core.total_badge(c: Core) -> notice.Badge {
+    let sum = notice.Badge {}
+    for r in c.rooms { sum = sum.plus(c.badge(r)) }
+    sum
+}
+
+fn Core.note_unread(mut c: Core, u: model.Unread) { if u.count > 0 { c.unread.insert(u.room, u.clone()) } else { let _ = c.unread.remove(u.room) } }
+
+/// What an event changes about it.
+fn Core.count(mut c: Core, e: model.Event) {
+    match e {
+        .Notify(.Unread(u)) => c.note_unread(u)
+        .Notify(.Chosen(choice)) => c.notice.put(choice)
+        .Notify(.Usual(u)) => c.notice.put_usual(u)
+        .Notify(.Prefs(p)) => c.notice.prefs = p
+        .Message(.New { message: m, .. }) => {
+            // Whoever writes has read; the server says so to all their devices.
+            if m.author == c.me { return }
+            let u = c.unread.remove(m.room) ?? model.Unread { room: m.room, upto: model.Id<model.Message> { n: m.id.n - 1 }, since_ms: m.made_ms }
+            u.count = std.num.min(u.count + 1, model.UNREAD_MOST)
+            if c.is_called(m) { u.calls += 1 }
+            c.unread.insert(m.room, move u)
+        }
+        .Server(.RoomGone(id)) => { let _ = c.unread.remove(id) }
+        // It may have been one of the unread ones. The server knows.
+        .Message(.Deleted { room, id } | .Edited(model.Message { room, id, .. })) => {
+            if c.unread.get_view(room) is .Some(u) && id.n > u.upto.n { c.ask(.Notify(.Count { room })) }
+        }
+        _ => {}
+    }
+}
+
+/// Makes a message and all after it new again. The open room then stays unread until the person leaves it.
+pub fn Core.keep_unread(mut c: Core, id: model.Id<model.Message>) {
+    c.held = true
+    c.line = .Some(model.Id<model.Message> { n: id.n - 1 })
+    c.ask(.Notify(.Unread { id }))
+}
+
+/// Marks as read. `app.notify` offers to undo it.
+pub fn Core.mark_read(mut c: Core, move area: model.Notify.Area) {
+    c.held = false
+    c.line = .None
+    c.ask(.Notify(.ReadAll(move area)))
+}
