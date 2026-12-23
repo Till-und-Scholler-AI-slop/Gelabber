@@ -25,6 +25,7 @@ pub struct Settings {
     fixed: Vec<model.Operator.Fixed> = []
     /// `Name <address>`
     mail_from: str = "Gelabber <noreply@localhost>"
+    accounts: Rules = Rules {}
 }
 
 /// Who asks. `sign_in` is one device or browser of a person.
@@ -132,6 +133,10 @@ pub fn World.tell_now(mut w: World, move audience: Audience, move event: model.E
 
 /// The result of the job this command or request waited for, once.
 pub fn World.job_done(mut w: World) -> Option<jobs.Done> { std.mem.replace(mut w.done, .None) }
+
+/// Whether an answer from another server is there. A command that needs two jobs sees by this that the
+/// first one is behind it.
+pub fn World.has_fetched(w: World) -> bool { w.done is .Some(.Told(_)) }
 
 /// Runs a command, a request or a clean-up as one: in the database, in memory and in what others
 /// hear, all of it happens or nothing.

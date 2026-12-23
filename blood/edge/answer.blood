@@ -26,6 +26,13 @@ priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs, std
             if !e.peers[i].head_only { e.peers[i].tx.push_str(body) }
             e.peers[i].mode = next_mode(e.peers[i])
         }
+        .Go { to } => {
+            start(mut e, i, 303)
+            field(mut e.peers[i].tx, "Location", to)
+            field(mut e.peers[i].tx, "Cache-Control", "no-store")
+            finish(mut e, i, 0)
+            e.peers[i].mode = next_mode(e.peers[i])
+        }
         .File { file: f, path } => file(mut e, i, f, path)
         .Page(p) => text_page(mut e, i, p)
         // `srv.app` waits for jobs itself.
@@ -36,7 +43,7 @@ priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs, std
 /// The browser keeps the cookie for a year; the server decides how long it is worth something.
 priv fn cookie_of(s: srv.live.Settings, token: str) -> str {
     let age: u64 = if token.is_empty() { 0 } else { 31_536_000 }
-    let secure = if s.is_local() { "" } else { "; Secure" }
+    let secure = if s.public.starts_with("https://") { "; Secure" } else { "" }
     "sid=$token; Path=/; Max-Age=$age; HttpOnly; SameSite=Lax$secure"
 }
 

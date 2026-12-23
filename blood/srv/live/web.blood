@@ -25,6 +25,8 @@ pub struct Request {
     agent: str = ""
     /// The languages the browser asks for, the first one first.
     languages: str = ""
+    /// The proxy in front of us got it without encryption.
+    open: bool = false
 }
 
 /// What to do with a body, decided from the head alone. So nobody sends a large file in vain.
@@ -39,6 +41,8 @@ pub enum Response {
     /// `cookie` replaces the session cookie; an empty one ends it.
     /// `wait_ms` says when to ask again after a limit.
     Json { status: u16, body: str, cookie: Option<str> = .None, wait_ms: u64 = 0 }
+    /// Sends the browser to another page.
+    Go { to: str }
     /// `path` is where its bytes lie, and `file.id` names them for ever.
     File { file: model.File, path: str }
     Page(Page)
@@ -117,6 +121,9 @@ pub fn status_of(r: model.Refusal) -> u16 {
         .Bad { .. } => 422
         .TooOften { .. } | .File(.UsedUp { .. }) => 429
         .File(_) => 422
+        .Account(.Old | .Ended(_) | .InviteBad) => 410
+        .Account(.Owner { .. } | .LastWay | .Full | .SameAddress | .Elsewhere) => 409
+        .Account(_) => 403
         .Broken => 500
     }
 }

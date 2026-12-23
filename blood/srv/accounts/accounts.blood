@@ -1,4 +1,6 @@
-/// Accounts, their passwords and the devices that are signed in.
+/// Accounts, their passwords and second factors, and the devices that are signed in.
+///
+/// `door.blood` is what people ask before they are signed in, `security.blood` what they change afterwards.
 namespace srv.accounts
 
 pub fn tables() -> store.Tables {
@@ -14,36 +16,140 @@ pub fn tables() -> store.Tables {
             CREATE INDEX sign_ins_user ON sign_ins(user);
             CREATE INDEX sign_ins_seen ON sign_ins(seen_ms);
             """
+            """
+            ALTER TABLE accounts ADD COLUMN made_ms INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE accounts ADD COLUMN confirmed_ms INTEGER;
+            ALTER TABLE accounts ADD COLUMN adult_ms INTEGER;
+            ALTER TABLE accounts ADD COLUMN terms_ms INTEGER;
+            ALTER TABLE accounts ADD COLUMN second TEXT NOT NULL DEFAULT '';
+            ALTER TABLE accounts ADD COLUMN second_new TEXT NOT NULL DEFAULT '';
+            ALTER TABLE accounts ADD COLUMN second_ms INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE accounts ADD COLUMN second_step INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE accounts ADD COLUMN away TEXT NOT NULL DEFAULT '';
+            ALTER TABLE accounts ADD COLUMN gone_ms INTEGER;
+            ALTER TABLE accounts ADD COLUMN keep INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE accounts ADD COLUMN barred INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE accounts ADD COLUMN barred_why TEXT NOT NULL DEFAULT '';
+            ALTER TABLE accounts ADD COLUMN barred_until_ms INTEGER;
+            CREATE INDEX accounts_gone ON accounts(gone_ms);
+            ALTER TABLE sign_ins ADD COLUMN program TEXT NOT NULL DEFAULT 'Other';
+            ALTER TABLE sign_ins ADD COLUMN system TEXT NOT NULL DEFAULT 'Other';
+            ALTER TABLE sign_ins ADD COLUMN version TEXT NOT NULL DEFAULT '';
+            ALTER TABLE sign_ins ADD COLUMN ended_ms INTEGER;
+            ALTER TABLE sign_ins ADD COLUMN ended TEXT NOT NULL DEFAULT '';
+            CREATE INDEX sign_ins_ended ON sign_ins(ended_ms);
+            CREATE TABLE waiting(
+                id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, password TEXT NOT NULL, language TEXT NOT NULL, name TEXT NOT NULL, username TEXT NOT NULL,
+                invite TEXT NOT NULL, adult_ms INTEGER, terms_ms INTEGER, made_ms INTEGER NOT NULL
+            );
+            CREATE INDEX waiting_made ON waiting(made_ms);
+            CREATE TABLE links(
+                id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, user INTEGER REFERENCES people(id) ON DELETE CASCADE,
+                waiting INTEGER REFERENCES waiting(id) ON DELETE CASCADE, email TEXT NOT NULL, until_ms INTEGER NOT NULL
+            );
+            CREATE INDEX links_user ON links(user);
+            CREATE INDEX links_waiting ON links(waiting);
+            CREATE INDEX links_until ON links(until_ms);
+            CREATE TABLE halves(
+                id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, until_ms INTEGER NOT NULL
+            );
+            CREATE INDEX halves_user ON halves(user);
+            CREATE INDEX halves_until ON halves(until_ms);
+            CREATE TABLE spare_codes(id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, hash TEXT NOT NULL);
+            CREATE INDEX spare_codes_user ON spare_codes(user);
+            CREATE TABLE new_devices(
+                id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, wait TEXT NOT NULL UNIQUE, program TEXT NOT NULL, system TEXT NOT NULL, version TEXT NOT NULL,
+                made_ms INTEGER NOT NULL, until_ms INTEGER NOT NULL, user INTEGER REFERENCES people(id) ON DELETE CASCADE
+            );
+            CREATE INDEX new_devices_user ON new_devices(user);
+            CREATE INDEX new_devices_until ON new_devices(until_ms);
+            CREATE TABLE kinds(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, program TEXT NOT NULL, system TEXT NOT NULL, first_ms INTEGER NOT NULL, seen_ms INTEGER NOT NULL,
+                PRIMARY KEY(user, program, system)
+            ) WITHOUT ROWID;
+            CREATE TABLE homes(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, network TEXT NOT NULL, seen_ms INTEGER NOT NULL, PRIMARY KEY(user, network)
+            ) WITHOUT ROWID;
+            CREATE TABLE invitations(
+                id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, email TEXT NOT NULL, note TEXT NOT NULL, made_by INTEGER REFERENCES people(id) ON DELETE SET NULL,
+                made_ms INTEGER NOT NULL, until_ms INTEGER, revoked_ms INTEGER, used_ms INTEGER, used_by INTEGER REFERENCES people(id) ON DELETE SET NULL
+            );
+            CREATE INDEX invitations_used_by ON invitations(used_by);
+            CREATE INDEX invitations_made_by ON invitations(made_by);
+            """
+            """
+            CREATE TABLE asks(
+                id INTEGER PRIMARY KEY, kind TEXT NOT NULL, mine TEXT NOT NULL UNIQUE, theirs TEXT UNIQUE, user INTEGER REFERENCES people(id) ON DELETE CASCADE,
+                data TEXT NOT NULL, until_ms INTEGER NOT NULL
+            );
+            CREATE INDEX asks_user ON asks(user);
+            CREATE INDEX asks_until ON asks(until_ms);
+            CREATE TABLE passkeys(
+                id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, key TEXT NOT NULL UNIQUE, public TEXT NOT NULL, count INTEGER NOT NULL,
+                name TEXT NOT NULL, made_ms INTEGER NOT NULL, used_ms INTEGER
+            );
+            CREATE INDEX passkeys_user ON passkeys(user);
+            CREATE TABLE identities(
+                id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, provider TEXT NOT NULL, subject TEXT NOT NULL, email TEXT NOT NULL,
+                made_ms INTEGER NOT NULL, UNIQUE(provider, subject), UNIQUE(user, provider)
+            );
+            ALTER TABLE sign_ins ADD COLUMN proved_ms INTEGER NOT NULL DEFAULT 0;
+            """
         ]
     }
 }
 
-/// How often the use of a sign-in is written down.
-priv const SEEN_EVERY_MS: i64 = 3_600_000
+/// What the account of a person says about itself.
+@derive(sql.Row)
+priv struct Holder {
+    user: model.Id<model.User>
+    email: str
+    /// Empty when the person signs in some other way.
+    password: str
+    language: str
+    made_ms: i64
+    /// When somebody showed that the address is theirs.
+    confirmed_ms: Option<i64>
+    /// The sealed secret of the second factor. Empty: there is none.
+    second: str
+    /// The same before its first right code.
+    second_new: str
+    second_ms: i64
+    /// The step of the last code that was used, so that each works once.
+    second_step: i64
+    /// Empty, `resting` or `leaving`.
+    away: str
+    gone_ms: Option<i64>
+    keep: bool
+    barred: bool
+    barred_why: str
+    barred_until_ms: Option<i64>
+}
 
-pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Account.Command) -> srv.live.Answer needs { sql.Db, std.sys.Random } fails { sql.Error, model.Refusal } {
-    match cmd {
-        .Rename { name } => {
-            model.check_line(.Name, name, model.PERSON_NAME_MOST)?
-            let .Some(old) = w.people.get_cloned(who.user) else { fail .Missing }
-            let me = model.User { name: name.trim().clone(), ..old }
-            w.put_person(me)?
-            w.tell(.Near(who.user), .Account(.Changed(me)))
-            .Yes(.Done)
-        }
-        .ChangePassword { old, new } => {
-            model.Account.check_password(new)?
-            let stored = sql"SELECT password FROM accounts WHERE user = ${who.user}".scalar<str>()?
-            if w.job_done() is .Some(.Rehashed { stored: compared, hash }) && compared == stored {
-                let .Some(h) = hash else { fail .Bad { field: .Password, why: .Wrong } }
-                let _ = sql"UPDATE accounts SET password = $h WHERE user = ${who.user}".exec()?
-                let others = store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE user = ${who.user} AND id <> ${who.sign_in}")?
-                for id in others { end(mut w, id)? }
-                return .Yes(.Done)
-            }
-            .Later(.Rehash { old: old.clone(), stored, new: new.clone(), salt: srv.live.random(16) })
-        }
-    }
+priv fn account(user: model.Id<model.User>) -> Option<Holder> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT user, email, password, language, made_ms, confirmed_ms, second, second_new, second_ms, second_step, away, gone_ms, keep, barred, barred_why, barred_until_ms FROM accounts WHERE user = $user".query_opt<Holder>()?
+}
+
+priv fn account_at(email: str) -> Option<Holder> needs { sql.Db } fails { sql.Error } {
+    let user = sql"SELECT user FROM accounts WHERE email = $email".scalar_opt<i64>()?
+    let .Some(n) = user else { return .None }
+    account(model.Id<model.User> { n })?
+}
+
+/// Why this account cannot sign in, if it cannot.
+priv fn shut(a: Holder, now: i64) -> Option<model.Refusal> {
+    if !a.barred || (a.barred_until_ms is .Some(end) && end <= now) { return .None }
+    .Some(.Disabled { reason: a.barred_why.clone(), until_ms: a.barred_until_ms })
+}
+
+/// Shuts an account out, or changes why and for how long. `until_ms` is absent when there is no end.
+pub fn bar(mut w: srv.live.World, user: model.Id<model.User>, why: str, until_ms: Option<i64>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"UPDATE accounts SET barred = 1, barred_why = $why, barred_until_ms = $until_ms WHERE user = $user".exec()?
+    end_all(mut w, user, .None, .Disabled)?
+}
+
+pub fn unbar(user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE accounts SET barred = 0, barred_why = '', barred_until_ms = NULL WHERE user = $user".exec()?
 }
 
 /// The part of the first picture that shows people.
@@ -53,39 +159,24 @@ pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Account.Start {
     model.Account.Start { me: who.user, people: w.people_of(ids) }
 }
 
-/// Who a session cookie stands for. Using it keeps it alive.
-pub fn who(w: srv.live.World, token: str) -> Option<srv.live.Actor> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    if token.is_empty() { return .None }
-    let now = srv.live.now_ms()
-    let got = sql"SELECT id, user, seen_ms FROM sign_ins WHERE token = ${stamp(token)}".query_opt<SignedIn>()?
-    let .Some(s) = got else { return .None }
-    if now - s.seen_ms > w.settings.idle_ms { return .None }
-    if now - s.seen_ms > SEEN_EVERY_MS { note_use(s.id, now)? }
-    .Some(srv.live.Actor { user: s.user, sign_in: s.id })
+/// A secret as the database keeps it: whoever reads the file cannot use it.
+priv fn stamp(secret: str) -> str { std.enc.hex_32(std.crypto.sha256(secret)) }
+
+/// Refuses passwords that everybody tries first.
+priv fn check_new_password(s: str) fails { model.Refusal } {
+    model.Account.check_password(s)?
+    let low = std.text.lower(s)
+    if low.contains(" ") || low.contains("\n") { return }
+    if COMMON.contains(" $low ") || COMMON.contains(" $low\n") || COMMON.contains("\n$low ") { fail .Bad { field: .Password, why: .Common } }
 }
 
-@derive(sql.Row)
-priv struct SignedIn { id: model.Id<model.Account.SignIn>, user: model.Id<model.User>, seen_ms: i64 }
-
-/// The database holds no token that would open an account to whoever reads the file.
-priv fn stamp(token: str) -> str { std.enc.hex_32(std.crypto.sha256(token)) }
-
-priv fn note_use(id: model.Id<model.Account.SignIn>, now: i64) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"UPDATE sign_ins SET seen_ms = $now WHERE id = $id".exec()?
-}
-
-priv fn end(mut w: srv.live.World, id: model.Id<model.Account.SignIn>) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"DELETE FROM sign_ins WHERE id = $id".exec()?
-    w.end_sign_in(id)
-}
-
-/// An open connection is use. Everything unused for too long goes.
+/// Once a minute: ends what ran out and forgets what nobody can need any more.
 pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let now = srv.live.now_ms()
-    for id in w.connected() {
-        let _ = sql"UPDATE sign_ins SET seen_ms = $now WHERE id = $id AND seen_ms < ${now - SEEN_EVERY_MS}".exec()?
-    }
-    for id in store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE seen_ms < ${now - w.settings.idle_ms}")? {
-        let _ = sql"DELETE FROM sign_ins WHERE id = $id".exec()?
-    }
+    tick_sign_ins(mut w, now)?
+    for id in store.ids<Link>(sql"SELECT id FROM links WHERE until_ms < $now")? { drop_link(id)? }
+    for id in store.ids<Step>(sql"SELECT id FROM halves WHERE until_ms < $now")? { let _ = sql"DELETE FROM halves WHERE id = $id".exec()? }
+    for id in store.ids<Newcomer>(sql"SELECT id FROM new_devices WHERE until_ms < ${now - srv.live.HOUR_MS}")? { let _ = sql"DELETE FROM new_devices WHERE id = $id".exec()? }
+    for id in store.ids<Open>(sql"SELECT id FROM asks WHERE until_ms < $now")? { let _ = sql"DELETE FROM asks WHERE id = $id".exec()? }
+    for id in store.ids<Waiting>(sql"SELECT id FROM waiting WHERE made_ms < ${now - 30 * srv.live.DAY_MS}")? { let _ = sql"DELETE FROM waiting WHERE id = $id".exec()? }
 }

@@ -1,0 +1,39 @@
+namespace lang
+
+fn account(l: model.Language, no: model.Account.No) -> str {
+    let t = match no {
+        .Unconfirmed => Text { de: "Deine E-Mail-Adresse ist noch nicht bestätigt. Wir haben dir einen neuen Link geschickt.", en: "Your email address is not confirmed yet. We sent you a new link." }
+        .InviteNeeded => Text { de: "Für ein Konto brauchst du hier eine Einladung.", en: "You need an invitation to create an account here." }
+        .InviteBad => Text { de: "Diese Einladung gilt nicht oder nicht mehr.", en: "This invitation is not valid, or no longer valid." }
+        .TooYoung => Text { de: "Bestätige, dass du alt genug bist.", en: "Confirm that you are old enough." }
+        .Old => Text { de: "Das ist abgelaufen oder wurde schon benutzt. Fang noch einmal an.", en: "This has expired or was already used. Start again." }
+        .Ended(why) => ended(why)
+        .CodeNeeded => Text { de: "Gib einen Code aus deiner Authenticator-App oder einen Wiederherstellungscode ein.", en: "Enter a code from your authenticator app or a recovery code." }
+        .Recent => Text { de: "Dafür musst du dich gerade erst angemeldet haben. Melde dich neu an.", en: "For this you must have signed in just now. Sign in again." }
+        .LastWay => Text { de: "Das ist dein einziger Weg, dich anzumelden. Lege vorher ein Passwort fest.", en: "This is your only way to sign in. Set a password first." }
+        .Owner { .. } => Text { de: "Dir gehören noch Server. Übergib oder lösche sie vorher.", en: "You still own servers. Hand them over or delete them first." }
+        .Full => Text { de: "Hier sind schon fünf Konten angemeldet. Melde vorher eins ab.", en: "Five accounts are already signed in here. Sign one out first." }
+        .SameAddress => Text { de: "Das ist schon deine Adresse.", en: "This is already your address." }
+        .NoMail => Text { de: "Dieser Server verschickt keine Mails. Wende dich an die Person, die ihn betreibt.", en: "This server sends no email. Ask the person who runs it." }
+        .Passkey => Text { de: "Dieser Passkey passt hier nicht. Nimm einen anderen oder melde dich mit dem Passwort an.", en: "This passkey does not fit here. Take another one, or sign in with your password." }
+        .Provider => Text { de: "Die Anmeldung beim Anbieter hat nicht geklappt. Versuch es noch einmal.", en: "Signing in at the provider did not work. Try again." }
+        .Cancelled => Text { de: "Du hast die Anmeldung beim Anbieter abgebrochen.", en: "You cancelled the sign-in at the provider." }
+        .Unvouched => Text { de: "Deine E-Mail-Adresse ist beim Anbieter nicht bestätigt. Bestätige sie dort und versuch es noch einmal.", en: "Your email address is not confirmed at the provider. Confirm it there and try again." }
+        .Elsewhere => Text { de: "Dieses Konto beim Anbieter gehört schon zu einem anderen Konto hier.", en: "That account at the provider already belongs to another account here." }
+        .Unproven => Text { de: "Zu dieser Adresse gibt es ein Konto, aber sie ist nicht bestätigt. Melde dich mit dem Passwort an oder setze ein neues.", en: "There is an account with this address, but the address is not confirmed. Sign in with the password or set a new one." }
+        .Open => Text { de: "Die Verbindung ist nicht verschlüsselt. Öffne die Adresse mit https.", en: "The connection is not encrypted. Open the address with https." }
+    }
+    t.to(l)
+}
+
+/// Why somebody is signed out.
+pub fn ended(why: model.Account.End) -> Text {
+    match why {
+        .Unused => Text { de: "Deine Anmeldung ist abgelaufen.", en: "Your sign-in has expired." }
+        .SignedOut => Text { de: "Du wurdest auf einem anderen Gerät abgemeldet.", en: "You were signed out from another device." }
+        .Password => Text { de: "Dein Passwort wurde geändert. Melde dich mit dem neuen an.", en: "Your password was changed. Sign in with the new one." }
+        .Disabled => Text { de: "Dieses Konto ist gesperrt.", en: "This account is disabled." }
+        .Deleted => Text { de: "Dein Konto wird gelöscht. Melde dich an, wenn du es behalten willst.", en: "Your account will be deleted. Sign in if you want to keep it." }
+        .Resting => Text { de: "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.", en: "Your account is deactivated. Sign in to restore it." }
+    }
+}

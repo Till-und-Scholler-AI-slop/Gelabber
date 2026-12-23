@@ -3,9 +3,12 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 11] = [
+pub const NAMES: [str; 23] = [
     "GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_PROXIES", "GELABBER_LOG", "GELABBER_OPERATORS"
-    "GELABBER_MAIL", "GELABBER_MAIL_FROM", "GELABBER_BACKUPS", "GELABBER_BACKUPS_KEEP"
+    "GELABBER_MAIL", "GELABBER_MAIL_FROM", "GELABBER_REGISTRATION", "GELABBER_LEAST_AGE", "GELABBER_SECRET", "GELABBER_PLAIN_HTTP"
+    "GELABBER_WRONG_PASSWORDS", "GELABBER_WRONG_PASSWORDS_ALL", "GELABBER_SIGN_IN_HOURS", "GELABBER_SIGN_IN_ENDS_HOURS", "GELABBER_DELETE_DAYS"
+    "GELABBER_GOOGLE_CLIENT", "GELABBER_GOOGLE_SECRET", "GELABBER_GOOGLE_ISSUER"
+    "GELABBER_BACKUPS", "GELABBER_BACKUPS_KEEP"
 ]
 
 pub struct Settings {
@@ -39,7 +42,8 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     if url.ends_with("/") { url = url[..url.len() - 1].clone() }
     // Browsers send the cookie of a session only over HTTPS, except to one's own computer.
     let live = srv.live.Settings { public: url.clone(), files: "$data/files", legal: "$data/legal" }
-    if !live.is_local() && !(url.starts_with("https://") && is_host(url[8..])) {
+    let plain = may_be_plain(vars)? && url.starts_with("http://") && is_host(url[7..])
+    if !live.is_local() && !plain && !(url.starts_with("https://") && is_host(url[8..])) {
         fail Wrong { name: "GELABBER_PUBLIC", advice: "write the address people type, such as https://chat.example.org; plain http works only for localhost" }
     }
     // `none` and not an empty value, which counts as not set.
@@ -54,7 +58,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let log = srv.live.Level.read(of(vars, "GELABBER_LOG") ?? "info") ?? fail Wrong { name: "GELABBER_LOG", advice: "write error, warn, info or debug" }
     let operators: Vec<str> = []
     for part in (of(vars, "GELABBER_OPERATORS") ?? "").split(",") {
-        let one = model.Account.plain_email(part)
+        let one = srv.live.plain_email(part)
         if one.is_empty() { continue }
         model.Account.check_email(one) catch { _ => fail Wrong { name: "GELABBER_OPERATORS", advice: "list the addresses of the operators' accounts with commas; ${std.json.encode(one)} is none" } }
         operators.push(one)
@@ -80,11 +84,12 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
             "GELABBER_MAIL" => plain_office(mail)
             "GELABBER_BACKUPS" => of(vars, name) ?? ""
             "GELABBER_BACKUPS_KEEP" => "$keep"
-            _ => mail_from.clone()
+            "GELABBER_MAIL_FROM" => mail_from.clone()
+            _ => account_value(vars, name)
         }
-        fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_) })
+        fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_), hidden: name.ends_with("SECRET") })
     }
-    Settings { address: at, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, fixed, ..live } }
+    Settings { address: at, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, fixed, accounts: rules(vars)?, idle_ms: idle_ms(vars)?, ..live } }
 }
 
 /// Where mail goes, without the name and the password.
