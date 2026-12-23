@@ -27,6 +27,8 @@ export class Call {
     c.shared = {};
     c.settings = null;
     c.voice = {};
+    c.background = "Off";
+    c.veil = null;
     c.waiting = [];
     c.closed = new Promise((r) => (c.finished = r));
     c.worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
@@ -103,9 +105,39 @@ export class Call {
 
   // ---- pictures ----
 
-  async shareCamera({ device = "", width = 1280, height = 720, fps = 30 } = {}) {
+  // With a background other than "Off" (model.Picture.Background) nothing of the room leaves the page.
+  // An effect that cannot go on ends the camera, and says why as Trouble of the part "background".
+  async shareCamera({ device = "", width = 1280, height = 720, fps = 30, background = this.background } = {}) {
+    this.background = background;
     const stream = await navigator.mediaDevices.getUserMedia(this.asks.constraints("camera", { device, width, height, fps }));
-    this.share("Camera", stream, fps);
+    this.share("Camera", stream, fps, background);
+  }
+
+  // Another background, also while the camera is on.
+  behind(background) {
+    const old = this.background;
+    this.background = background;
+    const stream = this.shared.Camera;
+    if (!stream || old === background) return;
+    if (this.veil && background !== "Off") return this.veil.postMessage(["Choose", { effect: background }]);
+    const fresh = new MediaStream(stream.getTracks().map((t) => t.clone()));
+    this.share("Camera", fresh, this.fps, background);
+  }
+
+  // The thread that puts something else behind the person, and where pictures go from then on.
+  hide(effect) {
+    const { port1, port2 } = new MessageChannel();
+    const veil = (this.veil = new Worker(new URL("./veil-worker.js", import.meta.url), { type: "module" }));
+    const over = (why) => {
+      if (this.veil !== veil) return;
+      this.stopSharing("Camera");
+      this.onEvent("Trouble", { what: "background", why });
+    };
+    veil.onmessage = ({ data: [, { why }] }) => over(why);
+    veil.onerror = () => over("Broken");
+    compiled().then((module) => veil.postMessage(["Start", { module, effect, port: port1 }], [port1]));
+    this.send("Pictures", { source: "Camera", port: port2 }, [port2]);
+    return (name, fields, move) => veil.postMessage([name, fields], move);
   }
 
   async shareScreen({ width = 1920, height = 1080, fps = 30, sound = true } = {}) {
@@ -114,37 +146,42 @@ export class Call {
     this.sound?.live(stream);
   }
 
-  share(source, stream, fps) {
+  share(source, stream, fps, background = "Off") {
     if (!this.worker) return void stream.getTracks().forEach((t) => t.stop());
     this.dark(source);
     this.shared[source] = stream;
+    if (source === "Camera") this.fps = fps;
+    const hidden = background !== "Off";
+    // The effect draws no more than that.
+    if (hidden) fps = Math.min(fps, 30);
+    const to = hidden ? this.hide(background) : (...what) => this.send(...what);
     const track = stream.getVideoTracks()[0];
     const { width, height } = track.getSettings();
     // The person can also stop it in the browser's own bar.
     track.onended = () => this.stopSharing(source);
     if ("MediaStreamTrackProcessor" in window) {
       const { readable } = new MediaStreamTrackProcessor({ track });
-      this.send("Pictures", { source, stream: readable }, [readable]);
+      to("Pictures", { source, stream: readable }, [readable]);
     } else {
       try {
         const copy = track.clone();
-        this.send("Pictures", { source, track: copy }, [copy]);
+        to("Pictures", { source, track: copy }, [copy]);
       } catch {
-        this.send("Pictures", { source });
-        this.read(source, track);
+        if (!hidden) this.send("Pictures", { source });
+        this.read(source, track, to);
       }
     }
     this.wish({ Share: { source, width, height, fps, sound: source === "Live" && stream.getAudioTracks().length > 0 } });
   }
 
   // Firefox has no MediaStreamTrackProcessor: a video element shows the track, and each picture is copied.
-  async read(source, track) {
+  async read(source, track, to) {
     const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, srcObject: new MediaStream([track]) });
     await video.play();
     const next = () => {
       if (track.readyState !== "live" || !this.worker) return void (video.srcObject = null);
       const frame = new VideoFrame(video);
-      this.send("Frame", { source, frame }, [frame]);
+      to("Frame", { source, frame }, [frame]);
       video.requestVideoFrameCallback(next);
     };
     video.requestVideoFrameCallback(next);
@@ -164,6 +201,7 @@ export class Call {
   dark(source) {
     for (const t of this.shared[source]?.getTracks() ?? []) { t.onended = null; t.stop(); }
     delete this.shared[source];
+    if (source === "Camera") { this.veil?.terminate(); this.veil = null; }
   }
 
   // Shows a picture of somebody in `canvas`, in the size "Small" or "Large"; "Off" ends it. A canvas
@@ -186,7 +224,7 @@ export class Call {
     if (this.sound && JSON.stringify(this.processing()) !== old) this.openSound(this.settings);
   }
   // `settings` is model.Picture.Settings.
-  look(settings) { this.wish({ Look: { settings } }); }
+  look(settings) { this.wish({ Look: { settings } }); this.behind(settings.background ?? "Off"); }
   talk(down) { this.wish({ Talk: { down } }); }
   place(places) { this.wish({ Place: { places } }); }
   retryFilter() { this.wish("RetryFilter"); }

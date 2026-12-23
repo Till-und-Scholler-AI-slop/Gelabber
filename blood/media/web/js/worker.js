@@ -189,9 +189,15 @@ const HEAR = {
   },
   // A camera or screen: as a stream of frames, as a track (Safari has the processor only here), or
   // frame by frame from the page.
-  Pictures({ source, stream, track }) {
+  // Pictures that an effect has drawn come through `port`.
+  Pictures({ source, stream, track, port }) {
     drop(source);
     const s = (sources[source] = new Source());
+    if (port) {
+      s.stop = () => port.close();
+      port.onmessage = ({ data }) => (sources[source] === s ? pictures(source, data) : data.close());
+      return;
+    }
     const frames = stream ?? (track && new MediaStreamTrackProcessor({ track }).readable);
     if (!frames) return;
     const reader = frames.getReader();

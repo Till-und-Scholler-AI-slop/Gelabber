@@ -101,7 +101,7 @@ test "VOX-081 the blur leaves nothing of the room to recognise and keeps the per
     }
 }
 
-test "VOX-079 a built-in picture stands behind the person, whatever the room looks like" {
+test "a built-in picture stands behind the person, whatever the room looks like" {
     provide { std.sys.Host } {
         for effect in [model.Picture.Background.Dusk, .Sea, .Forest, .Sand] {
             let corners: Vec<u8> = []

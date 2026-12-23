@@ -1,0 +1,74 @@
+/// Decides when the pictures of a camera with an effect may go out, and when the effect has to end. An
+/// effect that ends takes the camera with it: the room never shows because something went wrong.
+namespace veil
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Over {
+    /// This device needs too long for each picture.
+    Slow
+    /// The first picture did not come.
+    Late
+    /// It cannot work with the pictures of this camera, or its model is missing.
+    Broken
+}
+
+const START_WITHIN: i64 = 20_000_000
+const MOST_PER_PICTURE: i64 = 40_000
+const JUDGED_OVER: i64 = 5_000_000
+/// At most 30 pictures a second, with room for a camera that is not quite even.
+const APART: i64 = 1_000_000 / 30 - 5_000
+
+pub struct Watch {
+    priv opened: i64
+    priv began: Option<i64> = .None
+    priv last: Option<i64> = .None
+    priv finished: bool = false
+    priv since: i64 = 0
+    priv worked: i64 = 0
+    priv pictures: i64 = 0
+    priv over: Option<Over> = .None
+}
+
+pub fn Watch.open(now_us: i64) -> Watch { Watch { opened: now_us } }
+
+/// Whether the picture that is here now should be worked on. `done` or `fails` has to follow.
+pub fn Watch.takes(mut w: Watch, now_us: i64) -> bool {
+    if w.over.is_some() || w.began.is_some() { return false }
+    if w.last is .Some(at) && now_us < at + APART { return false }
+    w.began = .Some(now_us)
+    w.last = .Some(now_us)
+    true
+}
+
+/// The picture is finished. Only when this answers true it may go out.
+pub fn Watch.done(mut w: Watch, now_us: i64) -> bool {
+    let .Some(began) = std.mem.replace(mut w.began, .None) else { return false }
+    if w.over.is_some() { return false }
+    // The first one also draws what is only drawn once.
+    if !w.finished {
+        w.finished = true
+        w.since = now_us
+        return true
+    }
+    w.worked += now_us - began
+    w.pictures += 1
+    if now_us >= w.since + JUDGED_OVER {
+        if w.worked > w.pictures * MOST_PER_PICTURE { w.over = .Some(.Slow) }
+        w.since = now_us
+        w.worked = 0
+        w.pictures = 0
+    }
+    w.over.is_none()
+}
+
+pub fn Watch.fails(mut w: Watch) {
+    w.began = .None
+    if w.over.is_none() { w.over = .Some(.Broken) }
+}
+
+/// Why it is over. Asked again and again, because a device that hangs says nothing.
+pub fn Watch.over(mut w: Watch, now_us: i64) -> Option<Over> {
+    if w.over.is_none() && !w.finished && now_us >= w.opened + START_WITHIN { w.over = .Some(.Late) }
+    if w.over.is_none() && w.began is .Some(at) && w.finished && now_us >= at + JUDGED_OVER { w.over = .Some(.Slow) }
+    w.over
+}

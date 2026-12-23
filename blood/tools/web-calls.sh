@@ -11,4 +11,5 @@ BLOOD_QUERY_V2_COLD=1 blood build media.wasm --target wasm32-unknown-unknown --e
 cp media/web/js/*.js media/web/js/*.html .out/calls-web/
 cp dsp/rnnoise.weights .out/calls-web/standard.weights
 cp dsp/strong.weights .out/calls-web/strong.weights
+cp veil/model/selfie_segmentation.tflite .out/calls-web/person.weights
 ls -l .out/calls-web | awk 'NR > 1 { print $5, $9 }'
