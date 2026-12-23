@@ -8,4 +8,4 @@ git worktree add -q -b "$branch" "$dir" && dir=$(cd "$dir" && pwd)
 if [ -d "$top/${here}.blood" ]; then
   if [ "$(uname)" = Darwin ]; then cp -c -R "$top/${here}.blood" "$dir/${here}.blood"; else cp --reflink=auto -R "$top/${here}.blood" "$dir/${here}.blood"; fi
 fi
-cd "$dir/$here" && . tools/env.sh && blood check
+cd "$dir/$here" && . tools/env.sh && tools/native.sh && blood check
