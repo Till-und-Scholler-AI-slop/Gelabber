@@ -13,7 +13,7 @@ afterEach(() => {
 
 const page = `
   <div class="app-shell">
-    <div class="channel-sidebar"></div>
+    <dialog open class="workspace-drawer"><div class="channel-sidebar"></div></dialog>
     <div class="lr-message-pane"><button class="lr-composer-send"></button></div>
   </div>`;
 const look = (selector: string) => {
@@ -36,6 +36,9 @@ it("draws the page's gradient once, under the surfaces on it", () => {
   );
   expect(look(".lr-message-pane")).toEqual(["none", "rgba(0, 0, 0, 0)"]);
   expect(look(".channel-sidebar")).toEqual(["none", "rgb(29, 32, 33)"]);
+  // The surfaces on the page are transparent: a shadow would lie on them.
+  const drawer = document.querySelector(".workspace-drawer")!;
+  expect(getComputedStyle(drawer).boxShadow).toBe("none");
 
   applyDefinition(builtinTheme("dark"));
   for (const surface of [".app-shell", ".lr-message-pane"])

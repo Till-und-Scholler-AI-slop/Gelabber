@@ -3060,6 +3060,11 @@ dialog:not(.gel-modal, .ui-sheet),
 .theme-card {
   box-shadow: var(--lr-shadow-card);
 }
+/* A column beside the page casts none: it would show on a page with a
+   gradient, which is transparent there (GEL-229). */
+.workspace-drawer:not(:modal) {
+  box-shadow: none;
+}
 
 /* Slim theme-coloured range, used for volumes. */
 .lr-range {

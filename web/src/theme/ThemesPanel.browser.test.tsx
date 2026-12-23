@@ -230,7 +230,7 @@ describe("themes panel", () => {
     await expect.element(second).toBeVisible();
     await page
       .getByRole("combobox", { name: /Hintergrund: Richtung/ })
-      .selectOptions("Nach unten rechts");
+      .selectOptions("Unten rechts");
     const unreadable = contrast(mine.colors.text, "#ffffff") < 4.5;
     await second.fill(unreadable ? "#ffffff" : "#000000");
     const save = page.getByRole("button", { name: "Speichern und anwenden" });

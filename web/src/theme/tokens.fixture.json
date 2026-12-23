@@ -1951,5 +1951,221 @@
       "--lr-tile-8": "#633653",
       "--lr-warning": "#d8a657"
     }
+  },
+  "gradients": {
+    "mode": "dark",
+    "style": "clear",
+    "colors": {
+      "background": "#2e3440",
+      "panel": "#222730",
+      "surface": "#3b4252",
+      "rail": "#191c23",
+      "text": "#d8dee9",
+      "muted": "#adb5c4",
+      "accent": "#81a1c1",
+      "border": "#434c5e"
+    },
+    "given": {
+      "background": {
+        "to": "#3b4252",
+        "angle": 135
+      },
+      "sidebar": {
+        "to": "#2f2a3a",
+        "angle": 180
+      },
+      "accent": {
+        "to": "#b48ead",
+        "angle": 90
+      }
+    },
+    "gradients": {
+      "background": {
+        "to": "#3b4252",
+        "angle": 135
+      },
+      "sidebar": {
+        "to": "#2f2a3a",
+        "angle": 180
+      },
+      "accent": {
+        "to": "#b48ead",
+        "angle": 90
+      }
+    },
+    "tokens": {
+      "--lr-accent": "#81a1c1",
+      "--lr-accent-ink": "#111111",
+      "--lr-accent-text": "#96b1cc",
+      "--lr-bg": "#2e3440",
+      "--lr-border": "#434c5e",
+      "--lr-border-strong": "#868d9b",
+      "--lr-code-comment": "#9fa8ae",
+      "--lr-code-function": "#82bdf2",
+      "--lr-code-keyword": "#c9a8f5",
+      "--lr-code-number": "#f2ab78",
+      "--lr-code-punctuation": "#b3bcc2",
+      "--lr-code-string": "#9bd18b",
+      "--lr-danger": "#f39b98",
+      "--lr-danger-bg": "#8f302d",
+      "--lr-elevated": "#292e37",
+      "--lr-field-bg": "#222730",
+      "--lr-field-border": "#868d9b",
+      "--lr-field-border-focus": "#96b1cc",
+      "--lr-field-radius": "7px",
+      "--lr-focus": "#96b1cc",
+      "--lr-hover": "#31363f",
+      "--lr-live": "#ff7b5c",
+      "--lr-live-text": "#ff8f74",
+      "--lr-muted": "#adb5c4",
+      "--lr-on-danger": "#ffffff",
+      "--lr-on-live": "#111111",
+      "--lr-online": "#85d69b",
+      "--lr-online-text": "#85d69b",
+      "--lr-panel": "#222730",
+      "--lr-radius": "7px",
+      "--lr-radius-lg": "10px",
+      "--lr-radius-md": "7px",
+      "--lr-radius-sm": "5px",
+      "--lr-radius-small": "5px",
+      "--lr-radius-xl": "14px",
+      "--lr-radius-xs": "3px",
+      "--lr-rail": "#191c23",
+      "--lr-role-amber": "#e0a04a",
+      "--lr-role-blue": "#6fb3d9",
+      "--lr-role-coral": "#e08f6f",
+      "--lr-role-fuchsia": "#d77fe0",
+      "--lr-role-green": "#85d69b",
+      "--lr-role-green-name": "#85d69b",
+      "--lr-role-indigo": "#8f9cf2",
+      "--lr-role-lime": "#a8d65e",
+      "--lr-role-lime-name": "#a8d65e",
+      "--lr-role-pink": "#d98fb8",
+      "--lr-role-red": "#ef8a8a",
+      "--lr-role-teal": "#5ccdb8",
+      "--lr-role-teal-name": "#5ccdb8",
+      "--lr-role-violet": "#b29ae6",
+      "--lr-role-yellow": "#d9c95a",
+      "--lr-role-yellow-name": "#d9c95a",
+      "--lr-selected": "#333d4a",
+      "--lr-subtle": "#a8aeb9",
+      "--lr-surface": "#3b4252",
+      "--lr-text": "#d8dee9",
+      "--lr-tile-1": "#634336",
+      "--lr-tile-2": "#635636",
+      "--lr-tile-3": "#4e6336",
+      "--lr-tile-4": "#366349",
+      "--lr-tile-5": "#365d63",
+      "--lr-tile-6": "#364963",
+      "--lr-tile-7": "#433663",
+      "--lr-tile-8": "#633653",
+      "--lr-warning": "#d8a657"
+    }
+  },
+  "gradients-unreadable": {
+    "mode": "dark",
+    "style": "clear",
+    "colors": {
+      "background": "#2e3440",
+      "panel": "#222730",
+      "surface": "#3b4252",
+      "rail": "#191c23",
+      "text": "#f4f6f9",
+      "muted": "#f5f6f8",
+      "accent": "#81a1c1",
+      "border": "#434c5e"
+    },
+    "given": {
+      "background": {
+        "to": "#ffffff",
+        "angle": 45
+      },
+      "sidebar": {
+        "to": "#c0ffc0",
+        "angle": 0
+      },
+      "accent": {
+        "to": "#101010",
+        "angle": 90
+      }
+    },
+    "gradients": {
+      "background": {
+        "to": "#6d7179",
+        "angle": 45
+      },
+      "sidebar": {
+        "to": "#51685b",
+        "angle": 0
+      },
+      "accent": {
+        "to": "#6a849e",
+        "angle": 90
+      }
+    },
+    "tokens": {
+      "--lr-accent": "#81a1c1",
+      "--lr-accent-ink": "#111111",
+      "--lr-accent-text": "#f2f6f9",
+      "--lr-bg": "#2e3440",
+      "--lr-border": "#434c5e",
+      "--lr-border-strong": "#c8cbd0",
+      "--lr-code-comment": "#9fa8ae",
+      "--lr-code-function": "#82bdf2",
+      "--lr-code-keyword": "#c9a8f5",
+      "--lr-code-number": "#f2ab78",
+      "--lr-code-punctuation": "#b3bcc2",
+      "--lr-code-string": "#9bd18b",
+      "--lr-danger": "#fef3f3",
+      "--lr-danger-bg": "#8f302d",
+      "--lr-elevated": "#2a2f38",
+      "--lr-field-bg": "#222730",
+      "--lr-field-border": "#c8cbd0",
+      "--lr-field-border-focus": "#f2f6f9",
+      "--lr-field-radius": "7px",
+      "--lr-focus": "#f2f6f9",
+      "--lr-hover": "#333840",
+      "--lr-live": "#ffbcac",
+      "--lr-live-text": "#fff3f0",
+      "--lr-muted": "#f5f6f8",
+      "--lr-on-danger": "#ffffff",
+      "--lr-on-live": "#111111",
+      "--lr-online": "#92dba6",
+      "--lr-online-text": "#bee9ca",
+      "--lr-panel": "#222730",
+      "--lr-radius": "7px",
+      "--lr-radius-lg": "10px",
+      "--lr-radius-md": "7px",
+      "--lr-radius-sm": "5px",
+      "--lr-radius-small": "5px",
+      "--lr-radius-xl": "14px",
+      "--lr-radius-xs": "3px",
+      "--lr-rail": "#191c23",
+      "--lr-role-amber": "#e0a04a",
+      "--lr-role-blue": "#6fb3d9",
+      "--lr-role-coral": "#e08f6f",
+      "--lr-role-fuchsia": "#d77fe0",
+      "--lr-role-green": "#85d69b",
+      "--lr-role-indigo": "#8f9cf2",
+      "--lr-role-lime": "#a8d65e",
+      "--lr-role-pink": "#d98fb8",
+      "--lr-role-red": "#ef8a8a",
+      "--lr-role-teal": "#5ccdb8",
+      "--lr-role-violet": "#b29ae6",
+      "--lr-role-yellow": "#d9c95a",
+      "--lr-selected": "#333d4a",
+      "--lr-subtle": "#f5f6f7",
+      "--lr-surface": "#3b4252",
+      "--lr-text": "#f4f6f9",
+      "--lr-tile-1": "#634336",
+      "--lr-tile-2": "#635636",
+      "--lr-tile-3": "#4e6336",
+      "--lr-tile-4": "#366349",
+      "--lr-tile-5": "#365d63",
+      "--lr-tile-6": "#364963",
+      "--lr-tile-7": "#433663",
+      "--lr-tile-8": "#633653",
+      "--lr-warning": "#e6c795"
+    }
   }
 }
