@@ -6441,12 +6441,16 @@ describe("GEL-350: the page comes back after the system paused it", () => {
   const messages = () =>
     useToasts.getState().toasts.map((toast) => toast.message);
 
-  /** A call that runs, in a page that can be hidden and shown. */
-  async function running(opts?: Parameters<typeof install>[0]) {
+  /** A call that is still connecting, in a page that can be hidden and
+   * shown. */
+  function joining(
+    opts?: Parameters<typeof install>[0],
+    visibilityState = "visible",
+  ) {
     page();
     let onVisibility = () => {};
     const shownPage = {
-      visibilityState: "visible",
+      visibilityState,
       addEventListener: (type: string, listener: () => void) => {
         if (type === "visibilitychange") onVisibility = listener;
       },
@@ -6457,8 +6461,6 @@ describe("GEL-350: the page comes back after the system paused it", () => {
     const f = install(opts);
     joinVoice(LOUNGE);
     f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
-    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
-    expect(useVoice.getState().connection).toBe("connected");
     const turn = (visibilityState: string) => {
       shownPage.visibilityState = visibilityState;
       onVisibility();
@@ -6468,6 +6470,14 @@ describe("GEL-350: the page comes back after the system paused it", () => {
       hide: () => turn("hidden"),
       show: () => turn("visible"),
     };
+  }
+
+  /** The same with the call connected. */
+  async function running(opts?: Parameters<typeof install>[0]) {
+    const f = joining(opts);
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    expect(useVoice.getState().connection).toBe("connected");
+    return f;
   }
 
   it("joins again once the media connection is found gone, still muted, and says so", async () => {
@@ -6669,6 +6679,171 @@ describe("GEL-350: the page comes back after the system paused it", () => {
       status: "joined",
       channelId: "voice",
     });
+  });
+
+  it("stays in the call when the account joins another one as well, long after the gateway was silent", async () => {
+    for (const shown of [false, true]) {
+      const f = await running();
+      f.hide();
+      f.silenceGateway();
+      if (shown) f.show();
+      f.reopenGateway([BOB]);
+      await vi.advanceTimersByTimeAsync(shown ? 10_000 : 60 * 60_000);
+
+      f.emitSig({
+        op: "sig",
+        t: "r",
+        s: "other",
+        snap: [{ u: "u-self", c: "stage" }],
+      } as SigEvent);
+
+      expect(useVoice.getState(), `shown: ${shown}`).toMatchObject({
+        status: "joined",
+        connection: "connected",
+        channelId: "voice",
+      });
+      expect(messages(), `shown: ${shown}`).toEqual([]);
+      resetVoiceForTests();
+      resetVoiceRoster();
+    }
+  });
+
+  it("ends the call when another server's roster names the account just after its own", async () => {
+    for (const lost of [false, true]) {
+      const f = await running();
+      f.hide();
+      f.silenceGateway();
+      if (lost) f.closeMedia();
+      f.show();
+      f.reopenGateway([BOB]);
+      // Also when the call is connected again by then.
+      if (lost) await until(() => expect(messages()).toEqual([BACK]));
+      else await vi.advanceTimersByTimeAsync(2_000);
+      f.emitSig({
+        op: "sig",
+        t: "r",
+        s: "other",
+        snap: [{ u: "u-self", c: "stage" }],
+      } as SigEvent);
+      expect(useVoice.getState().status, `lost: ${lost}`).toBe("idle");
+      expect(messages().at(-1), `lost: ${lost}`).toBe(MOVED);
+      resetVoiceForTests();
+      resetVoiceRoster();
+      useToasts.setState({ toasts: [] });
+    }
+  });
+
+  /** The system pauses the hidden page, then the user comes back to it.
+   * `taken`: the account sits in a call on another device by then. Returns
+   * what the app says and the joins it sends. */
+  async function pauseAndReturn(
+    f: ReturnType<typeof joining>,
+    taken: boolean,
+  ): Promise<{ said: string[]; again: ClientFrame[] }> {
+    useToasts.setState({ toasts: [] });
+    f.silenceGateway();
+    f.closeMedia();
+    const sent = f.sent.length;
+    const peers = f.peers.length;
+    f.show();
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Nothing before it is known where the account sits.
+    expect(joins(f.sent.slice(sent))).toEqual([]);
+    expect(f.peers).toHaveLength(peers);
+    f.reopenGateway(taken ? [{ u: "u-self", c: "elsewhere" }] : [BOB]);
+    await until(() => expect(messages()).not.toEqual([]));
+    const said = messages();
+    await vi.advanceTimersByTimeAsync(60_000);
+    return { said, again: joins(f.sent.slice(sent)) };
+  }
+
+  it("follows a call that connects only after the page was hidden", async () => {
+    for (const taken of [true, false]) {
+      const f = joining();
+      f.hide();
+      await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+
+      const { said, again } = await pauseAndReturn(f, taken);
+
+      expect(said).toEqual([taken ? MOVED : BACK]);
+      expect(again).toHaveLength(taken ? 0 : 1);
+      expect(useVoice.getState().status).toBe(taken ? "idle" : "joined");
+      resetVoiceForTests();
+      resetVoiceRoster();
+      useToasts.setState({ toasts: [] });
+    }
+  });
+
+  it("follows a call that a moderator moves while the page is hidden", async () => {
+    for (const taken of [true, false]) {
+      const f = await running();
+      f.hide();
+      f.emitAccount({ op: "vr", s: "srv", c: "voice", to: "stage" });
+      f.emitSig({ op: "sig", t: "j", s: "srv", c: "stage", u: "u-self" });
+      await until(() => expect(f.peers[1]?.audio).toBeTruthy());
+
+      const { said, again } = await pauseAndReturn(f, taken);
+
+      expect(said).toEqual([taken ? MOVED : BACK]);
+      expect(again).toEqual(
+        taken ? [] : [{ op: "sig", t: "j", s: "srv", c: "stage" }],
+      );
+      expect(useVoice.getState().status).toBe(taken ? "idle" : "joined");
+      resetVoiceForTests();
+      resetVoiceRoster();
+      useToasts.setState({ toasts: [] });
+    }
+  });
+
+  it("follows a call that a hidden page joins", async () => {
+    // As after a reload in the background.
+    const f = joining(undefined, "hidden");
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    expect(await pauseAndReturn(f, true)).toEqual({ said: [MOVED], again: [] });
+  });
+
+  it("joins again after a second pause too when the call had connected in between", async () => {
+    let refused = false;
+    const f = await running({ refuseMedia: () => refused });
+    const giveUp = async () => {
+      refused = true;
+      f.closeMedia();
+      await until(
+        () => expect(useVoice.getState().lostCall).not.toBeNull(),
+        10 * 60_000,
+      );
+      refused = false;
+    };
+    f.hide();
+    await giveUp();
+    f.show();
+    // The phone is locked again before the new seat connects.
+    expect(useVoice.getState().connection).toBe("connecting");
+    f.hide();
+    await until(() => expect(useVoice.getState().connection).toBe("connected"));
+    await giveUp();
+    const sent = f.sent.length;
+    f.show();
+    expect(joins(f.sent.slice(sent))).toHaveLength(1);
+    expect(useVoice.getState().status).toBe("joined");
+  });
+
+  it("leaves a call alone that was lost before the page was hidden", async () => {
+    let refused = false;
+    const f = await running({ refuseMedia: () => refused });
+    refused = true;
+    f.closeMedia();
+    await until(
+      () => expect(useVoice.getState().lostCall).not.toBeNull(),
+      10 * 60_000,
+    );
+    refused = false;
+    const sent = f.sent.length;
+    f.hide();
+    f.show();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(joins(f.sent.slice(sent))).toEqual([]);
+    expect(useVoice.getState().status).toBe("idle");
   });
 
   it("does not take the seat back from another tab", async () => {

@@ -18,6 +18,10 @@ export const ROSTER_WAIT_MS = 15_000;
 /** Longer than the server keeps the seat of a socket that died (10 s of
  * silence, a lease of 5 s): a seat still there is another device's. */
 export const SEAT_GONE_MS = 20_000;
+/** How long after the answer another server's roster still belongs to it: the
+ * server sends them within a pass or two of a second each. A later one says
+ * that the account joined another call as well, which ends nothing. */
+export const LATE_ROSTER_MS = 5_000;
 
 export type PageReturnHooks = {
   self: () => string | null;
@@ -38,8 +42,10 @@ export type PageReturnHooks = {
 type Seat = { serverId: string; channelId: string };
 
 export class PageReturn {
+  /** Hidden; back, and still finding out what became of the call; or in
+   * front with nothing to find out. */
   private page: "front" | "away" | "back" = "front";
-  /** The call the page was hidden in. */
+  /** The call that runs while the page is hidden, or that it came back to. */
   private call: Seat | null = null;
   /** The account sat in another call as well before the gateway fell silent:
    * that is no take-over. */
@@ -49,9 +55,12 @@ export class PageReturn {
   /** The join under way is this return's own. */
   private joining = false;
   /** What is known of the account's seats after the gateway was silent:
-   * nothing was asked, the socket or the roster is still to come, a seat was
-   * seen that may be this device's old one, or it was answered. */
-  private check: "none" | "socket" | "roster" | "seat" | "known" = "none";
+   * nothing is asked, the socket or the roster is still to come, or a seat
+   * was seen that may be this device's old one. */
+  private check: "none" | "socket" | "roster" | "seat" = "none";
+  /** Until when a roster still belongs to the answer. A time, not a timer:
+   * a hidden page's timers run late. */
+  private answerUntil = 0;
   private checkTimer: ReturnType<typeof setTimeout> | undefined;
   private windowTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -59,38 +68,23 @@ export class PageReturn {
 
   /** The call's connections wait until the account's place is known. */
   get holds(): boolean {
-    return (
-      this.check === "socket" ||
-      this.check === "roster" ||
-      this.check === "seat"
-    );
+    return this.check !== "none";
   }
 
   hidden(): void {
-    if (this.page === "away") return;
     clearTimeout(this.windowTimer);
-    if (this.page === "back") {
-      this.page = "away";
-      return;
-    }
-    const { status, connection, serverId, channelId } = useVoice.getState();
-    if (
-      status !== "joined" ||
-      !serverId ||
-      !channelId ||
-      (connection !== "connected" && connection !== "reconnecting")
-    )
-      return;
     this.page = "away";
-    this.call = { serverId, channelId };
+    this.track();
   }
 
   shown(): void {
     if (this.page !== "away") return;
     this.page = "back";
+    this.track();
+    if (!this.call) return;
     this.watch();
     const gateway = this.hooks.gateway();
-    if (!this.holds && this.current() && gateway.silent()) {
+    if (!this.holds && gateway.silent()) {
       this.noteSeats();
       this.wait("socket", ROSTER_WAIT_MS, this.release);
       gateway.reconnect();
@@ -100,7 +94,8 @@ export class PageReturn {
 
   /** The gateway is back. True: the join waits for {@link release}. */
   gatewayReady(): boolean {
-    if (this.page === "front" || !this.current()) return false;
+    this.track();
+    if (!this.call) return false;
     if (!this.holds) {
       if (!this.hooks.gateway().silent()) return false;
       this.noteSeats();
@@ -113,8 +108,10 @@ export class PageReturn {
   onSig(event: SigEvent): void {
     const self = this.hooks.self();
     const call = this.call;
-    if (this.check === "none" || this.check === "socket" || !self || !call)
-      return;
+    const answers = this.holds
+      ? this.check !== "socket"
+      : Date.now() < this.answerUntil;
+    if (!answers || !self || !call) return;
     if (event.t === "l") {
       if (
         this.check === "seat" &&
@@ -141,13 +138,16 @@ export class PageReturn {
 
   /** The call's state changed, or the page came back to it. */
   follow(): void {
-    if (this.page === "front" || this.joining) return;
+    if (this.joining) return;
+    this.track();
+    if (!this.call) return;
     const { status, connection, lostCall } = useVoice.getState();
-    if (!this.current()) {
-      this.forget();
+    if (this.page === "away") {
+      // The rejoin worked: the next pause gets its own.
+      if (connection === "connected") this.rejoined = false;
       return;
     }
-    if (this.page === "away" || this.holds) return;
+    if (this.holds) return;
     if (lostCall) {
       // Another tab took the seat: joining again would take it back.
       if (this.rejoined || lostCall.cause === "seatConflict") {
@@ -167,7 +167,11 @@ export class PageReturn {
       this.interrupted = true;
       this.hooks.rebuild();
     } else if (connection === "connected" && this.interrupted) {
-      this.forget();
+      this.interrupted = false;
+      // The return ends here, or with the last roster that may still answer.
+      const late = this.answerUntil - Date.now();
+      if (late > 0) this.watch(late);
+      else this.forget();
       this.hooks.restored();
     }
   }
@@ -177,27 +181,35 @@ export class PageReturn {
     if (!this.joining) this.forget();
   }
 
-  /** The return is over. */
+  /** The return is over. A page still hidden stays so, for the call that
+   * runs next. */
   forget(): void {
     clearTimeout(this.checkTimer);
     clearTimeout(this.windowTimer);
-    this.page = "front";
+    if (this.page === "back") this.page = "front";
     this.call = null;
     this.alsoElsewhere = false;
     this.interrupted = false;
     this.rejoined = false;
     this.check = "none";
+    this.answerUntil = 0;
   }
 
-  /** Whether the call the page was hidden in is still there, running or
-   * lost. */
-  private current(): boolean {
+  /** Keeps to the call that runs: another one, or none, ends what was known
+   * of the last, and a hidden page takes up the new one. */
+  private track(): void {
+    if (this.call && this.current(this.call)) return;
+    this.forget();
+    const { status, serverId, channelId } = useVoice.getState();
+    if (this.page === "away" && status === "joined" && serverId && channelId)
+      this.call = { serverId, channelId };
+  }
+
+  /** Whether `call` is still there, running or lost. */
+  private current(call: Seat): boolean {
     const { status, serverId, channelId, lostCall } = useVoice.getState();
     const now = status === "joined" ? { serverId, channelId } : lostCall;
-    return (
-      now?.serverId === this.call?.serverId &&
-      now?.channelId === this.call?.channelId
-    );
+    return now?.serverId === call.serverId && now.channelId === call.channelId;
   }
 
   /** Where the account sat as far as the last roster says. */
@@ -209,11 +221,11 @@ export class PageReturn {
         null;
   }
 
-  private watch(): void {
+  private watch(ms = RETURN_WINDOW_MS): void {
     clearTimeout(this.windowTimer);
     this.windowTimer = setTimeout(() => {
       if (!this.interrupted && !this.holds) this.forget();
-    }, RETURN_WINDOW_MS);
+    }, ms);
   }
 
   private wait(
@@ -228,7 +240,8 @@ export class PageReturn {
 
   private readonly release = (): void => {
     clearTimeout(this.checkTimer);
-    this.check = "known";
+    this.check = "none";
+    this.answerUntil = Date.now() + LATE_ROSTER_MS;
     // What was held back shows only now whether it connects.
     if (this.page === "back") this.watch();
     this.hooks.resume();

@@ -369,8 +369,11 @@ function ensureBound(): void {
   });
   syncPushToTalk();
   // Re-adding the same listener after a rebind is a no-op.
-  if (typeof document !== "undefined")
+  if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", followVisibility);
+    // A reload in the background: the call it resumes is followed too.
+    if (document.visibilityState === "hidden") voice.pageReturn.hidden();
+  }
   if (typeof navigator !== "undefined")
     navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
   voice.bound = true;
