@@ -13,7 +13,7 @@ fn joins(p: Play) -> u64 {
     n
 }
 
-test "VOX-001 a voice channel opens its page without joining, and its button joins" {
+test "a voice channel opens its page without joining, and its button joins" {
     let s = sample()
     s.fake.sit(s.mira, s.lounge, model.Call.State {})
     let p = Play.start(move s.fake, begin_wide())
@@ -25,7 +25,7 @@ test "VOX-001 a voice channel opens its page without joining, and its button joi
     assert !p.has("Beitreten") && p.has("Verlassen") && p.says("Sofa · Wohnzimmer")
 }
 
-test "VOX-001 the call stands on the screen at once, while it still connects" {
+test "the call stands on the screen at once, while it still connects" {
     let s = sample()
     s.fake.hold_calls = true
     let p = Play.start(move s.fake, begin_wide())
@@ -160,7 +160,7 @@ test "VOX-012 the next call starts as the last one was left, also after a restar
     assert q.fake.calls[0].sitters[0].state.muted && q.has("Mikrofon einschalten")
 }
 
-test "VOX-014 the list of channels shows who is in a call, who is muted and who comes and goes" {
+test "the list of channels shows who is in a call, who is muted and who comes and goes" {
     let s = sample()
     s.fake.sit(s.mira, s.lounge, model.Call.State { muted: true })
     let p = Play.start(move s.fake, begin_wide())
