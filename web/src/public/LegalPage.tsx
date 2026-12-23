@@ -13,6 +13,7 @@ import { Brand, type PageAssets, PublicFrame } from "./PublicFrame.tsx";
 import { FragmentSlot, If } from "./Template.tsx";
 import { textsIn } from "./text.ts";
 import {
+  accessibilityUrl,
   feedbackUrl,
   LEGAL_PAGES,
   legalUrl,
@@ -51,6 +52,49 @@ export function LegalTop({
   );
 }
 
+/** The published legal pages, the page on accessibility and the feedback
+ * form, with `current` marked. */
+export function LegalNav({
+  locale,
+  current,
+}: {
+  locale: Locale;
+  current: LegalPageId | "accessibility";
+}) {
+  const text = textsIn(locale);
+  return (
+    <nav className="legal-nav" aria-label={text("legal.navLabel")}>
+      <ul>
+        {LEGAL_PAGES.map((item) => (
+          <If key={item} when={PAGE_KEYS[item]}>
+            <li>
+              <a
+                href={legalUrl(locale, item)}
+                aria-current={item === current ? "page" : undefined}
+              >
+                {text(`legal.${item}`)}
+              </a>
+            </li>
+          </If>
+        ))}
+        <li>
+          <a
+            href={accessibilityUrl(locale)}
+            aria-current={current === "accessibility" ? "page" : undefined}
+          >
+            {text("accessibility.link")}
+          </a>
+        </li>
+        <If when={KEY.feedback}>
+          <li>
+            <a href={feedbackUrl(locale)}>{text("feedback.link")}</a>
+          </li>
+        </If>
+      </ul>
+    </nav>
+  );
+}
+
 export function LegalPage({
   locale,
   page,
@@ -77,27 +121,7 @@ export function LegalPage({
     >
       <LegalTop locale={locale} otherPath={legalUrl(other, page)} />
       <div className="public-container legal-layout">
-        <nav className="legal-nav" aria-label={text("legal.navLabel")}>
-          <ul>
-            {LEGAL_PAGES.map((item) => (
-              <If key={item} when={PAGE_KEYS[item]}>
-                <li>
-                  <a
-                    href={legalUrl(locale, item)}
-                    aria-current={item === page ? "page" : undefined}
-                  >
-                    {text(`legal.${item}`)}
-                  </a>
-                </li>
-              </If>
-            ))}
-            <If when={KEY.feedback}>
-              <li>
-                <a href={feedbackUrl(locale)}>{text("feedback.link")}</a>
-              </li>
-            </If>
-          </ul>
-        </nav>
+        <LegalNav locale={locale} current={page} />
         <main className="legal-content">
           <h1>{name}</h1>
           {children}

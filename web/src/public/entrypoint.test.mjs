@@ -105,11 +105,15 @@ function publish(values = {}, texts = {}) {
   return {
     log,
     read,
-    /** What depends on the operator; the help pages never do. */
+    /** What depends on the operator; the help pages and the page on
+     * accessibility never do. */
     files: [
       ...files("de").map((f) => `de/${f}`),
       ...files("en").map((f) => `en/${f}`),
-    ].filter((file) => !/^(de\/hilfe|en\/help)/.test(file)),
+    ].filter(
+      (file) =>
+        !/^(de\/(hilfe|barrierefreiheit)|en\/(help|accessibility))/.test(file),
+    ),
     json,
     help,
     map: existsSync(map) ? readFileSync(map, "utf8") : null,
@@ -184,6 +188,54 @@ onPosix("public pages at start", { timeout: TEST_LIMIT_MS }, () => {
       expect(result.read("sitemap.xml")).not.toMatch(/hilfe|help/);
       expect(result.log).toMatch(/cannot write the help pages/);
       expect(result.json.landing).toBe(true);
+    });
+  });
+
+  describe("the page on accessibility (GEL-255)", () => {
+    const FILES = ["de/barrierefreiheit.html", "en/accessibility.html"];
+
+    it("is published without any value of the operator", () => {
+      const result = publish();
+      for (const file of FILES) {
+        const html = result.read(file);
+        expect(html, file).toContain("<h1>");
+        expect(html, file).not.toMatch(/\/(feedback|impressum|imprint)"/);
+        expectFilled(html);
+      }
+    });
+
+    it("links the feedback form and the legal pages once they are published", () => {
+      const html = publish({
+        ...OPERATOR,
+        GELABBER_LANDING: "true",
+        GELABBER_ACCOUNT_MAIL: "on",
+        GELABBER_FEEDBACK_OPERATORS: "on",
+      }).read("de/barrierefreiheit.html");
+      expect(html).toContain('<a href="/de/feedback">Feedback-Formular</a>');
+      expect(html).toContain('<a href="/de/impressum">');
+    });
+
+    it("cannot be replaced by a text of the operator", () => {
+      const result = publish(
+        {},
+        { "accessibility.de.html": "<p>Eigener Text</p>" },
+      );
+      expect(result.read(FILES[0])).toBe(publish().read(FILES[0]));
+    });
+
+    it("stays out of the sitemap when it cannot be written", () => {
+      const broken = brokenTemplates();
+      rmSync(join(broken, "en", "accessibility.html"));
+      const result = publish({
+        GELABBER_LANDING: "true",
+        APP_PUBLIC_URL: "https://gelabber.example.org",
+        GELABBER_PUBLIC_TEMPLATES: broken,
+      });
+      for (const file of FILES) expect(result.read(file), file).toBeNull();
+      expect(result.read("sitemap.xml")).not.toMatch(
+        /barrierefreiheit|accessibility/,
+      );
+      expect(result.log).toMatch(/cannot write the page on accessibility/);
     });
   });
 
@@ -501,6 +553,8 @@ onPosix("public pages at start", { timeout: TEST_LIMIT_MS }, () => {
       "https://gelabber.example.org/en/help/microphone",
       "https://gelabber.example.org/en/help/go-live",
       "https://gelabber.example.org/en/help/invites",
+      "https://gelabber.example.org/de/barrierefreiheit",
+      "https://gelabber.example.org/en/accessibility",
     ]);
   });
 

@@ -1,11 +1,11 @@
 #!/bin/sh
-# Publishes the public pages (#522), the feedback form (#542) and the help
-# pages (GEL-206): fills the templates the build wrote
-# (src/public/render.tsx) from the GELABBER_* values and the operator's texts
-# in /etc/gelabber/legal, and writes public-pages.json, robots.txt and
-# sitemap.xml. A page whose required values or texts are missing is left out,
-# so no placeholder is ever shown. Never fails the container: the worst case
-# is an instance without public pages, as before.
+# Publishes the public pages (#522), the feedback form (#542), the help pages
+# (GEL-206) and the page on accessibility (GEL-255): fills the templates the
+# build wrote (src/public/render.tsx) from the GELABBER_* values and the
+# operator's texts in /etc/gelabber/legal, and writes public-pages.json,
+# robots.txt and sitemap.xml. A page whose required values or texts are
+# missing is left out, so no placeholder is ever shown. Never fails the
+# container: the worst case is an instance without public pages, as before.
 
 ME=$(basename "$0")
 # The overrides are for the unit test (src/public/entrypoint.test.mjs).
@@ -47,6 +47,7 @@ slug() {
     de:imprint) echo impressum ;;
     de:privacy) echo datenschutz ;;
     de:terms) echo nutzungsbedingungen ;;
+    de:accessibility) echo barrierefreiheit ;;
     *) echo "$2" ;;
     esac
 }
@@ -371,6 +372,17 @@ if [ "$help" = false ]; then
     log "warning: cannot write the help pages to $OUT; they are not published $SEE"
 fi
 
+# The page on accessibility comes with every instance too. It links the
+# published legal pages and the feedback form, so it is written after them.
+accessibility=true
+for lang in de en; do
+    render "$lang" "$(slug "$lang" accessibility)" || accessibility=false
+done
+if [ "$accessibility" = false ]; then
+    rm -f "$OUT/de/barrierefreiheit.html" "$OUT/en/accessibility.html"
+    log "warning: cannot write the page on accessibility to $OUT; it is not published $SEE"
+fi
+
 if [ "$landing" = true ]; then
     case " $published " in
     *" imprint "*) ;;
@@ -435,6 +447,9 @@ if [ "$landing" = true ] && [ -n "$public_url" ]; then
             for file in $(help_pages "$lang"); do
                 echo "  <url><loc>$base/$lang/$file</loc></url>"
             done
+        done
+        [ "$accessibility" = false ] || for lang in de en; do
+            echo "  <url><loc>$base/$lang/$(slug "$lang" accessibility)</loc></url>"
         done
         echo '</urlset>'
     } >"$OUT/sitemap.xml" 2>/dev/null || log "warning: cannot write $OUT/sitemap.xml $SEE"

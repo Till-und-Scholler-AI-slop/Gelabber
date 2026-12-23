@@ -234,6 +234,11 @@ html[data-reduced-motion="true"] {
   --lr-dur-large-exit: 0ms;
   --lr-press-scale: 1;
 }
+/* "Limit HDR brightness" (GEL-255). Inherited, so it reaches every picture and
+   video of the page, wherever messages show them. */
+html[data-hdr-limit="true"] {
+  dynamic-range-limit: standard;
+}
 html[data-density="compact"] {
   --lr-rail-gap: 12px;
   --lr-list-row: 30px;

@@ -526,7 +526,8 @@
   border-left: 0;
   border-radius: 0 var(--lr-radius-sm) var(--lr-radius-sm) 0;
 }
-.settings-mode-options + .settings-hint {
+.settings-mode-options + .settings-hint,
+.settings-accessibility {
   margin-top: 10px;
 }
 /* Deutsch / English: two cards in the columns of the mode cards above. The
