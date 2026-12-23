@@ -330,7 +330,7 @@ fn save_guard(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core
     s.guard.mentions_wrong = false
     let limit: i64 = -1
     if s.guard.mentions is .Some(text) {
-        limit = if text.trim().is_empty() { 0 } else { std.num.parse_i64(text.trim()) catch { _ => -1 } }
+        limit = if text.trim().is_empty() { 0 } else { std.num.parse_i64(text.trim()) catch { std.Malformed { .. } => -1, std.Overflow { .. } => -1 } }
         if limit != 0 && (limit < model.MENTIONS_LEAST || limit > model.MENTIONS_MOST) { s.guard.mentions_wrong = true }
     }
     if s.guard.typed is .Some(text) {

@@ -94,8 +94,7 @@ pub fn Core.role(c: Core, server: model.Id<model.Server>, role: model.Id<model.R
 /// Whether a room of the list is there for whoever looks. The server names only those they see.
 fn Core.shows(c: Core, r: model.Room) -> bool {
     if c.viewed_as.is_none() { return true }
-    let a = c.access(r.id) catch { _ => return false }
-    a.sees
+    (try c.access(r.id)) is .Ok(a) && a.sees
 }
 
 /// Whether a command leaves everything as it is.
