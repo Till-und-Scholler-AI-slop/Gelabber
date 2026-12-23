@@ -1,0 +1,30 @@
+/// `media.edge`: the sockets around `sfu`. QUIC and WebTransport on one UDP port, WebSocket for
+/// clients whose network blocks UDP, the certificate the server makes for itself, and the thread
+/// that runs it all in the process of the main server.
+Package {
+    name: "media.edge"
+    caps: [.Net, .Clock, .Random, .Scheduler]
+    ffi: Ffi {
+        symbols: ["gab_cert_new"]
+        macos: Link {
+            c_sources: ["cert.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2", "-I/opt/homebrew/include"]
+            libs: ["crypto"]
+            ld_flags: ["-L/opt/homebrew/lib"]
+        }
+        linux: Link {
+            c_sources: ["cert.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2", "-I/usr/local/include"]
+            libs: ["crypto"]
+            ld_flags: ["-L/usr/local/lib"]
+        }
+    }
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "media.wire", caps: [.Clock] }
+        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "sfu", caps: [.Clock] }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "http.h3", allow_ffi: true, caps: [.Net, .Clock] }
+    ]
+}

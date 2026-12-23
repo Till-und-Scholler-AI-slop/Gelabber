@@ -1,0 +1,144 @@
+/// `calls serve`: the media thread as the main server will run it, with a small HTTP server in the
+/// place of the main server. It gives a seat to everybody who asks, so it only listens on this machine.
+namespace calls
+
+priv const LISTEN: u64 = 1
+priv const NEWS: u64 = 2
+priv const FIRST_VISITOR: u64 = 16
+priv const REQUEST_MOST: u64 = 16_384
+
+/// A TCP connection whose request is not complete.
+priv linear struct Visitor { fd: std.os.Fd, token: u64, head: std.bytes.Bytes }
+
+priv struct Desk { seats: i64 = 0, news: Vec<model.Call.News> = [], stop: bool = false }
+
+@derive(std.Json)
+priv struct Given { seat: i64, join: model.Call.Join }
+
+pub fn serve(args: Args) needs { quic.Native, media.edge.Crypto, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+    fails { quic.Error, std.sys.IoError, std.os.Errno, media.edge.NoCertificate } {
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(args.http), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: LISTEN }, std.sys.Interest.of(.Readable))?
+    let config = media.edge.EdgeConfig { address: std.sys.SocketAddr.localhost(args.udp) }
+    let (calls, worker) = media.edge.Calls.open(config, poller.waker(std.sys.Token { raw: NEWS })?)?
+    defer calls.close()
+    defer worker.close_drain() { move w => w.close() }
+    std.sys.Stdio.write_out("http ${std.sys.Net.local_port(listener)?} udp ${calls.port()}\n")?
+    scope {
+        let thread = fork { media.edge.run(worker)? }
+        let served = try reception(mut calls, listener, mut poller, args)
+        calls.stop()
+        match move (thread.join()) {
+            .Ok(_) => {}
+            .Err(e) => std.sys.Stdio.eprintln("the media thread failed: $e")
+        }
+        served?
+    }
+}
+
+/// Answers requests until somebody asks to stop.
+priv fn reception(mut calls: media.edge.Calls, listener: std.os.Fd, mut poller: std.sys.Poller, args: Args)
+    needs { media.edge.Crypto, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let visitors = Vec.new_linear<Visitor>()
+    defer visitors.drain_with { move v => v.leave() }
+    let desk = Desk {}
+    let next = FIRST_VISITOR
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(64)
+    while !desk.stop {
+        events.clear()
+        let _ = std.sys.Poll.wait(mut poller, mut events, .None)?
+        for n in move calls.news() { desk.news.push(move n) }
+        for e in events {
+            if e.token.raw == LISTEN {
+                while (try std.sys.Net.accept_nonblocking(listener)) is .Ok(fd) {
+                    let _ = try std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: next }, std.sys.Interest.of(.Readable))
+                    visitors.push_linear(Visitor { fd: move fd, token: next, head: std.bytes.Bytes.new() })
+                    next += 1
+                }
+                continue
+            }
+            let at: Option<u64> = .None
+            for i in 0..visitors.len() { if visitors[i].token == e.token.raw { at = .Some(i) } }
+            let .Some(i) = at else { continue }
+            let got = visitors[i].read()
+            let text = std.bytes.to_str(visitors[i].head.view_of()) ?? ""
+            if got > 0 && visitors[i].head.len() < REQUEST_MOST && !text.contains("\r\n\r\n") { continue }
+            let .Ok(v) = (try visitors.swap_remove(i)) else { continue }
+            let _ = try std.sys.Poll.deregister_fd(mut poller, v.fd.borrow())
+            let words = text.split(" ")
+            let target = if words.len() > 1 { words[1].clone() } else { "" }
+            if target == "/media" {
+                let Visitor { fd, head, .. } = move v
+                calls.adopt(move fd, move head)
+                continue
+            }
+            let (kind, body) = answer(target, mut desk, mut calls, args)
+            let out = std.bytes.Bytes.new()
+            out.push_str("HTTP/1.1 ${if kind.is_empty() { "404 Not Found" } else { "200 OK" }}\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+            out.push_bytes(body)
+            let _ = try std.sys.Net.send(v.fd, out.view_of())
+            v.leave()
+        }
+    }
+}
+
+/// Reads what is there and answers how much that was.
+priv fn Visitor.read(mut v: Visitor) -> u64 needs { std.sys.Net } { std.sys.Net.recv_upto(v.fd, mut v.head, REQUEST_MOST) ?? 0 }
+
+priv fn Visitor.leave(move v: Visitor) needs { std.sys.Net } {
+    let Visitor { fd, .. } = move v
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// The value of `name` in the query of `target`.
+priv fn asked(target: str, name: str) -> Option<i64> {
+    let from = target.find("?") ?? return .None
+    let start = target.find_from("$name=", from) ?? return .None
+    let end = target.find_from("&", start) ?? target.len()
+    .Some(std.num.parse_i64(target[start + name.len() + 1..end]) ?? return .None)
+}
+
+/// Content type and body; no type means that there is no such thing.
+priv fn answer(target: str, mut desk: Desk, mut calls: media.edge.Calls, args: Args) -> (str, Vec<u8>)
+    needs { media.edge.Crypto, std.sys.Clock, std.sys.Fs } {
+    let path = target[0..target.find("?") ?? target.len()]
+    let rights = model.Call.Rights { hear: asked(target, "hear") != .Some(0), speak: asked(target, "speak") != .Some(0), camera: asked(target, "camera") != .Some(0), live: asked(target, "live") != .Some(0) }
+    let seat = model.Id<model.Seat> { n: asked(target, "seat") ?? 0 }
+    match path {
+        "/join" => {
+            desk.seats += 1
+            let s = model.Seat { id: model.Id<model.Seat> { n: desk.seats }, room: model.Id<model.Room> { n: asked(target, "room") ?? 1 }, user: model.Id<model.User> { n: desk.seats } }
+            let join = calls.join(s, rights) ?? return ("", [])
+            json(std.json.encode(Given { seat: desk.seats, join }))
+        }
+        "/change" => {
+            calls.change(seat, rights)
+            json("{}")
+        }
+        "/remove" => {
+            calls.remove(seat, .Removed)
+            json("{}")
+        }
+        "/news" => json(std.json.encode(desk.news))
+        "/stop" => {
+            desk.stop = true
+            json("{}")
+        }
+        _ => file(args.web, if path == "/" { "/index.html" } else { path })
+    }
+}
+
+priv fn json(text: str) -> (str, Vec<u8>) { ("application/json", std.bytes.of_str(text)) }
+
+priv fn file(dir: str, path: str) -> (str, Vec<u8>) needs { std.sys.Fs } {
+    let kind = if path.ends_with(".html") { "text/html" } else if path.ends_with(".js") { "text/javascript" } else if path.ends_with(".wasm") { "application/wasm" } else { "" }
+    if kind.is_empty() || path.contains("..") { return ("", []) }
+    match move (try std.sys.Fs.read("$dir$path")) {
+        .Ok(bytes) => (kind, move bytes)
+        .Err(_) => ("", [])
+    }
+}

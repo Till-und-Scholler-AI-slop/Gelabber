@@ -1,0 +1,294 @@
+/// Moves samples and pictures between the devices and the engine. A device that fails costs what it
+/// did and nothing else: the call goes on, and the sound is tried again.
+namespace media.client
+
+/// Played samples that wait in the host: two callbacks of 10 ms.
+priv const LEAD: u64 = 960
+priv const RETRY_SOUND: i64 = 2_000_000
+/// A screen on which nothing moves still sends a picture this often.
+priv const REPEAT_AFTER: i64 = 900_000
+priv const PICTURE_MOST: u64 = 4_000_000
+
+/// An encoder for one size of one source.
+priv struct Coder { slot: media.wire.Slot, id: u32, coding: call.Coding, key: bool, codec: media.wire.Codec }
+
+/// A camera or screen that is open.
+priv struct Source { source: media.wire.Source, id: u32, last: Option<u32>, last_at: i64 }
+
+/// Where the pictures of somebody are decoded, and what waits to be shown.
+priv struct Screen {
+    seat: u16
+    source: media.wire.Source
+    decoder: Option<u32>
+    /// When to show the pictures in the decoder, by their time.
+    due: Map<i64, i64>
+    waiting: Vec<Waiting>
+    shown: Option<u32>
+}
+
+@derive(Copy)
+priv struct Waiting { frame: u32, time: i64, at: i64 }
+
+/// One picture that reached the screen, for whoever measures.
+@derive(Copy, Eq, Show)
+pub struct Shown { pub seat: u16, pub source: media.wire.Source, pub taken_us: i64, pub at_us: i64, pub frame: u32 }
+
+struct Desk {
+    sound: Option<u32> = .None
+    config: media.host.SoundConfig = media.host.SoundConfig {}
+    wants_sound: bool = false
+    retry_at: i64 = 0
+    written: u64 = 0
+    /// Why there is no sound, or no picture.
+    trouble: Option<media.host.Trouble> = .None
+    coders: Vec<Coder> = []
+    sources: Vec<Source> = []
+    screens: Vec<Screen> = []
+    shown: Vec<Shown> = []
+    mic: Vec<f32>
+    speaker: Vec<f32>
+    live: Vec<f32>
+    /// What is left of the sound of a Live after whole blocks were taken.
+    rest: Vec<f32> = []
+    bytes: Vec<u8>
+}
+
+fn Desk.new() -> Desk {
+    Desk { mic: Vec.filled(dsp.BLOCK, 0.0), speaker: Vec.filled(2 * dsp.BLOCK, 0.0), live: Vec.filled(20 * dsp.BLOCK, 0.0), bytes: Vec.filled(PICTURE_MOST, 0) }
+}
+
+/// Closes everything that is open, in the order in which it depends on each other.
+fn Desk.close(mut d: Desk) needs { media.host.Devices } {
+    if d.sound is .Some(s) { media.host.Devices.sound_close(s) }
+    d.sound = .None
+    d.wants_sound = false
+    for s in d.sources { shut(s) }
+    d.sources.clear()
+    for c in d.coders { media.host.Devices.encoder_close(c.id) }
+    d.coders.clear()
+    for s in d.screens { close_screen(s) }
+    d.screens.clear()
+}
+
+priv fn shut(s: Source) needs { media.host.Devices } {
+    if s.last is .Some(f) { media.host.Devices.frame_drop(f) }
+    media.host.Devices.capture_close(s.id)
+}
+
+priv fn close_screen(s: Screen) needs { media.host.Devices } {
+    for w in s.waiting { media.host.Devices.frame_drop(w.frame) }
+    if s.shown is .Some(f) { media.host.Devices.frame_drop(f) }
+    if s.decoder is .Some(id) { media.host.Devices.decoder_close(id) }
+}
+
+/// Opens the sound, or another device for it.
+fn Desk.open_sound(mut d: Desk, config: media.host.SoundConfig, now_us: i64) needs { media.host.Devices } {
+    if d.sound is .Some(s) { media.host.Devices.sound_close(s) }
+    d.sound = .None
+    d.config = config
+    d.wants_sound = true
+    d.written = 0
+    match (try media.host.Devices.sound_open(config)) {
+        .Ok(id) => {
+            d.sound = .Some(id)
+            d.trouble = .None
+        }
+        .Err(t) => d.lost_sound(t, now_us)
+    }
+}
+
+priv fn Desk.lost_sound(mut d: Desk, t: media.host.Trouble, now_us: i64) needs { media.host.Devices } {
+    if d.sound is .Some(s) { media.host.Devices.sound_close(s) }
+    d.sound = .None
+    d.trouble = .Some(t)
+    // The device that was chosen may be gone; the one the system prefers comes next.
+    d.config = media.host.SoundConfig { microphone: 0, speaker: 0, ..d.config }
+    d.retry_at = now_us + RETRY_SOUND
+}
+
+fn Desk.open_source(mut d: Desk, source: media.wire.Source, config: media.host.CaptureConfig) needs { media.host.Devices } fails { media.host.Trouble } {
+    d.close_source(source)
+    d.sources.push(Source { source, id: media.host.Devices.capture_open(config)?, last: .None, last_at: 0 })
+}
+
+fn Desk.close_source(mut d: Desk, source: media.wire.Source) needs { media.host.Devices } {
+    for s in d.sources { if s.source == source { shut(s) } }
+    d.sources.retain() { s => s.source != source }
+    if source is .Live { d.rest.clear() }
+}
+
+// ---- what the engine asks for ----
+
+fn Desk.code(mut d: Desk, slot: media.wire.Slot, coding: call.Coding) needs { media.host.Devices } {
+    for i in 0..d.coders.len() {
+        let c = d.coders[i].coding
+        if d.coders[i].slot != slot || c.width != coding.width || c.height != coding.height || c.fps != coding.fps { continue }
+        d.coders[i].coding = coding
+        if (try media.host.Devices.encoder_bitrate(d.coders[i].id, coding.bits)) is .Err(t) { d.trouble = .Some(t) }
+        return
+    }
+    d.stop(slot)
+    let config = media.host.VideoConfig { width: coding.width, height: coding.height, fps: coding.fps, bitrate: coding.bits }
+    match (try media.host.Devices.encoder_open(config)) {
+        .Ok(id) => d.coders.push(Coder { slot, id, coding, key: true, codec: .H264 })
+        .Err(t) => d.trouble = .Some(t)
+    }
+}
+
+fn Desk.key(mut d: Desk, slot: media.wire.Slot) { for c in mut d.coders { if c.slot == slot { c.key = true } } }
+
+fn Desk.stop(mut d: Desk, slot: media.wire.Slot) needs { media.host.Devices } {
+    for c in d.coders { if c.slot == slot { media.host.Devices.encoder_close(c.id) } }
+    d.coders.retain() { c => c.slot != slot }
+}
+
+/// Decodes a picture. `false` when the decoder refuses it.
+fn Desk.decode(mut d: Desk, seat: u16, source: media.wire.Source, fresh: bool, codec: media.wire.Codec, time: i64, show_at: i64, data: [u8]) -> bool needs { media.host.Devices } {
+    let at = d.screen(seat, source)
+    if fresh || d.screens[at].decoder is .None {
+        if d.screens[at].decoder is .Some(old) {
+            d.collect(at)
+            media.host.Devices.decoder_close(old)
+        }
+        d.screens[at].decoder = .None
+        d.screens[at].due.clear()
+        let kind: media.host.VideoCodec = match codec { .H264 => .H264, .Hevc => .Hevc, .Av1 => .Av1, .Vp8 | .Vp9 => return false }
+        let .Ok(id) = (try media.host.Devices.decoder_open(kind, .Bgra)) else { return false }
+        d.screens[at].decoder = .Some(id)
+    }
+    let .Some(id) = d.screens[at].decoder else { return false }
+    if (try media.host.Devices.decoder_push(id, data, time)) is .Err(_) { return false }
+    d.screens[at].due.insert(time, show_at)
+    true
+}
+
+priv fn Desk.screen(mut d: Desk, seat: u16, source: media.wire.Source) -> u64 {
+    for i in 0..d.screens.len() { if d.screens[i].seat == seat && d.screens[i].source == source { return i } }
+    d.screens.push(Screen { seat, source, decoder: .None, due: Map.new(), waiting: [], shown: .None })
+    d.screens.len() - 1
+}
+
+fn Desk.blank(mut d: Desk, seat: u16, source: media.wire.Source) needs { media.host.Devices } {
+    for s in d.screens { if s.seat == seat && s.source == source { close_screen(s) } }
+    d.screens.retain() { s => s.seat != seat || s.source != source }
+}
+
+/// The picture of a tile, for the renderer to bind until the next `tick`.
+fn Desk.picture(d: Desk, seat: u16, source: media.wire.Source) -> Option<u32> {
+    for s in d.screens { if s.seat == seat && s.source == source { return s.shown } }
+    .None
+}
+
+/// Takes what a decoder finished.
+priv fn Desk.collect(mut d: Desk, i: u64) needs { media.host.Devices } {
+    let .Some(id) = d.screens[i].decoder else { return }
+    while (try media.host.Devices.decoder_next(id, 0)) is .Ok(next) && next is .Some(p) {
+        let at = d.screens[i].due.remove(p.pts_us) ?? 0
+        d.screens[i].waiting.push(Waiting { frame: p.frame, time: p.pts_us, at })
+    }
+}
+
+/// Puts the newest picture on the screen whose moment has come.
+priv fn Desk.present(mut d: Desk, now_us: i64) needs { media.host.Devices } {
+    for i in 0..d.screens.len() {
+        d.collect(i)
+        let newest: Option<Waiting> = .None
+        while !d.screens[i].waiting.is_empty() && d.screens[i].waiting[0].at <= now_us {
+            let .Ok(w) = (try d.screens[i].waiting.remove(0)) else { break }
+            if newest is .Some(late) { media.host.Devices.frame_drop(late.frame) }
+            newest = .Some(w)
+        }
+        let .Some(w) = newest else { continue }
+        if d.screens[i].shown is .Some(old) { media.host.Devices.frame_drop(old) }
+        d.screens[i].shown = .Some(w.frame)
+        d.shown.push(Shown { seat: d.screens[i].seat, source: d.screens[i].source, taken_us: w.time, at_us: now_us, frame: w.frame })
+    }
+}
+
+// ---- the round every 10 ms ----
+
+/// Everything there is to do now: call it whenever the host has captured or played a block.
+fn Desk.tick(mut d: Desk, mut e: call.Engine, now_us: i64) needs { media.host.Devices, opus.Native } fails { opus.Error } {
+    d.shown.clear()
+    d.move_sound(mut e, now_us)?
+    for i in 0..d.sources.len() { d.move_pictures(mut e, i, now_us)? }
+    d.collect_coded(mut e, now_us)
+    d.present(now_us)
+}
+
+priv fn Desk.move_sound(mut d: Desk, mut e: call.Engine, now_us: i64) needs { media.host.Devices, opus.Native } fails { opus.Error } {
+    if d.sound is .None && d.wants_sound && now_us >= d.retry_at {
+        let config = d.config
+        d.open_sound(config, now_us)
+    }
+    let .Some(sound) = d.sound else { return }
+    loop {
+        match (try media.host.Devices.sound_read(sound, mut d.mic)) {
+            .Ok(n) => {
+                // Fewer than a block only when nothing is left: hosts hand over whole blocks.
+                if n < dsp.BLOCK { break }
+                e.mic(mut d.mic, now_us)?
+            }
+            .Err(t) => {
+                d.lost_sound(t, now_us)
+                return
+            }
+        }
+    }
+    let .Ok(stats) = (try media.host.Devices.sound_stats(sound)) else { return }
+    // After a stall there is no use in filling the gap.
+    d.written = std.num.max(d.written, stats.played)
+    e.speaker_delay((LEAD + stats.latency_frames.to_u64()).to_i64() * 1_000 / 48)
+    while d.written < stats.played + LEAD {
+        e.play(mut d.speaker, now_us)
+        if (try media.host.Devices.sound_write(sound, d.speaker)) is .Err(t) {
+            d.lost_sound(t, now_us)
+            return
+        }
+        d.written += dsp.BLOCK
+    }
+}
+
+priv fn Desk.move_pictures(mut d: Desk, mut e: call.Engine, i: u64, now_us: i64) needs { media.host.Devices, opus.Native } fails { opus.Error } {
+    let source = d.sources[i].source
+    let id = d.sources[i].id
+    if source is .Live && (try media.host.Devices.capture_sound(id, mut d.live)) is .Ok(n) {
+        for k in 0..n { d.rest.push(d.live[k]) }
+        let at: u64 = 0
+        while d.rest.len() - at >= 2 * dsp.BLOCK {
+            e.live_sound(d.rest.view_of()[at..at + 2 * dsp.BLOCK], now_us)?
+            at += 2 * dsp.BLOCK
+        }
+        d.rest = d.rest.slice(at, d.rest.len())
+    }
+    match (try media.host.Devices.capture_next(id, 0)) {
+        .Err(t) => d.trouble = .Some(t)
+        .Ok(next) => if next is .Some(p) {
+            if d.sources[i].last is .Some(old) { media.host.Devices.frame_drop(old) }
+            d.sources[i].last = .Some(p.frame)
+            d.sources[i].last_at = now_us
+            d.push(e, source, p.frame, p.pts_us, now_us)
+        } else if d.sources[i].last is .Some(f) && now_us >= d.sources[i].last_at + REPEAT_AFTER {
+            d.sources[i].last_at = now_us
+            d.push(e, source, f, now_us, now_us)
+        }
+    }
+}
+
+/// Gives a picture to the encoders of its source.
+priv fn Desk.push(mut d: Desk, e: call.Engine, source: media.wire.Source, frame: u32, taken_us: i64, now_us: i64) needs { media.host.Devices } {
+    for i in 0..d.coders.len() {
+        if d.coders[i].slot.source() != .Some(source) || !e.wants_picture(d.coders[i].slot, now_us) { continue }
+        if (try media.host.Devices.encoder_push(d.coders[i].id, frame, taken_us, d.coders[i].key)) is .Err(t) { d.trouble = .Some(t) } else { d.coders[i].key = false }
+    }
+}
+
+priv fn Desk.collect_coded(mut d: Desk, mut e: call.Engine, now_us: i64) needs { media.host.Devices } {
+    for i in 0..d.coders.len() {
+        while (try media.host.Devices.encoder_next(d.coders[i].id, mut d.bytes, 0)) is .Ok(next) && next is .Some(p) {
+            // The encoder left the picture out to keep the bitrate.
+            if p.len == 0 { continue }
+            e.picture(d.coders[i].slot, d.coders[i].codec, p.key, p.pts_us, d.bytes.view_of()[0..p.len], now_us)
+        }
+    }
+}

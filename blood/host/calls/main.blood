@@ -1,0 +1,59 @@
+/// The call engine as a program, for measuring and for trying it in browsers.
+///
+///     calls sim [SEED]                      five people on a bad network, as a table
+///     calls serve [--http N] [--udp N] [--web DIR]
+///     calls load  [--http N] [--people N] [--talking N] [--live N] [--seconds N]
+namespace calls
+
+pub struct Args {
+    http: u16 = 24_480
+    udp: u16 = 24_433
+    web: str = ".out/web"
+    people: u64 = 25
+    talking: u64 = 3
+    /// How many show a screen in 1080p that everybody watches.
+    live: u64 = 0
+    seconds: u64 = 10
+    seed: u64 = 0
+}
+
+priv fn read_args(argv: Vec<str>) -> Args {
+    let a = Args {}
+    if argv.len() == 2 { a.seed = std.num.parse_u64(argv[1]) ?? 0 }
+    for i in 1..argv.len() {
+        if i + 1 >= argv.len() { break }
+        let n = std.num.parse_u64(argv[i + 1]) ?? 0
+        match argv[i] {
+            "--http" => a.http = n.to_u16()
+            "--udp" => a.udp = n.to_u16()
+            "--web" => a.web = argv[i + 1].clone()
+            "--people" => a.people = n
+            "--talking" => a.talking = n
+            "--live" => a.live = n
+            "--seconds" => a.seconds = n
+            _ => {}
+        }
+    }
+    a
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random }
+    fails { quic.Error, opus.Error, std.sys.IoError, std.os.Errno, media.host.Trouble, media.edge.NoCertificate } {
+    let argv = std.os.args()
+    let args = read_args(argv)
+    provide { quic.Native, opus.Native, media.edge.Crypto, std.tasks.PoolTasks } {
+        match if argv.is_empty() { "" } else { argv[0].clone() } {
+            "sim" => simulate(args.seed)?
+            "serve" => serve(args)?
+            "load" => provide { media.host.Fake } { load(args)? }
+            _ => std.sys.Stdio.write_out("usage: calls sim | serve | load\n")?
+        }
+    }
+}
+
+priv fn simulate(seed: u64) needs { quic.Native, opus.Native, std.sys.Random, std.sys.Stdio } fails { quic.Error, opus.Error, std.sys.IoError, media.host.Trouble } {
+    provide { media.host.Fake } {
+        let w = media.sim.five(seed) { part, w => std.sys.Stdio.eprintln("$part\n${w.table()}") }?
+        w.close()
+    }
+}

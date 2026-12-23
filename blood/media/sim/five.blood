@@ -1,0 +1,115 @@
+/// The call that shows what the engine is for: five people on a bad network. One comes late, one
+/// leaves in the middle, one loses rights, and two show their screens at once.
+namespace media.sim
+
+/// 3 % of the packets get lost in each direction, and they shake.
+pub const BAD: Pipe = Pipe { delay_ms: 35, jitter_ms: 15, loss_permille: 30 }
+/// The same, on a line that carries less than one large picture.
+pub const NARROW: Pipe = Pipe { delay_ms: 35, jitter_ms: 15, loss_permille: 30, bps: 1_500_000 }
+
+/// Who is who, by their place in `World.people`.
+pub const ANNA: u64 = 0
+pub const BEN: u64 = 1
+pub const CARLA: u64 = 2
+/// Has the narrow line.
+pub const DENIZ: u64 = 3
+/// Comes late.
+pub const EMIL: u64 = 4
+
+/// The parts of the call. In each the numbers are counted from its second second on.
+@derive(Copy, Eq, Show)
+pub enum Part { Four, Five, AfterLeaving, AfterRights }
+
+fn World.talks(mut w: World, i: u64) needs { media.host.World } {
+    if w.people[i].client.sound() is .Some(s) { media.host.World.speak(s, .Speech { hz: 110.0 + 35.0 * i.to_f64(), level: 0.25 }) }
+}
+
+/// Everybody watches everything there is: both screens large, the camera small.
+fn World.watches(mut w: World, i: u64) needs { opus.Native } {
+    let all: Vec<media.wire.Person> = [p.clone() for p in w.people[i].client.engine.people()]
+    for p in all {
+        if p.live is .Some(_) { w.people[i].client.engine.show(p.seat, .Live, .Large) }
+        if p.camera is .Some(_) { w.people[i].client.engine.show(p.seat, .Camera, .Small) }
+    }
+}
+
+/// Runs one part: two seconds to settle, then `seconds` that count.
+fn World.part(mut w: World, seconds: u64) needs { quic.Native, opus.Native, media.host.Devices, media.host.World } fails { opus.Error } {
+    let from = w.now_ns
+    for step in 1u64..=4 {
+        w.run(from + step * 500 * MS)?
+        for i in 0..w.people.len() { w.watches(i) }
+    }
+    for i in 0..w.people.len() { w.people[i].measure.restart(w.now_ns) }
+    w.run(from + (2 + seconds) * SECOND)?
+}
+
+/// Plays the call and hands the world to `look` at the end of each part.
+pub fn five(seed: u64, look: |Part, World| -> ()) -> World
+    needs { quic.Native, opus.Native, media.host.Devices, media.host.World, std.sys.Random } fails { quic.Error, opus.Error, std.sys.IoError, media.host.Trouble } {
+    let w = World.new(seed)?
+    errdefer w.close()
+    for i in 0u64..4 {
+        let pipe = if i == DENIZ { NARROW } else { BAD }
+        let _ = w.joins(model.Call.Rights {}, pipe, pipe)?
+        w.talks(i)
+    }
+    w.run(w.now_ns + SECOND)?
+    w.people[ANNA].client.share(.Camera, media.host.CaptureConfig { what: .Camera(3), width: 1280, height: 720, fps: 30 })?
+    w.people[ANNA].client.share(.Live, media.host.CaptureConfig { what: .Display(1), width: 1920, height: 1080, fps: 30 })?
+    w.people[CARLA].client.share(.Live, media.host.CaptureConfig { what: .Display(1), width: 1920, height: 1080, fps: 30 })?
+    w.part(4)?
+    look(.Four, w)
+    let _ = w.joins(model.Call.Rights {}, BAD, BAD)?
+    w.talks(EMIL)
+    w.part(4)?
+    look(.Five, w)
+    w.people[BEN].client.engine.leave()
+    w.part(4)?
+    look(.AfterLeaving, w)
+    w.node.change(w.people[CARLA].seat.id, model.Call.Rights { speak: false, live: false }, w.now_ns)
+    w.part(4)?
+    look(.AfterRights, w)
+    w
+}
+
+/// What everybody saw and heard, one line for each pair.
+pub fn World.table(w: World) -> str {
+    let t = ""
+    for i in 0..w.people.len() {
+        let m = w.people[i].measure
+        let me = w.seat_of(i)
+        let span = std.num.max((w.now_ns / 1_000).to_i64() - m.from_us, 1).to_u64()
+        t.push("seat $me: sends ${m.sent_bytes * 8_000 / span} kbit/s, gets ${m.got_bytes * 8_000 / span} kbit/s, may send ${w.people[i].client.engine.bits() / 1_000} kbit/s of pictures\n")
+        for h in m.heard {
+            let .Some(s) = h.stats else { continue }
+            t.push("  hears ${h.seat} ${h.slot}: ${ms_at(h.ways, 500)} ms (95 %: ${ms_at(h.ways, 950)}), made up ${gaps(s)} of 1000, from copies ${s.recovered}, packets ${s.played}\n")
+        }
+        for s in m.watched {
+            t.push("  sees ${s.seat} ${s.source}: ${s.ways.len()} pictures, ${ms_at(s.ways, 500)} ms (95 %: ${ms_at(s.ways, 950)}), longest gap ${s.longest_us / 1_000} ms, freezes ${s.freezes}, after its sound ${median(s.behind_sound) / 1_000} ms\n")
+        }
+    }
+    t
+}
+
+priv fn median(x: Vec<i64>) -> i64 {
+    if x.is_empty() { return 0 }
+    let s = x.clone()
+    s.sort()
+    s[s.len() / 2]
+}
+
+/// `people` on the bad network of whom the first `talking` talk, measured for `seconds`.
+pub fn crowd(seed: u64, people: u64, talking: u64, seconds: u64) -> World
+    needs { quic.Native, opus.Native, media.host.Devices, media.host.World, std.sys.Random } fails { quic.Error, opus.Error, std.sys.IoError, media.host.Trouble } {
+    let w = World.new(seed)?
+    errdefer w.close()
+    for i in 0..people {
+        let _ = w.joins(model.Call.Rights {}, BAD, BAD)?
+        if i < talking { w.talks(i) }
+    }
+    w.run(w.now_ns + 2 * SECOND)?
+    for i in 0..people { w.people[i].measure.restart(w.now_ns) }
+    w.run(w.now_ns + seconds * SECOND)?
+    w
+}
