@@ -307,7 +307,10 @@ fn Core.begin(mut c: Core, move s: model.Start) {
         open.insert(r, History { fresh: false, rows: std.mem.replace(mut h.rows, []) })
     }
     c.histories = move open
-    if c.side.is_none() && c.shape is .Wide { c.side = c.kept_side(c.place) }
+    if c.side.is_none() && c.shape is .Wide && c.kept_side(c.place) is .Some(side) {
+        c.side = .Some(side)
+        c.fx.push(.Go { path: c.address(), replace: true })
+    }
 }
 
 /// What an event changes for all subjects.

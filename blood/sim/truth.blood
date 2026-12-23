@@ -108,10 +108,28 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     for o in t.devices[i].app.s.messages.outgoing {
         if o.failed is .Some(no) && t.ledger.made.lookup(o.key) is .Some(id) { t.report.bad.push("$me calls message $id not sent ($no), and everybody has it") }
     }
+    check_files(mut t, mut e, i)?
     for n in t.devices[i].app.screen.root.unnamed() { t.report.bad.push("$me shows a control without a name: $n") }
     if t.report.bad.is_empty() { steal(mut t, mut e, at)? }
     let twin: Option<Device> = (try t.devices.pop_linear()).ok()
     match move twin { .Some(d) => d.close(), .None => {} }
+}
+
+/// What the screen shows or links to of the server's files is there.
+fn check_files(mut t: Town, mut e: edge.Edge, i: u64) needs { Works } fails { std.sys.IoError } {
+    let all: Vec<str> = []
+    files_in(t.devices[i].app.screen.root, mut all)
+    let n = all.len()
+    for path in all.slice(if n > 6 { n - 6 } else { 0 }, n) {
+        count(mut t.report.seen, "files opened")
+        let a = request(mut e, "GET", path, t.devices[i].token, "")?
+        if a.status != 200 { t.report.bad.push("${who(t, i)} shows $path, and the server answers ${a.status}") }
+    }
+}
+
+fn files_in(n: view.Node, mut out: Vec<str>) {
+    if n.href.starts_with("/api/") && !out.contains(n.href) { out.push(n.href.clone()) }
+    for kid in n.kids { files_in(kid, mut out) }
 }
 
 /// The same people, servers, rooms and members.

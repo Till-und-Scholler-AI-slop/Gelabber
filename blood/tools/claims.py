@@ -2,17 +2,12 @@
 """usage: tools/claims.py [--read] [ID...]
 
 Holds the test titles that claim functions against docs/functions. Without ids it takes every claimed one. It complains
-about an id that no list has or that decisions.tsv calls obsolete, a test that asserts nothing, a function with a client
-side that no test of the client or of the whole claims, and the same for the server. --read prints the function with its
-rules and the whole tests below it, for the question no script can answer: whether they show it. Exit 1 with a complaint."""
+about an id that no list has or that decisions.tsv calls obsolete, and a test that asserts nothing. --read prints the
+function with its rules and the whole tests below it, for the question no script can answer: whether they show it.
+Which side of a function no test claims, `tools/progress` says. Exit 1 with a complaint."""
 import csv, glob, os, re, sys
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 AREAS = ("accounts", "messages", "operations", "servers", "shell", "voice")
-# Where a test can show each side. Tests of `app/play` and the edge drive both.
-SIDES = {
-    "client": ("app", "host", "view", "kit", "lang", "mark", "media", "call", "dsp", "opus", "sfu", "outside", "tools", "sim"),
-    "server": ("srv", "edge", "store", "jobs", "rights", "host/gelabber", "app/play", "media", "sfu", "model", "mark", "upload", "outside", "sim"),
-}
 read = "--read" in sys.argv
 wanted = [a for a in sys.argv[1:] if not a.startswith("--")]
 functions, obsolete = {}, {}
@@ -51,9 +46,6 @@ for id in wanted or sorted(claims):
     if not tests: complain(id, "no test claims it"); continue
     for path, line, body in tests:
         if "assert" not in body and "expect" not in body: complain(id, f"{path}:{line} asserts nothing in its own body")
-    for side, dirs in SIDES.items():
-        if side in functions[id][1].split("+") and not any(p.startswith(tuple(d + "/" for d in dirs)) for p, _, _ in tests):
-            complain(id, f"has a {side} side, but only {', '.join(sorted({p for p, _, _ in tests}))} claims it")
     if read:
         print(f"\n=== {id} [{functions[id][1]}] {functions[id][2]}\n    rules: {functions[id][3]}")
         for note in merged.get(id, []): print(f"    also {note}")

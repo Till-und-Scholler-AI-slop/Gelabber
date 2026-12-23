@@ -54,6 +54,16 @@ test "APP-012 an unknown address says so and leads to the start page" {
     assert p.has("Nachricht an #allgemein")
 }
 
+test "the browser is told of the pane that opens with a place" {
+    let bare = start("/", 1280).address().split("?")[0]
+    let p = start(bare, 1280)
+    assert p.address() == "$bare?side=members" && p.fake.done.contains(app.base.Fx.Go { path: p.address(), replace: true })
+    p.press("pläne")
+    p.fake.done.clear()
+    p.went(bare)
+    assert p.fake.done.contains(app.base.Fx.Go { path: "$bare?side=members", replace: true })
+}
+
 test "a place that somebody may not see says so" {
     let p = start("/s/999/c/5", 1280)
     assert p.says("Kein Zugriff") && !p.says("999")
