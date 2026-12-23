@@ -1,0 +1,48 @@
+/// The ways in besides a password: passkeys, and providers such as Google (OpenID Connect).
+///
+/// Bytes that a passkey reads or makes are text here, in the base64 of addresses without its `=`.
+namespace model
+
+/// One of a person's passkeys, as a name for its id.
+pub struct Passkey {}
+
+pub const PASSKEYS_MOST: u64 = 20
+pub const PASSKEY_NAME_MOST: u64 = 64
+
+/// What a browser hands to a passkey. The answer goes back with `wait`, once and within five minutes.
+@derive(Eq, Show, std.Json)
+pub struct Passkey.Ask {
+    wait: str
+    challenge: str
+    /// The name that the passkeys belong to, such as `chat.example.org`.
+    host: str
+    /// One of these has to answer. For a new passkey: none of these. Empty: any.
+    keys: Vec<str> = []
+    /// For a new passkey.
+    owner: Option<Passkey.Owner> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Passkey.Owner { id: str, email: str, name: str }
+
+@derive(Eq, Show, std.Json)
+pub struct Passkey.Answer { wait: str, id: str, client: str, data: str, signature: str }
+
+@derive(Eq, Show, std.Json)
+pub struct Passkey.New { wait: str, client: str, note: str }
+
+@derive(Eq, Show, std.Json, sql.Row)
+pub struct Account.Passkey { id: Id<model.Passkey>, name: str, made_ms: i64, used_ms: Option<i64> = .None }
+
+pub fn Account.check_passkey_name(name: str) fails { Refusal } { check_line(.Name, name, PASSKEY_NAME_MOST)? }
+
+/// `id` is the name in addresses, `name` the one that people know.
+@derive(Eq, Show, std.Json)
+pub struct Door.Provider { id: str, name: str }
+
+/// An account at a provider that opens this one.
+@derive(Eq, Show, std.Json)
+pub struct Account.Connected { provider: str, name: str, email: str, made_ms: i64 }
+
+/// The first letters of the code by which an app and the page in the browser know each other.
+pub fn Door.app_mark(code: str) -> str { if code.len() < 4 { "" } else { code[..4].clone() } }

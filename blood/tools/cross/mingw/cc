@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""BLOOD_CC for `--target x86_64-pc-windows-msvc` on Linux, without Visual Studio: C files and the link use the headers
+and import libraries of mingw-w64 (package mingw-w64), Blood's own code keeps its target. The program opens no console."""
+import os, subprocess, sys, tempfile
+a = sys.argv[1:]
+here = os.path.dirname(os.path.realpath(__file__))
+MINGW = "x86_64-w64-mingw32"
+if any("windows-msvc" in x for x in a):
+    compiles = any(x.endswith(".c") for x in a)
+    links = not {"-c", "-E", "-S"} & set(a) and any(x.startswith("-fuse-ld") for x in a)
+    if compiles or links:
+        a = [x.replace("x86_64-pc-windows-msvc", MINGW) for x in a]
+    if compiles:
+        a = ["-include", here + "/shim.h", "-Wno-unused-command-line-argument", *a]
+    if links:
+        drop = ("-fms-runtime-lib", "-Wl,/", "-llegacy_stdio_definitions", "-lmsvcrt", "-lvcruntime")
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["clang", "--target=" + MINGW, "-c", here + "/crt.c", "-o", d + "/crt.o"], check=True)
+            a = [x for x in a if not x.startswith(drop)] + [d + "/crt.o", "-Wl,--stack,8388608", "-mwindows"]
+            sys.exit(subprocess.run(["clang", *a]).returncode)
+os.execvp("clang", ["clang", *a])

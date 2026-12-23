@@ -10,6 +10,7 @@ layer Files: System {
     fn choose() -> Vec<str> { [] }
     fn size(path: str) -> i64 { 0 }
     fn put(path: str) -> Put { .No }
+    fn put_at(path: str, to: str) -> Put { .No }
     fn browse(href: str) -> bool { true }
     fn show(path: str) -> bool { true }
     fn reveal(path: str) {}
@@ -178,4 +179,37 @@ test "a file that runs something is only saved, never opened, whatever the page 
     c.tasks.clear()
     c.news(.Downloaded { path: .Some("/loaded/1/photo.png"), goal: .Open })
     assert c.tasks == [.Show { path: "/loaded/1/photo.png" }]
+}
+
+test "a dialog that answers later leads to the message and the file it was opened for" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        a.wishes = [.Attach { id: 7 }, .Save { path: "/l/a.png" }, .Save { path: "/l/b.png" }, .Attach { id: 8 }]
+        host.system.Stage.feed(.Chosen { paths: .Some(["/x", "/y"]) })
+        host.system.Stage.feed(.Chosen { paths: .Some([]) })
+        host.system.Stage.feed(.Chosen { paths: .None })
+        let _ = a.tend(mut c, app.play.NOW, 1000, true)
+        let did: Vec<Task> = []
+        for t in std.mem.replace(mut c.tasks, []) { if t is .Attach { .. } | .Put { .. } { did.push(t.clone()) } }
+        // The second one was closed. For the third there was no dialog, so it goes where downloads go.
+        assert did == [.Attach { id: 7, paths: ["/x", "/y"] }, .Put { path: "/l/b.png", to: "" }]
+        assert a.wishes == [.Attach { id: 8 }]
+    }
+}
+
+test "a desktop that keeps the list of what starts by itself has the last word" {
+    provide { host.system.Outside.Pretend, Files } {
+        host.system.Stage.answer_later()
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        a.order(mut c, .AutoStart { on: true }, app.play.NOW)
+        assert host.system.Stage.seen().starts == .Some(true) && a.desk.auto_start is .Off
+        host.system.Stage.feed(.AutoStart { on: .Some(true) })
+        go(mut a, mut c)
+        assert a.desk.auto_start is .On && c.kept.starts
+        host.system.Stage.feed(.AutoStart { on: .None })
+        go(mut a, mut c)
+        assert a.desk.auto_start is .Refused && !c.kept.starts
+    }
 }

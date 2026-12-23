@@ -291,6 +291,11 @@ UI_LINUX_INTERNAL void push_point(LinuxShell *s, uint32_t kind, double x_pt, dou
     push(s, (HostEvent){ .kind = kind, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
 }
 
+// The right button, marked in `mods` as on the Mac.
+UI_LINUX_INTERNAL void push_right(LinuxShell *s, uint32_t kind, double x_pt, double y_pt) {
+    push(s, (HostEvent){ .kind = kind, .mods = 1u << 16, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
+}
+
 UI_LINUX_INTERNAL float ui_scale_of(const LinuxShell *s) {
     return (s && s->ui_scale > 0.0f) ? s->ui_scale : 1.0f;
 }
@@ -1491,6 +1496,16 @@ uint64_t blood_linux_present(
                          strokes, stroke_count, images, image_count, clips, clip_count, flags, sidebar_w_milli);
 }
 
+// The X11 window with its connection and pixels per point, for a program that asks the window manager
+// for more than this shell does. 0 on Wayland and without a screen.
+uint32_t blood_linux_x11_window(uint64_t host, void **connection, float *scale) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || s->kind != UI_SURFACE_XCB || !s->xcb) return 0u;
+    *connection = s->xcb;
+    *scale = effective_scale(s);
+    return s->xwin;
+}
+
 // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
 
 // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
@@ -2218,6 +2233,11 @@ uint64_t blood_linux_present(
     (void)images; (void)image_count; (void)clips; (void)clip_count; (void)flags; (void)sidebar_w_milli;
     errno = ENOSYS;
     return 0;
+}
+
+uint32_t blood_linux_x11_window(uint64_t host, void **connection, float *scale) {
+    (void)host; (void)connection; (void)scale;
+    return 0u;
 }
 
 uint64_t blood_linux_toggle_fullscreen(uint64_t host) {

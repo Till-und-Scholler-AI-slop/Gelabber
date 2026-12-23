@@ -402,7 +402,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             f.tell(.Account(.Changed(f.user(me))))
             .Done
         }
-        .Account(.ChangePassword { .. }) => fail .Broken
+        .Account(_) => fail .Broken
         .Server(x) => f.server_act(me, x)?
         .Join(x) => f.join_act(me, x)?
         .Find(x) => f.find_act(me, x)?

@@ -173,6 +173,11 @@ priv fn working(server: model.Id<model.Server>) -> Vec<InviteRow> needs { sql.Db
     rows
 }
 
+/// Whether somebody could join a server with this code.
+pub fn invite_works(code: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    find_invite(code)? is .Some(r) && r.works(srv.live.now_ms())
+}
+
 priv fn find_invite(code: str) -> Option<InviteRow> needs { sql.Db } fails { sql.Error } {
     let .Some(clean) = model.Invite.clean_code(code) else { return .None }
     sql"SELECT code, server, maker, made_ms, hours, ends_ms, uses_most, uses, roles FROM invites WHERE code = $clean".query_opt<InviteRow>()?
