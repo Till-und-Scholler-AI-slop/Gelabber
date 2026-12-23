@@ -21,6 +21,7 @@ pub fn channel_icon(kind: ChannelKind) -> Icon {
     match kind {
         ChannelKind::Voice => Icon::Speaker,
         ChannelKind::Forum | ChannelKind::Post => Icon::Forum,
+        ChannelKind::Media => Icon::Image,
         _ => Icon::Hash,
     }
 }

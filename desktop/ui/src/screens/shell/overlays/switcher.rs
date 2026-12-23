@@ -46,6 +46,7 @@ enum Kind {
     Text,
     Voice,
     Forum,
+    Media,
     /// A followed post of a forum (GEL-272).
     Post,
     Dm,
@@ -59,7 +60,7 @@ impl Kind {
     /// What a query's first character narrows the switcher to.
     fn of_prefix(prefix: char) -> Option<&'static [Self]> {
         match prefix {
-            '#' => Some(&[Self::Text, Self::Forum, Self::Post]),
+            '#' => Some(&[Self::Text, Self::Forum, Self::Media, Self::Post]),
             '!' => Some(&[Self::Voice]),
             '*' => Some(&[Self::Server]),
             '@' => Some(&[Self::Dm, Self::Person]),
@@ -193,6 +194,7 @@ pub(crate) fn entries_of(
                     let kind = match ch.kind {
                         ChannelKind::Voice => Kind::Voice,
                         ChannelKind::Forum => Kind::Forum,
+                        ChannelKind::Media => Kind::Media,
                         _ => Kind::Text,
                     };
                     out.push(Entry {
@@ -209,14 +211,14 @@ pub(crate) fn entries_of(
                 continue;
             }
             let forum = s.forum(post.forum).map(|forum| forum.name().to_owned());
+            let title = match &forum {
+                Some(forum) if post.title.is_empty() => forum.clone(),
+                _ => post.title.clone(),
+            };
             out.push(Entry {
                 detail: forum.or_else(|| Some(server.name.clone())),
                 badge: s.channel_badge(*id, now),
-                ..Entry::new(
-                    Kind::Post,
-                    post.title.as_str(),
-                    Target::Channel(server.id, *id),
-                )
+                ..Entry::new(Kind::Post, title, Target::Channel(server.id, *id))
             });
         }
         if Some(server.id) == current {
@@ -493,6 +495,7 @@ pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
             },
             (Kind::Voice, _) => RowIcon::Glyph(Icon::Speaker),
             (Kind::Forum | Kind::Post, _) => RowIcon::Glyph(Icon::Forum),
+            (Kind::Media, _) => RowIcon::Glyph(Icon::Image),
             (Kind::Action, _) => RowIcon::Glyph(Icon::CheckCheck),
             (Kind::Setting, _) => RowIcon::Glyph(Icon::Gear),
             _ => RowIcon::Glyph(Icon::Hash),

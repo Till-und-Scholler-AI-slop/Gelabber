@@ -66,7 +66,7 @@ fn server_conversation(
         let ch = listed(post.map_or(channel, |post| post.forum_id));
         let ch = ch.filter(|c| match voice_chat {
             Some(_) => c.kind == ChannelKind::Voice,
-            None => matches!(c.kind, ChannelKind::Text | ChannelKind::Forum),
+            None => c.kind == ChannelKind::Text || c.kind.holds_posts(),
         });
         Some(match ch {
             Some(ch) => Ok(server_channel(&ctx, s, detail, ch, post, voice_chat, now)),
@@ -123,12 +123,12 @@ fn server_channel(
     now: Timestamp,
 ) -> Conversation {
     let channel = post.map_or(ch.id, |post| post.id);
-    let title = post.map_or(ch.name(), |post| &post.title).to_owned();
+    let title = post.map_or_else(|| ch.name().to_owned(), |post| s.post_title(post));
     let can = |p| detail.server.can(p);
     let writing = Writing::of(ctx, s, detail, ch, now);
     let can_write = writing.can_write();
     let preview = writing.preview;
-    let forum = (ch.kind == ChannelKind::Forum).then(|| ch.clone());
+    let forum = ch.kind.holds_posts().then(|| ch.clone());
     let closed = match post {
         Some(post) => post.closed.then(|| Closed::Post {
             may_open: can(Permission::ManageMessages) && !preview,

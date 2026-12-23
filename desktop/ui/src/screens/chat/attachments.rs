@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
-use crate::images::{Fit, ImageState, Images, MAX_PIXELS, cover_uv};
+use crate::images::{Fit, INLINE, ImageState, Images, MAX_PIXELS, cover_uv};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Colors, Theme, contrast, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -48,6 +48,8 @@ const FILE_PAD: f32 = FILE_H - 13.0 * 1.5;
 const PLAYER_INDENT: f32 = 6.0;
 pub(super) const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
 pub(super) const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+/// The corners of a picture.
+pub const RADIUS: f32 = 7.0;
 /// `.lr-attachment-play`.
 const PLAY_STYLE: TextStyle = TextStyle::new(11.0, 700.0, 1.5).tracking(0.04);
 /// `.lr-spoiler-label`.
@@ -59,6 +61,15 @@ pub fn is_image(content_type: &str) -> bool {
         content_type,
         "image/jpeg" | "image/png" | "image/gif" | "image/webp"
     )
+}
+
+/// What a file is called: a voice message by what it is, any other by its
+/// name.
+pub(super) fn label(att: &Attachment) -> String {
+    match &att.voice {
+        Some(voice) => voice.name(),
+        None => att.filename.clone(),
+    }
 }
 
 /// `formatSize` ([`crate::rules::format_size`]) of a size the server sent.
@@ -605,6 +616,22 @@ enum Piece {
     Text(Box<TextCard>),
 }
 
+impl Piece {
+    fn width(&self) -> f32 {
+        match self {
+            Self::Image { size, .. }
+            | Self::Failed { size, .. }
+            | Self::CoveredPicture { size, .. } => size.x,
+            Self::Grid { cells, .. } => cells.iter().map(|c| c.rect.right()).fold(0.0, f32::max),
+            Self::CoveredFile(file) => file.size.x,
+            Self::File(file) => file.width,
+            Self::Voice(row) => row.width(),
+            Self::Video(row) => row.width(),
+            Self::Text(card) => card.size().x,
+        }
+    }
+}
+
 struct Cell {
     att: Attachment,
     url: String,
@@ -688,9 +715,18 @@ fn natural(ui: &Ui, images: &Images, url: &str) -> Option<Vec2> {
     images.natural(ui.ctx(), url, Fit::Inline)
 }
 
+/// How large a picture drawn `width` wide is decoded.
+fn decoded(width: f32) -> Fit {
+    if width > INLINE[0] {
+        Fit::Full
+    } else {
+        Fit::Inline
+    }
+}
+
 /// A picture that failed, not one still on its way up (`isPendingId`).
-fn failed(ui: &Ui, images: &Images, att: &Attachment, url: &str) -> bool {
-    !att.id.is_nil() && images.failed(ui.ctx(), url, Fit::Inline)
+pub(super) fn failed(ui: &Ui, images: &Images, att: &Attachment, url: &str, width: f32) -> bool {
+    !att.id.is_nil() && images.failed(ui.ctx(), url, decoded(width))
 }
 
 /// What the files' message and its reader add to them.
@@ -705,6 +741,8 @@ pub struct Around<'a> {
     /// A search hit's files: small pictures, and every other file as a row
     /// (`SmallAttachments`, GEL-141).
     pub small: bool,
+    /// A single file as large as the column is wide and this is high.
+    pub high: Option<f32>,
 }
 
 /// One picture of a message as a tile `size` large; the viewer steps through
@@ -737,6 +775,34 @@ pub(super) fn tile(
     }
 }
 
+/// The file `att` as large as `room`, and how wide that is; a picture opens
+/// with the others `among` its message's files.
+pub(super) fn large(
+    ui: &Ui,
+    images: &Images,
+    call: &Call,
+    (att, among): (&Attachment, &[Attachment]),
+    room: Vec2,
+    around: Around,
+) -> Option<(Media, f32)> {
+    let around = Around {
+        high: Some(room.y),
+        ..around
+    };
+    let mut media = layout(ui, images, call, std::slice::from_ref(att), room.x, around)?;
+    let (_, piece) = media.pieces.first_mut()?;
+    if let Piece::Image { gallery: open, .. } = piece {
+        let pictures: Vec<&Attachment> = among
+            .iter()
+            .filter(|a| is_image(&a.content_type))
+            .filter(|a| !covered(ui.ctx(), a, around.spoilers_shown))
+            .collect();
+        *open = gallery(&pictures);
+    }
+    let width = piece.width();
+    Some((media, width))
+}
+
 /// Lays out `attachments` in a column `width` wide.
 pub fn layout(
     ui: &Ui,
@@ -754,6 +820,7 @@ pub fn layout(
         editable,
         spoilers_shown,
         small,
+        high,
     } = around;
     let covered = |a: &Attachment| covered(ui.ctx(), a, spoilers_shown);
     let theme = Theme::of(ui.ctx());
@@ -776,7 +843,11 @@ pub fn layout(
         y += h;
     };
     let ppp = ui.ctx().pixels_per_point();
-    let image_box = |known| {
+    let image_box = |known: Option<Vec2>| {
+        if let Some(high) = high {
+            let size = known.unwrap_or(vec2(PICTURE_BOX, UNKNOWN_BOX_HEIGHT));
+            return (pictures::fit_large(size, vec2(width, high)), false);
+        }
         let (size, cropped) = image_box(known, width);
         let most = if small { SMALL_BOX } else { f32::INFINITY };
         (size * 1f32.min(most / size.max_elem()), cropped)
@@ -797,7 +868,7 @@ pub fn layout(
         let known = pictures::known_size(a);
         let (shape, _) = image_box(known);
         let url = pictures::inline_url(a, shape, ppp);
-        if failed(ui, images, a, &url) {
+        if failed(ui, images, a, &url, shape.x) {
             // The box the picture would have had.
             let (size, _) = image_box(known);
             push(
@@ -883,7 +954,7 @@ pub fn layout(
             continue;
         }
         if !small && video_player::plays(ui.ctx(), call, a) {
-            let row = VideoRow::layout(ui, call, a, width);
+            let row = VideoRow::layout(ui, call, a, width, high);
             push(&mut pieces, row.height(), Piece::Video(Box::new(row)));
             continue;
         }
@@ -988,24 +1059,25 @@ pub fn layout(
     })
 }
 
-fn paint_image(
+pub(super) fn paint_image(
     ui: &Ui,
     images: &Images,
     att: &Attachment,
     url: &str,
-    rect: Rect,
+    (rect, radius): (Rect, f32),
     cover: bool,
     play: bool,
 ) {
     let theme = Theme::of(ui.ctx());
     let painter = ui.painter();
-    let mut state = images.frame(ui.ctx(), url, play, Fit::Inline);
+    let fit = decoded(rect.width());
+    let mut state = images.frame(ui.ctx(), url, play, fit);
     // A fresh picture switches to its thumbnail once the server has made
     // it; the original already on screen stays until the thumbnail is in.
     let original = attachment_url(att.id);
     if !matches!(state, ImageState::Ready(_))
         && url != original
-        && let Some(texture) = images.peek(&original, Fit::Inline)
+        && let Some(texture) = images.peek(&original, fit)
     {
         state = ImageState::Ready(texture);
     }
@@ -1013,7 +1085,7 @@ fn paint_image(
         && let Some(color) = pictures::placeholder(att)
     {
         // The picture's average colour until it arrives (#574).
-        painter.rect_filled(rect.shrink(1.0), CornerRadius::same(6), color);
+        painter.rect_filled(rect.shrink(1.0), corner(radius - 1.0), color);
     }
     if let ImageState::Ready(texture) = state {
         let inner = rect.shrink(1.0);
@@ -1023,13 +1095,13 @@ fn paint_image(
             Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))
         };
         painter.add(
-            egui::epaint::RectShape::filled(inner, CornerRadius::same(6), Color32::WHITE)
+            egui::epaint::RectShape::filled(inner, corner(radius - 1.0), Color32::WHITE)
                 .with_texture(texture.id(), uv),
         );
     }
     painter.rect_stroke(
         rect,
-        corner(7.0),
+        corner(radius),
         Stroke::new(1.0, theme.c.border),
         StrokeKind::Inside,
     );
@@ -1209,10 +1281,10 @@ fn cover_button(ui: &Ui, rect: Rect, id: egui::Id) -> bool {
 }
 
 /// A solid cover that says "Spoiler", in a picture's place.
-pub fn paint_spoiler(ui: &Ui, rect: Rect) {
+pub fn paint_spoiler(ui: &Ui, rect: Rect, radius: f32) {
     let c = Theme::of(ui.ctx()).c;
     ui.painter()
-        .rect_filled(rect, corner(7.0), mix(c.bg, c.text, 0.22));
+        .rect_filled(rect, corner(radius), mix(c.bg, c.text, 0.22));
     let label = Block::single(
         ui,
         texts::attachment_spoiler(),
@@ -1231,7 +1303,7 @@ pub fn paint_spoiler(ui: &Ui, rect: Rect) {
 /// [`paint_spoiler`] whose press reveals `files`. A file still on its way up
 /// has no id yet and stays covered.
 pub(super) fn paint_cover(ui: &Ui, rect: Rect, id: egui::Id, files: &[Uuid]) {
-    paint_spoiler(ui, rect);
+    paint_spoiler(ui, rect, RADIUS);
     if cover_button(ui, rect, id) {
         let sent = files.iter().filter(|file| !file.is_nil());
         reveal(ui.ctx(), sent.map(|file| spoiler_id(*file)));
@@ -1356,7 +1428,7 @@ impl Startable {
         picture: egui::Id,
     ) -> Option<Self> {
         let inline = att.animated && url == attachment_url(att.id);
-        if animate(ui) || !inline || images.capped(url, Fit::Inline) {
+        if animate(ui) || !inline || images.capped(url, decoded(rect.width())) {
             return None;
         }
         let chosen = shown(ui.ctx()).lock().pictures.get(&picture).copied();
@@ -1510,7 +1582,7 @@ fn paint_failed(
     );
     name_job.wrap.max_rows = 1;
     let name = Block::new(ui, name_job, TextStyle::new(13.0, 400.0, 1.5));
-    let said = if images.too_large(&attachment_url(att.id), Fit::Inline) {
+    let said = if images.too_large(&attachment_url(att.id), decoded(rect.width())) {
         texts::attachment_image_too_large(MAX_PIXELS / 1_000_000)
     } else {
         texts::attachment_image_failed().to_owned()
@@ -1674,9 +1746,9 @@ impl Media {
                     let picture = id.with(("image", n));
                     let start = Startable::new(ui, images, att, url, rect, picture);
                     let play = start.as_ref().map_or(autoplay, |s| s.playing);
-                    paint_image(ui, images, att, url, rect, *cropped, play);
+                    paint_image(ui, images, att, url, (rect, RADIUS), *cropped, play);
                     paint_animated_badge(ui, att, url, rect);
-                    paint_capped_badge(ui, images, url, Fit::Inline, rect);
+                    paint_capped_badge(ui, images, url, decoded(rect.width()), rect);
                     let hovered = ui.rect_contains_pointer(rect);
                     paint_upload_badge(ui, rect, *upload);
                     let response = ui.interact(rect, picture, Sense::click());
@@ -1754,7 +1826,7 @@ impl Media {
                             continue;
                         }
                         action = file_menu(ui, rect, att).or(action);
-                        if failed(ui, images, att, url) {
+                        if failed(ui, images, att, url, rect.width()) {
                             let cell_id = id.with(("cell-failed", n, i));
                             if let Some(a) = paint_failed(ui, images, att, rect, cell_id) {
                                 action = Some(a);
@@ -1772,7 +1844,7 @@ impl Media {
                             .then(|| Startable::new(ui, images, att, url, rect, picture))
                             .flatten();
                         let play = start.as_ref().map_or(autoplay, |s| s.playing);
-                        paint_image(ui, images, att, url, rect, true, play);
+                        paint_image(ui, images, att, url, (rect, RADIUS), true, play);
                         paint_animated_badge(ui, att, url, rect);
                         paint_capped_badge(ui, images, url, Fit::Inline, rect);
                         let hovered = ui.rect_contains_pointer(rect);

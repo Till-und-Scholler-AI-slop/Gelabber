@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::ApiError;
-use crate::models::{Author, Badge, Channel, ChannelKind, DroppedMention, Message, Timestamp};
+use crate::models::{
+    Attachment, Author, Badge, Channel, ChannelKind, DroppedMention, Message, Timestamp,
+};
 use crate::store::{OutgoingFile, State};
 
 /// Tags of one forum, at most.
@@ -21,8 +23,10 @@ pub const FORUM_TAG_NAME_MAX: usize = 32;
 pub const POST_TITLE_MAX: usize = 100;
 /// How many announced messages [`State::announces`] remembers.
 const ANNOUNCED_KEPT: usize = 64;
-/// Posts of one page of the list.
-pub const POSTS_PAGE: u32 = 30;
+/// Posts of one page of a forum's list.
+const POSTS_PAGE: u32 = 30;
+/// Likewise of a media channel's grid.
+const GALLERY_PAGE: u32 = 50;
 
 /// A tag of a forum.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +118,9 @@ pub struct PostCard {
     pub excerpt: Option<String>,
     /// How many files the first message has.
     pub files: u32,
+    /// Those files, in a media channel only (GEL-276).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<Attachment>,
     pub tag_ids: Vec<Uuid>,
     /// 1000 stands for 1000 or more.
     pub reply_count: u32,
@@ -308,7 +315,7 @@ impl State {
             return Holds::Messages;
         };
         match detail.channels.iter().find(|c| c.id == channel) {
-            Some(c) if c.kind == ChannelKind::Forum => Holds::Posts,
+            Some(c) if c.kind.holds_posts() => Holds::Posts,
             // A v0.31 server has no posts (remove in v0.33).
             None if detail.forums => Holds::MaybeReplies,
             _ => Holds::Messages,
@@ -410,7 +417,35 @@ impl State {
     /// The forum `id` in a loaded server's list.
     pub fn forum(&self, id: Uuid) -> Option<&Channel> {
         self.channel(id)
-            .filter(|c| c.id == id && c.kind == ChannelKind::Forum)
+            .filter(|c| c.id == id && c.kind.holds_posts())
+    }
+
+    /// Whether `forum` is a media channel, which lists only posts that still
+    /// have a file.
+    fn gallery(&self, forum: Uuid) -> bool {
+        self.forum(forum)
+            .is_some_and(|c| c.kind == ChannelKind::Media)
+    }
+
+    /// How many posts of `forum` one page has.
+    pub(crate) fn posts_page(&self, forum: Uuid) -> u32 {
+        if self.gallery(forum) {
+            GALLERY_PAGE
+        } else {
+            POSTS_PAGE
+        }
+    }
+
+    /// What `card` is called: its title, or whose it is where a media
+    /// channel's has none.
+    pub fn post_title(&self, card: &PostCard) -> String {
+        if !card.title.is_empty() {
+            return card.title.clone();
+        }
+        let author = &card.author;
+        let server = Some(card.server_id);
+        let shown = self.shown(server, author.id, author.shown_name(), None);
+        gelabber_i18n::forums::post_untitled(shown.name)
     }
 
     /// A card from the server: the forum's list moves it to its place. A
@@ -418,13 +453,14 @@ impl State {
     pub fn take_post(&mut self, card: PostCard) {
         let id = card.id;
         self.gone_posts.remove(&id);
+        let left = card.media.is_empty() && self.gallery(card.forum_id);
         if let Some(list) = self.post_lists.get_mut(&card.forum_id)
             && list.loaded
         {
             let pin = list.pinned.iter().position(|row| *row == id);
             list.drop_post(id);
-            if !list.query.shows(&card) {
-                // It lost the tags the list asks for.
+            if left || !list.query.shows(&card) {
+                // It lost its files, or the tags the list asks for.
             } else if card.pinned {
                 list.pinned.insert(pin.unwrap_or(0), id);
             } else {

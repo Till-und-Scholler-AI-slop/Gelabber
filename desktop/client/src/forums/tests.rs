@@ -148,6 +148,31 @@ fn a_deleted_account_leaves_its_post_without_name_and_text() {
     assert_eq!(shown(&state).1, [1, 2, 3]);
 }
 
+/// A media channel lists only posts that still have a file (GEL-276).
+#[test]
+fn a_post_without_files_leaves_the_gallery() {
+    let mut state = listing(None);
+    let kind = |state: &mut State, kind: ChannelKind| {
+        let channels = &mut state.server_details.get_mut(&SERVER).unwrap().channels;
+        channels.iter_mut().find(|c| c.id == FORUM).unwrap().kind = kind;
+    };
+    let mut filled = card(2, "", 50);
+    filled["media"] =
+        json!([{"id": id(80), "filename": "a.png", "content_type": "image/png", "size": 9}]);
+    state.take_post(read(card(3, "Drei", 10)));
+    assert_eq!(shown(&state).1, [1, 2, 3], "a forum's posts need no file");
+
+    kind(&mut state, ChannelKind::Media);
+    state.take_post(read(filled.clone()));
+    state.take_post(read(card(3, "Drei", 55)));
+    assert_eq!(shown(&state).1, [2, 1]);
+    assert!(state.posts.contains_key(&id(3)), "links still reach it");
+    state.take_post(read(card(2, "", 50)));
+    assert_eq!(shown(&state).1, [1]);
+    state.take_post(read(filled));
+    assert_eq!(shown(&state).1, [2, 1]);
+}
+
 #[test]
 fn a_changed_post_outside_the_list_stays_out() {
     let mut state = listing(Some("ts|id"));

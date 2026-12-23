@@ -8,8 +8,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::forums::{
-    CreatedPost, ForumTag, ForumTagPatch, POSTS_PAGE, PostBody, PostCard, PostPage, PostPatch,
-    PostQuery,
+    CreatedPost, ForumTag, ForumTagPatch, PostBody, PostCard, PostPage, PostPatch, PostQuery,
 };
 use crate::http::{ApiError, Download, Http, encode_component, query};
 use crate::models::*;
@@ -1382,6 +1381,7 @@ impl Http {
         let kind = match kind {
             ChannelKind::Voice => "voice",
             ChannelKind::Forum => "forum",
+            ChannelKind::Media => "media",
             _ => "text",
         };
         // The web always sends `category_id`, "" for none.
@@ -1409,18 +1409,20 @@ impl Http {
 
     // ------------------------------------------------------------ forums
 
-    /// A page of `forum`'s posts (GEL-272), after the cursor `before`.
+    /// A page of up to `limit` of `forum`'s posts (GEL-272), after the cursor
+    /// `before`.
     pub async fn posts(
         &self,
         forum: Uuid,
         of: &PostQuery,
+        limit: u32,
         before: Option<String>,
     ) -> Result<PostPage> {
         let tags: Vec<String> = of.tags.iter().map(Uuid::to_string).collect();
         let qs = query(&[
             ("sort", Some(of.sort.as_str().to_owned())),
             ("tags", (!tags.is_empty()).then(|| tags.join(","))),
-            ("limit", Some(POSTS_PAGE.to_string())),
+            ("limit", Some(limit.to_string())),
             ("before", before),
         ]);
         self.get(&format!("/channels/{forum}/posts{qs}")).await
