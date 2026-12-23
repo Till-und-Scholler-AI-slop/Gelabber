@@ -213,16 +213,14 @@ describe("density", () => {
             } as unknown as MediaQueryList)
           : real(query),
       );
-      // The stylesheets' rules for a finger, as if the pointer were one.
-      const touch = document.createElement("style");
-      touch.textContent = [...document.styleSheets]
+      // The rules for a finger apply where they stand, so a later rule still
+      // wins over them, as it does on a phone.
+      const touch = [...document.styleSheets]
         .flatMap((sheet) => [...sheet.cssRules])
         .filter((rule) => rule instanceof CSSMediaRule)
-        .filter((rule) => rule.conditionText === COARSE)
-        .flatMap((rule) => [...rule.cssRules].map((inner) => inner.cssText))
-        .join("\n");
-      expect(touch.textContent).toContain(".sidebar-participant");
-      document.head.append(touch);
+        .filter((rule) => rule.conditionText === COARSE);
+      expect(touch).not.toHaveLength(0);
+      for (const rule of touch) rule.media.mediaText = "all";
       try {
         choose(density);
         await show();
@@ -243,7 +241,7 @@ describe("density", () => {
             .toBe(true);
         }
       } finally {
-        touch.remove();
+        for (const rule of touch) rule.media.mediaText = COARSE;
       }
     },
   );

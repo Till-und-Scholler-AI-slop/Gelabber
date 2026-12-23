@@ -3025,9 +3025,6 @@ html[data-reduced-motion="true"] *::backdrop {
   .sidebar-category-chevron {
     margin-bottom: 0;
   }
-  .sidebar-participant {
-    height: 44px;
-  }
   .sidebar-action-small {
     width: 44px;
     height: 44px;
@@ -3119,6 +3116,12 @@ dialog:not(.gel-modal, .ui-sheet),
   border: 0;
   border-radius: var(--lr-radius);
   cursor: pointer;
+}
+/* Here, not with the other targets above: it has to follow the height. */
+@media (pointer: coarse) {
+  .sidebar-participant {
+    height: 44px;
+  }
 }
 .sidebar-participant-row {
   position: relative;
