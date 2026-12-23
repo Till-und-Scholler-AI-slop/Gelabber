@@ -1,0 +1,15 @@
+namespace gelabber
+
+test "a server without settings serves this computer only" {
+    let s = read(.None, .None, .None, .None)?
+    assert s.address == std.sys.SocketAddr.parse("127.0.0.1:8080")? && s.public == "http://localhost:8080" && s.data == "data" && s.web == ""
+}
+
+test "a public address has to be one a browser keeps the session for" {
+    assert read(.Some("0.0.0.0:80"), .None, .Some("https://chat.example.org/"), .None)?.public == "https://chat.example.org"
+    assert read(.Some("[::1]:9000"), .None, .None, .None)?.public == "http://localhost:9000"
+    for bad in ["http://chat.example.org", "chat.example.org", "https://", "https://example.org/chat"] {
+        assert (try read(.None, .None, .Some(bad.clone()), .None)) is .Err(w) && w.name == "GELABBER_PUBLIC"
+    }
+    for bad in ["8080", "localhost:8080", ""] { assert (try read(.Some(bad.clone()), .None, .None, .None)) is .Err(w) && w.name == "GELABBER_ADDRESS" }
+}

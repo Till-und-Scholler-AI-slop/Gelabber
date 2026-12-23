@@ -104,7 +104,7 @@ test "after a power cut every upload that was answered is there, and no half of 
         let token = ""
         let kept: Vec<(model.File, Vec<u8>)> = []
         for boot in 0..3 {
-            provide { Host, sql.sqlite.Open("/data/gelabber.db", .{}) } {
+            provide { Host, sql.sqlite.Open("/data/gelabber.db", trusted: true) } {
                 let e = open(options())?
                 defer e.close()
                 if boot == 0 { token = register(mut e, "till")? }

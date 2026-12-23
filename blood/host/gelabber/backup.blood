@@ -1,0 +1,83 @@
+/// How the command `backup` and the running server talk: through two small files in the data
+/// folder. Only the server touches its database.
+namespace gelabber
+
+/// Holds the folder that the backup goes to.
+priv fn wanted(data: str) -> str { "$data/backup-wanted" }
+/// Holds how it went.
+priv fn finished(data: str) -> str { "$data/backup-finished" }
+
+priv const LOOK_EVERY_NS: u64 = 1_000_000_000
+
+/// The server's side.
+linear struct Desk { data: str, folder: str, backup: store.Backup, look_at: u64 }
+
+priv fn new_desk(data: str) -> Desk { Desk { data: data.clone(), folder: "", backup: store.Backup.new(), look_at: 0 } }
+
+priv fn close_desk(move d: Desk) needs { std.sys.Fs } {
+    let Desk { backup, .. } = move d
+    backup.close()
+}
+
+/// Does the next piece. True while there is more.
+priv fn work(mut d: Desk) -> bool needs { sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    if !d.backup.is_running() {
+        if now < d.look_at { return false }
+        d.look_at = now + LOOK_EVERY_NS
+    }
+    try { step(mut d)? } catch {
+        std.sys.IoError { kind, path } => finish(mut d, "failed: ${std.text.show(kind)} $path")
+        std.Malformed { .. } => finish(mut d, "failed: the wish is no text")
+        no => finish(mut d, "failed: the database says $no")
+    }
+    d.backup.is_running()
+}
+
+priv fn step(mut d: Desk) needs { sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { sql.Error, std.sys.IoError, std.Malformed } {
+    if d.backup.is_running() {
+        if !d.backup.step()? { finish(mut d, "ok: ${d.folder}") }
+        return
+    }
+    if !std.sys.Fs.exists(wanted(d.data))? { return }
+    d.folder = std.sys.Fs.read_text(wanted(d.data))?
+    let day = std.time.format_rfc3339(std.time.Timestamp { ns: std.time.wall_ns() }).replace(":", "")
+    d.backup.start("${d.data}/gelabber.db", "${d.data}/files", d.folder, "gelabber-${day[..17]}.db")?
+}
+
+/// Tells the waiting command.
+priv fn finish(mut d: Desk, how: str) needs { sql.sqlite.Sqlite, std.sys.Fs, std.sys.Stdio } {
+    say("backup $how")
+    let told: Option<()> = try {
+        d.backup.give_up()?
+        std.sys.write_text("${finished(d.data)}.part", how)?
+        std.sys.Fs.rename("${finished(d.data)}.part", finished(d.data))?
+        std.sys.Fs.remove(wanted(d.data))?
+    }
+    if told is .None { say("cannot write into ${d.data}") }
+}
+
+/// The command's side: asks, and waits for as long as the server runs.
+priv fn ask_for_backup(s: Settings, folder: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    let lock = std.sys.Fs.open("${s.data}/lock", .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move lock)
+    if std.sys.Fs.exists(finished(s.data))? { std.sys.Fs.remove(finished(s.data))? }
+    // The server may have another working folder than this shell.
+    std.sys.write_text("${wanted(s.data)}.part", std.sys.Fs.resolve(folder)?)?
+    std.sys.Fs.rename("${wanted(s.data)}.part", wanted(s.data))?
+    while !std.sys.Fs.exists(finished(s.data))? {
+        if is_free(lock) {
+            std.sys.Fs.remove(wanted(s.data))?
+            say("no server uses ${s.data}, so copy that folder instead")
+            return 1
+        }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+    let how = std.sys.Fs.read_text(finished(s.data)) catch {
+        std.Malformed { .. } => "failed"
+        _ => ?
+    }
+    say(how)
+    if how.starts_with("ok") { 0 } else { 1 }
+}

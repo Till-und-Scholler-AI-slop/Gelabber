@@ -1,2 +1,0 @@
-namespace gelabber
-pub const STUB: u64 = 1

@@ -59,3 +59,42 @@ test "work that fails writes nothing" {
         assert count("a")? == 1
     }
 }
+
+test "a backup holds what was there at its start while the server goes on writing" (seed: u64) {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk } {
+        std.sim.Env.seed(seed)
+        provide { std.sim.SimClock, std.sys.SimFs } {
+            std.sys.Fs.make_dir_all("/data/files")?
+            std.sys.write_text("/data/files/1", "one")?
+            std.sys.write_text("/data/files/2.part", "half")?
+            provide { sql.sqlite.Open("/data/gelabber.db", trusted: true) } {
+                prepare()?
+                sql.exec_script("CREATE TABLE t(id INTEGER PRIMARY KEY, x TEXT NOT NULL)")?
+                let long = "x".repeat(3000)
+                for n in 0..1500 { let _ = sql"INSERT INTO t(id, x) VALUES(${n.to_i64()}, $long)".exec()? }
+                let b = Backup.new()
+                defer b.close()
+                b.start("/data/gelabber.db", "/data/files", "/backup", "a.db")?
+                let n: i64 = 1500
+                let steps: u64 = 0
+                while b.step()? {
+                    steps += 1
+                    // Enough to start a checkpoint, if they were not off.
+                    for _ in 0..400 {
+                        let _ = sql"INSERT INTO t(id, x) VALUES($n, $long)".exec()?
+                        n += 1
+                    }
+                    let _ = sql"UPDATE t SET x = 'changed' WHERE id = ${steps.to_i64()}".exec()?
+                }
+                assert steps > 3
+            }
+            provide { sql.sqlite.Open("/backup/a.db", .{}) } {
+                assert sql.sqlite.Sqlite.pragma_str("integrity_check")? == "ok"
+                assert sql"SELECT count(*) FROM t".scalar<i64>()? == 1500
+                assert sql"SELECT count(*) FROM t WHERE x = 'changed'".scalar<i64>()? == 0
+            }
+            assert std.sys.Fs.read_text("/backup/files/1")? == "one"
+            assert std.sys.Fs.list("/backup/files")?.len() == 1
+        }
+    }
+}

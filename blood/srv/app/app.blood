@@ -18,6 +18,8 @@ priv enum Waiting {
 
 pub struct App {
     world: srv.live.World
+    /// While a backup runs, no upload may go away.
+    backing_up: bool
     priv conns: Map<u64, Conn>
     priv waiting: Map<u64, Waiting>
     priv tickets: u64
@@ -30,7 +32,7 @@ pub fn App.open(move settings: srv.live.Settings) -> App needs { sql.Db, sql.sql
     store.bring_up(tables())?
     let w = srv.live.World.open(move settings)?
     prepare(mut w)?
-    App { world: w, conns: Map.new(), waiting: Map.new(), tickets: 0, answers: [] }
+    App { world: w, backing_up: false, conns: Map.new(), waiting: Map.new(), tickets: 0, answers: [] }
 }
 
 /// Who a session cookie stands for. The edge asks before it opens a connection.
@@ -165,6 +167,7 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
 
 /// Clears up. The edge calls it once a minute.
 pub fn App.clear_up(mut a: App) needs { sql.Db, std.sys.Clock, std.sys.Fs } {
+    if a.backing_up { return }
     a.world.forget_sessions()
     // The next minute tries again; `store.Reported` says what was wrong.
     let _: Option<()> = try a.world.act<()>(.None) { mut w =>

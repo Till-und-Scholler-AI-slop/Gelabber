@@ -163,7 +163,7 @@ test "a restart in the middle loses nothing that was answered and doubles nothin
         // The message each key was answered with.
         let sent: Map<u64, model.Id<model.Message>> = Map.new()
         for boot in 0..4 {
-            provide { Host, sql.sqlite.Open("/data/gelabber.db", .{}) } {
+            provide { Host, sql.sqlite.Open("/data/gelabber.db", trusted: true) } {
                 std.sim.Env.set_net_faults(std.sim.NetFaults.none())
                 let e = open(options())?
                 defer e.close()

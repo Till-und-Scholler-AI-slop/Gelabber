@@ -1,0 +1,100 @@
+/// The server program. `gelabber` serves, `gelabber backup FOLDER` lets the running server copy
+/// its data there.
+namespace gelabber
+
+priv bundle Machine = { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio }
+
+priv const DRAIN_MS: u64 = 5_000
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        try {
+            let s = read(std.sys.Env.var("GELABBER_ADDRESS"), std.sys.Env.var("GELABBER_DATA"), std.sys.Env.var("GELABBER_PUBLIC"), std.sys.Env.var("GELABBER_WEB"))?
+            if args.is_empty() { return serve(s)? }
+            if args.len() == 2 && args[0] == "backup" { return ask_for_backup(s, args[1])? }
+            say("usage: gelabber | gelabber backup FOLDER")
+            2
+        } catch {
+            Wrong { name, advice } => {
+                say("$name: $advice")
+                2
+            }
+            std.sys.IoError { kind, path } => {
+                say("cannot use $path: ${std.text.show(kind)}")
+                1
+            }
+            store.Mismatch { subject, step } => {
+                say("the database was written by a newer version (step $step of $subject)")
+                1
+            }
+            no => {
+                say("the database does not work: $no")
+                1
+            }
+        }
+    }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+/// Takes the lock that a running server holds on its data folder.
+priv fn is_free(lock: std.os.Fd) -> bool needs { std.sys.Fs } {
+    let got: Option<()> = try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)
+    got is .Some(_)
+}
+
+priv fn serve(s: Settings) -> u8 needs { Machine, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+    if !std.sys.Fs.exists(s.data)? { std.sys.Fs.create_dir_mode(s.data, 0o700)? }
+    let lock = std.sys.Fs.open("${s.data}/lock", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move lock)
+    if !is_free(lock) {
+        say("another server uses the folder ${s.data}")
+        return 1
+    }
+    let todo = std.sync.Channel.new<(u64, jobs.Job)>(0)
+    defer std.sync.Channel.release(move todo)
+    let done = std.sync.Channel.new<(u64, jobs.Done)>(0)
+    defer std.sync.Channel.release(move done)
+    provide { sql.sqlite.Open("${s.data}/gelabber.db", trusted: true), store.Reported, store.Single, jobs.Jobs.Threads(todo, done) } {
+        run(s, todo, done)?
+    }
+    0
+}
+
+priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, done: std.sync.Channel<(u64, jobs.Done)>) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, Machine, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+    let app = srv.app.App.open(srv.live.Settings { public: s.public.clone(), files: "${s.data}/files" })?
+    let web = if s.web.is_empty() { edge.Assets.none() } else { edge.Assets.load(s.web)? }
+    let e = edge.Edge.open(move app, move web, edge.Options { address: s.address })?
+    defer e.close()
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { let _ = try signals.close() }
+    let waker = e.waker()?
+    defer std.sys.Waker.release(move waker)
+    say("listening on port ${e.port()?}, public address ${s.public}")
+    scope {
+        let first = fork { jobs.work(todo, done, waker) }
+        let second = fork { jobs.work(todo, done, waker) }
+        defer {
+            std.sync.Channel.close(todo)
+            std.tasks.Task.join_ok(move first)
+            std.tasks.Task.join_ok(move second)
+        }
+        loop_until_stopped(mut e, s, signals)?
+    }
+    say("stopped, ${e.stats}")
+}
+
+/// A backup is done in small pieces between two turns, so nobody notices it.
+priv fn loop_until_stopped(mut e: edge.Edge, s: Settings, signals: std.sys.SignalWatcher) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, Machine } fails { sql.Error, std.sys.IoError } {
+    let desk = new_desk(s.data)
+    defer close_desk(move desk)
+    while !e.stopped() {
+        e.turn(if e.app.backing_up { 0 } else { 1000 })?
+        e.app.backing_up = work(mut desk)
+        if std.sys.Signals.try_recv(signals)? is .Some(_) {
+            say("stopping")
+            e.stop(DRAIN_MS)?
+        }
+    }
+}
