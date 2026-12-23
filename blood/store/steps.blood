@@ -91,3 +91,13 @@ pub layer Reported: sql.Db needs { sql.Db, std.sys.Stdio } {
     }
     ..
 }
+
+@derive(sql.Row)
+priv struct One { id: i64 }
+
+/// The ids a query with one column named `id` finds.
+pub fn ids<K>(q: sql.Query) -> Vec<model.Id<K>> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Id<K>> = []
+    for r in q.query_as<One>()? { out.push(model.Id<K> { n: r.id }) }
+    out
+}

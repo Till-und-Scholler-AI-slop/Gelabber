@@ -45,6 +45,11 @@ pub fn Request.asked(r: Request, name: str) -> Option<str> {
     .None
 }
 
+/// The body as a record. A body that is none is refused like a wrong text.
+pub fn Request.read<T: std.Json>(r: Request) -> T fails { model.Refusal } {
+    std.json.decode<T>(r.body) catch { std.json.Bad { .. } => fail .Bad { field: .Text, why: .Wrong } }
+}
+
 /// Where an upload lies, while it arrives and afterwards.
 pub fn Settings.part_path(s: Settings, id: model.Id<model.File>) -> str { "${s.files}/${id.n}.part" }
 pub fn Settings.file_path(s: Settings, id: model.Id<model.File>) -> str { "${s.files}/${id.n}" }
@@ -78,7 +83,7 @@ pub fn Settings.trusts(s: Settings, origin: str) -> bool {
 
 pub fn status_of(r: model.Refusal) -> u16 {
     match r {
-        .SignedOut | .Bad { why: .Wrong, .. } => 401
+        .SignedOut | .Bad { field: .Password, why: .Wrong } => 401
         .Disabled { .. } | .Forbidden => 403
         .Missing => 404
         .Bad { why: .Taken, .. } => 409

@@ -1,0 +1,157 @@
+namespace srv.accounts
+
+priv struct Got { status: u16, body: str, cookie: str }
+
+/// One request to the end, with its jobs, as the server does it.
+priv fn send(mut s: srv.live.Stage, path: str, token: str, body: str) -> Got needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { sql.Error, model.Refusal } {
+    let r = srv.live.Request { method: .Post, path: path.clone(), token: token.clone(), body: body.clone() }
+    let done: Option<jobs.Done> = .None
+    loop {
+        let got = s.world.act<Option<srv.live.Response>>(done) { mut w =>
+            let me = who(w, token)?
+            request(mut w, me, r)?
+        }?
+        match got {
+            .Some(.Json { status, body, cookie }) => return Got { status, body: body.clone(), cookie: cookie ?? "" }
+            .Some(.Later(job)) => done = .Some(jobs.run(job, 64))
+            _ => fail .Missing
+        }
+    }
+}
+
+/// How a request that has to fail did fail.
+priv fn refusal(mut s: srv.live.Stage, path: str, body: str) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let _ = send(mut s, path, "", body) catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => return .Some(.Broken)
+        no => return .Some(no)
+    }
+    .None
+}
+
+priv fn registration(email: str, username: str) -> str {
+    std.json.encode(model.Account.Register { email: email.clone(), password: "right horse", name: " Anna ", username: username.clone(), language: .English })
+}
+
+priv fn sign_in_body(email: str, password: str) -> str { std.json.encode(model.Account.SignIn { email: email.clone(), password: password.clone() }) }
+
+test "a person registers, signs in on a second device and signs out there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let first = send(mut s, "/api/register", "", registration("Anna@Example.org ", "anna"))?
+        assert first.status == 201
+        let .Some(me) = who(s.world, first.cookie)? else { assert false }
+        assert first.body == "{\"id\":${me.user.n}}"
+        assert s.world.people_of([me.user]) == [model.User { id: me.user, name: "Anna", username: "anna" }]
+        let second = send(mut s, "/api/sign-in", "", sign_in_body("anna@example.ORG", "right horse"))?
+        assert second.status == 200 && second.body == first.body && second.cookie != first.cookie
+        let out = send(mut s, "/api/sign-out", second.cookie, "")?
+        assert out.status == 200 && out.cookie == ""
+        assert who(s.world, second.cookie)? is .None
+        assert who(s.world, first.cookie)? is .Some(_)
+    }
+}
+
+test "a taken address, a taken username and bad input are named" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let _ = send(mut s, "/api/register", "", registration("anna@example.org", "anna"))?
+        assert refusal(mut s, "/api/register", registration("ANNA@example.org", "anna2")) == .Some(.Bad { field: .Email, why: .Taken })
+        assert refusal(mut s, "/api/register", registration("other@example.org", "anna")) == .Some(.Bad { field: .Username, why: .Taken })
+        assert refusal(mut s, "/api/register", registration("nobody", "bob")) == .Some(.Bad { field: .Email, why: .Letters })
+        assert refusal(mut s, "/api/register", "{") == .Some(.Bad { field: .Text, why: .Wrong })
+    }
+}
+
+test "a wrong password and an unknown address get the same answer after the same work" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let _ = send(mut s, "/api/register", "", registration("anna@example.org", "anna"))?
+        let wrong: Option<model.Refusal> = .Some(.Bad { field: .Password, why: .Wrong })
+        assert refusal(mut s, "/api/sign-in", sign_in_body("anna@example.org", "wrong horse")) == wrong
+        assert refusal(mut s, "/api/sign-in", sign_in_body("bob@example.org", "right horse")) == wrong
+        for email in ["anna@example.org", "bob@example.org"] {
+            let r = srv.live.Request { method: .Post, path: "/api/sign-in", body: sign_in_body(email, "x") }
+            assert s.world.act<Option<srv.live.Response>>(.None) { mut w => request(mut w, .None, r)? }? is .Some(.Later(.Check { .. }))
+        }
+    }
+}
+
+test "a sign-in ends after two weeks without use, and use keeps it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let token = send(mut s, "/api/register", "", registration("anna@example.org", "anna"))?.cookie
+        let day: u64 = 86_400_000_000_000
+        for _ in 0..3 {
+            std.sys.Clock.Test.advance(std.time.nanos(13 * day))
+            assert who(s.world, token)? is .Some(_)
+        }
+        std.sys.Clock.Test.advance(std.time.nanos(15 * day))
+        assert who(s.world, token)? is .None
+        tick(mut s.world)?
+        assert sql"SELECT count(*) FROM sign_ins".scalar<i64>()? == 0
+    }
+}
+
+test "an open connection keeps its sign-in" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let token = send(mut s, "/api/register", "", registration("anna@example.org", "anna"))?.cookie
+        let .Some(me) = who(s.world, token)? else { assert false }
+        let _ = s.world.enter(500, me)
+        for _ in 0..30 {
+            std.sys.Clock.Test.advance(std.time.nanos(86_400_000_000_000))
+            tick(mut s.world)?
+        }
+        assert who(s.world, token)? is .Some(_)
+    }
+}
+
+test "the database holds neither the password nor the token" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let token = send(mut s, "/api/register", "", registration("anna@example.org", "anna"))?.cookie
+        assert sql"SELECT password FROM accounts".scalar<str>()?.starts_with("$$argon2id$$")
+        assert sql"SELECT token FROM sign_ins".scalar<str>()? != token
+    }
+}
+
+test "a new password ends every other sign-in, and the wrong old one changes nothing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let here = send(mut s, "/api/register", "", registration("anna@example.org", "anna"))?.cookie
+        let there = send(mut s, "/api/sign-in", "", sign_in_body("anna@example.org", "right horse"))?.cookie
+        let .Some(me) = who(s.world, here)? else { assert false }
+        let .Some(other) = who(s.world, there)? else { assert false }
+        let _ = s.world.enter(500, me.clone())
+        let _ = s.world.enter(501, other)
+        let _ = s.world.take_out()
+        for (old, fine) in [("wrong horse", false), ("right horse", true)] {
+            let cmd = model.Account.Command.ChangePassword { old: old.clone(), new: "new horse 1" }
+            let asked = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, me, cmd.clone())? }?
+            let .Later(job) = asked else { assert false }
+            let done = jobs.run(job, 64)
+            let got: Option<srv.live.Answer> = try s.world.act<srv.live.Answer>(.Some(done)) { mut w => handle(mut w, me, cmd.clone())? }
+            assert (got == .Some(.Yes(.Done))) == fine
+            assert (who(s.world, there)? is .Some(_)) == !fine
+        }
+        assert who(s.world, here)? is .Some(_)
+        assert s.world.take_out() == [srv.live.Out.Close { conn: 501 }]
+        assert refusal(mut s, "/api/sign-in", sign_in_body("anna@example.org", "right horse")) is .Some(_)
+        assert send(mut s, "/api/sign-in", "", sign_in_body("anna@example.org", "new horse 1"))?.status == 200
+    }
+}
+
+test "a new name is seen by everybody who shares a server" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let _ = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, rafi, .Rename { name: " Rafael " })? }?
+        let event = model.Event.Account(.Changed(model.User { id: rafi.user, name: "Rafael", username: "rafi" }))
+        assert s.heard(till)? == [event.clone()] && s.heard(rafi)? == [event] && s.heard(eva)?.is_empty()
+        assert start(s.world, till).people.len() == 2 && start(s.world, eva).people.len() == 1
+    }
+}

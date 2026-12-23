@@ -1,0 +1,149 @@
+namespace srv.messages
+
+/// Runs a command as the server does: all of it or nothing.
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Message.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } { srv.live.Stage.open([tables()])? }
+
+priv fn post(mut s: srv.live.Stage, who: srv.live.Actor, key: str, text: str) -> model.Message needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let room = s.text
+    let got = ask(mut s, who, .Send { key: key.clone(), room, text: text.clone() })?
+    let .Yes(.Message(.Sent(m))) = got else { fail .Broken }
+    m.clone()
+}
+
+priv struct Page { texts: Vec<str>, older: bool, newer: bool }
+
+priv fn page(mut s: srv.live.Stage, who: srv.live.Actor, part: model.Message.Part) -> Page needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let room = s.text
+    let got = ask(mut s, who, .Read { room, part: part.clone() })?
+    let .Yes(.Message(.Page { messages, older, newer, .. })) = got else { fail .Broken }
+    let texts: Vec<str> = []
+    for m in messages { texts.push(m.text.clone()) }
+    Page { texts, older, newer }
+}
+
+test "a message reaches everybody in the room with its files, and nobody else" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let file = model.File { id: model.Id<model.File> { n: 900 }, name: "cat.png", mime: "image/png", size: 5, width: 2, height: 1 }
+        store.add_file(file, rafi.user, 0)?
+        let room = s.text
+        let got = ask(mut s, rafi, .Send { key: "k1", room, text: "  Look\r\nhere ", files: [file.id] })?
+        let .Yes(.Message(.Sent(m))) = got else { assert false }
+        assert m.text == "Look\nhere" && m.files == [file.clone()] && m.author == rafi.user
+        let event = model.Event.Message(.New { message: m.clone(), key: "k1" })
+        assert s.heard(till)? == [event.clone()] && s.heard(rafi)? == [event.clone()] && s.heard(eva)?.is_empty()
+        let page = ask(mut s, till, .Read { room, part: .Newest })?
+        assert page == .Yes(.Message(.Page { messages: [m.clone()], people: s.world.people_of([rafi.user]), older: false, newer: false }))
+    }
+}
+
+test "the same key posts once, also when the text differs, and belongs to one room" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        let first = post(mut s, rafi, "k1", "Hello")?
+        assert post(mut s, rafi, "k1", "Hello again")? == first
+        assert s.heard(rafi)?.len() == 1
+        let voice = s.voice
+        assert (try ask(mut s, rafi, .Send { key: "k1", room: voice, text: "Hello" })) == .Err(.Bad { field: .Key, why: .Taken })
+        // Somebody else may have made up the same key.
+        let till = s.till.clone()
+        assert post(mut s, till, "k1", "Hi")?.id != first.id
+        assert page(mut s, rafi, .Newest)?.texts == ["Hello", "Hi"]
+    }
+}
+
+test "only the author edits, the author and the owner delete" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let mine = post(mut s, rafi, "k1", "Helo")?
+        let his = post(mut s, till, "k2", "Hi")?
+        let _ = s.heard(rafi)?
+        let done = srv.live.Answer.Yes(.Done)
+        assert ask(mut s, rafi, .Edit { id: mine.id, text: "Hello" })? == done
+        let heard = s.heard(rafi)?
+        assert heard.len() == 1 && heard[0] is .Message(.Edited(m)) && m.text == "Hello" && m.edited_ms is .Some(_)
+        assert ask(mut s, rafi, .Edit { id: mine.id, text: "Hello " })? == done
+        assert s.heard(rafi)?.is_empty()
+        assert (try ask(mut s, till, .Edit { id: mine.id, text: "x" })) == .Err(.Forbidden)
+        assert (try ask(mut s, rafi, .Delete { id: his.id })) == .Err(.Forbidden)
+        assert ask(mut s, till, .Delete { id: mine.id })? == done
+        let room = s.text
+        assert s.heard(rafi)? == [.Message(.Deleted { room, id: mine.id })]
+        assert page(mut s, rafi, .Newest)?.texts == ["Hi"]
+        assert (try ask(mut s, till, .Delete { id: mine.id })) == .Err(.Missing)
+    }
+}
+
+test "for somebody outside, a room and its messages do not exist" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let m = post(mut s, rafi, "k1", "Hello")?
+        let missing: Result<srv.live.Answer, model.Refusal> = .Err(.Missing)
+        let room = s.text
+        assert (try ask(mut s, eva, .Read { room, part: .Newest })) == missing
+        assert (try ask(mut s, eva, .Send { key: "k", room, text: "x" })) == missing
+        assert (try ask(mut s, eva, .Edit { id: m.id, text: "x" })) == missing
+        assert (try ask(mut s, eva, .Delete { id: m.id })) == missing
+    }
+}
+
+test "a message without text and file, or with somebody else's file, is refused and leaves nothing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let room = s.text
+        assert (try ask(mut s, rafi, .Send { key: "k1", room, text: " \n" })) == .Err(.Bad { field: .Text, why: .Empty })
+        let file = model.File { id: model.Id<model.File> { n: 900 }, name: "cat.png", mime: "image/png", size: 5 }
+        store.add_file(file, till.user, 0)?
+        assert (try ask(mut s, rafi, .Send { key: "k1", room, text: "x", files: [file.id] })) == .Err(.Bad { field: .Files, why: .Wrong })
+        assert page(mut s, rafi, .Newest)?.texts.is_empty()
+        // The key was not used up by the failure, and a file is sent only once.
+        assert ask(mut s, till, .Send { key: "k1", room, text: "", files: [file.id] })? is .Yes(_)
+        assert (try ask(mut s, till, .Send { key: "k2", room, text: "", files: [file.id] })) == .Err(.Bad { field: .Files, why: .Wrong })
+    }
+}
+
+test "a room is read in pages in both directions and around a message" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        let ids: Vec<model.Id<model.Message>> = []
+        for n in 0..120 { ids.push(post(mut s, rafi, "k$n", "m$n")?.id) }
+        let newest = page(mut s, rafi, .Newest)?
+        assert newest.texts.len() == 50 && newest.texts[0] == "m70" && newest.texts[49] == "m119" && newest.older && !newest.newer
+        let back = page(mut s, rafi, .Before(ids[70]))?
+        assert back.texts[0] == "m20" && back.texts[49] == "m69" && back.older && back.newer
+        let oldest = page(mut s, rafi, .Before(ids[20]))?
+        assert oldest.texts.len() == 20 && oldest.texts[0] == "m0" && !oldest.older && oldest.newer
+        let on = page(mut s, rafi, .After(ids[69]))?
+        assert on.texts[0] == "m70" && on.texts.len() == 50 && !on.newer
+        let middle = page(mut s, rafi, .Around(ids[60]))?
+        assert middle.texts[0] == "m35" && middle.texts[25] == "m60" && middle.texts.len() == 50 && middle.older && middle.newer
+        let past = page(mut s, rafi, .After(ids[119]))?
+        assert past.texts.is_empty() && past.older && !past.newer
+        let gone = ids[60]
+        let _ = ask(mut s, rafi, .Delete { id: gone })?
+        let room = s.text
+        assert (try ask(mut s, rafi, .Read { room, part: .Around(gone) })) == .Err(.Missing)
+        // The page that starts there still works: a client may hold a message that is gone.
+        assert page(mut s, rafi, .After(gone))?.texts[0] == "m61"
+    }
+}

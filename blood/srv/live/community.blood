@@ -85,6 +85,16 @@ pub fn World.rooms_of(w: World, server: model.Id<model.Server>) -> Vec<model.Roo
     out
 }
 
+/// The servers this person is in, the first joined first.
+pub fn World.servers_of(w: World, user: model.Id<model.User>) -> Vec<model.Server> {
+    let found: Vec<(i64, model.Server)> = []
+    for c in w.servers.values_view() { if c.members.get_view(user) is .Some(since) { found.push((since.to_owned(), c.server.clone())) } }
+    found.sort_by { a, b => a.0.cmp(b.0).then(a.1.id.cmp(b.1.id)) }
+    let out: Vec<model.Server> = []
+    for (_, s) in found { out.push(s.clone()) }
+    out
+}
+
 /// The people of these ids that exist, each once, in the order given.
 pub fn World.people_of(w: World, ids: Vec<model.Id<model.User>>) -> Vec<model.User> {
     let seen: Set<model.Id<model.User>> = Set.new()

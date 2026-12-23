@@ -1,0 +1,89 @@
+/// Accounts, their passwords and the devices that are signed in.
+namespace srv.accounts
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "accounts"
+        steps: [
+            """
+            CREATE TABLE accounts(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, email TEXT NOT NULL UNIQUE, password TEXT NOT NULL, language TEXT NOT NULL);
+            CREATE TABLE sign_ins(
+                id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, token TEXT NOT NULL UNIQUE,
+                made_ms INTEGER NOT NULL, seen_ms INTEGER NOT NULL
+            );
+            CREATE INDEX sign_ins_user ON sign_ins(user);
+            CREATE INDEX sign_ins_seen ON sign_ins(seen_ms);
+            """
+        ]
+    }
+}
+
+/// How often the use of a sign-in is written down.
+priv const SEEN_EVERY_MS: i64 = 3_600_000
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Account.Command) -> srv.live.Answer needs { sql.Db, std.sys.Random } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Rename { name } => {
+            model.check_line(.Name, name, model.PERSON_NAME_MOST)?
+            let .Some(old) = w.people.get_cloned(who.user) else { fail .Missing }
+            let me = model.User { name: name.trim().clone(), ..old }
+            w.put_person(me)?
+            w.tell(.Near(who.user), .Account(.Changed(me)))
+            .Yes(.Done)
+        }
+        .ChangePassword { old, new } => {
+            model.Account.check_password(new)?
+            let stored = sql"SELECT password FROM accounts WHERE user = ${who.user}".scalar<str>()?
+            if w.job_done() is .Some(.Rehashed { stored: compared, hash }) && compared == stored {
+                let .Some(h) = hash else { fail .Bad { field: .Password, why: .Wrong } }
+                let _ = sql"UPDATE accounts SET password = $h WHERE user = ${who.user}".exec()?
+                let others = store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE user = ${who.user} AND id <> ${who.sign_in}")?
+                for id in others { end(mut w, id)? }
+                return .Yes(.Done)
+            }
+            .Later(.Rehash { old: old.clone(), stored, new: new.clone(), salt: srv.live.random(16) })
+        }
+    }
+}
+
+/// The part of the first picture that shows people.
+pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Account.Start {
+    let ids = [who.user].to_vec()
+    for s in w.servers_of(who.user) { if w.servers.get_view(s.id) is .Some(c) { for id in c.members.keys_view() { ids.push(id) } } }
+    model.Account.Start { me: who.user, people: w.people_of(ids) }
+}
+
+/// Who a session cookie stands for. Using it keeps it alive.
+pub fn who(w: srv.live.World, token: str) -> Option<srv.live.Actor> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if token.is_empty() { return .None }
+    let now = srv.live.now_ms()
+    let got = sql"SELECT id, user, seen_ms FROM sign_ins WHERE token = ${stamp(token)}".query_opt<SignedIn>()?
+    let .Some(s) = got else { return .None }
+    if now - s.seen_ms > w.settings.idle_ms { return .None }
+    if now - s.seen_ms > SEEN_EVERY_MS { note_use(s.id, now)? }
+    .Some(srv.live.Actor { user: s.user, sign_in: s.id })
+}
+
+@derive(sql.Row)
+priv struct SignedIn { id: model.Id<model.Account.SignIn>, user: model.Id<model.User>, seen_ms: i64 }
+
+/// The database holds no token that would open an account to whoever reads the file.
+priv fn stamp(token: str) -> str { std.enc.hex_32(std.crypto.sha256(token)) }
+
+priv fn note_use(id: model.Id<model.Account.SignIn>, now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE sign_ins SET seen_ms = $now WHERE id = $id".exec()?
+}
+
+priv fn end(mut w: srv.live.World, id: model.Id<model.Account.SignIn>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM sign_ins WHERE id = $id".exec()?
+    w.end_sign_in(id)
+}
+
+/// An open connection is use. Everything unused for too long goes.
+pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    for id in w.connected() {
+        let _ = sql"UPDATE sign_ins SET seen_ms = $now WHERE id = $id AND seen_ms < ${now - SEEN_EVERY_MS}".exec()?
+    }
+    let _ = sql"DELETE FROM sign_ins WHERE seen_ms < ${now - w.settings.idle_ms}".exec()?
+}

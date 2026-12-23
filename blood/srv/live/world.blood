@@ -83,17 +83,8 @@ pub fn World.tell(mut w: World, move audience: Audience, move event: model.Event
 pub fn World.job_done(mut w: World) -> Option<jobs.Done> { std.mem.replace(mut w.done, .None) }
 
 /// Runs a command, a request or a clean-up as one: in the database, in memory and in what others
-/// hear, all of it happens or nothing. A failure of the database becomes `Broken`; the layer
-/// `store.Reported` tells the operator what it was.
-pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails { sql.Error, model.Refusal }) -> T needs { sql.Db } fails { model.Refusal } {
-    attempt<T>(mut w, done, work) catch {
-        sql.Error.Connection | .Busy | .Timeout | .UniqueViolation | .ForeignKeyViolation | .Constraint | .Syntax { .. } | .NotFound => fail model.Refusal.Broken
-        sql.Error.Decode | .Transaction | .MigrationMismatch { .. } | .Usage | .Internal => fail model.Refusal.Broken
-        no => fail no
-    }
-}
-
-priv fn attempt<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails { sql.Error, model.Refusal }) -> T needs { sql.Db } fails { sql.Error, model.Refusal } {
+/// hear, all of it happens or nothing.
+pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails E) -> T needs { sql.Db } fails { sql.Error, E } {
     let kept = false
     w.done = done.clone()
     defer { if !kept { forget(mut w) } }

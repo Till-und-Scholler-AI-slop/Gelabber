@@ -1,2 +1,0 @@
-namespace srv.app
-pub const STUB: u64 = 1

@@ -1,0 +1,125 @@
+namespace srv.app
+
+priv fn open() -> App needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Fs } fails { sql.Error, store.Mismatch, std.sys.IoError } { App.open(srv.live.Settings {})? }
+
+/// Sends a request and does its jobs.
+priv fn post(mut a: App, path: str, token: str, body: str) -> (u16, str, str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    a.receive(1, srv.live.Request { method: .Post, path: path.clone(), token: token.clone(), body: body.clone() })
+    a.work_off()
+    for (_, answer) in a.take_answers() { if answer is .Json { status, body, cookie } { return (status, body.clone(), cookie.clone() ?? "") } }
+    (0, "", "")
+}
+
+/// A new person's session cookie.
+priv fn register(mut a: App, name: str) -> str needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    post(mut a, "/api/register", "", std.json.encode(model.Account.Register { email: "$name@example.org", password: "right horse", name: name.clone(), username: name.clone() })).2
+}
+
+/// Everything the server wants to send to one connection. A closed connection hears "closed".
+priv fn heard(mut a: App, to: u64) -> Vec<str> {
+    let mine: Vec<str> = []
+    for o in a.take_out() {
+        match o {
+            .Text { conn, text } => { if conn == to { mine.push(text.clone()) } }
+            .Close { conn } => { if conn == to { mine.push("closed") } }
+        }
+    }
+    mine
+}
+
+priv fn hello(after: Option<model.Seen>) -> str { std.json.encode(model.FromClient.Hello { version: model.VERSION, after: after.clone() }) }
+priv fn asked(id: u64, command: model.Command) -> str { std.json.encode(model.FromClient.Ask { id, command: command.clone() }) }
+
+test "a client is greeted with its world, and commands are answered under their number" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        let .Some(who) = a.who(token)? else { assert false }
+        a.connect(7, who.clone())
+        a.hear(7, hello(.None))
+        let got = heard(mut a, 7)
+        assert got.len() == 1 && std.json.decode<model.FromServer>(got[0])? is .Welcome { seq, start, .. } && seq == 0 && start.accounts.me == who.user
+        a.hear(7, asked(41, .Server(.Create { key: "k", name: "Home" })))
+        let both = heard(mut a, 7)
+        assert both.len() == 2
+        assert std.json.decode<model.FromServer>(both[0])? is .Event { event: .Server(.Joined { .. }), .. }
+        assert std.json.decode<model.FromServer>(both[1])? is .Yes { id: 41, reply: .Server(.Created(_)) }
+        a.hear(7, asked(42, .Message(.Delete { id: model.Id<model.Message> { n: 1 } })))
+        assert heard(mut a, 7) == [std.json.encode(model.FromServer.No { id: 42, refusal: .Missing })]
+    }
+}
+
+test "a client that breaks the protocol loses its connection, an old one is told to update" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        let .Some(who) = a.who(token)? else { assert false }
+        let conn: u64 = 0
+        for text in ["{", "[]", asked(1, .Server(.Create { key: "k", name: "x" }))] {
+            conn += 1
+            a.connect(conn, who.clone())
+            a.hear(conn, text)
+            assert heard(mut a, conn) == ["closed"]
+        }
+        a.connect(4, who.clone())
+        a.hear(4, std.json.encode(model.FromClient.Hello { version: model.VERSION + 1, after: .None }))
+        assert heard(mut a, 4) == [std.json.encode(model.FromServer.Outdated { version: model.VERSION }), "closed"]
+        a.connect(5, who)
+        a.hear(5, hello(.None))
+        let _ = a.take_out()
+        a.hear(5, hello(.None))
+        assert heard(mut a, 5) == ["closed"]
+    }
+}
+
+test "the server answers while passwords are hashed, and refuses when too many wait" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let body = std.json.encode(model.Account.SignIn { email: "x@example.org", password: "y" })
+        for n in 0..JOBS_MOST + 1 { a.receive(100 + n, srv.live.Request { method: .Post, path: "/api/sign-in", body: body.clone() }) }
+        let now = a.take_answers()
+        assert now.len() == 1 && now[0].0 == 100 + JOBS_MOST && now[0].1 is .Json { status: 429, .. }
+        a.receive(1, srv.live.Request { method: .Get, path: "/api/files/1" })
+        assert a.take_answers()[0].1 is .Json { status: 401, .. }
+        a.work_off()
+        assert a.take_answers().len() == JOBS_MOST
+    }
+}
+
+test "a key works across a restart, and a connection that left gets nothing more" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        let create = asked(1, .Server(.Create { key: "k", name: "Home" }))
+        let answers: Vec<str> = []
+        for _ in 0..2 {
+            let again = open()?
+            let .Some(who) = again.who(token)? else { assert false }
+            again.connect(7, who)
+            again.hear(7, hello(.None))
+            again.hear(7, create)
+            let got = heard(mut again, 7)
+            answers.push(got[got.len() - 1].clone())
+            assert again.world.servers.len() == 1
+            again.hear(7, asked(2, .Account(.ChangePassword { old: "right horse", new: "right horse 2" })))
+            again.leave(7)
+            again.work_off()
+            assert heard(mut again, 7).is_empty()
+        }
+        assert answers[0] == answers[1]
+    }
+}
+
+test "a path that belongs to nobody is missing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        assert post(mut a, "/api/nothing", "", "").0 == 404
+        assert a.expect(srv.live.Request { method: .Post, path: "/api/sign-in" })? is .Read { .. }
+        assert (try a.expect(srv.live.Request { method: .Post, path: "/api/files", length: 5 })) == .Err(.SignedOut)
+    }
+}
+
+test "every subject counts its own tables, and no two share a name" {
+    let seen: Set<str> = Set.new()
+    for t in tables() { assert seen.insert(t.subject.clone()) }
+}

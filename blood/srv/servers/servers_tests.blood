@@ -1,0 +1,82 @@
+namespace srv.servers
+
+/// Runs a command as the server does: all of it or nothing.
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Server.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn names(rooms: Vec<model.Room>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in rooms { out.push(r.name.clone()) }
+    out
+}
+
+test "a new server has a text and a voice room, and its maker owns it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let eva = s.eva.clone()
+        let got = ask(mut s, eva, .Create { key: "k", name: " Book club ", language: .English })?
+        let .Yes(.Server(.Created(id))) = got else { assert false }
+        let rooms = s.world.rooms_of(id)
+        assert names(rooms) == ["Text channels", "general", "Voice channels", "Living room"]
+        assert rooms[1].kind is .Text && rooms[1].parent == .Some(rooms[0].id) && rooms[3].kind is .Voice && rooms[3].parent == .Some(rooms[2].id)
+        assert srv.live.may(s.world, eva.user, .Manage, .Server(id))
+        let server = model.Server { id, name: "Book club", owner: eva.user }
+        assert s.heard(eva)? == [.Server(.Joined { server, rooms, people: s.world.people_of([eva.user]) })]
+        // Sent again, it answers the same and makes nothing.
+        assert ask(mut s, eva, .Create { key: "k", name: "Book club" })? == got
+        assert s.world.servers.len() == 2 && s.heard(eva)?.is_empty()
+        let german = ask(mut s, eva, .Create { key: "k2", name: "Buchclub" })?
+        assert german is .Yes(.Server(.Created(g))) && names(s.world.rooms_of(g)) == ["Textkanäle", "allgemein", "Sprachkanäle", "Wohnzimmer"]
+        assert start(s.world, eva).servers.len() == 2 && start(s.world, eva).rooms.len() == 8
+    }
+}
+
+test "who joins gets the whole server, the others get the new member" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let eva = s.eva.clone()
+        let till = s.till.clone()
+        let server = s.server
+        assert ask(mut s, eva, .Join { server })? == .Yes(.Done)
+        let me = s.world.people_of([eva.user])[0].clone()
+        let arrived = model.Event.Server(.Arrived { server, user: me })
+        assert s.heard(till)? == [arrived.clone()]
+        let heard = s.heard(eva)?
+        assert heard.len() == 2 && heard[1] == arrived
+        assert heard[0] is .Server(.Joined { rooms, people, .. }) && rooms == s.world.rooms_of(server) && people.len() == 3
+        assert ask(mut s, eva, .Join { server })? == .Yes(.Done)
+        assert s.heard(till)?.is_empty()
+        assert (try ask(mut s, eva, .Join { server: model.Id<model.Server> { n: 5 } })) == .Err(.Missing)
+    }
+}
+
+test "the owner adds rooms, once per key and only where they fit" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let server = s.server
+        let made = ask(mut s, till, .AddRoom { key: "a", server, kind: .Category, name: "Games", parent: .None })?
+        let .Yes(.Server(.Added(category))) = made else { assert false }
+        let room = ask(mut s, till, .AddRoom { key: "b", server, kind: .Text, name: "Chess  Club", parent: .Some(category) })?
+        assert ask(mut s, till, .AddRoom { key: "b", server, kind: .Text, name: "Chess  Club", parent: .Some(category) })? == room
+        let heard = s.heard(rafi)?
+        assert heard.len() == 2 && heard[1] is .Server(.Room(r)) && r.name == "chess-club" && r.parent == .Some(category) && r.place == 4
+        let text = s.text
+        for (kind, parent) in [(model.RoomKind.Text, Option<model.Id<model.Room>>.Some(text)), (.Category, .Some(category)), (.Direct, .None), (.Forum, .None)] {
+            assert (try ask(mut s, till, .AddRoom { key: "c", server, kind, name: "x", parent })) == .Err(.Bad { field: .Room, why: .Wrong })
+        }
+        assert (try ask(mut s, rafi, .AddRoom { key: "c", server, kind: .Text, name: "x", parent: .None })) == .Err(.Forbidden)
+        let eva = s.eva.clone()
+        assert (try ask(mut s, eva, .AddRoom { key: "c", server, kind: .Text, name: "x", parent: .None })) == .Err(.Missing)
+        // The key of a server is no key of a room.
+        let _ = ask(mut s, till, .Create { key: "d", name: "Other" })?
+        assert (try ask(mut s, till, .AddRoom { key: "d", server, kind: .Text, name: "x", parent: .None })) == .Err(.Bad { field: .Key, why: .Taken })
+    }
+}

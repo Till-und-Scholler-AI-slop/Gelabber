@@ -1,0 +1,88 @@
+/// Uploads and downloads. The edge moves the bytes, this decides who may.
+namespace srv.files
+
+/// An upload that nobody sends is kept this long.
+pub const UNSENT_MS: i64 = 3_600_000
+priv const NAME_MOST: u64 = 200
+
+/// Refuses before the first byte of the body is read.
+pub fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Plan> needs { std.sys.Clock } fails { model.Refusal } {
+    if r.path != "/api/files" || !(r.method is .Post) { return .None }
+    if who is .None { fail .SignedOut }
+    if r.length == 0 { fail .Bad { field: .Files, why: .Empty } }
+    if r.length > w.settings.upload_most { fail .Bad { field: .Files, why: .Long } }
+    .Some(.Store { id: w.new_id(), most: w.settings.upload_most })
+}
+
+pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if r.path == "/api/files" && r.method is .Post {
+        let .Some(me) = who else { fail .SignedOut }
+        return .Some(take_in(mut w, me, r)?)
+    }
+    if r.path.starts_with("/api/files/") && r.method is .Get {
+        let .Some(me) = who else { fail .SignedOut }
+        let n = std.num.parse_i64(r.path["/api/files/".len()..]) ?? 0
+        return .Some(.File(open_file(w, me, model.Id<model.File> { n })?))
+    }
+    .None
+}
+
+priv fn take_in(mut w: srv.live.World, me: srv.live.Actor, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(id) = r.stored else { fail .Broken }
+    match w.job_done() {
+        .Some(.Kept(look)) => {
+            let file = model.File { id, name: clean_name(r.asked("name") ?? ""), mime: look.mime.clone(), size: r.length.to_i64(), width: look.width, height: look.height }
+            store.add_file(file, me.user, srv.live.now_ms())?
+            .Json { status: 201, body: std.json.encode(file) }
+        }
+        .Some(.Refused(no)) => fail no
+        _ => .Later(.Keep { part: w.settings.part_path(id), path: w.settings.file_path(id), claimed: r.kind.clone() })
+    }
+}
+
+/// Somebody else's unsent file and one that does not exist look the same.
+priv fn open_file(w: srv.live.World, me: srv.live.Actor, id: model.Id<model.File>) -> model.File needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let .Some(held) = store.find_file(id)? else { fail .Missing }
+    let visible = if held.room is .Some(room) { srv.live.may(w, me.user, .See, .Room(room)) } else { held.owner == me.user }
+    if !visible { fail .Missing }
+    held.file.clone()
+}
+
+/// The last part of a path, on one line. A long name loses its middle and keeps its ending.
+priv fn clean_name(sent: str) -> str {
+    let letters: Vec<std.text.Char> = []
+    for c in sent.replace("\\", "/").chars() {
+        if c == 0x2F {
+            letters.clear()
+            continue
+        }
+        if c >= 32 && c != 127 { letters.push(c) }
+    }
+    let out = ""
+    for i in 0..letters.len() {
+        if letters.len() > NAME_MOST && i >= NAME_MOST - 50 && i < letters.len() - 50 { continue }
+        std.text.push_char(mut out, letters[i])
+    }
+    let fine: Option<()> = try model.check_line(.Files, out, NAME_MOST)
+    if fine is .Some(_) { out } else { "file" }
+}
+
+/// Clears what a crash left behind: halves of uploads, and files the database never heard of.
+pub fn sweep(w: srv.live.World) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(w.settings.files)?
+    for e in std.sys.Fs.list(w.settings.files)? {
+        let id = std.num.parse_i64(e.name) ?? 0
+        if store.find_file(model.Id<model.File> { n: id })? is .Some(_) { continue }
+        std.sys.Fs.remove(std.path.join(w.settings.files, e.name))?
+    }
+}
+
+/// The bytes go first. If the server stops in between, the row still says what is left to do.
+pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
+    for id in store.unused_files(srv.live.now_ms() - UNSENT_MS)? {
+        let path = w.settings.file_path(id)
+        // A full or broken disk is no reason to lose the row; the next minute tries again.
+        let gone: Option<()> = try { if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? } }
+        if gone is .Some(_) { store.forget_file(id)? }
+    }
+}

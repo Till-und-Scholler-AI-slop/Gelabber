@@ -35,7 +35,7 @@ test "nobody writes into a category" {
     }
 }
 
-priv fn tell(mut w: World, audience: Audience, event: model.Event) needs { sql.Db } fails { model.Refusal } {
+priv fn tell(mut w: World, audience: Audience, event: model.Event) needs { sql.Db } fails { sql.Error } {
     w.act<()>(.None) { mut w => w.tell(audience.clone(), event.clone()) }?
 }
 
@@ -70,12 +70,12 @@ test "a command that fails leaves nothing in the database, in memory or with oth
         let id: model.Id<model.Room> = s.world.new_id()
         let server = s.server
         let event = renamed(s, "Gone")
-        let got = try s.world.act<()>(.None) { mut w =>
+        let got: Option<()> = try s.world.act<()>(.None) { mut w =>
             w.put_room(model.Room { id, kind: .Text, name: "gone", server: .Some(server) })?
             w.tell(.Server(server), event.clone())
             fail model.Refusal.Forbidden
         }
-        assert got is .Err(no) && no == .Forbidden
+        assert got is .None
         assert !s.world.rooms.contains(id)
         assert s.world.rooms.len() == 2
         assert sql"SELECT count(*) FROM rooms".scalar<i64>()? == 2
@@ -104,7 +104,7 @@ test "a new start reads the same community, and its ids go on growing when the c
     }
 }
 
-priv fn say(mut s: Stage, name: str) needs { sql.Db } fails { model.Refusal } {
+priv fn say(mut s: Stage, name: str) needs { sql.Db } fails { sql.Error } {
     let event = renamed(s, name)
     tell(mut s.world, .Server(s.server), event)?
 }
