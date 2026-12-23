@@ -269,7 +269,7 @@ priv fn Desk.move_pictures(mut d: Desk, mut e: call.Engine, i: u64, now_us: i64)
             if d.sources[i].last is .Some(old) { media.host.Devices.frame_drop(old) }
             d.sources[i].last = .Some(p.frame)
             d.sources[i].last_at = now_us
-            d.push(e, source, p.frame, p.pts_us, now_us)
+            d.push(e, source, p.frame, now_us - p.age_us, now_us)
         } else if d.sources[i].last is .Some(f) && now_us >= d.sources[i].last_at + REPEAT_AFTER {
             d.sources[i].last_at = now_us
             d.push(e, source, f, now_us, now_us)

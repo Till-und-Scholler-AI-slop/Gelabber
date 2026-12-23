@@ -1,0 +1,80 @@
+/* The C ABI between Blood and a platform media host. Same functions on every platform.
+ *
+ * Rules: every object is a generation-tagged integer handle, 0 is never valid, and a stale handle
+ * answers GAB_BAD_HANDLE. No callback ever enters Blood: system threads put data into rings and
+ * queues owned here, and Blood takes it out with calls that may block for at most `timeout_ms`. */
+#ifndef GAB_HOST_H
+#define GAB_HOST_H
+#include <stddef.h>
+#include <stdint.h>
+
+enum { GAB_OK = 0, GAB_BAD_HANDLE = -1, GAB_NO_MEMORY = -2, GAB_NOT_SUPPORTED = -3, GAB_NO_DEVICE = -4,
+       GAB_DENIED = -5, GAB_TOO_SMALL = -6, GAB_TIMEOUT = -7, GAB_BAD_ARGUMENT = -8, GAB_NOT_RESPONDING = -9 };
+
+/* ---- devices ---- */
+enum { GAB_MICROPHONE = 0, GAB_SPEAKER = 1, GAB_CAMERA = 2 };
+typedef struct { uint32_t id, kind, preferred, reserved; char name[112], key[128]; } gab_device;
+int32_t  gab_device_list(gab_device *out, size_t n);
+
+/* ---- sound ---- */
+enum { GAB_SOUND_VOICE = 0,     /* microphone and speaker through the system's echo cancellation */
+       GAB_SOUND_OUTPUT = 1,    /* speaker only */
+       GAB_SOUND_LOOPBACK = 2 };/* speaker clock; what is played comes back as captured, speaker silent */
+typedef struct { uint32_t mode, microphone, speaker, out_channels, callback_frames, ring_frames; } gab_sound_config;
+typedef struct { uint64_t callbacks, played, captured, underrun, overrun, busiest_ns;
+                 uint32_t device_rate, device_frames, latency_frames, realtime; } gab_sound_stats;
+uint32_t gab_sound_open(gab_sound_config *c, int32_t *error, int32_t *system_error);
+int32_t  gab_sound_write(uint32_t id, const float *pcm, size_t n);      /* samples taken */
+int32_t  gab_sound_read(uint32_t id, float *pcm, size_t n);             /* samples given */
+int32_t  gab_sound_wait(uint32_t id, uint32_t readable, uint32_t writable, uint32_t timeout_ms);
+int32_t  gab_sound_get_stats(uint32_t id, gab_sound_stats *s);
+int32_t  gab_sound_close(uint32_t id);
+
+/* ---- pictures ---- */
+enum { GAB_BGRA = 0, GAB_NV12 = 1 };
+uint32_t gab_frame_new(uint32_t width, uint32_t height, uint32_t format, int32_t *error);
+int32_t  gab_frame_pattern(uint32_t id, uint32_t step);
+int32_t  gab_frame_pixel(uint32_t id, uint32_t x, uint32_t y, uint32_t *bgra);  /* NV12: y | u<<8 | v<<16 */
+int32_t  gab_frame_size(uint32_t id, uint32_t *width, uint32_t *height, uint32_t *format);
+uint64_t gab_frame_native(uint32_t id);   /* CVPixelBufferRef, borrowed: valid until gab_frame_drop */
+int32_t  gab_frame_drop(uint32_t id);
+uint32_t gab_frames_alive(void);
+
+/* ---- video ---- */
+enum { GAB_H264 = 0, GAB_HEVC = 1, GAB_AV1 = 2 };
+typedef struct { uint32_t codec, width, height, fps, bitrate, low_latency; } gab_video_config;
+typedef struct { int64_t pts_us; uint32_t len, key, encode_us, reserved; } gab_packet;   /* len 0: the encoder left this frame out to keep the bitrate */
+typedef struct { int64_t pts_us, age_us; uint32_t frame, decode_us; } gab_picture;   /* age: since a camera or screen saw it */
+uint32_t gab_encoder_open(gab_video_config *c, int32_t *error, int32_t *system_error);
+int32_t  gab_encoder_push(uint32_t id, uint32_t frame, int64_t pts_us, uint32_t key);
+int32_t  gab_encoder_next(uint32_t id, uint8_t *out, size_t cap, gab_packet *p, uint32_t timeout_ms);
+int32_t  gab_encoder_bitrate(uint32_t id, uint32_t bits_per_second);
+int32_t  gab_encoder_close(uint32_t id);
+uint32_t gab_decoder_open(uint32_t codec, uint32_t format, int32_t *error);
+int32_t  gab_decoder_push(uint32_t id, const uint8_t *data, size_t n, int64_t pts_us);
+int32_t  gab_decoder_next(uint32_t id, gab_picture *p, uint32_t timeout_ms);
+int32_t  gab_decoder_close(uint32_t id);
+
+/* ---- screens, windows and cameras ---- */
+enum { GAB_LIST_ALL = 0, GAB_LIST_OWN = 1 };
+enum { GAB_FROM_DISPLAY = 0, GAB_FROM_WINDOW = 1, GAB_FROM_OWN_WINDOW = 2, GAB_FROM_CAMERA = 3 };
+typedef struct { uint32_t id, kind, width, height; char title[112]; } gab_source;   /* kind: 0 display, 1 window */
+typedef struct { uint32_t source, from, width, height, fps, sound; } gab_capture_config;
+typedef struct { uint64_t delivered, idle, replaced, sound_samples; int32_t stopped_with, reserved; } gab_capture_stats;
+int32_t  gab_screen_allowed(void);                       /* never prompts */
+int32_t  gab_screen_list(uint32_t which, gab_source *out, size_t n);
+uint32_t gab_capture_open(gab_capture_config *c, int32_t *error, int32_t *system_error);
+int32_t  gab_capture_next(uint32_t id, gab_picture *p, uint32_t timeout_ms);   /* newest only */
+int32_t  gab_capture_sound(uint32_t id, float *stereo, size_t n);
+int32_t  gab_capture_get_stats(uint32_t id, gab_capture_stats *s);
+int32_t  gab_capture_close(uint32_t id);
+
+/* ---- a stand-in for CoreAudio, so that tests open, hang and unplug without touching a device ---- */
+typedef struct { uint32_t units, running, requests, late; } gab_stand_in_state;
+void gab_stand_in(uint32_t deadline_ms);     /* from now on nothing in this process reaches CoreAudio */
+void gab_stand_in_hang(uint32_t on);         /* the sound service answers nothing */
+void gab_stand_in_rude(uint32_t on);         /* the device calls back once more after its stop */
+void gab_stand_in_unplug(void);
+int32_t gab_stand_in_settled(uint32_t timeout_ms);   /* waits until the device thread is idle */
+void gab_stand_in_get(gab_stand_in_state *s);
+#endif

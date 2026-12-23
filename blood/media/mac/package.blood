@@ -1,0 +1,16 @@
+/// `media.mac`: `media.host.Devices` on macOS, over a small host in C and Objective-C in `c/`.
+/// Tests run it with a stand-in for CoreAudio and never open a device.
+Package {
+    name: "media.mac"
+    caps: []
+    deps: [Dep { name: "media.host" }]
+    ffi: Ffi {
+        symbols: ["gab_*"]
+        macos: Link {
+            include_dirs: ["c"]
+            c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-O2", "-fno-objc-arc"]
+            c_sources: ["c/gab_worker.c", "c/gab_sound.c", "c/gab_stand_in.c", "c/gab_sound_mac.m", "c/gab_video_mac.m", "c/gab_capture_mac.m"]
+            frameworks: ["AVFoundation", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreMedia", "CoreVideo", "Foundation", "IOSurface", "ScreenCaptureKit", "VideoToolbox"]
+        }
+    }
+}

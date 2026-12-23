@@ -1,0 +1,93 @@
+namespace media.mac
+
+/// `c/gab_stand_in.c`: a sound device that is only a thread, and a sound service that can hang.
+shareable extern service StandIn {
+    fn use_it(deadline_ms: u32) = "gab_stand_in"
+    fn hang(on: u32) = "gab_stand_in_hang"
+    fn rude(on: u32) = "gab_stand_in_rude"
+    fn unplug() = "gab_stand_in_unplug"
+    fn settled(timeout_ms: u32) -> i32 = "gab_stand_in_settled"
+    fn get(mut s: StandInState) = "gab_stand_in_get"
+}
+
+@derive(Copy, Eq, Show) @repr(C)
+struct StandInState { units: u32, running: u32, requests: u32, late: u32 }
+
+fn state() -> StandInState needs { StandIn } {
+    let s = StandInState { units: 0, running: 0, requests: 0, late: 0 }
+    StandIn.get(mut s)
+    s
+}
+
+fn is_closed() -> bool needs { StandIn } { state().units == 0 && state().running == 0 }
+
+priv const LOOPBACK: media.host.SoundConfig = media.host.SoundConfig { mode: .Loopback }
+
+// One test for everything about sound: the stand-in is one for the whole process.
+@timeout(secs: 60)
+test "sound keeps the contract, and a sound service that hangs costs an error and leaves nothing open" {
+    provide { Native, StandIn, Mac } {
+        StandIn.use_it(100)
+        assert media.host.check_loopback()? == .None
+        assert media.host.check_handles()? == .None
+        assert is_closed()
+
+        // A voice hears the microphone, which counts its blocks.
+        let voice = media.host.Devices.sound_open(media.host.SoundConfig { mode: .Voice })?
+        let pcm = Vec.filled(480, 0.0f32)
+        for n in 0u64..20 {
+            assert media.host.Devices.sound_wait(voice, 480, 0, 5_000)?
+            assert media.host.Devices.sound_read(voice, mut pcm)? == 480
+            assert pcm[0] == pcm[479] && std.f32.abs(pcm[0] - (n % 100).to_f32() / 100.0) < 0.001
+        }
+
+        // Its device is pulled out.
+        StandIn.unplug()
+        let gone: Option<media.host.Trouble> = .None
+        while gone is .None { if (try media.host.Devices.sound_wait(voice, 48_000, 0, 5_000)) is .Err(t) { gone = .Some(t) } }
+        assert gone == .Some(.NoDevice)
+        assert (try media.host.Devices.sound_read(voice, mut pcm)) is .Err(.NoDevice)
+        media.host.Devices.sound_close(voice)
+        assert is_closed()
+        assert (try media.host.Devices.sound_open(LOOPBACK)) is .Err(.NoDevice)
+        StandIn.use_it(100)
+
+        // The device calls back once more after it was closed.
+        StandIn.rude(1)
+        let s = media.host.Devices.sound_open(LOOPBACK)?
+        media.host.Devices.sound_close(s)
+        while state().late == 0 { let _ = StandIn.settled(1) }
+        StandIn.rude(0)
+
+        // The service hangs while a device is opened: one request, however often somebody tries.
+        StandIn.hang(1)
+        let asked = state().requests
+        for _ in 0u64..50 { assert (try media.host.Devices.sound_open(LOOPBACK)) is .Err(.NotResponding) }
+        assert state().requests == asked + 1
+        StandIn.hang(0)
+        assert StandIn.settled(5_000) == 1
+        assert is_closed()
+
+        // It hangs while a device is closed: the handle is dead at once, and the rest follows.
+        let t = media.host.Devices.sound_open(LOOPBACK)?
+        StandIn.hang(1)
+        media.host.Devices.sound_close(t)
+        assert (try media.host.Devices.sound_stats(t)) is .Err(.StaleHandle)
+        assert state().running == 1
+        assert (try media.host.Devices.sound_open(LOOPBACK)) is .Err(.NotResponding)
+        StandIn.hang(0)
+        assert StandIn.settled(5_000) == 1
+        assert is_closed()
+
+        for _ in 0u64..100 { media.host.Devices.sound_close(media.host.Devices.sound_open(LOOPBACK)?) }
+        assert is_closed()
+    }
+}
+
+test "opening a sound with nonsense is refused before anything is asked" {
+    provide { Native, Mac } {
+        assert (try media.host.Devices.sound_open(media.host.SoundConfig { mode: .Loopback, out_channels: 3 })) is .Err(.BadArgument)
+        assert (try media.host.Devices.sound_open(media.host.SoundConfig { mode: .Loopback, ring_frames: 0 })) is .Err(.BadArgument)
+        assert (try media.host.Devices.capture_open(media.host.CaptureConfig { what: .Camera(0), fps: 0 })) is .Err(.BadArgument)
+    }
+}

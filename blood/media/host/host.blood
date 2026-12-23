@@ -87,9 +87,10 @@ pub struct VideoConfig {
 @derive(Copy, Eq, Show)
 pub struct Packet { pub pts_us: i64, pub len: u64, pub key: bool, pub encode_us: u32 }
 
-/// `frame` is the taker's to drop.
+/// `frame` is the taker's to drop. `age_us` says how long ago a camera or a screen saw it, because
+/// the clock behind `pts_us` is the host's own there.
 @derive(Copy, Eq, Show)
-pub struct Picture { pub pts_us: i64, pub frame: u32, pub decode_us: u32 }
+pub struct Picture { pub pts_us: i64, pub frame: u32, pub decode_us: u32, pub age_us: i64 = 0 }
 
 @derive(Copy, Eq, Show)
 pub enum SourceKind { Display, Window }
