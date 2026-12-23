@@ -207,9 +207,11 @@ pub fn Node.tip(n: Node) -> Option<(str, str)> {
 /// Whether the node reacts to `e`.
 pub fn Node.hears(n: Node, e: Event) -> bool { n.bits & e.bit() != 0 }
 
+/// A key made from two numbers, mostly an id and the kind of node. `a` is spread before `b` joins it:
+/// otherwise the ids 6 and 7 with the kinds 73 and 72 would give the same key.
 @overflow(wrap)
 pub fn mix(a: u64, b: u64) -> u64 {
-    let h = (a ^ b) * 0x9E3779B97F4A7C15
+    let h = (a * 0xD6E8FEB86659FD93 ^ b) * 0x9E3779B97F4A7C15
     h ^ (h >> 29)
 }
 

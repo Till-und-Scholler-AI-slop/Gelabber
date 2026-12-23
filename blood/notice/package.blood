@@ -1,0 +1,6 @@
+/// What a new message means to one person: a number, a dot, a notice, or nothing. Server and clients
+/// ask the same rules, so a badge and a push never disagree.
+Package {
+    name: "notice"
+    deps: [Dep { name: "model", caps: [.Clock] }]
+}

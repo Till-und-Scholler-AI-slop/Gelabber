@@ -25,7 +25,7 @@ test "a link of a server that one is in already leads there" {
     let s = sample()
     let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
     let p = at(move s.fake, "/invite/$code")
-    p.press("Server öffnen")
+    p.press("Zum Server")
     assert p.says("Wer kommt am Samstag")
 }
 
@@ -93,7 +93,7 @@ test "SRV-158 SRV-163 a moderator sees who waits, decides, and finds it again am
     p.press("Entschieden")
     assert p.says("Angenommen von Rafi") && p.says("Abgelehnt von Rafi") && !p.says("@eyluel")
     // What comes in meanwhile is there without asking.
-    p.press("Offen")
+    p.press("Offen, 1")
     let id = p.fake.add_person("Pia", "pia")
     let _ = p.fake.add_join(s.sofa, id, "")
     p.settle()
@@ -190,7 +190,7 @@ test "SRV-152 an open server is joined from its card, another one is asked, and 
     p.press("Anfrage senden")
     assert p.says("Wartet auf Antwort") && !p.has("Beitritt anfragen")
     p.tell(.Went { path: "/discover?find=Sofa" })
-    p.press("Server öffnen")
+    p.press("Zum Server")
     assert p.says("Wer kommt am Samstag")
 }
 

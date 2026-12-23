@@ -1,0 +1,76 @@
+/// Lines for the inbox: what is new in a few rooms, and what called a person anywhere.
+namespace srv.notify
+
+/// Mentions older than this no longer show.
+priv const MENTIONS_MS: i64 = 2_592_000_000
+priv const MENTIONS_PAGE: u64 = 30
+/// Rooms of one `Peek`, and the lines of each.
+priv const PEEK_ROOMS: u64 = 20
+priv const PEEK_LINES: u64 = 3
+/// Lines looked at for them, because one's own do not count.
+priv const PEEK_LOOK: i64 = 30
+
+@derive(sql.Row)
+priv struct Line { id: model.Id<model.Message>, room: model.Id<model.Room>, author: model.Id<model.User>, text: str, made_ms: i64, edited_ms: Option<i64> }
+
+/// As much of a message as a line of the inbox shows.
+priv fn message_of(l: Line) -> model.Message needs { sql.Db } fails { sql.Error } {
+    let files: Vec<model.File> = []
+    for (_, f) in store.files_between(l.room, l.id, l.id)? { files.push(f.clone()) }
+    model.Message { id: l.id, room: l.room, author: l.author, text: l.text.clone(), files, made_ms: l.made_ms, edited_ms: l.edited_ms }
+}
+
+priv fn authors(w: srv.live.World, messages: Vec<model.Message>) -> Vec<model.User> {
+    let ids: Vec<model.Id<model.User>> = []
+    for m in messages { ids.push(m.author) }
+    w.people_of(ids)
+}
+
+/// The newest unread lines of each room, from old to new.
+priv fn peek(w: srv.live.World, user: model.Id<model.User>, rooms: Vec<model.Id<model.Room>>) -> model.Notify.Reply needs { sql.Db } fails { sql.Error, model.Refusal } {
+    if rooms.len() > PEEK_ROOMS { fail .Bad { field: .Room, why: .Long } }
+    let out: Vec<model.Message> = []
+    for room in rooms {
+        if !srv.live.sees(w, user, room) { continue }
+        let after = upto(w, user, room)?
+        let lines = sql"SELECT id, room, author, text, made_ms, edited_ms FROM messages WHERE room = $room AND pos > $after ORDER BY pos DESC LIMIT $PEEK_LOOK".query_as<Line>()?.filter { l => l.author != user }
+        lines.truncate(PEEK_LINES)
+        lines.reverse()
+        for l in lines { out.push(message_of(l)?) }
+    }
+    let people = authors(w, out)
+    .Peeked { messages: out, people }
+}
+
+/// Messages of the last 30 days that called this person in a place they still see.
+priv fn mentions(w: srv.live.World, user: model.Id<model.User>, before: Option<model.Id<model.Message>>) -> model.Notify.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let end = match before { .Some(m) => m.n, .None => std.i64.MAX }
+    let first = model.first_id<model.Message>(srv.live.now_ms() - MENTIONS_MS).n
+    // Everything that can stand for them, each a range of the index.
+    let names: Vec<i64> = [user.n]
+    for s in w.servers_of(user) {
+        if !choice_of(user, s.id.n)?.no_everyone { names.push(s.id.n) }
+        for r in w.roles_of(user, .Some(s.id)) { names.push(r.n) }
+    }
+    let found: Vec<i64> = []
+    let most = MENTIONS_PAGE.to_i64() + 1
+    for name in names {
+        for id in store.ids<model.Message>(sql"SELECT message AS id FROM calls WHERE who = $name AND message < $end AND message >= $first ORDER BY message DESC LIMIT $most")? {
+            if !found.contains(id.n) { found.push(id.n) }
+        }
+    }
+    found.sort_by { a, b => b.cmp(a) }
+    let out: Vec<model.Message> = []
+    let older = false
+    for id in found {
+        if out.len() == MENTIONS_PAGE {
+            older = true
+            break
+        }
+        for l in sql"SELECT id, room, author, text, made_ms, edited_ms FROM messages WHERE id = $id".query_as<Line>()? {
+            if l.author != user && srv.live.sees(w, user, l.room) { out.push(message_of(l)?) }
+        }
+    }
+    let people = authors(w, out)
+    .Mentions { messages: out, people, older }
+}

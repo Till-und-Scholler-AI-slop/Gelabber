@@ -8,9 +8,15 @@ pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             let on = b.on(.Press, Msg.Open(x.id))
             let here = c.server == .Some(x.id)
             b.enter(view.Node { kind: .Row, look: "rail-row", key: view.mix(x.id.n.to_u64(), 1) | 1 })
-            b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else { "rail-mark" }, flags: view.QUIET })
-            b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: x.name.clone(), on: [on] })
+            let badge = c.server_badge(.Some(x.id))
+            b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else if badge.is_empty() { "rail-mark" } else { "rail-mark-new" }, flags: view.QUIET })
+            b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: named(c, x.name, badge), on: [on] })
             b.run(letters(x.name))
+            if badge.count > 0 {
+                b.enter(view.Node { kind: .Col, look: "rail-badge", flags: view.QUIET })
+                kit.badge(mut b, badge.count.to_u64(), "")
+                b.leave()
+            }
             b.leave()
             b.leave()
         }
@@ -33,6 +39,11 @@ pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.leave()
     }
     b.leave()
+}
+
+/// The name of a place and what is unread in it.
+fn named(c: app.base.Core, name: str, badge: notice.Badge) -> str {
+    if badge.is_empty() { name.clone() } else { "$name, ${lang.notify.badge(c.language, badge.count, badge.dot)}" }
 }
 
 /// The first letters of the first two words.

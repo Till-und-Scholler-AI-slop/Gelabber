@@ -24,6 +24,7 @@ pub fn scenes() -> Vec<str> {
         "requests", "decided", "invites", "directory", "discover", "discover-none", "ask", "my-requests", "invite-page", "invite-gone"
         "settings", "settings-list", "members", "lost"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
+        "unread"
     ]
 }
 
@@ -36,12 +37,13 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
+    if name == "unread" { s.leave_unread() }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)
     }
     if name.starts_with("room") || name == "copy-room" || name == "veil" { s.furnish() }
-    if ["directory", "discover", "discover-none", "ask", "my-requests"].contains(name) { s.publish() }
+    if name == "directory" || name.starts_with("discover") || name == "ask" || name == "my-requests" { s.publish() }
     if name == "requests" || name == "decided" { s.queue() }
     if name == "invites" { for n in [1i64, 24, 168] { let _ = s.fake.add_invite(s.sofa, if n == 24 { s.mira } else { s.rafi }, model.Invite.Terms { hours: .Some(n), uses: if n == 1 { .Some(5) } else { .None } }) } }
     if name == "invite-page" {
@@ -81,7 +83,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "invites" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Einladungen" }]
         "directory" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Verzeichnis" }]
         "ask" => [.Press { name: "Beitritt anfragen" }, .Press { name: "Anfrage senden" }]
-        "my-requests" => [.Press { name: "Beitritt anfragen" }, .Type { into: "Was machst du am liebsten?", text: "Linolschnitt." }, .Press { name: "Anfrage senden" }, .Press { name: "Meine Anfragen" }]
+        "my-requests" => [.Press { name: "Beitritt anfragen" }, .Type { into: "Was machst du am liebsten?", text: "Linolschnitt." }, .Press { name: "Anfrage senden" }, .Press { name: "Meine Anfragen, 1" }]
         "talk-old" => [.Up]
         "parts-menu" => [.Press { name: "Mehr" }]
         "parts-select" => [.Press { name: "Land: Auswählen" }]
@@ -89,7 +91,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "parts-card" => [.Press { name: "Mira" }]
         "invite" => [.Press { name: "Servermenü" }, .Press { name: "Leute einladen" }]
         "join" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }]
-        "join-card" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }, .Type { into: "Einladungslink oder Code", text: code }, .Press { name: "Weiter" }]
+        "join-card" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }, .Type { into: "Einladungslink oder Code", text: code.clone() }, .Press { name: "Weiter" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
         "account" => [.Press { name: "Dein Konto" }]
         _ => []

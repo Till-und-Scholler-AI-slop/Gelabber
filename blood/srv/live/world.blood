@@ -129,6 +129,12 @@ pub fn World.tell(mut w: World, move audience: Audience, move event: model.Event
 /// Tells something that is only true now, such as who is writing. Clients that are away miss it.
 pub fn World.tell_now(mut w: World, move audience: Audience, move event: model.Event) { w.told.push(Told { audience, event, passing: true }) }
 
+/// The event number `i` of this command, while it still runs. So a subject can hear what another one told.
+pub fn World.told_at(w: World, i: u64) -> Option<(Audience, model.Event)> {
+    if i >= w.told.len() { return .None }
+    .Some((w.told[i].audience.clone(), w.told[i].event.clone()))
+}
+
 /// The result of the job this command or request waited for, once.
 pub fn World.job_done(mut w: World) -> Option<jobs.Done> { std.mem.replace(mut w.done, .None) }
 

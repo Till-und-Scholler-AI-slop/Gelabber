@@ -44,6 +44,8 @@ pub enum Command {
     Join(Join.Command)
     Find(Found.Command)
     Message(Message.Command)
+    Notify(Notify.Command)
+    Search(Search.Command)
     Contact(Contact.Command)
     Operator(Operator.Command)
     File(File.Command)
@@ -58,6 +60,8 @@ pub enum Reply {
     Join(Join.Reply)
     Found(Found.Reply)
     Message(Message.Reply)
+    Notify(Notify.Reply)
+    Search(Search.Reply)
     Contact(Contact.Reply)
     Operator(Operator.Reply)
     File(File.Reply)
@@ -69,6 +73,7 @@ pub enum Event {
     Server(Server.Event)
     Join(Join.Event)
     Message(Message.Event)
+    Notify(Notify.Event)
     Contact(Contact.Event)
     Operator(Operator.Event)
     File(File.Event)
@@ -84,6 +89,7 @@ pub struct Start {
     joins: Join.Start = Join.Start {}
     accounts: Account.Start
     servers: Server.Start
+    notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
     /// None for everybody who runs nothing here.
     operator: Option<Operator.Start> = .None
