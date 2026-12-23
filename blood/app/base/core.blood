@@ -86,6 +86,8 @@ pub struct Core {
     public: str = ""
     /// This installation has a public list of servers.
     directory: bool = false
+    /// Requests that wait for this person as a moderator, and those they made themselves.
+    joins: model.Join.Start = model.Join.Start {}
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
     priv confirmed: Vec<model.Confirmed> = []
     histories: Map<model.Id<model.Room>, History> = Map.new()
@@ -297,6 +299,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.me = s.accounts.me
     c.public = s.public.clone()
     c.directory = s.directory
+    c.joins = s.joins.clone()
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
@@ -368,7 +371,23 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
-        .Join(_) | .Contact(_) | .Operator(_) => {}
+        .Join(x) => c.apply_join(x)
+        .Contact(_) | .Operator(_) => {}
+    }
+}
+
+fn Core.apply_join(mut c: Core, e: model.Join.Event) {
+    match e {
+        .New(j) => {
+            c.joins.open.retain { x => x.id != j.id }
+            c.joins.open.push(j.clone())
+        }
+        .Settled { id, .. } => c.joins.open.retain { x => x.id != id }
+        .Mine(a) => {
+            c.joins.asked.retain { x => x.server != a.server }
+            if a.state != .Accepted { c.joins.asked.push(a.clone()) }
+        }
+        .Withdrawn(id) => c.joins.asked.retain { x => x.id != id }
     }
 }
 

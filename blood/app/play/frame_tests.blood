@@ -13,7 +13,7 @@ fn Play.went(mut p: Play, path: str) { p.tell(.Went { path: path.clone() }) }
 
 test "every address is read and written the same" {
     let same = ["/", "/d", "/d/friends", "/d/requests", "/d/operator", "/d/12", "/s/3", "/s/3/overview", "/s/3/c/7", "/s/3/c/7?side=pins", "/s/3/c/7?side=profile-9#m44"
-        "/s/3/whiteboard", "/s/3/settings", "/s/3/settings/roles", "/s/3/c/7/settings/access", "/settings", "/settings/appearance#scheme", "/discover", "/join-requests"
+        "/s/3/whiteboard", "/s/3/settings", "/s/3/settings/roles", "/s/3/c/7/settings/access", "/settings", "/settings/appearance#scheme", "/discover", "/discover?find=brett%20%26%20spiel&language=de&topic=gaming", "/join-requests"
         "/operator", "/operator/reports", "/share", "/invite/aB3", "/template/x-1", "/friend/K_2", "/parts"]
     for x in same { assert app.base.Address.of(x).path() == x }
     for x in ["/nowhere", "/s", "/s/0", "/s/x", "/s/3/c", "/s/3/c/7/8", "/d/12/3", "/settings/a/b", "/invite/", "/invite/a%2Fb", "/share/x"] { assert app.base.Address.of(x).place is .Lost { .. } }

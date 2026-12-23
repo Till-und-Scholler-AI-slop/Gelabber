@@ -13,9 +13,22 @@ fn place_page(s: State, mut b: view.Build<Msg>) {
             notices(s, mut b)
             b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(c, mut b) }
         }
+        .Discover { .. } | .JoinRequests => plain(s, if c.directory { lang.joining.DISCOVER } else { lang.joining.MINE }, mut b) { mut b => app.servers.draw_discover(s.servers, c, mut b) }
+        .Invite { .. } => plain(s, lang.invites.LINK, mut b) { mut b => app.servers.draw_invite_page(s.servers, c, mut b) }
         .Lost { .. } => nothing(s, "search", lang.shell.LOST, lang.shell.LOST_TEXT, mut b)
         _ => nothing(s, "info", lang.shell.MISSING, lang.shell.MISSING_TEXT, mut b)
     }
+}
+
+/// A page of the servers' subject under its own title.
+fn plain(s: State, title: lang.Text, mut b: view.Build<Msg>, body: (mut view.Build<app.servers.Msg>) -> ()) {
+    b.el(.Row, "bar") { mut b =>
+        if s.core.shape is .Phone { back(s.core, mut b) }
+        b.words(.Heading, "bar-title", s.core.t(title))
+    }
+    line(mut b)
+    notices(s, mut b)
+    b.part({ move x => Msg.Servers(move x) }) { mut b => body(mut b) }
 }
 
 /// A page that has only this to say, with the way back.
@@ -38,12 +51,17 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     let .Some(room) = c.room_at(id) else { return }
     b.el(.Row, "bar") { mut b =>
         if c.shape is .Phone { back(c, mut b) }
-        kit.icon(mut b, "text-room", 20)
-        b.words(.Heading, "bar-title", room.name)
+        kit.icon(mut b, app.base.room_icon(room), 20)
+        b.words(.Heading, "bar-title", c.room_name(room))
         room_tools(s, mut b)
     }
     line(mut b)
     notices(s, mut b)
+    if !(c.veil(id) is .None) {
+        b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_veil(c, id, mut b) }
+        return
+    }
+    b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rules_notice(c, mut b) }
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
 }
 

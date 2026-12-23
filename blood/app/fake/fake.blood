@@ -15,6 +15,7 @@ pub struct Fake {
     rooms: Vec<model.Room> = []
     invites: Vec<model.Invite> = []
     joins: Vec<model.Join> = []
+    delisted: Option<model.Delisted> = .None
     directory: bool = false
     /// By the person who is signed in.
     confirmed: Vec<model.Confirmed> = []
@@ -534,7 +535,9 @@ fn Fake.invite(mut f: Fake, me: model.Id<model.User>, c: model.Invite.Command) -
         }
         .Look { code } => .Invite(.Card(f.card(me, code)?))
         .Take { code } => {
-            let server = f.card(me, code)?.server
+            let card = f.card(me, code)?
+            if card.asks && !card.inside { fail .Denied(.MustAsk) }
+            let server = card.server
             f.join(me, server)
             .Invite(.In(server))
         }
@@ -546,7 +549,7 @@ fn Fake.card(f: Fake, me: model.Id<model.User>, code: str) -> model.Invite.Card 
         if i.code != code { continue }
         for at in 0..f.servers.len() {
             if f.servers[at].id != i.server { continue }
-            return model.Invite.Card { code: code.clone(), server: i.server, name: f.servers[at].name.clone(), members: f.members[at].members.len().to_i64(), ends_ms: i.ends_ms, maker: .Some(i.maker.clone()), inside: f.members[at].members.any({ m => m.user == me }) }
+            return model.Invite.Card { code: code.clone(), server: i.server, name: f.servers[at].name.clone(), members: f.members[at].members.len().to_i64(), ends_ms: i.ends_ms, maker: .Some(i.maker.clone()), inside: f.members[at].members.any({ m => m.user == me }), asks: f.servers[at].asks, question: f.servers[at].question.clone(), must_answer: f.servers[at].must_answer, about: f.servers[at].about.clone() }
         }
     }
     fail .Missing

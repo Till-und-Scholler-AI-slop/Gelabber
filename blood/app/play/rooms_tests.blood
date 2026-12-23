@@ -1,0 +1,267 @@
+/// The list of channels, and what managers do with channels and categories.
+namespace app.play
+
+/// The rows of the list from top to bottom: headings and channels.
+priv fn list(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    rows(p.app.screen.root, false, mut out)
+    out
+}
+
+priv fn rows(n: view.Node, inside: bool, mut out: Vec<str>) {
+    if inside && (n.look == "group-title" || n.look == "group-name" || n.look == "room-name") {
+        out.push(if n.look == "room-name" { n.words() } else { "[${n.words()}]" })
+        return
+    }
+    for k in n.kids { rows(k, inside || n.look == "room-list", mut out) }
+}
+
+/// The server "Sofa" with two categories: "Projekte" holds "garten" and "Werkstatt", "Archiv" nothing.
+struct Yard { s: Sample, projects: model.Id<model.Room>, archive: model.Id<model.Room>, garden: model.Id<model.Room>, workshop: model.Id<model.Room> }
+
+fn yard() -> Yard {
+    let s = sample()
+    let projects = s.fake.add_room(s.sofa, .Category, "Projekte")
+    let archive = s.fake.add_room(s.sofa, .Category, "Archiv")
+    let garden = s.fake.add_room(s.sofa, .Text, "garten")
+    let workshop = s.fake.add_room(s.sofa, .Voice, "Werkstatt")
+    for r in mut s.fake.rooms { if r.id == garden || r.id == workshop { r.parent = .Some(projects) } }
+    Yard { s: move s, projects, archive, garden, workshop }
+}
+
+fn Yard.play(mut y: Yard) -> Play { Play.start(std.mem.replace(mut y.s.fake, app.fake.Fake.new(NOW)), begin_wide()) }
+
+fn Play.menu_on(mut p: Play, name: str) { p.at(p.control(name), .Context, "") }
+
+const LOOSE: [str; 7] = ["[Textkanäle]", "allgemein", "pläne", "fotos-vom-letzten-ausflug-ans-meer", "[Sprachkanäle]", "Wohnzimmer", "Küche"]
+
+priv fn with(more: Vec<str>) -> Vec<str> {
+    let out = LOOSE.to_vec()
+    for x in more { out.push(x.clone()) }
+    out
+}
+
+test "SRV-044 a copy opens the dialog with the settings of the channel and the next free name" {
+    let y = yard()
+    for r in mut y.s.fake.rooms { if r.id == y.garden { r.topic = "Was wo wächst"; r.warning = .Spoiler } }
+    let p = y.play()
+    p.menu_on("garten")
+    p.press("Kanal duplizieren")
+    assert p.app.screen.root.at(p.control("Name des Kanals")) is .Some(n) && n.text == "garten-2"
+    p.press("Erstellen")
+    let made = p.fake.rooms[p.fake.rooms.len() - 1].clone()
+    assert made.name == "garten-2" && made.kind == .Text && made.topic == "Was wo wächst" && made.warning == .Spoiler && made.parent == .Some(y.projects)
+    p.menu_on("garten")
+    p.press("Kanal duplizieren")
+    assert p.app.screen.root.at(p.control("Name des Kanals")) is .Some(n) && n.text == "garten-3"
+    p.press("Abbrechen")
+    p.menu_on("Werkstatt")
+    p.press("Kanal duplizieren")
+    assert p.app.screen.root.at(p.control("Name des Kanals")) is .Some(n) && n.text == "Werkstatt 2"
+}
+
+test "SRV-040 a new text channel goes into the category it was made from, and a name that is there already is pointed out" {
+    let y = yard()
+    let p = y.play()
+    p.press("Kanal in „Projekte“ erstellen")
+    p.type_into("Name des Kanals", "#Garten_ ")
+    assert p.hint("Name des Kanals") == "Es gibt schon einen Kanal mit diesem Namen."
+    p.type_into("Name des Kanals", "Neue  Ideen")
+    p.press("Erstellen")
+    assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "neue-ideen", "[Archiv]"])
+    assert p.has("Nachricht an #neue-ideen")
+}
+
+test "SRV-041 a voice channel keeps capitals and spaces, and the list goes to it" {
+    let y = yard()
+    let p = y.play()
+    p.press("Servermenü")
+    p.press("Kanal erstellen")
+    p.press("Sprache")
+    p.press("Kategorie: Ohne Kategorie")
+    p.press("Archiv")
+    p.type_into("Name des Kanals", "Leise  Ecke")
+    p.press("Erstellen")
+    let made = p.fake.rooms[p.fake.rooms.len() - 1].clone()
+    assert made.name == "Leise  Ecke" && made.kind == .Voice && made.parent == .Some(y.archive)
+    assert p.has("Nachricht an #allgemein")
+    assert p.fake.done.any({ x => x is .Sight { .. } })
+}
+
+test "SRV-056 channels move by dragging, by keyboard and by menu, into other categories too" {
+    let y = yard()
+    let p = y.play()
+    let plans = y.s.plans
+    p.at(p.control("allgemein"), .Drop, "room:${plans.n} before")
+    assert list(p)[1..3] == ["pläne", "allgemein"]
+    // Behind a channel of another category.
+    p.at(p.control("garten"), .Drop, "room:${plans.n} after")
+    assert list(p)[6..10] == ["[Projekte]", "garten", "pläne", "Werkstatt"]
+    assert p.fake.rooms.any({ r => r.id == plans && r.parent == .Some(y.projects) })
+    p.at(p.control("pläne"), .Nudge, "1")
+    p.at(p.control("pläne"), .Nudge, "1")
+    let now = list(p)
+    assert now[now.len() - 5..now.len()] == ["[Projekte]", "garten", "Werkstatt", "pläne", "[Archiv]"]
+    p.menu_on("pläne")
+    assert !p.has("Nach unten")
+    p.press("Nach oben")
+    now = list(p)
+    assert now[now.len() - 4..now.len()] == ["garten", "pläne", "Werkstatt", "[Archiv]"]
+    p.menu_on("pläne")
+    p.press("Verschieben nach …")
+    p.press("Archiv")
+    now = list(p)
+    assert now[now.len() - 2..now.len()] == ["[Archiv]", "pläne"]
+    // Onto a heading.
+    p.at(p.control("Projekte"), .Drop, "room:${plans.n} into")
+    p.menu_on("Wohnzimmer")
+    p.press("Verschieben nach …")
+    p.press("Projekte")
+    now = list(p)
+    assert now[now.len() - 6..now.len()] == ["[Projekte]", "garten", "Werkstatt", "pläne", "Wohnzimmer", "[Archiv]"]
+}
+
+test "SRV-060 a category moves by dragging, by keyboard and by menu" {
+    let y = yard()
+    let p = y.play()
+    p.at(p.control("Projekte"), .Drop, "category:${y.archive.n} before")
+    assert list(p) == with(["[Archiv]", "[Projekte]", "garten", "Werkstatt"])
+    p.at(p.control("Archiv"), .Nudge, "1")
+    assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
+    p.menu_on("Projekte")
+    p.press("Nach unten")
+    assert list(p) == with(["[Archiv]", "[Projekte]", "garten", "Werkstatt"])
+}
+
+test "SRV-061 a deleted category leaves its channels" {
+    let y = yard()
+    let p = y.play()
+    p.menu_on("Projekte")
+    p.press("Kategorie löschen")
+    assert p.says("„Projekte“ löschen?") && p.says("Ihre Kanäle bleiben, ohne Kategorie.")
+    p.press("Abbrechen")
+    assert p.has("Projekte")
+    p.menu_on("Projekte")
+    p.press("Kategorie löschen")
+    p.press("Kategorie löschen")
+    assert !p.has("Projekte") && p.has("garten") && p.has("Werkstatt")
+}
+
+test "a deleted channel leaves the list, and an open one makes room for the first" {
+    let y = yard()
+    let p = y.play()
+    p.press("garten")
+    p.menu_on("garten")
+    p.press("Kanal löschen")
+    assert p.says("Alle Nachrichten und Dateien darin gehen für immer verloren.")
+    p.press("Kanal löschen")
+    assert !p.has("garten") && p.has("Nachricht an #allgemein")
+}
+
+test "a refused move says why" {
+    let y = yard()
+    let p = y.play()
+    p.fake.refuse = .Some(.Denied(.Lacks(.ManageChannels)))
+    p.at(p.control("allgemein"), .Nudge, "1")
+    assert p.says("Dafür brauchst du die Berechtigung „Kanäle verwalten“.")
+}
+
+test "a folded category shows the open channel only, also after a restart" {
+    let y = yard()
+    let p = y.play()
+    p.press("Projekte")
+    assert list(p) == with(["[Projekte]", "[Archiv]"])
+    let saved = p.app.s.core.saved.clone()
+    let again = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { saved, path: "/s/${y.s.sofa.n}/c/${y.garden.n}", ..begin_wide() })
+    assert list(again) == with(["[Projekte]", "garten", "[Archiv]"])
+    again.press("Projekte")
+    assert list(again) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
+}
+
+test "SRV-069 APP-069 pinned channels stand on top in an order of one's own, on this device" {
+    let y = yard()
+    let mira = y.s.mira
+    y.s.fake.me = .Some(mira)
+    let p = y.play()
+    p.press("Sofa")
+    p.menu_on("pläne")
+    p.press("Oben anheften")
+    p.menu_on("garten")
+    p.press("Oben anheften")
+    assert list(p)[0..4] == ["[Angeheftet]", "pläne", "garten", "[Textkanäle]"]
+    p.at(p.control("garten"), .Nudge, "-1")
+    assert list(p)[0..3] == ["[Angeheftet]", "garten", "pläne"]
+    p.at(p.control("garten"), .Drop, "pin:${y.garden.n} after")
+    p.at(p.control("pläne"), .Drop, "pin:${y.garden.n} after")
+    assert list(p)[0..3] == ["[Angeheftet]", "pläne", "garten"]
+    let saved = p.app.s.core.saved.clone()
+    let again = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { saved, ..begin_wide() })
+    assert list(again)[0..3] == ["[Angeheftet]", "pläne", "garten"]
+    again.menu_on("pläne")
+    again.press("Nicht mehr anheften")
+    assert list(again)[0..2] == ["[Angeheftet]", "garten"]
+}
+
+test "SRV-071 the link to a channel leads there, also past the sign-in" {
+    let y = yard()
+    let p = y.play()
+    p.menu_on("garten")
+    p.press("Link zum Kanal kopieren")
+    let path = "/s/${y.s.sofa.n}/c/${y.garden.n}"
+    assert p.fake.done.any({ x => x is .Copy { text } && text == "https://chat.example$path" })
+    let other = yard()
+    other.s.fake.me = .None
+    let again = Play.start(std.mem.replace(mut other.s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path, ..begin_wide() })
+    again.type_into("E-Mail-Adresse", "mira@example.test")
+    again.type_into("Passwort", "correct horse")
+    again.press("Anmelden")
+    assert again.has("Nachricht an #garten")
+}
+
+test "somebody who manages nothing sees no way to change the list" {
+    let y = yard()
+    y.s.fake.me = .Some(y.s.mira)
+    let p = y.play()
+    p.press("Sofa")
+    assert !p.has("Kanal in „Projekte“ erstellen") && !p.has("Menü von Projekte")
+    p.menu_on("garten")
+    assert p.has("Link zum Kanal kopieren") && !p.has("Kanal löschen") && !p.has("Nach oben") && !p.has("Kanal bearbeiten")
+}
+
+test "SRV-045 a channel gets another name in its settings, after a look at the rules for names" {
+    let y = yard()
+    let p = y.play()
+    p.menu_on("garten")
+    p.press("Kanal bearbeiten")
+    p.type_into("Name", "  ")
+    p.press("Speichern")
+    assert p.hint("Name") == "Gib einen Namen ein."
+    p.type_into("Name", "Beete & Bäume")
+    p.press("Speichern")
+    assert !p.says("Ungespeicherte Änderungen")
+    assert p.fake.rooms.any({ r => r.id == y.garden && r.name == "beete-&-bäume" })
+    p.press("Zurück")
+    assert p.has("beete-&-bäume")
+}
+
+test "SRV-052 SRV-053 a marked channel shows its warning until it is confirmed once, and a stronger one asks again" {
+    let y = yard()
+    let p = y.play()
+    p.menu_on("garten")
+    p.press("Kanal bearbeiten")
+    p.press("Spoiler")
+    assert p.says("Gespeichert")
+    p.press("Zurück")
+    p.press("garten")
+    assert p.says("Hier gibt es Spoiler") && !p.has("Nachricht an #garten")
+    p.press("Kanal anzeigen")
+    assert p.has("Nachricht an #garten")
+    // Changed by somebody else meanwhile.
+    for r in p.fake.rooms.clone() { if r.id == y.garden { p.fake.keep_room(model.Room { warning: .Adult, ..r.clone() }) } }
+    p.settle()
+    assert p.says("Nur für Erwachsene") && !p.has("Nachricht an #garten")
+    p.press("Ich bin 18 oder älter")
+    for r in p.fake.rooms.clone() { if r.id == y.garden { p.fake.keep_room(model.Room { warning: .Spoiler, ..r.clone() }) } }
+    p.settle()
+    assert p.has("Nachricht an #garten")
+}

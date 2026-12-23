@@ -1,0 +1,260 @@
+/// Asking to join, deciding about it, and the directory.
+namespace app.play
+
+fn at(move f: app.fake.Fake, path: str) -> Play { Play.start(move f, app.base.Begin { path: path.clone(), ..begin_wide() }) }
+
+/// Somebody who is in none of the servers.
+fn stranger(mut s: Sample) -> model.Id<model.User> {
+    let id = s.fake.add_person("Kim", "kim")
+    s.fake.me = .Some(id)
+    id
+}
+
+test "SRV-133 a link opens a page with the server, and one press later the person is in" {
+    let s = sample()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms { hours: .Some(24) }).code
+    for x in mut s.fake.servers { if x.id == s.sofa { x.about = "Wir und unser Sofa." } }
+    let _ = stranger(mut s)
+    let p = at(move s.fake, "/invite/$code")
+    assert p.says("Sofa") && p.says("Wir und unser Sofa.") && p.says("5 Mitglieder") && p.says("Mira Lang lädt dich ein.") && p.says("Gilt bis 24. Dezember 2026")
+    p.press("Beitreten")
+    assert p.says("Wer kommt am Samstag") && p.address().starts_with("/s/")
+}
+
+test "a link of a server that one is in already leads there" {
+    let s = sample()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    let p = at(move s.fake, "/invite/$code")
+    p.press("Server öffnen")
+    assert p.says("Wer kommt am Samstag")
+}
+
+test "SRV-134 a link that never worked and one that was revoked say the same" {
+    let s = sample()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    s.fake.invites = []
+    let _ = stranger(mut s)
+    let p = at(move s.fake, "/invite/$code")
+    assert p.says("Einladung ungültig") && p.says("Diese Einladung gilt nicht mehr. Bitte um eine neue.") && !p.has("Beitreten")
+    p.tell(.Went { path: "/invite/aaaaaaaaaaaa" })
+    assert p.says("Diese Einladung gilt nicht mehr. Bitte um eine neue.")
+}
+
+test "SRV-156 SRV-157 behind a door with a question a person asks, waits, takes it back and asks again" {
+    let s = sample()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    for x in mut s.fake.servers { if x.id == s.sofa { x.asks = true; x.question = "Woher kennst du uns?"; x.must_answer = true } }
+    let _ = stranger(mut s)
+    let p = at(move s.fake, "/invite/$code")
+    assert !p.has("Beitreten")
+    p.press("Beitritt anfragen")
+    p.press("Anfrage senden")
+    assert p.hint("Woher kennst du uns?") != "" && p.fake.joins.is_empty()
+    p.type_into("Woher kennst du uns?", " Von Mira. ")
+    p.press("Anfrage senden")
+    assert p.fake.joins.len() == 1 && p.fake.joins[0].text == "Von Mira."
+    assert p.says("Anfrage gesendet.") && p.says("Wartet auf Antwort")
+    p.press_disabled("Beitritt anfragen")
+    p.press("Meine Anfragen")
+    assert p.says("Sofa") && p.says("Angefragt am 23. Dezember 2026")
+    p.press("Zurückziehen")
+    assert p.says("Keine Anfragen") && p.fake.joins.is_empty()
+}
+
+test "SRV-159 SRV-160 whoever asked is told of the answer, and when to ask again" {
+    let s = sample()
+    let mira = s.mira
+    let kim = stranger(mut s)
+    let first = s.fake.add_join(s.sofa, kim, "Hallo").id
+    let p = at(move s.fake, "/join-requests")
+    assert p.says("Wartet auf Antwort")
+    p.fake.settle_join(first, mira, .Declined)
+    p.settle()
+    assert p.says("Sofa hat deine Anfrage abgelehnt.") && p.says("Du kannst ab 30. Dezember 2026")
+    assert !p.says("Mira") && !p.has("Zurückziehen")
+    let next = p.fake.add_join(s.sofa, kim, "Hallo").id
+    p.fake.settle_join(next, mira, .Accepted)
+    p.settle()
+    assert p.says("Sofa hat dich aufgenommen.") && p.has("Sofa") && p.says("Keine Anfragen")
+}
+
+test "SRV-158 SRV-163 a moderator sees who waits, decides, and finds it again among the decided" {
+    let s = sample()
+    s.queue()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Servermenü")
+    p.press("Beitrittsanfragen (3)")
+    assert p.says("Mira hat mir vom Ausflug erzählt.") && p.says("@noah") && p.says("Noah Brandt")
+    // The oldest stands first.
+    p.press("Annehmen")
+    assert !p.says("@jule") && p.sofa_has("jule")
+    p.press("Ablehnen")
+    assert !p.says("@noah") && !p.sofa_has("noah") && p.says("@eyluel")
+    p.press("Entschieden")
+    assert p.says("Angenommen von Rafi") && p.says("Abgelehnt von Rafi") && !p.says("@eyluel")
+    // What comes in meanwhile is there without asking.
+    p.press("Offen")
+    let id = p.fake.add_person("Pia", "pia")
+    let _ = p.fake.add_join(s.sofa, id, "")
+    p.settle()
+    assert p.says("@pia")
+}
+
+fn Play.sofa_has(p: Play, username: str) -> bool {
+    for m in p.fake.members[0].members { if p.fake.user(m.user).username == username { return true } }
+    false
+}
+
+test "SRV-161 all on the screen are declined after a question, and those that came in meanwhile stay" {
+    let s = sample()
+    s.queue()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Servermenü")
+    p.press("Beitrittsanfragen (3)")
+    p.press("Alle ablehnen")
+    assert p.says("3 Anfragen ablehnen?")
+    p.press("Alle ablehnen")
+    assert p.says("Gerade wartet niemand auf eine Antwort.")
+    for j in p.fake.joins { assert j.state is .Declined && j.server == sofa }
+}
+
+test "members who may not decide see no requests" {
+    let s = sample()
+    s.queue()
+    s.fake.me = .Some(s.till)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Servermenü")
+    assert !p.has("Beitrittsanfragen (3)") && !p.has("Beitrittsanfragen")
+}
+
+test "SRV-130 a manager sees every link that works and revokes one or all of them" {
+    let s = sample()
+    let first = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms { hours: .Some(1), uses: .Some(5) })
+    let _ = s.fake.add_invite(s.sofa, s.till, model.Invite.Terms {})
+    let _ = s.fake.add_invite(s.sofa, s.rafi, model.Invite.Terms {})
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Einladungen")
+    assert p.says(first.code) && p.says("Von Mira Lang") && p.says("Von Till") && p.says("Von Rafi")
+    p.press("Widerrufen")
+    assert p.fake.invites.len() == 2 && !p.says("Von Rafi")
+    p.press("Alle widerrufen")
+    assert p.fake.invites.len() == 2
+    p.press("Alle widerrufen")
+    assert p.fake.invites.is_empty() && p.says("2 Links widerrufen.") && p.says("Kein Einladungslink ist gültig.")
+}
+
+test "SRV-150 a person finds servers by name and description, and the address keeps the search" {
+    let s = sample()
+    s.publish()
+    let p = at(move s.fake, "/")
+    p.press("Entdecken")
+    assert p.says("5 Server") && p.says("Brettspielrunde") && p.says("Late Night Synths")
+    p.type_into("Server suchen", "bug")
+    assert p.says("Brettspielrunde")
+    p.wait(300)
+    assert p.says("1 Server") && p.says("Kernel Kitchen") && !p.says("Brettspielrunde")
+    assert p.address() == "/discover?find=bug"
+    p.type_into("Server suchen", "Pferde")
+    p.wait(300)
+    assert p.says("Kein Server gefunden")
+}
+
+test "SRV-151 language and topic narrow it down, with the number behind each" {
+    let s = sample()
+    s.publish()
+    let p = at(move s.fake, "/discover")
+    p.press("Sprache: Alle")
+    p.press("English (2)")
+    assert p.says("2 Server") && !p.says("Brettspielrunde") && p.address() == "/discover?language=en"
+    p.press("Bereich: Alle")
+    p.press("Technik (1)")
+    assert p.says("1 Server") && p.says("Kernel Kitchen") && p.address() == "/discover?language=en&topic=tech"
+    // The same from the address.
+    let again = p.address()
+    p.press("Sofa")
+    p.tell(.Went { path: again })
+    assert p.says("1 Server") && p.says("Kernel Kitchen")
+}
+
+test "SRV-152 an open server is joined from its card, another one is asked, and one's own opens" {
+    let s = sample()
+    s.publish()
+    let p = at(move s.fake, "/discover?find=Brett")
+    p.press("Beitreten")
+    assert p.has("Brettspielrunde") && p.address().starts_with("/s/")
+    p.tell(.Went { path: "/discover?find=Pixel" })
+    assert !p.has("Beitreten")
+    p.press("Beitritt anfragen")
+    p.type_into("Was machst du am liebsten?", "Linolschnitt.")
+    p.press("Anfrage senden")
+    assert p.says("Wartet auf Antwort") && !p.has("Beitritt anfragen")
+    p.tell(.Went { path: "/discover?find=Sofa" })
+    p.press("Server öffnen")
+    assert p.says("Wer kommt am Samstag")
+}
+
+test "SRV-143 without a directory there is no way to it" {
+    let s = sample()
+    let p = at(move s.fake, "/")
+    assert !p.has("Entdecken")
+    p.press("Servermenü")
+    p.press("Servereinstellungen")
+    assert !p.has("Verzeichnis")
+    p.tell(.Went { path: "/discover" })
+    assert p.says("Kein Verzeichnis")
+}
+
+test "SRV-144 SRV-145 SRV-146 the owner lists the server, says how strangers get in, and takes it out" {
+    let s = sample()
+    s.fake.directory = true
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Verzeichnis")
+    p.press_disabled("Im Verzeichnis zeigen")
+    assert p.says("Schreibe zuerst unter „Allgemein“ eine Beschreibung.")
+    p.press("Allgemein")
+    p.type_into("Beschreibung", "Wir und unser Sofa.")
+    p.press("Speichern")
+    p.press("Verzeichnis")
+    p.press("Im Verzeichnis zeigen")
+    p.press("Alle, sofort")
+    p.press("Sprache: Deutsch")
+    p.press("Français")
+    p.press("Bereich: Gemeinschaft")
+    p.press("Musik")
+    assert p.sofa().listing == .Some(model.Listing { tongue: "fr", theme: .Music, open: true })
+    assert p.says("5 Mitglieder · Français · Musik")
+    p.press("Im Verzeichnis zeigen")
+    assert p.sofa().listing is .None && p.sofa().about == "Wir und unser Sofa."
+}
+
+test "a server for adults and one that the operator took out cannot be listed" {
+    let s = sample()
+    s.fake.directory = true
+    for x in mut s.fake.servers { if x.id == s.sofa { x.adult = true; x.about = "Wir." } }
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Verzeichnis")
+    p.press_disabled("Im Verzeichnis zeigen")
+    assert p.says("Ein Server ab 18 steht nicht im Verzeichnis.")
+    let t = sample()
+    t.fake.directory = true
+    t.fake.delisted = .Some(model.Delisted { reason: "Werbung" })
+    for x in mut t.fake.servers { if x.id == t.sofa { x.about = "Wir." } }
+    let q = Play.start(move t.fake, begin_wide())
+    q.settings("Verzeichnis")
+    assert q.says("Der Betreiber hat den Server aus dem Verzeichnis genommen: Werbung")
+    q.press_disabled("Im Verzeichnis zeigen")
+}
+
+test "the tag of a server waits for the button and stands in the preview at once" {
+    let s = sample()
+    s.publish()
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Verzeichnis")
+    p.type_into("2 bis 4 Buchstaben oder Ziffern", "SEE")
+    p.type_into("Emoji daneben", "🌊")
+    assert p.says("🌊SEE") && p.says("Ungespeicherte Änderungen")
+    p.press("Speichern")
+    assert p.sofa().listing is .Some(l) && l.tag == "SEE" && l.tag_icon == "🌊" && l.open
+    assert !p.says("Ungespeicherte Änderungen")
+}
