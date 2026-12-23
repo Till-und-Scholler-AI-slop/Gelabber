@@ -199,6 +199,7 @@ async fn a_post_lists_with_its_text_tags_and_replies(pool: PgPool) {
 
     // A post is no channel of the server's list.
     let server = get(&mut w.ada, &format!("/api/servers/{}", w.server)).await;
+    assert_eq!(server["forums"], true, "what clients offer a forum by");
     let channels = server["channels"].as_array().unwrap();
     assert!(channels.iter().all(|c| c["id"] != post.as_str()));
     let forum = channels.iter().find(|c| c["id"] == w.forum.as_str());
@@ -633,6 +634,7 @@ async fn a_client_that_does_not_know_forums_gets_none(pool: PgPool) {
         fine(call_as(OLD, client, Method::GET, path, None).await)
     };
     let detail = old(&mut w.ada, &server).await;
+    assert!(detail.get("forums").is_none());
     let kinds = each(&detail["channels"], "kind");
     assert!(!kinds.contains(&"forum"), "{kinds:?}");
     let rows = old(&mut w.ada, "/api/messages/unread").await;

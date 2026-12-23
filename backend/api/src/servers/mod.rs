@@ -313,6 +313,11 @@ pub struct ServerDetail {
     pub directory_join_mode: Option<directory::validate::JoinMode>,
     /// The server's rules (GEL-160).
     pub rules: Option<Rules>,
+    /// Always true, and only for a client that knows forums: it offers to
+    /// create one where a server says this. remove in v0.33: every
+    /// supported server then has them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forums: bool,
 }
 
 /// What `PATCH /api/servers/{id}` answers: the server with the settings that
@@ -524,6 +529,7 @@ async fn load_detail(
         )
         .collect();
     Ok(ServerDetail {
+        forums: knows.forums,
         server: member.into(),
         categories,
         channels,

@@ -1459,6 +1459,8 @@ A forum is a channel of kind `forum`: it holds posts instead of messages, and it
 
 A client says that it knows forums with `X-Gelabber-Knows: forums`. Without it every route of `/api/channels/{id}` and the routes below are `404` for a forum or post, and the server detail, unread rows, searches, mentions, flags, saved and scheduled messages and templates leave them out (remove in v0.33).
 
+A server detail has `forums: true`; a client offers to create a forum only where it is there, as a v0.31 server has none (remove in v0.33).
+
 `ForumTag`: `{id, name, emoji: string | null}`; `Channel.tags` has them oldest first and is missing without any, `Channel.require_tag` is missing unless a new post needs one. `PATCH /api/channels/{id}` takes `require_tag`.
 
 `PostCard`: `{id, server_id, forum_id, title, author: Author, created_at, last_activity_at, first_message_id: uuid | null, excerpt: string | null, files: int, tag_ids: uuid[], reply_count: int, pinned, closed, following: bool, unread_count: int}`. `last_activity_at` is the time of the newest message. `first_message_id` and `excerpt` (one line, at most 280 characters) are `null` once the first message is deleted, and for a reader without `read_history` who joined later. `reply_count` 1000 means 1000 or more. `unread_count` is 0 unless the reader follows the post.
