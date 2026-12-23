@@ -44,7 +44,8 @@ const server = (await a.ask({ Server: { 0: { Create: { key: "s", name: "Home", l
 if (!again) {
     const joined = await a.heard(e => e.Server?.Joined)
     check("a server with a text and a voice room", joined.rooms.map(r => r.kind).join() === "Category,Text,Category,Voice")
-    await b.ask({ Server: { 0: { Join: { server } } } })
+    const made = await a.ask({ Invite: { 0: { Make: { key: "i", server, terms: { hours: 24, uses: null, roles: [] }, another: false } } } })
+    await b.ask({ Invite: { 0: { Take: { code: made.Invite.Made.invite.code } } } })
     check("the owner sees the second person arrive", (await a.heard(e => e.Server?.Arrived)).user.name === "rafi")
     const room = joined.rooms.find(r => r.kind === "Text").id
     for (let n = 0; n < 60; n++) await b.ask({ Message: { 0: { Send: { key: `k${n}`, room, text: `nr ${n}` } } } })
