@@ -136,6 +136,50 @@ describe("the DM list on an edit", () => {
   });
 });
 
+describe("the DM list on an event while it is being read", () => {
+  // The answer to a read of the list, as the server wrote it before the
+  // event (GEL-746).
+  const reading = () => {
+    const before = rows() ?? [];
+    let answer: (list: DirectMessage[]) => void = () => undefined;
+    const read = client.fetchQuery({
+      queryKey: list,
+      queryFn: () =>
+        new Promise<DirectMessage[]>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    return async (list = before) => {
+      answer(list);
+      await read;
+    };
+  };
+
+  it("keeps the new message and its edit over the older answer", async () => {
+    const answer = reading();
+    event("c", "dm-b", "m-new", message("m-new", "dm-b"));
+    event(
+      "e",
+      "dm-b",
+      "m-new",
+      message("m-new", "dm-b", { content: "besser" }),
+    );
+    await answer();
+    expect(rows()?.map((dm) => dm.id)).toEqual(["dm-b", "dm-a", "dm-c"]);
+    expect(rows()?.[0]?.last_message).toMatchObject({
+      id: "m-new",
+      excerpt: "besser",
+    });
+  });
+
+  it("keeps what the answer has newer", async () => {
+    const answer = reading();
+    event("c", "dm-b", "m-new", message("m-new", "dm-b"));
+    await answer([row("dm-b", last("m-newer", "2026-12-21T13:00:00Z"))]);
+    expect(rows()?.[0]?.last_message?.id).toBe("m-newer");
+  });
+});
+
 describe("the DM list on a delete", () => {
   it("reads the list again when the row's last message goes", () => {
     event("d", "dm-b", "m-b");
