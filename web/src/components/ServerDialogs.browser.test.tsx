@@ -45,6 +45,7 @@ vi.mock("../forums/api.ts", async (importOriginal) => ({
   deleteTag: fixture.deleteTag,
 }));
 
+import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
 import { useNewInList } from "../servers/newChannel.ts";
 import { useToasts } from "./toasts.ts";
@@ -923,6 +924,37 @@ describe("a forum (GEL-272)", () => {
     );
     expect(fixture.deleteTag).toHaveBeenCalledExactlyOnceWith("t2");
     expect(fixture.createTag).not.toHaveBeenCalled();
+  });
+
+  it("saves the other tags when someone else deleted some", async () => {
+    const gone = new ApiError("not_found", 404, "");
+    fixture.updateChannel.mockResolvedValue(hilfe);
+    fixture.deleteTag.mockRejectedValue(gone);
+    fixture.updateTag.mockRejectedValue(gone);
+    fixture.createTag.mockResolvedValue({ id: "t3", name: "Neu", emoji: null });
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([hilfe])}
+        state={{ mode: "edit", channel: hilfe }}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.fill(tagNames(screen).first(), "Ton");
+    await userEvent.click(
+      screen.getByRole("button", { name: "„Regeln“ entfernen" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Tag hinzufügen" }),
+    );
+    await userEvent.fill(tagNames(screen).last(), "Neu");
+    await save(screen, "Speichern");
+    await vi.waitFor(() =>
+      expect(fixture.createTag).toHaveBeenCalledExactlyOnceWith("hilfe", {
+        name: "Neu",
+        emoji: null,
+      }),
+    );
+    expect(fixture.updateTag).toHaveBeenCalledOnce();
   });
 
   it("is not saved with a tag that has no name or one twice", async () => {

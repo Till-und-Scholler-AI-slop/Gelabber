@@ -233,9 +233,12 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   person deletes their account together with their messages, posts nobody
   else wrote in are deleted; the others stay with their titles, without the
   person's name. The server also stores which posts a
-  person follows, which nobody else sees, until they stop following, leave
-  the server or delete their account. The data export contains the posts
-  they opened with their titles and the posts they follow.
+  person follows, which nobody else sees. When they stop following a post,
+  the server keeps that they stopped, so that their next reply does not make
+  them follow it again. Both go when the post is deleted, and when the
+  person leaves the server or deletes their account. The data export
+  contains the posts they opened with their titles and the posts they
+  follow.
 - **Status:** a person can show a short status text, one emoji in front
   of it, or both, and choose when the status ends. The server stores the
   text, the emoji and the end with the account. When the end passes, nobody

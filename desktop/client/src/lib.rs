@@ -49,7 +49,7 @@ pub use device_sign_in::{
 pub use forums::{
     FORUM_TAG_NAME_MAX, FORUM_TAGS_MAX, ForumTag, ForumTagChanges, ForumTagPatch, HitPlace,
     NewPost, POST_TITLE_MAX, PostCard, PostList, PostPatch, PostPlace, PostQuery, PostSort,
-    post_op,
+    Publication, new_post_op, post_op,
 };
 pub use friends::FriendAction;
 pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};

@@ -4,9 +4,10 @@
 use std::collections::{HashMap, HashSet};
 
 use egui::{Id, Ui, Vec2, vec2};
+use gelabber_client::store::rejected_uploads;
 use gelabber_client::{
-    AttachmentLimits, Channel, NewPost, OpState, OutgoingFile, POST_TITLE_MAX, Permission,
-    ServerDetail, State,
+    ApiError, AttachmentLimits, Channel, NewPost, OpState, OutgoingFile, POST_TITLE_MAX,
+    Permission, Publication, ServerDetail, State, new_post_op,
 };
 use gelabber_i18n::{chat, common, forums as texts};
 use uuid::Uuid;
@@ -15,7 +16,7 @@ use super::chips;
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::platform::files::{PickedMany, pick_many};
-use crate::rules::{Failure, FormErrors, field_message};
+use crate::rules::{Failure, FormErrors, attachment_message, field_message};
 use crate::screens::auth::form_error;
 use crate::screens::chat::alt_text::{AltDialog, AltOutcome, AltTarget, normalised};
 use crate::screens::chat::composer::{self, AttachedChips, CONTENT_MAX};
@@ -50,7 +51,8 @@ pub struct Draft {
     /// What was sent last: sent again unchanged it keeps its nonce, so a
     /// lost answer does not make two posts of it.
     attempt: Option<NewPost>,
-    sending: bool,
+    /// While it is on its way; the post stops when the dialog goes.
+    sending: Option<Publication>,
     /// The question whether the text should notify so many people.
     asked: Option<Question>,
     picker: Option<PickerState>,
@@ -71,8 +73,8 @@ struct Files {
 }
 
 impl Files {
-    /// Takes what was chosen, dropped or pasted; true when files arrived.
-    fn take(&mut self, ctx: &egui::Context, limits: AttachmentLimits) -> bool {
+    /// Starts to read what was chosen, dropped or pasted.
+    fn take(&mut self, ctx: &egui::Context, limits: AttachmentLimits) {
         let mut sources = Vec::new();
         let picked = self.chosen.as_ref().and_then(|slot| slot.lock().take());
         if let Some(paths) = picked {
@@ -94,6 +96,10 @@ impl Files {
             let now = chrono::Utc::now();
             self.loading.push(files::load(ctx, sources, now, limits));
         }
+    }
+
+    /// Attaches the files that are read by now; true when some were.
+    fn arrive(&mut self, limits: AttachmentLimits) -> bool {
         let mut arrived = false;
         while let Some((next, mut notes)) = self.loading.first().and_then(|l| l.lock().take()) {
             self.loading.remove(0);
@@ -171,11 +177,17 @@ impl Draft {
             files: Files::default(),
             errors: FormErrors::default(),
             attempt: None,
-            sending: false,
+            sending: None,
             asked: None,
             picker: None,
             revealed: HashSet::new(),
         }
+    }
+
+    /// Lets a test hold a file while it is read.
+    #[cfg(test)]
+    pub(crate) fn reads(&mut self, file: files::Loading) {
+        self.files.loading.push(file);
     }
 
     fn dirty(&self) -> bool {
@@ -183,23 +195,31 @@ impl Draft {
             || self.text.dirty()
             || !self.tags.is_empty()
             || !self.files.attached.is_empty()
+            || !self.files.loading.is_empty()
     }
 
     /// Takes the answer: the post once it is there.
     fn answered(&mut self, app: &AppCtx) -> Option<Uuid> {
-        let nonce = self.attempt.as_ref().filter(|_| self.sending)?.nonce;
-        let (created, op) = app.client.with_state(|s| {
+        self.sending.as_ref()?;
+        let nonce = self.attempt.as_ref()?.nonce;
+        let key = new_post_op(nonce);
+        let (created, op, limits) = app.client.with_state(|s| {
             let created = s.created_post.filter(|(of, _)| *of == nonce);
-            (created, s.op("post_create").cloned())
+            (created, s.op(&key).cloned(), attachment_limits(s))
         });
         if let Some((_, post)) = created {
             return Some(post);
         }
         if let Some(OpState::Failed(error)) = op {
-            app.client.clear_op("post_create");
-            self.sending = false;
-            self.errors
-                .from_failure(&Failure::from_api(&error), &FIELDS);
+            app.client.clear_op(key);
+            self.sending = None;
+            let files = self.attempt.as_ref().map_or(&[][..], |last| &last.files);
+            match refused_files(&error, files, limits) {
+                Some(why) => self.errors.form = Some(why),
+                None => self
+                    .errors
+                    .from_failure(&Failure::from_api(&error), &FIELDS),
+            }
         }
         None
     }
@@ -279,10 +299,37 @@ impl Draft {
             post.nonce = Uuid::new_v4();
         }
         self.errors = FormErrors::default();
-        self.sending = true;
         self.attempt = Some(post.clone());
-        app.client.create_post(post);
+        self.sending = Some(app.client.create_post(post));
     }
+}
+
+/// What the server has against the post's files, which have no field that
+/// could say it: by the file where it names one.
+fn refused_files(
+    error: &ApiError,
+    files: &[OutgoingFile],
+    limits: AttachmentLimits,
+) -> Option<String> {
+    if let Some(rejected) = rejected_uploads(error) {
+        let named = rejected.iter().filter_map(|(index, field, code)| {
+            let file = files.get((*index)?)?;
+            Some(format!("{}: {}", file.filename, field_message(field, code)))
+        });
+        let named = named.collect::<Vec<_>>().join(" ");
+        return Some(match named.is_empty() {
+            // The uploads are gone, or not what was announced.
+            true => chat::send_upload_failed().to_owned(),
+            false => named,
+        });
+    }
+    let fields = Failure::from_api(error).fields;
+    if fields.is_empty() || fields.keys().any(|f| FIELDS.contains(&f.as_str())) {
+        return None;
+    }
+    let said = fields.iter();
+    let said = said.map(|(field, code)| attachment_message(field, code, limits));
+    Some(said.collect::<Vec<_>>().join(" "))
 }
 
 fn needs_tag(forum: &Channel) -> bool {
@@ -332,7 +379,10 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
     let attaches = detail.server.can(Permission::SendFiles);
     let covered = draft.files.edited.is_some() || draft.picker.is_some();
     let asks = draft.asked.as_ref().is_some_and(Question::takes_esc);
-    if attaches && !covered && draft.files.take(&ctx, limits) {
+    if attaches && !covered {
+        draft.files.take(&ctx, limits);
+    }
+    if draft.files.arrive(limits) {
         draft.errors.clear_field("content");
     }
     let mut done = false;
@@ -368,9 +418,13 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        let button = Button::new(texts::new_submit())
-                            .primary()
-                            .pending(draft.sending.then_some(texts::new_submitting()));
+                        let pending = if draft.sending.is_some() {
+                            Some(texts::new_submitting())
+                        } else {
+                            // The post would go out without them.
+                            (!draft.files.loading.is_empty()).then_some(common::loading())
+                        };
+                        let button = Button::new(texts::new_submit()).primary().pending(pending);
                         let pressed = ui.add(button).clicked();
                         if field.submitted && !pressed {
                             // Enter asks: "Senden" shows that Enter answers.
@@ -380,7 +434,8 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
                         done = ui.add(Button::new(common::cancel()).ghost()).clicked();
                     },
                 );
-                if submit && !draft.sending && draft.errors.cooldown() == 0 {
+                let ready = draft.sending.is_none() && draft.files.loading.is_empty();
+                if submit && ready && draft.errors.cooldown() == 0 {
                     draft.submit(app, &forum, &text, confirmed);
                     ui.ctx().request_repaint();
                     if draft.errors.focus.as_deref() == Some("content") {

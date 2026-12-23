@@ -4,13 +4,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::PendingOp;
 use crate::Client;
 use crate::forums::{
-    CreatedPost, ForumTagChanges, NewPost, PostBody, PostPatch, PostQuery, PostSort, post_op,
-    renames_in_order,
+    CreatedPost, ForumTagChanges, NewPost, PostBody, PostPatch, PostQuery, PostSort, Publication,
+    new_post_op, post_op, renames_in_order,
 };
 use crate::http::ApiError;
 use crate::models::{EventFrame, EventKind, PresignRequest};
@@ -283,28 +284,79 @@ impl Client {
     }
 
     /// Creates a post; its dialog waits for the answer and takes
-    /// `State::created_post`. Op key `post_create`.
-    pub fn create_post(&self, new: NewPost) {
-        let op = self.begin("post_create");
+    /// `State::created_post`. It goes on while the dialog holds what this
+    /// returns. Op key [`new_post_op`].
+    pub fn create_post(&self, new: NewPost) -> Publication {
+        let nonce = new.nonce;
+        let op = self.begin(new_post_op(nonce));
+        let (held, gone) = oneshot::channel();
         let this = self.clone();
         self.spawn(async move {
-            let nonce = new.nonce;
             let epoch = op.epoch;
-            let Some(created) = this.op(&op, this.upload_and_post(epoch, new)).await else {
+            let work = this.upload_and_post(epoch, new, gone);
+            let Some(created) = this.op(&op, work).await else {
+                return;
+            };
+            let Some(created) = created else {
+                this.write_in(epoch, |s| {
+                    s.ops.remove(&op.key);
+                    s.forget_post_uploads(nonce);
+                });
                 return;
             };
             this.say_dropped(&created.dropped_mentions);
             this.write_in(epoch, |s| {
-                s.post_uploads = None;
+                s.forget_post_uploads(nonce);
                 s.created_post = Some((nonce, created.post.id));
                 s.take_post(created.post);
             });
             // Whoever writes a post follows it.
             this.refresh_unread();
         });
+        Publication { _held: held }
     }
 
-    async fn upload_and_post(&self, epoch: u64, new: NewPost) -> Result<CreatedPost, ApiError> {
+    /// `None` when the dialog went before the post was asked for, or the
+    /// account did.
+    async fn upload_and_post(
+        &self,
+        epoch: u64,
+        new: NewPost,
+        gone: oneshot::Receiver<()>,
+    ) -> Result<Option<CreatedPost>, ApiError> {
+        let ids = tokio::select! {
+            biased;
+            _ = gone => return Ok(None),
+            ids = self.upload_post_files(epoch, &new) => ids?,
+        };
+        if self.epoch() != epoch {
+            return Ok(None);
+        }
+        let message = PendingMessage {
+            files: new.files,
+            ..PendingMessage::new(new.forum, new.content, self.http().server_now())
+        }
+        .body(ids);
+        let body = PostBody {
+            title: new.title,
+            tag_ids: new.tag_ids,
+            content: message.content,
+            attachment_ids: message.attachment_ids.unwrap_or_default(),
+            attachment_descriptions: message.attachment_descriptions,
+            attachment_spoilers: message.attachment_spoilers,
+            nonce: new.nonce,
+        };
+        let created = self.http().create_post(new.forum, &body).await;
+        if let Err(error) = &created
+            && rejected_uploads(error).is_some()
+        {
+            self.write_in(epoch, |s| s.forget_post_uploads(new.nonce));
+        }
+        created.map(Some)
+    }
+
+    /// The files' ids; those that arrived on an earlier try stay.
+    async fn upload_post_files(&self, epoch: u64, new: &NewPost) -> Result<Vec<Uuid>, ApiError> {
         let http = self.http();
         let mut ids = Vec::new();
         for file in &new.files {
@@ -339,27 +391,7 @@ impl Client {
                 s.post_uploads = Some((new.nonce, files));
             });
         }
-        let message = PendingMessage {
-            files: new.files,
-            ..PendingMessage::new(new.forum, new.content, http.server_now())
-        }
-        .body(ids);
-        let body = PostBody {
-            title: new.title,
-            tag_ids: new.tag_ids,
-            content: message.content,
-            attachment_ids: message.attachment_ids.unwrap_or_default(),
-            attachment_descriptions: message.attachment_descriptions,
-            attachment_spoilers: message.attachment_spoilers,
-            nonce: new.nonce,
-        };
-        let created = http.create_post(new.forum, &body).await;
-        if let Err(error) = &created
-            && rejected_uploads(error).is_some()
-        {
-            self.write_in(epoch, |s| s.post_uploads = None);
-        }
-        created
+        Ok(ids)
     }
 
     /// Op key `post_pin:<id>`, `post_close:<id>`, or `post_edit:<id>` for
@@ -419,7 +451,8 @@ impl Client {
     }
 
     /// The server has no change of all at once: they go one after the
-    /// other, up to one that fails.
+    /// other, up to one that fails. A tag someone else deleted meanwhile
+    /// needs none.
     pub(super) async fn apply_forum_tags(&self, epoch: u64, forum: Uuid, changes: ForumTagChanges) {
         if changes.is_empty() {
             return;
@@ -431,10 +464,10 @@ impl Client {
         });
         let work = async {
             for tag in changes.remove {
-                http.delete_forum_tag(tag).await?;
+                unless_gone(http.delete_forum_tag(tag).await)?;
             }
             for (tag, patch) in update {
-                http.update_forum_tag(tag, &patch).await?;
+                unless_gone(http.update_forum_tag(tag, &patch).await.map(drop))?;
             }
             for (name, emoji) in changes.create {
                 http.create_forum_tag(forum, &name, emoji.as_deref())
@@ -445,6 +478,13 @@ impl Client {
         self.op_in(epoch, &format!("forum_tags:{forum}"), work)
             .await;
     }
+}
+
+fn unless_gone(changed: Result<(), ApiError>) -> Result<(), ApiError> {
+    changed.or_else(|error| match error.code() {
+        "not_found" => Ok(()),
+        _ => Err(error),
+    })
 }
 
 /// A forum's full pins read differently from those of a channel's messages,

@@ -335,6 +335,17 @@ export class World {
         },
       };
     }
+    if (kind === "me" && id === "upload-quota")
+      return {
+        status: 200,
+        body: {
+          used: 0,
+          limit: null,
+          resets_at: day(22),
+          file_max: 25 * 1024 * 1024,
+          message_max: 100 * 1024 * 1024,
+        },
+      };
     if (kind === "friends")
       return { status: 200, body: { friends: [], incoming: [], outgoing: [] } };
     if (kind === "posts" && part === "follow") return { status: 204 };

@@ -88,6 +88,8 @@ pub(crate) struct Board {
     pub has_forums: bool,
     /// This many members besides those the server has.
     pub crowd: u8,
+    /// Taken by a test, uploads are not answered until it lets go.
+    pub uploads: Arc<Mutex<()>>,
 }
 
 impl Board {
@@ -117,6 +119,7 @@ impl Board {
             refuse: None,
             has_forums: true,
             crowd: 0,
+            uploads: Arc::default(),
         }
     }
 
@@ -353,9 +356,13 @@ impl Board {
 
     /// The app at `path`.
     pub fn open(self, path: &str) -> (Arc<Mutex<Self>>, FakeApi, Harness) {
+        let uploads = self.uploads.clone();
         let board = Arc::new(Mutex::new(self));
         let answers = board.clone();
         let api = FakeApi::with_gateway(true, move |method, path, body| {
+            if path.starts_with("/upload/") {
+                drop(uploads.lock());
+            }
             answers.lock().answer(method, path, body)
         });
         let harness = launcher(&api, path);

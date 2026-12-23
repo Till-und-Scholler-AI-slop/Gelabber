@@ -109,6 +109,15 @@ pub(crate) fn open_new_post(ctx: &egui::Context, server: Uuid, forum: Uuid) {
     });
 }
 
+/// The post that is being written, for a test to reach into.
+#[cfg(test)]
+pub(crate) fn with_new_post(ctx: &egui::Context, f: impl FnOnce(&mut forum::new_post::Draft)) {
+    state::with(ctx, |s| match &mut s.dialog {
+        Some(Dialog::NewPost(draft)) => f(draft),
+        _ => panic!("no new post is open"),
+    });
+}
+
 /// Another title or other tags for a post.
 pub(crate) fn open_post_edit(ctx: &egui::Context, post: &PostCard, part: forum::edit::Part) {
     super::overlays::opened(ctx);
