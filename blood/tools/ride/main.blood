@@ -17,6 +17,7 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn browse(href: str) -> bool { (try std.sys.write_text("$folder/browser", href)).is_ok() }
     fn show(path: str) -> bool { (try std.sys.write_text("$folder/shown", path)).is_ok() }
     fn reveal(path: str) { let _ = try std.sys.write_text("$folder/revealed", path) }
+    fn forget_files() {}
     fn open_logs() {}
     fn log(line: str) {}
     fn start_with(on: bool) -> app.base.AutoStart { if on { .On } else { .Off } }

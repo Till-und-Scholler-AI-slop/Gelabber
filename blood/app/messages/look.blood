@@ -32,6 +32,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "bullet", is: kit.Style {} }
     kit.Look { name: "picture", is: kit.Style { radius: .Lg, bg: .Field } }
     kit.Look { name: "picture-image", is: kit.Style { radius: .Lg } }
+    kit.Look { name: "file-both", is: kit.Style { row: true, w: .Fill, max_w: 364, gap: 8, align: .Center } }
     kit.Look { name: "file", is: kit.Style { row: true, w: .Fill, max_w: 320, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line, ink: .Text, hover: kit.OVER } }
     kit.Look { name: "file-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
     kit.Look { name: "file-size", is: kit.Style { text: .Small, ink: .Muted } }

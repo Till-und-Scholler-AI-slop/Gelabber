@@ -154,7 +154,7 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
             .Files { id } => c.tasks.push(.Choose { id })
             .After { tag, ms } => c.alarm(move tag, ms)
             // Files of our server need the session, which the browser does not have.
-            .Browse { href } => if href.starts_with("/") { c.fetch(move href, .Save) } else { c.tasks.push(.Browse { href: move href }) }
+            .Browse { href } => if app.desktop.at_home(c.app.s.core, href) is .Some(link) { c.app.input(now, .Desk(.Link { href: link })) } else if href.starts_with("/") { c.fetch(move href, .Save) } else { c.tasks.push(.Browse { href: move href }) }
         }
     }
     for n in c.desk.needs(c.app.screen.root) {

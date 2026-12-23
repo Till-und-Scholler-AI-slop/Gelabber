@@ -181,14 +181,30 @@ fn file(c: app.base.Core, m: model.Message, n: u64, mut b: view.Build<Msg>) {
         b.leave()
         return
     }
+    if c.desk.is_some() {
+        b.el(.Row, "file-both") { mut b =>
+            let on = b.on(.Press, Msg.OpenFile(m.id, n))
+            b.enter(view.Node { kind: .Button, look: "file", label: "${f.name}, ${lang.size(c.language, f.size)}", on: [on] })
+            file_words(c, f, mut b)
+            b.leave()
+            b.enter(view.Node { kind: .Link, look: "icon-button", href: address(f), label: "${c.t(lang.messages.DOWNLOAD)}: ${f.name}" })
+            kit.icon(mut b, "download", 20)
+            b.leave()
+        }
+        return
+    }
     b.enter(view.Node { kind: .Link, look: "file", label: "${f.name}, ${lang.size(c.language, f.size)}", href: address(f) })
+    file_words(c, f, mut b)
+    kit.icon(mut b, "download", 20)
+    b.leave()
+}
+
+fn file_words(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
     kit.icon(mut b, "file", 24)
     b.el(.Col, "grow") { mut b =>
         b.words(.Para, "file-name", f.name)
         b.words(.Para, "file-size", lang.size(c.language, f.size))
     }
-    kit.icon(mut b, "download", 20)
-    b.leave()
 }
 
 fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) {
