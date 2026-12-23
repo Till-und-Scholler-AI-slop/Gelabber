@@ -63,7 +63,7 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO crowds(server, user, at_ms) VALUES($server, $n, $n)")?
             if i % 10 == 0 {
                 let other = 1 + n % 2000
-                let _ = tx.exec(sql"INSERT INTO audit(id, server, by, kind, action, name, reason, changes) VALUES($n, $server, $other, '\"Rooms\"', '\"RoomAdded\"', $long, '', '[]')")?
+                let _ = tx.exec(sql"INSERT INTO server_log(id, server, by, kind, action, name, reason, changes) VALUES($n, $server, $other, '\"Rooms\"', '\"RoomAdded\"', $long, '', '[]')")?
                 let _ = tx.exec(sql"INSERT INTO reports(id, by, kind, target, about, reason, details, seen, name) VALUES($n, $other, 'message', $n, '', '', $long, $long, '')")?
                 let _ = tx.exec(sql"INSERT INTO report_notices(id, user, kind, name, by_operator, at_ms) VALUES($n, $other, 'message', $long, 1, 0)")?
             }

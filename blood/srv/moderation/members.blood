@@ -93,6 +93,7 @@ priv fn ban(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.S
         if srv.live.ban_of(server, user)? is .Some(_) { continue }
         let _ = sql"INSERT INTO bans(server, user, by, at_ms, reason) VALUES($server, $user, ${who.user}, $now, $why)".exec()?
         if srv.live.is_member(w, user, server) { w.drop_member(server, user)? }
+        srv.servers.drop_invites_of(server, user)?
         w.audit(who, server, .MemberBanned, srv.live.Entry { user: .Some(user), reason: why.clone() })?
     }
     srv.post.wipe(mut w)?

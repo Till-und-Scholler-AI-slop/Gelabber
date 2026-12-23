@@ -415,9 +415,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             for i in 0..f.servers.len() {
                 if f.servers[i].id != server { continue }
                 if f.servers[i].owner == me { fail .Denied(.TheOwner) }
-                let rest = std.mem.replace(mut f.members[i].members, [])
-                rest.retain { m => m.user != me }
-                f.members[i].members = move rest
+                let at = f.members[i].members.find_index({ m => m.user == me }) ?? fail model.Refusal.Missing
+                let _ = try f.members[i].members.remove(at)
                 f.tell(.Server(.Left(server)))
                 return .Done
             }

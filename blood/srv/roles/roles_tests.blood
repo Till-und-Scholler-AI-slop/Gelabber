@@ -282,6 +282,6 @@ test "SRV-194 SRV-195 managers and moderators read the log in pages, by person a
         let .Yes(.Audit(.Page { entries: old, .. })) = srv.live.read_log(s.world, till, .Read { server, by: .None, kind: .None, before: .None })? else { assert false }
         assert old.is_empty()
         srv.live.tick()?
-        assert sql"SELECT count(*) FROM audit".scalar<i64>()? == 0
+        assert sql"SELECT count(*) FROM server_log".scalar<i64>()? == 0
     }
 }

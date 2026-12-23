@@ -38,6 +38,7 @@ priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, 
     let now = srv.live.now_ms()
     w.put_server(model.Server { id, name: name.trim().clone(), owner: who.user })?
     w.put_member(id, who.user, now)?
+    srv.live.put_came(id, who.user, .Founder)?
     let (texts, general, voices, living_room) = match language {
         .German => ("Textkanäle", "allgemein", "Sprachkanäle", "Wohnzimmer")
         .English => ("Text channels", "general", "Voice channels", "Living room")

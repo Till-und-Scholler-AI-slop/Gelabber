@@ -103,14 +103,14 @@ pub fn tables() -> store.Tables {
                 first INTEGER NOT NULL, PRIMARY KEY(server, user)
             ) WITHOUT ROWID;
             CREATE INDEX wipes_user ON wipes(user);
-            CREATE TABLE audit(
+            CREATE TABLE server_log(
                 id INTEGER PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, by INTEGER NOT NULL, kind TEXT NOT NULL,
                 action TEXT NOT NULL, user INTEGER, name TEXT NOT NULL, reason TEXT NOT NULL, changes TEXT NOT NULL
             );
-            CREATE INDEX audit_all ON audit(server, id);
-            CREATE INDEX audit_by ON audit(server, by, id);
-            CREATE INDEX audit_kind ON audit(server, kind, id);
-            CREATE INDEX audit_both ON audit(server, by, kind, id);
+            CREATE INDEX server_log_all ON server_log(server, id);
+            CREATE INDEX server_log_by ON server_log(server, by, id);
+            CREATE INDEX server_log_kind ON server_log(server, kind, id);
+            CREATE INDEX server_log_both ON server_log(server, by, kind, id);
             """
         ]
     }

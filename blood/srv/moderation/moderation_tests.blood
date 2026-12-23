@@ -35,7 +35,7 @@ priv fn turned_away(s: srv.live.Stage, who: srv.live.Actor) -> Option<model.Refu
 
 /// Till owns the server, Rafi moderates it, Eva is a member.
 priv fn staffed() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, std.json.Bad } {
-    let s = srv.live.Stage.open([srv.post.tables()])?
+    let s = srv.live.Stage.open([srv.post.tables(), srv.servers.invite_tables()])?
     let (rafi, eva, server) = (s.rafi.clone(), s.eva.clone(), s.server)
     let _ = s.role("Mods", [.ModerateMembers], [rafi.clone()])?
     s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
@@ -105,7 +105,7 @@ test "SRV-176 a moderator removes a member below them, with a reason for the log
         assert (try ask(mut s, rafi, .Remove { server, users: [eva.user], reason: "x".repeat(501) })) == .Err(.Bad { field: .Reason, why: .Long })
         assert ask(mut s, rafi, remove)? == .Member(.Spared([]))
         assert !srv.live.is_member(s.world, eva.user, server) && s.heard(eva)? == [.Server(.Left(server))]
-        assert s.heard(till)? == [.Server(.Departed { server, user: eva.user })]
+        assert s.heard(till)? == [.Server(.Gone { server, user: eva.user })]
         let entry = log(s)?[0].clone()
         assert entry.action == .MemberRemoved && entry.reason == "Spam" && entry.user == .Some(eva.user) && entry.by == rafi.user
         assert turned_away(s, eva) == .None && (try ask(mut s, rafi, remove)) == .Err(.Missing)
@@ -135,6 +135,19 @@ test "SRV-177 SRV-179 SRV-181 a ban keeps somebody out, member or not, until a m
         let _ = ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 3_600_000 })?
         assert !srv.live.is_member(s.world, eva.user, server)
         assert (try ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 5 })) == .Err(.Bad { field: .Choice, why: .Wrong })
+    }
+}
+
+test "SRV-177 the links that a banned person made let nobody in any more" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, eva, server) = (s.till.clone(), s.eva.clone(), s.server)
+        for who in [till.clone(), eva.clone()] {
+            let _ = s.world.act<srv.live.Answer>(.None) { mut w => srv.servers.handle_invite(mut w, who, .Make { key: "k", server, terms: model.Invite.Terms {}, another: false })? }?
+        }
+        let _ = ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 0 })?
+        let left = s.world.act<srv.live.Answer>(.None) { mut w => srv.servers.handle_invite(mut w, till, .List { server })? }?
+        assert left is .Yes(.Invite(.List(all))) && all.len() == 1 && all[0].maker.id == till.user
     }
 }
 
@@ -283,7 +296,7 @@ test "SRV-173 SRV-174 SRV-175 a pause closes every way in until its end or until
 test "MSG-029 a ban deletes what the person wrote on this server since then, however much, and nothing else" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.servers.invite_tables()])?
         let (till, rafi, server, text) = (s.till.clone(), s.rafi.clone(), s.server, s.text)
         let far = model.Id<model.Server> { n: 5 }
         let room = model.Id<model.Room> { n: 6 }
