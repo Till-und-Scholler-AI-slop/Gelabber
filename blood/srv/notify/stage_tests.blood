@@ -1,0 +1,61 @@
+/// What the tests of this package share.
+namespace srv.notify
+
+/// In 2027, because ids count from 2026.
+priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    srv.live.Stage.open([srv.post.tables(), tables()])?
+}
+
+/// Runs a command as the server does: all of it or nothing, and this package hears what was told.
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let got = s.world.act<srv.live.Answer>(.None) { mut w =>
+        let answer = match cmd.clone() {
+            .Message(c) => srv.messages.handle(mut w, who, move c)?
+            .Notify(c) => handle(mut w, who, move c)?
+            _ => fail .Broken
+        }
+        let i: u64 = 0
+        while w.told_at(i) is .Some((_, event)) {
+            hear(mut w, event)?
+            i += 1
+        }
+        answer
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+    let .Yes(reply) = got else { fail .Broken }
+    reply.clone()
+}
+
+/// A message that is there already, with whom it calls. As long as nobody writes with `calls` over
+/// the wire, a test says it itself.
+priv fn post(mut s: srv.live.Stage, who: srv.live.Actor, text: str, calls: Option<model.Message.Calls>) -> model.Id<model.Message> needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error, model.Refusal } {
+    std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+    let room = s.text
+    let id: model.Id<model.Message> = s.world.new_id()
+    s.world.act<()>(.None) { mut w =>
+        let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${who.user}, $text, ${srv.live.now_ms()}, ${id.n})".exec()?
+        let m = model.Message { id, room, author: who.user, text: text.clone(), made_ms: srv.live.now_ms(), calls: calls.clone() }
+        w.tell(.Room(room), .Message(.New { message: move m, key: "" }))
+        while w.told_at(0) is .Some((_, event)) {
+            hear(mut w, event)?
+            break
+        }
+    }?
+    id
+}
+
+/// The unread state that a fresh client of this person gets for the text room.
+priv fn unread(s: srv.live.Stage, who: srv.live.Actor) -> model.Unread needs { sql.Db } fails { sql.Error } {
+    for u in start(s.world, who)?.unread { if u.room == s.text { return u.clone() } }
+    model.Unread { room: s.text, upto: model.Id<model.Message> { n: 0 } }
+}
+
+priv fn counts(s: srv.live.Stage, who: srv.live.Actor) -> (i64, i64) needs { sql.Db } fails { sql.Error } {
+    let u = unread(s, who)?
+    (u.count, u.calls)
+}

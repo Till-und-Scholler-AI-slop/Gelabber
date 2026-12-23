@@ -1,0 +1,149 @@
+/// The program on the bus, with a desktop that is only written down here.
+namespace host.outside
+
+fn starting() -> Talk {
+    let t = Talk.begin(":1.42", false)
+    t.out.clear()
+    t
+}
+
+/// The newest message to this member; it has to be there.
+fn said(t: Talk, member: str) -> host.dbus.Message {
+    let found: Option<host.dbus.Message> = .None
+    for m in t.out { if m.member == member { found = .Some(m.clone()) } }
+    let .Some(m) = move found else {
+        assert member == "is missing"
+        return host.dbus.Message { kind: .Signal }
+    }
+    m
+}
+
+fn answers(mut t: Talk, member: str, move body: Vec<host.dbus.Value>) {
+    let m = said(t, member)
+    t.hear(m.reply(move body))
+}
+
+fn fails(mut t: Talk, member: str) {
+    let m = said(t, member)
+    t.hear(m.refuse("org.freedesktop.DBus.Error.ServiceUnknown", "nobody there"))
+}
+
+fn takes(mut t: Talk) -> Vec<host.system.Sign> { std.mem.replace(mut t.signs, []) }
+
+fn a_tray(muted: bool) -> Ask { .Tray { icon: host.system.icon(.None, .None, 8), tip: "Gelabber", items: [app.base.TrayItem { act: .Some(.Open), label: "Open" }, app.base.TrayItem { act: .Some(.Mute), label: "Mute", on: muted }] } }
+
+test "a tray is there once a panel shows icons, and comes and goes with the panel" {
+    let t = starting()
+    t.ask(a_tray(false))
+    assert said(t, "RegisterStatusNotifierItem").body == [text(":1.42")]
+    answers(mut t, "RegisterStatusNotifierItem", [])
+    assert takes(mut t).is_empty()
+    answers(mut t, "Get", [host.dbus.Value.any(.Bool(true))])
+    assert takes(mut t) == [.TrayHere]
+    t.hear(host.dbus.signal(BUS_AT, host.dbus.BUS, "NameOwnerChanged", [text(WATCHER), text(":1.9"), text("")]))
+    assert takes(mut t) == [.TrayGone]
+    t.out.clear()
+    t.hear(host.dbus.signal(BUS_AT, host.dbus.BUS, "NameOwnerChanged", [text(WATCHER), text(""), text(":1.50")]))
+    assert said(t, "RegisterStatusNotifierItem").to == WATCHER
+}
+
+test "a desktop without a panel for icons, or with one that shows none, has no tray" {
+    let t = starting()
+    t.ask(a_tray(false))
+    fails(mut t, "RegisterStatusNotifierItem")
+    assert takes(mut t) == [.TrayGone]
+    let t = starting()
+    t.ask(a_tray(false))
+    answers(mut t, "RegisterStatusNotifierItem", [])
+    answers(mut t, "Get", [host.dbus.Value.any(.Bool(false))])
+    assert takes(mut t) == [.TrayGone]
+}
+
+test "only a menu that changed is fetched anew" {
+    let t = starting()
+    t.ask(a_tray(false))
+    let before = t.panel.turn
+    t.ask(a_tray(false))
+    assert t.panel.turn == before
+    t.ask(a_tray(true))
+    assert t.panel.turn == before + 1
+    assert said(t, "LayoutUpdated").body[0] == .U32(before + 1)
+}
+
+fn two_keys() -> Ask { .Hotkeys([app.base.Hotkey { act: "ptt", keys: "Ctrl+KeyM", label: "Push to talk" }, app.base.Hotkey { act: "mute", keys: "F9", label: "Mute" }]) }
+
+/// Signs in to the portal with two keys, up to the question which keys the person wants.
+fn with_session() -> Talk {
+    let t = starting()
+    t.ask(two_keys())
+    answers(mut t, "CreateSession", [.Path("/r")])
+    t.hear(host.dbus.signal(request_at(":1.42", "gelabber1"), REQUEST, "Response", [.U32(0), host.dbus.options([("session_handle", text("/s/1"))])]))
+    t
+}
+
+fn named(act: str, shown: str) -> host.dbus.Value { .Struct([text(act), host.dbus.options([("trigger_description", text(shown))])]) }
+
+test "the desktop is asked for the keys and says which it gave" {
+    let t = with_session()
+    let ask = said(t, "BindShortcuts")
+    assert ask.body[0] == .Path("/s/1")
+    let first = ask.body[1].items()[0].items()
+    assert first[0].str() == .Some("ptt") && first[1].at("preferred_trigger") is .Some(k) && k.str() == .Some("CTRL+m")
+    t.hear(host.dbus.signal("/org/freedesktop/portal/desktop/request/1_42/gelabber2", REQUEST, "Response", [.U32(0), host.dbus.options([("shortcuts", .List { of: "(sa{sv})", items: [named("ptt", "Strg+M")] })])]))
+    assert takes(mut t) == [.Bound { keys: [app.base.Bound { act: "ptt", shown: "Strg+M" }, app.base.Bound { act: "mute", wrong: .Some(.Taken) }] }]
+}
+
+fn press(session: str, member: str) -> host.dbus.Message { host.dbus.signal(PORTAL_AT, SHORTCUTS, member, [.Path(session.clone()), text("ptt"), .U64(1), host.dbus.options([])]) }
+
+test "a held key counts once, belongs to our session, and comes up when the keys change" {
+    let t = with_session()
+    t.hear(press("/s/other", "Activated"))
+    assert takes(mut t).is_empty()
+    t.hear(press("/s/1", "Activated"))
+    t.hear(press("/s/1", "Activated"))
+    assert takes(mut t) == [.Hotkey { act: "ptt", down: true }]
+    t.ask(.Hotkeys([]))
+    assert takes(mut t) == [.Hotkey { act: "ptt", down: false }, .Bound { keys: [] }]
+    assert said(t, "Close").path == "/s/1"
+}
+
+test "without the portal, or when the person says no, the keys say why they do not work" {
+    let t = starting()
+    t.ask(two_keys())
+    fails(mut t, "CreateSession")
+    assert takes(mut t)[0] is .Bound { keys } && keys[0].wrong == .Some(.Unsupported)
+    let t = with_session()
+    t.hear(host.dbus.signal(request_at(":1.42", "gelabber2"), REQUEST, "Response", [.U32(1), host.dbus.options([])]))
+    assert takes(mut t)[0] is .Bound { keys } && keys[1].wrong == .Some(.Refused)
+}
+
+test "a file is shown in its folder, and without a file manager on the bus the folder opens" {
+    let t = starting()
+    t.ask(.Reveal { path: "/home/a b/c#1.png" })
+    assert said(t, "ShowItems").body[0].items() == [text("file:///home/a%20b/c%231.png")]
+    fails(mut t, "ShowItems")
+    assert t.opens == ["/home/a b"]
+}
+
+test "in a Flatpak the desktop decides whether the program starts by itself" {
+    let t = starting()
+    t.ask(.AutoStart { on: true, reason: "why" })
+    t.hear(host.dbus.signal(request_at(":1.42", "gelabber1"), REQUEST, "Response", [.U32(0), host.dbus.options([("autostart", .Bool(true))])]))
+    assert takes(mut t) == [.AutoStart { on: .Some(true) }]
+    t.ask(.AutoStart { on: true, reason: "why" })
+    fails(mut t, "RequestBackground")
+    assert takes(mut t) == [.AutoStart { on: .None }]
+}
+
+test "paths go to the portal and come back whole" {
+    assert path_of(uri_of("/home/ö/a b%.png")) == .Some("/home/ö/a b%.png")
+    assert path_of("https://example.org/x") is .None
+    let answer = host.dbus.signal("/r", REQUEST, "Response", [.U32(0), host.dbus.options([("uris", .List { of: "s", items: [text("file:///tmp/a%20b"), text("file:///tmp/c")] })])])
+    assert picked(answer) == ["/tmp/a b", "/tmp/c"]
+    assert picked(host.dbus.signal("/r", REQUEST, "Response", [.U32(1), host.dbus.options([])])).is_empty()
+}
+
+test "the dialog programs get the title and the name as one word each" {
+    assert tools(Pick { title: "Save file", save_as: "a b.png" }, "/home/x")[0].1 == ["--file-selection", "--save", "--confirm-overwrite", "--title=Save file", "--filename=/home/x/Downloads/a b.png"]
+    assert tools(Pick { title: "T", save_as: "" }, "/home/x")[1].1.len() == 6
+}

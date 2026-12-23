@@ -10,7 +10,7 @@ pub fn Fake.run_it(mut f: Fake) {
 /// Tells the operator how much waits, as the server does after each entry.
 pub fn Fake.recount(mut f: Fake) { f.tell(.Operator(.Feedback(f.open()))) }
 
-pub fn Fake.notify(mut f: Fake, n: Option<model.Notice>) {
+pub fn Fake.announce(mut f: Fake, n: Option<model.Notice>) {
     f.contact.notice = n.clone()
     f.tell(.Contact(.Notice(n.clone())))
 }
@@ -141,11 +141,11 @@ fn Fake.operate(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { m
         }
         .PutNotice(n) => {
             let clean = n.clean(f.now_ms)?
-            f.notify(.Some(model.Notice { id: model.Id<model.Notice> { n: f.id() }, ..clean }))
+            f.announce(.Some(model.Notice { id: model.Id<model.Notice> { n: f.id() }, ..clean }))
             .Done
         }
         .DropNotice => {
-            f.notify(.None)
+            f.announce(.None)
             .Done
         }
         .Write { text, .. } => {

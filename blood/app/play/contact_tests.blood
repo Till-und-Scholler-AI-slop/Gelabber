@@ -18,7 +18,7 @@ test "APP-026 the operators' notice stands over the app in one's own language an
     assert !p.says("Wir ziehen um.")
     // A new one appears at once, and stays closed on this device.
     let outage = notice(.Outage, .None, .None)
-    p.fake.notify(.Some(outage.clone()))
+    p.fake.announce(.Some(outage.clone()))
     p.wait(1)
     assert p.says("Störung") && p.says("Wir ziehen um.")
     p.press("Hinweis schließen")
@@ -27,7 +27,7 @@ test "APP-026 the operators' notice stands over the app in one's own language an
     t.fake.contact.notice = .Some(outage.clone())
     let again = Play.start(move t.fake, app.base.Begin { saved: p.app.s.core.saved.clone(), language: "en-GB", ..begin_wide() })
     assert !again.says("Outage")
-    again.fake.notify(.Some(model.Notice { id: model.Id<model.Notice> { n: 9002 }, ..outage }))
+    again.fake.announce(.Some(model.Notice { id: model.Id<model.Notice> { n: 9002 }, ..outage }))
     again.wait(1)
     assert again.says("Outage") && again.says("We are moving.")
 }

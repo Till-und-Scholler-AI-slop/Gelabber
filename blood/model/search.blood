@@ -1,0 +1,56 @@
+/// Finding messages again.
+namespace model
+
+pub const SEARCH_TEXT_MOST: u64 = 200
+pub const SEARCH_PAGE: u64 = 25
+/// Counting ends here, which stands for "more than that".
+pub const SEARCH_COUNT_MOST: i64 = 1001
+
+@derive(Eq, Show, std.Json)
+pub enum Search.Place {
+    Room(Id<Room>)
+    /// Everything the reader sees there, with the posts of its forums.
+    Server(Id<Server>)
+    /// All direct messages and groups.
+    Directs
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Search.Kind { File, Image, Video, Link }
+
+/// `text` is read by `mark.Search`. All filters must hold. `since_ms` and `until_ms` are moments,
+/// because only the client knows when a day begins for its person.
+@derive(Eq, Show, std.Json)
+pub struct Search {
+    place: Search.Place
+    text: str = ""
+    from: Option<Id<User>> = .None
+    mentions: Option<Id<User>> = .None
+    has: Vec<Search.Kind> = []
+    since_ms: Option<i64> = .None
+    /// Without this moment itself.
+    until_ms: Option<i64> = .None
+    oldest_first: bool = false
+    /// The last hit of the page before.
+    beyond: Option<Id<Message>> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Search.Hit { id: Id<Message>, room: Id<Room>, author: Id<User>, made_ms: i64, text: str, files: Vec<str> }
+
+@derive(Eq, Show, std.Json)
+pub enum Search.Command { Find(Search) }
+
+@derive(Eq, Show, std.Json)
+pub enum Search.Reply {
+    /// `count` and `posts`, whose title is a hit, come with the first page only.
+    Found { hits: Vec<Search.Hit>, people: Vec<User>, count: Option<i64>, more: bool, posts: Vec<Id<Room>> }
+}
+
+/// The text as it is searched. A search needs words or a filter.
+pub fn Search.checked(q: Search) -> str fails { Refusal } {
+    let text = clean_text(q.text, SEARCH_TEXT_MOST)?
+    let filtered = q.from.is_some() || q.mentions.is_some() || !q.has.is_empty() || q.since_ms.is_some() || q.until_ms.is_some()
+    if text.is_empty() && !filtered { fail .Bad { field: .Text, why: .Empty } }
+    text
+}
