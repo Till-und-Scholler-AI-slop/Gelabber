@@ -39,6 +39,7 @@ pub enum FromServer {
 @derive(Eq, Show, std.Json)
 pub enum Command {
     Account(Account.Command)
+    Profile(Profile.Command)
     Server(Server.Command)
     Invite(Invite.Command)
     Message(Message.Command)
@@ -55,6 +56,7 @@ pub enum Command {
 pub enum Reply {
     Done
     Account(Account.Reply)
+    Profile(Profile.Reply)
     Server(Server.Reply)
     Invite(Invite.Reply)
     Message(Message.Reply)
@@ -140,6 +142,9 @@ pub enum Field {
     Roles
     Reason
     End
+    Pronouns
+    Colour
+    Address
     Setting(Setting)
 }
 

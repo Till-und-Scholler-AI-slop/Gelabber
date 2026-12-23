@@ -145,7 +145,13 @@ test "no command reads a whole table" {
         let direct = model.Id<model.Room> { n: TALKS + 1 }
         let group = model.Id<model.Room> { n: TALKS + 2 }
         let commands: Vec<model.Command> = [
-            model.Command.Account(.Rename { name: "Anna B" })
+            model.Command.Profile(.Save { name: "Anna B", wear: model.Wear {}, profile: model.Profile {} })
+            .Profile(.Username("anna.b"))
+            .Profile(.Here { server, name: "Anna here", pronouns: "", about: "" })
+            .Profile(.Card { user: model.Id<model.User> { n: 10 }, server: .Some(server) })
+            .Profile(.Mine { server: .Some(server) })
+            .Profile(.NoPicture { part: .Banner, server: .None })
+            .Profile(.NoPicture { part: .Face, server: .Some(server) })
             .Account(.Speak { language: .English })
             .Account(.Look)
             .Account(.PasskeyProof)

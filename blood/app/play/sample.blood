@@ -96,6 +96,15 @@ pub fn Sample.befriend(mut s: Sample) {
     s.fake = move f
 }
 
+/// Gives Mira and Rafi something on their cards.
+pub fn Sample.introduce(mut s: Sample) {
+    for (user, pronouns, about, colour) in [(s.mira, "sie/ihr", "Bergsteigerin, Brotbäckerin.\nTouren stehen auf https://berge.example/mira", 0x2F8F8Bu32), (s.rafi, "er/ihm", "Baut *Dinge* aus Holz.", 0x7E57C2u32)] {
+        s.fake.write_card(user, model.Wear {}, model.Profile { pronouns: pronouns.clone(), about: about.clone(), colour: .Some(colour) })
+    }
+    s.fake.badges.push(s.mira)
+    s.fake.common.insert(s.mira, [s.till])
+}
+
 /// The client of Rafi with friends and conversations, opened at an address.
 fn friendly(path: str, width: i64) -> (Play, Sample) {
     let s = sample()

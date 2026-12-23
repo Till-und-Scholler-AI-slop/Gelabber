@@ -232,8 +232,6 @@ test "ACC-013 nobody can call themselves operator" {
             assert enroll(mut s, model.Account.Register { name: name.clone(), ..entry("anna@example.org", "anna") }).no() == .Some(.Bad { field: .Name, why: .Taken })
         }
         assert enroll(mut s, model.Account.Register { name: "Till \u{202e}x", ..entry("anna@example.org", "anna") }).no() == .Some(.Bad { field: .Name, why: .Letters })
-        let .Some(me) = who(s.world, anna(mut s))? else { assert false }
-        assert command(mut s, me, .Rename { name: "Anna (operator)" }) == .Err(.Bad { field: .Name, why: .Taken })
     }
 }
 

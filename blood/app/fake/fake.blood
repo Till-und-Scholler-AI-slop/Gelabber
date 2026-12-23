@@ -21,6 +21,15 @@ pub struct Fake {
     /// How `me` stands to the others.
     social: model.People.Start = model.People.Start {}
     code: str = "ABCD-2345"
+    cards: Map<model.Id<model.User>, model.Profile> = Map.new()
+    here: Map<(model.Id<model.Server>, model.Id<model.User>), model.Profile.Here> = Map.new()
+    /// The pictures `me` used.
+    faces: Vec<model.Id<model.File>> = []
+    /// Who shows `me` only the small card, who is an operator, and which friends somebody has in common with `me`.
+    shy: Vec<model.Id<model.User>> = []
+    badges: Vec<model.Id<model.User>> = []
+    common: Map<model.Id<model.User>, Vec<model.Id<model.User>>> = Map.new()
+    priv renamed: i64 = 0
     /// The conversations of `me`.
     talks: Vec<model.Talk> = []
     later: model.Later.Start = model.Later.Start {}
@@ -278,10 +287,11 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
 fn Fake.upload(mut f: Fake, tag: str, file: str, path: str) {
     let name = path.replace("/api/files?name=", "")
     let done = if !f.up { app.base.Input.Http { tag: tag.clone(), status: 0, body: "" } } else {
-        let picture = name.ends_with(".png") || name.ends_with(".jpg")
-        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: name.replace("%20", " "), mime: if picture { "image/png" } else { "application/octet-stream" }, size: 48_200, width: if picture { 960 } else { 0 }, height: if picture { 600 } else { 0 } }
+        let moves = name.ends_with(".gif")
+        let picture = moves || name.ends_with(".png") || name.ends_with(".jpg")
+        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: name.replace("%20", " "), moves, mime: if moves { "image/gif" } else if picture { "image/png" } else { "application/octet-stream" }, size: 48_200, width: if picture { 960 } else { 0 }, height: if picture { 600 } else { 0 } }
         f.files.push(made.clone())
-        app.base.Input.Http { tag: tag.clone(), status: 200, body: std.json.encode(made) }
+        app.base.Input.Http { tag: tag.clone(), status: 201, body: std.json.encode(made) }
     }
     if f.hold_uploads { f.held.push(move done) } else { f.out.push(move done) }
     f.done.push(.Upload { tag: tag.clone(), file: file.clone(), path: path.clone() })
@@ -399,12 +409,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
 fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal } {
     let .Some(me) = f.me else { fail .SignedOut }
     match c {
-        .Account(.Rename { name }) => {
-            model.check_line(.Name, name, model.PERSON_NAME_MOST)?
-            for p in mut f.people { if p.user.id == me { p.user.name = name.clone() } }
-            f.tell(.Account(.Changed(f.user(me))))
-            .Done
-        }
+        .Profile(c) => f.profile_act(me, c)?
         .Account(_) => fail .Broken
         .Server(.Create { name, .. }) => {
             model.check_line(.Name, name, model.SERVER_NAME_MOST)?

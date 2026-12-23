@@ -79,6 +79,9 @@ input[type=range]:focus-visible { outline-offset: 2px; border-radius: 4px }
 input[type=range]:disabled { opacity: .5; cursor: default }
 [role=progressbar] { overflow: hidden }
 [role=progressbar] > i { height: 100%; border-radius: inherit; background: var(--lr-accent-text); transition: width .2s linear }
+[role=application] { cursor: grab; touch-action: none; overflow: hidden }
+[role=application]:active { cursor: grabbing }
+[role=application] img { display: block; max-width: none; user-select: none; -webkit-user-drag: none }
 [role=separator] { cursor: col-resize; touch-action: none; margin-inline: -2px; z-index: 1; transition: background-color .1s }
 [role=separator]:is(:hover, :active, :focus-visible) { background: var(--lr-accent-text); outline: none }
 [data-resizing] * { cursor: col-resize !important; user-select: none }

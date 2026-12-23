@@ -1,0 +1,160 @@
+/// How people show themselves: their name and pictures, and the card that others open.
+namespace model
+
+pub const PRONOUNS_MOST: u64 = 40
+pub const ABOUT_MOST: u64 = 300
+/// A picture that a profile is cut from.
+pub const RAW_PICTURE_MOST: i64 = 20_971_520
+pub const FACE_SIDE: u32 = 256
+pub const FACE_MOST: i64 = 524_288
+pub const BANNER_WIDTH: u32 = 960
+pub const BANNER_HEIGHT: u32 = 320
+pub const BANNER_MOST: i64 = 1_048_576
+/// A picture that moves is kept as it is, so it has to be small already.
+pub const MOVING_SIDE_MOST: i64 = 512
+pub const MOVING_MOST: i64 = 2_097_152
+pub const MOVING_FRAMES_MOST: u64 = 200
+/// How many of the pictures somebody used are kept for them.
+pub const FACES_KEPT: u64 = 6
+/// How many servers and friends in common a card names.
+pub const COMMON_MOST: u64 = 20
+pub const USERNAME_CHANGES_MOST: i64 = 2
+pub const USERNAME_CHANGES_PER_MS: i64 = 604_800_000
+/// A username that somebody gave up stays theirs for this long.
+pub const USERNAME_KEPT_MS: i64 = 2_592_000_000
+/// Colours that a name can have. 0 is the colour of text.
+pub const INKS: u8 = 8
+
+/// What stands around a picture.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Ring { None, Plain, Glow, Rainbow, Stars }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Font { Normal, Italic, Bold, Light }
+
+/// Plays once when somebody opens the card.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Effect { None, Shimmer, Stars, Confetti }
+
+/// The border of a card.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Edge { None, Line, Double, Gradient }
+
+/// What everybody sees wherever the name or the picture of a person stands. Colours are 0xRRGGBB.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Wear { ring: Ring = .None, font: Font = .Normal, ink: u8 = 0, accent: Option<u32> = .None }
+
+impl sql.ToVal for Wear {
+    fn to_val(v: Wear) -> sql.Val fails { sql.Error } { sql.Val.Text(std.json.encode(v)) }
+}
+
+impl sql.FromVal for Wear {
+    /// What a newer server wrote is no reason not to start.
+    fn from_val(v: sql.Val) -> Wear fails { sql.Error } {
+        let text: str = sql.FromVal.from_val(v)?
+        std.json.decode<Wear>(text) catch { std.json.Bad { .. } => Wear {} }
+    }
+}
+
+/// The card besides name and picture. Only whoever opens it is sent it.
+@derive(Eq, Show, std.Json)
+pub struct Profile {
+    pronouns: str = ""
+    about: str = ""
+    banner: Option<Id<File>> = .None
+    /// What stands where there is no banner.
+    colour: Option<u32> = .None
+    /// Whether the card takes on a little of the accent colour.
+    tint: bool = false
+    edge: Edge = .None
+    effect: Effect = .None
+}
+
+/// What somebody says about themselves on one server instead. Name and picture are in `Member`.
+@derive(Eq, Show, std.Json, sql.Row)
+pub struct Profile.Here { pronouns: str = "", about: str = "", banner: Option<Id<File>> = .None }
+
+/// A part of a picture, in points of the picture. Its height follows from what it is for.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Cut { x: i64, y: i64, w: i64 }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Profile.Part { Face, Banner }
+
+@derive(Eq, Show, std.Json)
+pub enum Profile.Command {
+    /// Name and everything else but the pictures, which are kept as soon as they are chosen.
+    Save { name: str, wear: Wear, profile: Profile }
+    Username(str)
+    /// Makes an upload the picture or the banner, on one server or everywhere. Without `cut` it is a
+    /// picture that moves, and it is taken as it is.
+    Picture { part: Profile.Part, server: Option<Id<Server>> = .None, file: Id<File>, cut: Option<Cut> }
+    NoPicture { part: Profile.Part, server: Option<Id<Server>> = .None }
+    /// Wears one of the kept pictures again.
+    Again(Id<File>)
+    /// Deletes one of them.
+    Forget(Id<File>)
+    /// The profile on one server. An empty text stands for the one of the account.
+    Here { server: Id<Server>, name: str, pronouns: str, about: str }
+    /// Opens the card of a person, as members of `server` see it.
+    Card { user: Id<User>, server: Option<Id<Server>> = .None }
+    /// What the person themselves edits.
+    Mine { server: Option<Id<Server>> = .None }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Profile.Reply { Card(Card), Mine(Profile.Mine) }
+
+@derive(Eq, Show, std.Json)
+pub struct Profile.Mine {
+    profile: Profile
+    /// The pictures they used, the newest first.
+    faces: Vec<File> = []
+    here: Option<Profile.Here> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Card {
+    user: User
+    /// None on the small card that people see whom somebody does not want to show all of it.
+    profile: Option<Profile>
+    here: Option<Profile.Here> = .None
+    operator: bool = false
+    servers: Vec<Id<Server>> = []
+    /// How many more there are than the ones named.
+    servers_more: i64 = 0
+    friends: Vec<User> = []
+    friends_more: i64 = 0
+}
+
+pub fn Profile.clean(p: Profile) -> Profile fails { Refusal } {
+    Profile { pronouns: clean_pronouns(p.pronouns)?, about: clean_text(p.about, ABOUT_MOST)?, colour: check_colour(p.colour)?, ..p.clone() }
+}
+
+pub fn Wear.check(w: Wear) fails { Refusal } {
+    let _ = check_colour(w.accent)?
+    if w.ink > INKS { fail .Bad { field: .Colour, why: .Wrong } }
+}
+
+fn check_colour(c: Option<u32>) -> Option<u32> fails { Refusal } {
+    if c is .Some(n) && n > 0xFFFFFF { fail .Bad { field: .Colour, why: .Wrong } }
+    c
+}
+
+pub fn clean_pronouns(s: str) -> str fails { Refusal } {
+    let t = s.trim()
+    if !t.is_empty() { check_line(.Pronouns, t, PRONOUNS_MOST)? }
+    t
+}
+
+/// The square or the banner that `cut` stands for lies in the picture, whatever a client sent.
+pub fn Cut.within(c: Cut, part: Profile.Part, width: i64, height: i64) -> Cut {
+    let (rw, rh): (i64, i64) = match part { .Face => (1, 1), .Banner => (BANNER_WIDTH.to_i64(), BANNER_HEIGHT.to_i64()) }
+    let most = std.num.min(width, std.num.max(1i64, height * rw / rh))
+    let w = std.num.clamp(c.w, 1, most)
+    let h = std.num.max(1i64, w * rh / rw)
+    Cut { x: std.num.clamp(c.x, 0, width - w), y: std.num.clamp(c.y, 0, std.num.max(0i64, height - h)), w }
+}
+
+/// How many whole years an account exists, for its badge. The id of a person tells when they came.
+pub fn User.years(u: User, now_ms: i64) -> i64 { std.num.max(0i64, now_ms - u.id.made_ms()) / 31_557_600_000 }

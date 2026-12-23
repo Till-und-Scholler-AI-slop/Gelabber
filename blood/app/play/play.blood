@@ -122,6 +122,17 @@ pub fn Play.type_into(mut p: Play, label: str, text: str) {
     p.at(id, .Input, text)
 }
 
+/// Chooses a file of 48 kB.
+pub fn Play.pick(mut p: Play, with: str, name: str) {
+    p.at(p.control(with), .Files, picked(name))
+}
+
+/// What a host says about a chosen file of 48 kB.
+pub fn picked(name: str) -> str {
+    let mime = if name.ends_with(".gif") { "image/gif" } else if name.ends_with(".png") { "image/png" } else { "text/plain" }
+    std.json.encode<Vec<app.base.Picked>>([app.base.Picked { file: "f1", name: name.clone(), size: 48_200, mime }])
+}
+
 /// Enter in a field sends its form.
 pub fn Play.submit(mut p: Play, label: str) {
     let id = p.control(label)

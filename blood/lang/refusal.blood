@@ -67,6 +67,10 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.People, _) => Text { de: "Eine Gruppe hat höchstens 10 Mitglieder.", en: "A group has at most 10 members." }
         (.Emoji, _) => Text { de: "Darauf lässt sich nicht damit reagieren.", en: "This cannot be used as a reaction." }
         (.Hours, _) => Text { de: "Ein Link gilt zwischen 1 Stunde und einem Jahr.", en: "A link works for between 1 hour and a year." }
+        (.Pronouns, .Long) => Text { de: "Höchstens 40 Zeichen.", en: "At most 40 characters." }
+        (.Pronouns, _) => Text { de: "Hier gehen nur Buchstaben, Ziffern und Satzzeichen.", en: "Only letters, digits and punctuation work here." }
+        (.Colour, _) => Text { de: "Diese Farbe gibt es nicht.", en: "There is no such colour." }
+        (.Address, _) => Text { de: "Gib eine Adresse an, die mit https:// beginnt.", en: "Enter an address that starts with https://." }
         (.Uses, _) => Text { de: "Ein Link gilt für 1 bis 10.000 Leute.", en: "A link works for 1 to 10,000 people." }
         (.Roles, _) => Text { de: "Diese Rollen passen hier nicht.", en: "These roles do not fit here." }
         (.Key, _) => BROKEN

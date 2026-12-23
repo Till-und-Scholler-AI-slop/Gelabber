@@ -62,6 +62,11 @@ pub fn reads(w: World, who: model.Id<model.User>, room: model.Id<model.Room>, ma
     from is .Ok(ms) && made_ms >= ms
 }
 
+/// Whether `who` may see all of the card of `whom`, and not only name and picture.
+pub fn sees_card(w: World, who: model.Id<model.User>, whom: model.Id<model.User>) -> bool {
+    w.are_near(who, whom) && rights.sees_whole_card(w.bond(who, whom), w.doors(whom))
+}
+
 /// Everybody who sees a room.
 pub fn World.readers(w: World, room: model.Id<model.Room>) -> Vec<model.Id<model.User>> {
     let out: Vec<model.Id<model.User>> = []
@@ -80,7 +85,7 @@ priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
         .Everyone => true
         .User(id) => who == id
         .Near(id) => w.are_near(who, id)
-        .Whole(id) => w.are_near(who, id) && rights.sees_whole_card(w.bond(who, id), w.doors(id))
+        .Whole(id) => sees_card(w, who, id)
         .Rest(id) => w.are_near(who, id) && !w.blocks(id, who) && !rights.sees_whole_card(w.bond(who, id), w.doors(id))
         .Room(id) => sees(w, who, id)
         .Readers { room, of, not } => {

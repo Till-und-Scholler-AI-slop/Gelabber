@@ -14,7 +14,7 @@ pub fn Core.open_talk(c: Core) -> Option<model.Talk> { match c.room { .Some(room
 pub fn Core.partner(c: Core, room: model.Id<model.Room>) -> Option<model.Id<model.User>> {
     let .Some(t) = c.talk(room) else { return .None }
     if !(t.room.kind is .Direct) { return .None }
-    for id in t.people { if id != c.me { return .Some(id) } }
+    for id in t.people { if id != c.me && !c.is_gone(id) { return .Some(id) } }
     .None
 }
 

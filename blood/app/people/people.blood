@@ -29,6 +29,11 @@ pub struct State {
     form: Form = .None
     /// The privacy settings that are on their way, in the order of their commands.
     letting: Vec<str> = []
+    edit: Edit = Edit {}
+    /// The cards that were opened, as the server last told them.
+    cards: Map<model.Id<model.User>, Kept> = Map.new()
+    /// The picture of a card that is shown large.
+    large: Option<model.Id<model.User>> = .None
 }
 
 @derive(Eq, Show)
@@ -61,6 +66,11 @@ pub enum Msg {
     LetRequests
     LetFriends(u64)
     LetCard
+    Edit(Change)
+    Enlarge(model.Id<model.User>)
+    Unlarge
+    /// Goes to a server that both are on.
+    Visit(model.Id<model.Server>)
 }
 
 impl view.Typed for Msg {
@@ -70,6 +80,7 @@ impl view.Typed for Msg {
             .Whom { .. } => .Whom { text: text.clone() }
             .Text { .. } => .Text { text: text.clone() }
             .Emoji { .. } => .Emoji { text: text.clone() }
+            .Edit(x) => .Edit(view.Typed.with_text(x.clone(), text))
             _ => m
         }
     }
@@ -171,6 +182,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .CopyName(user) => { if c.people.get_view(user) is .Some(u) { copy(u.username.clone(), mut c) } }
         .NewCode => c.ask(.People(.Code { fresh: true }))
         .Mode { mode, minutes } => c.ask(.People(.Mode { mode, until_ms: if minutes == 0 { .None } else { .Some(c.now_ms + minutes * MINUTE_MS) } }))
+        .Edit(x) => change(mut s.edit, move x, mut c)
+        .Enlarge(id) => s.large = .Some(id)
+        .Unlarge => s.large = .None
+        .Visit(server) => c.go(.Server(server))
         .LetRequests => let_in(mut s, 0, model.LetIn { message_requests: !c.social.mine.let_in.message_requests, ..c.social.mine.let_in }, mut c)
         .LetFriends(n) => let_in(mut s, 2, model.LetIn { friends_from: LET_FRIENDS[n], ..c.social.mine.let_in }, mut c)
         .LetCard => let_in(mut s, 1, model.LetIn { card_for_friends: !c.social.mine.let_in.card_for_friends, ..c.social.mine.let_in }, mut c)
@@ -226,6 +241,8 @@ fn save(mut s: State, mut c: app.base.Core) {
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    if hear_profile(mut s, news, mut c) { return }
+    if news is .Went | .Started { went_profile(mut s, mut c) }
     match news {
         .Started | .Went => {
             // A link brings the code; nobody has to come back to its address.
@@ -252,7 +269,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Yes { command: .People(.Block { user }), .. } => c.say(lang.people.blocked(c.language, c.person(user)))
         .No { command: .People(.Ask(whom)), refusal } => {
             // Eight small letters can be both, and names come first.
-            if whom is .Name(typed) && refusal is .Missing && model.clean_code(typed) is .Some(code) { return c.ask(.People(.Ask(.Code(code)))) }
+            let code: Option<str> = if whom is .Name(typed) && refusal is .Missing { model.clean_code(typed) } else { .None }
+            if code is .Some(x) { return c.ask(.People(.Ask(.Code(x)))) }
             s.busy = false
             if whom is .User(_) { c.fault(lang.refusal(c.language, refusal)) } else { s.wrong = .Some(refusal.clone()) }
         }

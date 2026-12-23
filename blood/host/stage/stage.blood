@@ -39,6 +39,7 @@ pub fn Stage.message(s: Stage, step: app.play.Step) -> host.desk.Msg {
     match step {
         .Press { name } => .Press { id: s.play.control(name) }
         .Type { into, text } => .Edit { id: s.play.control(into), op: .Type { text: text.clone() } }
+        .Pick { with, name } => .Files { id: s.play.control(with), json: app.play.picked(name) }
         .Menu { on } => {
             let at = s.desk.rect_of(root, app.play.article(root, on)) ?? ui.Rect.zero()
             let list = s.list()

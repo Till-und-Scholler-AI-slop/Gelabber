@@ -106,7 +106,7 @@ pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
         b.enter(view.Node { kind: .Item, look: "person-item", key: view.mix(p.id.n.to_u64(), 1) | 1, on: [more] })
         let card = b.opens(.Press, app.base.person_card(p.id))
         b.enter(view.Node { kind: .Button, look: "person", on: [card] })
-        kit.face(mut b, kit.Face { name: c.person(p.id), id: p.id.n, presence: .Some(app.people.dot(c.social.presence(p.id))) })
+        kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c.social.presence(p.id))), ..c.face(p.id, 32) })
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "person-name", c.person(p.id))
             b.words(.Para, "person-user", app.people.under(c, p.id))

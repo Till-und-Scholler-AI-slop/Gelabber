@@ -10,13 +10,13 @@ const TAGS = [
   'strong', 'em', 's', 'code', 'a', 'button', 'button', 'img', 'time',
   'svg', 'button', 'img', 'video', 'form', 'input', 'textarea', 'label',
   'dialog', 'dialog', 'div', 'div',
-  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog',
+  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'div',
 ]
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
-  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46
+  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, CUTTER = 47
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
-  [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
+  [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator', [CUTTER]: 'application' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
   NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20
@@ -95,6 +95,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       case MENU: case POPOVER: el.popover = 'manual'; el.tabIndex = -1; el.dataset.over = ''; break
       case SLIDER: el.type = 'range'; break
       case PROGRESS: el.append(el._bar = document.createElement('i')); break
+      case CUTTER: el.tabIndex = 0; el.append(el._img = new Image()); el._img.alt = ''; el._img.draggable = false; break
       case GRIP: el.tabIndex = 0; el.setAttribute('aria-orientation', 'vertical'); break
     }
     return el
@@ -150,6 +151,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       case 3: el._takes = [str().split(' '), !!u8()]; break
       case 4: break
       case 5: el._typing = str(); break
+      case 7: el.style.backgroundColor = hue(i32()); el.style.borderColor = hue(i32()); break
+      case 6: under(el, [i32(), i32(), i32(), i32(), i32()]); break
     }
     if (tip || el._tip) {
       attr(el, 'aria-description', el._tip?.[0], el._tip?.[0].replaceAll('\n', '. '))
@@ -170,6 +173,12 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     el.setAttribute('aria-valuemin', least); el.setAttribute('aria-valuemax', most); el.setAttribute('aria-valuenow', value)
     if (el._bar) el._bar.style.width = `${most > least ? 100 * Math.min(1, Math.max(0, (value - least) / (most - least))) : 0}%`
   }
+  // The part of a picture that starts at `x`, `y` and is `w` wide fills the frame.
+  function under(el, [width, height, x, y, w]) {
+    const by = el._w / w
+    Object.assign(el._img.style, { width: `${width * by}px`, height: `${height * by}px`, transform: `translate(${-x * by}px, ${-y * by}px)` })
+  }
+  const hue = n => n < 0 ? '' : `#${n.toString(16).padStart(6, '0')}`
   const fill = el => el.style.setProperty('--at', `${100 * (el.value - el.min) / (el.max - el.min || 1)}%`)
 
   function label(el, s) {
@@ -215,7 +224,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         }
         case 7: attr(el, 'class', 1, str()); break
         case 8: flags(el, u32(), el._fresh); break
-        case 9: { const s = str(); if (el._kind === LINK) attr(el, 'href', s, s); else el.src = s; break }
+        case 9: { const s = str(); if (el._kind === LINK) attr(el, 'href', s, s); else (el._img ?? el).src = s; break }
         case 10: label(el, str()); break
         case 11: el._hint = str(); hinted(el); break
         case 12: {
@@ -238,7 +247,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function size(el, w, h) {
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    else { el.style.width = el.style.minWidth = `${w}px`; el.style.height = el.style.minHeight = `${h}px` }
+    else { const px = n => n ? `${n}px` : ''; el._w = w; el.style.width = el.style.minWidth = px(w); el.style.height = el.style.minHeight = px(h) }
   }
 
   function forget(el) {
@@ -618,6 +627,11 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       const to = { ArrowRight: value + 16 * way, ArrowLeft: value - 16 * way, Home: least, End: most }[e.key]
       if (e.key === 'Enter') act(el, PRESS); else if (to === undefined) return false; else act(el, INPUT, String(Math.max(least, Math.min(most, to))))
       return true
+    }
+    if (el._kind === CUTTER) {
+      const to = { ArrowRight: 'move -16 0', ArrowLeft: 'move 16 0', ArrowDown: 'move 0 -16', ArrowUp: 'move 0 16', '+': 'zoom 1100', '-': 'zoom 909' }[e.key]
+      if (to) act(el, INPUT, to)
+      return !!to
     }
     if (e.key === 'F6') {
       const panes = [...root.querySelectorAll('nav,main,aside,[role=region]')], at = panes.findIndex(p => p.contains(el))

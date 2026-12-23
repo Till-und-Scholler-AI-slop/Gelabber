@@ -149,7 +149,7 @@ pub fn World.bond(w: World, me: model.Id<model.User>, other: model.Id<model.User
 pub fn World.doors(w: World, user: model.Id<model.User>) -> rights.Doors {
     let l = w.manners_of(user).let_in
     rights.Doors {
-        peer: if w.people.contains(user) { .Here } else { .Gone }
+        peer: match w.people.get_view(user) { .Some(u) => match u.state { .Here => .Here, .Resting => .Away, .Gone => .Gone }, .None => .Gone }
         bot: w.people.get_view(user) is .Some(u) && u.bot
         message_requests: l.message_requests, friends_from: l.friends_from, card_for_friends: l.card_for_friends
     }

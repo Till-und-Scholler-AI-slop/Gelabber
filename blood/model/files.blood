@@ -91,6 +91,8 @@ pub enum File.Problem {
     VoiceTooLong
     /// A voice message comes without text and without other files.
     VoiceAlone
+    /// A picture that moves is too large, too long or not a square.
+    Moves
 }
 
 /// `.png` of `Cat.png`; empty when there is none.

@@ -41,6 +41,9 @@ pub enum Kind {
     /// click `Twice`. `More.Range` holds the width now; a negative step says that it grows to the left.
     Grip
     Popover
+    /// A picture that is moved and made larger under a frame; `w` and `h` are the frame, `More.Window` says what is
+    /// in it. An `Input` is `move 3 -5` in points of the screen, or `zoom 1100` in thousandths of what it is.
+    Cutter
 }
 
 /// Whether the node stands over the rest.
@@ -53,7 +56,7 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Strong => 16, .Em => 17, .Strike => 18, .Code => 19, .Link => 20, .Mention => 21, .Spoiler => 22, .Emoji => 23, .Time => 24
         .Icon => 25, .Button => 26, .Image => 27, .Video => 28, .Form => 29, .Field => 30, .Area => 31, .FilePick => 32
         .Dialog => 33, .Menu => 34, .Status => 35, .Alert => 36
-        .Switch => 37, .Check => 38, .Group => 39, .Radio => 40, .Tabs => 41, .Tab => 42, .Slider => 43, .Progress => 44, .Grip => 45, .Popover => 46
+        .Switch => 37, .Check => 38, .Group => 39, .Radio => 40, .Tabs => 41, .Tab => 42, .Slider => 43, .Progress => 44, .Grip => 45, .Popover => 46, .Cutter => 47
     }
 }
 
@@ -124,6 +127,11 @@ pub enum More {
     /// that the tip can say why it is off.
     Tip { text: str = "", keys: str = "" }
     Range { least: i32, most: i32, value: i32, step: i32 = 1 }
+    /// The size of a picture, and the part of it in the frame. Any unit will do.
+    Window { width: i32, height: i32, x: i32, y: i32, w: i32 }
+    /// Colours that somebody chose, as 0xRRGGBB, in place of the ground and the line of its look. Words on them are up
+    /// to whoever draws it.
+    Paint { back: Option<u32> = .None, line: Option<u32> = .None }
     /// Can be dragged. The part before the colon says what it is: `room:12`.
     Drag { name: str }
     /// Hears `Drop` of these, parted by spaces: `room category`. With `into` also onto its middle.
@@ -195,6 +203,11 @@ pub struct Node {
 
 pub fn Node.gone() -> Node { Node { kind: .Keep } }
 pub fn Node.has(n: Node, flag: u32) -> bool { n.flags & flag != 0 }
+/// The colours that somebody chose for it: ground and line.
+pub fn Node.paint(n: Node) -> (Option<u32>, Option<u32>) {
+    for m in n.more { if m is .Paint { back, line } { return (back, line) } }
+    (.None, .None)
+}
 /// What a slider, a progress bar or a grip measures.
 pub fn Node.range(n: Node) -> Option<(i32, i32, i32, i32)> {
     for m in n.more { if m is .Range { least, most, value, step } { return .Some((least, most, value, step)) } }

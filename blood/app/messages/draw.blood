@@ -139,7 +139,7 @@ fn day_line(c: app.base.Core, ms: i64, mut b: view.Build<Msg>) {
 /// The column left of the text: the picture of the author, or the time while the pointer is there.
 fn side(c: app.base.Core, author: model.Id<model.User>, ms: i64, joins: bool, mut b: view.Build<Msg>) {
     b.el(.Col, "message-side") { mut b =>
-        if joins { time(c, ms, "message-late", mut b) } else { kit.avatar(mut b, c.person(author), author.n, 40) }
+        if joins { time(c, ms, "message-late", mut b) } else { kit.face(mut b, c.face(author, 40)) }
     }
 }
 
