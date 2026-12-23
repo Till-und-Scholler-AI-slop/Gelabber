@@ -201,6 +201,9 @@ pub enum Denial {
     JoinsPaused
     NameBlocked
 
+    /// The server lets one message name only so many people and roles.
+    TooManyMentions { most: i64 }
+
     /// They blocked the other person.
     Blocked
     /// The other person does not take it, without saying why.

@@ -11,13 +11,17 @@ pub fn denial(l: model.Language, d: model.Denial) -> str {
             .German => "Du kannst „${flag(f).de}“ nicht vergeben oder nehmen, weil du es selbst nicht darfst."
             .English => "You cannot give or take “${flag(f).en}”, because you do not have it yourself."
         }
+        .TooManyMentions { most } => match l {
+            .German => "Eine Nachricht darf hier höchstens $most Leute und Rollen erwähnen."
+            .English => "A message here may mention at most $most people and roles."
+        }
         _ => plain(d).to(l)
     }
 }
 
 fn plain(d: model.Denial) -> Text {
     match d {
-        .Lacks(_) | .NotHeld(_) => FORBIDDEN
+        .Lacks(_) | .NotHeld(_) | .TooManyMentions { .. } => FORBIDDEN
         .ServerClosed => Text { de: "Der Betreiber hat diesen Server gesperrt.", en: "The operator has closed this server." }
         .TimedOut { .. } => Text { de: "Du hast gerade eine Auszeit auf diesem Server.", en: "You are timed out on this server at the moment." }
         .Rules => Text { de: "Nimm zuerst die Regeln des Servers an.", en: "Accept the rules of the server first." }

@@ -58,6 +58,12 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO reactions(room, message, emoji, user, at_ms) VALUES($where, $n, '👍', $user, $n)")?
             let _ = tx.exec(sql"INSERT INTO tallies(room, message, emoji, count) VALUES($where, $n, '👍', 1)")?
             let _ = tx.exec(sql"INSERT INTO crowds(server, user, at_ms) VALUES($server, $n, $n)")?
+            if i % 10 == 0 {
+                let other = 1 + n % 2000
+                let _ = tx.exec(sql"INSERT INTO audit(id, server, by, kind, action, name, reason, changes) VALUES($n, $server, $other, '\"Rooms\"', '\"RoomAdded\"', $long, '', '[]')")?
+                let _ = tx.exec(sql"INSERT INTO reports(id, by, kind, target, about, reason, details, seen, name) VALUES($n, $other, 'message', $n, '', '', $long, $long, '')")?
+                let _ = tx.exec(sql"INSERT INTO report_notices(id, user, kind, name, by_operator, at_ms) VALUES($n, $other, 'message', $long, 1, 0)")?
+            }
             if i % 2 == 0 { let _ = tx.exec(sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms, room, message) VALUES($n, $user, $long, 'image/png', 1, 1, 1, 1, 0, $where, $n)")? }
         }
     }?
@@ -114,6 +120,21 @@ test "no command reads a whole table" {
             .Message(.Unpin { id })
             .Message(.Crowd { room })
             .Message(.Typing { room })
+            .Role(.Add { key: "role", server, name: "Team" })
+            .Role(.AllowAll { server, flag: .Camera, on: false })
+            .Role(.Access { room, seen_by: .None, used_by: .Some(model.Admits {}) })
+            .Member(.Name { server, name: "Ann" })
+            .Member(.Bans { server })
+            .Member(.Ban { server, users: [model.Id<model.User> { n: 17 }], reason: "", wipe_ms: 604_800_000 })
+            .Member(.Prune { server, idle_ms: 604_800_000, with_roles: true, really: false })
+            .Safety(.Words { server })
+            .Safety(.SetWords { server, words: ["x"] })
+            .Safety(.Pause { server, for_ms: 0, talks: true })
+            .Report(.Send { about: .Person { user: model.Id<model.User> { n: 20 }, on: .None }, reason: .Spam, details: "" })
+            .Report(.Flags { server })
+            .Report(.Mine)
+            .Audit(.Read { server, by: .None, kind: .None, before: .None })
+            .Audit(.Read { server, by: .Some(who.user), kind: .Some(.Rooms), before: .None })
             .Message(.Delete { id })
         ].to_vec()
         for c in commands {

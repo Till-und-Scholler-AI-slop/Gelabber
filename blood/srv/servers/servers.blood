@@ -74,9 +74,14 @@ priv fn add_room(mut w: srv.live.World, who: srv.live.Actor, key: str, server: m
         let fits = w.rooms.get_view(p) is .Some(r) && r.server == .Some(server) && r.kind is .Category
         if !fits || kind is .Category { fail .Bad { field: .Room, why: .Wrong } }
     }
+    // The access of its category, as it is now. Later changes there are handed on only on request.
+    let (seen_by, used_by): (Option<model.Admits>, Option<model.Admits>) = match parent {
+        .Some(p) => match w.rooms.get_view(p) { .Some(c) => (c.seen_by.clone(), c.used_by.clone()), .None => (.None, .None) }
+        .None => (.None, .None)
+    }
     let place: i64 = 1
     for r in w.rooms_of(server) { place = std.num.max(place, r.place + 1) }
-    let room = model.Room { id: w.new_id(), kind, name: clean, server: .Some(server), parent, place }
+    let room = model.Room { id: w.new_id(), kind, name: clean, server: .Some(server), parent, place, seen_by, used_by }
     w.put_room(room)?
     store.remember(who.user, key, room.id.n, srv.live.now_ms())?
     room.id
