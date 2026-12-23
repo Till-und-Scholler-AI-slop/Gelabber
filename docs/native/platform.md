@@ -107,6 +107,12 @@ without notifications; the settings page then shows the browser texts.
   "Gelabber öffnen" / "Beenden", a left click shows the window, a red dot
   for counted unread (mentions, DMs), a light dot for other unread, tooltip
   `Gelabber: 2 neue Nachrichten`.
+- The device setting `appIcon` (`app_icon.rs`, GEL-214) picks the variant of
+  the app icon for the tray and the window, at once and at the next start. On
+  the light variant the dot for other unread is grey, as a light one would
+  vanish. Windows: the window's big and small icon are set (`WM_SETICON`), as
+  winit sets only the small one. Not everywhere: on Wayland the window's icon
+  comes from the desktop entry, on macOS the Dock keeps the default.
 - In a call (GEL-245) the menu has, between "Gelabber öffnen" and
   "Beenden", the channel as a heading, then mute, deafen and "Anruf
   verlassen" with the call bar's words and sounds. A control a moderator,
@@ -177,7 +183,7 @@ without notifications; the settings page then shows the browser texts.
   change nothing and say "Diesen Link kann Gelabber nicht öffnen." A link
   only opens a page: an invite still waits for "Beitreten". A start by a link
   reads no `--server`, since the link is someone else's text.
-- Window: title "Gelabber", app id `gelabber`, icon `icon-192.png`, 1280×800,
+- Window: title "Gelabber", app id `gelabber`, icon by `appIcon`, 1280×800,
   at least 480×360 (as the Tauri window), dark title bar through the window
   theme, size and position restored.
 

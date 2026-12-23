@@ -58,7 +58,19 @@ export type SpoilerChoice = (typeof SPOILER_CHOICES)[number];
 export const MOTION_CHOICES = ["system", "reduce", "full"] as const;
 export type MotionChoice = (typeof MOTION_CHOICES)[number];
 
+/** The colour variants of the app icon (GEL-214) and their pictures, which
+ * web/scripts/generate-icon-variants.py makes. The splash in index.html
+ * names them again. */
+export const APP_ICONS = {
+  amber: "/icons/icon-192.png",
+  light: "/icons/icon-light-192.png",
+  dark: "/icons/icon-dark-192.png",
+} as const;
+export type AppIcon = keyof typeof APP_ICONS;
+
 type Preferences = {
+  /** The logo on the start screen and the sign-in pages (GEL-214). */
+  appIcon: AppIcon;
   compactRooms: boolean;
   /** What a double tap on a message reacts with (GEL-100). */
   defaultReaction: string;
@@ -74,6 +86,7 @@ type Preferences = {
   uiScale: UiScale;
 };
 const defaults: Preferences = {
+  appIcon: "amber",
   compactRooms: false,
   defaultReaction: "👍",
   dmPreview: true,
@@ -86,6 +99,10 @@ const defaults: Preferences = {
 
 export function isUiScale(value: unknown): value is UiScale {
   return UI_SCALES.some((step) => step.key === value);
+}
+
+export function isAppIcon(value: unknown): value is AppIcon {
+  return typeof value === "string" && Object.hasOwn(APP_ICONS, value);
 }
 
 export function isMotionChoice(value: unknown): value is MotionChoice {
@@ -105,6 +122,10 @@ function savedMotion(saved: object): MotionChoice {
 export function parsePreferences(saved: unknown): Preferences {
   if (!saved || typeof saved !== "object") return defaults;
   return {
+    appIcon:
+      "appIcon" in saved && isAppIcon(saved.appIcon)
+        ? saved.appIcon
+        : defaults.appIcon,
     compactRooms: "compactRooms" in saved && saved.compactRooms === true,
     defaultReaction:
       "defaultReaction" in saved &&
@@ -145,6 +166,7 @@ export const useInterfacePreferences = create<
   patch: (next) =>
     set((current) => {
       const value = {
+        appIcon: next.appIcon ?? current.appIcon,
         compactRooms: next.compactRooms ?? current.compactRooms,
         defaultReaction: next.defaultReaction ?? current.defaultReaction,
         dmPreview: next.dmPreview ?? current.dmPreview,

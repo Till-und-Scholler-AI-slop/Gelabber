@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { translateIn } from "./i18n/catalog.ts";
 import { language } from "./i18n/catalogs/language.ts";
 import { detectLocale } from "./i18n/locale.ts";
+import { APP_ICONS } from "./interface/preferences.ts";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const offline = readFileSync(
@@ -15,6 +16,18 @@ const offline = readFileSync(
   "utf8",
 );
 const inline = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+/** The picture the shell's own styles give the splash. */
+function splashIcon(variant) {
+  const picture = (selector) =>
+    html.match(
+      new RegExp(`${escape(selector)} \\{[^}]*url\\("([^"]+)"\\)`),
+    )?.[1];
+  return (
+    picture(`html[data-app-icon="${variant}"] .boot-splash-icon`) ??
+    picture("      .boot-splash-icon")
+  );
+}
 
 /** Runs the shell's inline script and returns its error listener and the splash. */
 function boot({
@@ -66,6 +79,7 @@ function boot({
     ErrorEvent,
     lang: context.document.documentElement.lang,
     reducedMotion: context.document.documentElement.dataset.reducedMotion,
+    icon: splashIcon(context.document.documentElement.dataset.appIcon),
   };
 }
 
@@ -147,6 +161,24 @@ describe("boot splash", () => {
     };
     expect(boot({ storage }).reducedMotion).toBe("false");
     expect(boot({ storage, systemReduces: true }).reducedMotion).toBe("true");
+  });
+
+  // GEL-214: before the app runs, the same picture it shows afterwards.
+  it.each(Object.entries(APP_ICONS))("shows the %s icon", (appIcon, src) => {
+    expect(boot({ preferences: { appIcon } }).icon).toBe(src);
+  });
+
+  it("shows the amber icon without a known choice", () => {
+    expect(boot().icon).toBe(APP_ICONS.amber);
+    expect(boot({ preferences: { appIcon: "winter" } }).icon).toBe(
+      APP_ICONS.amber,
+    );
+    const storage = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+    };
+    expect(boot({ storage }).icon).toBe(APP_ICONS.amber);
   });
 
   it("shows it when the entry script fails to load", () => {

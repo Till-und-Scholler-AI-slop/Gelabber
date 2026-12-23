@@ -16,11 +16,14 @@ import { settings } from "../i18n/catalogs/settings.ts";
 import { LOCALES, useCurrentLocale } from "../i18n/locale.ts";
 import { useDrawnScale } from "../interface/drawnScale.ts";
 import {
+  APP_ICONS,
+  isAppIcon,
   isMotionChoice,
   isUiScale,
   MOTION_CHOICES,
   UI_SCALES,
   useInterfacePreferences,
+  type AppIcon,
   type UiScale,
 } from "../interface/preferences.ts";
 import {
@@ -42,6 +45,12 @@ const SCALE_LABELS = {
   "175": "appearance.scale.size175",
   "200": "appearance.scale.size200",
 } as const satisfies Record<UiScale, string>;
+
+const ICON_LABELS = {
+  amber: "appearance.appIcon.amber",
+  light: "appearance.appIcon.light",
+  dark: "appearance.appIcon.dark",
+} as const satisfies Record<AppIcon, string>;
 
 // Under Hell and Dunkel, the theme's name, which stays as it is.
 const MODES = ["light", "dark", "system"] as const;
@@ -283,6 +292,34 @@ export function AppearanceSettings() {
               </option>
             ))}
           </Select>
+        </div>
+        <div className="settings-row settings-row--stacked">
+          <label htmlFor="app-icon" className="ui-choice-text">
+            {t("appearance.appIcon")}
+            <small>{t("appearance.appIconHint")}</small>
+          </label>
+          <div className="settings-app-icon">
+            <img
+              src={APP_ICONS[preferences.appIcon]}
+              alt=""
+              width={37}
+              height={37}
+            />
+            <Select
+              id="app-icon"
+              value={preferences.appIcon}
+              onChange={(event) => {
+                const appIcon = event.target.value;
+                if (isAppIcon(appIcon)) preferences.patch({ appIcon });
+              }}
+            >
+              {Object.entries(ICON_LABELS).map(([icon, label]) => (
+                <option key={icon} value={icon}>
+                  {t(label)}
+                </option>
+              ))}
+            </Select>
+          </div>
         </div>
       </SettingsGroup>
     </>

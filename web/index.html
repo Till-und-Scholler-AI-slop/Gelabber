@@ -54,7 +54,8 @@
       document.documentElement.lang = locale;
       // Less motion before the first paint: the choice this device stored
       // (savedMotion in src/interface/preferences.ts), else the system's.
-      // The stylesheets ask this attribute alone.
+      // The stylesheets ask this attribute alone. The splash's icon below
+      // follows the stored variant (APP_ICONS there) the same way.
       let motion = "system";
       try {
         const saved = JSON.parse(
@@ -62,8 +63,10 @@
         );
         motion =
           saved?.motion ?? (saved?.reducedMotion === true ? "reduce" : motion);
+        if (saved?.appIcon)
+          document.documentElement.dataset.appIcon = saved.appIcon;
       } catch {
-        // Blocked storage: the system decides.
+        // Blocked storage: the system decides, and the icon stays amber.
       }
       document.documentElement.dataset.reducedMotion = String(
         motion === "reduce" ||
@@ -157,8 +160,17 @@
           "Segoe UI",
           sans-serif;
       }
-      .boot-splash img {
+      .boot-splash-icon {
+        width: 48px;
+        height: 48px;
         border-radius: 12px;
+        background: url("/icons/icon-192.png") center / contain;
+      }
+      html[data-app-icon="light"] .boot-splash-icon {
+        background-image: url("/icons/icon-light-192.png");
+      }
+      html[data-app-icon="dark"] .boot-splash-icon {
+        background-image: url("/icons/icon-dark-192.png");
       }
       .boot-splash strong {
         font-size: 20px;
@@ -207,7 +219,7 @@
   <body>
     <div id="root">
       <div class="boot-splash">
-        <img src="/icons/icon-192.png" width="48" height="48" alt="" />
+        <span class="boot-splash-icon"></span>
         <strong>Gelabber</strong>
         <span class="boot-splash-status">
           <span lang="de">Verbinde…</span>

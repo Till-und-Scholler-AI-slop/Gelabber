@@ -92,6 +92,12 @@ export const settings = defineCatalog(
       "Animationen stehen still, auch wenn dein Gerät sie erlaubt.",
     "appearance.motion.fullHint":
       "Animationen laufen, auch wenn dein Gerät sie reduziert.",
+    "appearance.appIcon": "App-Symbol",
+    "appearance.appIcon.amber": "Bernstein",
+    "appearance.appIcon.light": "Hell",
+    "appearance.appIcon.dark": "Dunkel",
+    "appearance.appIconHint":
+      "Gilt für das Logo beim Start und beim Anmelden. Das Symbol der installierten Web-App bleibt gleich.",
 
     "chat.writing": "Beim Schreiben",
     "chat.emoticons": "Emoticons wie :) in Emojis umwandeln",
@@ -496,6 +502,12 @@ export const settings = defineCatalog(
       "Animations stay still, even if your device allows them.",
     "appearance.motion.fullHint":
       "Animations play, even if your device reduces them.",
+    "appearance.appIcon": "App icon",
+    "appearance.appIcon.amber": "Amber",
+    "appearance.appIcon.light": "Light",
+    "appearance.appIcon.dark": "Dark",
+    "appearance.appIconHint":
+      "Applies to the logo at the start and on the sign-in pages. The installed web app’s icon stays the same.",
 
     "chat.writing": "While writing",
     "chat.emoticons": "Convert emoticons like :) to emoji",

@@ -133,6 +133,12 @@ crate::strings! {
         | "Animations stay still, even if your device allows them.";
     appearance_motion_full_hint = "Animationen laufen, auch wenn dein Gerät sie reduziert."
         | "Animations play, even if your device reduces them.";
+    appearance_app_icon = "App-Symbol" | "App icon";
+    appearance_app_icon_amber = "Bernstein" | "Amber";
+    appearance_app_icon_light = "Hell" | "Light";
+    appearance_app_icon_dark = "Dunkel" | "Dark";
+    appearance_app_icon_hint = "Gilt für das Logo beim Start und beim Anmelden und, wo das System es zulässt, für das Fenster und den Infobereich."
+        | "Applies to the logo at the start and on the sign-in pages and, where the system allows it, to the window and the tray.";
     appearance_dm_preview = "Nachrichtenvorschau in der DM-Liste" | "Message preview in the DM list";
     appearance_dm_preview_hint = "Ohne sie zeigt die Liste unter dem Namen den Status der Person."
         | "Without it the list shows the person’s status under their name.";

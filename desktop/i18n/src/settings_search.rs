@@ -30,8 +30,8 @@ crate::strings! {
         | "German, English";
     appearance_color_scheme = "Theme, Design, Hell, Dunkel, Heller Modus, Dunkler Modus"
         | "Theme, light, dark, light mode, dark mode, color scheme";
-    appearance_view = "Textgröße, Schriftgröße, Zoom, Kompakt, Animationen, Weniger Bewegung"
-        | "Text size, font size, zoom, compact, animations, reduced motion";
+    appearance_view = "Textgröße, Schriftgröße, Zoom, Kompakt, Animationen, Weniger Bewegung, App-Symbol, Logo"
+        | "Text size, font size, zoom, compact, animations, reduced motion, app icon, logo";
     chat = "Nachrichten schreiben, Smileys, Emoticons, Tippanzeige, Spoiler"
         | "Writing messages, smileys, emoticons, typing indicator, spoilers";
     themes = "Farben, Farbpaletten, Design"
