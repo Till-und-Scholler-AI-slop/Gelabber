@@ -47,7 +47,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
 
 priv fn number(vars: Map<str, str>, name: str, usual: u64, least: u64, most: u64) -> u64 fails { Wrong } {
     let .Some(text) = set(vars, name) else { return usual }
-    let n = std.num.parse_u64(text) catch { _ => most + 1 }
+    let n = std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => most + 1 }
     if n < least || n > most { fail Wrong { name: name.clone(), advice: "write a whole number from $least to $most" } }
     n
 }

@@ -1,6 +1,6 @@
 namespace srv.messages
 
-priv const NO: Result<srv.live.Answer, model.Refusal> = .Err(.Forbidden)
+priv const NO: Result<srv.live.Answer, model.Refusal> = .Err(.Denied(.Lacks(.ManageMessages)))
 
 priv fn first(p: model.Message.Reply) -> model.Message {
     match p {
@@ -97,7 +97,7 @@ test "a role calls who holds it and reads the room, if it may be mentioned" {
         let s = stage()?
         let till = s.till.clone()
         let rafi = s.rafi.clone()
-        let quiet = s.role("quiet", [], [till])?
+        let quiet = s.role("quiet", [], [till.clone()])?
         let text = "<@&${quiet.n}> tonight"
         assert post(mut s, rafi, "k1", text)?.calls is .None
         let own = post(mut s, till, "k2", text)?
@@ -240,7 +240,7 @@ test "pins stand newest first, at most fifty, and are new until somebody looks" 
         let room = s.text
         let ids: Vec<model.Id<model.Message>> = []
         for n in 0..51 { ids.push(post(mut s, till, "k$n", "m$n")?.id) }
-        assert (try ask(mut s, rafi, .Pin { id: ids[0] })) == NO
+        assert (try ask(mut s, rafi, .Pin { id: ids[0] })) == .Err(.Denied(.Lacks(.PinMessages)))
         for n in 0..50 { let _ = ask(mut s, till, .Pin { id: ids[n] })? }
         assert (try ask(mut s, till, .Pin { id: ids[50] })) == .Err(.Denied(.TooMany))
         assert ask(mut s, rafi, .Read { room, part: .Newest })? is .Yes(.Message(.Page { new_pin, .. })) && new_pin
