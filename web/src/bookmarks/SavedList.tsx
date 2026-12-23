@@ -108,6 +108,7 @@ function SavedRow({
   // "Heute" and "Morgen" move on at midnight.
   useLocalDay();
   const { message_id, remind_at, due, saved } = bookmark;
+  const hidden = useSavedHidden(saved);
 
   const change = async (what: BookmarkChange) => {
     const stamp = takeStamp();
@@ -133,7 +134,7 @@ function SavedRow({
     <article className="saved-row">
       <header className="saved-head">
         <span className="saved-place">
-          {saved ? placeName(saved, groupName) : t("bookmarks.gone")}
+          {saved ? placeName(saved, groupName, hidden) : t("bookmarks.gone")}
         </span>
         {remind_at ? (
           <time
@@ -223,13 +224,23 @@ function useSavedGroupName(): (saved: Saved) => string {
   };
 }
 
-function placeName(saved: Saved, groupName: (saved: Saved) => string): string {
+/** Whether its content warning is not confirmed yet (GEL-264). */
+const useSavedHidden = (saved: Saved | null) =>
+  useContentHidden(
+    saved && saved.server_id && (saved.forum_id ?? saved.message.channel_id),
+  );
+
+function placeName(
+  saved: Saved,
+  groupName: (saved: Saved) => string,
+  hidden: boolean,
+): string {
   if (saved.channel_kind === "group") return groupName(saved);
   if (saved.channel_kind === "dm")
     return saved.peer ? `@${personName(saved.peer)}` : "";
   const name = saved.channel_name ?? "";
   const channel = saved.forum_name
-    ? postName(saved.forum_name, name)
+    ? postName(saved.forum_name, hidden ? "" : name)
     : `#${starterName(name, saved.channel_starter_key)}`;
   return `${channel} · ${saved.server_name}`;
 }
@@ -246,9 +257,7 @@ function SavedMessage({
   const ts = useT(serverTexts);
   const names = useNames(saved, detail);
   const { message } = saved;
-  const hidden = useContentHidden(
-    saved.server_id && (saved.forum_id ?? message.channel_id),
-  );
+  const hidden = useSavedHidden(saved);
   if (hidden) return <p className="saved-text">{ts("contentNotice.hidden")}</p>;
   const text = messageExcerpt(message, names);
   // A voice message is named by its excerpt already.

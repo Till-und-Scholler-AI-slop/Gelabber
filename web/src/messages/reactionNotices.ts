@@ -8,6 +8,7 @@
 // choice to hide what notifications say.
 
 import { filled } from "../api/shapes.ts";
+import { notifiedName } from "../components/personName.ts";
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import {
@@ -52,7 +53,10 @@ export function reactionNotice(
 export function reactionSentence(
   notice: Pick<ReactionNotice, "from" | "emoji" | "others">,
 ): string {
-  const params = { name: notice.from.name, emoji: notice.emoji };
+  const params = {
+    name: notifiedName(notice.from, notice.from.name),
+    emoji: notice.emoji,
+  };
   return notice.others === 0
     ? translate(notifications, "reaction.sentence", params)
     : translate(notifications, "reaction.sentenceOthers", {

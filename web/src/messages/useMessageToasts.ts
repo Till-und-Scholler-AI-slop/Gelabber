@@ -6,6 +6,7 @@ import { serverNow } from "../api/client.ts";
 import { blocksAuthor, useBlocks } from "../blocks/queries.ts";
 import { scopeGeneration, stampHolds, type ScopeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
+import { notifiedName } from "../components/personName.ts";
 import { conversationName } from "../dms/group.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
@@ -21,7 +22,6 @@ import { useInstallation } from "../pwa/install.ts";
 import { getGateway } from "../ws/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
-import { members } from "../i18n/catalogs/members.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
 import { offerNotifications } from "../pwa/notificationOffer.ts";
 import {
@@ -210,7 +210,8 @@ function postOf(
 
 /** Where a message landed, with its server: "#allgemein · Runde", "hilfe › Wie
  * richte ich… · Runde". Each part is cut on its own, so a long channel name
- * leaves the server in a notification's title. */
+ * leaves the server in a notification's title. Someone wrote a post's title,
+ * so an unconfirmed content warning of its forum leaves it out (GEL-264). */
 export function placeLabel(
   client: QueryClient,
   stamp: ScopeStamp,
@@ -224,12 +225,13 @@ export function placeLabel(
   const forum =
     post &&
     channelOf(client, userId, generation, { s: place.s, c: post.forumId });
-  const where =
-    post && forum
-      ? postName(titlePart(forum.name), titlePart(post.title))
-      : titlePart(
-          post?.title ?? channelLabel(client, userId, generation, place, dm),
-        );
+  const title =
+    post && !contentHidden(client, stamp, place, post.forumId)
+      ? post.title
+      : "";
+  const where = forum
+    ? postName(titlePart(forum.name), titlePart(title))
+    : titlePart(title || channelLabel(client, userId, generation, place, dm));
   const server = dm ? undefined : serverName(client, userId, generation, place);
   return server ? `${where} · ${titlePart(server)}` : where;
 }
@@ -306,24 +308,33 @@ export function eventLooks(
   return members ? serverLooks(members) : null;
 }
 
-/** Whether the user still has to confirm the content warning of the event's
- * `listed` channel, a post's forum, or of its server (GEL-264), as cached. */
+/** Whether the user still has to confirm the content warning of the place's
+ * `listed` channel, a post's forum, or of its server (GEL-264), as cached. A
+ * channel that is not known here counts as hidden, unless nothing in its
+ * server is. */
 function contentHidden(
   client: QueryClient,
-  userId: string,
-  generation: number,
-  event: ChatEvent,
+  stamp: ScopeStamp,
+  place: Place,
   listed: string,
 ): boolean {
-  const server = client.getQueryData<ServerDetail>(
-    serverKeys.detail(userId, generation, event.s),
+  const detail = client.getQueryData<ServerDetail>(
+    serverKeys.detail(stamp.userId, stamp.generation, place.s),
   );
+  if (detail && contentNotice(detail, listed)) return true;
+  const rows = client.getQueryData<ReadState[]>(readKey(stamp));
+  const row = rows?.find((current) => current.channel_id === listed);
+  if (row) return row.content_hidden === true;
+  // What this device kept of the server may be from before the warning.
+  if (detail && !detail.saved)
+    return (
+      !detail.channels.some((channel) => channel.id === listed) &&
+      (detail.channel_notices ?? []).length > 0
+    );
   return (
-    (server !== undefined && contentNotice(server, listed) !== null) ||
-    (client
-      .getQueryData<ReadState[]>(readKey({ userId, generation }))
-      ?.some((row) => row.channel_id === listed && row.content_hidden) ??
-      false)
+    rows?.some(
+      (current) => current.server_id === place.s && current.content_hidden,
+    ) ?? true
   );
 }
 
@@ -417,7 +428,8 @@ export function createMessageNoticeMemory(): MessageNoticeMemory {
 /** One gateway chat event in; a popup, a system notification and the cue
  * out, as the conversation's level and this device's switches want them.
  * `named` is the post of a message that names the account in one it does not
- * follow (`mp`, GEL-272). */
+ * follow, or that is new in one it follows after a quiet time (`mp`,
+ * GEL-272). */
 export function createMessageNotices(
   deps: MessageNoticeDeps,
   memory: MessageNoticeMemory = createMessageNoticeMemory(),
@@ -474,10 +486,11 @@ export function createMessageNotices(
         deps.serverNow(),
       );
     // Where `@everyone` and `@here` are ignored, only a personal mention
-    // counts (GEL-207); an edit that adds no other is no news.
+    // counts (GEL-207); an edit that adds no other is no news. An `mp` frame
+    // leaves out whom the message answers, but lists them as mentioned.
     const mentioned =
       !own &&
-      (named !== undefined ||
+      ((named !== undefined && message.mentions.includes(userId)) ||
         countsAsMention(
           message,
           userId,
@@ -557,17 +570,11 @@ export function createMessageNotices(
       !dm && channelOf(client, userId, generation, event)?.kind === "voice";
     const looks = eventLooks(client, userId, generation, event, dm);
     const author = shownPerson(message.author, nicknamesOf(userId), looks);
-    // Instead of the label, and in front: a long name is cut at its end.
-    const notifiedName = (name: string) =>
-      message.author.webhook
-        ? `${translate(members, "webhook.label")} ${name}`
-        : name;
     const unconfirmed =
       !dm &&
       contentHidden(
         client,
-        userId,
-        generation,
+        { userId, generation },
         event,
         post?.forumId ?? event.c,
       );
@@ -589,7 +596,7 @@ export function createMessageNotices(
               preview: "",
             }
           : {
-              author: notifiedName(author.name),
+              author: notifiedName(message.author, author.name),
               authorId: message.author.id,
               authorAvatar: author.avatarUrl,
               mentioned,
@@ -620,7 +627,10 @@ export function createMessageNotices(
             {
               // As a push names them: never by the viewer's own
               // nickname, in a server by the author's there (GEL-91).
-              author: notifiedName(displayName(message.author, new Map(), looks)),
+              author: notifiedName(
+                message.author,
+                displayName(message.author, new Map(), looks),
+              ),
               // A group's author does not name it: titled like a
               // channel, with the group as the place (GEL-311).
               dm:

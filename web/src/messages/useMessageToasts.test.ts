@@ -298,6 +298,53 @@ describe("a new message", () => {
     });
   });
 
+  // GEL-292: a member can carry its name in the server.
+  it("says that a bot wrote, in front of the name it shows", async () => {
+    const w = world({ desktop: true, focused: false });
+    w.client.setQueryData(
+      serverKeys.detail("me", 0, "srv"),
+      (detail: ServerDetail | undefined) => ({
+        ...detail!,
+        members: [{ user_id: "ada", name: "Ada", nickname: "Wetterfee" }],
+      }),
+    );
+    const posted = created("srv", "spiele", { mentions: ["me"] });
+    Object.assign((posted.d as { author: object }).author, { bot: true });
+    await w.hear(posted);
+    expect(w.toast.mock.calls[0]![0]).toMatchObject({
+      author: "Bot Wetterfee",
+    });
+    expect(w.notified[0]).toMatchObject({
+      title: "Bot Wetterfee hat dich erwähnt",
+    });
+  });
+
+  // GEL-264: what is not read yet may say that a warning stands before it.
+  it("shows no text while neither the unread rows nor the server are read", async () => {
+    const w = world({ desktop: true, focused: false });
+    w.client.removeQueries({ queryKey: serverKeys.detail("me", 0, "srv") });
+    await w.hear(created("srv", "spiele", { content: "Er stirbt" }));
+    expect(w.toast.mock.calls[0]![0]).toMatchObject({
+      author: "Neue Nachricht",
+      hidden: true,
+      preview: "",
+    });
+    expect(JSON.stringify(w.notified)).not.toMatch(/Er stirbt|Ada/);
+    // A direct message has no warning.
+    await w.hear(created("dm1", "dm1", { content: "Hallo du" }));
+    expect(w.toast.mock.lastCall![0]).toMatchObject({ preview: "Hallo du" });
+  });
+
+  it("does not trust what this device kept of the server about warnings", async () => {
+    const w = world();
+    w.client.setQueryData(
+      serverKeys.detail("me", 0, "srv"),
+      (detail: ServerDetail | undefined) => ({ ...detail!, saved: true }),
+    );
+    await w.hear(created("srv", "spiele", { content: "Er stirbt" }));
+    expect(w.toast.mock.calls[0]![0]).toMatchObject({ hidden: true });
+  });
+
   // GEL-90
   it("names a poll by its plain question and never announces a line the server wrote", async () => {
     const w = world({ desktop: true, hidden: true, focused: false });
@@ -732,7 +779,7 @@ describe("a new message", () => {
         [{ channel_id: "hilfe", content_hidden: true }],
       ],
     ])(
-      "names neither author nor text before the forum's content warning is confirmed, as %s says",
+      "names neither author, title nor text before the forum's content warning is confirmed, as %s says",
       async (_from, notices, rows) => {
         const w = world({ desktop: true, focused: false });
         w.client.setQueryData(
@@ -760,10 +807,11 @@ describe("a new message", () => {
           author: "Neue Nachricht",
           hidden: true,
           preview: "",
+          channelLabel: "hilfe · Runde",
         });
         expect(w.notified).toHaveLength(1);
         expect(JSON.stringify([popup, w.notified])).not.toMatch(
-          /Er stirbt|Ada/,
+          /Er stirbt|Ada|Regelfrage/,
         );
       },
     );
@@ -782,6 +830,20 @@ describe("a new message", () => {
       expect(w.toast).toHaveBeenCalledOnce();
       await w.hear(created("srv", "frage"));
       expect(w.toast).toHaveBeenCalledTimes(2);
+    });
+
+    // The first reply after the quiet time reaches all its followers so.
+    it("announces a reply that names nobody there as a reply", async () => {
+      const w = world({ desktop: true, focused: false });
+      const written = created("srv", "frage");
+      await w.hear(
+        mentionEvent("srv", written.d as { channel_id: string }, "me"),
+        { forumId: "hilfe", title: "Regelfrage" },
+      );
+      expect(w.toast.mock.calls[0]![0]).toMatchObject({ mentioned: false });
+      expect(w.notified[0]).toMatchObject({
+        title: "Ada · hilfe › Regelfrage · Runde",
+      });
     });
 
     it("announces a mention that an edit adds there", async () => {

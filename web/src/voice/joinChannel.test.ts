@@ -21,7 +21,7 @@ import type { Conversation } from "../dms/types.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { Permission } from "../servers/types.ts";
+import type { Permission, ServerDetail } from "../servers/types.ts";
 import {
   acceptCall,
   canJoinVoice,
@@ -40,6 +40,14 @@ const server = (
   role: "owner" | "member",
   permissions: ("join_voice" | "send_messages")[],
 ) => ({ id: "s1", role, permissions });
+
+/** A server whose page the account had open, with nothing before its calls. */
+const opened = (id: string) =>
+  queryClient.setQueryData(serverKeys.detail("lena", scopeGeneration(), id), {
+    ...server("member", ["join_voice"]),
+    id,
+    channels: [],
+  });
 
 describe("joining a voice channel", () => {
   it("joins the channel by its name for who may", () => {
@@ -214,6 +222,84 @@ describe("joining behind a content warning", () => {
     ]);
   });
 
+  // A ring from a server this page has not opened.
+  it("reads a server it does not know before it asks and joins", async () => {
+    queryClient.removeQueries({
+      queryKey: serverKeys.detail("lena", scopeGeneration(), "s1"),
+    });
+    const detail: ServerDetail = {
+      id: "s1",
+      name: "Runde",
+      owner_id: "jonas",
+      created_at: "2026-12-01T00:00:00Z",
+      role: "member",
+      permissions: ["join_voice"],
+      member_permissions: ["join_voice"],
+      blocked: false,
+      timeout_until: null,
+      waiting_until: null,
+      joins_pause: null,
+      default_notify_level: "all",
+      afk_channel_id: null,
+      afk_timeout_s: 900,
+      system_channel_id: null,
+      banner_url: null,
+      description: "",
+      role_choice: false,
+      join_approval: false,
+      join_request_prompt: null,
+      join_message_required: false,
+      needs_rules: false,
+      welcome: null,
+      directory_join_mode: null,
+      rules: null,
+      categories: [],
+      channels: [
+        {
+          ...sofa,
+          server_id: "s1",
+          category_id: null,
+          kind: "voice",
+          created_at: "2026-12-01T00:00:00Z",
+          limited: false,
+          role_ids: [],
+          user_limit: null,
+          audio_quality: "standard",
+          content_warning: "spoiler",
+        },
+      ],
+      channel_notices: ["sofa"],
+      members: [],
+      roles: [],
+      emoji: [],
+    };
+    vi.stubGlobal("fetch", async (path: RequestInfo | URL) =>
+      String(path).endsWith("/acknowledge")
+        ? new Response(null, { status: 204 })
+        : Response.json(detail),
+    );
+    joinCall({ serverId: "s1", channelId: "sofa", channelName: "Sofa" });
+    const answer = await asked("Dieser Kanal enthält Spoiler");
+    expect(session.joinVoice).not.toHaveBeenCalled();
+    answer(true);
+    await vi.waitFor(() => expect(session.joinVoice).toHaveBeenCalledOnce());
+  });
+
+  it("says so instead of joining when that server cannot be read", async () => {
+    queryClient.clear();
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ error: "not_found" }, { status: 404 }),
+    );
+    joinCall({ serverId: "s1", channelId: "sofa", channelName: "Sofa" });
+    await vi.waitFor(() =>
+      expect(useToasts.getState().toasts[0]?.message).toContain(
+        "Der Server konnte nicht geladen werden.",
+      ),
+    );
+    expect(session.joinVoice).not.toHaveBeenCalled();
+    useToasts.setState({ toasts: [] });
+  });
+
   it("neither confirms nor joins when it is turned down", async () => {
     joinChannel(membership, sofa);
     (await asked("Diese Inhalte sind nur für Erwachsene"))(false);
@@ -320,6 +406,7 @@ describe("joining a channel someone blocked is in", () => {
     });
     // As the sign-in does: the cache keeps nobody else's entries.
     setQueryScope("lena", scopeGeneration());
+    opened("s1");
     queryClient.setQueryData(blockKeys.list("lena", scopeGeneration()), [
       { id: "max", name: "Max", avatar_url: null, created_at: "" },
     ]);
@@ -384,7 +471,9 @@ describe("joining a channel someone blocked is in", () => {
     applyVoiceJoin("s2", "max", "dach");
     join("dach");
     expect(asked()).toBeNull();
-    queryClient.clear();
+    queryClient.removeQueries({
+      queryKey: blockKeys.list("lena", scopeGeneration()),
+    });
     join("keller");
     expect(asked()).toBeNull();
     expect(joined()).toEqual(["dach", "keller"]);
@@ -437,6 +526,7 @@ describe("a conversation's call", () => {
       user: { id: "lena", name: "Lena" } as never,
     });
     setQueryScope("lena", scopeGeneration());
+    opened("s1");
     queryClient.setQueryData(blockKeys.list("lena", scopeGeneration()), []);
   });
   afterEach(() => {

@@ -132,6 +132,44 @@ describe("the inbox's unread conversations", () => {
     expect(groups[1]?.entries[1]?.kind).toBe("voice");
   });
 
+  // GEL-264
+  it("names a post by its title only once its forum's content warning is confirmed", () => {
+    const name = (channel_notices: string[]) => {
+      const [channel] = details[0]!.channels;
+      const groups = unreadGroups({
+        rows: [
+          row("frage", wohnzimmer.id, 1, {
+            forum_id: "hilfe",
+            title: "Wie geht der Film aus?",
+          }),
+        ],
+        servers: [wohnzimmer],
+        details: [
+          {
+            ...details[0]!,
+            channels: [
+              {
+                ...channel!,
+                id: "hilfe",
+                name: "hilfe",
+                kind: "forum",
+                content_warning: "spoiler",
+              },
+            ],
+            channel_notices,
+          },
+        ],
+        dms: [],
+        serverId: null,
+        now: NOW,
+        viewer: "me",
+      });
+      return groups[0]?.entries[0]?.name;
+    };
+    expect(name(["hilfe"])).toBe("hilfe");
+    expect(name([])).toBe("hilfe › Wie geht der Film aus?");
+  });
+
   it("leaves muted conversations out, until their mute ends", () => {
     const muted = [
       row("kueche", wohnzimmer.id, 2, { muted: true, muted_until: null }),

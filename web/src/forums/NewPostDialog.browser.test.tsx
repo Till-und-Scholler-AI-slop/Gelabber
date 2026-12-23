@@ -93,6 +93,38 @@ it("publishes without a chosen tag that is deleted meanwhile", async () => {
   expect(world.writes.at(-1)?.body).toMatchObject({ tag_ids: ["regeln"] });
 });
 
+// The news of the deletion has not come yet, or got lost.
+it("leaves a tag out of the next try once the server refused it as deleted", async () => {
+  const { at } = await open();
+  await title.fill("Wer hat Zeit?");
+  await text.fill("Am Samstag");
+  const tag = (name: string) => dialog.getByRole("button", { name });
+  await tag("Technik").click();
+  await tag("Regeln").click();
+  world.forum.tags = world.forum.tags?.filter(({ id }) => id !== "technik");
+  world.instead = ({ method }, body) =>
+    method === "POST" && (body as NewPost).tag_ids.includes("technik")
+      ? {
+          status: 422,
+          body: {
+            error: "validation_failed",
+            message: "",
+            fields: { tag_ids: "invalid" },
+          },
+        }
+      : undefined;
+  await publish.click();
+  await expect
+    .element(dialog.getByRole("group", { name: "Tags" }))
+    .toHaveAccessibleDescription(
+      "Ein gewählter Tag wurde inzwischen gelöscht.",
+    );
+  await expect.element(tag("Technik")).not.toBeInTheDocument();
+  await publish.click();
+  await expect.poll(at).toBe("post-1");
+  expect(world.writes.at(-1)?.body).toMatchObject({ tag_ids: ["regeln"] });
+});
+
 it("says so when the server refuses the files as a whole", async () => {
   await open();
   await title.fill("Eins");

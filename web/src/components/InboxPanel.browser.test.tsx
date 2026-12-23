@@ -365,7 +365,7 @@ describe("the inbox's mentions", () => {
     await expect.poll(mentionLinks).toHaveLength(1);
     const [hidden] = mentionLinks();
     expect(hidden).toContain("Wird erst angezeigt, wenn du den Kanal öffnest.");
-    expect(hidden).not.toMatch(/Er stirbt|Bo/);
+    expect(hidden).not.toMatch(/Er stirbt|Bo|Regelfrage/);
   });
 
   it("lists them newest first without blocked people, and asks for the next page below the last one", async () => {

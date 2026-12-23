@@ -22,6 +22,7 @@ import { Toasts } from "../components/Toasts.tsx";
 import { useToasts } from "../components/toasts.ts";
 import { useReadBridge, type ReadState } from "../messages/readState.ts";
 import type { Attachment, Message } from "../messages/types.ts";
+import { useUnreadIndicators } from "../messages/unreadIndicators.ts";
 import { useBadge } from "../messages/useBadge.ts";
 import { ChannelPage } from "../pages/ChannelPage.tsx";
 import { CommunityOverview } from "../pages/CommunityOverview.tsx";
@@ -473,6 +474,7 @@ export class World {
       useRealtimeBridge(serverId, undefined, channelId);
       useForumBridge();
       useReadBridge();
+      useUnreadIndicators();
       const badge = useBadge({ channelId: "hilfe" });
       return (
         <div style={{ height: "100vh", display: "flex" }}>

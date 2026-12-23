@@ -93,6 +93,9 @@ const read: ReadState = {
   suppress_everyone: false,
 };
 
+/** What the server says of unread messages. */
+let unread: ReadState[];
+
 type Body = { remind_at?: string | null };
 /** What the server has, the newest first. */
 let rows: Bookmark[];
@@ -139,11 +142,13 @@ function answer(method: string, path: string, body: Body): [unknown, number?] {
   if (path === "/api/channels/c1/messages")
     return [{ messages, has_more: false }];
   if (path === "/api/channels/c1/read") return [read];
+  if (path === "/api/messages/unread") return [unread];
   return [[]];
 }
 
 beforeEach(() => {
   rows = [];
+  unread = [];
   refusal = null;
   changes = [];
   navigate.mockClear();
@@ -383,6 +388,38 @@ describe("the Saved list", () => {
     expect(shown[2]).toContain("Nur für dich");
     expect(shown[3]).toContain("Wanderfreunde");
     expect(shown[3]).toContain("Samstag um neun");
+  });
+
+  // GEL-264
+  it("names only the forum of a post whose content warning is not confirmed", async () => {
+    unread = [read, { ...read, channel_id: "f1", content_hidden: true }];
+    rows = [
+      row("m1", {
+        saved: {
+          ...inChannel({ ...messages[0]!, channel_id: "p1" }),
+          channel_name: "Er stirbt am Ende?",
+          channel_kind: "post",
+          forum_name: "filme",
+          forum_id: "f1",
+        },
+      }),
+      row("m2", {
+        saved: {
+          ...inChannel({ ...messages[1]!, channel_id: "p2" }),
+          channel_name: "Wer hat Zeit?",
+          channel_kind: "post",
+          forum_name: "hilfe",
+          forum_id: "f2",
+        },
+      }),
+    ];
+    await open();
+    await panelButton().click();
+    await expect
+      .element(list().getByText("hilfe › Wer hat Zeit? · Verein"))
+      .toBeVisible();
+    await expect.element(list().getByText("filme · Verein")).toBeVisible();
+    expect(list().element().textContent).not.toContain("Er stirbt");
   });
 
   it("ends a due reminder with Erledigt and keeps the bookmark", async () => {
