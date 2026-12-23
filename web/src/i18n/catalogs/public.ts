@@ -1,9 +1,9 @@
 import { defineCatalog } from "../catalog.ts";
 
 // The public pages an instance can publish (src/public): the landing page,
-// the legal pages, the feedback form and the help pages. They are static HTML
-// built at build time in both languages, so every text here ends up in a
-// file, never in the app.
+// the legal pages, the feedback form, the help pages and the page on
+// accessibility. They are static HTML built at build time in both languages,
+// so every text here ends up in a file, never in the app.
 // `public` is reserved in strict code, so the binding has another name and
 // the export carries the file's.
 const publicPages = defineCatalog(
@@ -131,6 +131,71 @@ const publicPages = defineCatalog(
     "help.invites.join.title": "Einem Server beitreten",
     "help.invites.join.body":
       "Öffne den Link, den du bekommen hast. Oder klicke links bei den Servern auf „Server hinzufügen“ und füge den Link oder den Code ein. Auf manchen Servern muss erst jemand deine Anfrage annehmen.",
+
+    // The page on accessibility (GEL-255). As on the help pages, what stands
+    // in „…“ is a label of the app.
+    "meta.accessibilityDescription":
+      "Wie du Gelabber mit der Tastatur bedienst, was du anpassen kannst und was noch fehlt.",
+    "accessibility.link": "Barrierefreiheit",
+    "accessibility.title": "Tastatur und Barrierefreiheit",
+    "accessibility.lead":
+      "Wie du Gelabber mit der Tastatur bedienst, was du anpassen kannst und was noch fehlt. Alles gilt im Browser und in der Desktop-App, wenn nichts anderes dabeisteht. Diese Seite ist keine rechtliche Erklärung zur Barrierefreiheit.",
+    "accessibility.keyboard.title": "Mit der Tastatur bedienen",
+    "accessibility.keyboard.tab":
+      "Mit Tab gehst du von einem Bereich zum nächsten. Als Erstes kommt „Zum Inhalt springen“.",
+    "accessibility.keyboard.lists":
+      "Die Listen der Server, Kanäle, Direktnachrichten, Mitglieder und Nachrichten sind für Tab je ein Halt. In der Liste gehst du mit ↑ und ↓ weiter. Nur in der Mitgliederliste der Desktop-App gehst du mit Tab von Person zu Person.",
+    "accessibility.keyboard.menu":
+      "Umschalt+F10 oder die Menütaste öffnet das Menü eines Eintrags oder einer Nachricht.",
+    "accessibility.keyboard.escape":
+      "Esc schließt Dialoge und Menüs. Danach bist du wieder an der Stelle, von der aus du sie geöffnet hast.",
+    "accessibility.keyboard.focus":
+      "Ein Rahmen zeigt, welches Element du gerade ausgewählt hast.",
+    "accessibility.shortcuts.title": "Tastenkürzel",
+    "accessibility.shortcuts.open":
+      "Strg+Umschalt+7 öffnet eine Übersicht aller festen Tasten. Du kannst auch unten in der Seitenleiste auf deinen Namen klicken und „Tastenkürzel“ wählen. Auf Handys und Tablets fehlt dieser Eintrag.",
+    "accessibility.shortcuts.examples":
+      "Strg+K öffnet einen Server, einen Kanal oder eine Unterhaltung. Strg+F sucht in der Unterhaltung. Auf dem Mac nimmst du ⌘ statt Strg.",
+    "accessibility.shortcuts.own":
+      "Die Tasten für den Sprachkanal, etwa für Stummschaltung und Push-to-Talk, legst du in den „Einstellungen“ unter „Tastenkürzel“ selbst fest.",
+    "accessibility.motion.title": "Weniger Bewegung",
+    "accessibility.motion.system":
+      "Ist auf deinem Gerät weniger Bewegung eingestellt, stehen die Animationen in Gelabber still. In den „Einstellungen“ unter „Darstellung“ kannst du das bei „Bewegung reduzieren“ auch selbst festlegen.",
+    "accessibility.motion.gifs":
+      "GIFs und animierte Bilder in Nachrichten starten dann erst, wenn du auf sie zeigst oder sie startest. Das erreichst du auch, indem du „GIFs automatisch abspielen“ ausschaltest.",
+    "accessibility.text.title": "Textgröße und Abstände",
+    "accessibility.text.size":
+      "Unter „Darstellung“ stellst du bei „Textgröße“ die ganze Oberfläche auf 75 bis 200 % ein. Ist das Fenster für die gewählte Größe zu schmal, nimmt Gelabber eine kleinere. „Textgröße der Nachrichten“ ändert nur den Text der Nachrichten, von 87,5 bis 125 %.",
+    "accessibility.text.density":
+      "„Dichte“ ändert die Abstände in den Listen der Server, Kanäle und Mitglieder.",
+    "accessibility.contrast.title": "Farben und Kontrast",
+    "accessibility.contrast.presets":
+      "In allen mitgelieferten Themes hat Text einen Kontrast von mindestens 4,5:1. Bei „Hoher Kontrast hell“ und „Hoher Kontrast dunkel“ sind es 7:1 für Text und 4,5:1 für Rahmen. Ist dein Gerät auf mehr Kontrast eingestellt, bietet Gelabber dir das passende unter „Themes“ an.",
+    "accessibility.contrast.own":
+      "Machst du ein eigenes Theme, steht unter „Kontrast prüfen“, was schwer lesbar ist. „Kontraste verbessern“ passt die Farben an. Speichern kannst du ein Theme auch mit zu wenig Kontrast.",
+    "accessibility.contrast.saturation":
+      "„Farbsättigung“ macht die Farben jedes Themes blasser, bis hin zu Graustufen.",
+    "accessibility.contrast.hdr":
+      "Im Browser zeigt „HDR-Helligkeit begrenzen“ HDR-Bilder und HDR-Videos nicht heller als die Oberfläche. Kann dein Browser das nicht, fehlt der Schalter.",
+    "accessibility.reader.title": "Alt-Texte und Screenreader",
+    "accessibility.reader.alt":
+      "Zu Bildern, die du sendest, kannst du einen Alt-Text mit bis zu 1.000 Zeichen schreiben, vor dem Senden oder später über „Alt-Text hinzufügen“. Screenreader lesen ihn vor, und in der Bildansicht ist er zu sehen. Fehlt er, lesen sie den Dateinamen vor.",
+    "accessibility.reader.messages":
+      "Jede Nachricht hat für Screenreader einen Namen aus Absender und Uhrzeit. Im Browser können sie neue Nachrichten in der offenen Unterhaltung von selbst ansagen.",
+    "accessibility.gaps.title": "Was noch fehlt",
+    "accessibility.gaps.announce":
+      "Die Desktop-App sagt neue Nachrichten nicht über Screenreader an.",
+    "accessibility.gaps.rtl":
+      "Für Sprachen, die von rechts nach links geschrieben werden, ist die Oberfläche nicht ausgelegt.",
+    "accessibility.gaps.captions":
+      "Für Gespräche und Live gibt es keine Untertitel.",
+    "accessibility.gaps.whiteboard":
+      "Auf dem Whiteboard kannst du nur mit Maus, Stift oder Finger zeichnen. Notizen gehen auch mit der Tastatur.",
+    "accessibility.gaps.linuxMotion":
+      "Auf manchen Linux-Desktops kann die Desktop-App nicht lesen, ob weniger Bewegung eingestellt ist. Wähle dort bei „Bewegung reduzieren“ selbst „Reduzieren“.",
+    "accessibility.report.title": "Etwas geht nicht?",
+    "accessibility.report.body":
+      "Schreib den Betreibern dieser Instanz über das <link>Feedback-Formular</link>, was nicht geht und womit du Gelabber bedienst.",
   },
   {
     "meta.landingTitle": "Gelabber: voice chat with 4K streams for everyone",
@@ -250,6 +315,69 @@ const publicPages = defineCatalog(
     "help.invites.join.title": "Join a server",
     "help.invites.join.body":
       "Open the link you got. Or click “Add server” next to the servers on the left and paste the link or the code. On some servers someone has to accept your request first.",
+
+    "meta.accessibilityDescription":
+      "How to use Gelabber with the keyboard, what you can adjust and what is still missing.",
+    "accessibility.link": "Accessibility",
+    "accessibility.title": "Keyboard and accessibility",
+    "accessibility.lead":
+      "How to use Gelabber with the keyboard, what you can adjust and what is still missing. Everything applies to the browser and the desktop app unless it says otherwise. This page is not a legal accessibility statement.",
+    "accessibility.keyboard.title": "Use the keyboard",
+    "accessibility.keyboard.tab":
+      "Tab takes you from one area to the next. The first stop is “Skip to content”.",
+    "accessibility.keyboard.lists":
+      "The lists of servers, channels, direct messages, members and messages are one Tab stop each. Inside a list, ↑ and ↓ move on. Only in the desktop app’s member list does Tab go from person to person.",
+    "accessibility.keyboard.menu":
+      "Shift+F10 or the menu key opens the menu of an entry or a message.",
+    "accessibility.keyboard.escape":
+      "Esc closes dialogs and menus. You are then back where you opened them.",
+    "accessibility.keyboard.focus":
+      "An outline shows which element you have selected.",
+    "accessibility.shortcuts.title": "Keyboard shortcuts",
+    "accessibility.shortcuts.open":
+      "Ctrl+/ opens an overview of every fixed key. You can also click your name at the bottom of the sidebar and choose “Keyboard shortcuts”. Phones and tablets do not have this entry.",
+    "accessibility.shortcuts.examples":
+      "Ctrl+K opens a server, a channel or a conversation. Ctrl+F searches the conversation. On a Mac, use ⌘ instead of Ctrl.",
+    "accessibility.shortcuts.own":
+      "You choose the keys for the voice channel, such as mute and push to talk, in the “Settings” under “Shortcuts”.",
+    "accessibility.motion.title": "Less motion",
+    "accessibility.motion.system":
+      "If your device is set to less motion, the animations in Gelabber stay still. You can also decide this yourself in the “Settings” under “Appearance”, with “Reduce motion”.",
+    "accessibility.motion.gifs":
+      "GIFs and animated images in messages then play only when you point at them or start them. Turning off “Play GIFs automatically” does the same.",
+    "accessibility.text.title": "Text size and spacing",
+    "accessibility.text.size":
+      "Under “Appearance”, “Text size” scales the whole interface from 75 to 200%. If the window is too narrow for the size you chose, Gelabber uses a smaller one. “Message text size” changes only the text of messages, from 87.5 to 125%.",
+    "accessibility.text.density":
+      "“Density” changes the spacing in the lists of servers, channels and members.",
+    "accessibility.contrast.title": "Colours and contrast",
+    "accessibility.contrast.presets":
+      "In every built-in theme, text has a contrast of at least 4.5:1. “High contrast light” and “High contrast dark” have 7:1 for text and 4.5:1 for borders. If your device is set to more contrast, Gelabber offers you the matching one under “Themes”.",
+    "accessibility.contrast.own":
+      "If you make your own theme, “Check contrast” lists what is hard to read. “Improve contrast” adjusts the colours. You can also save a theme with too little contrast.",
+    "accessibility.contrast.saturation":
+      "“Colour saturation” makes the colours of every theme paler, down to greyscale.",
+    "accessibility.contrast.hdr":
+      "In the browser, “Limit HDR brightness” shows HDR images and HDR videos no brighter than the interface. If your browser can’t do this, the switch is missing.",
+    "accessibility.reader.title": "Alt texts and screen readers",
+    "accessibility.reader.alt":
+      "You can write an alt text of up to 1,000 characters for images you send, before sending or later with “Add alt text”. Screen readers read it out, and the image viewer shows it. Without one, they read out the file name.",
+    "accessibility.reader.messages":
+      "For screen readers, every message is named by its author and time. In the browser they can announce new messages in the open conversation on their own.",
+    "accessibility.gaps.title": "What is still missing",
+    "accessibility.gaps.announce":
+      "The desktop app does not announce new messages to screen readers.",
+    "accessibility.gaps.rtl":
+      "The interface is not made for languages written from right to left.",
+    "accessibility.gaps.captions":
+      "There are no captions for conversations and Live.",
+    "accessibility.gaps.whiteboard":
+      "On the whiteboard you can draw only with a mouse, a pen or a finger. Notes also work with the keyboard.",
+    "accessibility.gaps.linuxMotion":
+      "On some Linux desktops, the desktop app can’t read whether less motion is set. There, choose “Reduce” under “Reduce motion” yourself.",
+    "accessibility.report.title": "Something doesn’t work?",
+    "accessibility.report.body":
+      "Use the <link>feedback form</link> to tell the operators of this instance what doesn’t work and how you use Gelabber.",
   },
 );
 
