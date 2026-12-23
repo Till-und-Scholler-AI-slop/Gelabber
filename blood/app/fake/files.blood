@@ -54,13 +54,13 @@ fn Fake.links(f: Fake, room: model.Id<model.Room>, before: i64) -> model.File.Re
     for i in 0..f.messages.len() {
         let m = f.messages[f.messages.len() - 1 - i].clone()
         if m.room != room { continue }
-        let all = mark.parse(m.text).links(m.text, 16)
+        let all = std.text.split_whitespace(m.text).filter { w => w.starts_with("https://") }
         for n in 0..all.len() {
             let at = m.id.n * 16 + 15 - n.to_i64()
             if at >= before { continue }
             let title = ""
-            for c in m.cards { if c.url == all[n].address { title = c.title.clone() } }
-            out.push(model.File.Link { url: all[n].address.clone(), title, message: m.id, author: m.author, made_ms: m.made_ms, at })
+            for c in m.cards { if c.url == all[n] { title = c.title.clone() } }
+            out.push(model.File.Link { url: all[n].clone(), title, message: m.id, author: m.author, made_ms: m.made_ms, at })
         }
     }
     let more = out.len() > model.SHARED_PAGE.to_u64()
