@@ -271,7 +271,14 @@ fn row(
     if let Some(member) = member {
         let plus = Rect::from_min_size(pos2(right - 24.0, middle - 12.0), Vec2::splat(24.0));
         manage = matches!(
-            roles::picker(ui, app, chips, detail, member, plus),
+            roles::picker(
+                ui,
+                app,
+                chips,
+                detail,
+                (roles::PickerAt::Bots, member),
+                plus
+            ),
             roles::Picked::Manage
         );
         right = plus.left() - 12.0;
@@ -609,8 +616,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, HOME, LENA, Reply, click, click_last, launcher, wait_for, wait_for_label,
-        wait_for_text, workspace,
+        FakeApi, HOME, LENA, Reply, click, click_last, click_node, id_of, launcher, wait_for,
+        wait_for_label, wait_for_text, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
@@ -784,6 +791,25 @@ mod tests {
         click_last(&mut harness, Role::Button, "Löschen");
         wait_for_label(&mut harness, "0 von 10");
         assert!(sent_to(&sent, &format!("DELETE {one}")).is_some());
+    }
+
+    /// The bot stands under Mitglieder too, with a "+" of its own there.
+    #[test]
+    fn a_bots_roles_open_once() {
+        let _config = TempConfig::new("server-bots-roles");
+        let api = api(&Arc::default(), vec![bot(WETTER, "Wetter")]);
+        let mut harness = launcher(&api, &settings());
+        let row = format!("Wetter {ABOUT}");
+        wait_for_label(&mut harness, &row);
+        harness.get_by_label(&row).scroll_to_me();
+        harness.run_steps(4);
+        let middle = harness.get_by_label(&row).rect().center().y;
+        click_node(&mut harness, "the bot's plus", |h| {
+            h.query_all_by_role_and_label(Role::Button, "Rollen für Wetter")
+                .find(|n| (n.rect().center().y - middle).abs() < 28.0)
+                .map(id_of)
+        });
+        wait_for_label(&mut harness, "Rollen verwalten");
     }
 
     #[test]

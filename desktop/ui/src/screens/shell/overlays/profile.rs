@@ -870,11 +870,17 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::hover());
                 let at = Rect::from_min_size(pos2(row.right() - w, row.top()), Vec2::new(w, 32.0));
                 if ui.put(at, button).clicked() {
-                    d.roles.toggle_picker(member.user_id);
+                    d.roles
+                        .toggle_picker(roles::PickerAt::Profile, member.user_id);
                 }
-                if let roles::Picked::Manage =
-                    roles::picker_popover(ui, app, &mut d.roles, &detail, member, at)
-                {
+                if let roles::Picked::Manage = roles::picker_popover(
+                    ui,
+                    app,
+                    &mut d.roles,
+                    &detail,
+                    (roles::PickerAt::Profile, member),
+                    at,
+                ) {
                     go = Some(format!("/s/{}/settings#server-settings-rollen", d.server));
                 }
             }

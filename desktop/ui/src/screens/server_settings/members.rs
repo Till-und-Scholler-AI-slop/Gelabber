@@ -525,7 +525,14 @@ fn row(
         // The chips, then the "+" for managers (`.role-chips`, gap 8).
         if manage {
             let pr = Rect::from_min_size(pos2(right - 24.0, mid - 12.0), vec2(24.0, 24.0));
-            if let roles::Picked::Manage = roles::picker(ui, app, &mut s.roles, detail, m, pr) {
+            if let roles::Picked::Manage = roles::picker(
+                ui,
+                app,
+                &mut s.roles,
+                detail,
+                (roles::PickerAt::Members, m),
+                pr,
+            ) {
                 s.scroll_to = Some("rollen");
             }
             right = pr.left() - 12.0;
