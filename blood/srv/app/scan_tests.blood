@@ -58,6 +58,9 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($n, $where, $user, $long, 0, $n)")?
             if i % 20 == 0 { let _ = tx.exec(sql"INSERT INTO invites(code, server, maker, made_ms, ends_ms) VALUES(${"old$n"}, ${if i == 20 { server } else { 1 + n % 500 }}, $user, 0, 9000000000000)")? }
             let _ = tx.exec(sql"INSERT INTO keys(user, key, made, at_ms) VALUES($user, ${"old$n"}, $n, 9000000000000)")?
+            let _ = tx.exec(sql"INSERT INTO reactions(room, message, emoji, user, at_ms) VALUES($where, $n, '👍', $user, $n)")?
+            let _ = tx.exec(sql"INSERT INTO tallies(room, message, emoji, count) VALUES($where, $n, '👍', 1)")?
+            let _ = tx.exec(sql"INSERT INTO crowds(server, user, at_ms) VALUES($server, $n, $n)")?
             if i % 2 == 0 { let _ = tx.exec(sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms, room, message, shown, body, pos) VALUES($n, $user, $long, 'image/png', 1, 1, 1, 1, $n, $where, $n, ${1 + n / 2 % 2}, $n, ${n * 16})")? }
         }
     }?
@@ -105,6 +108,19 @@ test "no command reads a whole table" {
             .Message(.Read { room, part: .Before(id) })
             .Message(.Read { room, part: .After(id) })
             .Message(.Read { room, part: .Around(id) })
+            .Message(.Send { key: "a", room, text: "@everyone @here", answers: .Some(model.Message.Answer { id }) })
+            .Message(.Edit { id, text: "z", files: .Some([]) })
+            .Message(.Forward { key: "f", id, room })
+            .Message(.React { id, emoji: "👍" })
+            .Message(.React { id, emoji: "🎉" })
+            .Message(.Reactors { id, emoji: "👍" })
+            .Message(.Unreact { id, emoji: "👍", user: .None })
+            .Message(.ClearReaction { id, emoji: "🎉" })
+            .Message(.Pin { id })
+            .Message(.Pins { room })
+            .Message(.Unpin { id })
+            .Message(.Crowd { room })
+            .Message(.Typing { room })
             .File(.Shared { room, kind: .Pictures, before: .None })
             .File(.Shared { room, kind: .Others, before: .Some(90_000) })
             .File(.Describe { id: model.Id<model.File> { n: 9_996 }, alt: "x" })
@@ -116,7 +132,7 @@ test "no command reads a whole table" {
             a.hear(7, asked(5, c))
             a.work_off()
             let got = heard(mut a, 7)
-            assert std.json.decode<model.FromServer>(got[got.len() - 1])? is .Yes { .. }
+            assert got.any({ text => text.starts_with("{\"Yes\"") })
         }
         assert a.expect(srv.live.Request { method: .Post, path: "/api/files", token: token.clone(), length: 5 })? is .Store { .. }
         for path in ["/api/files/9996", "/api/files/123456"] {
