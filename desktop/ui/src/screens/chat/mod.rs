@@ -1479,7 +1479,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         }
     }
     // `.lr-message-pane.is-drop-target`: a dashed accent outline 6px inside.
-    if composer::dropping(ui.ctx(), &composer_input) {
+    // A forum's page has no composer to take them.
+    if conv.closed.is_none() && composer::dropping(ui.ctx(), &composer_input) {
         let r = page.shrink(6.0 + 1.0);
         let stroke = egui::Stroke::new(2.0, Theme::of(ui.ctx()).c.accent.gamma_multiply(0.7));
         let corners = [

@@ -34,7 +34,7 @@ import {
 } from "../ws/client.ts";
 import { useRealtimeBridge } from "../ws/useRealtime.ts";
 import { useForumBridge } from "./queries.ts";
-import { rememberPostSort, usePostFilters } from "./sort.ts";
+import { listPlaces, rememberPostSort, usePostFilters } from "./sort.ts";
 import type { NewPost, PostCard } from "./types.ts";
 
 export const ME = "lena";
@@ -65,7 +65,7 @@ class Socket implements SocketLike {
   }
 }
 
-const member = (id: string, name: string): Member => ({
+export const member = (id: string, name: string): Member => ({
   user_id: id,
   name,
   username: id,
@@ -135,6 +135,16 @@ export const followed = (post: PostCard, unread: number): ReadState => ({
   forum_id: post.forum_id,
   title: post.title,
   following: true,
+});
+
+/** The frame that says a member of the server deleted their account. */
+export const accountDeleted = (id: string) => ({
+  op: "e",
+  t: "d",
+  s: "s1",
+  n: 1,
+  i: id,
+  d: { k: "x" },
 });
 
 /** Without Tailwind's utilities, as in tests, it covers the page. */
@@ -395,6 +405,7 @@ export class World {
     resetGatewayForTests();
     rememberPostSort("activity");
     usePostFilters.setState({}, true);
+    listPlaces.clear();
     localStorage.clear();
     useToasts.setState({ toasts: [] });
     useSession.setState({ status: "unknown", user: null });

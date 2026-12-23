@@ -36,3 +36,7 @@ export const usePostFilter = (forumId: string) =>
 
 export const choosePostTags = (forumId: string, tagIds: readonly string[]) =>
   usePostFilters.setState({ [forumId]: tagIds });
+
+/** How far each forum's list is scrolled, by the forum's id: "Zurück" from a
+ * post leads to where it was opened. */
+export const listPlaces = new Map<string, number>();

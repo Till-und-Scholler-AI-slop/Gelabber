@@ -1,9 +1,9 @@
 // "Neuer Beitrag" (GEL-272), from the forum's page.
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import { noisePicture } from "../messages/noisePicture.testing.ts";
-import { card, World } from "./forumWorld.testing.tsx";
+import { card, member, World } from "./forumWorld.testing.tsx";
 import type { NewPost } from "./types.ts";
 
 let world: World;
@@ -208,4 +208,46 @@ it("turns a picture before it is published", async () => {
       return [shown.naturalWidth, shown.naturalHeight];
     })
     .toEqual([40, 80]);
+});
+
+describe("@everyone in a large server", () => {
+  const question = dialog.getByText("Das benachrichtigt 26 Personen.");
+  beforeEach(() => {
+    world.allow("mention_everyone");
+    world.server.member_permissions.push("view_channels");
+    for (let n = 1; n <= 25; n++)
+      world.server.members.push(member(`p${n}`, `P${n}`));
+  });
+
+  it("asks before it publishes, and publishes once confirmed", async () => {
+    const { at } = await open();
+    await title.fill("Essen");
+    await text.fill("Es gibt Suppe @everyone");
+    await publish.click();
+    await expect.element(question).toBeVisible();
+    expect(world.writes).toEqual([]);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(at).toBe("post-1");
+    expect(world.writes).toHaveLength(1);
+  });
+
+  it("goes back to the text with “Bearbeiten” and Escape, or an edit", async () => {
+    await open();
+    await title.fill("Essen");
+    await text.fill("Es gibt Suppe @everyone");
+    await publish.click();
+    await dialog.getByRole("button", { name: "Bearbeiten" }).click();
+    await expect.element(question).not.toBeInTheDocument();
+    await expect.element(text).toHaveFocus();
+    await publish.click();
+    await expect.element(question).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(question).not.toBeInTheDocument();
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+    await publish.click();
+    await expect.element(question).toBeVisible();
+    await text.fill("Es gibt Suppe");
+    await expect.element(question).not.toBeInTheDocument();
+    expect(world.writes).toEqual([]);
+  });
 });

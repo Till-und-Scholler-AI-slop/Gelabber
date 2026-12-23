@@ -21,6 +21,7 @@ use crate::screens::chat::alt_text::{AltDialog, AltOutcome, AltTarget, normalise
 use crate::screens::chat::composer::{self, AttachedChips, CONTENT_MAX};
 use crate::screens::chat::content::{self, Mentions, RoleTag};
 use crate::screens::chat::emoji::{self, PickerEvent, PickerState};
+use crate::screens::chat::mass_mention::{self, Answer, Question, Reach};
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::message_text::{Look, MessageText, Shown};
 use crate::screens::chat::own_emoji::OwnEmoji;
@@ -50,6 +51,8 @@ pub struct Draft {
     /// lost answer does not make two posts of it.
     attempt: Option<NewPost>,
     sending: bool,
+    /// The question whether the text should notify so many people.
+    asked: Option<Question>,
     picker: Option<PickerState>,
     /// The guideline's spoilers that were opened.
     revealed: HashSet<usize>,
@@ -169,6 +172,7 @@ impl Draft {
             errors: FormErrors::default(),
             attempt: None,
             sending: false,
+            asked: None,
             picker: None,
             revealed: HashSet::new(),
         }
@@ -200,8 +204,43 @@ impl Draft {
         None
     }
 
-    /// Checks what is written and sends it.
-    fn submit(&mut self, app: &AppCtx, forum: &Channel, text: &Shown) {
+    /// Whom `text` notifies all at once, where the author is asked first.
+    fn reach(&self, app: &AppCtx, text: &str) -> Option<Reach> {
+        app.client.with_state(|s| {
+            let detail = s.detail(self.server)?;
+            if !detail.server.can(Permission::MentionEveryone) {
+                return None;
+            }
+            let members = mentions::server_members(detail);
+            let audience = mentions::mentionable(detail, s.forum(self.forum)?);
+            let presence = s.presence.get(&self.server);
+            let online: Option<HashSet<Uuid>> = presence.map(|p| p.keys().copied().collect());
+            let me = s.me().map(|me| me.id);
+            mass_mention::reach(text, &members, &audience, me, online.as_ref())
+        })
+    }
+
+    /// The question over the buttons; true once it is answered with "Senden".
+    fn ask(&mut self, ui: &mut Ui, field: Id) -> bool {
+        let typed = self.text.typed().unwrap_or_default();
+        self.asked.take_if(|asked| asked.draft != typed);
+        let Some(asked) = &mut self.asked else {
+            return false;
+        };
+        let size = vec2(ui.available_width(), asked.height());
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let answer = asked.show(ui, rect.min, rect.width(), Id::unique("new-post-ask"));
+        if answer.is_some() {
+            self.asked = None;
+            ui.memory_mut(|m| m.request_focus(field));
+            ui.ctx().request_repaint();
+        }
+        answer == Some(Answer::Send)
+    }
+
+    /// Checks what is written and sends it; `confirmed` once the author
+    /// said that it may notify so many people.
+    fn submit(&mut self, app: &AppCtx, forum: &Channel, text: &Shown, confirmed: bool) {
         let mut wrong = Vec::new();
         if self.title.trim().is_empty() {
             wrong.push(("title", field_message("title", "required")));
@@ -216,6 +255,12 @@ impl Draft {
         }
         if !wrong.is_empty() {
             self.errors.set_fields(wrong);
+            return;
+        }
+        let reach = self.reach(app, &text.wire).filter(|_| !confirmed);
+        if let Some(reach) = reach {
+            let typed = self.text.typed().unwrap_or_default().to_owned();
+            self.asked = Some(Question::new(typed, reach, None));
             return;
         }
         let mut post = NewPost {
@@ -286,6 +331,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
         .retain(|id| forum.tags.iter().any(|tag| tag.id == *id));
     let attaches = detail.server.can(Permission::SendFiles);
     let covered = draft.files.edited.is_some() || draft.picker.is_some();
+    let asks = draft.asked.as_ref().is_some_and(Question::takes_esc);
     if attaches && !covered && draft.files.take(&ctx, limits) {
         draft.errors.clear_field("content");
     }
@@ -293,7 +339,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
     let output = Modal::new("new-post", texts::list_new())
         .width(ModalWidth::Wide)
         .dirty(draft.dirty())
-        .covered(covered || draft.text.takes_esc())
+        .covered(covered || asks || draft.text.takes_esc())
         .show(
             &ctx,
             |ui| {
@@ -315,7 +361,8 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
                     tags(ui, draft, &forum);
                 }
                 form_error(ui, &draft.errors);
-                let mut submit = field.submitted;
+                let confirmed = draft.ask(ui, text.id);
+                let mut submit = field.submitted || confirmed;
                 ui.allocate_ui_with_layout(
                     vec2(ui.available_width(), 36.0),
                     egui::Layout::right_to_left(egui::Align::Center),
@@ -324,12 +371,18 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
                         let button = Button::new(texts::new_submit())
                             .primary()
                             .pending(draft.sending.then_some(texts::new_submitting()));
-                        submit |= ui.add(button).clicked();
+                        let pressed = ui.add(button).clicked();
+                        if field.submitted && !pressed {
+                            // Enter asks: "Senden" shows that Enter answers.
+                            crate::widgets::set_keyboard_focus(ui.ctx(), true);
+                        }
+                        submit |= pressed;
                         done = ui.add(Button::new(common::cancel()).ghost()).clicked();
                     },
                 );
                 if submit && !draft.sending && draft.errors.cooldown() == 0 {
-                    draft.submit(app, &forum, &text);
+                    draft.submit(app, &forum, &text, confirmed);
+                    ui.ctx().request_repaint();
                     if draft.errors.focus.as_deref() == Some("content") {
                         ui.memory_mut(|m| m.request_focus(text.id));
                     }

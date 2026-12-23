@@ -76,7 +76,9 @@ export function TextChat({
     channel,
   );
   const chatId = post?.id ?? channel.id;
-  const typing = useTypingInput(server.id, chatId, canWrite);
+  /** A closed post takes no new messages; one's own can still be edited. */
+  const canSend = canWrite && !post?.closed;
+  const typing = useTypingInput(server.id, chatId, canSend);
   const members = useMemo(
     () => mentionMembers(server.members),
     [server.members],
@@ -107,9 +109,9 @@ export function TextChat({
     () => ({
       surface: "server-channel" as const,
       server,
-      mentionIn: canWrite ? chatId : null,
+      mentionIn: canSend ? chatId : null,
     }),
-    [server, canWrite, chatId],
+    [server, canSend, chatId],
   );
   const leftServer =
     profile && !server.members.some((m) => m.user_id === profile.id)
@@ -164,7 +166,7 @@ export function TextChat({
                           channelId: chatId,
                         })}
                         voice={voice}
-                        canSend={canWrite && !post?.closed}
+                        canSend={canSend}
                         canEdit={canWrite}
                         readOnlyNote={readOnlyNote}
                         preview={preview ? { writes } : undefined}

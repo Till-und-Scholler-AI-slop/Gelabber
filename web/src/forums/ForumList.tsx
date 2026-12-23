@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { ChannelTopicDetails } from "../components/ChannelTopic.tsx";
 import { PlusIcon } from "../components/Icons.tsx";
@@ -19,6 +19,7 @@ import { listedPosts } from "./pages.ts";
 import { useForumPosts } from "./queries.ts";
 import {
   choosePostTags,
+  listPlaces,
   rememberPostSort,
   usePostFilter,
   usePostSort,
@@ -53,6 +54,15 @@ export function ForumList({
   const rows = useReadState().data;
   const now = useMinute(true);
   const [writing, setWriting] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  // The posts loaded before are there at once: back from a post, the list
+  // stands where it was left.
+  useLayoutEffect(() => {
+    const list = scroller.current;
+    if (!list) return;
+    list.scrollTop = listPlaces.get(forum.id) ?? 0;
+    return () => void listPlaces.set(forum.id, list.scrollTop);
+  }, [forum.id]);
   const { canWrite, readOnlyNote } = useWriting(server, forum);
   const unread = (post: PostCard) =>
     rows
@@ -69,7 +79,7 @@ export function ForumList({
     </Button>
   );
   return (
-    <div className="forum-list">
+    <div ref={scroller} className="forum-list">
       <div className="forum-list__column">
         {empty ? null : (
           <div className="forum-list__tools">
