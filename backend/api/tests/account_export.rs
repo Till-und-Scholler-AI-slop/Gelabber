@@ -1689,7 +1689,7 @@ async fn scheduled_messages_and_their_files_are_in_the_archive(pool: PgPool) {
 /// GEL-282: the DMs the person pinned or closed in their list, with when,
 /// and nothing of the peer's.
 #[sqlx::test]
-async fn the_archive_holds_the_pinned_and_closed_dms(pool: PgPool) {
+async fn the_archive_holds_the_pinned_and_closed_dms_and_missed_calls(pool: PgPool) {
     let state = without_worker(pool);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
@@ -1729,6 +1729,31 @@ async fn the_archive_holds_the_pinned_and_closed_dms(pool: PgPool) {
     assert!(row(&with_bob)["closed_at"].is_null());
     assert!(row(&with_cara)["closed_at"].is_string());
     assert!(row(&with_cara)["pinned_at"].is_null());
+
+    // A call of Bob's that Ada missed names her (GEL-322).
+    assert!(!entries.contains_key("missed_calls.json"));
+    let by = json!({ "id": bob.user_id(), "name": "Bob" });
+    let missed = json!({ "by": by, "seconds": null, "missed": [ada.user_id()] });
+    sqlx::query(
+        "INSERT INTO messages (channel_id, author_id, content, system) \
+         VALUES ($1, $2, 'Verpasster Anruf von Bob', $3)",
+    )
+    .bind(uuid(&with_bob))
+    .bind(uuid(bob.user_id()))
+    .bind(json!({ "kind": "call", "params": missed }))
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM account_exports")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    request_parts(&mut ada, json!({ "messages": true })).await;
+    assert_eq!(built(&state, uuid(ada.user_id())).await, "ready");
+    let calls = json_entry(&download(&mut ada).await, "missed_calls.json");
+    assert_eq!(calls[0]["channel_id"], with_bob.as_str());
+    assert_eq!(calls[0]["by"], by);
+    assert!(calls[0]["ended_at"].is_string());
 
     // Without any, no file.
     request_parts(&mut cara, json!({ "messages": true })).await;

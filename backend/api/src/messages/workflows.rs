@@ -76,6 +76,14 @@ pub(crate) struct ReadState {
     pub(crate) suppress_everyone: bool,
 }
 
+/// Whether message `m` counts as unread for `$1` besides who wrote it: a
+/// call's line (GEL-322) only for someone it rang who did not answer.
+macro_rules! counts_for {
+    () => {
+        "(m.system->>'kind' IS DISTINCT FROM 'call' OR m.system->'params'->'missed' ? $1::text)"
+    };
+}
+
 // One statement takes a consistent snapshot of membership, cursors and rows.
 // The chats of voice channels count like text channels (GEL-211).
 pub(crate) const UNREAD: &str = concat!(
@@ -120,11 +128,15 @@ pub(crate) const UNREAD: &str = concat!(
     -- order from it. The ORDER BY keeps the planner on those indexes.
     CASE WHEN r.created_order IS NULL OR r.message_at<v.joined_at THEN
       (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=v.channel_id AND m.author_id<>$1
-        AND NOT m.sender_only AND m.created_at>=v.joined_at AND (r.created_order IS NULL OR m.created_order>r.created_order)
+        AND NOT m.sender_only AND ",
+    counts_for!(),
+    " AND m.created_at>=v.joined_at AND (r.created_order IS NULL OR m.created_order>r.created_order)
         ORDER BY m.created_at DESC LIMIT 100) bounded)
     ELSE
       (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=v.channel_id AND m.author_id<>$1
-        AND NOT m.sender_only AND m.created_at>=v.joined_at AND m.created_order>r.created_order
+        AND NOT m.sender_only AND ",
+    counts_for!(),
+    " AND m.created_at>=v.joined_at AND m.created_order>r.created_order
         ORDER BY m.created_order DESC LIMIT 100) bounded)
     END AS unread_count,
     -- Under a server setting that ignores crowds (GEL-207) the same bounded

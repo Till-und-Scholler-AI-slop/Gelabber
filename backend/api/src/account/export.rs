@@ -44,7 +44,9 @@
 //!   `reactions.json`, `poll_votes.json`, which messages they saved in
 //!   `bookmarks.json` (GEL-120), and which they pinned and when they last
 //!   opened a pin list in `pins.json` (GEL-673), and the DMs they pinned
-//!   or closed in their list in `dm_list.json` (GEL-282);
+//!   or closed in their list in `dm_list.json` (GEL-282). A call they
+//!   started is a message of theirs (GEL-322); the calls of others that
+//!   they missed are in `missed_calls.json`;
 //! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
@@ -814,6 +816,7 @@ impl Archive {
             self.bookmarks()?;
             self.pins()?;
             self.dm_list()?;
+            self.missed_calls()?;
         }
         if self.options.servers {
             self.owned_servers()?;
@@ -1402,6 +1405,31 @@ impl Archive {
         self.json("dm_list.json", &rows)
     }
 
+    /// `missed_calls.json`, only if there is any: the calls in DMs and groups
+    /// of the person that rang them in vain (GEL-322). The line of such a
+    /// call is its caller's message, but names the person.
+    fn missed_calls(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let rows: Vec<MissedCallRow> = self.wait(
+            sqlx::query_as(
+                "SELECT m.channel_id, m.created_at AS ended_at, \
+                        m.system->'params'->'by' AS by \
+                 FROM channel_members me \
+                 JOIN channels c ON c.id = me.channel_id AND c.kind IN ('dm', 'group') \
+                 JOIN messages m ON m.channel_id = c.id AND m.created_at >= me.joined_at \
+                 WHERE me.user_id = $1 AND m.system->>'kind' = 'call' \
+                   AND m.system->'params'->'missed' ? $1::text \
+                 ORDER BY m.created_at, m.id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.json("missed_calls.json", &rows)
+    }
+
     /// `feedback.json`: the person's feedback and the replies to it.
     fn feedback(&mut self, copied: &HashSet<Uuid>) -> Result<(), ApiError> {
         let entries = FeedbackPages {
@@ -1529,6 +1557,15 @@ struct DmListRow {
     channel_id: Uuid,
     pinned_at: Option<DateTime<Utc>>,
     closed_at: Option<DateTime<Utc>>,
+}
+
+/// One entry of `missed_calls.json`.
+#[derive(Serialize, FromRow)]
+struct MissedCallRow {
+    channel_id: Uuid,
+    ended_at: DateTime<Utc>,
+    /// Who called: `id` and the name they had.
+    by: sqlx::types::Json<Value>,
 }
 
 /// One entry of `operator_messages.json`.

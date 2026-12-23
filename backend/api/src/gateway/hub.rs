@@ -15,10 +15,10 @@ use tokio::sync::{Mutex, RwLock, mpsc};
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use super::leases::SeatExit;
+use super::leases::{Occupied, SeatExit};
 use super::protocol::{
-    CatchUp, Event, EventDraft, LiveLimit, LiveTopic, Moderated, REDIS_PREFIX, Roster, ServerFrame,
-    SigEvent, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
+    CatchUp, Event, EventDraft, LiveLimit, LiveTopic, Moderated, REDIS_PREFIX, RemovalReason,
+    Roster, ServerFrame, SigEvent, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
 };
 use crate::auth::session::EndReason;
 use crate::error::ApiError;
@@ -60,6 +60,13 @@ pub(super) struct Inner {
     conn: Mutex<Option<redis::aio::MultiplexedConnection>>,
     pub(super) sockets: RwLock<HashMap<ConnId, Socket>>,
     pub(super) voice_ops: Mutex<()>,
+    /// The conversations with a call (GEL-322), whose rosters go out like a
+    /// server's ([`VoiceRoster::refresh_rosters`]).
+    pub(super) calls: std::sync::RwLock<HashSet<Uuid>>,
+    /// Conversations someone left the call of on this process, for
+    /// `dms::calls` to see whether it is over.
+    pub(super) calls_left: std::sync::Mutex<HashSet<Uuid>>,
+    pub(super) call_left: tokio::sync::Notify,
     media_sessions: Mutex<HashMap<String, (Uuid, std::time::Instant)>>,
     /// Sockets per account on this process, upgrades in flight included.
     per_account: std::sync::Mutex<HashMap<Uuid, usize>>,
@@ -236,6 +243,9 @@ impl ConnTable {
                 conn: Mutex::new(None),
                 sockets: RwLock::new(HashMap::new()),
                 voice_ops: Mutex::new(()),
+                calls: std::sync::RwLock::default(),
+                calls_left: std::sync::Mutex::default(),
+                call_left: tokio::sync::Notify::new(),
                 media_sessions: Mutex::new(HashMap::new()),
                 per_account: std::sync::Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::watch::channel(false).0,
@@ -1043,6 +1053,20 @@ impl Gateway {
             }
         }
         for (cid, sid, speaking, was_afk) in rooms {
+            if sid == cid {
+                if !crate::dms::calls::may_stay(&mut *db, cid, user_id).await?
+                    && self.leave_voice(id, user_id, sid, cid).await?
+                    && let Some(socket) = self.connections.inner.sockets.read().await.get(&id)
+                {
+                    socket.send(ServerFrame::VoiceRemoved {
+                        s: sid,
+                        c: cid,
+                        to: None,
+                        r: Some(RemovalReason::CallClosed),
+                    });
+                }
+                continue;
+            }
             let member = crate::servers::membership::load(&mut *db, sid, user_id).await;
             let (allowed, afk) = match member {
                 Ok(member) => {
@@ -1400,6 +1424,37 @@ impl Gateway {
         limit: i16,
     ) -> Result<bool, ApiError> {
         self.voice.has_room(user_id, channel_id, limit).await
+    }
+
+    /// Whether someone sits in voice channel or conversation `channel_id`,
+    /// on any process, and whether a place is held for someone who dropped
+    /// out.
+    pub async fn voice_occupied(&self, channel_id: Uuid) -> Result<Occupied, ApiError> {
+        self.voice.occupied(channel_id).await
+    }
+
+    /// Which conversations have a call now, of those `dms::calls` read.
+    pub fn set_calls(&self, calls: HashSet<Uuid>) {
+        *self
+            .connections
+            .inner
+            .calls
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = calls;
+    }
+
+    /// Waits until someone left a conversation's call on this process, and
+    /// returns which ones since the last time.
+    pub async fn calls_left(&self) -> HashSet<Uuid> {
+        self.connections.inner.call_left.notified().await;
+        std::mem::take(
+            &mut *self
+                .connections
+                .inner
+                .calls_left
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     /// Keeps a place in `channel_id` for `user_id` as long as a seat lease

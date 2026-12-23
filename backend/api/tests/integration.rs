@@ -25,6 +25,7 @@ mod channel_access;
 mod channel_positions;
 mod chat_workflows;
 mod client_version;
+mod conversation_calls;
 mod device_sign_in;
 mod devices;
 mod directory;

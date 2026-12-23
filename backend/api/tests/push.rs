@@ -3844,6 +3844,137 @@ async fn a_ring_pushes_until_it_is_answered(pool: PgPool) {
     assert!(hits.try_recv().is_err());
 }
 
+/// A call in a DM (GEL-322) pushes as long as it rings, and the push goes
+/// when it is answered elsewhere. None on Do not disturb or with the
+/// conversation muted.
+#[sqlx::test]
+async fn a_call_pushes_until_it_is_answered(pool: PgPool) {
+    let World {
+        state,
+        a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let phone = Browser::new(&service, "sub/phone");
+    subscribe(&mut b, &phone).await;
+    let mut laptop = second_device(&state, "b@test.example").await;
+    let addr = serve(&state).await;
+    let mut ada = ws::connect(addr, &a).await;
+    let call = json!({"op": "sig", "t": "j", "s": dm, "c": dm, "ring": true});
+
+    ws::send(&mut ada, call).await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "high");
+    assert_eq!(hit.headers["ttl"], "30");
+    let payload = phone.open(&hit);
+    assert_eq!(payload["title"], "Ada ruft an");
+    assert_eq!(payload["path"], format!("/d/{dm}#ring"));
+    let ring_id = payload["message"].as_str().unwrap();
+    receipts_are(&pool, ring_id, 1).await;
+
+    let r = laptop
+        .send(
+            Method::POST,
+            &format!("/api/dms/{dm}/call/answer"),
+            Some(json!({"accept": false})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let withdrawn = phone.open(&next(&mut hits).await);
+    assert_eq!(withdrawn["read"], true, "{withdrawn}");
+    assert_eq!(withdrawn["message"], ring_id);
+}
+
+/// A call in a group names it, or with content hidden only who calls. Who
+/// does not want to be disturbed or muted the group gets no push.
+#[sqlx::test]
+async fn a_group_call_pushes_only_where_it_may_disturb(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        b,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let quiet = user(&state, "c@test.example", "Cara").await;
+    let muted = user(&state, "d@test.example", "Dan").await;
+    let hidden = user(&state, "e@test.example", "Eve").await;
+    let mut people = [b, quiet, muted, hidden];
+    for person in &people[1..] {
+        a.befriend(person.user_id()).await;
+    }
+    let ids: Vec<String> = people.iter().map(|p| p.user_id().to_owned()).collect();
+    let group = a
+        .send(
+            Method::POST,
+            "/api/dms/groups",
+            Some(json!({"user_ids": ids, "name": "Wandern"})),
+        )
+        .await;
+    let group = group.body["id"].as_str().unwrap().to_owned();
+    let browsers: Vec<Browser> = ["bob", "quiet", "muted", "hidden"]
+        .map(|name| Browser::new(&service, &format!("sub/{name}")))
+        .into();
+    for (person, browser) in people.iter_mut().zip(&browsers) {
+        subscribe(person, browser).await;
+    }
+    for (sql, who) in [
+        (
+            "UPDATE users SET presence_mode = 'dnd' WHERE id = $1::uuid",
+            &ids[1],
+        ),
+        (
+            "UPDATE users SET notifications_hide_content = true WHERE id = $1::uuid",
+            &ids[3],
+        ),
+    ] {
+        sqlx::query(sql).bind(who).execute(&pool).await.unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO notification_settings (user_id, scope_kind, scope_id, muted) \
+         VALUES ($1::uuid, 'channel', $2::uuid, true)",
+    )
+    .bind(&ids[2])
+    .bind(&group)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let addr = serve(&state).await;
+    let mut ada = ws::connect(addr, &a).await;
+    let mut dan = ws::connect(addr, &people[2]).await;
+
+    let call = json!({"op": "sig", "t": "j", "s": group, "c": group, "ring": true});
+    ws::send(&mut ada, call).await;
+    let mut texts = HashSet::new();
+    for _ in 0..2 {
+        let hit = next(&mut hits).await;
+        let browser = browsers
+            .iter()
+            .find(|browser| browser.endpoint.ends_with(&hit.path))
+            .unwrap();
+        let payload = browser.open(&hit);
+        texts.insert((
+            hit.path.clone(),
+            payload["title"].clone(),
+            payload["body"].clone(),
+        ));
+    }
+    let title = json!("Ada ruft an");
+    let shown: HashSet<(Value, Value)> = texts.into_iter().map(|(_, t, b)| (t, b)).collect();
+    let expected = [json!("Wandern"), json!("")].map(|body| (title.clone(), body));
+    assert_eq!(shown, HashSet::from(expected));
+    // Open pages of who muted it get a quiet notice.
+    let notice = ws::until(&mut dan, |f| f["op"] == "cr").await;
+    assert_eq!(notice["n"]["q"], true, "{notice}");
+    ws::until(&mut ada, |f| f["op"] == "cs").await;
+    settled(&state).await;
+    assert!(hits.try_recv().is_err());
+}
+
 /// No push of a ring on Do not disturb, with the server muted, on a device
 /// that takes no voice pushes, or with the app in front. With content
 /// hidden it says who, not where.

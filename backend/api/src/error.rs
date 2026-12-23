@@ -250,6 +250,11 @@ pub enum ApiError {
     /// 403: a pause of a server the two share keeps a new DM or a message
     /// request from starting (GEL-157).
     DmsPaused,
+    /// 403: a call in a DM whose other side cannot be called now
+    /// (GEL-322), be it a block or a disabled account: it never says why.
+    CallUnavailable,
+    /// 409: the call to join in a conversation is over (GEL-322).
+    CallOver,
 }
 
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158), in the
@@ -259,6 +264,10 @@ pub const CHANNEL_FULL: &str = "channel_full";
 /// [`ApiError::RulesNotAccepted`] as an answer names it (`error`), and the
 /// gateway's `err` frame beside `forbidden` (`r`).
 pub const RULES_NOT_ACCEPTED: &str = "rules_not_accepted";
+
+/// [`ApiError::CallUnavailable`] and [`ApiError::CallOver`], likewise.
+pub const CALL_UNAVAILABLE: &str = "call_unavailable";
+pub const CALL_OVER: &str = "call_over";
 
 /// A server that keeps an account from being deleted (`owns_servers`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
@@ -381,6 +390,8 @@ impl ApiError {
             Self::TimedOut { .. } => "timed_out",
             Self::WaitingPeriod { .. } => "waiting_period",
             Self::RulesNotAccepted => RULES_NOT_ACCEPTED,
+            Self::CallUnavailable => CALL_UNAVAILABLE,
+            Self::CallOver => CALL_OVER,
             Self::JoinsPaused => "joins_paused",
             Self::DmsPaused => "dms_paused",
         }
@@ -406,7 +417,7 @@ impl ApiError {
             Self::UpstreamQuota { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::AccountDisabled(_) | Self::AccountDeactivated { .. } => StatusCode::FORBIDDEN,
-            Self::UserDeactivated | Self::PeerDeleted => StatusCode::CONFLICT,
+            Self::UserDeactivated | Self::PeerDeleted | Self::CallOver => StatusCode::CONFLICT,
             Self::InvitationRequired => StatusCode::FORBIDDEN,
             Self::InvitationInvalid => StatusCode::GONE,
             Self::ServerBlocked => StatusCode::FORBIDDEN,
@@ -454,6 +465,7 @@ impl ApiError {
             | Self::TimedOut { .. }
             | Self::WaitingPeriod { .. }
             | Self::RulesNotAccepted
+            | Self::CallUnavailable
             | Self::ChannelFull
             | Self::JoinsPaused
             | Self::DmsPaused => StatusCode::FORBIDDEN,
@@ -580,6 +592,8 @@ impl ApiError {
             Self::TimedOut { .. } => "You have a timeout in this server.",
             Self::WaitingPeriod { .. } => "You can write in this server soon.",
             Self::RulesNotAccepted => "Accept the rules of this server to take part.",
+            Self::CallUnavailable => "The call is not possible right now.",
+            Self::CallOver => "The call is over.",
             Self::ChannelFull => "This channel is full.",
             Self::JoinsPaused => "This server is not accepting new members right now.",
             Self::DmsPaused => "New direct messages are paused right now.",
