@@ -898,7 +898,10 @@ async fn send_message(
     }
     if let MessagingChannel::Server { member, .. } = &access {
         crate::servers::membership::touch(&mut tx, member.server.id, user.id).await?;
-        crate::servers::stats::message(&mut tx, member.server.id, channel_id, user.id).await?;
+        // The statistics count people (GEL-292).
+        if !user.bot {
+            crate::servers::stats::message(&mut tx, member.server.id, channel_id, user.id).await?;
+        }
     }
     let mut message = row.into_message(&user);
     message.attachments = bound;

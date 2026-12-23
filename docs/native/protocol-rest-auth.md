@@ -968,7 +968,7 @@ v0.32 (GEL-288, migration 0152). `GET /api/servers/{id}/stats` (web `getStats`),
 
 - A week runs from Monday to Sunday in UTC; `week` is its Monday, `YYYY-MM-DD`. `weeks` has up to twelve, oldest first, from the week of `since` on; the last one still runs.
 - **Every number is `null` for 1 or 2**, so that it points to nobody; `0` stays `0`. The clients say "weniger als 3".
-- `joins` counts everyone who became a member, but not who created the server. `leaves` also counts members who were removed, banned or pruned, and deleted accounts. `requests` counts requests to join, a new one after a withdrawal again. `active_members` counts each member once a week who wrote a message or joined a voice channel.
+- `joins` counts everyone who became a member, but not who created the server. `leaves` also counts members who were removed, banned or pruned, and deleted accounts. `requests` counts requests to join, a new one after a withdrawal again. `active_members` counts each member once a week who wrote a message or joined a voice channel. Bots (§4.10) count in none of them, nor do their messages in `text_channels`.
 - `takes_requests` is `false` when the server asks nobody for approval and had no request in these weeks; the clients then leave the requests out.
 - `text_channels` and `voice_channels` are the five busiest of the last four weeks, the running one included, by messages and by started minutes, busiest first. A limited channel is there only for a caller who sees it. A channel nobody used is missing.
 - Voice time counts when a person leaves the channel, in that week and once for all their devices; the AFK channel does not count. It is written once a minute and when the server shuts down.
@@ -1158,7 +1158,7 @@ A bot is a member with a token instead of a sign-in (`bot-api.md`). `Member` has
 | `PUT`, `DELETE /api/servers/{id}/bots/{bot_id}/avatar` | raw image as `PUT /api/me/avatar` | `200 Bot` | as `PUT /api/me/avatar` |
 | `DELETE /api/servers/{id}/bots/{bot_id}` | — | `204`; the token and its sockets end, the messages stay under the bot's name | — |
 
-All need `manage_server`, and a bot that holds roles only answers to who outranks it (`403 role_hierarchy`). Roles are set as a member's (§4.2a). A bot cannot be kicked or banned; delete it. A timeout, a nickname and a block work as on a member. A DM, a friend request and a report to or about a bot are refused, and nobody transfers a server to one. Members and people counts elsewhere (directory, invite, operator area) leave bots out. Audit: `server.bot_create`, `server.bot_update` (changes `name` or `picture`), `server.bot_token`, `server.bot_delete`; the target is the bot.
+All need `manage_server`, and a bot that holds roles only answers to who outranks it (`403 role_hierarchy`). Roles are set as a member's (§4.2a). A bot cannot be kicked or banned; delete it. A timeout, a nickname and a block work as on a member. A DM, a friend request and a report to or about a bot are refused, and nobody transfers a server to one. Members and people counts elsewhere (directory, invite, operator area) and the statistics (§4.4b) leave bots out. Audit: `server.bot_create`, `server.bot_update` (changes `name` or `picture`), `server.bot_token`, `server.bot_delete`; the target is the bot.
 
 ---
 

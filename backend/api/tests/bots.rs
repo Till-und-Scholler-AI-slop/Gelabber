@@ -743,6 +743,42 @@ async fn member_counts_leave_bots_out(pool: PgPool) {
     );
 }
 
+/// The owner's statistics (GEL-288) count people: neither a bot nor what it
+/// wrote.
+#[sqlx::test]
+async fn the_statistics_leave_bots_out(pool: PgPool) {
+    let state = common::state(pool);
+    let mut ada = person(&state, "ada@example.com", "Ada").await;
+    let place = place(&mut ada, "Club").await;
+    let mut wetter = bot(&state, &mut ada, &place.server, "Wetter").await;
+    let messages = format!("/api/channels/{}/messages", place.channel);
+    for _ in 0..3 {
+        let body = Some(json!({"content": "Regen"}));
+        wetter
+            .expect(StatusCode::CREATED, Method::POST, &messages, body)
+            .await;
+    }
+
+    let path = format!("/api/servers/{}/stats", place.server);
+    let stats = expect(&mut ada, StatusCode::OK, Method::GET, &path, None).await;
+    let week = &stats["weeks"][0];
+    assert_eq!(week["active_members"], 0, "{stats}");
+    assert_eq!(week["joins"], 0, "{stats}");
+    assert_eq!(stats["text_channels"], json!([]), "{stats}");
+
+    let gone = format!("/api/servers/{}/bots/{}", place.server, wetter.id);
+    expect(
+        &mut ada,
+        StatusCode::NO_CONTENT,
+        Method::DELETE,
+        &gone,
+        None,
+    )
+    .await;
+    let stats = expect(&mut ada, StatusCode::OK, Method::GET, &path, None).await;
+    assert_eq!(stats["weeks"][0]["leaves"], 0, "{stats}");
+}
+
 #[sqlx::test]
 async fn a_bot_has_its_own_message_limit(pool: PgPool) {
     let state = common::state_with(pool, &[("API_RATE_MSG_PER_MIN", "2")]);
