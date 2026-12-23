@@ -1,0 +1,20 @@
+namespace model
+
+fn r(text: str) -> Release { Release.read(text) ?? Release { major: 0, minor: 0, patch: 0 } }
+
+test "a version is three numbers, with or without a v" {
+    assert Release.read("v0.34.1") == .Some(Release { major: 0, minor: 34, patch: 1 })
+    assert Release.read(RELEASE).is_some()
+    for bad in ["", "1.2", "1.2.3.4", "1.2.x", "1.-2.3", "99999999999.1.1"] { assert Release.read(bad).is_none() }
+}
+
+test "the newer version is the one with the larger number, not the longer text" {
+    assert r("0.10.0").is_newer(r("0.9.9")) && r("1.0.0").is_newer(r("0.99.0")) && r("0.9.10").is_newer(r("0.9.9"))
+    assert !r("0.9.9").is_newer(r("0.9.9")) && !r("0.9.8").is_newer(r("0.9.9"))
+}
+
+test "neighbouring minor versions fit, and beyond that the older side is named" {
+    assert fit(r("0.34.0"), r("0.35.9")) is .Good && fit(r("0.35.0"), r("0.34.0")) is .Good
+    assert fit(r("0.33.9"), r("0.35.0")) is .AppOld && fit(r("0.36.0"), r("0.34.7")) is .ServerOld
+    assert fit(r("0.99.0"), r("1.0.0")) is .AppOld && fit(r("1.0.0"), r("0.99.0")) is .ServerOld
+}
