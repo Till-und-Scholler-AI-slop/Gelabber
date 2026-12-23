@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="de">
+<title>Gelabber am Telefon: #allgemein</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="icons.css"><link rel="stylesheet" href="parts.css">
+<style>
+  .phone { height: 100%; display: flex; flex-direction: column; }
+  .phone .header { padding: 0 var(--s2); gap: var(--s1); }
+  .mini { display: flex; align-items: center; gap: var(--s3); height: 48px; padding: 0 var(--s2) 0 var(--s5); border-top: 1px solid var(--lr-line); flex: none; }
+  .mini .i-signal { color: var(--lr-success-text); }
+  .phone .msg { padding-left: var(--s4); padding-right: var(--s4); column-gap: var(--s4); }
+  .phone .composer { margin: 0 var(--s3); } .phone .typing { padding-left: var(--s5); }
+</style>
+<div class="phone">
+  <header class="header">
+    <span class="btn bare icon lg"><i class="i i-back"></i></span>
+    <i class="i i-hash muted"></i><b class="head cut grow">allgemein</b>
+    <span class="btn bare icon lg"><i class="i i-search"></i></span>
+    <span class="btn bare icon lg"><i class="i i-inbox"></i></span>
+    <span class="btn bare icon lg"><i class="i i-users"></i></span>
+  </header>
+  <div class="notice live"><i class="i sm i-live"></i><span class="grow"><b>Jonas</b> ist live in Sofa</span><span class="btn quiet">Zuschauen</span></div>
+  <div class="feed">
+    <div class="day">Heute</div>
+    <article class="msg"><span data-av="tom:s40"></span><div class="who"><b>Tom</b><time>19:53</time></div>
+      <p class="text">Spiel! Ich hätte Lust auf <i>Brettspiele</i> oder etwas Kooperatives.</p>
+      <div class="reactions"><span class="react mine" style="height:32px;border-radius:16px"><span class="e">👍</span>3</span><span class="react" style="height:32px;border-radius:16px"><span class="e">🎲</span>1</span></div></article>
+    <div class="day new">Neu</div>
+    <article class="msg mention"><span data-av="jonas:s40"></span>
+      <div class="replyto"><i class="i sm i-reply"></i><span data-av="mira:s16"></span><b>Mira</b><span class="cut">Ich bin dabei. Film oder Spiel?</span></div>
+      <div class="who"><b>Jonas</b><time>19:55</time></div>
+      <p class="text">Klar. <span class="at">@Lena</span>, bringst du die Karten mit? Ich zeige gleich im Sofa, wie weit die Punkteliste ist.</p></article>
+    <article class="msg"><span data-av="ada:s40"></span><div class="who"><b>Ada</b><time>19:56</time></div>
+      <p class="text">Die Regeln habe ich schon herausgesucht:</p>
+      <div class="quote"><div>Die jüngste Person fängt an.<br>Wer zuerst zehn Punkte hat, gewinnt.</div></div></article>
+    <article class="msg joined"><p class="text">Und hier die Liste vom letzten Mal.</p>
+      <div class="filecard"><i class="i lg i-file muted"></i><span class="grow" style="min-width:0"><b class="cut">punkte-dezember.pdf</b><span class="small muted">184 KB</span></span><span class="btn bare icon lg"><i class="i i-download"></i></span></div></article>
+    <article class="msg"><span data-av="tom:s40"></span><div class="who"><b>Tom</b><time>19:58</time></div>
+      <p class="text">Perfekt, dann treffen wir uns um <code>20:00</code> im Sofa.</p></article>
+  </div>
+  <div class="composer"><div class="line"><span class="btn bare icon lg"><i class="i i-plus"></i></span><span class="ph" style="font-size:16px">Nachricht an #allgemein</span><span class="btn bare icon lg"><i class="i i-smile"></i></span></div></div>
+  <div class="typing"><b>Mira</b> schreibt…</div>
+  <div class="mini on-panel"><i class="i i-signal"></i><span class="grow cut"><b>Sofa</b> <span class="muted num">· 42:07</span></span><span class="btn bare icon lg"><i class="i i-mic"></i></span><span class="btn danger icon lg" style="height:36px"><i class="i i-leave"></i></span></div>
+</div>
+<script src="frame.js"></script>

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="de">
+<title>Gelabber: Wohnzimmer, Rollen</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="icons.css"><link rel="stylesheet" href="parts.css">
+<style>
+  .roles { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s7); max-width: 880px; margin-top: var(--s6); }
+  .roles .list { padding: 0; align-content: start; }
+  .swatch { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .editor { display: grid; gap: var(--s5); align-content: start; }
+  .editor .tabs { padding: 0; }
+</style>
+<div class="frame">
+  <div data-fill="rail:wo"></div>
+  <div data-fill="settings:Wohnzimmer:Rollen"></div>
+  <main class="page tall span">
+    <div class="settings">
+      <div style="display:flex;align-items:center;max-width:880px"><h1 class="title grow">Rollen</h1><span class="btn main"><i class="i i-plus"></i>Rolle erstellen</span></div>
+      <p class="muted" style="margin-top:var(--s2)">Die Reihenfolge ist der Rang. Wer weiter oben steht, verwaltet die Rollen darunter.</p>
+      <div class="roles">
+        <ul class="list">
+          <li class="row"><span class="swatch" style="background:#e5625e"></span><span class="cut grow">Inhaberin</span><span class="small num">1</span></li>
+          <li class="row current"><span class="swatch" style="background:#6f9ad0"></span><span class="cut grow">Moderation</span><span class="small num">3</span></li>
+          <li class="row hovered"><span class="swatch" style="background:#7fae7b"></span><span class="cut grow">Spielleitung</span><span class="small num">2</span><span class="btn bare icon sm" style="margin-right:-4px"><i class="i sm i-more"></i></span></li>
+          <li class="row"><span class="swatch" style="background:#c98a5a"></span><span class="cut grow">Musik</span><span class="small num">4</span></li>
+          <li class="row"><span class="swatch" style="background:var(--lr-offline)"></span><span class="cut grow">Alle Mitglieder</span><span class="small num">12</span></li>
+        </ul>
+        <div class="editor">
+          <div class="field"><label>Name</label><span class="input">Moderation</span></div>
+          <div class="tabs"><span class="tab">Anzeige</span><span class="tab current">Rechte</span><span class="tab">Mitglieder <span class="small">3</span></span><span class="tab">Sichtbarkeit</span></div>
+          <div>
+            <div class="caps" style="padding:var(--s3) 0 var(--s2)">Mitglieder</div>
+            <div class="setrow"><span class="two"><b>Mitglieder moderieren</b><span>Entfernen, sperren und eine Auszeit geben.</span></span><span class="switch on"></span></div>
+            <div class="setrow"><span class="two"><b>Einladungen erstellen</b><span>Einladungslinks anlegen und die eigenen sehen.</span></span><span class="small" style="color:var(--lr-success-text)">Gespeichert</span><span class="switch on"></span></div>
+            <div class="setrow"><span class="two"><b style="color:var(--lr-disabled)">Server verwalten</b><span>Dieses Recht hast du selbst nicht, darum kannst du es nicht vergeben.</span></span><span class="switch" style="opacity:.5"></span></div>
+            <div class="caps" style="padding:var(--s5) 0 var(--s2)">Text</div>
+            <div class="setrow"><span class="two"><b>Nachrichten löschen</b><span>Nachrichten anderer in den Kanälen des Servers entfernen.</span></span><span class="switch on"></span></div>
+            <div class="setrow"><span class="two"><b>@everyone und @here</b><span>Alle auf einmal erwähnen und benachrichtigen.</span></span><span class="switch"></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="savebar" style="max-width:880px"><span class="grow">Ungespeicherte Änderungen: Name</span><span class="btn quiet">Zurücksetzen</span><span class="btn main">Speichern</span></div>
+  </main>
+  <div data-fill="user:Online"></div>
+</div>
+<script>window.sections = [
+  ["Server", [["home", "Allgemein"], ["user", "Mein Profil hier"], ["smile", "Emoji"]]],
+  ["Mitglieder", [["shield", "Rollen"], ["users", "Mitglieder"], ["link", "Einladungen"], ["inbox", "Anfragen"], ["lock", "Sperren"]]],
+  ["Sicherheit", [["check", "Regeln und Schutz"], ["alert", "Meldungen"], ["list", "Protokoll"]]],
+  ["Mehr", [["compass", "Entdecken"], ["signal", "Zahlen"], ["bot", "Bots und Webhooks"], ["trash", "Gefahrenzone"]]]];</script>
+<script src="frame.js"></script>

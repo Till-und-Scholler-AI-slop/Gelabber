@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="de">
+<title>Gelabber: Einstellungen, Audio</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="icons.css"><link rel="stylesheet" href="parts.css">
+<div class="frame">
+  <div data-fill="rail:wo"></div>
+  <div data-fill="settings:Einstellungen:Audio"></div>
+  <main class="page tall span">
+    <div class="settings"><div class="col">
+      <h1 class="title">Audio</h1>
+      <section class="set-group">
+        <header><h2 class="head">Geräte <span class="small muted" style="font-weight:400">· Nur dieses Gerät</span></h2><p>Was du hier wählst, gilt sofort, auch in einem laufenden Anruf.</p></header>
+        <div class="field"><label>Mikrofon</label><span class="input"><span class="grow cut">Studio-Mikrofon (USB)</span><i class="i sm i-down muted"></i></span></div>
+        <div style="display:flex;align-items:center;gap:var(--s4)"><span class="meter"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn quiet">Mikrofon testen</span></div>
+        <div class="field"><label>Ausgabe</label><span class="input"><span class="grow cut">Kopfhörer (Standard des Systems)</span><i class="i sm i-down muted"></i></span></div>
+      </section>
+      <section class="set-group">
+        <header><h2 class="head">Eingabe und Lautstärke</h2></header>
+        <div>
+          <div class="setrow"><span class="radio on"></span><span class="two"><b>Sprachaktivierung</b><span>Das Mikrofon sendet, sobald du sprichst.</span></span></div>
+          <div class="setrow"><span class="radio"></span><span class="two"><b>Push-to-Talk</b><span>Das Mikrofon sendet nur, solange du eine Taste hältst.</span></span></div>
+          <div class="setrow"><span class="two"><b>Empfindlichkeit automatisch</b><span>Die Schwelle folgt den Geräuschen im Raum.</span></span><span class="small" style="color:var(--lr-success-text)">Gespeichert</span><span class="switch on"></span></div>
+          <div class="setrow"><span class="two" style="flex:0 0 200px"><b>Stimmen</b></span><span class="slider" style="--v:50%"><i></i><b></b></span><span class="num" style="width:48px;text-align:right">100 %</span></div>
+          <div class="setrow"><span class="two" style="flex:0 0 200px"><b>Lives</b></span><span class="slider" style="--v:40%"><i></i><b></b></span><span class="num" style="width:48px;text-align:right">80 %</span></div>
+        </div>
+      </section>
+      <section class="set-group">
+        <div>
+          <div class="setrow"><span class="two"><b>Störgeräusche</b><span>Standardfilter, Echo wird entfernt</span></span><i class="i i-right muted"></i></div>
+          <div class="setrow"><span class="two"><b>Lives und andere Programme</b><span>Lives werden leiser, wenn jemand spricht</span></span><i class="i i-right muted"></i></div>
+          <div class="setrow"><span class="two"><b>Klänge</b><span>Beitritt, Stummschalten, Live</span></span><i class="i i-right muted"></i></div>
+          <div class="setrow"><span class="two"><b>Verbindung</b><span>Sparmodus aus</span></span><i class="i i-right muted"></i></div>
+        </div>
+      </section>
+    </div></div>
+  </main>
+  <div data-fill="user:Online"></div>
+</div>
+<script>window.sections = [
+  ["Konto", [["user", "Profil"], ["shield", "Sicherheit"], ["lock", "Privatsphäre"], ["bell", "Benachrichtigungen"]]],
+  ["App", [["contrast", "Darstellung"], ["image", "Themes"], ["globe", "Sprache und Zeit"], ["sliders", "Audio"], ["video", "Video"], ["keyboard", "Tasten"], ["screen", "App"], ["settings", "Erweitert"]]],
+  ["Gelabber", [["message", "Feedback"], ["info", "Über"]]]];</script>
+<script src="frame.js"></script>
