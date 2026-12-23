@@ -1,0 +1,26 @@
+/// How fast something may flow through one connection. In contrast to `World.limit` nothing is refused:
+/// what comes too fast waits, or is left out when it is worth nothing later.
+namespace srv.live
+
+/// `burst` at once, and then `per_minute`; 0 for no limit.
+@derive(Copy, Eq, Show)
+pub struct Pace { per_minute: i64, burst: i64 }
+
+/// One flow. It keeps only the time at which the next piece would be due if all came evenly.
+@derive(Copy, Eq, Show)
+pub struct Flow { priv due_us: i64 = 0 }
+
+pub fn Flow.new() -> Flow { Flow {} }
+
+/// 0 if the piece may pass now, and it is counted. Otherwise the milliseconds to wait, and nothing changed.
+pub fn Flow.pass(mut f: Flow, p: Pace) -> u64 needs { std.sys.Clock } {
+    if p.per_minute <= 0 { return 0 }
+    let now = std.time.wall_ns() / 1000
+    let step = 60_000_000 / p.per_minute
+    // A clock that was set back must not stop anybody for longer than the burst.
+    let due = std.num.min(std.num.max(f.due_us, now), now + step * p.burst)
+    let early = due - now - step * (p.burst - 1)
+    if early > 0 { return ((early + 999) / 1000).to_u64() }
+    f.due_us = due + step
+    0
+}

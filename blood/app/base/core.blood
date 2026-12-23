@@ -370,6 +370,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             }
         }
         .Notify(_) => {}
+        .Contact(_) | .Operator(_) => {}
     }
 }
 

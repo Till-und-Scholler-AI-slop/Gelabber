@@ -2,9 +2,13 @@
 /// for the system, and their news into messages.
 namespace host.window
 
-/// What stays between two starts. `token` is the session.
+/// A session that the system's password store did not take.
 @derive(Eq, Show, std.Json)
-pub struct Kept { address: str = "", token: str = "", saved: Vec<app.base.Saved> = [] }
+pub struct Login { address: str, token: str }
+
+/// What stays between two starts.
+@derive(Eq, Show, std.Json)
+pub struct Kept { address: str = "", saved: Vec<app.base.Saved> = [], logins: Vec<Login> = [], place: Option<host.system.Place> = .None }
 
 /// What only the system around the window can do.
 @derive(Eq, Show)
@@ -14,7 +18,14 @@ pub enum Task {
     Paste { id: u32 }
     Browse { href: str }
     Choose { id: u32 }
-    Reveal { path: str }
+    /// There is a new session, or none any more.
+    Session
+    /// Asks where the loaded file should stay.
+    Save { path: str }
+    Show { path: str }
+    Call(host.system.Call)
+    /// The installer lies there.
+    Install { path: str }
     Order(app.base.DeskOrder)
 }
 
@@ -26,17 +37,18 @@ pub struct Client {
     pub desk: host.desk.Desk
     at: host.net.Place
     pub kept: Kept
+    /// The session. Empty when nobody is signed in.
+    pub token: str
     pub title: str = ""
     /// The window exists and the client knows its size.
     shown: bool = false
-    /// The window is the one the person uses.
-    pub front: bool = true
     pub alarms: Vec<Alarm> = []
     /// The window sends them on after each turn.
     pub orders: Vec<host.net.Order> = []
     pub line: Vec<host.net.LineOrder> = []
     pub tasks: Vec<Task> = []
-    downloads: str
+    /// Loaded files lie here, and only this person can read them.
+    loaded: str
     /// Counts the live connections. News of an older one is dropped.
     turn: u64 = 0
     /// Where the files lie that wait to be sent, by the name the client knows them under.
@@ -44,16 +56,20 @@ pub struct Client {
     named: u64 = 0
     /// Pictures that were asked for, and those that came, before they are brought to their size.
     asked: Set<str> = Set.new()
+    /// The program can put a new version in its own place.
+    pub installs: bool = false
+    /// The newest version there is.
+    offer: Option<host.system.Offer> = .None
     pub pictures: Map<str, image.Image> = Map.new()
 }
 
 /// Large pictures in memory; a picture that is needed in another size later is loaded again.
 const PICTURES_MOST: u64 = 24
 
-pub fn Client.new(at: host.net.Place, move kept: Kept, move b: app.base.Begin, h: f32, downloads: str) -> Client {
+pub fn Client.new(at: host.net.Place, move kept: Kept, token: str, move b: app.base.Begin, h: f32, loaded: str) -> Client {
     b.saved = kept.saved.clone()
     let (w, dark) = (b.width.to_f32(), b.dark)
-    Client { app: app.shell.App.begin(b), desk: host.desk.Desk.new(w, h, dark), at: at.clone(), kept: move kept, downloads: downloads.clone() }
+    Client { app: app.shell.App.begin(b), desk: host.desk.Desk.new(w, h, dark), at: at.clone(), kept: move kept, token: token.clone(), loaded: loaded.clone() }
 }
 
 /// A message of the window. `now` is the time of day in milliseconds.
@@ -82,8 +98,8 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
         }
         .Answer { tag, status, body, token } => {
             if move token is .Some(t) {
-                c.kept.token = move t
-                c.tasks.push(.Keep)
+                c.token = move t
+                c.tasks.push(.Session)
             }
             c.app.input(now, .Http { tag: move tag, status, body: move body })
         }
@@ -93,7 +109,25 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
                 c.pictures.insert(move href, move p)
             }
         }
-        .Downloaded { path } => if move path is .Some(p) { c.tasks.push(.Reveal { path: move p }) } else { c.app.say(lang.messages.NOT_DOWNLOADED) }
+        .Downloaded { path, goal } => {
+            let .Some(p) = move path else {
+                c.app.say(lang.messages.NOT_DOWNLOADED)
+                return
+            }
+            // The name that counts is the one the server gave the file.
+            if goal is .Open && host.system.may_open(p) { c.tasks.push(.Show { path: move p }) } else { c.tasks.push(.Save { path: move p }) }
+        }
+        .Called(call) => c.tasks.push(.Call(move call))
+        .Newest(o) => {
+            c.app.input(now, .Desk(.Update(.Newest { version: o.version.clone(), page: o.page.clone(), installs: c.installs && o.package.is_some() })))
+            c.offer = .Some(move o)
+        }
+        .Loading { percent } => c.app.input(now, .Desk(.Update(.Loaded { percent })))
+        .Installer { path } => {
+            c.app.input(now, .Desk(.Update(.Restarting)))
+            c.tasks.push(.Install { path: move path })
+        }
+        .NoUpdate { why, detail } => c.app.input(now, .Desk(.Update(.Failed { why, detail: move detail })))
     }
 }
 
@@ -101,10 +135,8 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
 pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
     while true {
         c.desk.after(mut c.app, now)
-        // First where the conversation stands: a window that comes back scrolled up has read nothing.
         let newest = c.desk.spot is .End
         if newest != c.app.s.core.newest { c.app.input(now, .Newest { newest }) }
-        if c.front != c.app.s.core.front { c.app.input(now, .Front { front: c.front }) }
         let fx = c.app.effects()
         if fx.is_empty() { break }
         for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f) } }
@@ -118,11 +150,11 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
             .Paste { id } => c.tasks.push(.Paste { id })
             .Files { id } => c.tasks.push(.Choose { id })
             // Files of our server need the session, which the browser does not have.
-            .Browse { href } => if href.starts_with("/") { c.orders.push(.Download { href: move href, token: c.kept.token.clone(), folder: c.downloads.clone() }) } else { c.tasks.push(.Browse { href: move href }) }
+            .Browse { href } => if href.starts_with("/") { c.fetch(move href, .Save) } else { c.tasks.push(.Browse { href: move href }) }
         }
     }
     for n in c.desk.needs(c.app.screen.root) {
-        if !c.pictures.contains(n.href) && c.asked.insert(n.href.clone()) { c.orders.push(.Picture { href: n.href.clone(), token: c.kept.token.clone() }) }
+        if !c.pictures.contains(n.href) && c.asked.insert(n.href.clone()) { c.orders.push(.Picture { href: n.href.clone(), token: c.token.clone() }) }
     }
 }
 
@@ -130,20 +162,20 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
     match move f {
         .Open => {
             c.turn += 1
-            c.line.push(.Open { turn: c.turn, token: c.kept.token.clone() })
+            c.line.push(.Open { turn: c.turn, token: c.token.clone() })
         }
         .Say { text } => c.line.push(.Say { text: move text })
         .Hang => {
             c.turn += 1
             c.line.push(.Hang)
         }
-        .Http { tag, method, path, body } => c.orders.push(.Ask { tag: move tag, method: move method, path: move path, token: c.kept.token.clone(), body: move body })
+        .Http { tag, method, path, body } => c.orders.push(.Ask { tag: move tag, method: move method, path: move path, token: c.token.clone(), body: move body })
         .After { tag, ms } => {
             c.alarms.retain { a => a.tag != tag }
             c.alarms.push(Alarm { tag: move tag, ms })
         }
         .Upload { tag, file, path } => {
-            if c.files.lookup(file) is .Some(from) { c.orders.push(.Upload { tag: move tag, from, path: move path, token: c.kept.token.clone() }) }
+            if c.files.lookup(file) is .Some(from) { c.orders.push(.Upload { tag: move tag, from, path: move path, token: c.token.clone() }) }
         }
         .Forget { file } => { let _ = c.files.remove(file) }
         .Save { key, value } => {
@@ -160,6 +192,13 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
     }
 }
 
+pub fn Client.fetch(mut c: Client, move href: str, goal: host.net.Goal) { c.orders.push(.Download { href: move href, token: c.token.clone(), folder: c.loaded.clone(), goal }) }
+
+/// Loads the installer of the newest version.
+pub fn Client.load_update(mut c: Client) {
+    if c.offer is .Some(o) { c.orders.push(.Installer { offer: o.clone(), folder: c.loaded.clone() }) }
+}
+
 /// Starts the alarms that are new.
 pub fn Client.wind(mut c: Client, clock: i64) { for i in 0..c.alarms.len() { if c.alarms[i].at == 0 { c.alarms[i].at = clock + c.alarms[i].ms } } }
 
@@ -172,8 +211,7 @@ pub fn Client.picked(mut c: Client, id: u32, files: Vec<Chosen>) -> host.desk.Ms
         c.named += 1
         let file = "f${c.named}"
         c.files.insert(file.clone(), f.path.clone())
-        let parts = f.path.split("/")
-        list.push(app.base.Picked { file, name: parts[parts.len() - 1].clone(), size: f.size, mime: host.net.kind_of(f.path) })
+        list.push(app.base.Picked { file, name: host.system.last_part(f.path), size: f.size, mime: host.net.kind_of(f.path) })
     }
     .Files { id, json: std.json.encode<Vec<app.base.Picked>>(list) }
 }

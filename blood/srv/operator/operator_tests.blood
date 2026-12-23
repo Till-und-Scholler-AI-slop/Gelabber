@@ -1,0 +1,149 @@
+namespace srv.operator
+
+/// Runs a command as the server does: all of it or nothing.
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Operator.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let got = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+    let .Yes(reply) = got else { fail .Broken }
+    reply.clone()
+}
+
+/// Till runs the server. All three have an account.
+priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    let s = srv.live.Stage.open([srv.accounts.tables(), srv.messages.tables(), srv.contact.tables(), tables()])?
+    for who in [s.till.clone(), s.rafi.clone(), s.eva.clone()] {
+        let .Some(u) = s.world.people.get_cloned(who.user) else { assert false }
+        let _ = sql"INSERT INTO accounts(user, email, password, language) VALUES(${u.id}, ${"${u.name}@example.org"}, 'x', 'de')".exec()?
+    }
+    s.world.settings.operators = ["till@example.org"].to_vec()
+    s
+}
+
+@derive(sql.Row)
+priv struct Audited { address: str, act: str, target: i64, detail: str }
+
+priv fn audited() -> Vec<Audited> needs { sql.Db } fails { sql.Error } { sql"SELECT address, act, target, detail FROM audit ORDER BY id".query_as<Audited>()? }
+
+test "OPS-001 OPS-255 only accounts with an address on the list use the operator area, and nobody else learns that it is there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        assert ask(mut s, till, .Overview)? is .Operator(.Overview(_))
+        assert start(s.world, till)? is .Some(_)
+        for who in [s.rafi.clone(), s.eva.clone()] {
+            assert (try ask(mut s, who, .Overview)) is .Err(.Missing)
+            assert (try ask(mut s, who, .Set { values: [] })) is .Err(.Missing)
+            assert start(s.world, who)? is .None
+        }
+        s.world.settings.operators = []
+        assert (try ask(mut s, till, .Overview)) is .Err(.Missing)
+    }
+}
+
+test "what an operator does is written down with time, address, act and target" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.user
+        let _ = ask(mut s, till, .Overview)?
+        let _ = ask(mut s, till, .Write { to: rafi, text: "Hello" })?
+        // Neither a refused act nor somebody else's try leaves a trace.
+        assert (try ask(mut s, till, .Write { to: rafi, text: " " })) is .Err(.Bad { field: .Text, why: .Empty })
+        assert (try ask(mut s, s.rafi.clone(), .DropNotice)) is .Err(.Missing)
+        let all = audited()?
+        assert all.len() == 2 && all[0].act == "usage.read" && all[0].address == "till@example.org"
+        assert all[1].act == "accounts.message" && all[1].target == rafi.n && all[1].detail == ""
+        assert s.world.take_notes().any({ n => n.contains("accounts.message") && !n.contains("till@") })
+    }
+}
+
+priv fn post(mut s: srv.live.Stage, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id: model.Id<model.Message> = s.world.new_id()
+    let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${s.till.user}, 'x', 0, ${id.n})".exec()?
+}
+
+test "the overview counts accounts, servers, messages, files and connections" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        let s = stage()?
+        let direct: model.Id<model.Room> = s.world.new_id()
+        s.world.put_room(model.Room { id: direct, kind: .Direct, name: "" })?
+        let text = s.text
+        post(mut s, text)?
+        post(mut s, direct)?
+        std.sys.Clock.Test.advance(std.time.nanos(2 * 86_400_000_000_000))
+        post(mut s, text)?
+        let file: model.Id<model.File> = s.world.new_id()
+        let _ = sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms, room, message) VALUES($file, 1, 'a', 'b', 700, 1, 1, 1, 0, 1, 1)".exec()?
+        let _ = sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms) VALUES(1, ${s.till.user}, 'a', 0, 0), (2, ${s.till.user}, 'b', 0, 0)".exec()?
+        let .Operator(.Overview(o)) = ask(mut s, s.till.clone(), .Overview)? else { assert false }
+        assert o.accounts == model.Operator.Accounts { all: 3, week: 3, month: 3, signed_in: 1 }
+        assert o.servers.all == 1 && o.connections == 3
+        assert o.messages == model.Operator.Messages { day: 1, week: 2, direct_week: 1 }
+        assert o.files == model.Operator.Files { count: 1, bytes: 700, today: 700 }
+        std.sys.Clock.Test.advance(std.time.nanos(8 * 86_400_000_000_000))
+        let .Operator(.Overview(later)) = ask(mut s, s.till.clone(), .Overview)? else { assert false }
+        assert later.accounts == model.Operator.Accounts { all: 3, week: 0, month: 3, signed_in: 1 }
+        assert later.messages == model.Operator.Messages {} && later.files.today == 0
+    }
+}
+
+test "the overview warns about what was set up badly" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let .Operator(.Overview(o)) = ask(mut s, s.till.clone(), .Overview)? else { assert false }
+        assert o.warnings == [model.Operator.Warning.NoMail]
+        s.world.settings.mail = .Some(.Folder { path: "/mail" })
+        s.world.proxy_silent = true
+        let .Operator(.Overview(p)) = ask(mut s, s.till.clone(), .Overview)? else { assert false }
+        assert p.warnings == [model.Operator.Warning.ProxySilent]
+    }
+}
+
+test "a notice reaches everybody in both languages, a new one replaces it, and it can be taken down" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let notice = model.Notice { id: model.Id<model.Notice> { n: 0 }, kind: .Maintenance, german: " Neustart ", english: "Restart", starts_ms: .Some(1000), ends_ms: .Some(5000) }
+        let _ = ask(mut s, till, .PutNotice(notice.clone()))?
+        for who in [s.rafi.clone(), s.eva.clone()] {
+            let got = s.heard(who)?
+            assert got.len() == 1 && got[0] is .Contact(.Notice(.Some(n))) && n.german == "Neustart" && n.id.n > 0
+        }
+        let _ = ask(mut s, till, .PutNotice(model.Notice { kind: .Outage, ends_ms: .None, starts_ms: .None, ..notice.clone() }))?
+        assert srv.contact.start(s.world, s.eva)?.notice is .Some(n) && n.kind is .Outage
+        let _ = s.heard(s.eva.clone())?
+        for wrong in [model.Notice { german: "", ..notice.clone() }, model.Notice { english: "x".repeat(501), ..notice.clone() }, model.Notice { ends_ms: .Some(1000), ..notice.clone() }, model.Notice { starts_ms: .None, ends_ms: .Some(0), ..notice.clone() }] {
+            assert (try ask(mut s, till, .PutNotice(wrong.clone()))) is .Err(.Bad { .. })
+        }
+        let _ = ask(mut s, till, .DropNotice)?
+        assert s.heard(s.eva.clone())? == [model.Event.Contact(.Notice(.None))]
+        assert srv.contact.start(s.world, s.eva)?.notice is .None
+    }
+}
+
+priv fn set_one(mut s: srv.live.Stage, of: model.Setting, value: str) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let till = s.till.clone()
+    ask(mut s, till, .Set { values: [model.Setting.Value { of, value: value.clone() }] })?
+}
+
+test "a changed setting holds at once and after a restart, and a wrong one changes nothing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        assert s.world.number(.ChangesPerMinute) == 180
+        let .Operator(.Settings { values, .. }) = set_one(mut s, .ChangesPerMinute, " 90 ")? else { assert false }
+        assert values.any({ v => v.of is .ChangesPerMinute && v.value == "90" })
+        assert srv.live.World.open(srv.live.Settings {})?.number(.ChangesPerMinute) == 90
+        let two = [model.Setting.Value { of: .ChangesPerMinute, value: "20" }, model.Setting.Value { of: .FramesBurst, value: "0" }].to_vec()
+        assert (try ask(mut s, till, .Set { values: two })) is .Err(.Bad { field: .Setting(.FramesBurst), why: .Short })
+        assert s.world.number(.ChangesPerMinute) == 90
+        let _ = set_one(mut s, .ChangesPerMinute, "")?
+        assert s.world.number(.ChangesPerMinute) == 180
+        assert audited()?.len() == 2 && audited()?[0].detail == "\"ChangesPerMinute\": \"180\" -> \"90\""
+    }
+}
