@@ -306,6 +306,30 @@ async fn a_version_1_client_keeps_what_it_cannot_see(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn the_high_contrast_themes_reach_every_client(pool: PgPool) {
+    let mut a = account(pool, "themes-contrast@example.com").await;
+    let (light, dark) = ("high-contrast-light", "high-contrast-dark");
+    for (revision, active, shown) in [(0, dark, "dark"), (1, light, "light")] {
+        let doc = full(revision, active, light, dark, json!([]));
+        let res = a.send(Method::PUT, V2, Some(doc)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["active"], active);
+        // A version 1 client knows neither: it shows Gelabber's own theme
+        // of the same mode, and may not send the id itself.
+        let mut old = a.send(Method::GET, "/api/me/themes", None).await.body;
+        assert_eq!(old["active"], shown);
+        old["active"] = json!(active);
+        let res = a.send(Method::PUT, "/api/me/themes", Some(old)).await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    }
+    // What it saves without picking a theme keeps the one it could not name.
+    let old = a.send(Method::GET, "/api/me/themes", None).await.body;
+    let res = a.send(Method::PUT, "/api/me/themes", Some(old)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(a.send(Method::GET, V2, None).await.body["active"], light);
+}
+
+#[sqlx::test]
 async fn only_the_own_devices_hear_of_a_theme_change(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
