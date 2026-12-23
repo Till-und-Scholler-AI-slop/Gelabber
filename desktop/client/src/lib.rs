@@ -114,6 +114,16 @@ struct Recovery {
     retry: u64,
 }
 
+/// The changes of one [`commands::AccountChoice`]: only the newest speaks for
+/// the account.
+#[derive(Default)]
+struct ChoiceChanges {
+    newest: AtomicU64,
+    /// What the server confirmed for an older change while a newer one was
+    /// still on its way, with the account's epoch.
+    meanwhile: Mutex<Option<(u64, String)>>,
+}
+
 struct Inner {
     /// `Option` so `Drop` can shut it down from any thread, even a worker.
     runtime: Option<tokio::runtime::Runtime>,
@@ -145,11 +155,8 @@ struct Inner {
     /// already replaced are dropped.
     gateway_generation: AtomicU64,
     event_tap: RwLock<Option<EventTap>>,
-    /// Counts language changes: only the newest speaks for the account.
-    locale_change: AtomicU64,
-    /// What the server confirmed for an older change while a newer one was
-    /// still on its way, with the account's epoch.
-    locale_meanwhile: Mutex<Option<(u64, String)>>,
+    locale_changes: ChoiceChanges,
+    time_format_changes: ChoiceChanges,
     /// Counts stars set or taken (GEL-351): only the newest one's list is
     /// the whole truth.
     star_change: AtomicU64,
@@ -227,8 +234,8 @@ impl Client {
                 detail_refresh: Mutex::new(Default::default()),
                 gateway_generation: AtomicU64::new(0),
                 event_tap: RwLock::new(None),
-                locale_change: AtomicU64::new(0),
-                locale_meanwhile: Mutex::new(None),
+                locale_changes: ChoiceChanges::default(),
+                time_format_changes: ChoiceChanges::default(),
                 star_change: AtomicU64::new(0),
                 display_change: AtomicU64::new(0),
                 display_save: AtomicU64::new(0),
@@ -400,8 +407,12 @@ impl Client {
     /// success the session user carries the language.
     pub fn set_locale_blocking(&self, locale: &str) -> Result<(), ApiError> {
         let http = self.inner.http.clone();
-        let saved = self.block_on(async move { http.set_locale(locale).await })?;
-        self.write(|s| commands::record_locale(s, saved.locale));
+        let choice = commands::AccountChoice::Locale;
+        let change = choice.body(locale.to_owned());
+        let saved = self.block_on(async move { http.set_locale(&change).await })?;
+        if let Some(saved) = choice.of(saved) {
+            self.write(|s| choice.record(s, saved));
+        }
         Ok(())
     }
 

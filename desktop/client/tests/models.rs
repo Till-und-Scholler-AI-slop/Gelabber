@@ -77,8 +77,13 @@ fn auth_and_account() {
     let user: User = serde_json::from_value(english.clone()).unwrap();
     assert_eq!(user.locale, "en");
     assert_eq!(serde_json::to_value(&user).unwrap(), english);
+    assert_eq!(user.time_format, None, "a v0.31 server sends none");
+    english["time_format"] = "h12".into();
+    let user: User = serde_json::from_value(english.clone()).unwrap();
+    assert_eq!(user.time_format.as_deref(), Some("h12"));
+    assert_eq!(serde_json::to_value(&user).unwrap(), english);
     let saved: LocaleBody = serde_json::from_value(serde_json::json!({"locale": "en"})).unwrap();
-    assert_eq!(saved.locale, "en");
+    assert_eq!(saved.locale.as_deref(), Some("en"));
     let profile: PublicProfile = round_trip("user_profile");
     assert_eq!(profile.name, "Jonas");
     let mut named = fixture("me");
@@ -609,6 +614,8 @@ fn gateway_frames() {
     assert_eq!(locale, ServerFrame::Locale { l: "en".into() });
     let display: ServerFrame = serde_json::from_str(r#"{"op":"ds"}"#).unwrap();
     assert_eq!(display, ServerFrame::DisplaySettings);
+    let clock: ServerFrame = serde_json::from_str(r#"{"op":"tf","f":"h12"}"#).unwrap();
+    assert_eq!(clock, ServerFrame::TimeFormat { f: "h12".into() });
 }
 
 #[test]

@@ -33,6 +33,7 @@ import { MessagePane } from "../components/MessagePane.tsx";
 import { clearToasts } from "../components/toasts.ts";
 import { Toasts } from "../components/Toasts.tsx";
 import { UserPanel } from "../components/UserPanel.tsx";
+import { setTimeFormat } from "../i18n/locale.ts";
 import { localDateTime } from "../lib/localDateTime.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { Message } from "../messages/types.ts";
@@ -180,6 +181,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setTimeFormat("auto");
   closeBookmarkDialogs();
   clearToasts();
   useSession.setState({ status: "unknown", user: null });
@@ -258,7 +260,7 @@ describe("a message's menu", () => {
     await open();
     await menuOf("Wer kommt mit?");
     await entry("Erinnern…").click();
-    for (const name of ["In 30 Minuten", "In 1 Stunde", "Morgen um 9:00"])
+    for (const name of ["In 30 Minuten", "In 1 Stunde", "Morgen um 09:00"])
       await expect
         .element(question().getByRole("button", { name }))
         .toBeVisible();
@@ -282,6 +284,16 @@ describe("a message's menu", () => {
     expect(changes.map(({ method }) => method)).toEqual(["PUT", "PATCH"]);
   });
 
+  it("names the reminder's times on the account's 12-hour clock", async () => {
+    setTimeFormat("h12");
+    await open();
+    await menuOf("Wer kommt mit?");
+    await entry("Erinnern…").click();
+    await expect
+      .element(question().getByRole("button", { name: "Morgen um 9:00 AM" }))
+      .toBeVisible();
+  });
+
   it("says at the limit to remove some first, and keeps the question open", async () => {
     const full =
       "Du kannst bis zu 500 Nachrichten speichern. Entferne zuerst einige.";
@@ -289,9 +301,7 @@ describe("a message's menu", () => {
     refusal = { status: 409, error: "bookmarks_full" };
     await menuOf("Wer kommt mit?");
     await entry("Für später speichern").click();
-    await expect
-      .element(page.getByText(full, { exact: false }))
-      .toBeVisible();
+    await expect.element(page.getByText(full, { exact: false })).toBeVisible();
     expect(marks()).toBe(0);
 
     refusal = { status: 409, error: "bookmarks_full" };

@@ -462,10 +462,11 @@ A sign-in stores the passkey's new signature counter and its `last_used_at`. A c
 | `name_color` | nullable string | v0.29 (GEL-82): one of the twelve role palette colours (§4.2a, not `none`). On a server the colour of the person's highest coloured role wins |
 | `tag` | `ServerTag`, nullable | v0.29 (GEL-98): the server tag the person wears (§4.7). Not in `GET /api/me` |
 | `locale` | string | `de` \| `en` (migration 0030, v0.10): the account's language for both clients, push and mail. Missing from servers older than v0.10 |
+| `time_format` | string | `auto` \| `h12` \| `h23` (migration 0154, v0.32): the clock times of day are written on; `auto` follows the language. Missing from servers older than v0.32 |
 
 All card keys are always present (serialised `null` when unset, `card_tinted` `false`). Whoever reads the reduced card (§5.7) gets them as unset. Key order on the wire: as listed.
 
-`PublicProfile` (`auth/user.rs:42-51`): same as `User` without `email`, `locale` and `username_chosen`; member lists do not carry `locale` either.
+`PublicProfile` (`auth/user.rs:42-51`): same as `User` without `email`, `locale`, `time_format` and `username_chosen`; member lists do not carry `locale` either.
 
 ### 3.1a Usernames (v0.22, GEL-269, `backend/api/src/auth/username.rs`)
 
@@ -495,7 +496,7 @@ All card keys are always present (serialised `null` when unset, `card_tinted` `f
 | `GET /api/server-banners/{server}/{user}/{file}` | `<img src>` (v0.29, GEL-94) | cookie | same headers | `404` unless it is current and the viewer is a member of the server who reads the whole card (§5.7) |
 | `GET /api/me/presence` | `presence/mode.ts` (`getPresenceMode`) | — | `200 {"mode":"auto"\|"idle"\|"dnd"\|"invisible","until":"<RFC 3339>"\|null}`; a mode whose end passed reads `auto` | `401 unauthenticated` |
 | `PUT /api/me/presence` | `presence/mode.ts` (`setPresenceMode`, account menu) | `{"mode":"dnd","duration":"15m"\|"1h"\|"3h"\|"8h"\|"24h"\|"3d"\|"forever"}`; `duration` defaults to `forever`, `auto` ignores it | `200` as GET; every socket of the account gets `{"op":"pm",…}`, other members see `i`/`d`/offline (protocol-gateway §6.1) | `422 validation_failed` with `fields.mode` `required` \| `invalid`, `fields.duration` `invalid`; `401 unauthenticated`; `403 csrf_invalid` |
-| `PUT /api/me/locale` | `pages/AppearanceSettings.tsx` (Sprache) | `{"locale":"en"}` | `200 {"locale":"en"}`; every socket of the account gets `{"op":"lc","l":"en"}` (protocol-gateway §3). Push titles and account mail follow from the next one on | `422 validation_failed` with `fields.locale` `required` (missing or `null`) \| `invalid`; `401 unauthenticated` (also if the row vanished); `403 csrf_invalid` |
+| `PUT /api/me/locale` | `pages/AppearanceSettings.tsx` (Sprache) | `{"locale"?: "en", "time_format"?: "auto"\|"h12"\|"h23"}`, at least one; the other stays as it is (`time_format` from v0.32, before it `locale` was required) | `200 {"locale":"en","time_format":"auto"}`; every socket of the account gets `{"op":"lc","l":"en"}` for a language sent and `{"op":"tf","f":"h12"}` for a time format sent (protocol-gateway §3). Push titles and account mail follow the language from the next one on, a time in a push text the time format; mails keep 24 hours | `422 validation_failed` with `fields.locale` `required` (neither field, or `null`) \| `invalid`, `fields.time_format` `invalid`; `401 unauthenticated` (also if the row vanished); `403 csrf_invalid` |
 | `GET /api/me/typing-style` (v0.23, GEL-81) | `messages/typingStyle.ts` (Einstellungen → Chat) | — | `200 {"style":"dots"\|"pulse"\|"still"}`, `dots` by default | `401 unauthenticated` |
 | `PUT /api/me/typing-style` | same | `{"style":"pulse"}` | `200` as GET; the account's typing frames carry it from the next one on (protocol-gateway §6.2) | `422 validation_failed` with `fields.style` `required` \| `invalid`; `401 unauthenticated` |
 | `GET /api/me/display-settings` (v0.32, GEL-244) | `messages/displaySettings.ts` (Einstellungen → Darstellung → Nachrichten) | — | `200 {"autoplay_gifs":true,"link_previews":true,"reactions":true}`, all `true` by default. A v0.31 server answers `404`: clients then show everything and hide the switches | `401 unauthenticated` |
@@ -577,7 +578,7 @@ account.json                                { id, email, name, username (v0.22),
                                               terms_accepted_at, age_confirmed_at (v0.22), bio, pronouns,
                                               status_text, accent_color, banner_color, avatar_decoration,
                                               profile_effect, card_frame, card_tinted (v0.29),
-                                              notifications_hide_content, locale, operator_badge: bool | null (v0.29, GEL-106; null: never chosen),
+                                              notifications_hide_content, locale, time_format (v0.32), operator_badge: bool | null (v0.29, GEL-106; null: never chosen),
                                               themes: <account theme document | null>,
                                               notification_settings: [ {scope_kind, scope_id, level, muted, muted_until, voice, suppress_everyone, updated_at} ],
                                               display_settings: {autoplay_gifs, link_previews, reactions},  // v0.32 (GEL-244)

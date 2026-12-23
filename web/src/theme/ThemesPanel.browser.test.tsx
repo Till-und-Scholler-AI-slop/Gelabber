@@ -49,6 +49,7 @@ vi.mock("./account.ts", () => ({
 
 import { setLocale } from "../i18n/locale.ts";
 import { setDeviceTheme, useDeviceTheme } from "./device.ts";
+import { setLocale, setTimeFormat } from "../i18n/locale.ts";
 import { ThemesPanel } from "./ThemesPanel.tsx";
 
 afterEach(() => {
@@ -56,9 +57,17 @@ afterEach(() => {
   setDeviceTheme(null);
   account.active = "dark";
   account.change.mockClear();
+  setTimeFormat("auto");
 });
 
 describe("themes panel", () => {
+  it("previews messages on the account's 12-hour clock", async () => {
+    setTimeFormat("h12");
+    await render(<ThemesPanel />);
+    await expect.element(page.getByText("6:42 PM").last()).toBeVisible();
+    expect(page.getByText("18:42").all()).toEqual([]);
+  });
+
   it.each([
     [
       "en",

@@ -34,7 +34,7 @@ use crate::attachments;
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{ReminderNotice, UserFrame};
-use crate::i18n::{Locale, Starter};
+use crate::i18n::{Locale, Starter, TimeFormat};
 use crate::json::Body;
 use crate::path::Id;
 use crate::previews;
@@ -428,13 +428,14 @@ struct Due {
     message_id: Uuid,
     remind_at: DateTime<Utc>,
     locale: Locale,
+    time_format: TimeFormat,
 }
 
 /// One pass: sends up to [`PASS`] due reminders, the earliest first. A
 /// fault of the server leaves the rest for the next pass.
 pub async fn remind_due(state: &AppState) -> Result<(), ApiError> {
     let due: Vec<Due> = sqlx::query_as(
-        "SELECT b.user_id, b.message_id, b.remind_at, u.locale \
+        "SELECT b.user_id, b.message_id, b.remind_at, u.locale, u.time_format \
          FROM bookmarks b JOIN users u ON u.id = b.user_id \
          WHERE b.remind_at <= now() AND b.reminded_at IS NULL \
          ORDER BY b.remind_at LIMIT $1",
@@ -493,7 +494,7 @@ impl Due {
             channel: message.channel_id,
             server,
             voice_chat,
-            excerpt: push::excerpt(state, &message, server, self.locale).await?,
+            excerpt: push::excerpt(state, &message, server, self.locale, self.time_format).await?,
             from: message.author,
             at: Utc::now(),
         }))

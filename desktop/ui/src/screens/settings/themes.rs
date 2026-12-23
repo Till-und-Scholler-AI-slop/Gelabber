@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{ApiError, Client, SystemPair, ThemeColors, ThemeDocument};
-use gelabber_i18n::{Text, common, themes as texts};
+use gelabber_i18n::{Text, common, intl, themes as texts};
 use parking_lot::Mutex;
 
 use super::controls::{self, Confirm, Picked, Status};
@@ -820,11 +820,22 @@ fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect)
         y += 15.0;
     }
     y += f(16.0, 7.0);
-    let question = ("MA", "Mara", "18:42", texts::preview_question());
+    let sample = |minute| {
+        intl::format_time(&intl::DateTime {
+            year: 2026,
+            month: 1,
+            day: 1,
+            weekday: 3,
+            hour: 18,
+            minute,
+        })
+    };
+    let (asked, answered) = (sample(42), sample(43));
+    let question = ("MA", "Mara", asked.as_str(), texts::preview_question());
     let answer = (
         texts::preview_you_initials(),
         texts::preview_you(),
-        "18:43",
+        answered.as_str(),
         texts::preview_answer(),
     );
     let msgs: &[(&str, &str, &str, &str)] = if small {

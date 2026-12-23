@@ -2,7 +2,7 @@
 // Chat events stay on `op: "e"`. Presence/typing are live-only (`p` / `y`).
 // Signaling is `op: "sig"` — live only.
 
-import type { Locale } from "../i18n/locale.ts";
+import type { Locale, TimeFormat } from "../i18n/locale.ts";
 
 export type EventType = "c" | "e" | "d";
 
@@ -220,6 +220,11 @@ export type AccountFrame =
       /** The account's language changed on some device. */
       op: "lc";
       l: Locale;
+    }
+  | {
+      /** The account's time format changed on some device (GEL-260). */
+      op: "tf";
+      f: TimeFormat;
     }
   | {
       /** The account's manual presence (#590) changed on some device or
@@ -495,6 +500,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "ds" ||
     op === "rd" ||
     op === "lc" ||
+    op === "tf" ||
     op === "pm" ||
     op === "jn" ||
     op === "jd" ||

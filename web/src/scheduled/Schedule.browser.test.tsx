@@ -36,6 +36,7 @@ import { useSession } from "../auth/store.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useConfirm } from "../components/confirm.ts";
 import { MessagePane } from "../components/MessagePane.tsx";
+import { setTimeFormat } from "../i18n/locale.ts";
 import { localDateTime } from "../lib/localDateTime.ts";
 import { saveDraft } from "../messages/drafts.ts";
 import { resetPendingMessages } from "../messages/pending.ts";
@@ -228,6 +229,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setTimeFormat("auto");
   closeScheduled();
   useConfirm.setState({ pending: null });
   useSession.setState({ status: "unknown", user: null });
@@ -326,6 +328,14 @@ describe("the composer", () => {
       .not.toBeInTheDocument();
   });
 
+  it("names the menu's times on the account's 12-hour clock", async () => {
+    setTimeFormat("h12");
+    await open();
+    await field().fill("Guten Morgen");
+    await arrow().click();
+    await expect.element(entry("Morgen um 9:00 AM")).toBeVisible();
+  });
+
   it("takes a time from the dialog, which a right click leads to as well", async () => {
     await open();
     await field().fill("Guten Morgen");
@@ -357,7 +367,7 @@ describe("the composer", () => {
     await field().fill("Guten Morgen");
     refusal = { status: 409, error: "scheduled_full" };
     await arrow().click();
-    await entry("Morgen um 9:00").click();
+    await entry("Morgen um 09:00").click();
     await expect
       .element(
         page.getByText(
@@ -373,7 +383,7 @@ describe("the composer", () => {
       .toBeVisible();
     // The file that is up is not sent up again.
     await arrow().click();
-    await entry("Morgen um 9:00").click();
+    await entry("Morgen um 09:00").click();
     await expect.element(field()).toHaveValue("");
     expect(uploads).toBe(1);
   });

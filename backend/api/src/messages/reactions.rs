@@ -31,7 +31,7 @@ use crate::{
         EventKind, delivery,
         protocol::{ReactionNotice, UserFrame},
     },
-    i18n::Locale,
+    i18n::{Locale, TimeFormat},
     servers::{
         audit::{self, Action, Entry},
         emoji,
@@ -322,6 +322,7 @@ const NOTICE_WINDOW: Duration = Duration::from_secs(10 * 60);
 #[derive(sqlx::FromRow)]
 struct Heard {
     locale: Locale,
+    time_format: TimeFormat,
     server: Option<Uuid>,
     name: String,
     avatar_url: Option<String>,
@@ -343,7 +344,7 @@ async fn notify(
 ) -> Result<(), ApiError> {
     let author = message.author.id;
     let heard: Option<Heard> = sqlx::query_as(concat!(
-        "SELECT a.locale, c.server_id AS server, r.name, r.avatar_url,
+        "SELECT a.locale, a.time_format, c.server_id AS server, r.name, r.avatar_url,
                 (SELECT count(DISTINCT o.user_id) FROM message_reactions o
                  WHERE o.message_id=$1 AND NOT o.sender_only
                    AND o.user_id<>a.id AND o.user_id<>r.id
@@ -409,7 +410,14 @@ async fn notify(
             deleted: false,
         },
         others: heard.others,
-        excerpt: crate::push::excerpt(state, message, heard.server, heard.locale).await?,
+        excerpt: crate::push::excerpt(
+            state,
+            message,
+            heard.server,
+            heard.locale,
+            heard.time_format,
+        )
+        .await?,
         at: chrono::Utc::now(),
     };
     let frame = UserFrame::Reaction(notice.clone());

@@ -154,6 +154,10 @@ pub struct User {
     pub card: CardStyle,
     /// The account's language, `de` or `en`.
     pub locale: String,
+    /// The clock it reads times on, `auto`, `h12` or `h23` (GEL-260). A
+    /// v0.31 server has none (remove in v0.33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_format: Option<String>,
 }
 
 impl User {
@@ -331,10 +335,15 @@ pub struct MailStatus {
     pub enabled: bool,
 }
 
-/// `PUT /api/me/locale`, both ways: `{"locale":"en"}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// `PUT /api/me/locale`: the one that changes, `{"locale":"en"}` or
+/// `{"time_format":"h12"}`. The answer has both.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocaleBody {
-    pub locale: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    /// Not in a v0.31 server's answer (remove in v0.33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_format: Option<String>,
 }
 
 /// `PATCH /api/me`: absent = unchanged, `""` = clear (not for `name`).
@@ -5958,6 +5967,9 @@ pub enum ServerFrame {
     /// The account's language changed (on another device, or here).
     #[serde(rename = "lc")]
     Locale { l: String },
+    /// The account's time format changed (on another device, or here).
+    #[serde(rename = "tf")]
+    TimeFormat { f: String },
     /// The account's manual presence (#590) changed on some device or ran
     /// out: `m` until `u` (none: until changed).
     #[serde(rename = "pm")]

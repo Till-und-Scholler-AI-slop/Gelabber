@@ -30,10 +30,10 @@ pub use scheduled::ScheduledChange;
 use uuid::Uuid;
 pub use voice::call_answer_op;
 
-use crate::Client;
 use crate::http::ApiError;
 use crate::models::*;
 use crate::store::{Notice, OpState, Session, State};
+use crate::{ChoiceChanges, Client, Inner};
 
 /// Which notification setting to change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,10 +231,57 @@ impl Client {
     }
 }
 
-/// The signed-in user's language, as the server confirmed or announced it.
-pub(crate) fn record_locale(state: &mut State, locale: String) {
-    if let Session::Authenticated(user) = &mut state.session {
-        user.locale = locale;
+/// How the account reads the interface, saved with `PUT /me/locale`.
+#[derive(Clone, Copy)]
+pub(crate) enum AccountChoice {
+    Locale,
+    TimeFormat,
+}
+
+impl AccountChoice {
+    fn op(self) -> &'static str {
+        match self {
+            Self::Locale => "locale",
+            Self::TimeFormat => "time-format",
+        }
+    }
+
+    fn changes(self, inner: &Inner) -> &ChoiceChanges {
+        match self {
+            Self::Locale => &inner.locale_changes,
+            Self::TimeFormat => &inner.time_format_changes,
+        }
+    }
+
+    pub(crate) fn body(self, value: String) -> LocaleBody {
+        match self {
+            Self::Locale => LocaleBody {
+                locale: Some(value),
+                ..LocaleBody::default()
+            },
+            Self::TimeFormat => LocaleBody {
+                time_format: Some(value),
+                ..LocaleBody::default()
+            },
+        }
+    }
+
+    pub(crate) fn of(self, saved: LocaleBody) -> Option<String> {
+        match self {
+            Self::Locale => saved.locale,
+            Self::TimeFormat => saved.time_format,
+        }
+    }
+
+    /// Keeps `value` on the signed-in user, as the server confirmed or
+    /// announced it.
+    pub(crate) fn record(self, state: &mut State, value: String) {
+        if let Session::Authenticated(user) = &mut state.session {
+            match self {
+                Self::Locale => user.locale = value,
+                Self::TimeFormat => user.time_format = Some(value),
+            }
+        }
     }
 }
 

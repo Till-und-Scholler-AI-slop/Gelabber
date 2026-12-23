@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::config::OperatorContact;
 use crate::directory::tags::ServerTag;
 use crate::error::ApiError;
-use crate::i18n::Locale;
+use crate::i18n::{Locale, TimeFormat};
 use crate::operator::measure::Measure;
 use crate::state::AppState;
 
@@ -86,6 +86,7 @@ macro_rules! user_columns {
             $crate::status_columns!(),
             ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
              u.profile_effect, u.card_frame, u.card_tinted, u.name_font, u.name_color, u.locale, \
+             u.time_format, \
              CASE WHEN u.status_until > now() THEN u.status_until END AS status_until"
         )
     };
@@ -113,6 +114,8 @@ pub struct User {
     /// The account's language (migration 0030). Private to the account:
     /// [`PublicProfile`] and member lists do not carry it.
     pub locale: Locale,
+    /// The clock the account reads times on (GEL-260). Private like `locale`.
+    pub time_format: TimeFormat,
 }
 
 /// The optional profile card fields (migration 0013). `None` everywhere is
@@ -820,13 +823,29 @@ pub async fn update_profile(
     Ok(query.fetch_optional(db).await?)
 }
 
-/// Sets the account's language. `None` when the row is gone.
-pub async fn set_locale(db: &PgPool, id: Uuid, locale: Locale) -> Result<Option<Locale>, ApiError> {
-    Ok(
-        sqlx::query_scalar("UPDATE users SET locale = $2 WHERE id = $1 RETURNING locale")
-            .bind(id)
-            .bind(locale)
-            .fetch_optional(db)
-            .await?,
+/// The account's language and time format, as `PUT /api/me/locale` answers.
+#[derive(Debug, Serialize, FromRow, PartialEq, Eq)]
+pub struct Reading {
+    pub locale: Locale,
+    pub time_format: TimeFormat,
+}
+
+/// Sets the account's language, its time format or both; `None` leaves one
+/// as it is. Answers `None` when the row is gone.
+pub async fn set_reading(
+    db: &PgPool,
+    id: Uuid,
+    locale: Option<Locale>,
+    time_format: Option<TimeFormat>,
+) -> Result<Option<Reading>, ApiError> {
+    Ok(sqlx::query_as(
+        "UPDATE users SET locale = COALESCE($2, locale), \
+             time_format = COALESCE($3, time_format) \
+         WHERE id = $1 RETURNING locale, time_format",
     )
+    .bind(id)
+    .bind(locale)
+    .bind(time_format)
+    .fetch_optional(db)
+    .await?)
 }

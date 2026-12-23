@@ -5,7 +5,7 @@
 
 import { translate } from "./catalog.ts";
 import { notifications } from "./catalogs/notifications.ts";
-import { currentLocale, intlLocale } from "./locale.ts";
+import { currentLocale, currentTimeFormat, intlLocale } from "./locale.ts";
 
 type DateInput = Date | number | string;
 
@@ -34,11 +34,23 @@ export function formatDate(
     year: "numeric",
   },
 ): string {
-  return cached(
+  const clock = currentTimeFormat();
+  // Without an hour among the options, `Intl` ignores the cycle.
+  const onClock = clock === "auto" ? options : { ...options, hourCycle: clock };
+  const formatter = cached(
     "date",
-    options,
-    () => new Intl.DateTimeFormat(intlLocale(currentLocale()), options),
-  ).format(toDate(value));
+    onClock,
+    () => new Intl.DateTimeFormat(intlLocale(currentLocale()), onClock),
+  );
+  if (clock !== "h12") return formatter.format(toDate(value));
+  // German and British English have two-digit hours, which `Intl` keeps on
+  // a 12-hour clock ("02:30 pm"), also with `timeStyle`.
+  return formatter
+    .formatToParts(toDate(value))
+    .map(({ type, value }) =>
+      type === "hour" ? value.replace(/^0/, "") : value,
+    )
+    .join("");
 }
 
 /** A time of day, by default hours and minutes. */
@@ -46,11 +58,16 @@ export function formatTime(
   value: DateInput,
   options: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" },
 ): string {
-  return cached(
-    "time",
-    options,
-    () => new Intl.DateTimeFormat(intlLocale(currentLocale()), options),
-  ).format(toDate(value));
+  return formatDate(value, options);
+}
+
+/** A time of day within a sentence: "14:30 Uhr", on a 12-hour clock
+ * "2:30 PM" ("14:30" and "2:30 pm" in English). */
+export function formatOClock(value: DateInput): string {
+  const time = formatTime(value);
+  return currentTimeFormat() === "h12"
+    ? time
+    : translate(notifications, "until.time", { time });
 }
 
 /** "14:30 Uhr" today, else "Mi., 5. Nov., 14:30 Uhr" ("14:30", "Wed 5 Nov,
@@ -58,9 +75,9 @@ export function formatTime(
 export function formatUntil(until: string): string {
   const date = new Date(until);
   const today = new Date();
-  const time = formatTime(date, { hour: "2-digit", minute: "2-digit" });
+  const time = formatOClock(date);
   return date.toDateString() === today.toDateString()
-    ? translate(notifications, "until.today", { time })
+    ? time
     : translate(notifications, "until.later", {
         date: formatDate(date, {
           weekday: "short",

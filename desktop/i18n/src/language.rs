@@ -12,6 +12,27 @@ crate::strings! {
     name_en = "Englisch" | "English";
     hint = "Gilt auf allen deinen Geräten, auch für Benachrichtigungen und E-Mails von Gelabber. Nachrichten anderer werden nicht übersetzt."
         | "Applies on all your devices, including notifications and emails from Gelabber. Other people’s messages are not translated.";
+    time_label = "Zeitformat" | "Time format";
+    time_auto = "Passend zur Sprache" | "Follow language";
+    time_h12 = "12 Stunden" | "12-hour";
+    time_h23 = "24 Stunden" | "24-hour";
+}
+
+/// Under the time format: what it makes of an afternoon's time.
+pub fn time_example(time: &str) -> String {
+    match crate::get() {
+        crate::Locale::De => format!("Uhrzeiten sehen so aus: {time}"),
+        crate::Locale::En => format!("Times look like this: {time}"),
+    }
+}
+
+/// A time format's name on its option.
+pub fn time_format(format: crate::intl::TimeFormat) -> &'static str {
+    match format {
+        crate::intl::TimeFormat::Auto => time_auto(),
+        crate::intl::TimeFormat::H12 => time_h12(),
+        crate::intl::TimeFormat::H23 => time_h23(),
+    }
 }
 
 /// The option's label: the language named in itself.

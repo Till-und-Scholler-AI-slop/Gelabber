@@ -78,7 +78,7 @@ use crate::{
     auth::session::{CurrentSession, CurrentUser},
     config::PushConfig,
     error::{ApiError, FieldErrors},
-    i18n::{self, ChannelName, Locale, Starter},
+    i18n::{self, ChannelName, Locale, Starter, TimeFormat},
     json::Body,
     messages::{
         Message,
@@ -595,6 +595,10 @@ struct Target {
     auth: String,
     hide_content: bool,
     locale: Locale,
+    /// Read only for a push that shows a message's text, which may hold a
+    /// time.
+    #[sqlx(default)]
+    time_format: TimeFormat,
     /// The message is a direct message to them or names them; false for
     /// someone who only listens to every message of the channel.
     #[sqlx(default)]
@@ -771,7 +775,7 @@ async fn deliver(
     // devices that take this kind (GEL-235).
     let targets: Vec<Target> = sqlx::query_as(concat!(
         "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
-                u.notifications_hide_content AS hide_content, u.locale,
+                u.notifications_hide_content AS hide_content, u.locale, u.time_format,
                 p.user_id=ANY($5) AS addressed
          FROM push_subscriptions p
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
@@ -874,7 +878,8 @@ async fn deliver(
                     &author_name,
                     &place,
                     mentions(message.mention_everyone, &mentioned, &crowd, target.user_id),
-                    (!target.hide_content).then(|| preview(locale, message, &named)),
+                    (!target.hide_content)
+                        .then(|| preview(locale, target.time_format, message, &named)),
                 );
                 let payload = Payload {
                     title: &shown.title,
@@ -1207,7 +1212,7 @@ async fn deliver_operator_message(
         let body = if target.hide_content {
             i18n::new_operator_message(locale).to_owned()
         } else {
-            cut(&readable(&message.content, locale))
+            cut(&readable(&message.content, locale, target.time_format))
         };
         let payload = Payload {
             title: &title,
@@ -1259,7 +1264,7 @@ async fn own_targets(
     }
     Ok(sqlx::query_as(concat!(
         "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
-                u.notifications_hide_content AS hide_content, u.locale
+                u.notifications_hide_content AS hide_content, u.locale, u.time_format
          FROM push_subscriptions p
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
          JOIN users u ON u.id=p.user_id
@@ -2165,11 +2170,11 @@ pub(crate) async fn with_names(
 
 /// The text ([`with_names`]) cut short; a file, GIF or poll named as such in
 /// the recipient's language.
-fn preview(locale: Locale, message: &Message, named: &Named) -> String {
+fn preview(locale: Locale, clock: TimeFormat, message: &Message, named: &Named) -> String {
     if message.poll.is_some() {
         return cut(&i18n::poll(locale, &message.content));
     }
-    let text = readable(&named.shown(locale), locale);
+    let text = readable(&named.shown(locale), locale, clock);
     if !text.is_empty() {
         cut(&text)
     } else if message.gif.is_some() {
@@ -2185,15 +2190,17 @@ fn preview(locale: Locale, message: &Message, named: &Named) -> String {
     }
 }
 
-/// The text of `message` as its push previews it to a reader in `locale`.
+/// The text of `message` as its push previews it to a reader in `locale`,
+/// its times on their `clock`.
 pub(crate) async fn excerpt(
     state: &AppState,
     message: &Message,
     server: Option<Uuid>,
     locale: Locale,
+    clock: TimeFormat,
 ) -> Result<String, ApiError> {
     let named = with_names(state, message, server).await?;
-    Ok(preview(locale, message, &named))
+    Ok(preview(locale, clock, message, &named))
 }
 
 /// What [`with_names`] left: people no longer around as "@Unbekannt",
@@ -2201,13 +2208,13 @@ pub(crate) async fn excerpt(
 /// sees as "#unbekannter Kanal", and times in UTC, since no reader's time
 /// zone is known. Without line marks and addresses behind a link's text
 /// ([`unmarked`]), spoilers as ▒▒▒, whitespace folded.
-fn readable(text: &str, locale: Locale) -> String {
+fn readable(text: &str, locale: Locale, clock: TimeFormat) -> String {
     let words = tokens::replace(&mask_spoilers(&unmarked(text)), |token| {
         Some(match token {
             Token::User(_) => format!("@{}", i18n::unknown_user(locale)),
             Token::Role(_) => format!("@{}", i18n::unknown_role(locale)),
             Token::Channel(_) => format!("#{}", i18n::unknown_channel(locale)),
-            Token::Time(at) => i18n::time(locale, at),
+            Token::Time(at) => i18n::time(locale, clock, at),
             Token::Emoji { name, .. } => format!(":{name}:"),
         })
     });
@@ -2458,40 +2465,74 @@ mod tests {
     #[test]
     fn previews_are_short_and_readable() {
         assert_eq!(
-            readable("hi  <@0190f7a2-0000-7000-8000-00000000000a>\n!", Locale::De),
+            readable(
+                "hi  <@0190f7a2-0000-7000-8000-00000000000a>\n!",
+                Locale::De,
+                TimeFormat::Auto
+            ),
             "hi @Unbekannt !"
         );
-        assert_eq!(readable("a <@x> b", Locale::De), "a <@x> b");
-        // GEL-112: a lock screen reveals no spoiler.
-        assert_eq!(readable("Ende: ||Snape||!", Locale::De), "Ende: ▒▒▒!");
         assert_eq!(
-            readable("## Plan\n1. [Regeln](https://a.example/r)", Locale::De),
+            readable("a <@x> b", Locale::De, TimeFormat::Auto),
+            "a <@x> b"
+        );
+        // GEL-112: a lock screen reveals no spoiler.
+        assert_eq!(
+            readable("Ende: ||Snape||!", Locale::De, TimeFormat::Auto),
+            "Ende: ▒▒▒!"
+        );
+        assert_eq!(
+            readable(
+                "## Plan\n1. [Regeln](https://a.example/r)",
+                Locale::De,
+                TimeFormat::Auto
+            ),
             "Plan Regeln"
         );
         // GEL-107: a role that is not the server's (any more).
         assert_eq!(
-            readable("an <@&0190f7a2-0000-7000-8000-00000000000a>", Locale::De),
+            readable(
+                "an <@&0190f7a2-0000-7000-8000-00000000000a>",
+                Locale::De,
+                TimeFormat::Auto
+            ),
             "an @unbekannte Rolle"
         );
         assert_eq!(
-            readable("to <@&0190f7a2-0000-7000-8000-00000000000a>", Locale::En),
+            readable(
+                "to <@&0190f7a2-0000-7000-8000-00000000000a>",
+                Locale::En,
+                TimeFormat::Auto
+            ),
             "to @unknown role"
         );
-        assert_eq!(readable("a <@&x> b", Locale::De), "a <@&x> b");
+        assert_eq!(
+            readable("a <@&x> b", Locale::De, TimeFormat::Auto),
+            "a <@&x> b"
+        );
         // GEL-338: a channel without a name for everyone, and a time.
         let both = "<#0190f7a2-0000-7000-8000-00000000000a> <t:1795287600:R>";
         assert_eq!(
-            readable(both, Locale::De),
+            readable(both, Locale::De, TimeFormat::Auto),
             "#unbekannter Kanal 21.11.2026, 19:00 UTC"
         );
         assert_eq!(
-            readable(both, Locale::En),
+            readable(both, Locale::En, TimeFormat::Auto),
             "#unknown channel 21/11/2026, 19:00 UTC"
         );
+        // GEL-260: on a 12-hour clock.
+        let time = "<t:1795287600:t>";
+        for (locale, text) in [
+            (Locale::De, "21.11.2026, 7:00 PM UTC"),
+            (Locale::En, "21/11/2026, 7:00 pm UTC"),
+        ] {
+            assert_eq!(readable(time, locale, TimeFormat::H12), text);
+        }
         assert_eq!(
             readable(
                 "Fest <:party:0190f7a2-0000-7000-8000-00000000000a>!",
-                Locale::De
+                Locale::De,
+                TimeFormat::Auto
             ),
             "Fest :party:!"
         );

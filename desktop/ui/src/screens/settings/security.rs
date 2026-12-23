@@ -716,7 +716,7 @@ pub fn export_row_for(status: &ExportStatus, now: DateTime<Utc>) -> ExportRowVie
                 Some(at) => {
                     let next = texts::export_hint_next(
                         &format_day(at),
-                        &crate::screens::chat::time::format_clock(at),
+                        &crate::screens::chat::time::format_o_clock(at),
                     );
                     (format!("{ready} {next}"), None)
                 }

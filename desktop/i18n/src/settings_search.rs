@@ -26,8 +26,8 @@ crate::strings! {
         | "Block list";
     appearance = "Aussehen, Design"
         | "Look, design";
-    appearance_language = "Deutsch, Englisch"
-        | "German, English";
+    appearance_language = "Deutsch, Englisch, Zeitformat, Uhrzeit, 12 Stunden, 24 Stunden, AM, PM"
+        | "German, English, time format, clock, 12-hour, 24-hour, am, pm";
     appearance_color_scheme = "Theme, Design, Hell, Dunkel, Heller Modus, Dunkler Modus"
         | "Theme, light, dark, light mode, dark mode, color scheme";
     appearance_view = "Textgröße, Schriftgröße, Zoom, Kompakt, Animationen, Weniger Bewegung, App-Symbol, Logo"

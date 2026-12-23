@@ -1896,6 +1896,41 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     assert_eq!(payload["body"], "Nachricht gelöscht");
 }
 
+/// GEL-260: a time in a message reads on the recipient's clock, in the push
+/// of the message and in that of a reaction to it.
+#[sqlx::test]
+async fn a_push_writes_a_time_on_the_recipient_clock(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let bob_browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &bob_browser).await;
+    let ada_browser = Browser::new(&service, "sub/ada");
+    subscribe(&mut a, &ada_browser).await;
+    for (client, body) in [
+        (&mut a, json!({ "time_format": "h12" })),
+        (&mut b, json!({ "locale": "en", "time_format": "h12" })),
+    ] {
+        let r = client.send(Method::PUT, "/api/me/locale", Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+    let message = post(&mut a, &dm, "um <t:1795287600:t>").await;
+    let push = bob_browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "um 21/11/2026, 7:00 pm UTC");
+
+    let id = message["id"].as_str().unwrap();
+    let path = format!("/api/messages/{id}/reactions/%F0%9F%91%8D");
+    let r = b.send(Method::PUT, &path, None).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let push = ada_browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "um 21.11.2026, 7:00 PM UTC");
+}
+
 /// GEL-115: a push names an unrenamed starter channel, where it was written
 /// and where its text links one, in the recipient's language.
 #[sqlx::test]

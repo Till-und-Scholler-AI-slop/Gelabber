@@ -337,8 +337,9 @@ button.dm-peer-button:hover {
   /* "Textgröße der Nachrichten" (GEL-240): the rows' text, not the text of
      other places that look like a message. */
   --lr-message-scale: var(--lr-message-font-scale);
+  --lr-message-margin: 20px;
   position: relative;
-  padding: 6px 20px 4px;
+  padding: 6px var(--lr-message-margin) 4px;
 }
 .lr-message-row.lr-message-continued {
   padding-top: 1px;
@@ -424,14 +425,23 @@ button.dm-peer-button:hover {
 .lr-message-continued > .lr-message-saved {
   top: 7px;
 }
+/* A 12-hour time in the avatar's column runs into the margin (GEL-260): the
+   mark stands in the gap between the time and the text. */
+:is(.lr-message-continued, [data-message-display="compact"] .lr-message-row)
+  > .lr-message-saved.is-beside-time {
+  left: calc(var(--lr-message-margin) + 36px);
+}
 /* A grouped message's time sits in the avatar column, shown on hover or
-   focus, so it costs no height. */
+   focus, so it costs no height. A 12-hour time is wider than the column and
+   runs into the row's margin. */
 .lr-message-gutter {
+  display: flex;
   flex-shrink: 0;
+  justify-content: flex-end;
   width: 36px;
   /* On the baseline of the text's first line, whatever its size. */
   padding-top: calc(4px + 16px * (var(--lr-message-scale, 1) - 1));
-  text-align: right;
+  white-space: nowrap;
   font-size: 10.5px;
   line-height: 18px;
   color: var(--lr-muted);
@@ -3240,7 +3250,7 @@ video.lr-preview-media {
     display: none;
   }
   .lr-message-row {
-    padding-inline: 16px;
+    --lr-message-margin: 16px;
   }
   .lr-composer {
     padding: 0 12px 12px;
@@ -4210,7 +4220,10 @@ button.lr-md-time:hover {
   > span {
   display: none;
 }
-.voice-chat-column.is-column :is(.lr-message-row, .lr-history-start) {
+.voice-chat-column.is-column .lr-message-row {
+  --lr-message-margin: 16px;
+}
+.voice-chat-column.is-column .lr-history-start {
   padding-inline: 16px;
 }
 .voice-chat-column.is-column .lr-composer {

@@ -101,6 +101,9 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   the three choices until the person changes them or their account is
   deleted, and their browser keeps a copy. Only the person sees them. The
   data export contains them.
+- **Time format:** a person can choose a 12-hour or a 24-hour clock. The
+  server stores the choice with the account's language until the account is
+  deleted. Only the person sees it. The data export contains it.
 - **Servers and folders in the rail:** the server stores the order a person
   gives their servers, and the folders they group them into with their names
   and colours, until they change them or their account is deleted. Only the

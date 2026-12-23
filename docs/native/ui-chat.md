@@ -333,6 +333,8 @@ Compact, on the web by `data-message-display="compact"` on the list and the same
 
 "today" in `formatWhen` = same local Y/M/D as now. Invalid dates render "".
 
+The clock is the account's (v0.32, GEL-260; `User.time_format`, `i18n/format.ts`, native `gelabber_i18n::intl::format_time`): `auto` and `h23` as above, with `h12` "2:02 PM" in German and "2:02 pm" in English, without a leading zero ("9:05 am", "12:05 am"). In the avatar's column (a continued row, and every row of the compact display) it stays on one line and runs left into the row's margin; the saved mark then stands in the 12px gap between the time and the text. German puts "Uhr" only after a 24-hour time (`formatOClock`). It holds for every time of day, in both clients; durations stay as they are. The desktop's time fields then take "8:00 pm" (or "20:00") and ask for am or pm when "8:00" lacks it; the web's native fields follow the browser.
+
 ---
 
 ## 9. Reply header (inside the group head, above the author line)
@@ -761,7 +763,7 @@ The composer and the message editor (§19, also in the list of §21.10) show the
 
 Web `scheduled/`; desktop `chat/schedule/`, `shell/overlays/scheduled.rs`, `commands/scheduled.rs`. Protocol: protocol-rest-auth.md §6.3a. Until `GET /api/me/scheduled` first answers, nothing of this shows.
 
-- **Menu:** the arrow, or a right click on "Senden". "In 1 Stunde", "Morgen um 9:00", "Montag um 9:00" (the next Monday after today; left out on a Sunday, where it is tomorrow), each with its day and time muted at the right ("Mo., 21. Dez., 09:00"), then "Datum und Uhrzeit wählen…". Times are by calendar day in the device's zone, so 9:00 stays 9:00 over a clock change.
+- **Menu:** the arrow, or a right click on "Senden". "In 1 Stunde", "Morgen um 09:00", "Montag um 09:00" (the next Monday after today; left out on a Sunday, where it is tomorrow), each with its day and time muted at the right ("Mo., 21. Dez., 09:00"), then "Datum und Uhrzeit wählen…". Times are by calendar day in the device's zone, so 9:00 stays 9:00 over a clock change.
 - **Time dialog** "Nachricht planen", from the list "Nachricht verschieben": web a `datetime-local` field, desktop the calendar and time field of "Zeit einfügen". Starts at the next full hour at least an hour ahead, or at the message's time while that is ahead. From 1 minute to 30 days ahead; otherwise the field says why.
 - **Scheduling:** text, files and reply, as a send would carry them. A slash command that writes a message ("/me", "/shrug") schedules that message; "/gif", "/msg" and the text commands (§21.6) turn the arrow off. Meanwhile the composer neither sends nor schedules; files show their progress with "Abbrechen". Then what was scheduled leaves the composer. On an error everything stays and the reason shows like a file error.
 - **Line above the composer**, also above the read-only note: this conversation's messages, "1 Nachricht geplant", and in danger "Geplant: 1 Nachricht konnte nicht gesendet werden", with "Anzeigen".
@@ -847,7 +849,7 @@ Filters (GEL-141; `messages/searchFilters.ts`, `SearchFilterRow.tsx`, `component
 Web `bookmarks/`; desktop `shell/overlays/{saved,reminder}.rs`, `commands/bookmarks.rs`. Protocol: protocol-rest-auth.md §6.3c. Until the marks are read, and at a server without bookmarks, nothing of this shows.
 
 - **Mark:** a saved message has `BookmarkIcon` (`M6 3h12v18l-6-4-6 4Z`) **12** in `--lr-accent` in the row's left margin, 5 from the left, 9 from the top (7 in a continued row), tooltip "Gespeichert". It moves nothing.
-- **Reminder dialog** "Erinnerung": "In 30 Minuten", "In 1 Stunde", "In 3 Stunden", "Morgen um 9:00" (the next calendar day in the device's zone), then a date and time as in §21.10, confirm "Erinnern". From 1 minute to 366 days ahead; otherwise the field says why. It stays open until the server took the time and shows its refusal; then a toast "Erinnerung: {Zeit}". Reminding of a message that is not saved saves it.
+- **Reminder dialog** "Erinnerung": "In 30 Minuten", "In 1 Stunde", "In 3 Stunden", "Morgen um 09:00" (the next calendar day in the device's zone), then a date and time as in §21.10, confirm "Erinnern". From 1 minute to 366 days ahead; otherwise the field says why. It stays open until the server took the time and shows its refusal; then a toast "Erinnerung: {Zeit}". Reminding of a message that is not saved saves it.
 - **List** "Gespeichert", a large dialog from the user panel's button, the newest bookmark first. A row: "#channel · Server" or "@Name" and at the right the reminder with `ClockIcon` 13, "Erinnerung: {Zeit}" muted or "Fällig seit: {Zeit}" 600; the author and time; the excerpt of the delete question; the files by name, a spoiler file only as "Spoiler". Then "Springen", "Erledigt" (with a reminder: ends it, the bookmark stays), "Erinnern…" / "Erinnerung ändern…" and "Entfernen". A message that is gone or out of reach says only "Nachricht nicht mehr verfügbar" and its reminder, with "Entfernen". Empty: "Keine gespeicherten Nachrichten."
 - **Due reminder:** a toast of 12s, as a direct message's, also over its own conversation: where, "Erinnerung: Nachricht von {Name}", the excerpt. Out of front a system notification with that title, or "Erinnerung an eine gespeicherte Nachricht" alone while the content is hidden. A click opens the message.
 

@@ -76,6 +76,7 @@ describe("ws protocol", () => {
 
   it("accepts the account's language frame", () => {
     expect(decode('{"op":"lc","l":"en"}')).toEqual({ op: "lc", l: "en" });
+    expect(decode('{"op":"tf","f":"h12"}')).toEqual({ op: "tf", f: "h12" });
   });
 
   it("accepts the manual presence frame (#590)", () => {

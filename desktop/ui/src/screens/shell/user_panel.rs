@@ -913,9 +913,9 @@ fn subtitle(presence: crate::widgets::Presence, mode: ModeState, status: Option<
 /// When a mode or a status ends (`modeLabel`): "18:30" today, else
 /// "Mo., 09:00".
 pub(super) fn mode_end(until: chrono::DateTime<chrono::Utc>) -> String {
-    use chrono::{Datelike, Local, Timelike};
+    use chrono::{Datelike, Local};
     let local = until.with_timezone(&Local);
-    let time = format!("{:02}:{:02}", local.hour(), local.minute());
+    let time = crate::screens::chat::time::format_clock(until);
     if local.date_naive() == Local::now().date_naive() {
         time
     } else {
