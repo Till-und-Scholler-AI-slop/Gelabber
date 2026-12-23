@@ -443,6 +443,15 @@ fn save_theme(ctx: &egui::Context, app: &AppCtx, mut t: gelabber_client::Theme) 
     saved
 }
 
+/// A theme chosen in "Darstellung" shows, whatever was tried on: also the
+/// one in use already.
+pub fn pick_theme(ctx: &egui::Context, app: &AppCtx, doc: &ThemeDocument, id: &str) {
+    preview::end(ctx);
+    if own_theme(ctx, doc).as_deref().unwrap_or(&doc.active) != id {
+        choose_theme(ctx, app, doc, id);
+    }
+}
+
 // ------------------------------------------------------------------ sync
 
 /// A change to the account's themes (`Operation` of account.ts).

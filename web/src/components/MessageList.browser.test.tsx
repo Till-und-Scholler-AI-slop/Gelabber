@@ -35,6 +35,9 @@ import { InterfacePreferences } from "../interface/InterfacePreferences.tsx";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
 import type { Message } from "../messages/types.ts";
+import { builtinTheme } from "../theme/presets.ts";
+import { forgetThemePreview, useThemePreview } from "../theme/preview.ts";
+import { ThemePreviewBar } from "../theme/ThemePreviewBar.tsx";
 import { registerComposer } from "./composerFocus.ts";
 import { openEdit, resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
@@ -888,4 +891,51 @@ describe("the message display and text size (GEL-240)", () => {
     await expect.poll(() => stacked(list)).toBe(true);
     await expect.poll(() => Math.abs(at()! - before)).toBeLessThanOrEqual(1);
   });
+});
+
+// GEL-224: the list's own Esc goes from a control to its message and on to
+// the composer.
+it("ends a theme tried on with the first Esc, from the card's button", async () => {
+  onTestFinished(() => {
+    forgetThemePreview();
+    vi.unstubAllGlobals();
+  });
+  vi.stubGlobal("fetch", async () =>
+    Promise.resolve(new Response(JSON.stringify(builtinTheme("nord")))),
+  );
+  const card = {
+    id: "nord",
+    filename: "Nord.gelabber-theme.json",
+    content_type: "application/json",
+    size: 400,
+  };
+  await render(
+    <>
+      <ThemePreviewBar />
+      {tree([message(0), { ...message(1), attachments: [card] }])}
+    </>,
+  );
+  const tried = () => useThemePreview.getState().preview !== null;
+  const button = page.getByRole("button", { name: "Anprobieren" });
+  await button.click();
+  await expect.element(button).toHaveFocus();
+  expect(tried()).toBe(true);
+  await userEvent.keyboard("{Escape}");
+  expect(tried()).toBe(false);
+  // The next one is the list's again.
+  await expect.element(button).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(page.getByRole("article").filter({ hasText: "Nachricht 1" }))
+    .toHaveFocus();
+
+  // A menu opened over the list has the key first.
+  await button.click();
+  await page.getByRole("button", { name: "Weitere Aktionen" }).last().click();
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  expect(tried()).toBe(true);
+  await userEvent.keyboard("{Escape}");
+  expect(tried()).toBe(false);
 });

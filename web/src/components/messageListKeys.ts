@@ -31,6 +31,7 @@ import {
 } from "react";
 
 import { focusComposer } from "./composerFocus.ts";
+import { previewTakesEscape } from "../theme/preview.ts";
 
 /** A message: MessageRow's root. */
 const MESSAGE = ".lr-message-row";
@@ -425,6 +426,7 @@ export class MessageListStop {
         return;
       }
       case "Escape": {
+        if (previewTakesEscape(event.nativeEvent)) return;
         // Not also the page's Esc (marking the conversation read), which is
         // left to it where no composer takes the focus.
         if (message && !onMessage) {

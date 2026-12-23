@@ -47,6 +47,7 @@ import {
 } from "../messages/displaySettings.ts";
 import { retryThemes, syncThemes, useAccountThemes } from "../theme/account.ts";
 import { chooseTheme, ownThemeId, useDeviceTheme } from "../theme/device.ts";
+import { endThemePreview } from "../theme/preview.ts";
 import {
   fadeTheme,
   isSaturation,
@@ -265,6 +266,10 @@ export function AppearanceSettings() {
                 className="ui-check"
                 checked={active === mode}
                 disabled={unavailable}
+                // Also on the theme in use, which is no change.
+                onClick={() => {
+                  if (!saving) endThemePreview();
+                }}
                 onChange={async () => {
                   if (saving) return;
                   status.show(

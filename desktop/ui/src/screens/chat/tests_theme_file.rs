@@ -12,8 +12,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click_node, click_role, id_of, launcher, wait_for,
-    wait_for_label, wait_for_text, wait_until, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_node, click_role, focused_label, id_of, launcher,
+    wait_for, wait_for_label, wait_for_text, wait_until, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::route::Route;
@@ -180,6 +180,56 @@ fn a_theme_file_is_tried_on_while_browsing_and_kept() {
     assert_eq!(saved.custom_themes[0].name, "Strand");
     assert_eq!(saved.active, saved.custom_themes[0].id);
     assert_ne!(saved.active, "custom-strand");
+}
+
+/// With the keyboard on the card's button, where Esc else goes to the
+/// message and on to the composer.
+#[test]
+fn the_first_esc_ends_a_theme_tried_on_with_the_keyboard() {
+    let _config = TempConfig::new("theme-file-keys");
+    let api = api(&Arc::new(Server::default()));
+    let mut harness = launcher(&api, &channel(ALLGEMEIN));
+    wait_for_label(&mut harness, TRY_ON);
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.run_steps(3);
+    // The paperclip, the message; then its controls, the author first.
+    for _ in 0..2 {
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, Key::Tab);
+        harness.run_steps(3);
+    }
+    for _ in 0..2 {
+        harness.key_press(Key::ArrowRight);
+        harness.run_steps(3);
+    }
+    let focused = focused_label(&harness).unwrap_or_default();
+    assert!(focused.contains(TRY_ON), "{focused}");
+    harness.key_press(Key::Enter);
+    wait_for(&mut harness, "the light theme", |h| !is_dark(h));
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(is_dark(&harness));
+}
+
+/// A theme chosen in "Darstellung" shows, also the one in use.
+#[test]
+fn a_theme_chosen_in_darstellung_ends_the_one_tried_on() {
+    let _config = TempConfig::new("theme-file-chosen");
+    let server = Arc::new(Server::default());
+    let api = api(&server);
+    let mut harness = launcher(&api, &channel(ALLGEMEIN));
+    for (mode, dark) in [("Dunkel", true), ("Hell", false), ("Hell", false)] {
+        go(&mut harness, &channel(ALLGEMEIN));
+        click_role(&mut harness, Role::Button, TRY_ON);
+        wait_for_label(&mut harness, SHOWN);
+        go(&mut harness, "/settings/appearance");
+        click_role(&mut harness, Role::RadioButton, mode);
+        wait_for(&mut harness, "the bar to go", |h| {
+            h.query_by_label(SHOWN).is_none()
+        });
+        wait_for(&mut harness, mode, |h| is_dark(h) == dark);
+        wait_until_idle(&mut harness);
+    }
+    assert_eq!(server.themes.lock().active, "light");
 }
 
 #[test]

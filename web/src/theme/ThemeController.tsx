@@ -19,6 +19,7 @@ import {
   useDeviceTheme,
 } from "./device.ts";
 import {
+  endThemePreview,
   forgetThemePreview,
   previewDefinition,
   previewOver,
@@ -43,6 +44,11 @@ export function ThemeController() {
     useServerAccent((s) => s.accent),
     previewing,
   );
+  // Now the theme in use: over for good, not only while it is that one.
+  const over = tried !== null && !previewing;
+  useEffect(() => {
+    if (over) endThemePreview();
+  }, [over]);
   const reduced = useReducedMotion();
   const saturation = useInterfacePreferences((s) => s.saturation);
   useContrastHintReset();
