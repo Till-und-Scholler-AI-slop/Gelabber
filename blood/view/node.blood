@@ -143,6 +143,15 @@ pub enum More {
     Inks { of: Vec<(u32, u32)> }
     /// What a field is for: `search`, `number`, `code`, `date`, `time`.
     Typing { kind: str }
+    /// Colours that somebody chose, as `0xRRGGBB`, in place of the look's: the fill and the text of the node
+    /// and of what is in it. Text needs `kit.readable` first. `to` and `angle` let the fill run into another.
+    Tint { fill: Option<u32> = .None, ink: Option<u32> = .None, to: Option<u32> = .None, angle: u16 = 0 }
+}
+
+/// What `More.Tint` says of the fill and of the text.
+pub fn Node.tint(n: Node) -> (Option<u32>, Option<u32>) {
+    for m in n.more { if m is .Tint { fill, ink, .. } { return (fill, ink) } }
+    (.None, .None)
 }
 
 pub const INK_STRONG: u32 = 1

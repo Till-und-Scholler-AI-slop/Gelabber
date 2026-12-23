@@ -93,7 +93,7 @@ fn as_file(mut s: State, mut c: app.base.Core) {
     let text = draft_of(s, c).text.source()
     if text.trim().is_empty() { return }
     let file = "text.${c.key()}"
-    c.fx.push(.Keep { file: file.clone(), name: TEXT_FILE.clone(), text: text.clone() })
+    c.fx.push(.Note { file: file.clone(), name: TEXT_FILE.clone(), text: text.clone() })
     let one: Vec<app.base.Picked> = [app.base.Picked { file, name: TEXT_FILE.clone(), size: text.len().to_i64(), mime: "text/plain" }]
     attach(mut s, std.json.encode(one), mut c)
     if draft_of(s, c).files.any({ f => f.from.name == TEXT_FILE }) { clear_draft(mut s, mut c) }

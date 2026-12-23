@@ -69,12 +69,12 @@ test "what happened during an interruption arrives after it, in order" {
     send(mut c, p.room, "mine")
     let _ = f.write(p.other, p.room, "two")
     for _ in 0..6 { f.pass(mut c, 3000) }
-    assert c.link.broken()
+    assert c.link.trouble(f.now_ms) == .Broken
     assert texts(c, p.room) == ""
     f.up = true
     c.input(f.now_ms, .Network { up: true })
     f.settle(mut c)
-    assert !c.link.broken()
+    assert c.link.trouble(f.now_ms) == .Restored
     assert texts(c, p.room) == "one;two;mine;"
 }
 

@@ -13,7 +13,8 @@ pub enum Input {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     /// `coarse` is true when a finger is the main pointer, `dark` when the system asks for dark colours.
-    Sized { width: i64, coarse: bool, dark: bool }
+    /// `strong` when it asks for more contrast, `still` for less motion. `width` does not know of `Dress.size`.
+    Sized { width: i64, coarse: bool, dark: bool, strong: bool = false, still: bool = false }
     /// The person went to another address: back, forward, a link of the app.
     Went { path: str }
     /// Somebody pressed a link, and not to have it in a window of its own.
@@ -41,6 +42,8 @@ pub struct Begin {
     coarse: bool
     /// The system asks for dark colours.
     dark: bool
+    strong: bool = false
+    still: bool = false
     /// The language of the system, such as `de-AT`.
     language: str
     /// What `Fx.Save` kept.
@@ -51,6 +54,8 @@ pub struct Begin {
     system: str = "linux"
     /// A browser, not our own window.
     browser: bool = false
+    /// The host can take a colour from the screen.
+    dropper: bool = false
 }
 
 /// A key that somebody pressed, with what was held beside it. `typing` is true inside a field.
@@ -79,14 +84,20 @@ pub enum Fx {
     /// Sends the file that the host keeps under `file` to `path`; answers as `Input.Http`.
     Upload { tag: str, file: str, path: str }
     /// Makes a file of a text and keeps it under `file`, as if somebody had picked it.
-    Keep { file: str, name: str, text: str }
+    Note { file: str, name: str, text: str }
     /// Forgets the file, and stops its upload.
     Forget { file: str }
     Save { key: str, value: str }
+    /// Offers a small text as a file, as a download does.
+    Keep { name: str, mime: str, text: str }
+    /// The text of a small file that the host keeps under `file`, which it forgets then. Comes as `Input.Http`.
+    Read { tag: str, file: str }
+    /// Lets the person take a colour from the screen. Comes as `Input.Http` with `#1a2b3c`, or status 0.
+    /// Only where `Begin.dropper` is true.
+    Dropper { tag: str }
     Copy { text: str }
     Title { text: str }
-    /// `dark` absent: as the system wants.
-    Look { dark: Option<bool>, language: str }
+    Look { dress: Dress, language: str }
     /// Puts the focus on a node, or scrolls it into sight. `App` makes these from `Core.focus` and `Core.sight`.
     Focus { node: u32 }
     Sight { node: u32 }
@@ -104,6 +115,8 @@ pub enum Fx {
     /// Puts the cursor into the first text field of several lines.
     Write
     Reload
+    /// Scrolls the node into sight as little as it takes, without giving it the focus.
+    Near { node: u32 }
     /// Only the desktop program is asked this.
     Desk(DeskOrder)
 }
