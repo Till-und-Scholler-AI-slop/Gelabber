@@ -13,6 +13,13 @@ pub enum Sign {
     /// The person wants to see the window.
     Reopen
     Hotkey { act: str, down: bool }
+    /// What became of the keys that `hotkeys` had no answer for yet.
+    Bound { keys: Vec<app.base.Bound> }
+    /// The files after `choose`, or none when the person changed their mind. `.None`: there is nothing
+    /// to choose with.
+    Chosen { paths: Option<Vec<str>> }
+    /// What the desktop decided after `start_with`. `.None`: it does not let the program in.
+    AutoStart { on: Option<bool> }
 }
 
 /// What a password store says.
@@ -30,8 +37,8 @@ pub service Outside {
     fn next() -> Option<Sign>;
     /// The window is there: takes files that are dropped on it and the right mouse button.
     fn attach(window: u64);
-    /// The tray shows exactly this. False when the system has no tray.
-    fn tray(icon: Icon, tip: str, items: Vec<app.base.TrayItem>) -> bool;
+    /// The tray shows exactly this. Answers whether the system has a tray; `.None` when a sign tells later.
+    fn tray(icon: Icon, tip: str, items: Vec<app.base.TrayItem>) -> Option<bool>;
     /// A few characters on the taskbar or the dock.
     fn badge(text: str);
     fn flash();
@@ -44,6 +51,14 @@ pub service Outside {
     fn secret(name: str) -> Secret;
     /// Forgets it when `text` is empty. False when the store does not take it.
     fn keep_secret(name: str, text: str) -> bool;
-    /// Exactly these keys work from now on while another program is in front.
-    fn hotkeys(keys: Vec<app.base.Hotkey>) -> Vec<app.base.Bound>;
+    /// Exactly these keys work from now on while another program is in front. `.None` when a sign tells later.
+    fn hotkeys(keys: Vec<app.base.Hotkey>) -> Option<Vec<app.base.Bound>>;
+    /// Asks for files to open, or for the place of a file called `save_as`, and tells with a sign. False
+    /// when `ui.desktop` has the dialogs of this system.
+    fn choose(title: str, save_as: str) -> bool;
+    /// Shows a file in its folder. False as above.
+    fn reveal(path: str) -> bool;
+    /// Puts the program into the list of what starts by itself, or out of it, and tells with a sign. False
+    /// when that list is a folder of the person's.
+    fn start_with(on: bool, reason: str) -> bool;
 }

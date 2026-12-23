@@ -47,6 +47,9 @@ pub const BROWSER_FAILED: lang.Text = lang.Text { de: "Der Browser ließ sich ni
 pub const MAIL_FAILED: lang.Text = lang.Text { de: "Das Mailprogramm ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage.", en: "The mail program couldn’t be opened. The address is on the clipboard." }
 pub fn saved(l: model.Language, name: str) -> str { match l { .German => "„$name“ ist gespeichert.", .English => "“$name” is saved." } }
 pub const SHOW_FOLDER: lang.Text = lang.Text { de: "Ordner öffnen", en: "Open folder" }
+pub const SAVE_FILE: lang.Text = lang.Text { de: "Datei speichern", en: "Save file" }
+pub const NO_CHOOSER: lang.Text = lang.Text { de: "Hier fehlt ein Programm, das Dateien auswählen lässt. Installiere xdg-desktop-portal, zenity oder kdialog.", en: "A program to choose files with is missing here. Install xdg-desktop-portal, zenity or kdialog." }
+pub const WHY_START: lang.Text = lang.Text { de: "Gelabber startet mit dem System, auf Wunsch im Hintergrund.", en: "Gelabber starts with the system, in the background if you like." }
 pub const NOT_SAVED: lang.Text = lang.Text { de: "Die Datei konnte nicht gespeichert werden.", en: "The file couldn’t be saved." }
 
 /// Settings, App.

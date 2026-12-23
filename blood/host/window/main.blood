@@ -12,32 +12,34 @@ layer System.Live(window: u64, system: app.base.System, folder: str, program: st
     fn put(path: str) -> Put {
         let name = host.system.last_part(path)
         let asked = try ui.desktop.save_file(ui.desktop.SaveFileOptions { directory: .Some(downloads()), default_name: .Some(name.clone()) })
-        let to = match asked {
-            .Ok(chosen) => {
-                let .Some(p) = chosen else { return .No }
-                p.clone()
-            }
+        match asked {
+            .Ok(chosen) => if chosen is .Some(to) { copy_to(path, to) } else { .No }
             .Err(why) => {
                 note("No dialog to save $name: ${std.text.show(why)}")
-                free(downloads(), name)
+                copy_to(path, free(downloads(), name))
             }
         }
-        if (try std.sys.Fs.copy_file(path, to)) is .Err(why) {
-            note("$to cannot be written: ${std.text.show(why.kind)}")
-            return .Failed
-        }
-        .At { path: to }
     }
-    fn browse(href: str) -> bool { (try ui.desktop.open_url(href)).is_ok() }
+    fn put_at(path: str, to: str) -> Put { copy_to(path, if to.is_empty() { free(downloads(), host.system.last_part(path)) } else { to }) }
+    fn browse(href: str) -> bool { if system is .Linux { host.outside.open_file(href) } else { (try ui.desktop.open_url(href)).is_ok() } }
     fn show(path: str) -> bool { host.outside.open_file(path) }
     fn reveal(path: str) { let _ = try ui.desktop.reveal_file(path) }
-    fn open_logs() { let _ = try ui.desktop.reveal_file("$folder/gelabber.log") }
+    fn open_logs() { if system is .Linux { let _ = host.outside.open_file(folder) } else { let _ = try ui.desktop.reveal_file("$folder/gelabber.log") } }
     fn log(line: str) { note(line) }
     fn start_with(on: bool) -> app.base.AutoStart {
+        if system is .Windows { return if host.outside.start_with(if on { start_line(program) } else { "" }) { host.outside.starts() } else { .Refused } }
         let file = host.system.start_file(system, settings_of(system))
         if host.system.start_with(system, file, program, on) { host.system.starts_with(file) } else { .Refused }
     }
     fn install(path: str) -> bool { host.outside.run(path, host.system.installer_line(std.os.args(), std.path.parent(program) ?? "")) }
+}
+
+fn copy_to(path: str, to: str) -> Put needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    if (try std.sys.Fs.copy_file(path, to)) is .Err(why) {
+        note("$to cannot be written: ${std.text.show(why.kind)}")
+        return .Failed
+    }
+    .At { path: to.clone() }
 }
 
 /// A line for the log, with the time.
@@ -58,6 +60,8 @@ fn free(folder: str, name: str) -> str needs { std.sys.Fs } {
 
 fn this_system() -> app.base.System { match std.os.target() { .MacOs => .Mac, .Windows => .Windows, _ => .Linux } }
 
+fn start_line(program: str) -> str { "\"$program\" ${host.system.BY_SYSTEM}" }
+
 /// Where the system keeps the settings of programs.
 fn settings_of(system: app.base.System) -> str needs { std.sys.Env } {
     match system {
@@ -70,7 +74,7 @@ fn settings_of(system: app.base.System) -> str needs { std.sys.Env } {
 fn home(system: app.base.System) -> str needs { std.sys.Env } {
     if std.sys.Env.var("GELABBER_CONFIG_DIR") is .Some(h) && !h.is_empty() { return h }
     let all = settings_of(system)
-    if system is .Mac { "$all/Application Support/gelabber-blood" } else { "$all/gelabber-blood" }
+    if system is .Mac { "$all/Application Support/${host.system.ID}" } else { "$all/${host.system.ID}" }
 }
 
 pub fn read_kept(file: str) -> Kept needs { std.sys.Fs } {
@@ -126,66 +130,108 @@ fn listen(folder: str, news: std.sync.Channel<host.net.News>, bell: host.net.Bel
     }
 }
 
-bundle Machine = { host.net.Reach, host.outside.Native, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host }
+bundle Machine = { host.net.Reach, host.outside.Native, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host }
 
-fn run(at: host.net.Place, move kept: Kept, start: host.system.Start, system: app.base.System, folder: str, program: str, lock: std.os.Fd) needs { Machine } fails { std.sys.IoError, std.os.Errno } {
+/// One life of the program.
+struct Life {
+    at: host.net.Place
+    kept: Kept
+    start: host.system.Start
+    system: app.base.System
+    /// Everything of ours lies here.
+    folder: str
+    program: str
+}
+
+fn run(move l: Life, lock: std.os.Fd) needs { Machine } fails { std.sys.IoError, std.os.Errno } {
     let bells = Bells.new()?
     host.outside.begin(bells.news.rings)
+    if !(l.system is .Linux) {
+        provide { host.outside.Live(l.system) } { live(move l, bells, lock)? }
+        return
+    }
+    let wake = host.net.Bell.new()?
+    let asks: std.sync.Channel<host.outside.Ask> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move asks)
+    let picks: std.sync.Channel<host.outside.Pick> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move picks)
+    let signs: std.sync.Channel<host.system.Sign> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move signs)
+    let uid = host.outside.user()
+    let who = host.outside.Who { uid, flatpak: host.system.setup_of(l.system, l.program) is .Flatpak, bus: std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=/run/user/$uid/bus", home: own() }
+    scope {
+        let bus = fork { host.outside.keep_talking(asks, signs, wake, bells.news, who) }
+        let dialogs = fork { host.outside.keep_choosing(picks, signs, bells.news, who) }
+        defer {
+            std.sync.Channel.close(asks)
+            std.sync.Channel.close(picks)
+            wake.ring()
+            std.tasks.Task.join_ok(move bus)
+            std.tasks.Task.join_ok(move dialogs)
+        }
+        provide { host.outside.Linux(asks, picks, signs, wake, who) } { live(move l, bells, lock)? }
+    }
+}
+
+fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.system.Outside } fails { std.sys.IoError, std.os.Errno } {
+    let Life { at, kept, start, system, folder, program } = move l
     let level = std.sys.Env.var("GELABBER_LOG") ?? ""
     let file = host.system.start_file(system, settings_of(system))
-    host.system.start_again(system, file, program)
-    provide { host.outside.Live(system) } {
-        let token = session(kept)
-        let (w, h) = host.system.size_of(kept.place, host.system.Outside.screens())
-        let alone = (start.software || has(kept, app.desktop.SOFTWARE)) && host.outside.can_draw_alone()
-        if alone { host.outside.draw_alone() }
-        let a = Around {
-            desk: app.base.Desk {
-                system, setup: host.system.setup_of(system, program), version: model.RELEASE.clone(), address: at.address()
-                can_hide: host.outside.can_hide(), auto_start: host.system.starts_with(file)
-                drawing: if alone { if start.software { .Asked } else { .Chosen } } else { .Card }, can_draw_alone: host.outside.can_draw_alone()
-                log_fixed: !level.is_empty(), log_verbose: is_verbose(level)
-            }
-            hidden: stays_away(kept, start.by_system, token), updates: host.system.look_at(std.sys.Env.var("GELABBER_UPDATE_ENDPOINT") ?? "")
+    let setup = host.system.setup_of(system, program)
+    // In a Flatpak the desktop keeps the list, and a sandbox does not see it.
+    let listed = !(setup is .Flatpak)
+    // A program that was moved is pointed at anew.
+    if system is .Windows { if !(host.outside.starts() is .Off) { let _ = host.outside.start_with(start_line(program)) } } else if listed { host.system.start_again(system, file, program) }
+    let token = session(kept)
+    let (w, h) = host.system.size_of(kept.place, host.system.Outside.screens())
+    let alone = (start.software || has(kept, app.desktop.SOFTWARE)) && host.outside.can_draw_alone()
+    if alone { host.outside.draw_alone() }
+    let a = Around {
+        desk: app.base.Desk {
+            system, setup, version: model.RELEASE.clone(), address: at.address()
+            can_hide: host.outside.can_hide(), auto_start: if system is .Windows { host.outside.starts() } else if listed { host.system.starts_with(file) } else if kept.starts { .On } else { .Off }
+            drawing: if alone { if start.software { .Asked } else { .Chosen } } else { .Card }, can_draw_alone: host.outside.can_draw_alone()
+            log_fixed: !level.is_empty(), log_verbose: is_verbose(level)
         }
-        let c = Client.new(at, move kept, token, begin(w)?, h, "$folder/private/loaded")
-        c.installs = a.desk.setup is .Installer
-        let orders: std.sync.Channel<host.net.Order> = std.sync.Channel.new(0)
-        let line: std.sync.Channel<host.net.LineOrder> = std.sync.Channel.new(0)
-        let news: std.sync.Channel<host.net.News> = std.sync.Channel.new(0)
-        if !start.link.is_empty() { let _ = news.try_send(.Called(.Open { link: start.link.clone() })) }
-        bells.news.ring()
-        scope {
-            let net = fork { network(at, orders, line, news, bells) }
-            let others = fork { listen("$folder/private", news, bells.news) }
-            defer {
-                hang_up(orders, line, bells)
-                std.tasks.Task.join_ok(move net)
-                std.tasks.Task.join_ok(move others)
-            }
-            let r = ui.app.Runner.open<ui.app.Main, host.desk.Msg>()
-            host.desk.fonts(mut r)
-            while true {
-                let open = provide { System.Live(r.window_handle(ui.app.MAIN), system, folder, program) } {
-                    let open = turn(mut r, mut c, mut a, orders, line, news, bells)
-                    if !open { settle(mut c) }
-                    open
-                }
-                if !open { break }
-            }
-            r.close()
-            let _ = try std.sys.Fs.remove("$folder/private/running")
-            if a.ends is .Some(.Again { link }) {
-                let _ = try std.sys.Fs.lock(lock, .Unlock)
-                again(program, link)
-            }
-            // Everything worth keeping is on the disk, and a request that hangs may not hold a closed program.
-            std.sys.Process.exit(0)
-        }
-        std.sync.Channel.release(move orders)
-        std.sync.Channel.release(move line)
-        std.sync.Channel.release(move news)
+        hidden: stays_away(kept, start.by_system, token), updates: host.system.look_at(std.sys.Env.var("GELABBER_UPDATE_ENDPOINT") ?? "")
     }
+    let c = Client.new(at, move kept, token, begin(w)?, h, "$folder/private/loaded")
+    c.installs = a.desk.setup is .Installer
+    let orders: std.sync.Channel<host.net.Order> = std.sync.Channel.new(0)
+    let line: std.sync.Channel<host.net.LineOrder> = std.sync.Channel.new(0)
+    let news: std.sync.Channel<host.net.News> = std.sync.Channel.new(0)
+    if !start.link.is_empty() { let _ = news.try_send(.Called(.Open { link: start.link.clone() })) }
+    bells.news.ring()
+    scope {
+        let net = fork { network(at, orders, line, news, bells) }
+        let others = fork { listen("$folder/private", news, bells.news) }
+        defer {
+            hang_up(orders, line, bells)
+            std.tasks.Task.join_ok(move net)
+            std.tasks.Task.join_ok(move others)
+        }
+        let r = ui.app.Runner.open<ui.app.Main, host.desk.Msg>()
+        host.desk.fonts(mut r)
+        while true {
+            let open = provide { System.Live(r.window_handle(ui.app.MAIN), system, folder, program) } {
+                let open = turn(mut r, mut c, mut a, orders, line, news, bells)
+                if !open { settle(mut c) }
+                open
+            }
+            if !open { break }
+        }
+        r.close()
+        let _ = try std.sys.Fs.remove("$folder/private/running")
+        if a.ends is .Some(.Again { link }) {
+            let _ = try std.sys.Fs.lock(lock, .Unlock)
+            again(program, link)
+        }
+        // Everything worth keeping is on the disk, and a request that hangs may not hold a closed program.
+        std.sys.Process.exit(0)
+    }
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move line)
+    std.sync.Channel.release(move news)
 }
 
 /// Starts this program once more. It outlives the copy that ends.
@@ -215,6 +261,7 @@ fn failed() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
 
 /// Hands this start over to the copy that runs already.
 fn hand_over(folder: str, start: host.system.Start) -> u8 needs { host.outside.Native, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    host.outside.give_way()
     // The system starts it once more at a second sign-in; nobody asked for the window.
     if start.by_system || host.system.knock(folder, if start.link.is_empty() { .Show } else { .Open { link: start.link.clone() } }) { return 0 }
     host.outside.alert("Gelabber", if speaks_german() { lang.desktop.RUNS_ALREADY.de } else { lang.desktop.RUNS_ALREADY.en })
@@ -247,7 +294,7 @@ pub fn main() -> u8 {
                     return 2
                 }
                 kept.address = at.address()
-                run(at, move kept, start, system, folder, program, lock)?
+                run(Life { at, kept: move kept, start, system, folder, program }, lock)?
                 0
             } catch {
                 std.sys.IoError { .. } => failed()

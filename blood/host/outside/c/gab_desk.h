@@ -18,6 +18,17 @@ enum {
 // Everything that the program writes to stderr goes to the end of this file from now on, a crash too.
 uint32_t gab_desk_log(const uint8_t *path, size_t len);
 
+// The number of the user, where the system has one.
+uint32_t gab_desk_user(void);
+
+// This start of the program lets the copy that runs already come to the front.
+void gab_desk_give_way(void);
+
+// Starting with the system on Windows, where that is a line in the registry. 0: no, 1: yes, 2: the person
+// turned it off in the system. An empty line takes it out; answers 1 when the system took it.
+uint32_t gab_desk_starts(void);
+uint32_t gab_desk_start_with(const uint8_t *line, size_t len);
+
 // Opens a file in the program that the system has for it; 1 when there is one.
 uint32_t gab_desk_open(const uint8_t *path, size_t len);
 // Starts a program with this command line and does not wait for it. The system may ask for rights.

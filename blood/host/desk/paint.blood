@@ -326,7 +326,7 @@ fn Desk.text_field(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut 
     let y = if mine { t - ed.dy } else { t }
     if d.flow.texts.get_view(n.id) is .Some(p) {
         // One line stands in the middle of its field.
-        if n.kind is .Field { y = (r.h - p.h()) / 2.0 }
+        if n.kind is .Field { y = (r.h - p.field_h()) / 2.0 }
         if mine { for m in ed.marks { let _ = v.paint_rect(ui.PaintRect { at: m.offset(x, y), fill: ui.Color { a: 0.35, ..d.ink(.Accent) } }) } }
         let hint = n.kind is .Area && n.text.is_empty() && !(mine && !ed.preedit.is_empty())
         let cc = if hint { Ctx { e: Env { ink: .Muted, ..c.e }, ..c } } else { c }
