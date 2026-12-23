@@ -4,6 +4,7 @@
 import type { Conversation } from "../dms/types.ts";
 import { isMuted } from "../messages/notifyLevel.ts";
 import type { ReadState } from "../messages/readState.ts";
+import { contentNotice } from "../servers/contentWarning.ts";
 import { channelOrder } from "../servers/rows.ts";
 import type { ChannelKind, Server, ServerDetail } from "../servers/types.ts";
 import { postName } from "../forums/postName.ts";
@@ -93,13 +94,20 @@ export function unreadGroups({
     if (serverId !== null && server.id !== serverId) continue;
     const detail = details.find((row) => row.id === server.id);
     const entries = (detail ? channelOrder(detail) : []).flatMap((channel) => {
-      if (holdsPosts(channel.kind))
+      if (holdsPosts(channel.kind)) {
+        // Someone wrote the titles: they wait for the content notice (GEL-264).
+        const hidden = contentNotice(detail!, channel.id) !== null;
         return [...unread.values()]
           .filter((row) => row.forum_id === channel.id)
           .sort((a, b) => (b.latest_order ?? 0) - (a.latest_order ?? 0))
           .map((row) =>
-            entry(row, postName(channel.name, row.title ?? ""), "post"),
+            entry(
+              row,
+              postName(channel.name, hidden ? "" : (row.title ?? "")),
+              "post",
+            ),
           );
+      }
       const row = unread.get(channel.id);
       return row?.server_id === server.id
         ? [entry(row, channel.name, channel.kind)]

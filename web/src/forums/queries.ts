@@ -326,13 +326,44 @@ export function useForumBridge(): void {
   }, [client, userId, generation]);
 }
 
+/** Whether the server refused a post for a tag that is no longer the
+ * forum's. */
+export const isTagGone = (error: unknown): boolean =>
+  error instanceof ApiError && error.fields.tag_ids === "invalid";
+
+/** `sent`, and when it is refused for a deleted tag the forum's tags as they
+ * are now: the dialogs leave out what is not among them, so the next try goes
+ * through. */
+async function withKnownTags<T>(
+  client: QueryClient,
+  stamp: ScopeStamp | undefined,
+  serverId: string,
+  sent: Promise<T>,
+): Promise<T> {
+  try {
+    return await sent;
+  } catch (error) {
+    if (stamp && isTagGone(error))
+      await client.invalidateQueries({
+        queryKey: serverKeys.detail(stamp.userId, stamp.generation, serverId),
+        exact: true,
+      });
+    throw error;
+  }
+}
+
 /** What the reader and moderators do with a post; each rejects as the server
  * refused it. */
 export function usePostActions(post: PostCard) {
   const client = useQueryClient();
   const change = async (patch: PostPatch) => {
     const stamp = takeStamp();
-    const next = await remote.updatePost(post.id, patch);
+    const next = await withKnownTags(
+      client,
+      stamp,
+      post.server_id,
+      remote.updatePost(post.id, patch),
+    );
     if (stamp) applyPost(client, stamp, next);
   };
   return {
@@ -353,11 +384,16 @@ export function usePostActions(post: PostCard) {
 }
 
 /** Publishes a post and puts it where it shows. */
-export function useCreatePost(forumId: string) {
+export function useCreatePost(serverId: string, forumId: string) {
   const client = useQueryClient();
   return async (input: NewPost) => {
     const stamp = takeStamp();
-    const created = await remote.createPost(forumId, input);
+    const created = await withKnownTags(
+      client,
+      stamp,
+      serverId,
+      remote.createPost(forumId, input),
+    );
     if (stamp) applyPost(client, stamp, created.post);
     return created;
   };

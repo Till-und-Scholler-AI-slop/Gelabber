@@ -48,7 +48,8 @@ export type MessageNotice = {
   server: string | null;
   /** Who it is from, for its picture. */
   from: MessageAuthor;
-  /** The message as a push shows it, in the account's language. */
+  /** The message as a push shows it, in the account's language: empty before
+   * the content warning is confirmed (GEL-264). */
   excerpt: string;
   /** When it came, on the server clock. */
   at: string;
@@ -70,7 +71,10 @@ export function messageNotice(
     typeof from !== "object"
   )
     return null;
-  const { id, name, avatar_url, deleted } = from as Record<string, unknown>;
+  const { id, name, avatar_url, deleted, bot, webhook } = from as Record<
+    string,
+    unknown
+  >;
   if (
     !filled(id) ||
     // The name of a deleted account is empty (GEL-291).
@@ -87,6 +91,8 @@ export function messageNotice(
       name: String(name),
       avatar_url: avatar_url ?? null,
       ...(deleted === true ? { deleted } : {}),
+      ...(bot === true ? { bot } : {}),
+      ...(webhook === true ? { webhook } : {}),
     },
     excerpt,
     at,

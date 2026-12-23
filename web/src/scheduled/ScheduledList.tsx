@@ -48,8 +48,8 @@ import { ScheduledEdit } from "./ScheduledEdit.tsx";
 import { TimeDialog } from "./TimeDialog.tsx";
 import { formatSendAt } from "./times.ts";
 import "./scheduled.css";
+import { useContentHidden } from "../messages/hiddenContent.ts";
 import { postName } from "../forums/postName.ts";
-import { usePost } from "../forums/queries.ts";
 
 const REASONS: Record<string, () => string> = {
   no_access: () => translate(chat, "schedule.reason.noAccess"),
@@ -234,7 +234,7 @@ function ScheduledRow({
   };
 
   return (
-    <MentionContext.Provider value={useRowMentions(message, detail, editing)}>
+    <MentionContext.Provider value={useRowMentions(message, detail)}>
       <ServerEmojiContext.Provider value={detail?.emoji ?? NO_SERVER_EMOJI}>
         <article
           className={`scheduled-row${failure === null ? "" : " is-failed"}`}
@@ -350,19 +350,15 @@ function ScheduledRow({
 }
 
 /** Names the mentions as the conversation does, as far as it is known here. */
-function useRowMentions(
-  message: Scheduled,
-  detail: ServerDetail | undefined,
-  editing: boolean,
-) {
+function useRowMentions(message: Scheduled, detail: ServerDetail | undefined) {
   const me = useUserId();
   const self = useSession((state) => state.user);
   const { target, channel_id } = message;
   const peer = target.kind === "dm" ? target.peer : null;
-  // Who sees a post is its forum's; only the suggestions ask.
-  const inPost = target.kind === "channel" && Boolean(target.forum_name);
-  const { data: post } = usePost(channel_id ?? "", inPost && editing);
-  const place = inPost ? post?.forum_id : channel_id;
+  // Who sees a post is its forum's.
+  const forum = target.kind === "channel" ? target.forum_id : null;
+  const inPost = Boolean(forum);
+  const place = forum ?? channel_id;
   return useMemo(() => {
     if (detail) {
       const channel = detail.channels.find((row) => row.id === place);
@@ -420,6 +416,10 @@ function Target({
   detail: ServerDetail | undefined;
 }) {
   const t = useT(chat);
+  // A post's title waits for the forum's content notice (GEL-264).
+  const hidden = useContentHidden(
+    (target.kind === "channel" && target.forum_id) || null,
+  );
   if (target.kind === "dm") {
     if (!target.peer)
       return <span className="scheduled-target">{t("schedule.goneDm")}</span>;
@@ -453,7 +453,7 @@ function Target({
     );
   }
   const channel = target.forum_name
-    ? postName(target.forum_name, target.channel_name)
+    ? postName(target.forum_name, hidden ? "" : target.channel_name)
     : `#${starterName(target.channel_name, target.channel_starter_key)}`;
   const name = `${channel} · ${target.server_name}`;
   const voice = detail?.channels.some(

@@ -4,7 +4,7 @@
 // "Saved" list.
 
 import { filled } from "../api/shapes.ts";
-import { personName } from "../components/personName.ts";
+import { notifiedName, personName } from "../components/personName.ts";
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import {
@@ -34,7 +34,7 @@ export function reminderNotice(frame: AccountFrame): ReminderNotice | null {
 
 const sentence = (notice: ReminderNotice) =>
   translate(notifications, "reminder.sentence", {
-    author: personName(notice.from),
+    author: notifiedName(notice.from, personName(notice.from)),
   });
 
 /** Title and text of its system notification, as the push has them

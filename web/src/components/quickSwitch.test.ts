@@ -159,6 +159,26 @@ describe("quick switcher entries", () => {
         ({ kind }) => kind,
       ),
     ).toEqual(expect.arrayContaining(["forum", "post"]));
+
+    // A content warning not confirmed yet hides what the titles say.
+    const warned = switchEntries({
+      servers: [server],
+      details: [
+        {
+          ...server,
+          channels: [{ ...forum, content_warning: "spoiler" }],
+          channel_notices: ["hilfe"],
+        },
+      ],
+      dms: [],
+      badges: new Map(),
+      current: undefined,
+      unread: false,
+      viewer: "me",
+      reads: [row("neu", 9)],
+    });
+    expect(warned[0]).toMatchObject({ kind: "post", label: "hilfe" });
+    expect(JSON.stringify(warned)).not.toContain("Frage neu");
   });
 
   it("knows whose presence a direct message shows", () => {

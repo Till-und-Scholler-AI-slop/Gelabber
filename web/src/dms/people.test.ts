@@ -65,6 +65,16 @@ describe("new message candidates", () => {
     ]);
   });
 
+  it("leaves out a bot, which takes no direct message (GEL-292)", () => {
+    const bot = { ...member("u-bot", "Wetterfee"), bot: true };
+    const people = dmCandidates(
+      [server("s1", "Spieleabend", [bot, member("u-mia", "Mia")])],
+      [],
+      "me",
+    );
+    expect(people.map((person) => person.name)).toEqual(["Mia"]);
+  });
+
   it("puts people already written to first, with their conversation", () => {
     const people = dmCandidates(details, [dm("d1", "u-zoe")], "me");
     expect(people.map((person) => person.name)).toEqual(["Zoe", "Ben", "Mia"]);

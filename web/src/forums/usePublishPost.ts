@@ -26,9 +26,9 @@ type Outcome =
 
 /** Uploads the files of a post and publishes it; rejects as the server refused
  * it. The same post sent again after a lost answer is not made twice. */
-export function usePublishPost(forumId: string) {
+export function usePublishPost(serverId: string, forumId: string) {
   const userId = useUserId();
-  const create = useCreatePost(forumId);
+  const create = useCreatePost(serverId, forumId);
   /** How much of the files is up, in percent; `null` while nothing is sent. */
   const [percent, setPercent] = useState<number | null>(null);
   const attempt = useRef({ of: "", nonce: "" });

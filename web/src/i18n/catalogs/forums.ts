@@ -74,6 +74,7 @@ export const forums = defineCatalog(
     "new.uploading": "Lädt hoch… {percent} %",
     "new.submit": "Veröffentlichen",
     "new.submitting": "Wird veröffentlicht…",
+    "tags.gone": "Ein gewählter Tag wurde inzwischen gelöscht.",
     "tags.label": "Tags",
     "tags.hint":
       "Damit lassen sich die Beiträge filtern. Höchstens {max}. Ein entfernter Tag verschwindet auch von allen Beiträgen.",
@@ -159,6 +160,7 @@ export const forums = defineCatalog(
     "new.uploading": "Uploading… {percent}%",
     "new.submit": "Post",
     "new.submitting": "Posting…",
+    "tags.gone": "A chosen tag has been deleted in the meantime.",
     "tags.label": "Tags",
     "tags.hint":
       "Members can filter the posts by them. {max} at most. A removed tag also goes from every post.",

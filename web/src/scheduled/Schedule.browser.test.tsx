@@ -161,24 +161,8 @@ const verein: Body = {
 let rows: Scheduled[];
 /** What it answers to the next change instead of doing it. */
 let refusal: { status: number; error: string } | null;
-const post = {
-  id: "p1",
-  server_id: "s1",
-  forum_id: "f1",
-  title: "Wer kommt?",
-  author: { id: "u2", name: "Bea", avatar_url: null },
-  created_at: "2026-11-27T08:00:00.000Z",
-  last_activity_at: "2026-11-27T08:00:00.000Z",
-  first_message_id: null,
-  excerpt: null,
-  files: 0,
-  tag_ids: [],
-  reply_count: 0,
-  pinned: false,
-  closed: false,
-  following: true,
-  unread_count: 0,
-};
+/** What the server says of unread messages. */
+let unread: ReadState[];
 /** The server of channel c1, as far as it answers. */
 let server: Body;
 /** Holds the answer to a change back until it settles. */
@@ -224,10 +208,10 @@ async function answer(
       : [change(method, path, body)];
   }
   if (path === "/api/servers/s1") return [server];
-  if (path === "/api/posts/p1") return [post];
   if (path === "/api/channels/c1/messages")
     return [{ messages: [question], has_more: false }];
   if (path === "/api/channels/c1/read") return [read];
+  if (path === "/api/messages/unread") return [unread];
   if (path === "/api/channels/c1/attachments") {
     uploads += 1;
     return [
@@ -246,6 +230,7 @@ async function answer(
 
 beforeEach(() => {
   rows = [];
+  unread = [];
   refusal = null;
   server = {};
   held = null;
@@ -803,6 +788,7 @@ describe("the list", () => {
           server_name: "Verein",
           channel_name: "Wer kommt?",
           forum_name: "hilfe",
+          forum_id: "f1",
         },
       }),
     );
@@ -813,6 +799,34 @@ describe("the list", () => {
       .toBeVisible();
     expect(page.getByRole("option").elements()).toHaveLength(1);
   });
+
+  // GEL-264
+  it.each([
+    ["only its forum before", true, "hilfe · Verein"],
+    ["its title after", false, "hilfe › Wer kommt? · Verein"],
+  ])(
+    "names of a post %s the forum's content warning is confirmed",
+    async (_, content_hidden, named) => {
+      unread = [read, { ...read, channel_id: "f1", content_hidden }];
+      await openList(
+        scheduled({
+          id: "a",
+          channel_id: "p1",
+          target: {
+            kind: "channel",
+            server_id: "s1",
+            server_name: "Verein",
+            channel_name: "Wer kommt?",
+            forum_name: "hilfe",
+            forum_id: "f1",
+          },
+        }),
+      );
+      await expect.element(dialog().getByText(named)).toBeVisible();
+      if (content_hidden)
+        expect(dialog().element().textContent).not.toContain("Wer kommt?");
+    },
+  );
 
   it("keeps the order of what is typed right after a pick", async () => {
     await openList(scheduled({ id: "a", content: "Alt" }));

@@ -49,6 +49,7 @@ import type { Channel, ServerDetail } from "../servers/types.ts";
 import { TagToggles } from "./TagChips.tsx";
 import { POST_TITLE_MAX } from "./types.ts";
 import { usePostFiles } from "./usePostFiles.ts";
+import { isTagGone } from "./queries.ts";
 import { usePublishPost } from "./usePublishPost.ts";
 import "./forums.css";
 
@@ -107,7 +108,7 @@ function NewPostForm({
   const [cropping, setCropping] = useState<File | null>(null);
   const [picking, setPicking] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
-  const { publish, percent } = usePublishPost(forum.id);
+  const { publish, percent } = usePublishPost(server.id, forum.id);
   const pending = percent !== null;
   const reachOf = useMassMentionReach(server.id);
   // The question whether the text should notify so many people; the next edit
@@ -191,6 +192,7 @@ function NewPostForm({
       (error: unknown) => {
         const refused = refusedFiles(error, limits);
         if (refused) setForm(refused);
+        else if (isTagGone(error)) setFields({ tag_ids: t("tags.gone") });
         else fromError(error);
       },
     );
@@ -321,7 +323,7 @@ function NewPostForm({
                 id={tagsId}
                 className={tagsError ? "ui-field-error" : "ui-hint"}
               >
-                {t("new.tagsRequired")}
+                {tagsError ?? t("new.tagsRequired")}
               </p>
             ) : null}
           </div>

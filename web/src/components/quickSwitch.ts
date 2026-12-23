@@ -8,6 +8,7 @@ import type { Badge } from "../messages/notifyLevel.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { parseInvite, type ForeignInvite } from "../servers/inviteCode.ts";
+import { contentNotice } from "../servers/contentWarning.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { translate } from "../i18n/catalog.ts";
 import { friends as friendTexts } from "../i18n/catalogs/friends.ts";
@@ -150,20 +151,20 @@ export function switchEntries({
           },
     );
   }
-  const channels = details.flatMap((detail) => detail.channels);
   for (const row of reads.toSorted(
     (a, b) => (b.latest_order ?? 0) - (a.latest_order ?? 0),
   )) {
-    const forum =
-      row.forum_id !== undefined &&
-      row.channel_id !== current &&
-      channels.find((channel) => channel.id === row.forum_id);
-    if (!forum || row.title === undefined) continue;
+    if (row.forum_id === undefined || row.channel_id === current) continue;
+    const detail = details.find((server) => server.id === row.server_id);
+    const forum = detail?.channels.find((one) => one.id === row.forum_id);
+    if (!detail || !forum || row.title === undefined) continue;
+    // A title someone wrote waits for the forum's content notice (GEL-264).
+    const title = contentNotice(detail, forum.id) ? "" : row.title;
     entries.push({
       id: `channel:${row.channel_id}`,
       kind: "post",
       // A media channel's post may have no title (GEL-276).
-      label: row.title || forum.name,
+      label: title || forum.name,
       detail: forum.name,
       target: {
         kind: "channel",
