@@ -72,7 +72,8 @@ priv fn note_answer(mut e: Edge, i: u64, status: u16) needs { std.sys.Clock } {
 /// Behind a proxy that does not say for whom it asks, all people share the limits of one address.
 priv fn warn_of_proxy(mut e: Edge, i: u64, r: Incoming) needs { std.sys.Clock } {
     if !r.forwarded.is_empty() || e.app.world.settings.is_local() || !e.proxies.has(plain_ip(e.peers[i].caller)) || !r.request.path.starts_with("/api/") { return }
-    if e.warned_at is .Some(at) && e.now.ms - at < WARN_EVERY_MS { return }
+    let quiet = match e.warned_at { .Some(at) => e.now.ms - at < WARN_EVERY_MS, .None => false }
+    if quiet { return }
     e.warned_at = .Some(e.now.ms)
     e.app.world.note(.Warn, "the proxy does not send X-Forwarded-For, so limits count everybody as one", [("proxy", plain_ip(e.peers[i].caller).text())].to_vec())
 }
