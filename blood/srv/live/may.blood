@@ -42,6 +42,20 @@ pub fn need_server(w: World, who: Actor, server: model.Id<model.Server>, action:
     m
 }
 
+/// Refuses unless this person may do it to somebody else, who may be no member any more.
+pub fn need_person(w: World, who: Actor, server: model.Id<model.Server>, user: model.Id<model.User>, action: rights.PersonAction) needs { std.sys.Clock } fails { model.Refusal } {
+    let me = seat_of(w, who.user, server)?
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    match c.members.get_view(user) {
+        .Some(other) => me.check_person(other.is, action, now_ms())?
+        .None => {
+            me.check_outsider(action, now_ms())?
+            let .Some(u) = w.people.get_view(user) else { fail .Missing }
+            if u.bot { fail .Denied(.Bot) }
+        }
+    }
+}
+
 pub fn sees(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) -> bool {
     let a: Option<rights.Access> = try access(w, user, room)
     a is .Some(_)

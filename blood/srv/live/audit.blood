@@ -1,0 +1,70 @@
+/// The log of a server. Every subject writes its own entries, inside the command they are about.
+namespace srv.live
+
+/// What an entry is about. `name` is what a role, a channel or the like is called now.
+@derive(Eq, Show)
+pub struct Entry {
+    user: Option<model.Id<model.User>> = .None
+    name: str = ""
+    reason: str = ""
+    changes: Vec<model.Audit.Change> = []
+}
+
+pub fn World.audit(mut w: World, who: Actor, server: model.Id<model.Server>, action: model.Audit.Action, e: Entry) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id: model.Id<model.Audit> = w.new_id()
+    let changes = std.json.encode(e.changes)
+    let _ = sql"INSERT INTO audit(id, server, by, kind, action, user, name, reason, changes) VALUES($id, $server, ${who.user}, ${std.json.encode(action.kind())}, ${std.json.encode(action)}, ${e.user}, ${e.name}, ${e.reason}, $changes)".exec()?
+}
+
+/// The changes among these; what stayed the same is left out.
+pub fn changed(all: [(model.Audit.What, model.Audit.Value, model.Audit.Value)]) -> Vec<model.Audit.Change> {
+    let out: Vec<model.Audit.Change> = []
+    for (what, old, new) in all { if old != new { out.push(model.Audit.Change { what, old: old.clone(), new: new.clone() }) } }
+    out
+}
+
+@derive(sql.Row)
+priv struct AuditRow {
+    id: model.Id<model.Audit>
+    by: model.Id<model.User>
+    action: str
+    user: Option<model.Id<model.User>>
+    name: str
+    reason: str
+    changes: str
+}
+
+/// Managers and moderators read who did what.
+pub fn read_log(w: World, who: Actor, cmd: model.Audit.Command) -> Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Read { server, by, kind, before } = cmd
+    let _ = need_server(w, who, server, .ReadAuditLog)?
+    let last = match before { .Some(b) => b.n, .None => std.i64.MAX }
+    let most = model.AUDIT_PAGE + 1
+    let oldest = now_ms() - model.AUDIT_KEPT_MS
+    let word = match kind { .Some(k) => std.json.encode(k), .None => "" }
+    let rows: Vec<AuditRow> = match (by, kind) {
+        (.None, .None) => sql"SELECT id, by, action, user, name, reason, changes FROM audit WHERE server = $server AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
+        (.Some(u), .None) => sql"SELECT id, by, action, user, name, reason, changes FROM audit WHERE server = $server AND by = $u AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
+        (.None, .Some(_)) => sql"SELECT id, by, action, user, name, reason, changes FROM audit WHERE server = $server AND kind = $word AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
+        (.Some(u), .Some(_)) => sql"SELECT id, by, action, user, name, reason, changes FROM audit WHERE server = $server AND by = $u AND kind = $word AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
+    }
+    let entries: Vec<model.Audit> = []
+    let ids: Vec<model.Id<model.User>> = []
+    for r in rows {
+        if r.id.made_ms() < oldest { break }
+        ids.push(r.by)
+        if r.user is .Some(u) { ids.push(u) }
+        entries.push(model.Audit { id: r.id, by: r.by, action: read(r.action)?, user: r.user, name: r.name.clone(), reason: r.reason.clone(), changes: read(r.changes)? })
+    }
+    let more = entries.len().to_i64() == most
+    if more { let _ = entries.pop() ?? fail sql.Error.Decode }
+    .Yes(.Audit(.Page { entries, people: w.people_of(ids), more }))
+}
+
+priv fn read<T: std.Json>(s: str) -> T fails { sql.Error } { std.json.decode<T>(s) catch { std.json.Bad { .. } => fail sql.Error.Decode } }
+
+/// Once a minute: entries that are kept no longer go, some at a time.
+pub fn tick() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let first = model.first_id<model.Audit>(now_ms() - model.AUDIT_KEPT_MS)
+    let _ = sql"DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE id < $first ORDER BY id LIMIT 500)".exec()?
+}

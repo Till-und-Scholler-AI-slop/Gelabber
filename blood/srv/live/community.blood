@@ -17,9 +17,19 @@ pub struct Community {
 
 pub struct Seat {
     member: model.Member
-    accepted_rules: bool
+    marks: Marks
     /// What they may do, worked out once.
     is: rights.Member
+}
+
+/// What the server remembers of a membership without telling the others.
+@derive(Copy)
+pub struct Marks {
+    accepted_rules: bool = false
+    /// They have not yet been through the step in which newcomers pick roles.
+    choosing: bool = false
+    /// When they last wrote, reacted or spoke. Exact to the hour.
+    active_ms: i64 = 0
 }
 
 pub fn tables() -> store.Tables {
@@ -74,6 +84,34 @@ pub fn tables() -> store.Tables {
             ) WITHOUT ROWID;
             CREATE INDEX timeouts_user ON timeouts(user);
             """
+            """
+            ALTER TABLE members ADD COLUMN choosing INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE members ADD COLUMN active_ms INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE members ADD COLUMN came TEXT NOT NULL DEFAULT '"Unknown"';
+            CREATE TABLE cards(
+                server INTEGER NOT NULL, user INTEGER NOT NULL, about TEXT NOT NULL, pronouns TEXT NOT NULL, banner INTEGER,
+                PRIMARY KEY(server, user), FOREIGN KEY(server, user) REFERENCES members(server, user) ON DELETE CASCADE
+            ) WITHOUT ROWID;
+            CREATE TABLE bans(
+                server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                by INTEGER NOT NULL, at_ms INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(server, user)
+            ) WITHOUT ROWID;
+            CREATE INDEX bans_user ON bans(user);
+            CREATE TABLE blocked_words(server INTEGER PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE, words TEXT NOT NULL);
+            CREATE TABLE wipes(
+                server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                first INTEGER NOT NULL, PRIMARY KEY(server, user)
+            ) WITHOUT ROWID;
+            CREATE INDEX wipes_user ON wipes(user);
+            CREATE TABLE audit(
+                id INTEGER PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, by INTEGER NOT NULL, kind TEXT NOT NULL,
+                action TEXT NOT NULL, user INTEGER, name TEXT NOT NULL, reason TEXT NOT NULL, changes TEXT NOT NULL
+            );
+            CREATE INDEX audit_all ON audit(server, id);
+            CREATE INDEX audit_by ON audit(server, by, id);
+            CREATE INDEX audit_kind ON audit(server, kind, id);
+            CREATE INDEX audit_both ON audit(server, by, kind, id);
+            """
         ]
     }
 }
@@ -89,6 +127,8 @@ priv struct MemberRow {
     muted: bool
     deafened: bool
     accepted_rules: bool
+    choosing: bool
+    active_ms: i64
 }
 
 @derive(sql.Row)
@@ -150,10 +190,10 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
         let _ = w.servers.modify(r.server, { mut c => c.board.roles.push(role.clone()) })
     }
     for t in sql"SELECT server, user, until_ms FROM timeouts".query_as<Timeout>()? { let _ = w.servers.modify(t.server, { mut c => c.timeouts.insert(t.user, t.until_ms) }) }
-    for m in sql"SELECT server, user, joined_ms, roles, name, picture, muted, deafened, accepted_rules FROM members".query_as<MemberRow>()? {
+    for m in sql"SELECT server, user, joined_ms, roles, name, picture, muted, deafened, accepted_rules, choosing, active_ms FROM members".query_as<MemberRow>()? {
         let roles = std.json.decode<Vec<model.Id<model.Role>>>(m.roles) catch { std.json.Bad { .. } => fail sql.Error.Decode }
         let member = model.Member { user: m.user, joined_ms: m.joined_ms, roles, name: m.name.clone(), picture: m.picture, muted: m.muted, deafened: m.deafened }
-        let _ = w.servers.modify(m.server, { mut c => seat(mut c, member, m.accepted_rules, false) })
+        let _ = w.servers.modify(m.server, { mut c => seat(mut c, member, Marks { accepted_rules: m.accepted_rules, choosing: m.choosing, active_ms: m.active_ms }, false) })
     }
     for r in move sql"SELECT id, kind, name, server, parent, place, seen_by, used_by FROM rooms".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
     for id in w.servers.keys() { w.judge(id) }
@@ -166,10 +206,10 @@ priv fn empty(s: model.Server) -> Community {
 }
 
 /// Puts a member into memory with what the law of the server gives them.
-priv fn seat(mut c: Community, member: model.Member, accepted_rules: bool, bot: bool) {
-    let hold = model.Hold { user: member.user, timeout_until_ms: c.timeouts.lookup(member.user) ?? 0, rules_open: !accepted_rules }
+priv fn seat(mut c: Community, member: model.Member, marks: Marks, bot: bool) {
+    let hold = model.Hold { user: member.user, timeout_until_ms: c.timeouts.lookup(member.user) ?? 0, rules_open: !marks.accepted_rules }
     let is = c.law.member_of(member, hold, bot)
-    c.members.insert(member.user, Seat { member: member.clone(), accepted_rules, is })
+    c.members.insert(member.user, Seat { member: member.clone(), marks, is })
 }
 
 /// Works out all rights of a server again, after its owner, its roles or its safety changed.
@@ -180,7 +220,7 @@ priv fn World.judge(mut w: World, server: model.Id<model.Server>) {
     }
     let _ = w.servers.modify(server, { mut c =>
         c.law = rights.Server.of(c.server, c.board)
-        for s in c.members.values() { seat(mut c, s.member, s.accepted_rules, bots.contains(s.member.user)) }
+        for s in c.members.values() { seat(mut c, s.member, s.marks, bots.contains(s.member.user)) }
     })
     for r in w.rooms_of(server) { w.judge_room(r) }
 }
@@ -287,10 +327,12 @@ pub fn World.drop_room(mut w: World, id: model.Id<model.Room>) needs { sql.Db } 
 
 /// Somebody comes in. Their clients get the whole server, everybody else there gets them.
 pub fn World.put_member(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>, now_ms: i64) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO members(server, user, joined_ms) VALUES($server, $user, $now_ms)".exec()?
-    w.touched = true
     let bot = w.is_bot(user)
-    let _ = w.servers.modify(server, { mut c => seat(mut c, model.Member { user, joined_ms: now_ms }, false, bot) })
+    let picks = false
+    if w.servers.get_view(server) is .Some(c) { picks = !bot && c.server.owner != user && c.board.roles.any({ r => r.self_assignable }) }
+    let _ = sql"INSERT INTO members(server, user, joined_ms, choosing) VALUES($server, $user, $now_ms, $picks)".exec()?
+    w.touched = true
+    let _ = w.servers.modify(server, { mut c => seat(mut c, model.Member { user, joined_ms: now_ms }, Marks { choosing: picks }, bot) })
     mark(mut w, server, .Member { user, was: false })
 }
 
@@ -300,8 +342,8 @@ pub fn World.change_member(mut w: World, server: model.Id<model.Server>, m: mode
     w.touched = true
     let bot = w.is_bot(m.user)
     let _ = w.servers.modify(server, { mut c =>
-        let accepted = match c.members.get_view(m.user) { .Some(s) => s.accepted_rules, .None => false }
-        seat(mut c, m, accepted, bot)
+        let marks = match c.members.get_view(m.user) { .Some(s) => s.marks, .None => Marks {} }
+        seat(mut c, m, marks, bot)
     })
     mark(mut w, server, .Member { user: m.user, was: true })
 }
@@ -309,10 +351,30 @@ pub fn World.change_member(mut w: World, server: model.Id<model.Server>, m: mode
 pub fn World.put_accepted(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>, accepted: bool) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE members SET accepted_rules = $accepted WHERE server = $server AND user = $user".exec()?
     w.touched = true
-    let .Some(m) = w.member(server, user) else { return }
     let bot = w.is_bot(user)
-    let _ = w.servers.modify(server, { mut c => seat(mut c, m, accepted, bot) })
+    let _ = w.servers.modify(server, { mut c =>
+        if c.members.get_cloned(user) is .Some(s) { seat(mut c, s.member, Marks { accepted_rules: accepted, ..s.marks }, bot) }
+    })
     mark(mut w, server, .Holds)
+}
+
+/// Whether somebody still has the step before them in which newcomers pick roles.
+pub fn World.put_choosing(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>, choosing: bool) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE members SET choosing = $choosing WHERE server = $server AND user = $user".exec()?
+    w.touched = true
+    let _ = w.servers.modify(server, { mut c => let _ = c.members.modify(user, { mut s => s.marks.choosing = choosing }) })
+    mark(mut w, server, .Holds)
+}
+
+/// Somebody did something on a server. Whoever does nothing for long can be removed for it.
+pub fn World.note_active(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_ms()
+    let .Some(c) = w.servers.get_view(server) else { return }
+    let .Some(s) = c.members.get_view(user) else { return }
+    if now - s.marks.active_ms < HOUR_MS { return }
+    let _ = sql"UPDATE members SET active_ms = $now WHERE server = $server AND user = $user".exec()?
+    w.touched = true
+    let _ = w.servers.modify(server, { mut c => let _ = c.members.modify(user, { mut s => s.marks.active_ms = now }) })
 }
 
 /// Zero ends a timeout.
@@ -326,7 +388,7 @@ pub fn World.put_timeout(mut w: World, server: model.Id<model.Server>, user: mod
     let bot = w.is_bot(user)
     let _ = w.servers.modify(server, { mut c =>
         if until_ms == 0 { let _ = c.timeouts.remove(user) } else { c.timeouts.insert(user, until_ms) }
-        if c.members.get_cloned(user) is .Some(s) { seat(mut c, s.member, s.accepted_rules, bot) }
+        if c.members.get_cloned(user) is .Some(s) { seat(mut c, s.member, s.marks, bot) }
     })
     mark(mut w, server, .Holds)
 }

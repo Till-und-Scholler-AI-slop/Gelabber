@@ -304,6 +304,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
     let key = match c {
         .Server(.Create { key, .. } | .AddRoom { key, .. }) => key.clone()
         .Message(.Send { key, .. }) => key.clone()
+        .Role(.Add { key, .. } | .Copy { key, .. }) => key.clone()
         _ => ""
     }
     if f.refuse is .Some(r) && !(c is .Message(.Read { .. })) { fail r.clone() }
@@ -361,6 +362,10 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             .Done
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
+        .Role(r) => f.role(me, r)?
+        .Audit(_) => fail .Broken
+        .Member(_) => fail .Broken
+        .Safety(_) => fail .Broken
     }
 }
 

@@ -1,0 +1,12 @@
+/// What moderators do to members, how a server guards its doors, and what members set for themselves there.
+Package {
+    name: "srv.moderation"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}

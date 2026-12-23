@@ -88,7 +88,7 @@ pub fn Settings.trusts(s: Settings, origin: str) -> bool {
 pub fn status_of(r: model.Refusal) -> u16 {
     match r {
         .SignedOut | .Bad { field: .Password, why: .Wrong } => 401
-        .Disabled { .. } | .Forbidden | .Denied(_) => 403
+        .Disabled { .. } | .Forbidden | .Banned { .. } | .Denied(_) => 403
         .Missing => 404
         .Bad { why: .Taken, .. } => 409
         .Bad { .. } => 422

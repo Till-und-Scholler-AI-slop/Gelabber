@@ -1,0 +1,116 @@
+/// What people do with the roles of a server.
+namespace model
+
+/// One change of a role. Two managers who change different things at once do not undo each other.
+@derive(Eq, Show, std.Json)
+pub enum Role.Edit {
+    Name(str)
+    About(str)
+    /// Zero for none. A second colour needs a first one that differs.
+    Colour { first: u32, second: u32 }
+    Icon(str)
+    Apart(bool)
+    Mentionable(bool)
+    SelfAssignable(bool)
+    Allow { flag: Flag, on: bool }
+}
+
+/// `key` is made up by the client. The same command sent twice then acts once.
+@derive(Eq, Show, std.Json)
+pub enum Role.Command {
+    /// Goes below all others, with the next colour.
+    Add { key: str, server: Id<Server>, name: str }
+    /// Everything but the members, directly below the original.
+    Copy { key: str, server: Id<Server>, role: Id<Role> }
+    Change { server: Id<Server>, role: Id<Role>, edits: Vec<Role.Edit> }
+    Delete { server: Id<Server>, role: Id<Role> }
+    /// All roles, the highest first.
+    Order { server: Id<Server>, roles: Vec<Id<Role>> }
+    /// What every member may do.
+    AllowAll { server: Id<Server>, flag: Flag, on: bool }
+    /// Who has it already, or does not have it, is passed over.
+    Members { server: Id<Server>, role: Id<Role>, add: Vec<Id<User>>, remove: Vec<Id<User>> }
+    /// Members take and drop a role that is made for it.
+    Pick { server: Id<Server>, role: Id<Role>, on: bool }
+    /// The step after joining is done, with or without a role.
+    Chosen { server: Id<Server> }
+    /// Who sees a channel, and who writes or speaks in it.
+    Access { room: Id<Room>, seen_by: Option<Admits>, used_by: Option<Admits> }
+    /// Channels of a category get its access.
+    ShareAccess { category: Id<Room>, rooms: Vec<Id<Room>> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Role.Reply { Added(Id<Role>) }
+
+pub const ROLE_MEMBERS_MOST: u64 = 50
+
+/// Names that would pass for something every server has, in small letters.
+priv const RESERVED_ROLES: [str; 4] = ["all members", "alle mitglieder", "owner", "besitzer"]
+
+/// The name as it is stored, if `others` leave it free.
+pub fn Role.clean_name(name: str, others: Vec<str>) -> str fails { Refusal } {
+    check_line(.Name, name, ROLE_NAME_MOST)?
+    let out = name.trim().clone()
+    let small = std.text.lower(out)
+    for r in RESERVED_ROLES { if r == small { fail .Bad { field: .Name, why: .Taken } } }
+    for o in others { if std.text.lower(o) == small { fail .Bad { field: .Name, why: .Taken } } }
+    out
+}
+
+/// Text of one line, or nothing.
+pub fn clean_line(field: Field, s: str, most: u64) -> str fails { Refusal } {
+    let out = s.trim().clone()
+    if !out.is_empty() { check_line(field, out, most)? }
+    out
+}
+
+pub fn Role.check_colours(first: u32, second: u32) fails { Refusal } {
+    let fits = first <= ROLE_COLOURS && second <= ROLE_COLOURS && (second == 0 || first != 0 && first != second)
+    if !fits { fail .Bad { field: .Colour, why: .Wrong } }
+}
+
+pub fn Admits.check(a: Admits) fails { Refusal } {
+    if a.roles.len() > ROLES_MOST || a.people.len() > LIST_PEOPLE_MOST { fail .Bad { field: .People, why: .Long } }
+}
+
+/// The role after these changes, whatever they are.
+pub fn Role.edited(r: Role, edits: Vec<Role.Edit>) -> Role {
+    let new = r.clone()
+    for e in edits {
+        match e {
+            .Name(x) => new.name = x.clone()
+            .About(x) => new.about = x.clone()
+            .Colour { first, second } => {
+                new.colour = first
+                new.second = second
+            }
+            .Icon(x) => new.icon = x.clone()
+            .Apart(on) => new.apart = on
+            .Mentionable(on) => new.mentionable = on
+            .SelfAssignable(on) => new.self_assignable = on
+            .Allow { flag, on } => new.flags = new.flags.with(flag, on)
+        }
+    }
+    new
+}
+
+/// "Team 2", "Team 3" and so on, the first that is free.
+pub fn Role.copied_name(name: str, others: Vec<str>) -> str {
+    let small: Set<str> = Set.new()
+    for o in others { let _ = small.insert(std.text.lower(o)) }
+    let n: u64 = 2
+    while true {
+        let end = " $n"
+        let start = ""
+        let len = end.len()
+        for c in name.chars() {
+            if len < ROLE_NAME_MOST { std.text.push_char(mut start, c) }
+            len += 1
+        }
+        let out = "${start.trim()}$end"
+        if !small.contains(std.text.lower(out)) { return out }
+        n += 1
+    }
+    ""
+}
