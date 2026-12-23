@@ -53,6 +53,7 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Time, _) => Text { de: "Diese Zeit geht nicht.", en: "This time does not work." }
         (.People, .Short) => Text { de: "Wähle mindestens zwei Leute.", en: "Pick at least two people." }
         (.People, _) => Text { de: "Eine Gruppe hat höchstens 10 Mitglieder.", en: "A group has at most 10 members." }
+        (.Emoji, _) => Text { de: "Darauf lässt sich nicht damit reagieren.", en: "This cannot be used as a reaction." }
         (.Key, _) => BROKEN
     }
 }

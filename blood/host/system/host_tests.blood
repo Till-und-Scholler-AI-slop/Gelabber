@@ -1,0 +1,91 @@
+namespace host.system
+
+test "the arguments name a server or a link, and a link takes no server from the others" {
+    assert Start.read(["https://chat.example.org"]).server == "https://chat.example.org"
+    assert Start.read(["--server", "https://a.example", BY_SYSTEM]) == Start { server: "https://a.example", by_system: true }
+    assert Start.read(["--server=https://a.example", SOFTWARE]) == Start { server: "https://a.example", software: true }
+    let by_link = Start.read(["--server", "https://bad.example", "gelabber://chat.example.org/invite/abc"])
+    assert by_link.server == ""
+    assert by_link.link == "gelabber://chat.example.org/invite/abc"
+    let long = "gelabber://a/"
+    while long.len() <= LINK_MOST { long.push("x") }
+    // Kept as a link that leads nowhere, so that the window says so.
+    assert Start.read([long]).link == "gelabber:"
+    assert Start.read(["--nonsense"]).unknown == "--nonsense"
+}
+
+test "the system's entry starts this program, and one that points at an older place is put right" {
+    provide { std.sys.MemFs } {
+        let file = start_file(.Linux, "/home/anna/.config")
+        assert file == "/home/anna/.config/autostart/gelabber.desktop"
+        assert starts_with(file) is .Off
+        assert start_with(.Linux, file, "/home/anna/my app/gel\"ab%ber", true)
+        assert starts_with(file) is .On
+        let text = std.sys.Fs.read_text(file)?
+        assert text.contains("\nExec=\"/home/anna/my app/gel\\\\\"ab%%ber\" --autostart\n")
+        start_again(.Linux, file, PACKAGED)
+        assert std.sys.Fs.read_text(file)?.contains("\nExec=gelabber --autostart\n")
+        // Switched off in the desktop's own settings: it stays off and is not written again.
+        std.sys.write_text(file, "[Desktop Entry]\nHidden=true\nExec=old\n")?
+        assert starts_with(file) is .Off
+        start_again(.Linux, file, PACKAGED)
+        assert std.sys.Fs.read_text(file)?.contains("Exec=old")
+        assert start_with(.Linux, file, PACKAGED, false)
+        assert start_with(.Linux, file, PACKAGED, false)
+        assert !std.sys.Fs.exists(file)?
+    }
+}
+
+test "on a Mac the entry is an agent of the person" {
+    assert start_file(.Mac, "/Users/anna/Library") == "/Users/anna/Library/LaunchAgents/io.github.till-und-scholler-ai-slop.gelabber.plist"
+    assert start_text(.Mac, "/Apps & more/gelabber").contains("<string>/Apps &amp; more/gelabber</string><string>--autostart</string>")
+}
+
+test "a file that would run something is never opened" {
+    for name in ["photo.png", "notes.txt", "report.final.pdf", "archive.zip", "README", "Fig. 3 draft"] { assert may_open(name) }
+    for name in ["setup.exe", "setup.EXE", "setup.exe. .", "a.png.lnk", "run.sh", "x.desktop", "x.command", "x.dmg", ".bat"] { assert !may_open(name) }
+}
+
+test "a name from the server leaves no folder, hides nothing and names no device" {
+    assert safe_name("Käse.gif") == "Käse.gif"
+    assert safe_name("../../.profile") == "_.._.profile"
+    assert safe_name(".profile") == "profile"
+    assert safe_name("photo\u{202E}gnp.exe") == "photognp.exe"
+    assert safe_name("CON.txt") == "_CON.txt"
+    assert safe_name("a. .") == "a"
+    assert safe_name("...") == "Datei"
+}
+
+test "opened files make room for new ones, the oldest first" {
+    provide { std.sys.MemFs } {
+        empty("/o")
+        std.sys.write_text("/o/a", "12345")?
+        std.sys.write_text("/o/b", "12345")?
+        make_room("/o", 3, 13)
+        assert std.sys.Fs.list("/o")?.len() == 2
+        make_room("/o", 4, 13)
+        assert std.sys.Fs.list("/o")?.len() == 1
+        make_room("/o", 20, 13)
+        assert std.sys.Fs.list("/o")?.len() == 0
+    }
+}
+
+test "a long log is put aside once" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/g.log", "12345")?
+        turn_log("/g.log", 5)
+        assert !std.sys.Fs.exists("/g.log.1")?
+        turn_log("/g.log", 4)
+        assert std.sys.Fs.read_text("/g.log.1")? == "12345"
+        assert !std.sys.Fs.exists("/g.log")?
+    }
+}
+
+test "only a copy with the password is heard" {
+    let link = "gelabber://chat.example.org/invite/a b"
+    assert Call.read("pw open $link", "pw") == .Some(.Open { link })
+    assert Call.read("pw show", "pw") == .Some(.Show)
+    assert Call.read("pw nonsense", "pw") is .None
+    assert Call.read("no show", "pw") is .None
+    assert Call.read(" show", "") is .None
+}

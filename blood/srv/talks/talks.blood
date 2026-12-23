@@ -13,8 +13,11 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Talk.C
         .Add { room, people } => add(mut w, me, room, people)?
         .Rename { room, name } => {
             let old = group_of(w, me, room)?
-            w.put_room(model.Room { name: model.Talk.clean_name(name)?, ..old })?
+            let clean = model.Talk.clean_name(name)?
+            if clean == old.name { return .Yes(.Done) }
+            w.put_room(model.Room { name: clean.clone(), ..old })?
             w.tell_talk(room)
+            let _ = srv.post.note(mut w, me, room, .GroupNamed { name: clean })?
         }
         .Leave { room } => {
             let _ = group_of(w, me, room)?
@@ -22,6 +25,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Talk.C
                 w.drop_chair(room, me)?
                 w.tell(.User(me), .Talk(.Gone(room)))
                 w.tell_talk(room)
+                let _ = srv.post.note(mut w, me, room, .GroupLeft)?
             }
         }
         .Pin { room, on } => {
@@ -127,6 +131,7 @@ priv fn add(mut w: srv.live.World, me: model.Id<model.User>, room: model.Id<mode
     let now = srv.live.now_ms()
     for id in new { w.put_chair(srv.live.Chair { room, user: id, added_ms: now })? }
     w.tell_talk(room)
+    for id in new { let _ = srv.post.note(mut w, id, room, .GroupAdded { by: me })? }
 }
 
 /// Whether everybody of `new` is a friend of the one who adds them, and nobody of all blocks another.

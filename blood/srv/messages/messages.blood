@@ -1,80 +1,94 @@
-/// What people write into rooms, and how others hear of it.
+/// What people do with messages, and whether they may.
 namespace srv.messages
-
-/// `pos` is the id once more. Pages run over it, because the database walks an index of ordinary
-/// columns in either direction, but not its own row number together with a room.
-pub fn tables() -> store.Tables {
-    store.Tables {
-        subject: "messages"
-        steps: [
-            """
-            CREATE TABLE messages(
-                id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, author INTEGER NOT NULL REFERENCES people(id),
-                text TEXT NOT NULL, made_ms INTEGER NOT NULL, edited_ms INTEGER, pos INTEGER NOT NULL
-            );
-            CREATE INDEX messages_room ON messages(room, pos);
-            CREATE INDEX messages_author ON messages(author);
-            """
-        ]
-    }
-}
 
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Message.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     match cmd {
-        .Send { key, room, text, files } => .Yes(.Message(.Sent(send(mut w, who, key, room, text, files)?)))
-        .Edit { id, text } => {
-            edit(mut w, who, id, text)?
-            .Yes(.Done)
+        .Send { key, room, text, files, answers } => return .Yes(.Message(send(mut w, who, key, room, srv.post.Letter { text, files, answers })?))
+        .Forward { key, id, room } => return .Yes(.Message(forward(mut w, who, key, id, room)?))
+        .Read { room, part } => return .Yes(.Message(srv.post.read(w, who.user, room, part)?))
+        .Pins { room } => return .Yes(.Message(srv.post.pins(mut w, who.user, room)?))
+        .Crowd { room } => {
+            let _ = srv.live.need_room(w, who, room, .Write(rights.Letter {}))?
+            return .Yes(.Message(.Crowd(w.readers(room).len().to_i64() - 1)))
+        }
+        .Reactors { id, emoji } => {
+            let m = srv.post.seen(w, who.user, id)?
+            return .Yes(.Message(.People(srv.post.reactors(w, m, emoji)?)))
+        }
+        .Edit { id, text, files } => {
+            let m = srv.post.seen(w, who.user, id)?
+            let _ = srv.live.need_room(w, who, m.room, .Edit { yours: m.author == who.user, fixed: m.is_fixed() })?
+            srv.post.change(mut w, m, text, files)?
         }
         .Delete { id } => {
-            delete(mut w, who, id)?
-            .Yes(.Done)
+            let m = srv.post.seen(w, who.user, id)?
+            let _ = srv.live.need_room(w, who, m.room, .Delete { yours: m.author == who.user && m.line.is_none() })?
+            srv.post.remove(mut w, m)?
         }
-        .Read { room, part } => .Yes(.Message(read(w, who, room, part)?))
+        .React { id, emoji } => {
+            let m = srv.post.seen(w, who.user, id)?
+            let _ = srv.live.need_room(w, who, m.room, .React)?
+            srv.post.react(mut w, who.user, m, emoji)?
+        }
+        .Unreact { id, emoji, user } => {
+            let m = srv.post.seen(w, who.user, id)?
+            let whose = user ?? who.user
+            let _ = srv.live.need_room(w, who, m.room, .TakeReaction { yours: whose == who.user })?
+            srv.post.unreact(mut w, whose, m, emoji)?
+        }
+        .ClearReaction { id, emoji } => {
+            let m = srv.post.seen(w, who.user, id)?
+            let _ = srv.live.need_room(w, who, m.room, .TakeReaction { yours: false })?
+            srv.post.clear_reaction(mut w, m, emoji)?
+        }
+        .Pin { id } => {
+            let m = srv.post.seen(w, who.user, id)?
+            let _ = srv.live.need_room(w, who, m.room, .Pin)?
+            srv.post.pin(mut w, who.user, m)?
+        }
+        .Unpin { id } => {
+            let m = srv.post.seen(w, who.user, id)?
+            let _ = srv.live.need_room(w, who, m.room, .Pin)?
+            srv.post.unpin(mut w, m)?
+        }
+        .Typing { room } => {
+            let _ = srv.live.need_room(w, who, room, .Write(rights.Letter {}))?
+            // Whoever does not take their messages does not learn that they write.
+            if w.knock(room) is .Some(_) || w.writes_alone(room, who.user) { return .Yes(.Done) }
+            w.tell_now(.Room(room), .Message(.Typing { room, user: who.user, for_ms: w.settings.typing_ms }))
+        }
     }
+    .Yes(.Done)
 }
 
-priv fn send(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>, text: str, files: Vec<model.Id<model.File>>) -> model.Message needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let _ = srv.live.need_room(w, who, room, .Write(rights.Letter { files: !files.is_empty() }))?
-    if store.made_before(who.user, key)? is .Some(made) {
-        // Deleted meanwhile, or the key belongs to something else.
-        let .Some(m) = find(model.Id<model.Message> { n: made })? else { fail .Bad { field: .Key, why: .Taken } }
-        if m.room != room { fail .Bad { field: .Key, why: .Taken } }
-        return m
-    }
-    let clean = model.Message.clean(text, files.len())?
-    let id: model.Id<model.Message> = w.new_id()
-    let now = srv.live.now_ms()
-    let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${who.user}, $clean, $now, ${id.n})".exec()?
-    let attached = store.attach(id, room, who.user, files)?
-    store.remember(who.user, key, id.n, now)?
-    let m = model.Message { id, room, author: who.user, text: clean, files: attached, made_ms: now }
-    w.tell(.Room(room), .Message(.New { message: m.clone(), key: key.clone() }))
-    m
+priv fn send(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>, letter: srv.post.Letter) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if sent_before(w, who, key, room)? is .Some(m) { return .Sent { message: m, notice: .None } }
+    let _ = srv.live.need_room(w, who, room, .Write(srv.post.weigh(letter)))?
+    srv.post.count(mut w, who.user)?
+    let reply = srv.post.send(mut w, who.user, room, letter, key)?
+    note(who, key, reply)?
+    reply
 }
 
-/// A message this person may see. Everything else is missing for them.
-priv fn seen(w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Message>) -> model.Message needs { sql.Db } fails { sql.Error, model.Refusal } {
-    let .Some(m) = find(id)? else { fail .Missing }
-    let a = srv.live.access(w, who.user, m.room)?
-    if id.n < srv.live.first_seen(a) { fail .Missing }
-    m
+/// The message goes on as it was when its reader asked, with nobody called by it.
+priv fn forward(mut w: srv.live.World, who: srv.live.Actor, key: str, id: model.Id<model.Message>, room: model.Id<model.Room>) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if sent_before(w, who, key, room)? is .Some(m) { return .Sent { message: m, notice: .None } }
+    let _ = srv.live.need_room(w, who, room, .Write(rights.Letter { files: false, plain: false }))?
+    srv.post.count(mut w, who.user)?
+    let m = srv.post.seen(w, who.user, id)?
+    let reply = srv.post.forward(mut w, who.user, m, room, key)?
+    note(who, key, reply)?
+    reply
 }
 
-priv fn edit(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Message>, text: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let old = seen(w, who, id)?
-    let _ = srv.live.need_room(w, who, old.room, .Edit { yours: old.author == who.user, fixed: false })?
-    let clean = model.Message.clean(text, old.files.len())?
-    if clean == old.text { return }
-    let now = srv.live.now_ms()
-    let _ = sql"UPDATE messages SET text = $clean, edited_ms = $now WHERE id = $id".exec()?
-    w.tell(.Room(old.room), .Message(.Edited(model.Message { text: clean, edited_ms: .Some(now), ..old })))
+priv fn sent_before(w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>) -> Option<model.Message> needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let .Some(made) = store.made_before(who.user, key)? else { return .None }
+    // Deleted meanwhile, or the key belongs to something else.
+    let .Some(m) = srv.post.find(model.Id<model.Message> { n: made })? else { fail .Bad { field: .Key, why: .Taken } }
+    if m.room != room { fail .Bad { field: .Key, why: .Taken } }
+    .Some(m)
 }
 
-priv fn delete(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Message>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let old = seen(w, who, id)?
-    let _ = srv.live.need_room(w, who, old.room, .Delete { yours: old.author == who.user })?
-    let _ = sql"DELETE FROM messages WHERE id = $id".exec()?
-    store.drop_files(old.room, id)?
-    w.tell(.Room(old.room), .Message(.Deleted { room: old.room, id }))
+priv fn note(who: srv.live.Actor, key: str, reply: model.Message.Reply) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if reply is .Sent { message, .. } { store.remember(who.user, key, message.id.n, srv.live.now_ms())? }
 }

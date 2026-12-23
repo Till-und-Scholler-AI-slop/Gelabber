@@ -20,6 +20,10 @@ pub struct Fake {
     code: str = "ABCD-2345"
     /// The conversations of `me`.
     talks: Vec<model.Talk> = []
+    /// Who put which emoji under which message, in the order in which they did.
+    reactions: Vec<(model.Id<model.Message>, str, model.Id<model.User>)> = []
+    /// How many people `@everyone` would call.
+    crowd: i64 = 4
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
@@ -28,6 +32,10 @@ pub struct Fake {
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
     refuse: Option<model.Refusal> = .None
+    /// The version this server says it has.
+    release: str = ""
+    /// What the desktop program was asked for. A test takes them out.
+    orders: Vec<app.base.DeskOrder> = []
     /// Commands in the order they came, also the repeated ones.
     asked: Vec<model.Command> = []
     /// What the client asked of its host and nobody carries out here.
@@ -46,7 +54,7 @@ pub struct Fake {
 
 const SESSION: str = "fake"
 
-pub fn Fake.new(now_ms: i64) -> Fake { Fake { now_ms } }
+pub fn Fake.new(now_ms: i64) -> Fake { Fake { now_ms, release: model.RELEASE.clone() } }
 
 pub fn Fake.id(mut f: Fake) -> i64 {
     f.next += 1
@@ -98,12 +106,73 @@ pub fn Fake.write(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.R
     f.post(who, room, text.clone(), [], "").id
 }
 
-fn Fake.post(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, move text: str, move files: Vec<model.File>, key: str) -> model.Message {
-    let m = model.Message { id: model.Id<model.Message> { n: f.id() }, room, author: who, text: move text, files: move files, made_ms: f.now_ms }
+fn Fake.post(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, move text: str, move files: Vec<model.File>, key: str) -> model.Message { f.post_answer(who, room, move text, move files, key, .None) }
+
+fn Fake.post_answer(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, move text: str, move files: Vec<model.File>, key: str, answers: Option<model.Message.Answer>) -> model.Message {
+    let original: Option<model.Message.Original> = match answers { .Some(a) => .Some(f.original(a.id)), .None => .None }
+    let calls = model.Message.Calls { people: mark.parse(text).mentions().people }
+    if answers is .Some(a) && a.call && original is .Some(o) && o.author is .Some(u) && u != who { calls.people.push(u) }
+    f.put(model.Message {
+        id: model.Id<model.Message> { n: f.id() }, room, author: who, text: move text, files: move files, made_ms: f.now_ms, answers: original
+        calls: if calls.is_empty() { .None } else { .Some(calls) }
+    }, key)
+}
+
+/// Adds a message as it is.
+pub fn Fake.put(mut f: Fake, move m: model.Message, key: str) -> model.Message {
     f.messages.push(m.clone())
-    f.note_written(who, room)
+    f.note_written(m.author, m.room)
     f.tell(.Message(.New { message: m.clone(), key: key.clone() }))
     m
+}
+
+/// Somebody answers a message.
+pub fn Fake.answer(mut f: Fake, who: model.Id<model.User>, to: model.Id<model.Message>, text: str) -> model.Id<model.Message> {
+    let room = match f.message(to) { .Some(m) => m.room, .None => model.Id<model.Room> { n: 0 } }
+    f.post_answer(who, room, text.clone(), [], "", .Some(model.Message.Answer { id: to })).id
+}
+
+fn Fake.original(f: Fake, id: model.Id<model.Message>) -> model.Message.Original {
+    let .Some(m) = f.message(id) else { return model.Message.Original { id, what: .Deleted } }
+    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { .Picture } else { .Text }, author: .Some(m.author), text: mark.excerpt(m.text, mark.REPLY_MOST) }
+}
+
+pub fn Fake.message(f: Fake, id: model.Id<model.Message>) -> Option<model.Message> {
+    for m in f.messages { if m.id == id { return .Some(m.clone()) } }
+    .None
+}
+
+/// The message as the client's person sees it in a page.
+fn Fake.dressed(f: Fake, m: model.Message) -> model.Message {
+    let out = m.clone()
+    if m.answers is .Some(o) { out.answers = .Some(f.original(o.id)) }
+    out.reactions = []
+    let me = f.me ?? model.Id<model.User> { n: 0 }
+    for r in f.reactions { if r.0 == m.id { out.react(r.1, r.2, me, true) } }
+    out
+}
+
+fn Fake.alter(mut f: Fake, id: model.Id<model.Message>, change: (mut model.Message) -> ()) { for m in mut f.messages { if m.id == id { change(mut m) } } }
+
+pub fn Fake.react(mut f: Fake, who: model.Id<model.User>, id: model.Id<model.Message>, emoji: str) {
+    let .Some(m) = f.message(id) else { return }
+    if f.reactions.any({ r => r.0 == id && r.1 == emoji && r.2 == who }) { return }
+    f.reactions.push((id, emoji.clone(), who))
+    f.tell(.Message(.Reacted { room: m.room, id, emoji: emoji.clone(), user: who, on: true }))
+}
+
+pub fn Fake.unreact(mut f: Fake, who: model.Id<model.User>, id: model.Id<model.Message>, emoji: str) {
+    let .Some(m) = f.message(id) else { return }
+    let n = f.reactions.len()
+    f.reactions.retain { r => !(r.0 == id && r.1 == emoji && r.2 == who) }
+    if f.reactions.len() < n { f.tell(.Message(.Reacted { room: m.room, id, emoji: emoji.clone(), user: who, on: false })) }
+}
+
+pub fn Fake.pin(mut f: Fake, who: model.Id<model.User>, id: model.Id<model.Message>) {
+    let .Some(m) = f.message(id) else { return }
+    let now = f.now_ms + f.id()
+    f.alter(id) { mut m => m.pinned_ms = .Some(now) }
+    f.tell(.Message(.Pinned { room: m.room, id, at_ms: now, by: who }))
 }
 
 /// Changes a message as its author would, on another device.
@@ -195,6 +264,7 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
             f.timers.retain { t => t.tag != tag }
             f.timers.push(Timer { tag: tag.clone(), at_ms: f.now_ms + ms })
         }
+        .Desk(o) => f.orders.push(o.clone())
         .Upload { tag, file, path } => f.upload(tag, file, path)
         _ => f.done.push(x.clone())
     }
@@ -300,7 +370,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
-    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, start: model.Start {
+    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members },
         social: f.social.clone(), talks: f.talks_start()
     } })
@@ -310,7 +380,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
 fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal } {
     let key = match c {
         .Server(.Create { key, .. } | .AddRoom { key, .. }) => key.clone()
-        .Message(.Send { key, .. }) => key.clone()
+        .Message(.Send { key, .. } | .Forward { key, .. }) => key.clone()
         _ => ""
     }
     if f.refuse is .Some(r) && !(c is .Message(.Read { .. })) { fail r.clone() }
@@ -352,14 +422,19 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             }
             fail .Missing
         }
-        .Message(.Send { key, room, text, files }) => {
+        .Message(.Send { key, room, text, files, answers }) => {
             let clean = model.Message.clean(text, files.len())?
             let with: Vec<model.File> = []
             for id in files { for x in f.files { if x.id == id { with.push(x.clone()) } } }
-            .Message(.Sent(f.post(me, room, move clean, move with, key)))
+            .Message(.Sent { message: f.post_answer(me, room, move clean, move with, key, answers), notice: .None })
         }
-        .Message(.Edit { id, text }) => {
-            let clean = model.Message.clean(text, 0)?
+        .Message(.Edit { id, text, files }) => {
+            let .Some(old) = f.message(id) else { fail .Missing }
+            if old.author != me { fail .Denied(.NotYours) }
+            let kept: Vec<model.File> = []
+            for x in old.files { if files is .Some(ids) && !ids.contains(x.id) { continue }; kept.push(x.clone()) }
+            let clean = model.Message.clean(text, kept.len())?
+            f.alter(id) { mut m => m.files = kept.clone() }
             f.edit(id, clean)
             .Done
         }
@@ -370,6 +445,49 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Message(.Read { room, part }) => .Message(f.page(room, part))
         .People(p) => f.people_act(me, p)?
         .Talk(t) => f.talks_act(me, t)?
+        .Message(.Forward { key, id, room }) => {
+            let .Some(m) = f.message(id) else { fail .Missing }
+            if m.line.is_some() { fail .Denied(.Fixed) }
+            .Message(.Sent { message: f.put(model.Message { id: model.Id<model.Message> { n: f.id() }, room, author: me, text: m.text, files: m.files, made_ms: f.now_ms, forwarded: .Some(.From { room: m.room, message: id }) }, key), notice: .None })
+        }
+        .Message(.React { id, emoji }) => {
+            f.react(me, id, emoji)
+            .Done
+        }
+        .Message(.Unreact { id, emoji, user }) => {
+            f.unreact(user ?? me, id, emoji)
+            .Done
+        }
+        .Message(.ClearReaction { id, emoji }) => {
+            let .Some(m) = f.message(id) else { fail .Missing }
+            f.reactions.retain { r => r.0 != id || r.1 != emoji }
+            f.tell(.Message(.ReactionCleared { room: m.room, id, emoji: emoji.clone() }))
+            .Done
+        }
+        .Message(.Reactors { id, emoji }) => {
+            let people: Vec<model.User> = []
+            for r in f.reactions { if r.0 == id && r.1 == emoji { people.push(f.user(r.2)) } }
+            .Message(.People(people))
+        }
+        .Message(.Pin { id }) => {
+            f.pin(me, id)
+            .Done
+        }
+        .Message(.Unpin { id }) => {
+            let .Some(m) = f.message(id) else { fail .Missing }
+            f.alter(id) { mut m => m.pinned_ms = .None }
+            f.tell(.Message(.Unpinned { room: m.room, id }))
+            .Done
+        }
+        .Message(.Pins { room }) => {
+            let all: Vec<model.Message> = []
+            for m in f.messages { if m.room == room && m.pinned_ms.is_some() { all.push(f.dressed(m)) } }
+            all.sort_by { a, b => (b.pinned_ms ?? 0).cmp(a.pinned_ms ?? 0) }
+            f.tell(.Message(.PinsSeen(room)))
+            .Message(.Pins { messages: all, people: [] })
+        }
+        .Message(.Typing { .. }) => .Done
+        .Message(.Crowd { .. }) => .Message(.Crowd(f.crowd))
     }
 }
 
@@ -384,5 +502,7 @@ fn Fake.page(f: Fake, room: model.Id<model.Room>, part: model.Message.Part) -> m
         .After(_) => (std.num.min(at + 1, all.len()), std.num.min(at + 1 + n, all.len()))
         .Around(_) => (if at > n / 2 { at - n / 2 } else { 0 }, std.num.min(at + n / 2, all.len()))
     }
-    .Page { messages: all.slice(first, end), people: [], older: first > 0, newer: end < all.len() }
+    let page: Vec<model.Message> = []
+    for m in all.slice(first, end) { page.push(f.dressed(m)) }
+    .Page { messages: page, people: [], older: first > 0, newer: end < all.len(), new_pin: false }
 }

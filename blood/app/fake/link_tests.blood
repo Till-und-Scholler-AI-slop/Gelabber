@@ -111,38 +111,37 @@ test "a server that stays silent is given up and tried again" {
     assert stored(f) == "hello;"
 }
 
-test "tape: on any bad line nothing is lost, doubled or out of order" (_seed: u64, mut t: std.Tape) {
-    let f = Fake.new(begin().now_ms)
-    let p = place(mut f)
-    let c = app.base.Core.new(app.base.Begin { seed: t.uint_span(0, 999999).to_i64(), ..begin() })
-    c.link.open(f.now_ms, mut c.fx)
-    f.settle(mut c)
-    read(mut c, p.room)
-    let sent: u64 = 0
-    for step in 0..60 {
-        match t.uint_span(0, 5) {
-            0 => {
-                send(mut c, p.room, "m$step")
-                sent += 1
+test "on any bad line nothing is lost, doubled or out of order" {
+    verify.property(seed: 9, trials: 50) { mut t =>
+        let f = Fake.new(begin().now_ms)
+        let p = place(mut f)
+        let c = app.base.Core.new(app.base.Begin { seed: t.uint_span(0, 999999).to_i64(), ..begin() })
+        c.link.open(f.now_ms, mut c.fx)
+        f.settle(mut c)
+        read(mut c, p.room)
+        let sent: u64 = 0
+        for step in 0..60 {
+            match t.uint_span(0, 5) {
+                0 => {
+                    send(mut c, p.room, "m$step")
+                    sent += 1
+                }
+                1 => {
+                    let _ = f.write(p.other, p.room, "o$step")
+                    sent += 1
+                }
+                2 => f.cut(t.uint_span(0, 1) == 0)
+                3 => f.lose_answers = true
+                4 => f.up = true
+                _ => f.pass(mut c, t.uint_span(0, 11999).to_i64())
             }
-            1 => {
-                let _ = f.write(p.other, p.room, "o$step")
-                sent += 1
-            }
-            2 => f.cut(t.uint_span(0, 1) == 0)
-            3 => f.lose_answers = true
-            4 => f.up = true
-            _ => f.pass(mut c, t.uint_span(0, 11999).to_i64())
+            if t.uint_span(0, 2) == 0 { f.settle(mut c) }
         }
-        if t.uint_span(0, 2) == 0 { f.settle(mut c) }
+        f.up = true
+        f.lose_answers = false
+        for _ in 0..8 { f.pass(mut c, 15_000) }
+        c.link.phase == .Live && c.link.asked.is_empty() && f.messages.len() == sent && texts(c, p.room) == stored(f)
     }
-    f.up = true
-    f.lose_answers = false
-    for _ in 0..8 { f.pass(mut c, 15_000) }
-    assert c.link.phase == .Live
-    assert c.link.asked.is_empty()
-    assert f.messages.len() == sent
-    assert texts(c, p.room) == stored(f)
 }
 
 test "the client decides with what the server told it, and follows every change of roles" {

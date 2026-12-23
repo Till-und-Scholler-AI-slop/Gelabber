@@ -1,0 +1,45 @@
+namespace srv.post
+
+/// `pos` is the id once more. Pages run over it, because the database walks an index of ordinary
+/// columns in either direction, but not its own row number together with a room.
+///
+/// `reactions` and `tallies` carry the room, because the messages of one room lie far apart among
+/// those of all others.
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "messages"
+        steps: [
+            """
+            CREATE TABLE messages(
+                id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, author INTEGER NOT NULL REFERENCES people(id),
+                text TEXT NOT NULL, made_ms INTEGER NOT NULL, edited_ms INTEGER, pos INTEGER NOT NULL
+            );
+            CREATE INDEX messages_room ON messages(room, pos);
+            CREATE INDEX messages_author ON messages(author);
+            """
+            """
+            ALTER TABLE messages ADD COLUMN answers INTEGER;
+            ALTER TABLE messages ADD COLUMN origin INTEGER;
+            ALTER TABLE messages ADD COLUMN origin_room INTEGER;
+            ALTER TABLE messages ADD COLUMN origin_ms INTEGER;
+            ALTER TABLE messages ADD COLUMN line TEXT;
+            ALTER TABLE messages ADD COLUMN calls TEXT;
+            CREATE TABLE reactions(id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, message INTEGER NOT NULL, emoji TEXT NOT NULL, user INTEGER NOT NULL, at_ms INTEGER NOT NULL);
+            CREATE INDEX reactions_message ON reactions(room, message, emoji, at_ms);
+            CREATE UNIQUE INDEX reactions_user ON reactions(user, room, message, emoji);
+            CREATE TABLE tallies(id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, message INTEGER NOT NULL, emoji TEXT NOT NULL, count INTEGER NOT NULL);
+            CREATE UNIQUE INDEX tallies_message ON tallies(room, message, emoji);
+            CREATE TABLE pins(id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, message INTEGER NOT NULL, at_ms INTEGER NOT NULL, by_user INTEGER NOT NULL);
+            CREATE UNIQUE INDEX pins_message ON pins(room, message);
+            CREATE TABLE pins_seen(user INTEGER NOT NULL, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, at_ms INTEGER NOT NULL, PRIMARY KEY(user, room)) WITHOUT ROWID;
+            CREATE INDEX pins_seen_room ON pins_seen(room);
+            CREATE TABLE crowds(id INTEGER PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, user INTEGER NOT NULL, at_ms INTEGER NOT NULL);
+            CREATE INDEX crowds_user ON crowds(server, user, at_ms);
+            """
+            // `alone`: only the author sees it, because the other one blocks them or said no to their request.
+            """
+            ALTER TABLE messages ADD COLUMN alone INTEGER NOT NULL DEFAULT 0;
+            """
+        ]
+    }
+}

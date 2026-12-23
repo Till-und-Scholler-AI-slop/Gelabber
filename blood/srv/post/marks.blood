@@ -1,0 +1,123 @@
+/// Reactions and pins.
+namespace srv.post
+
+/// One emoji, or the token of a server's own.
+priv fn is_emoji(s: str) -> bool {
+    if s.is_empty() || s.len() > 100 { return false }
+    if mark.emoji_end(s, 0) == s.len() { return true }
+    let d = mark.parse(s)
+    d.nodes.len() == 2 && d.nodes[1].kind is .Emoji { .. } && d.nodes[1].at.len() == s.len()
+}
+
+@derive(sql.Row)
+priv struct Counted { id: i64, count: i64 }
+
+priv fn tally_of(m: model.Message, emoji: str) -> Option<Counted> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, count FROM tallies WHERE room = ${m.room} AND message = ${m.id} AND emoji = $emoji".query_opt<Counted>()?
+}
+
+priv fn reaction_of(m: model.Message, who: model.Id<model.User>, emoji: str) -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id FROM reactions WHERE user = $who AND room = ${m.room} AND message = ${m.id} AND emoji = $emoji".scalar_opt<i64>()?
+}
+
+/// Adds a reaction. A second one with the same emoji changes nothing.
+pub fn react(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, emoji: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !is_emoji(emoji) { fail .Bad { field: .Emoji, why: .Wrong } }
+    if reaction_of(m, who, emoji)? is .Some(_) { return }
+    if tally_of(m, emoji)? is .Some(t) {
+        let _ = sql"UPDATE tallies SET count = ${t.count + 1} WHERE id = ${t.id}".exec()?
+    } else {
+        let kinds = sql"SELECT count(*) FROM tallies WHERE room = ${m.room} AND message = ${m.id}".scalar<i64>()?
+        if kinds.to_u64() >= model.REACTIONS_MOST { fail .Denied(.TooMany) }
+        let _ = sql"INSERT INTO tallies(room, message, emoji, count) VALUES(${m.room}, ${m.id}, $emoji, 1)".exec()?
+    }
+    let _ = sql"INSERT INTO reactions(room, message, emoji, user, at_ms) VALUES(${m.room}, ${m.id}, $emoji, $who, ${srv.live.now_ms()})".exec()?
+    w.tell(readers(m)?, .Message(.Reacted { room: m.room, id: m.id, emoji: emoji.clone(), user: who, on: true }))
+}
+
+/// Takes one person's reaction back. One that is not there is no failure.
+pub fn unreact(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, emoji: str) needs { sql.Db } fails { sql.Error } {
+    let .Some(id) = reaction_of(m, who, emoji)? else { return }
+    let _ = sql"DELETE FROM reactions WHERE id = $id".exec()?
+    if tally_of(m, emoji)? is .Some(t) {
+        let _ = if t.count > 1 { sql"UPDATE tallies SET count = ${t.count - 1} WHERE id = ${t.id}".exec()? } else { sql"DELETE FROM tallies WHERE id = ${t.id}".exec()? }
+    }
+    w.tell(readers(m)?, .Message(.Reacted { room: m.room, id: m.id, emoji: emoji.clone(), user: who, on: false }))
+}
+
+pub fn clear_reaction(mut w: srv.live.World, m: model.Message, emoji: str) needs { sql.Db } fails { sql.Error } {
+    let .Some(t) = tally_of(m, emoji)? else { return }
+    drop_reactions(sql"SELECT id FROM reactions WHERE room = ${m.room} AND message = ${m.id} AND emoji = $emoji")?
+    let _ = sql"DELETE FROM tallies WHERE id = ${t.id}".exec()?
+    w.tell(readers(m)?, .Message(.ReactionCleared { room: m.room, id: m.id, emoji: emoji.clone() }))
+}
+
+priv fn drop_reactions(which: sql.Query) needs { sql.Db } fails { sql.Error } {
+    for id in store.ids<model.Message>(which)? { let _ = sql"DELETE FROM reactions WHERE id = $id".exec()? }
+}
+
+/// Everything that hangs on a message that goes.
+priv fn drop_marks(m: model.Message) needs { sql.Db } fails { sql.Error } {
+    drop_reactions(sql"SELECT id FROM reactions WHERE room = ${m.room} AND message = ${m.id}")?
+    for id in store.ids<model.Message>(sql"SELECT id FROM tallies WHERE room = ${m.room} AND message = ${m.id}")? { let _ = sql"DELETE FROM tallies WHERE id = $id".exec()? }
+    let _ = drop_pin(m)?
+}
+
+priv fn drop_pin(m: model.Message) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(id) = sql"SELECT id FROM pins WHERE room = ${m.room} AND message = ${m.id}".scalar_opt<i64>()? else { return false }
+    let _ = sql"DELETE FROM pins WHERE id = $id".exec()?
+    true
+}
+
+/// Everybody who used the emoji, the first ones first.
+pub fn reactors(w: srv.live.World, m: model.Message, emoji: str) -> Vec<model.User> needs { sql.Db } fails { sql.Error } { w.people_of(names(m.room, m.id, emoji, REACTORS_MOST)?) }
+
+priv const REACTORS_MOST: i64 = 1000
+
+pub fn pin(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let pins = sql"SELECT message, at_ms FROM pins WHERE room = ${m.room}".query_as<Pin>()?
+    if pins.any({ p => p.message == m.id }) { return }
+    if pins.len() >= model.PINS_MOST { fail .Denied(.TooMany) }
+    // Two pins of one moment still have an order.
+    let now = srv.live.now_ms()
+    for p in pins { now = std.num.max(now, p.at_ms + 1) }
+    let _ = sql"INSERT INTO pins(room, message, at_ms, by_user) VALUES(${m.room}, ${m.id}, $now, $who)".exec()?
+    look_at_pins(who, m.room, now)?
+    w.tell(readers(m)?, .Message(.Pinned { room: m.room, id: m.id, at_ms: now, by: who }))
+}
+
+pub fn unpin(mut w: srv.live.World, m: model.Message) needs { sql.Db } fails { sql.Error } {
+    if drop_pin(m)? { w.tell(readers(m)?, .Message(.Unpinned { room: m.room, id: m.id })) }
+}
+
+/// The pinned messages that this person may read, the newest pin first.
+pub fn pins(mut w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.Room>) -> model.Message.Reply needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let from = srv.live.reads_from(w, who, room)?
+    let messages: Vec<model.Message> = []
+    let newest: i64 = 0
+    for p in sql"SELECT message, at_ms FROM pins WHERE room = $room ORDER BY at_ms DESC".query_as<Pin>()? {
+        let .Some(r) = row_at(p.message)? else { continue }
+        newest = std.num.max(newest, p.at_ms)
+        if r.made_ms >= from && is_for(r, who) { messages.append_move(move dress(w, who, room, [r])?) }
+    }
+    if look_at_pins(who, room, newest)? { w.tell(.User(who), .Message(.PinsSeen(room))) }
+    .Pins { people: people_in(w, messages), messages }
+}
+
+/// True if something was new to them.
+priv fn look_at_pins(who: model.Id<model.User>, room: model.Id<model.Room>, newest: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    if seen_pins_ms(who, room)? >= newest { return false }
+    let _ = sql"INSERT INTO pins_seen(user, room, at_ms) VALUES($who, $room, $newest) ON CONFLICT(user, room) DO UPDATE SET at_ms = excluded.at_ms".exec()?
+    true
+}
+
+priv fn seen_pins_ms(who: model.Id<model.User>, room: model.Id<model.Room>) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT at_ms FROM pins_seen WHERE user = $who AND room = $room".scalar_opt<i64>()? ?? 0
+}
+
+/// The index of the pins is their message, but a room has at most fifty.
+priv fn has_new_pin(who: model.Id<model.User>, room: model.Id<model.Room>) -> bool needs { sql.Db } fails { sql.Error } {
+    let newest: i64 = 0
+    for p in sql"SELECT message, at_ms FROM pins WHERE room = $room".query_as<Pin>()? { newest = std.num.max(newest, p.at_ms) }
+    newest > 0 && newest > seen_pins_ms(who, room)?
+}

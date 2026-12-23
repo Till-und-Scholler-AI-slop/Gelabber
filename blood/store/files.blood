@@ -41,6 +41,24 @@ pub fn attach(message: model.Id<model.Message>, room: model.Id<model.Room>, owne
     out
 }
 
+/// Gives `who` a file of their own with the same bytes, to send once.
+pub fn copy_file(from: model.Id<model.File>, to: model.Id<model.File>, who: model.Id<model.User>, now_ms: i64) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let .Some(held) = find_file(from)? else { fail .Missing }
+    add_file(model.File { id: to, ..held.file.clone() }, who, now_ms)?
+    let _ = sql"UPDATE files SET bytes = ${bytes_of(from)?} WHERE id = $to".exec()?
+}
+
+/// Under which id the bytes of a file lie: a copy shares those of the first one.
+pub fn bytes_of(id: model.Id<model.File>) -> model.Id<model.File> needs { sql.Db } fails { sql.Error } {
+    let of: Option<Option<i64>> = sql"SELECT bytes FROM files WHERE id = $id".scalar_opt<Option<i64>>()?
+    if of is .Some(.Some(n)) { model.Id<model.File> { n } } else { id }
+}
+
+/// Whether some file still needs the bytes that lie under this id.
+pub fn has_bytes(id: model.Id<model.File>) -> bool needs { sql.Db } fails { sql.Error } {
+    find_file(id)?.is_some() || sql"SELECT id FROM files WHERE bytes = $id LIMIT 1".scalar_opt<i64>()?.is_some()
+}
+
 /// The files of a room's messages from `first` to `last`, in the order of their messages.
 pub fn files_between(room: model.Id<model.Room>, first: model.Id<model.Message>, last: model.Id<model.Message>) -> Vec<(model.Id<model.Message>, model.File)> needs { sql.Db } fails { sql.Error } {
     let out: Vec<(model.Id<model.Message>, model.File)> = []
@@ -49,18 +67,23 @@ pub fn files_between(room: model.Id<model.Room>, first: model.Id<model.Message>,
     out
 }
 
-pub fn drop_files(room: model.Id<model.Room>, message: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
-    for id in ids<model.File>(sql"SELECT id FROM files WHERE room = $room AND message = $message")? {
-        let _ = sql"UPDATE files SET state = $DROPPED, room = NULL, message = NULL WHERE id = $id".exec()?
-    }
+pub fn drop_file(id: model.Id<model.File>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE files SET state = $DROPPED, room = NULL, message = NULL WHERE id = $id".exec()?
 }
 
-/// Files whose bytes can go: of deleted messages, and never sent since `before_ms`.
+pub fn drop_files(room: model.Id<model.Room>, message: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    for id in ids<model.File>(sql"SELECT id FROM files WHERE room = $room AND message = $message")? { drop_file(id)? }
+}
+
+/// Files that can go: of deleted messages, and never sent since `before_ms`. One whose bytes a copy
+/// still shows is not among them.
 pub fn unused_files(before_ms: i64) -> Vec<model.Id<model.File>> needs { sql.Db } fails { sql.Error } {
     for id in ids<model.File>(sql"SELECT id FROM files WHERE state = $FREE AND at_ms < $before_ms")? {
         let _ = sql"UPDATE files SET state = $DROPPED WHERE id = $id".exec()?
     }
-    ids<model.File>(sql"SELECT id FROM files WHERE state = $DROPPED")?
+    let out: Vec<model.Id<model.File>> = []
+    for id in ids<model.File>(sql"SELECT id FROM files WHERE state = $DROPPED")? { if !has_bytes(id)? { out.push(id) } }
+    out
 }
 
 pub fn forget_file(id: model.Id<model.File>) needs { sql.Db } fails { sql.Error } {

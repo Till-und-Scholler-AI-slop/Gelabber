@@ -3,9 +3,9 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 9] = [
+pub const NAMES: [str; 11] = [
     "GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_PROXIES", "GELABBER_LOG", "GELABBER_OPERATORS"
-    "GELABBER_MAIL", "GELABBER_MAIL_FROM"
+    "GELABBER_MAIL", "GELABBER_MAIL_FROM", "GELABBER_MESSAGES_PER_MINUTE", "GELABBER_TYPING_MS"
 ]
 
 pub struct Settings {
@@ -26,6 +26,14 @@ pub struct Wrong { name: str, advice: str }
 priv fn of(vars: Map<str, str>, name: str) -> Option<str> {
     let value = (vars.lookup(name) ?? "").trim()
     if value.is_empty() { .None } else { .Some(value) }
+}
+
+/// A whole number between two others.
+priv fn number(vars: Map<str, str>, name: str, usual: u64, least: u64, most: u64) -> u64 fails { Wrong } {
+    let .Some(text) = of(vars, name) else { return usual }
+    let n = std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => most + 1 }
+    if n < least || n > most { fail Wrong { name: name.clone(), advice: "write a whole number from $least to $most" } }
+    n
 }
 
 pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
@@ -61,7 +69,9 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let mail: Option<jobs.Office> = match of(vars, "GELABBER_MAIL") { .Some(m) => .Some(office(m, host)?), .None => .None }
     let mail_from = of(vars, "GELABBER_MAIL_FROM") ?? "Gelabber <noreply@$host>"
     model.Account.check_email(jobs.bare(mail_from)) catch { _ => fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
-    Settings { address: at, data, web: of(vars, "GELABBER_WEB") ?? "", proxies, live: srv.live.Settings { log, operators, mail, mail_from, ..live } }
+    let messages_per_minute = number(vars, "GELABBER_MESSAGES_PER_MINUTE", live.messages_per_minute, 1, 6000)?
+    let typing_ms = number(vars, "GELABBER_TYPING_MS", live.typing_ms.to_u64(), 3000, 60_000)?.to_i64()
+    Settings { address: at, data, web: of(vars, "GELABBER_WEB") ?? "", proxies, live: srv.live.Settings { log, operators, mail, mail_from, messages_per_minute, typing_ms, ..live } }
 }
 
 /// A name with or without a port, and nothing after it.

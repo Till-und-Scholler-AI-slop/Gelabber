@@ -16,7 +16,7 @@ test "every text on the connection reads back as it was written" {
     ]
     for x in up { assert (std.json.decode<FromClient>(std.json.encode(x))?) == x }
     let down: Vec<FromServer> = [
-        .Yes { id: 1, reply: .Message(.Sent(m.clone())) }
+        .Yes { id: 1, reply: .Message(.Sent { message: m.clone(), notice: .None }) }
         .No { id: 2, refusal: .Bad { field: .Text, why: .Long } }
         .Event { seq: 3, event: .Message(.New { message: m.clone(), key: "k" }) }
     ]
