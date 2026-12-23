@@ -203,7 +203,7 @@ fn a_reminder_saves_the_message_and_can_be_changed() {
     let (server, _api, mut harness) = Server::new(Vec::new()).open();
     open_menu(&mut harness);
     click(&mut harness, "Erinnern…");
-    for preset in ["In 30 Minuten", "In 1 Stunde", "Morgen um 9:00"] {
+    for preset in ["In 30 Minuten", "In 1 Stunde", "Morgen um 09:00"] {
         wait_for_label(&mut harness, preset);
     }
     click(&mut harness, "In 3 Stunden");
@@ -214,7 +214,7 @@ fn a_reminder_saves_the_message_and_can_be_changed() {
 
     open_menu(&mut harness);
     click(&mut harness, "Erinnerung ändern…");
-    click(&mut harness, "Morgen um 9:00");
+    click(&mut harness, "Morgen um 09:00");
     wait_for(&mut harness, "tomorrow at nine", |_| {
         let at = server.reminder().expect("a reminder");
         at.with_timezone(&chrono::Local).format("%H:%M").to_string() == "09:00"

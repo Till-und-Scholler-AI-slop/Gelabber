@@ -8,6 +8,7 @@ import { formatMoment } from "../components/messageTime.ts";
 import { RowMenu } from "../components/RowMenu.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { formatTime } from "../i18n/format.ts";
 import { useScheduled } from "./queries.ts";
 import { schedulePresets } from "./times.ts";
 import "./scheduled.css";
@@ -82,7 +83,7 @@ export function ScheduleSend({
         entries={[
           ...(menu ? schedulePresets(menu) : []).map(({ key, at }) => ({
             kind: "item" as const,
-            label: t(`schedule.${key}`),
+            label: t(`schedule.${key}`, { time: formatTime(at) }),
             detail: formatMoment(at.getTime() / 1000, "f"),
             onSelect: () => onSchedule(at),
           })),

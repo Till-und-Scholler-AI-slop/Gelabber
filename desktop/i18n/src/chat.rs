@@ -290,8 +290,6 @@ crate::strings! {
     schedule_open = "Planen…" | "Schedule…";
     schedule_menu = "Nachricht planen" | "Schedule message";
     schedule_in_hour = "In 1 Stunde" | "In 1 hour";
-    schedule_tomorrow = "Morgen um 9:00" | "Tomorrow at 9:00";
-    schedule_monday = "Montag um 9:00" | "Monday at 9:00";
     schedule_pick = "Datum und Uhrzeit wählen…" | "Pick date and time…";
     schedule_pick_title = "Nachricht planen" | "Schedule message";
     schedule_confirm = "Planen" | "Schedule";
@@ -674,6 +672,22 @@ pub fn send_rate_limited_wait(gif: bool, seconds: u64) -> String {
             format!("Too many messages. Try again in {n} second."),
             format!("Too many messages. Try again in {n} seconds."),
         ),
+    }
+}
+
+/// Tomorrow at a time of day.
+pub fn schedule_tomorrow(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Morgen um {time}"),
+        Locale::En => format!("Tomorrow at {time}"),
+    }
+}
+
+/// The next Monday at a time of day.
+pub fn schedule_monday(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Montag um {time}"),
+        Locale::En => format!("Monday at {time}"),
     }
 }
 

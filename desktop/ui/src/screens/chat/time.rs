@@ -2,7 +2,7 @@
 //! language, as web/src/components/messageTime.ts formats them with `Intl`
 //! (de-DE / en-GB, through `gelabber_i18n::intl`).
 
-use chrono::{DateTime, Datelike, Local, Timelike, Utc};
+use chrono::{DateTime, Datelike, Local, TimeZone, Timelike, Utc};
 use gelabber_i18n::{Locale, chat as texts, intl};
 
 use super::markdown::TimeStyle;
@@ -15,7 +15,7 @@ fn day_key(at: DateTime<Local>) -> (i32, u32, u32) {
     (at.year(), at.month(), at.day())
 }
 
-fn fields(at: DateTime<Local>) -> intl::DateTime {
+pub fn fields<Tz: TimeZone>(at: DateTime<Tz>) -> intl::DateTime {
     intl::DateTime {
         year: at.year(),
         month: at.month(),
