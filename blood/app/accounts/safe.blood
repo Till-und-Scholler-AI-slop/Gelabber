@@ -210,7 +210,7 @@ pub fn Safe.update(mut s: Safe, move m: SafeMsg, mut c: app.base.Core) {
             s.kept = true
         }
         .KeepCodes => {
-            if s.deed is .Some(.Codes(list)) { c.fx.push(.Keep { name: "gelabber-codes.txt", text: "${std.text.join(list, "\n")}\n" }) }
+            if s.deed is .Some(.Codes(list)) { c.fx.push(.Keep { name: "gelabber-codes.txt", mime: "text/plain", text: "${std.text.join(list, "\n")}\n" }) }
             s.kept = true
         }
         .CopyKey => {
@@ -228,7 +228,7 @@ pub fn Safe.update(mut s: Safe, move m: SafeMsg, mut c: app.base.Core) {
 
 fn Safe.in_browser(mut s: Safe, mut c: app.base.Core) {
     s = Safe { it: s.it.clone(), asked: s.asked, shown: s.shown }
-    c.fx.push(.Visit { address: "${c.home}/settings/security" })
+    c.fx.push(.Depart { href: "${c.home}/settings/security" })
 }
 
 fn Safe.send(mut s: Safe, mut c: app.base.Core, move x: model.Account.Command) {
@@ -326,7 +326,7 @@ pub fn Safe.yes(mut s: Safe, x: model.Account.Command, r: model.Reply, mut c: ap
         .Account(.Go { address, wait }) => {
             s.busy = true
             c.save(PROVIDER, "$wait ")
-            c.fx.push(.Visit { address: address.clone() })
+            c.fx.push(.Depart { href: address.clone() })
         }
         .Done => {
             let word: Option<lang.Text> = match x {

@@ -1,0 +1,45 @@
+/// How everything looks. `app.settings` decides it, and the hosts draw what stands here.
+namespace app.base
+
+@derive(Eq, Show, std.Json)
+pub struct Dress {
+    dark: bool = true
+    /// Each `0xRRGGBB`, in the order of `kit.COLORS`.
+    colors: Vec<u32> = []
+    /// The same for the server rail and the panes beside the page. Empty when they look like the rest.
+    side: Vec<u32> = []
+    stripes: Vec<Stripe> = []
+    /// `clear`, `soft` or `terminal`.
+    corners: str = "clear"
+    /// The size of everything, 1000 for 100 %.
+    size: i64 = 1000
+    /// How much higher than usual the rows of lists are, in points.
+    dense: i64 = 0
+    /// Nothing moves.
+    still: bool = false
+    /// `amber`, `light` or `dark`.
+    icon: str = "amber"
+}
+
+/// A colour that runs into another. `of` is `bg`, `panel` or `accent`; `side` the panel of the panes beside
+/// the page. Degrees as CSS counts them.
+@derive(Eq, Show, std.Json)
+pub struct Stripe { of: str, from: u32, to: u32, angle: i64 }
+
+/// The width of the window in the points that the interface is drawn in.
+pub fn Core.points(c: Core) -> i64 { c.width * 1000 / std.num.max<i64>(c.dress.size, 1) }
+
+/// Whether the screen is dark.
+pub fn Core.is_dark(c: Core) -> bool { c.dress.dark }
+
+/// Puts the clothes on, after somebody changed `Core.dress` or the language.
+pub fn Core.look(mut c: Core) {
+    c.rev += 1
+    c.fx.push(.Look { dress: c.dress.clone(), language: match c.language { .German => "de", .English => "en" } })
+    let was = c.shape
+    c.shape = shape_of(c.points())
+    c.reshape(was)
+}
+
+/// The choice between dark and light of a device where nobody is signed in.
+pub const OUT_DARK: str = "out-dark"

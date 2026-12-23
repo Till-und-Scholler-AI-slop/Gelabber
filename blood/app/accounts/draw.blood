@@ -2,16 +2,8 @@ namespace app.accounts
 
 const APP_PAGE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/latest"
 
-/// What stands in place of the app: the card, or the start of the program while it is not clear yet whether
-/// anybody is signed in.
+/// The card that stands in place of the app.
 pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    if c.session is .Unknown {
-        b.enter(view.Node { kind: .Main, look: "enter" })
-        b.words(.Heading, "enter-title", lang.APP)
-        b.words(.Status, "dialog-text", c.t(lang.accounts.CONNECTING))
-        b.leave()
-        return
-    }
     b.enter(view.Node { kind: .Main, look: "enter" })
     b.part({ move x => Msg.Door(move x) }) { mut b => draw_door(s.door, c, mut b) }
     if s.adding { kit.button(mut b, kit.Button { label: c.t(lang.BACK), tone: .Bare, icon: "back" }, Msg.NoAdd) }
@@ -58,12 +50,14 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 
 fn account_menu(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.menu(mut b, c.t(lang.accounts.MINE), Msg.Shut) { mut b =>
-        kit.menu_item(mut b, "settings", c.t(lang.settings.TITLE), false, Msg.Visit(.Settings { of: .You, section: "" }))
+        kit.menu_item(mut b, "search", c.t(lang.shell.FINDER), false, Msg.Find)
+        kit.menu_item(mut b, "settings", c.t(lang.settings.TITLE), false, Msg.Settings)
         if c.contact.feedback is .Some(_) {
             kit.menu_row(mut b, kit.Item { icon: "chat", label: with_count(c.t(lang.contact.FEEDBACK), c.contact.feedback ?? 0) }, Msg.Visit(.Settings { of: .You, section: "feedback" }))
         }
         if c.contact.official is .Some(_) { kit.menu_row(mut b, kit.Item { icon: "shield", label: with_count(c.t(lang.contact.FROM_OPERATORS), c.contact.unread) }, Msg.Visit(.Official)) }
         if c.operator is .Some(o) { kit.menu_row(mut b, kit.Item { icon: "server", label: with_count(c.t(lang.settings.OPERATOR), o.waiting.reports + o.waiting.feedback) }, Msg.Visit(.Settings { of: .Operator, section: "" })) }
+        if !c.coarse { kit.menu_item(mut b, "keyboard", c.t(lang.shell.KEYS), false, Msg.Visit(.Settings { of: .You, section: "keys" })) }
         kit.menu_line(mut b)
         for u in s.here {
             if u.id == c.me { continue }

@@ -80,6 +80,12 @@ pub fn Town.load(mut t: Town, d: u64, path: str) needs { sql.Db, jobs.Jobs, std.
     t.settle()
 }
 
+/// Nobody has the page open any more.
+pub fn Town.shut(mut t: Town, d: u64) needs { std.sys.Clock } {
+    t.hang(d)
+    t.on[d].timers.clear()
+}
+
 fn Town.hang(mut t: Town, d: u64) needs { std.sys.Clock } {
     if t.on[d].conn != 0 { t.server.leave(t.on[d].conn) }
     t.on[d].conn = 0
@@ -172,9 +178,9 @@ fn Town.perform(mut t: Town, d: u64, x: app.base.Fx) needs { sql.Db, jobs.Jobs, 
             t.on[d].wind(tag)
             t.on[d].timers.push((tag.clone(), now + ms))
         }
-        .Visit { address } => t.go(d, address)
+        .Depart { href } => t.go(d, href)
         .Copy { text } => t.on[d].copied = text.clone()
-        .Keep { name, text } => t.on[d].kept.push((name.clone(), text.clone()))
+        .Keep { name, text, .. } => t.on[d].kept.push((name.clone(), text.clone()))
         .Passkey { tag, ask } => {
             let body: Option<str> = .None
             if t.on[d].key is .Some(k) {
@@ -224,6 +230,14 @@ pub fn Town.wait(mut t: Town, ms: i64) needs { std.sys.Clock.TestControl, sql.Db
         for x in t.on[d].timers { if x.1 == at { tag = x.0.clone() } }
         t.on[d].wind(tag)
         t.tell(d, .Timer { tag })
+    }
+}
+
+/// Many days, of which everybody's computer sleeps through all but a minute each.
+pub fn Town.days(mut t: Town, n: i64) needs { std.sys.Clock.TestControl, sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    for _ in 0..n {
+        advance(srv.live.DAY_MS - 60_000)
+        t.wait(60_000)
     }
 }
 

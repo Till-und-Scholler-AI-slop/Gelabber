@@ -148,4 +148,3 @@ pub const NOT_ASK: lang.Text = lang.Text { de: "Nicht mehr fragen, wenn nichts v
 pub const SWITCH_YES: lang.Text = lang.Text { de: "Wechseln", en: "Switch" }
 pub const STILL_IN: lang.Text = lang.Text { de: "Der Server hat die Abmeldung nicht bestätigt. Du bist hier vielleicht noch angemeldet.", en: "The server did not confirm the sign-out. You may still be signed in here." }
 pub const NOT_HERE: lang.Text = lang.Text { de: "Dieses Konto ist hier nicht mehr angemeldet.", en: "This account is no longer signed in here." }
-pub const CONNECTING: lang.Text = lang.Text { de: "Verbinde …", en: "Connecting…" }

@@ -39,6 +39,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     let .Some(room) = c.room_at(id) else { return }
     b.el(.Row, "bar") { mut b =>
         if c.shape is .Phone { back(c, mut b) }
+        if c.can_fold() { kit.button(mut b, kit.Button { label: c.t(if c.is_folded() { lang.shell.UNFOLD } else { lang.shell.FOLD }), tone: .Bare, icon: "sidebar", words: false, keys: c.key_name(app.base.Key { key: "s", alt: true, ..c.combo("", false) }) }, Msg.Fold) }
         kit.icon(mut b, "text-room", 20)
         b.words(.Heading, "bar-title", room.name)
         room_tools(s, mut b)
@@ -82,7 +83,7 @@ fn side_title(s: State) -> str {
 
 /// The pane beside the page, with its own header.
 fn side(s: State, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Aside, look: if s.core.shape is .Phone { "side-phone" } else { "side" }, key: 3, label: side_title(s) })
+    b.enter(view.Node { kind: .Aside, look: if s.core.shape is .Phone { "side-phone" } else { "side" }, w: if s.core.shape is .Phone { 0 } else { s.core.side_width().to_u32() }, key: 3, label: side_title(s) })
     side_body(s, mut b)
     b.leave()
 }

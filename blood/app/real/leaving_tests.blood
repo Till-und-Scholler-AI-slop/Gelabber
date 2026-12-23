@@ -83,25 +83,25 @@ test "ACC-122 ACC-123 ACC-124 an account that nobody uses gets two mails, goes, 
         advance(NOW)
         let (a, b) = t.two()?
         t.load(a, "/")
-        t.hang(a)
+        t.shut(a)
         let _ = t.mails()?
-        t.wait(334 * DAY_MS)
+        t.days(334)
         t.minute()
         assert t.mails()?.is_empty()
-        t.wait(DAY_MS)
+        t.days(1)
         t.minute()
         let first = t.mails()?
         assert first.len() == 1 && first[0].0 == "anna@example.org" && first[0].2 == "/login"
-        t.wait(22 * DAY_MS)
+        t.days(22)
         t.minute()
         assert t.mails()?.is_empty()
-        t.wait(DAY_MS)
+        t.days(1)
         t.minute()
         assert t.mails()?.len() == 1
-        t.wait(6 * DAY_MS)
+        t.days(6)
         t.minute()
         assert t.server.world.people.len() == 2 && t.server.world.servers.values()[0].server.owner != t.on[b].app.s.core.me
-        t.wait(2 * DAY_MS)
+        t.days(2)
         t.minute()
         t.minute()
         assert t.server.world.servers.values()[0].server.owner == t.on[b].app.s.core.me
@@ -120,8 +120,8 @@ test "ACC-122 ACC-123 using the account once keeps it" {
         advance(NOW)
         let a = t.visit(browser("/"))
         t.join(a, "Anna")?
-        t.hang(a)
-        t.wait(340 * DAY_MS)
+        t.shut(a)
+        t.days(340)
         t.minute()
         assert t.mails()?.len() == 1
         t.load(a, "/login")
@@ -129,8 +129,8 @@ test "ACC-122 ACC-123 using the account once keeps it" {
         assert t.says(a, "@anna")
         // Such a long time away makes the browser a new device, and that has a mail of its own.
         let _ = t.mails()?
-        t.hang(a)
-        t.wait(40 * DAY_MS)
+        t.shut(a)
+        t.days(40)
         t.minute()
         assert t.mails()?.is_empty() && t.server.world.people.values()[0].state == .Here
     }

@@ -1,0 +1,11 @@
+/// The colours that a person chose, the same on all their devices.
+Package {
+    name: "srv.looks"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}

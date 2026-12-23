@@ -11,6 +11,8 @@ pub service System {
     /// Lets the person choose files. Empty when they changed their mind.
     fn choose() -> Vec<str>;
     fn size(path: str) -> i64;
+    /// The text of a small file, or an empty one.
+    fn read(path: str) -> str;
     /// Writes a small file into our own folder of loaded files.
     fn write(path: str, text: str) -> bool;
     /// Asks where the file should stay and puts it there.
@@ -147,7 +149,10 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
         bells.line.ring()
     }
     let fresh = false
-    let _ = r.with_window(ui.app.MAIN) { mut win => { fresh = c.dress(mut win) } }
+    let _ = r.with_window(ui.app.MAIN) { mut win => {
+        if c.desk.size != c.desk.scale && win.set_ui_scale(c.desk.size.to_u64()) { c.desk.scale = std.f32.round(win.ui_scale() * 1000.0).to_i64() }
+        fresh = c.dress(mut win)
+    } }
     if fresh { r.invalidate(ui.app.MAIN) }
     open && a.ends is .None
 }
@@ -194,10 +199,8 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
             .Save { path } => save(mut c, mut a, path)
             .Put { path, to } => tell_put(mut c, System.put_at(path, to))
             .Attach { id, paths } => attach(mut r, mut c, id, paths)
-            .Write { name, text } => {
-                let path = "${c.loaded}/$name"
-                if System.write(path, text) { save(mut c, mut a, path) } else { c.app.input(now_ms(), .Desk(.NotSaved)) }
-            }
+            .Read { tag, path } => c.app.input(now_ms(), .Http { tag: move tag, status: 200, body: System.read(path) })
+            .Write { path, text } => if System.write(path, text) { save(mut c, mut a, path) } else { c.app.input(now_ms(), .Desk(.NotSaved)) }
             .Install { path } => if System.install(path) { a.ends = .Some(.Quit) } else { c.app.input(now_ms(), .Desk(.Update(.Failed { why: .NotStored, detail: move path }))) }
             .Choose { id } => if host.system.Outside.choose(c.app.s.core.t(lang.messages.ATTACH), "") { a.wishes.push(.Attach { id }) } else { attach(mut r, mut c, id, System.choose()) }
         }

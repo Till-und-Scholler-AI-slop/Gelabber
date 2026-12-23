@@ -389,7 +389,7 @@ fn Door.take(mut s: Door, tag: str, r: model.Door.Reply, mut c: app.base.Core) {
         .Leaving { step, gone_ms } => s.stage = .Leaving { step, gone_ms }
         .Shown { code, wait, until_ms } => {
             if code.len() > 8 {
-                c.fx.push(.Visit { address: "${c.home}/sign-in/app#$code" })
+                c.fx.push(.Depart { href: "${c.home}/sign-in/app#$code" })
                 s.stage = .Browser { code, wait, until_ms }
             } else {
                 let round: u64 = if s.stage is .Code { round, .. } { round + 1 } else { 1 }
@@ -406,7 +406,7 @@ fn Door.take(mut s: Door, tag: str, r: model.Door.Reply, mut c: app.base.Core) {
         .Go { address, wait } => {
             s.busy = true
             c.save(PROVIDER, "$wait ${guest_of(c)}")
-            c.fx.push(.Visit { address })
+            c.fx.push(.Depart { href: address })
         }
         .Newcomer { step, name, email } => {
             s.name = name

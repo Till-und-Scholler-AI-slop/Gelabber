@@ -33,6 +33,9 @@ pub enum Msg {
     Add
     /// Back from adding an account.
     NoAdd
+    /// Where the person was in the settings last.
+    Settings
+    Find
     /// To a place of the menu.
     Visit(app.base.Place)
     Dark
@@ -91,15 +94,21 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.back_to(.Start)
         }
         .Dark => {
-            let dark = !c.is_dark()
-            c.dark = .Some(dark)
-            c.save("dark", if dark { "yes" } else { "no" })
-            c.look()
+            c.choose(app.base.OUT_DARK, !c.is_dark())
+            c.news.push(.Dress)
         }
         .Language => {
             c.language = match c.language { .German => .English, .English => .German }
             c.save("language", match c.language { .German => "de", .English => "en" })
             c.look()
+        }
+        .Settings => {
+            s.menu = false
+            c.open_settings()
+        }
+        .Find => {
+            s.menu = false
+            c.news.push(.Find)
         }
         .Visit(to) => {
             s.menu = false
