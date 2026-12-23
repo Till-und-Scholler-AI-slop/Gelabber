@@ -246,6 +246,15 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     stay = end ? el : null
     el.parentNode?.toggleAttribute('data-away', !end)
     ask(el)
+    sight()
+  }
+  // Whether the person has the newest message in front of them. Told only when it changes.
+  let seen = 'true true'
+  function sight() {
+    const front = !document.hidden && document.hasFocus(), newest = !!stay?.isConnected
+    if (`${front} ${newest}` === seen) return
+    seen = `${front} ${newest}`
+    queueMicrotask(() => tell({ Sight: { front, newest } }))
   }
   // Asks for more rows near an end, once per state of the list.
   function ask(el) {
@@ -296,6 +305,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       hold(now, now === list ? held : null)
       now.parentNode.toggleAttribute('data-away', stay !== now)
       ask(now)
+      sight()
     }
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
@@ -500,7 +510,9 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   coarse.addEventListener('change', sized)
   system.addEventListener('change', () => { paint(); sized() })
   addEventListener('online', () => tell({ Network: { up: true } }))
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tell({ Network: { up: true } }) })
+  addEventListener('focus', sight)
+  addEventListener('blur', sight)
+  document.addEventListener('visibilitychange', () => { sight(); if (!document.hidden) tell({ Network: { up: true } }) })
 
   // ---- start -------------------------------------------------------------------------------
   const saved = []

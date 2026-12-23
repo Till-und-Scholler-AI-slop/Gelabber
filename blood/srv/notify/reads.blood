@@ -1,0 +1,163 @@
+/// Up to where somebody has read, and what lies behind it. The messages themselves belong to
+/// `srv.messages`; this package only reads its table.
+namespace srv.notify
+
+@derive(sql.Row)
+priv struct Read { room: model.Id<model.Room>, upto: i64 }
+
+/// Whoever joins has read what was written before.
+priv fn floor(w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>) -> i64 {
+    let .Some(r) = w.rooms.get_view(room) else { return 0 }
+    let .Some(server) = r.server else { return 0 }
+    let .Some(c) = w.servers.get_view(server) else { return 0 }
+    if c.members.get_view(user) is .Some(since) { srv.live.first_id(since.to_owned()) } else { 0 }
+}
+
+priv fn upto(w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>) -> i64 needs { sql.Db } fails { sql.Error } {
+    let kept = sql"SELECT upto FROM reads WHERE user = $user AND room = $room".scalar_opt<i64>()?
+    kept ?? floor(w, user, room)
+}
+
+priv fn room_of(id: model.Id<model.Message>) -> Option<model.Id<model.Room>> needs { sql.Db } fails { sql.Error } {
+    let got = sql"SELECT room FROM messages WHERE id = $id".scalar_opt<i64>()?
+    match got { .Some(n) => .Some(model.Id<model.Room> { n }), .None => .None }
+}
+
+priv fn newest(room: model.Id<model.Room>) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT pos FROM messages WHERE room = $room ORDER BY pos DESC LIMIT 1".scalar_opt<i64>()? ?? 0
+}
+
+@derive(sql.Row)
+priv struct Late { id: i64, author: i64 }
+
+/// So many messages are looked at. One's own do not count, and they lie here only after "mark as
+/// unread", because whoever writes has read the room. So a full count can end a little below the most.
+priv const LOOK_MOST: i64 = model.UNREAD_MOST
+
+@derive(sql.Row)
+priv struct Naming { message: i64, who: i64, kind: i64 }
+
+/// Whether an entry of `calls` means this person.
+priv fn means(w: srv.live.World, user: model.Id<model.User>, server: Option<model.Id<model.Server>>, no_everyone: bool, who: i64, kind: i64) -> bool {
+    if who == user.n { return !(kind == HERE && no_everyone) }
+    if server is .Some(s) && who == s.n { return !no_everyone }
+    w.roles_of(user, server).contains(model.Id<model.Role> { n: who })
+}
+
+/// Counts what lies behind `after`.
+priv fn count(w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>, after: i64) -> model.Unread needs { sql.Db } fails { sql.Error } {
+    let out = model.Unread { room, upto: model.Id<model.Message> { n: after } }
+    let first: i64 = 0
+    for m in sql"SELECT id, author FROM messages WHERE room = $room AND pos > $after ORDER BY pos LIMIT $LOOK_MOST".query_as<Late>()? {
+        if m.author == user.n { continue }
+        if out.count == 0 { first = m.id }
+        out.count += 1
+    }
+    if out.count == 0 { return out }
+    out.since_ms = sql"SELECT made_ms FROM messages WHERE id = $first".scalar<i64>()?
+    let server: Option<model.Id<model.Server>> = match w.rooms.get_view(room) { .Some(r) => r.server, .None => .None }
+    let quiet = match server { .Some(s) => choice_of(user, s.n)?.no_everyone, .None => false }
+    // Many entries can stand for one message, so this reads a little more than it counts.
+    let last: i64 = 0
+    for c in sql"SELECT message, who, kind FROM calls WHERE room = $room AND message > $after ORDER BY message LIMIT 1000".query_as<Naming>()? {
+        if c.message == last || out.calls == model.UNREAD_MOST { continue }
+        if means(w, user, server, quiet, c.who, c.kind) {
+            out.calls += 1
+            last = c.message
+        }
+    }
+    out
+}
+
+priv fn choice_of(user: model.Id<model.User>, place: i64) -> model.Notify.Choice needs { sql.Db } fails { sql.Error } {
+    let text = sql"SELECT choice FROM notify_choices WHERE user = $user AND place = $place".scalar_opt<str>()? ?? ""
+    (try std.json.decode<model.Notify.Choice>(text)).ok() ?? model.Notify.Choice { place: .Server(model.Id<model.Server> { n: place }) }
+}
+
+priv fn keep(user: model.Id<model.User>, room: model.Id<model.Room>, at: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO reads(user, room, upto) VALUES($user, $room, $at) ON CONFLICT(user, room) DO UPDATE SET upto = excluded.upto".exec()?
+}
+
+/// Moves the position forward and tells the person's other devices. False when it stood there already.
+priv fn advance(mut w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>, to: model.Id<model.Message>) -> bool needs { sql.Db } fails { sql.Error } {
+    let at = std.num.min(to.n, newest(room)?)
+    if at <= upto(w, user, room)? { return false }
+    keep(user, room, at)?
+    w.tell(.User(user), .Notify(.Unread(count(w, user, room, at)?)))
+    true
+}
+
+/// Sets the position, also backwards.
+priv fn put_back(mut w: srv.live.World, user: model.Id<model.User>, m: model.Notify.Mark) needs { sql.Db } fails { sql.Error } {
+    let at = std.num.clamp(m.upto.n, 0, newest(m.room)?)
+    keep(user, m.room, at)?
+    w.tell(.User(user), .Notify(.Unread(count(w, user, m.room, at)?)))
+}
+
+/// Every room with messages that this person sees.
+priv fn rooms_seen(w: srv.live.World, user: model.Id<model.User>) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    for r in w.rooms.values_view() { if !(r.kind is .Category) && srv.live.may(w, user, .See, .Room(r.id)) { out.push(r.clone()) } }
+    out
+}
+
+priv fn inside(area: model.Notify.Area, r: model.Room) -> bool {
+    match area {
+        .Room(id) => r.id == id || r.parent == .Some(id)
+        .Server(id) => r.server == .Some(id)
+        .Directs => r.server.is_none()
+        .All => true
+    }
+}
+
+/// Marks as read and gives where the person stood, for "Rückgängig".
+priv fn read_all(mut w: srv.live.World, user: model.Id<model.User>, area: model.Notify.Area) -> Vec<model.Notify.Mark> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Notify.Mark> = []
+    for r in rooms_seen(w, user) {
+        if !inside(area, r) { continue }
+        let from = upto(w, user, r.id)?
+        let to = newest(r.id)?
+        if advance(mut w, user, r.id, model.Id<model.Message> { n: to })? && out.len() < model.RESTORE_MOST {
+            out.push(model.Notify.Mark { room: r.id, upto: model.Id<model.Message> { n: from } })
+        }
+    }
+    out
+}
+
+/// What a client needs for its first screen.
+pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Notify.Start needs { sql.Db } fails { sql.Error } {
+    let user = who.user
+    let out = model.Notify.Start {}
+    let known: Map<model.Id<model.Room>, i64> = Map.new()
+    for r in sql"SELECT room, upto FROM reads WHERE user = $user".query_as<Read>()? { known.insert(r.room, r.upto) }
+    for r in rooms_seen(w, user) {
+        let u = count(w, user, r.id, known.lookup(r.id) ?? floor(w, user, r.id))?
+        // A read room is worth a word too: the client asks from its position whether a message is new.
+        if u.count > 0 { out.unread.push(move u) }
+    }
+    out.choices = choices(user)?
+    for u in sql"SELECT server, level FROM notify_usual WHERE server IN (SELECT server FROM members WHERE user = $user)".query_as<Usual>()? {
+        if (try std.json.decode<model.Notify.Level>(u.level)) is .Ok(level) { out.usual.push(model.Notify.Usual { server: u.server, level }) }
+    }
+    out.prefs = prefs(user)?
+    out
+}
+
+@derive(sql.Row)
+priv struct Usual { server: model.Id<model.Server>, level: str }
+
+@derive(sql.Row)
+priv struct Kept { choice: str }
+
+priv fn choices(user: model.Id<model.User>) -> Vec<model.Notify.Choice> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Notify.Choice> = []
+    for k in sql"SELECT choice FROM notify_choices WHERE user = $user".query_as<Kept>()? {
+        if (try std.json.decode<model.Notify.Choice>(k.choice)) is .Ok(c) { out.push(c.clone()) }
+    }
+    out
+}
+
+priv fn prefs(user: model.Id<model.User>) -> model.Notify.Prefs needs { sql.Db } fails { sql.Error } {
+    let text = sql"SELECT prefs FROM notify_prefs WHERE user = $user".scalar_opt<str>()? ?? ""
+    (try std.json.decode<model.Notify.Prefs>(text)).ok() ?? model.Notify.Prefs {}
+}

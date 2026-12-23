@@ -1,0 +1,24 @@
+/// The number and the dot of something unread (LOOK.md 2.10 and 2.7).
+namespace kit
+
+/// `number` is what it shows, `says` what a screen reader reads out. Empty ones draw nothing.
+pub fn badge<Msg: std.Storable>(mut b: view.Build<Msg>, number: str, says: str) {
+    if number.is_empty() { return }
+    b.enter(view.Node { kind: .Para, look: "badge", label: says.clone() })
+    b.run(number)
+    b.leave()
+}
+
+/// The dot at the left edge of a row. It takes its place also when nothing is unread, so that names
+/// stand below each other.
+pub fn dot<Msg: std.Storable>(mut b: view.Build<Msg>, on: bool) {
+    b.leaf(view.Node { kind: .Col, look: if on { "dot-on" } else { "dot" }, flags: view.QUIET })
+}
+
+const DOT: Style = Style { w: .Px(6), h: .Px(6), radius: .Full }
+
+pub fn badge_looks() -> Vec<Look> { [
+    Look { name: "badge", is: Style { row: true, h: .Px(18), pad: sides(6, 0), align: .Center, justify: .Center, radius: .Full, bg: .Accent, ink: .OnAccent, text: .Small, strong: true } }
+    Look { name: "dot", is: DOT }
+    Look { name: "dot-on", is: Style { bg: .Accent, ..DOT } }
+] }

@@ -6,6 +6,7 @@ Package {
         Dep { name: "lang", caps: [.Clock] }
         Dep { name: "view" }
         Dep { name: "kit" }
+        Dep { name: "notice", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
     ]
 }

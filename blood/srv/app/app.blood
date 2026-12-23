@@ -67,7 +67,7 @@ pub fn App.hear(mut a: App, conn: u64, text: str) needs { sql.Db, jobs.Jobs, std
     }
 }
 
-priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, after: Option<model.Seen>) needs { std.sys.Random } {
+priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, after: Option<model.Seen>) needs { sql.Db, std.sys.Clock, std.sys.Random } {
     if version != model.VERSION {
         a.world.send(conn, .Outdated { version: model.VERSION })
         a.world.close(conn)
@@ -75,8 +75,14 @@ priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, afte
     }
     a.conns.insert(conn, Conn { who: who.clone(), greeted: true })
     if after is .Some(seen) && a.world.come_back(conn, who, seen) { return }
+    let first = try start(mut a.world, who)
+    // The client comes again.
+    let .Ok(start) = move first else {
+        a.world.close(conn)
+        return
+    }
     let session = a.world.enter(conn, who.clone())
-    a.world.send(conn, .Welcome { session, seq: 0, start: start(mut a.world, who) })
+    a.world.send(conn, .Welcome { session, seq: 0, start })
 }
 
 priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move command: model.Command, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
@@ -119,7 +125,11 @@ priv fn App.answer(mut a: App, conn: u64, move r: srv.live.Request, done: Option
 }
 
 priv fn App.do_command(mut a: App, who: srv.live.Actor, command: model.Command, done: Option<jobs.Done>) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
-    a.world.act<srv.live.Answer>(done) { mut w => handle(mut w, who, command.clone())? } catch {
+    a.world.act<srv.live.Answer>(done) { mut w =>
+        let got = handle(mut w, who, command.clone())?
+        pass_on(mut w)?
+        got
+    } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
         | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
@@ -131,6 +141,7 @@ priv fn App.do_request(mut a: App, r: srv.live.Request, done: Option<jobs.Done>)
     a.world.act<srv.live.Response>(done) { mut w =>
         let who = srv.accounts.who(w, r.token)?
         let .Some(answer) = request(mut w, who, r)? else { fail model.Refusal.Missing }
+        pass_on(mut w)?
         answer
     } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
@@ -173,5 +184,15 @@ pub fn App.clear_up(mut a: App) needs { sql.Db, std.sys.Clock, std.sys.Fs } {
     let _: Option<()> = try a.world.act<()>(.None) { mut w =>
         store.forget_keys(srv.live.now_ms() - KEYS_KEPT_MS)?
         tick(mut w)?
+        pass_on(mut w)?
+    }
+}
+
+/// Lets every subject hear what this command told, also what they tell while they hear.
+priv fn pass_on(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let i: u64 = 0
+    while w.told_at(i) is .Some((_, event)) {
+        hear(mut w, event)?
+        i += 1
     }
 }

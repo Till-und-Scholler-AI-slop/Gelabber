@@ -14,6 +14,12 @@ pub struct Fake {
     rooms: Vec<model.Room> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
+    /// Up to where the client's person has read. Rooms without an entry are read.
+    reads: Vec<model.Notify.Mark> = []
+    notice: notice.Settings = notice.Settings {}
+    /// The client was there once.
+    priv met: bool = false
+    priv calls: Option<model.Message.Calls> = .None
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
@@ -80,9 +86,17 @@ pub fn Fake.write(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.R
     f.post(who, room, text.clone(), [], "").id
 }
 
+/// The same with whom it calls.
+pub fn Fake.write_to(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, text: str, calls: Option<model.Message.Calls>) -> model.Id<model.Message> {
+    f.calls = calls.clone()
+    f.write(who, room, text)
+}
+
 fn Fake.post(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, move text: str, move files: Vec<model.File>, key: str) -> model.Message {
-    let m = model.Message { id: model.Id<model.Message> { n: f.id() }, room, author: who, text: move text, files: move files, made_ms: f.now_ms }
+    let m = model.Message { id: model.Id<model.Message> { n: f.id() }, room, author: who, text: move text, files: move files, made_ms: f.now_ms, calls: std.mem.replace(mut f.calls, .None) }
     f.messages.push(m.clone())
+    // Until somebody says otherwise the person has read what is there.
+    if f.me == .Some(who) || !f.met { f.read(room, m.id) }
     f.tell(.Message(.New { message: m.clone(), key: key.clone() }))
     m
 }
@@ -259,6 +273,7 @@ fn Fake.hear(mut f: Fake, text: str) {
 
 fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     f.greeted = true
+    f.met = true
     if after is .Some(seen) && seen.session == SESSION {
         let first: u64 = if f.log.is_empty() { f.seq + 1 } else { f.log[0].0 }
         if seen.seq + 1 >= first {
@@ -280,7 +295,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for id in f.members[i].people { if id != me { people.push(f.user(id)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, start: model.Start {
-        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members }
+        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members }, notify: f.notify_start(me)
     } })
 }
 
@@ -291,7 +306,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
         .Message(.Send { key, .. }) => key.clone()
         _ => ""
     }
-    if f.refuse is .Some(r) && !(c is .Message(.Read { .. })) { fail r.clone() }
+    if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Notify(.Seen { .. })) { fail r.clone() }
     if !key.is_empty() && f.keys.lookup(key) is .Some(r) { return r }
     let r = f.act(c)?
     if !key.is_empty() { f.keys.insert(move key, r.clone()) }
@@ -350,6 +365,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             .Done
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
+        .Notify(x) => f.notify(me, x)?
     }
 }
 

@@ -28,6 +28,11 @@ pub struct Client {
     pub title: str = ""
     /// The window exists and the client knows its size.
     shown: bool = false
+    /// The window is the one the person uses.
+    pub front: bool = true
+    /// `front`, and whether the newest message is in sight, as the client was told.
+    told_front: bool = true
+    told_newest: bool = true
     pub alarms: Vec<Alarm> = []
     /// The window sends them on after each turn.
     pub orders: Vec<host.net.Order> = []
@@ -98,6 +103,13 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
 pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
     while true {
         c.desk.after(mut c.app, now)
+        let newest = c.desk.spot is .End
+        if c.front != c.told_front || newest != c.told_newest {
+            c.told_front = c.front
+            c.told_newest = newest
+            c.app.input(now, .Sight { front: c.front, newest })
+            continue
+        }
         let fx = c.app.effects()
         if fx.is_empty() { break }
         for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f) } }

@@ -41,7 +41,7 @@ for (const name of process.env.BROWSERS?.split(',') ?? Object.keys(engines)) des
     // A visitor who comes back is in without signing in, in the same room.
     await page.reload()
     await page.getByText('vor dem Abbruch').waitFor()
-    assert.equal(await page.title(), '#pläne · Gelabber')
+    assert.equal(await page.title(), '#pläne · Sofa – Gelabber')
     page.problems = page.problems.filter(p => !p.includes('WebSocket') && !p.includes('401') && !p.includes('400'))
   })
 
@@ -157,7 +157,7 @@ for (const name of process.env.BROWSERS?.split(',') ?? Object.keys(engines)) des
     await page.keyboard.press('ArrowUp')
     assert.ok((await focused(page)).includes('Mira Lang'))
     await page.keyboard.press('Enter')
-    assert.equal(await page.getByRole('menuitem').count(), 1)
+    assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), ['Text kopieren', 'Ab hier als ungelesen markieren'])
   })
 
   it('a file is attached by choosing, pasting and dropping', {}, async page => {

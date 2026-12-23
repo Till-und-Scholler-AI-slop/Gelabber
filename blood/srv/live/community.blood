@@ -105,3 +105,6 @@ pub fn World.people_of(w: World, ids: Vec<model.Id<model.User>>) -> Vec<model.Us
     }
     out
 }
+
+/// The roles this person holds on a server.
+pub fn World.roles_of(w: World, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> Vec<model.Id<model.Role>> { [] }

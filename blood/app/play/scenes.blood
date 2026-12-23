@@ -12,9 +12,9 @@ pub enum Step {
 }
 
 /// The screens of `tools/shot`. Each starts from the same small world.
-pub const SCENES: [str; 17] = [
+pub const SCENES: [str; 18] = [
     "sign-in", "sign-in-wrong", "register", "no-server", "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete"
-    "picture", "new-server", "new-room", "account", "offline"
+    "picture", "new-server", "new-room", "account", "offline", "unread"
 ]
 
 /// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
@@ -26,6 +26,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
+    if name == "unread" { s.leave_unread() }
     let steps: Vec<Step> = match name {
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
         "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]

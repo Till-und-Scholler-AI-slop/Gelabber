@@ -18,6 +18,9 @@ pub enum Input {
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
     Progress { tag: str, sent: i64 }
+    /// Told when it changes. `front`: the window is the one the person uses. `newest`: the open
+    /// conversation is scrolled to its newest message.
+    Sight { front: bool, newest: bool }
 }
 
 /// Everything a host knows when the client starts.

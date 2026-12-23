@@ -1,0 +1,37 @@
+/// Unread messages, the inbox and notifications.
+namespace lang.notify
+
+pub const MARK_READ: lang.Text = lang.Text { de: "Als gelesen markieren", en: "Mark as read" }
+pub const MARK_ALL: lang.Text = lang.Text { de: "Alle als gelesen markieren", en: "Mark all as read" }
+pub const MARK_UNREAD: lang.Text = lang.Text { de: "Ab hier als ungelesen markieren", en: "Mark unread from here" }
+pub const NEW: lang.Text = lang.Text { de: "Neu", en: "New" }
+pub const UNREAD: lang.Text = lang.Text { de: "ungelesen", en: "unread" }
+pub const TO_FIRST: lang.Text = lang.Text { de: "Zur ersten neuen Nachricht", en: "Go to the first new message" }
+pub const UNDO: lang.Text = lang.Text { de: "Rückgängig", en: "Undo" }
+
+/// A number on a badge.
+pub fn number(count: i64) -> str { if count >= model.UNREAD_MOST { "99+" } else { "$count" } }
+
+/// What a badge says to a screen reader.
+pub fn badge(l: model.Language, count: i64, dot: bool) -> str {
+    if count >= model.UNREAD_MOST { return match l { .German => "mehr als 99 ungelesene Benachrichtigungen", .English => "more than 99 unread notifications" } }
+    if count == 1 { return match l { .German => "1 ungelesene Benachrichtigung", .English => "1 unread notification" } }
+    if count > 0 { return match l { .German => "$count ungelesene Benachrichtigungen", .English => "$count unread notifications" } }
+    if dot { UNREAD.to(l) } else { "" }
+}
+
+/// The bar over a conversation: how many are new, and since when.
+pub fn new_since(l: model.Language, count: i64, since: str) -> str {
+    let n = number(count)
+    match l {
+        .German => if count == 1 { "1 neue Nachricht seit $since" } else { "$n neue Nachrichten seit $since" }
+        .English => if count == 1 { "1 new message since $since" } else { "$n new messages since $since" }
+    }
+}
+
+pub fn marked(l: model.Language, rooms: u64) -> str {
+    match l {
+        .German => if rooms == 1 { "Als gelesen markiert." } else { "$rooms Unterhaltungen als gelesen markiert." }
+        .English => if rooms == 1 { "Marked as read." } else { "Marked $rooms conversations as read." }
+    }
+}

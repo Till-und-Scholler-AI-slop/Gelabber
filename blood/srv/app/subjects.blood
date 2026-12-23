@@ -9,6 +9,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.live.tables())
     all.push(srv.accounts.tables())
     all.push(srv.messages.tables())
+    all.push(srv.notify.tables())
     all
 }
 
@@ -22,15 +23,22 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Account(c) => srv.accounts.handle(mut w, who, move c)?
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
+        .Notify(c) => srv.notify.handle(mut w, who, move c)?
     }
 }
 
 /// What a client needs for its first screen.
-priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start {
+priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     model.Start {
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)
+        notify: srv.notify.start(w, who)?
     }
+}
+
+/// What a command told, before it is kept. A subject takes what it knows and may tell more.
+priv fn hear(mut w: srv.live.World, event: model.Event) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    srv.notify.hear(mut w, event)?
 }
 
 /// What to do with the body of a request. None when no subject knows better.

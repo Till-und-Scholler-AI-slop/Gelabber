@@ -7,6 +7,7 @@ pub struct State {
     accounts: app.accounts.State = app.accounts.State {}
     servers: app.servers.State = app.servers.State {}
     messages: app.messages.State = app.messages.State {}
+    notify: app.notify.State = app.notify.State {}
 }
 
 @derive(Eq, Show)
@@ -14,6 +15,7 @@ pub enum Msg {
     Accounts(app.accounts.Msg)
     Servers(app.servers.Msg)
     Messages(app.messages.Msg)
+    Notify(app.notify.Msg)
     /// A phone goes back to an earlier pane.
     Pane(app.base.Pane)
     /// Try to connect now instead of waiting.
@@ -27,6 +29,7 @@ impl view.Typed for Msg {
             .Accounts(x) => .Accounts(view.Typed.with_text(move x, text))
             .Servers(x) => .Servers(view.Typed.with_text(move x, text))
             .Messages(x) => .Messages(view.Typed.with_text(move x, text))
+            .Notify(x) => .Notify(view.Typed.with_text(move x, text))
             other => other
         }
     }
@@ -37,6 +40,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Accounts(x) => app.accounts.update(mut s.accounts, move x, mut s.core)
         .Servers(x) => app.servers.update(mut s.servers, move x, mut s.core)
         .Messages(x) => app.messages.update(mut s.messages, move x, mut s.core)
+        .Notify(x) => app.notify.update(mut s.notify, move x, mut s.core)
         .Pane(p) => s.core.pane = p
         .Hurry => s.core.link.hurry(s.core.now_ms, mut s.core.fx)
         .Reload => s.core.fx.push(.Reload)
@@ -51,6 +55,7 @@ pub fn hear(mut s: State) {
             app.accounts.hear(mut s.accounts, n, mut s.core)
             app.servers.hear(mut s.servers, n, mut s.core)
             app.messages.hear(mut s.messages, n, mut s.core)
+            app.notify.hear(mut s.notify, n, mut s.core)
         }
     }
 }
@@ -60,6 +65,7 @@ fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_layers(s.accounts, s.core, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_layers(s.servers, s.core, mut b) }
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_layers(s.messages, s.core, mut b) }
+    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_layers(s.notify, s.core, mut b) }
 }
 
 /// All looks, for the style sheet and for the desktop.
@@ -69,5 +75,6 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.accounts.looks() { out.push(l.clone()) }
     for l in app.servers.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
+    for l in app.notify.looks() { out.push(l.clone()) }
     out
 }

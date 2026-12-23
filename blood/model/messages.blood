@@ -14,6 +14,23 @@ pub struct Message {
     files: Vec<File> = []
     made_ms: i64
     edited_ms: Option<i64> = .None
+    @std.Json(omit_empty: true)
+    calls: Option<Message.Calls> = .None
+}
+
+/// Whom a message calls, after the server asked who may call and who can read it. Everybody else
+/// that the text names stays a name.
+@derive(Eq, Show, std.Json)
+pub struct Message.Calls {
+    /// Named, or the author of what it answers.
+    @std.Json(omit_empty: true)
+    people: Vec<Id<User>> = []
+    @std.Json(omit_empty: true)
+    roles: Vec<Id<Role>> = []
+    everyone: bool = false
+    /// Who was there when somebody wrote `@here`.
+    @std.Json(omit_empty: true)
+    here: Vec<Id<User>> = []
 }
 
 /// Which part of a room's history. Pages run from old to new.

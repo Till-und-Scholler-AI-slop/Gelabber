@@ -64,6 +64,7 @@ fn talk(s: State, mut b: view.Build<Msg>) {
     }
     notice(s, mut b)
     if room.is_some() {
+        b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(s.core, mut b) }
         b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, s.core, mut b) }
     } else {
         b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(s.core, mut b) }

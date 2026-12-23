@@ -86,6 +86,10 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, ord
             }
         )
     }
+    if r.window(ui.app.MAIN) is .Some(info) && info.focused != c.front {
+        c.front = info.focused
+        tell(mut r, mut c, .Bell)
+    }
     c.wind((r.now_ns() / 1_000_000).to_i64())
     serve(mut r, mut c)
     let asked = std.mem.replace(mut c.orders, [])

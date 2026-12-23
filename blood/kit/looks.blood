@@ -18,7 +18,13 @@ const AVATAR: Style = Style { row: true, w: .Px(32), h: .Px(32), align: .Center,
 const ITEM: Style = Style { row: true, w: .Fill, min_h: 28, pad: sides(8, 4), gap: 8, align: .Center, radius: .Md, text: .Label, ink: .Text, hover: OVER, pressed: DOWN }
 const NOTICE: Style = Style { row: true, w: .Fill, pad: sides(16, 8), gap: 8, align: .Center, text: .Body, ink: .Text, bg: .TintAccent }
 
-pub fn looks() -> Vec<Look> { [
+pub fn looks() -> Vec<Look> {
+    let out = own_looks()
+    out.append_move(badge_looks())
+    out
+}
+
+fn own_looks() -> Vec<Look> { [
     Look { name: "main", is: MAIN }
     Look { name: "main-wide", is: Style { w: .Fill, ..MAIN } }
     Look { name: "quiet", is: QUIET }

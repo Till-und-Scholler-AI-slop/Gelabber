@@ -1,0 +1,95 @@
+namespace app.notify
+
+/// How long the end of a conversation has to stay in sight before one that was kept unread is read.
+const SETTLE_MS: i64 = 2000
+const SETTLE: str = "notify.settle"
+const UNDO_MS: i64 = 10_000
+const UNDONE: str = "notify.undo"
+
+/// Under this name a device keeps that unread messages without a number put no dot on the title and the icon.
+pub const NO_DOT: str = "notify.no-dot"
+
+pub struct State {
+    /// Up to where we told the server that the open room is read.
+    told: Option<model.Notify.Mark> = .None
+    /// The person scrolled away from the end since they kept the open room unread.
+    left: bool = false
+    /// Where the person stood before the last "Als gelesen markieren".
+    marks: Vec<model.Notify.Mark> = []
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    /// Marks as read, and offers to undo it.
+    Read(model.Notify.Area)
+    Undo
+}
+
+impl view.Typed for Msg { fn with_text(move m: Msg, text: str) -> Msg { m } }
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Read(area) => c.mark_read(move area)
+        .Undo => {
+            // The open room would be read again at once.
+            c.held = true
+            s.left = false
+            c.ask(.Notify(.Restore { marks: std.mem.replace(mut s.marks, []) }))
+        }
+    }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started | .Opened(_) => {
+            s.told = .None
+            s.left = false
+            read_on(mut s, mut c)
+        }
+        .Sight => {
+            if c.held { settle(mut s, mut c) }
+            read_on(mut s, mut c)
+        }
+        .Timer { tag } => {
+            if tag == SETTLE && c.held && s.left && c.front && c.newest {
+                c.held = false
+                read_on(mut s, mut c)
+            }
+            if tag == UNDONE { s.marks.clear() }
+        }
+        .Event(.Message(.New { message, .. })) => {
+            // What comes while nobody looks stands under a line of its own.
+            if c.room == .Some(message.room) && !c.is_reading() && c.unread.get_view(message.room) is .Some(u) && u.count == 1 && !c.held { c.line = .Some(u.upto) }
+            read_on(mut s, mut c)
+        }
+        .Yes { command: .Notify(.Unread { .. }), .. } => {
+            s.told = .None
+            s.left = !c.newest
+        }
+        .Yes { command: .Message(.Read { .. }), .. } => read_on(mut s, mut c)
+        .Yes { command: .Notify(.ReadAll(_)), reply: .Notify(.Marked(marks)) } => {
+            if marks.is_empty() { return }
+            s.marks = marks.clone()
+            c.fx.push(.After { tag: UNDONE.clone(), ms: UNDO_MS })
+        }
+        .No { command: .Notify(_), refusal } => c.say(lang.refusal(c.language, refusal))
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+/// A room that is kept unread: leaving its end and staying there again ends that.
+fn settle(mut s: State, mut c: app.base.Core) { if !c.newest { s.left = true } else if s.left { c.fx.push(.After { tag: SETTLE.clone(), ms: SETTLE_MS }) } }
+
+/// Tells the server that the open room is read, while its newest message is in front of the person.
+fn read_on(mut s: State, mut c: app.base.Core) {
+    let .Some(room) = c.room else { return }
+    if !c.is_reading() || c.unread.get_view(room) is .None { return }
+    let .Some(h) = c.histories.get_view(room) else { return }
+    if !h.fresh || h.newer || h.rows.is_empty() { return }
+    let upto = h.rows[h.rows.len() - 1].message.id
+    let mark = model.Notify.Mark { room, upto }
+    if s.told == .Some(mark.clone()) { return }
+    s.told = .Some(mark)
+    c.ask(.Notify(.Seen { room, upto }))
+}
