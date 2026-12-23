@@ -1,0 +1,99 @@
+/// PNG and GIF without what their maker hid in them. The picture itself is copied byte for byte.
+namespace upload
+
+priv const PNG_DRAWS: str = "IHDRPLTEIDATIENDtRNSgAMAcHRMsRGBiCCPcICPsBITbKGDpHYsacTLfcTLfdAT"
+
+priv fn png_chunks(b: [u8]) -> Vec<Chunk> fails { Odd } {
+    let out: Vec<Chunk> = []
+    let at: u64 = 8
+    while at < b.len() {
+        let n = big(b, at, 4)?
+        let _ = part(b, at, n + 12)?
+        out.push(Chunk { name: at + 4, body: at + 8, end: at + 8 + n, to: at + 12 + n })
+        if is_at(b, at + 4, "IEND") { return out }
+        at += 12 + n
+    }
+    fail Odd {}
+}
+
+priv fn png_turn(b: [u8]) -> u64 {
+    let got: Option<Vec<Chunk>> = try png_chunks(b)
+    for c in got ?? [] { if is_at(b, c.name, "eXIf") { return turn_of(b[c.body..c.end]) } }
+    1
+}
+
+priv fn png_moves(b: [u8]) -> bool {
+    let got: Option<Vec<Chunk>> = try png_chunks(b)
+    for c in got ?? [] {
+        if is_at(b, c.name, "acTL") { return true }
+        if is_at(b, c.name, "IDAT") { return false }
+    }
+    false
+}
+
+priv fn clean_png(b: [u8]) -> Vec<u8> fails { Odd } {
+    let turn = png_turn(b)
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    out.push_bytes(part(b, 0, 8)?)
+    for c in png_chunks(b)? {
+        // The turn has to stand before the picture.
+        if turn != 1 && is_at(b, c.name, "IDAT") {
+            let body = std.bytes.Bytes.new()
+            body.push_str("eXIf")
+            push_turn(mut body, turn)
+            out.push_u32_be(TURN_LEN.to_u32())
+            out.push_bytes(body)
+            out.push_u32_be(std.hash.crc32(body))
+            turn = 1
+        }
+        if is_one_of(b, c.name, PNG_DRAWS) { out.push_bytes(b[c.name - 4..c.to]) }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Where a row of data blocks that starts at `start` ends.
+priv fn blocks_end(b: [u8], start: u64) -> u64 fails { Odd } {
+    let at = start
+    while true {
+        let n = byte(b, at)?
+        at += 1 + n
+        if n == 0 { return at }
+    }
+    at
+}
+
+/// The size of a colour table that the flags at `at` announce.
+priv fn table_len(b: [u8], at: u64) -> u64 fails { Odd } {
+    let f = byte(b, at)?
+    if f & 0x80 != 0 { 3 << ((f & 7) + 1) } else { 0 }
+}
+
+priv struct Walk { out: std.bytes.Bytes, frames: u64 = 0 }
+
+/// A GIF without comments and foreign notes; what makes it play again and again stays.
+priv fn walk_gif(b: [u8]) -> Walk fails { Odd } {
+    if !is_at(b, 0, "GIF8") { fail Odd {} }
+    let at = 13 + table_len(b, 10)?
+    let w = Walk { out: std.bytes.Bytes.with_capacity(b.len()) }
+    w.out.push_bytes(part(b, 0, at)?)
+    while true {
+        // Many programs leave out the end mark.
+        if at >= b.len() || b[at] == 0x3B {
+            w.out.push_byte(0x3B)
+            return w
+        }
+        let from = at
+        if b[at] == 0x2C {
+            w.frames += 1
+            at = blocks_end(b, at + 11 + table_len(b, at + 9)?)?
+            w.out.push_bytes(part(b, from, at - from)?)
+            continue
+        }
+        if b[at] != 0x21 { fail Odd {} }
+        let label = byte(b, at + 1)?
+        at = blocks_end(b, at + 2)?
+        let loops = is_at(b, from + 3, "NETSCAPE2.0") || is_at(b, from + 3, "ANIMEXTS1.0")
+        if label == 0xF9 || label == 0x01 || (label == 0xFF && loops) { w.out.push_bytes(part(b, from, at - from)?) }
+    }
+    w
+}
