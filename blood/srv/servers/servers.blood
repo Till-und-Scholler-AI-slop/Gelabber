@@ -17,12 +17,14 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
 pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Server.Start {
     let servers = w.servers_of(who.user)
     let rooms: Vec<model.Room> = []
+    let boards: Vec<model.Board> = []
     let members: Vec<model.Server.Members> = []
     for s in servers {
-        rooms.append_cloned(w.rooms_of(s.id))
-        if w.servers.get_view(s.id) is .Some(c) { members.push(model.Server.Members { server: s.id, people: c.members.keys_view().to_vec() }) }
+        rooms.append_cloned(w.rooms_seen(who.user, s.id))
+        if w.servers.get_view(s.id) is .Some(c) { boards.push(c.board.clone()) }
+        members.push(w.members_seen(who.user, s.id))
     }
-    model.Server.Start { servers, rooms, members }
+    model.Server.Start { servers, rooms, boards, members }
 }
 
 priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, language: model.Language) -> model.Id<model.Server> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -43,7 +45,6 @@ priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, 
     let _ = put_group(mut w, id, 1, texts, .Text, general)?
     let _ = put_group(mut w, id, 3, voices, .Voice, living_room)?
     store.remember(who.user, key, id.n, now)?
-    tell_joined(mut w, who.user, id)
     id
 }
 
@@ -54,25 +55,13 @@ priv fn put_group(mut w: srv.live.World, server: model.Id<model.Server>, place: 
     w.put_room(model.Room { id: w.new_id(), kind, name: name.clone(), server: .Some(server), parent: .Some(parent), place: place + 1 })?
 }
 
-/// The new member's own clients get the whole server, the others only the new member.
 priv fn join(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
-    if c.members.contains(who.user) { return }
-    let .Some(me) = w.people.get_cloned(who.user) else { fail .Missing }
-    w.put_member(server, who.user, srv.live.now_ms())?
-    tell_joined(mut w, who.user, server)
-    w.tell(.Server(server), .Server(.Arrived { server, user: me }))
-}
-
-priv fn tell_joined(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>) {
-    let .Some(c) = w.servers.get_view(server) else { return }
-    let people = w.people_of(c.members.keys_view().to_vec())
-    let event = model.Server.Event.Joined { server: c.server.clone(), rooms: w.rooms_of(server), people }
-    w.tell(.User(user), .Server(event))
+    if !w.servers.contains(server) { fail .Missing }
+    if !srv.live.is_member(w, who.user, server) { w.put_member(server, who.user, srv.live.now_ms())? }
 }
 
 priv fn add_room(mut w: srv.live.World, who: srv.live.Actor, key: str, server: model.Id<model.Server>, kind: model.RoomKind, name: str, parent: Option<model.Id<model.Room>>) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    srv.live.need(w, who, .Manage, .Server(server))?
+    let _ = srv.live.need_server(w, who, server, .ManageRooms)?
     if store.made_before(who.user, key)? is .Some(made) {
         let id = model.Id<model.Room> { n: made }
         if w.rooms.get_view(id) is .Some(r) && r.server == .Some(server) { return id }
@@ -90,6 +79,5 @@ priv fn add_room(mut w: srv.live.World, who: srv.live.Actor, key: str, server: m
     let room = model.Room { id: w.new_id(), kind, name: clean, server: .Some(server), parent, place }
     w.put_room(room)?
     store.remember(who.user, key, room.id.n, srv.live.now_ms())?
-    w.tell(.Server(server), .Server(.Room(room.clone())))
     room.id
 }

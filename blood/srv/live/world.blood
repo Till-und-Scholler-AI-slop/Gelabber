@@ -31,6 +31,8 @@ pub enum Audience {
     User(model.Id<model.User>)
     Room(model.Id<model.Room>)
     Server(model.Id<model.Server>)
+    /// Members who hold one of these rights.
+    Holders { server: model.Id<model.Server>, any: model.Flags }
     /// This person and everybody who shares a server with them.
     Near(model.Id<model.User>)
 }
@@ -44,6 +46,12 @@ pub struct World {
     people: Map<model.Id<model.User>, model.User>
     servers: Map<model.Id<model.Server>, Community>
     rooms: Map<model.Id<model.Room>, model.Room>
+    /// Goes up whenever somebody may have won or lost a right. Who keeps something open that a
+    /// right allowed, such as a seat in a call, then asks again.
+    laws: u64
+    /// What decides about each channel, made from `rooms` and the roles of its server.
+    priv rules: Map<model.Id<model.Room>, rights.Room>
+    priv stale: Vec<Stale>
     priv sessions: Vec<Session>
     priv texts: Tail<str>
     priv out: Vec<Out>
@@ -59,7 +67,7 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, kept_id: 0, touched: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), laws: 0, rules: Map.new(), stale: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w
@@ -67,12 +75,9 @@ pub fn World.open(move settings: Settings) -> World needs { sql.Db } fails { sql
 
 pub fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000 }
 
-/// The start of 2026 in UTC, from which ids count.
-priv const EPOCH_MS: i64 = 1_767_225_600_000
-
 /// Grows with time, and never the same twice, even when the clock steps back over a restart.
 pub fn World.new_id<K>(mut w: World) -> model.Id<K> needs { std.sys.Clock } {
-    w.last_id = std.num.max(w.last_id + 1, (now_ms() - EPOCH_MS) * 1000)
+    w.last_id = std.num.max(w.last_id + 1, (now_ms() - model.EPOCH_MS) * 1000)
     model.Id<K> { n: w.last_id }
 }
 
@@ -97,6 +102,8 @@ pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> 
     w.done = .None
     w.touched = false
     w.kept_id = w.last_id
+    // First what there is, then what happened in it.
+    sync(mut w)
     deliver(mut w)
     out
 }
@@ -104,6 +111,7 @@ pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> 
 priv fn forget(mut w: World) needs { sql.Db } {
     w.done = .None
     w.told.clear()
+    w.stale.clear()
     if !w.touched { return }
     let loaded: Option<()> = try load(mut w)
     // Rights would be guesses without it. The next start reads the database afresh.

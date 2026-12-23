@@ -32,13 +32,14 @@ pub fn Stage.open(own: Vec<store.Tables>) -> Stage needs { sql.Db, sql.sqlite.Sq
     w.put_room(model.Room { id: text, kind: .Text, name: "general", server: .Some(server), place: 1 })?
     let voice: model.Id<model.Room> = w.new_id()
     w.put_room(model.Room { id: voice, kind: .Voice, name: "Living room", server: .Some(server), place: 2 })?
+    for who in [till.clone(), rafi.clone(), eva.clone()] { let _ = w.enter(conn_of(who), who.clone()) }
+    w.stale.clear()
     Stage { world: w, till, rafi, eva, server, text, voice }
 }
 
 priv fn person(mut w: World, name: str) -> Actor needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     let who = Actor { user: w.new_id(), sign_in: w.new_id() }
     w.put_person(model.User { id: who.user, name: name.clone(), username: name.clone() })?
-    let _ = w.enter(conn_of(who), who.clone())
     who
 }
 
@@ -56,6 +57,30 @@ pub fn Stage.heard(mut s: Stage, who: Actor) -> Vec<model.Event> fails { std.jso
     }
     s.world.out = move others
     mine
+}
+
+/// Makes a role below the others and gives it to these people.
+pub fn Stage.role(mut s: Stage, name: str, flags: [model.Flag], to: [Actor]) -> model.Id<model.Role> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id: model.Id<model.Role> = s.world.new_id()
+    let .Some(c) = s.world.servers.get_view(s.server) else { return id }
+    let board = c.board.clone()
+    board.roles.push(model.Role { id, server: s.server, name: name.clone(), flags: model.Flags.of(flags) })
+    s.world.act<()>(.None) { mut w =>
+        w.put_board(board)?
+        for a in to {
+            let .Some(m) = w.member(board.server, a.user) else { continue }
+            let roles = m.roles.clone()
+            roles.push(id)
+            w.change_member(board.server, model.Member { roles, ..m })?
+        }
+    }?
+    id
+}
+
+/// Lets only these see a room.
+pub fn Stage.limit(mut s: Stage, room: model.Id<model.Room>, roles: Vec<model.Id<model.Role>>, people: Vec<model.Id<model.User>>) needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = s.world.rooms.get_cloned(room) else { return }
+    s.world.act<()>(.None) { mut w => w.put_room(model.Room { seen_by: .Some(model.Admits { roles: roles.clone(), people: people.clone() }), ..r.clone() })? }?
 }
 
 /// Random bytes that are new at each call and the same in each run.
