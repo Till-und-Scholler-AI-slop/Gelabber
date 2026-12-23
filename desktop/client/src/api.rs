@@ -137,51 +137,6 @@ fn with_code(mut body: serde_json::Value, code: Option<&str>) -> serde_json::Val
     body
 }
 
-/// Version 1 of the theme document, for a server without version 2 (remove
-/// in v0.33).
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ThemeDocumentV1 {
-    version: u8,
-    revision: i64,
-    active: String,
-    custom_themes: Vec<Theme>,
-}
-
-impl ThemeDocumentV1 {
-    fn of(doc: &ThemeDocument) -> Self {
-        let active = match doc.active.as_str() {
-            "light-dark-sidebars" | "high-contrast-light" => "light",
-            "high-contrast-dark" => "dark",
-            id => id,
-        };
-        Self {
-            version: 1,
-            revision: doc.revision,
-            active: active.into(),
-            custom_themes: doc
-                .custom_themes
-                .iter()
-                .map(|theme| Theme {
-                    version: 1,
-                    colors: ThemeColors {
-                        sidebar_text: None,
-                        sidebar_muted: None,
-                        ..theme.colors.clone()
-                    },
-                    gradients: None,
-                    ..theme.clone()
-                })
-                .collect(),
-        }
-    }
-}
-
-/// A version 1 answer as the document the app works with.
-fn themes_v1(answer: Result<ThemeDocument>) -> Result<ThemeDocument> {
-    answer.map(|doc| ThemeDocument { version: 2, ..doc })
-}
-
 fn webhook_path(channel: Uuid, webhook: Uuid) -> String {
     format!("/channels/{channel}/webhooks/{webhook}")
 }
@@ -633,28 +588,15 @@ impl Http {
         self.get(&format!("/users/{user}{query}")).await
     }
 
-    /// The account's themes; from a server without version 2 of the
-    /// document what version 1 holds (remove in v0.33).
+    /// The account's themes.
     pub async fn themes(&self) -> Result<ThemeDocument> {
-        match self.get("/me/themes/v2").await {
-            Err(e) if e.status() == Some(404) => themes_v1(self.get("/me/themes").await),
-            answer => answer,
-        }
+        self.get("/me/themes/v2").await
     }
 
     /// Send the document with the revision last read; `409 theme_conflict`
-    /// when another device saved meanwhile. A server without version 2
-    /// stores it without what version 1 has no place for: the System pair,
-    /// sidebar colours and the presets since then, which become the
-    /// Gelabber theme of their mode (remove in v0.33).
+    /// when another device saved meanwhile.
     pub async fn put_themes(&self, doc: &ThemeDocument) -> Result<ThemeDocument> {
-        match self.send(Method::PUT, "/me/themes/v2", doc).await {
-            Err(e) if e.status() == Some(404) => {
-                let old = ThemeDocumentV1::of(doc);
-                themes_v1(self.send(Method::PUT, "/me/themes", &old).await)
-            }
-            answer => answer,
-        }
+        self.send(Method::PUT, "/me/themes/v2", doc).await
     }
 
     /// `GET /api/me/upload-quota` (GEL-227).
@@ -1973,17 +1915,11 @@ impl Http {
             .await
     }
 
-    /// What the server plans, by start (GEL-280); `None` from a v0.31
-    /// server, which knows no events (remove in v0.33).
-    pub async fn server_events(&self, server: Uuid) -> Result<Option<Vec<ServerEvent>>> {
-        match self
-            .get::<ServerEvents>(&format!("/servers/{server}/events"))
+    /// What the server plans, by start (GEL-280).
+    pub async fn server_events(&self, server: Uuid) -> Result<Vec<ServerEvent>> {
+        self.get::<ServerEvents>(&format!("/servers/{server}/events"))
             .await
-        {
-            Ok(answer) => Ok(Some(answer.events)),
-            Err(error) if error.status() == Some(404) => Ok(None),
-            Err(error) => Err(error),
-        }
+            .map(|answer| answer.events)
     }
 
     pub async fn create_event(&self, server: Uuid, plan: &EventPlan) -> Result<ServerEvent> {
@@ -2265,14 +2201,9 @@ impl Http {
             .await
     }
 
-    /// How the account wants messages shown (GEL-244); `None` from a v0.31
-    /// server, which has no switches (remove in v0.33).
-    pub async fn display_settings(&self) -> Result<Option<DisplaySettings>> {
-        match self.get("/me/display-settings").await {
-            Ok(settings) => Ok(Some(settings)),
-            Err(e) if e.status() == Some(404) => Ok(None),
-            Err(e) => Err(e),
-        }
+    /// How the account wants messages shown (GEL-244).
+    pub async fn display_settings(&self) -> Result<DisplaySettings> {
+        self.get("/me/display-settings").await
     }
 
     pub async fn set_display_settings(&self, change: DisplayChange) -> Result<DisplaySettings> {
@@ -3047,92 +2978,10 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": [], "member_permissions": [], "blocked": false,
         })
         .to_string()
-    }
-
-    /// An older server has no `/me/themes/v2`: its version 1 document reads
-    /// with the default pair, and gets nothing it would refuse.
-    #[test]
-    fn an_older_server_reads_and_stores_version_1_themes() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (base, seen) = fake_api(|line| {
-            if line.contains("/me/themes/v2") {
-                let missing = r#"{"error":{"code":"not_found","message":"Not found."}}"#;
-                return ("404 Not Found", missing.to_owned());
-            }
-            let doc = r#"{"version":1,"revision":4,"active":"system","customThemes":[]}"#;
-            ("200 OK", doc.to_owned())
-        });
-        let http = Http::new(&base).unwrap();
-        let color = || "#101418".to_owned();
-        let (read, doc) = runtime.block_on(async {
-            let read = http.themes().await.unwrap();
-            let mut doc = read.clone();
-            doc.active = "light-dark-sidebars".into();
-            doc.system.dark = "nord".into();
-            doc.use_server_accents = Some(false);
-            doc.custom_themes.push(Theme {
-                version: 2,
-                id: "custom-1".into(),
-                name: "Abend".into(),
-                mode: "dark".into(),
-                style: "soft".into(),
-                colors: ThemeColors {
-                    background: color(),
-                    panel: color(),
-                    surface: color(),
-                    rail: color(),
-                    text: color(),
-                    muted: color(),
-                    accent: color(),
-                    border: color(),
-                    sidebar_text: Some(color()),
-                    sidebar_muted: Some(color()),
-                },
-                gradients: Some(ThemeGradients {
-                    accent: Some(ThemeGradient {
-                        to: color(),
-                        angle: 90,
-                    }),
-                    ..ThemeGradients::default()
-                }),
-            });
-            http.put_themes(&doc).await.unwrap();
-            (read, doc)
-        });
-        assert_eq!(read.version, 2);
-        assert_eq!(read.system, SystemPair::default());
-        assert_eq!(read.use_server_accents, None);
-        let (line, body) = seen.lock().last().cloned().unwrap();
-        assert_eq!(line, "PUT /api/me/themes HTTP/1.1");
-        let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(sent["version"], 1);
-        assert_eq!(sent["active"], "light");
-        assert_eq!(sent.get("system"), None);
-        assert_eq!(sent.get("useServerAccents"), None);
-        assert_eq!(sent["customThemes"][0]["version"], 1);
-        assert_eq!(
-            sent["customThemes"][0]["colors"].as_object().unwrap().len(),
-            8
-        );
-
-        // It knows no high-contrast preset either, and refuses unknown ids.
-        for (active, stored) in [
-            ("high-contrast-light", "light"),
-            ("high-contrast-dark", "dark"),
-            ("nord", "nord"),
-        ] {
-            let doc = ThemeDocument {
-                active: active.into(),
-                ..doc.clone()
-            };
-            runtime.block_on(http.put_themes(&doc)).unwrap();
-            let (_, body) = seen.lock().last().cloned().unwrap();
-            let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
-            assert_eq!(sent["active"], stored, "{active}");
-        }
     }
 
     /// The server tag's own routes (GEL-98); 404 is a server without them.
@@ -3864,7 +3713,7 @@ mod tests {
             }
             let pinned = line.starts_with("PUT ").then_some("2026-12-21T08:00:00Z");
             let dm = serde_json::json!({
-                "id": Uuid::from_u128(3), "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+                "id": Uuid::from_u128(3), "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
                 "peer": {"id": Uuid::from_u128(4), "name": "Jonas", "avatar_url": null},
                 "pinned_at": pinned,
             });

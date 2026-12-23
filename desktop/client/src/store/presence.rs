@@ -103,7 +103,7 @@ impl State {
             let role = (status != PresenceStatus::Offline)
                 .then(|| group_role(member, detail))
                 .flatten();
-            let heading = if member.is_bot() {
+            let heading = if member.bot {
                 MemberHeading::Bots
             } else {
                 role.map_or(MemberHeading::Presence(status), MemberHeading::Role)

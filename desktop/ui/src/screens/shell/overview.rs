@@ -205,8 +205,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     if detail.is_none() && load_error(ui, app, rect, server) {
         return;
     }
-    let whiteboard = detail.as_ref().is_some_and(|d| d.server.whiteboard);
-    if bar(ui, &theme, rect, whiteboard) {
+    // The way to the whiteboard shows once the server is loaded.
+    if bar(ui, &theme, rect, detail.is_some()) {
         crate::screens::whiteboard::open(app, server);
     }
     let Some(detail) = detail else {

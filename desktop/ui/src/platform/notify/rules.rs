@@ -946,7 +946,7 @@ mod tests {
             s.session = Session::Authenticated(Box::new(
                 serde_json::from_value(serde_json::json!({
                     "id": id(ME), "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
-                    "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+                    "created_at": "2026-10-01T00:00:00Z", "locale": "de", "time_format": "auto",
                 }))
                 .unwrap(),
             ));
@@ -962,11 +962,12 @@ mod tests {
                 "default_notify_level": "all", "afk_timeout_s": 900,
                 "description": "", "join_approval": false, "join_message_required": false,
                 "role_choice": false, "needs_rules": false,
+                "adult": false, "adult_notice": false, "channel_notices": [],
                 "permissions": permissions, "blocked": false, "member_permissions": permissions,
                 "roles": [], "categories": [],
                 "channels": [channel(LOUNGE, "Lounge", "voice"), channel(CHAT, "allgemein", "text")],
                 "members": [{
-                    "user_id": id(ADA), "name": "Ada", "username": "ada", "deactivated": false,
+                    "user_id": id(ADA), "name": "Ada", "username": "ada", "deactivated": false, "bot": false,
                     "avatar_url": null,
                     "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
                 }], "emoji": [],
@@ -1227,7 +1228,7 @@ mod tests {
             let mut s = state("member", &["join_voice"]);
             let detail = s.server_details.get_mut(&id(SRV)).unwrap();
             let bob = serde_json::from_value(serde_json::json!({
-                "user_id": id(BOB), "name": "Bob", "username": "bob", "deactivated": false,
+                "user_id": id(BOB), "name": "Bob", "username": "bob", "deactivated": false, "bot": false,
                 "avatar_url": null,
                 "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
             }))

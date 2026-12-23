@@ -88,7 +88,7 @@ fn message(channel: &str, n: u8) -> Value {
 
 fn answer(method: &str, path: &str) -> Option<Reply> {
     let dm = json!({
-        "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+        "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
         "peer": {"id": MIA, "name": PEER, "avatar_url": null},
     });
     let body = match path {

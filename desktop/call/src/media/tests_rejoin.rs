@@ -54,7 +54,7 @@ async fn answer(mut stream: tokio::net::TcpStream, mut frames: broadcast::Receiv
         let user = json!({
             "id": Uuid::from_u128(1), "email": "ich@example.test", "name": "Ich",
             "username": "ich", "username_chosen": true,
-            "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+            "created_at": "2026-10-01T00:00:00Z", "locale": "de", "time_format": "auto",
         });
         (
             "200 OK",

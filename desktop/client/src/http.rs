@@ -591,7 +591,7 @@ impl Http {
             header::ACCEPT,
             header::HeaderValue::from_static("application/json"),
         );
-        // A v0.32 server leaves forums out without it (remove in v0.33).
+        // A v0.32 server leaves forums out without it (remove in v0.34).
         headers.insert(
             "x-gelabber-knows",
             header::HeaderValue::from_static("forums"),
@@ -2261,7 +2261,7 @@ mod tests {
     }
 
     /// Without it a v0.32 server answers as if there were no forums (remove
-    /// in v0.33).
+    /// in v0.34).
     #[test]
     fn every_request_says_that_the_app_knows_forums() {
         let runtime = tokio::runtime::Runtime::new().unwrap();

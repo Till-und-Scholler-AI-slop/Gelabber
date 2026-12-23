@@ -1848,7 +1848,7 @@ mod tests {
                 "channel_id": ALLGEMEIN, "server_id": HOME,
                 "read_message_id": null, "read_at": null, "read_order": read,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
-                "suppress_everyone": false,
+                "suppress_everyone": false, "content_hidden": false,
                 "unread_count": 3 - read, "mention_count": 0,
             })
         };
@@ -2218,7 +2218,7 @@ mod tests {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let dm = |extra: serde_json::Value| {
             let mut dm = serde_json::json!({
-                "id": Uuid::from_u128(3), "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "id": Uuid::from_u128(3), "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                 "peer": {"id": Uuid::from_u128(4), "name": "Jonas", "avatar_url": null},
             });
             dm.as_object_mut()

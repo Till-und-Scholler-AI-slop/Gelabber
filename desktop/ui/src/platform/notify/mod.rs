@@ -1488,7 +1488,7 @@ mod tests {
     fn state(me: Uuid) -> State {
         let user: User = serde_json::from_value(json!({
             "id": me, "email": "lena@example.org", "name": "Lena", "username": "lena", "username_chosen": true,
-            "created_at": "2026-01-01T00:00:00Z", "locale": "de",
+            "created_at": "2026-01-01T00:00:00Z", "locale": "de", "time_format": "auto",
         }))
         .unwrap();
         let mut state = State::default();
@@ -1505,7 +1505,7 @@ mod tests {
                 "channel_id": elsewhere, "server_id": Uuid::new_v4(), "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
-                "unread_count": 0, "mention_count": 0, "suppress_everyone": false,
+                "unread_count": 0, "mention_count": 0, "suppress_everyone": false, "content_hidden": false,
             }))
             .unwrap(),
         );
@@ -1552,6 +1552,7 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [],
             "channels": [{
@@ -1804,7 +1805,7 @@ mod tests {
         };
         st.dms = vec![
             serde_json::from_value(serde_json::json!({
-                "id": group, "kind": "group", "created_at": "2026-12-01T00:00:00Z",
+                "id": group, "kind": "group", "callable": false, "created_at": "2026-12-01T00:00:00Z",
                 "name": "Wanderfreunde", "members": [member(me, "Ich"), member(ada, "Ada")],
             }))
             .unwrap(),
@@ -2349,6 +2350,7 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": ["join_voice"], "blocked": false, "member_permissions": ["join_voice"],
             "roles": [], "categories": [],
             "channels": [{
@@ -2356,7 +2358,7 @@ mod tests {
                 "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
             }],
             "members": [{
-                "user_id": ada, "name": "Ada", "username": "ada", "deactivated": false,
+                "user_id": ada, "name": "Ada", "username": "ada", "deactivated": false, "bot": false,
                 "avatar_url": null,
                 "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
             }], "emoji": [],
@@ -2506,7 +2508,7 @@ mod tests {
         let member = |id: Uuid, name: &str| json!({"id": id, "name": name, "avatar_url": null, "joined_at": "2026-12-01T00:00:00Z"});
         st.dms = vec![
             serde_json::from_value(json!({
-                "id": group, "kind": "group", "created_at": "2026-12-01T00:00:00Z",
+                "id": group, "kind": "group", "callable": false, "created_at": "2026-12-01T00:00:00Z",
                 "name": "Wanderfreunde",
                 "members": [member(me, "Lena"), member(anna, "Anna"), member(ben, "Ben")],
             }))
@@ -2735,6 +2737,7 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [],
             "channels": [{
@@ -2777,7 +2780,7 @@ mod tests {
                 "read_message_id": null, "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
                 "unread_count": 0, "mention_count": 0, "level": "mentions",
-                "muted": muted, "muted_until": null, "suppress_everyone": false,
+                "muted": muted, "muted_until": null, "suppress_everyone": false, "content_hidden": false,
             }))
             .unwrap()
         };
@@ -2817,7 +2820,7 @@ mod tests {
             "channel_id": post, "server_id": server, "read_message_id": null,
             "read_at": null, "read_order": null, "membership_at": "2026-01-01T00:00:00Z",
             "latest_order": null, "unread_count": 0, "mention_count": 0, "level": "mentions",
-            "muted": false, "muted_until": null, "suppress_everyone": true,
+            "muted": false, "muted_until": null, "suppress_everyone": true, "content_hidden": false,
         });
         st.read.insert(post, serde_json::from_value(row).unwrap());
         let tap = notifier.tap(Arc::new(|| {}));
@@ -2854,7 +2857,7 @@ mod tests {
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
                 "unread_count": 0, "mention_count": 0, "level": "mentions",
-                "muted": false, "muted_until": null, "suppress_everyone": ignored,
+                "muted": false, "muted_until": null, "suppress_everyone": ignored, "content_hidden": false,
             });
             st.read.insert(post, serde_json::from_value(row).unwrap());
             let tap = notifier.tap(Arc::new(|| {}));
@@ -2888,6 +2891,7 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [], "channels": [], "members": [], "emoji": [],
         }))
@@ -3035,7 +3039,7 @@ mod tests {
         let mut detail = detail(server, channel);
         detail.members = vec![
             serde_json::from_value(json!({
-                "user_id": me, "name": "Lena", "username": "lena", "deactivated": false,
+                "user_id": me, "name": "Lena", "username": "lena", "deactivated": false, "bot": false,
                 "avatar_url": null,
                 "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
                 "accent_color": null, "avatar_decoration": null, "role": "member",
@@ -3051,7 +3055,7 @@ mod tests {
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
                 "unread_count": 0, "mention_count": 0, "level": "mentions",
-                "muted": false, "muted_until": null, "suppress_everyone": true,
+                "muted": false, "muted_until": null, "suppress_everyone": true, "content_hidden": false,
             }))
             .unwrap(),
         );
@@ -3871,7 +3875,7 @@ mod tests {
             "user_id": anna, "name": "Anna", "username": "anna", "avatar_url": AVATAR,
             "server_avatar_url": there, "joined_at": "2026-10-01T00:00:00Z",
             "status_text": null, "accent_color": null, "avatar_decoration": null,
-            "role": "member", "role_ids": [], "deactivated": false,
+            "role": "member", "role_ids": [], "deactivated": false, "bot": false,
         }]))
         .unwrap();
         st.server_details.insert(server, detail);

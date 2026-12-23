@@ -28,7 +28,7 @@ fn jonas() -> Value {
 /// The DM with Jonas, with the fields of `more` (`blocked`, `request`).
 fn dm(more: Value) -> Value {
     let mut dm = json!({
-        "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+        "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
         "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null}
     });
     if let (Some(dm), Some(more)) = (dm.as_object_mut(), more.as_object()) {

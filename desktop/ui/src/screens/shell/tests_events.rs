@@ -35,15 +35,14 @@ fn event(title: &str, minutes: i64) -> Value {
     })
 }
 
-/// The events the API holds, `None` on a server without them, and what was
-/// sent to change them.
+/// The events the API holds, and what was sent to change them.
 struct Held {
-    events: Option<Vec<Value>>,
+    events: Vec<Value>,
     sent: Vec<(String, Value)>,
     refuse: Option<Reply>,
 }
 
-fn opened(owner: bool, events: Option<Vec<Value>>) -> (Harness, FakeApi, Arc<Mutex<Held>>) {
+fn opened(owner: bool, events: Vec<Value>) -> (Harness, FakeApi, Arc<Mutex<Held>>) {
     let held = Arc::new(Mutex::new(Held {
         events,
         sent: Vec::new(),
@@ -54,8 +53,7 @@ fn opened(owner: bool, events: Option<Vec<Value>>) -> (Harness, FakeApi, Arc<Mut
         let mut held = server.lock();
         let list = format!("/servers/{HOME}/events");
         if (method, path) == ("GET", list.as_str()) {
-            let events = held.events.clone()?;
-            return Some(Reply::json(json!({ "events": events })));
+            return Some(Reply::json(json!({ "events": held.events })));
         }
         if path == list || path.starts_with("/events/") {
             let sent = serde_json::from_str(body).unwrap_or_default();
@@ -63,7 +61,7 @@ fn opened(owner: bool, events: Option<Vec<Value>>) -> (Harness, FakeApi, Arc<Mut
             if let Some(refusal) = held.refuse.take() {
                 return Some(refusal);
             }
-            let events = held.events.as_mut()?;
+            let events = &mut held.events;
             if method == "DELETE" && !path.ends_with("/going") {
                 events.clear();
                 return Some(Reply::status(204, Value::Null));
@@ -99,7 +97,7 @@ fn a_member_sees_an_event_and_says_it_is_going() {
     let _config = TempConfig::new("events-going");
     let mut planned = event("Filmabend", 120);
     planned["editable"] = json!(false);
-    let (mut h, _api, held) = opened(false, Some(vec![planned]));
+    let (mut h, _api, held) = opened(false, vec![planned]);
     wait_for(&mut h, "the event", |h| heading(h, "Filmabend"));
     assert!(heading(&h, "Events"));
     for part in [
@@ -138,7 +136,7 @@ fn a_running_event_offers_its_call_until_it_is_over() {
     let _config = TempConfig::new("events-running");
     let mut over = event("Gestern", -121);
     over["id"] = json!("00000000-0000-4000-8000-0000000000e2");
-    let (mut h, _api, _) = opened(true, Some(vec![over, event("Filmabend", -10)]));
+    let (mut h, _api, _) = opened(true, vec![over, event("Filmabend", -10)]);
     wait_for(&mut h, "the event", |h| heading(h, "Filmabend"));
     assert!(!heading(&h, "Gestern"));
     assert!(h.query_all_by_label_contains(", Läuft, ").next().is_some());
@@ -147,22 +145,19 @@ fn a_running_event_offers_its_call_until_it_is_over() {
     wait_for_path(&mut h, &format!("/s/{HOME}/c/{VOICE}"));
 }
 
-/// Nothing planned: only who may create one sees the section; on a server
-/// of v0.31 nobody does.
+/// Nothing planned: only who may create one sees the section.
 #[test]
 fn without_events_the_section_is_for_who_may_create_one() {
     let _config = TempConfig::new("events-none");
-    let (mut h, _api, _) = opened(true, Some(Vec::new()));
+    let (mut h, _api, _) = opened(true, Vec::new());
     wait_for_label(&mut h, "Es ist kein Event geplant.");
     assert!(heading(&h, "Events"));
-    for (owner, events) in [(false, Some(Vec::new())), (true, None)] {
-        let (mut h, api, _) = opened(owner, events);
-        wait_for(&mut h, "the overview", |_| {
-            api.saw(&format!("GET /servers/{HOME}/events"))
-        });
-        wait_until_idle(&mut h);
-        assert!(!heading(&h, "Events"));
-    }
+    let (mut h, api, _) = opened(false, Vec::new());
+    wait_for(&mut h, "the overview", |_| {
+        api.saw(&format!("GET /servers/{HOME}/events"))
+    });
+    wait_until_idle(&mut h);
+    assert!(!heading(&h, "Events"));
 }
 
 /// The dialog says what is missing, sends the event as entered, shows the
@@ -170,7 +165,7 @@ fn without_events_the_section_is_for_who_may_create_one() {
 #[test]
 fn an_event_is_created_in_the_dialog() {
     let _config = TempConfig::new("events-create");
-    let (mut h, _api, held) = opened(true, Some(Vec::new()));
+    let (mut h, _api, held) = opened(true, Vec::new());
     click_role(&mut h, Role::Button, "Event erstellen");
     wait_for(&mut h, "the dialog", |h| {
         h.query_by_role_and_label(Role::TextInput, "Titel")
@@ -214,7 +209,7 @@ fn an_event_is_created_in_the_dialog() {
 #[test]
 fn an_event_is_cancelled_from_its_dialog() {
     let _config = TempConfig::new("events-cancel");
-    let (mut h, _api, held) = opened(true, Some(vec![event("Filmabend", 120)]));
+    let (mut h, _api, held) = opened(true, vec![event("Filmabend", 120)]);
     click_role(&mut h, Role::Button, "Bearbeiten");
     wait_for(&mut h, "the dialog", |h| heading(h, "Event bearbeiten"));
     click_role(&mut h, Role::Button, "Event absagen");

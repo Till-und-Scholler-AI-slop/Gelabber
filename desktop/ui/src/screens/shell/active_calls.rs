@@ -287,7 +287,7 @@ mod tests {
                 }))),
                 ("GET", "/users/me/blocks") => Some(Reply::json(json!([]))),
                 ("GET", "/dms") => Some(Reply::json(json!([{
-                    "id": DM, "kind": "dm", "peer": person(JONAS, "Jonas"),
+                    "id": DM, "kind": "dm", "callable": false, "peer": person(JONAS, "Jonas"),
                     "created_at": "2026-01-01T00:00:00Z"
                 }]))),
                 _ => workspace(method, path),

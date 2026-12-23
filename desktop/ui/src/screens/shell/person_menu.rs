@@ -266,7 +266,7 @@ pub fn context(ctx: &Egui, app: &AppCtx, person: &Person) -> Context {
         Context {
             own: me == Some(person.user),
             deleted: person.deleted,
-            bot: member.is_some_and(|(_, m)| m.is_bot())
+            bot: member.is_some_and(|(_, m)| m.bot)
                 || s.profiles.get(&(person.user, None)).is_some_and(|p| p.bot),
             relation: s.friends.as_ref().map(|f| f.relation(person.user)),
             blocked: s.blocks_user(person.user),

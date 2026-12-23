@@ -2068,7 +2068,7 @@ mod tests {
                     Some(Reply::status(204, Value::Null))
                 }
                 ("POST", p) if p == format!("/dms/{DM}/accept") => Some(Reply::json(json!({
-                    "id": DM, "kind": "dm", "created_at": "2026-12-16T10:00:00Z", "peer": jonas(),
+                    "id": DM, "kind": "dm", "callable": false, "created_at": "2026-12-16T10:00:00Z", "peer": jonas(),
                 }))),
                 _ => workspace(method, path),
             });

@@ -24,5 +24,7 @@
   "role_choice": false,
   "join_approval": false,
   "join_message_required": false,
+  "adult": false,
+  "adult_notice": false,
   "needs_rules": false
 }

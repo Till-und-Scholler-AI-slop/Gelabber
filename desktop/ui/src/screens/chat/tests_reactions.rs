@@ -73,7 +73,7 @@ fn open(
             return Some(Reply::json(message(channel, reactions, *revision)));
         }
         let dm = json!({
-            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": MIA, "name": "", "avatar_url": null, "deleted": true},
         });
         match (method, path) {

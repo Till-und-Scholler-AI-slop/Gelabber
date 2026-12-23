@@ -75,7 +75,7 @@ impl Member {
             avatar: member.server_avatar().map(str::to_owned),
             nickname: None,
             account: member.nickname.is_some().then(|| member.name.clone()),
-            bot: member.is_bot(),
+            bot: member.bot,
         };
         Self::person(member.user_id, member.server_name()).with_face(face)
     }
@@ -826,7 +826,7 @@ mod tests {
     fn a_nickname_in_the_server_names_and_finds_the_member() {
         let jonas: gelabber_client::Member = serde_json::from_value(serde_json::json!({
             "user_id": Uuid::from_u128(7), "name": "Jonas Weber", "username": "jw",
-            "nickname": "Joker", "deactivated": false, "avatar_url": null,
+            "nickname": "Joker", "deactivated": false, "bot": false, "avatar_url": null,
             "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null, "role": "member",
             "role_ids": []
@@ -926,6 +926,7 @@ mod tests {
                 "default_notify_level": "all", "afk_timeout_s": 900,
                 "description": "", "join_approval": false, "join_message_required": false,
                 "role_choice": false, "needs_rules": false,
+                "adult": false, "adult_notice": false, "channel_notices": [],
                 "blocked": false, "member_permissions": [], "permissions": permissions,
                 "categories": [], "channels": [], "members": [],
                 "roles": [

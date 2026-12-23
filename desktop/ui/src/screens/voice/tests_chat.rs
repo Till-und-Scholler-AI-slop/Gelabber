@@ -31,7 +31,7 @@ fn chat_row(unread: u64, mentions: u64) -> Value {
         "channel_id": LOUNGE, "server_id": HOME, "read_message_id": null,
         "read_at": null, "read_order": null,
         "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
-        "suppress_everyone": false,
+        "suppress_everyone": false, "content_hidden": false,
         "unread_count": unread, "mention_count": mentions
     })
 }

@@ -2048,8 +2048,8 @@ mod tests {
     }
 
     /// GEL-206: "Hilfe" opens the instance's help pages in the system
-    /// browser, in the interface language; a server without them (before
-    /// v0.31) has no such entry.
+    /// browser, in the interface language; an instance without them has no
+    /// such entry.
     #[test]
     fn help_opens_the_browser_where_there_are_pages() {
         use crate::platform::open_testing::Recording;

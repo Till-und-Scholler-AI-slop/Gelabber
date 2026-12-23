@@ -118,12 +118,6 @@ impl Rights {
     }
 }
 
-/// Whether `server` has a whiteboard: not one of v0.31 (remove in v0.33).
-pub fn offered(app: &AppCtx, server: Uuid) -> bool {
-    app.client
-        .with_state(|s| s.detail(server).is_some_and(|d| d.server.whiteboard))
-}
-
 pub fn open(app: &mut AppCtx, server: Uuid) {
     app.nav.navigate_route(&Route::Whiteboard(server));
 }
@@ -153,10 +147,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
         overview::load_error(ui, app, rect, server);
         return;
     };
-    if !offered(app, server) {
-        app.nav.replace(&Route::Server(server).path());
-        return;
-    }
     let (loaded, failed) = app.client.with_state(|s| {
         let board = s.whiteboard(server);
         board.map_or((false, false), |b| (b.loaded(), b.failed()))

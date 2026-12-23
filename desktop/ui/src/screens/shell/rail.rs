@@ -1684,7 +1684,7 @@ mod tests {
         let _config = TempConfig::new("rail-unread-dm");
         let api = FakeApi::start(true, |method, path, _| match (method, path) {
             ("GET", "/dms") => Some(Reply::json(json!([{
-                "id": JONAS_DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "id": JONAS_DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                 "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas",
                          "avatar_url": null}
             }]))),
@@ -1692,7 +1692,7 @@ mod tests {
                 "channel_id": JONAS_DM, "server_id": null, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
-                "suppress_everyone": false,
+                "suppress_everyone": false, "content_hidden": false,
                 "unread_count": 2, "mention_count": 0
             }]))),
             _ => workspace(method, path),
@@ -1751,7 +1751,7 @@ mod tests {
                 "outgoing": [{"user": person(0x7d), "created_at": "2026-12-16T10:00:00Z"}],
             }))),
             ("GET", "/dms/requests") => Some(Reply::json(json!([{
-                "id": JONAS_DM, "kind": "dm", "created_at": "2026-12-16T10:00:00Z",
+                "id": JONAS_DM, "kind": "dm", "callable": false, "created_at": "2026-12-16T10:00:00Z",
                 "peer": person(0x7e), "request": {"incoming": true, "remaining": 0},
             }]))),
             _ => workspace(method, path),
@@ -1999,6 +1999,7 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": ["join_voice"], "blocked": false, "member_permissions": []
         })
     }
@@ -2023,7 +2024,7 @@ mod tests {
                            "limited": false, "role_ids": []})
                 };
                 let member = |id: &str, name: &str| {
-                    json!({"user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+                    json!({"user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
                         "avatar_url": null,
                            "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                            "accent_color": null, "avatar_decoration": null, "role": "member",
@@ -2086,7 +2087,7 @@ mod tests {
                 "channel_id": SPIELE, "server_id": HOME, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
-                "suppress_everyone": false,
+                "suppress_everyone": false, "content_hidden": false,
                 "unread_count": 2, "mention_count": 0
             }]))),
             _ => workspace(method, path),
@@ -2427,7 +2428,7 @@ mod tests {
                         "channel_id": format!("00000000-0000-4000-8000-0000000002{n:02}"),
                         "server_id": id(n), "read_message_id": null, "read_at": null,
                         "read_order": null, "membership_at": "2026-01-01T00:00:00Z",
-                        "suppress_everyone": false,
+                        "suppress_everyone": false, "content_hidden": false,
                         "latest_order": 5, "unread_count": 1, "mention_count": 1
                     }))
                     .to_vec()

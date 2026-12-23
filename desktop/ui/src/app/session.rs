@@ -119,10 +119,11 @@ pub fn account_locale(session: &Session, client: &Client) -> Option<(String, Str
 }
 
 /// The signed-in account's time format, read as [`account_locale`] reads the
-/// language. `None` signed out and on a v0.31 server, which has none (remove
-/// in v0.33).
+/// language. `None` signed out, and for one this client does not know.
 pub fn account_time_format(session: &Session, client: &Client) -> Option<TimeFormat> {
-    let format = account_field(session, client, "time_format", |me| me.time_format.clone())?;
+    let format = account_field(session, client, "time_format", |me| {
+        Some(me.time_format.clone())
+    })?;
     TimeFormat::parse(&format)
 }
 

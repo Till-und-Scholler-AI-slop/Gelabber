@@ -799,11 +799,12 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
     let user = app.client.with_state(|s| s.me().map(|m| m.id));
     let blocked = blocked_route(app, &route).is_some();
     let board = match route {
-        // Nor is a board read before the server's notice is confirmed.
+        // Nor is a board read before the server, or before its notice is
+        // confirmed.
         Route::Whiteboard(s)
             if !blocked
                 && content_notice::of(app, &route).is_none()
-                && whiteboard::offered(app, s) =>
+                && app.client.with_state(|st| st.detail(s).is_some()) =>
         {
             Some(s)
         }
