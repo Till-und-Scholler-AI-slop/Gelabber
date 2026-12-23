@@ -46,12 +46,17 @@ fn matches(c: app.base.Core, id: model.Id<model.User>, want: str) -> bool { !app
 
 fn find(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
     kit.dialog(mut b, phone, c.t(lang.talks.NEW), Msg.Shut) { mut b =>
-        kit.search(mut b, kit.Search { label: c.t(lang.talks.FIND), value: s.search.clone(), flags: view.AUTOFOCUS, key: 1 }, Msg.Search { text: "" })
         let hits = reach(c, s.search)
+        // Enter writes to the first one found.
+        let first: Vec<view.On> = if hits.is_empty() { [] } else { [b.on(.Submit, Msg.Write(hits[0]))] }
+        b.enter(view.Node { kind: .Form, look: "talks-find", label: c.t(lang.talks.NEW), key: 1, on: first })
+        kit.search(mut b, kit.Search { label: c.t(lang.talks.FIND), value: s.search.clone(), flags: view.AUTOFOCUS, key: 1 }, Msg.Search { text: "" })
+        b.leave()
         if hits.is_empty() {
             b.el(.Col, "state") { mut b =>
                 kit.message(mut b, "people", c.t(lang.talks.FIND_NONE), c.t(lang.talks.FIND_NONE_TEXT))
                 kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND) }, Msg.AddFriend)
+                kit.button(mut b, kit.Button { label: c.t(lang.talks.DISCOVER), tone: .Bare }, Msg.Discover)
             }
             return
         }

@@ -1,0 +1,224 @@
+/// Friends, blocks, presence and status, as a person uses them.
+namespace app.play
+
+/// Rafi's friends with Mira's profile menu open.
+priv fn menu_of_mira() -> (Play, Sample) {
+    let (p, s) = friendly("/d/friends", 1280)
+    p.press("Mehr: Mira Lang")
+    (move p, move s)
+}
+
+test "ACC-177 a friend request goes to a username, and an unknown one says no more than that" {
+    let (p, _) = friendly("/d/friends", 1280)
+    p.press("Hinzufügen")
+    p.type_into("Benutzername oder Freundescode", "niemand")
+    p.press("Anfrage senden")
+    assert p.hint("Benutzername oder Freundescode") == "Niemand mit diesem Namen oder Code nimmt Anfragen an."
+    p.type_into("Benutzername oder Freundescode", "ada.b")
+    p.submit("Benutzername oder Freundescode")
+    assert p.says("Anfrage an Ada gesendet.")
+    p.press("Ausstehend, 1")
+    assert p.says("@ada.b · Du hast angefragt")
+}
+
+test "ACC-178 a friend code works in small letters and with spaces instead of the dash" {
+    for typed in ["K7QX-M2PD", " k7qx m2pd ", "k7qxm2pd"] {
+        let (p, _) = friendly("/d/friends", 1280)
+        p.press("Hinzufügen")
+        p.type_into("Benutzername oder Freundescode", typed)
+        p.press("Anfrage senden")
+        // Nele has asked already, so that asking back is a yes.
+        assert p.says("Du bist jetzt mit Nele befreundet.")
+    }
+}
+
+test "ACC-180 whoever asks back has a friend" {
+    let (p, _) = friendly("/d/friends", 1280)
+    p.press("Hinzufügen")
+    p.type_into("Benutzername oder Freundescode", "@nele.k")
+    p.press("Anfrage senden")
+    p.press("Alle")
+    assert p.has("Mehr: Nele") && p.has("Ausstehend")
+}
+
+test "ACC-181 a friend request is accepted or declined" {
+    for yes in [true, false] {
+        let (p, _) = friendly("/d/friends", 1280)
+        p.press("Ausstehend, 1")
+        p.press(if yes { "Annehmen: Nele" } else { "Ablehnen: Nele" })
+        assert p.says("Keine offenen Anfragen") && !p.has("Freunde, 1 wartet")
+        p.press("Alle")
+        assert p.has("Mehr: Nele") == yes
+    }
+}
+
+test "ACC-182 an own friend request is taken back" {
+    let (p, _) = friendly("/d/friends", 1280)
+    p.press("Hinzufügen")
+    p.type_into("Benutzername oder Freundescode", "ada.b")
+    p.press("Anfrage senden")
+    p.press("Ausstehend, 1")
+    p.press("Zurückziehen: Ada")
+    assert !p.says("@ada.b")
+}
+
+test "ACC-183 a friendship ends after a question, and the conversation stays" {
+    let (p, _) = menu_of_mira()
+    p.press("Freundschaft beenden")
+    assert p.says("Freundschaft mit Mira Lang beenden?")
+    p.press("Abbrechen")
+    assert p.has("Mehr: Mira Lang")
+    p.press("Mehr: Mira Lang")
+    p.press("Freundschaft beenden")
+    // The button of the question.
+    p.press("Freundschaft beenden")
+    p.press("Alle")
+    assert !p.has("Mehr: Mira Lang") && p.has("Mira Lang")
+}
+
+test "ACC-186 a new friend code ends the old one after a question" {
+    let (p, _) = friendly("/d/friends", 1280)
+    p.press("Hinzufügen")
+    assert p.says("ABCD-2345")
+    p.press("Neuer Code")
+    assert p.says("Der alte Code und sein Link gelten dann nicht mehr.")
+    p.press("Neuer Code")
+    assert p.says("NEWC-DE22") && !p.says("ABCD-2345")
+}
+
+test "a link with a friend code opens the page with the code filled in, and stands in no address after that" {
+    let (p, _) = friendly("/friend/K7QXM2PD", 1280)
+    assert p.app.s.core.address() == "/d/friends"
+    let field = p.app.screen.root.at(p.control("Benutzername oder Freundescode"))
+    assert field is .Some(n) && n.text == "K7QX-M2PD"
+}
+
+test "ACC-188 friends are found by name or username, and after an @ by username only" {
+    let (p, _) = friendly("/d/friends", 1280)
+    p.press("Alle")
+    for (typed, mira, jo) in [("LANG", true, true), ("@lang", false, false), ("@mi", true, false), ("jo", false, true)] {
+        p.type_into("Freunde suchen", typed)
+        assert p.has("Mehr: Mira Lang") == mira && p.has("Mehr: Jo mit einem ziemlich langen Anzeigenamen") == jo
+    }
+}
+
+test "ACC-166 a nickname shows wherever the person appears, for its owner only" {
+    let (p, s) = menu_of_mira()
+    p.press("Spitzname")
+    p.type_into("Spitzname", "Mirabelle")
+    p.press("Speichern")
+    assert p.has("Mehr: Mirabelle") && !p.has("Mehr: Mira Lang")
+    p.press("Sofa")
+    assert p.says("Mirabelle") && !p.says("Mira Lang")
+    assert p.fake.people.any({ x => x.user.id == s.mira && x.user.name == "Mira Lang" })
+}
+
+test "ACC-167 an empty nickname is none, also when the friendship is over" {
+    let (p, _) = menu_of_mira()
+    p.press("Spitzname")
+    p.type_into("Spitzname", "Mirabelle")
+    p.press("Speichern")
+    p.press("Mehr: Mirabelle")
+    p.press("Freundschaft beenden")
+    p.press("Freundschaft beenden")
+    p.press("Mirabelle")
+    p.press("Profil")
+    p.press("Mehr: Mirabelle")
+    p.press("Spitzname")
+    p.type_into("Spitzname", "")
+    p.press("Speichern")
+    assert !p.says("Mirabelle") && p.says("Mira Lang")
+}
+
+test "ACC-148 ACC-149 a status has an emoji, a text and an end, and an end that is set can stay" {
+    let (p, s) = friendly("/d", 1280)
+    p.press("Rafi, 🎬 Im Kino")
+    p.press("Status setzen")
+    p.type_into("Was machst du gerade?", "Beim Bäcker")
+    p.type_into("Emoji", "🥐")
+    p.press("Endet: Heute")
+    p.press("1 Stunde")
+    p.press("Speichern")
+    assert p.has("Rafi, 🥐 Beim Bäcker")
+    let now = NOW
+    assert p.fake.social.shown.any({ x => x.user == s.rafi && x.status == .Some(model.Status { emoji: "🥐", text: "Beim Bäcker", until_ms: .Some(now + 3_600_000) }) })
+    p.press("Rafi, 🥐 Beim Bäcker")
+    p.press("Status setzen")
+    p.type_into("Was machst du gerade?", "Noch beim Bäcker")
+    assert p.has("Endet: Wie bisher (15:20)")
+    p.press("Speichern")
+    assert p.fake.social.shown.any({ x => x.user == s.rafi && x.status is .Some(y) && y.until_ms == .Some(now + 3_600_000) })
+    p.press("Rafi, 🥐 Noch beim Bäcker")
+    p.press("Status entfernen")
+    assert p.has("Rafi, @rafi")
+}
+
+test "ACC-172 a presence set by hand says until when it holds" {
+    let (p, _) = friendly("/d", 1280)
+    p.press("Rafi, 🎬 Im Kino")
+    p.press("Nicht stören")
+    p.press("3 Stunden")
+    assert p.has("Rafi, Nicht stören bis 17:20 · 🎬 Im Kino")
+    p.press("Rafi, Nicht stören bis 17:20 · 🎬 Im Kino")
+    p.press("Automatisch")
+    assert p.has("Rafi, 🎬 Im Kino")
+}
+
+test "ACC-176 who comes, goes and changes their status shows at once" {
+    let (p, s) = friendly("/d/friends", 1280)
+    assert p.says("Im Wald") && p.says("Online · 2")
+    p.fake.show(s.mira, .Offline, .None)
+    p.settle()
+    assert !p.says("Im Wald") && p.says("Online · 1")
+    p.fake.show(s.mira, .Away, .Some(model.Status { text: "Zurück" }))
+    p.settle()
+    assert p.says("Zurück") && p.says("Online · 2")
+}
+
+test "ACC-192 ACC-195 a block says what happens, and the conversation then offers to end it instead of a field" {
+    let (p, _) = friendly("/d", 1280)
+    p.press("Mira Lang")
+    assert p.has("Nachricht an Mira Lang")
+    p.press("Profil")
+    p.press("Mehr: Mira Lang")
+    p.press("Blockieren")
+    assert p.says("Sie erfährt nicht, dass du sie blockiert hast.")
+    p.press("Blockieren")
+    assert p.says("Du blockierst diese Person.") && !p.has("Nachricht an Mira Lang")
+    p.press("Entsperren")
+    assert p.has("Nachricht an Mira Lang")
+}
+
+test "ACC-196 the settings list who is blocked, the newest first, and end a block" {
+    let (p, s) = friendly("/settings/privacy", 1280)
+    assert p.says("Du blockierst niemanden.")
+    for user in [s.till, s.mira] {
+        p.fake.now_ms += 1000
+        let blocked = model.Blocked { user, since_ms: p.fake.now_ms }
+        p.fake.tell(.People(.Blocked { blocked, person: model.User { id: user, name: if user == s.mira { "Mira Lang" } else { "Till" }, username: "x" } }))
+    }
+    p.settle()
+    let words = p.app.screen.root.words()
+    assert (words.find("Mira Lang") catch { NotFound => 9999 }) < (words.find("Till") catch { NotFound => 0 })
+    assert p.says("Blockiert seit 23. Dezember 2026")
+    p.press("Entsperren: Till")
+    p.press("Entsperren: Mira Lang")
+    assert p.says("Du blockierst niemanden.")
+}
+
+test "ACC-197 ACC-198 the privacy settings say who may write and who may ask, and that it is stored" {
+    let (p, _) = friendly("/settings/privacy", 1280)
+    p.press("Nachrichtenanfragen erlauben")
+    assert !p.fake.social.mine.let_in.message_requests && p.says("Gespeichert")
+    p.wait(3000)
+    assert !p.says("Gespeichert")
+    p.press("Nur Leute mit deinem Code")
+    assert p.fake.social.mine.let_in.friends_from == .Code && p.says("Gespeichert")
+}
+
+test "ACC-159 the username of a profile is copied without the @" {
+    let (p, _) = menu_of_mira()
+    p.press("Profil")
+    p.press("Benutzernamen kopieren")
+    assert p.fake.done.any({ x => x == .Copy { text: "mira" } })
+}

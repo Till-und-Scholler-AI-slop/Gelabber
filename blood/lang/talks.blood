@@ -10,6 +10,7 @@ pub const NO_REQUESTS_TEXT: lang.Text = lang.Text { de: "Hier stehen Nachrichten
 pub const FIND: lang.Text = lang.Text { de: "Name, Benutzername oder Spitzname", en: "Name, username or nickname" }
 pub const FIND_NONE: lang.Text = lang.Text { de: "Niemand gefunden", en: "Nobody found" }
 pub const FIND_NONE_TEXT: lang.Text = lang.Text { de: "Du findest Freunde und Leute auf deinen Servern. Andere erreichst du mit ihrem Freundescode.", en: "You find friends and people on your servers. Reach others with their friend code." }
+pub const DISCOVER: lang.Text = lang.Text { de: "Öffentliche Server ansehen", en: "Look at public servers" }
 pub const GROUP: lang.Text = lang.Text { de: "Gruppe erstellen", en: "Create group" }
 pub const GROUP_NAME: lang.Text = lang.Text { de: "Name der Gruppe", en: "Group name" }
 pub const GROUP_NAME_HINT: lang.Text = lang.Text { de: "Ohne Namen heißt sie wie ihre Mitglieder.", en: "Without a name it is called after its members." }

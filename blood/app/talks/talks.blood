@@ -33,6 +33,7 @@ pub enum Msg {
     Form(Form)
     /// From the search that found nobody to the page that asks for a name or a code.
     AddFriend
+    Discover
     Shut
     Search { text: str }
     Name { text: str }
@@ -81,6 +82,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.name = if f is .Rename(room) && c.room_at(room) is .Some(r) { r.name.clone() } else { "" }
             s.form = move f
         }
+        .Discover => {
+            s.form = .None
+            c.go(.Discover)
+        }
         .AddFriend => {
             s.form = .None
             c.news.push(.AddFriend)
@@ -122,6 +127,12 @@ pub fn pickable(c: app.base.Core, f: Form) -> Vec<model.Id<model.User>> {
     let out: Vec<model.Id<model.User>> = []
     for x in c.social.friends { if !there.contains(x.user) { out.push(x.user) } }
     out
+}
+
+pub fn shortcuts(c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    let .Some(side) = who(c) else { return [] }
+    let key = app.base.Key { alt: true, ..c.combo("y", false) }
+    [app.base.Short<Msg> { key: move key, what: c.t(if side is .Members { lang.talks.MEMBERS } else { lang.people.PROFILE }), msg: .Who }]
 }
 
 fn carry_out(mut s: State, mut c: app.base.Core) {

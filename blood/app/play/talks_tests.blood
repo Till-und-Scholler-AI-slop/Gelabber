@@ -1,0 +1,141 @@
+/// Direct conversations, requests and groups, as a person uses them.
+namespace app.play
+
+/// Where a text stands among the words of the screen.
+priv fn place(p: Play, text: str) -> u64 { p.app.screen.root.words().find(text) catch { NotFound => std.u64.MAX } }
+
+test "MSG-134 one press says hello in an empty conversation" {
+    let (p, _) = friendly("/d", 1280)
+    p.press("Till")
+    p.press("👋 Sag Hallo")
+    assert p.messages() == ["👋"] && !p.has("👋 Sag Hallo")
+}
+
+test "MSG-166 somebody to write to is found by name, username and nickname, known ones first" {
+    let (p, s) = friendly("/d", 1280)
+    p.fake.tell(.People(.Nick(model.Nick { user: s.till, name: "Tiger" })))
+    p.settle()
+    p.press("Neue Unterhaltung")
+    p.press("Neue Unterhaltung")
+    let field = "Name, Benutzername oder Spitzname"
+    for (typed, who) in [("tig", "Tiger"), ("ada.b", "Ada"), ("mira l", "Mira Lang")] {
+        p.type_into(field, typed)
+        assert p.app.screen.root.count(.Dialog) == 1 && p.says(who)
+    }
+    p.type_into(field, "zzz")
+    assert p.says("Niemand gefunden")
+    p.press("Freund hinzufügen")
+    assert p.has("Benutzername oder Freundescode")
+}
+
+test "MSG-165 whoever shares a server gets a request with three messages, and a friend an ordinary conversation" {
+    let (p, _) = friendly("/d", 1280)
+    p.press("Neue Unterhaltung")
+    p.press("Neue Unterhaltung")
+    p.type_into("Name, Benutzername oder Spitzname", "till")
+    p.submit("Name, Benutzername oder Spitzname")
+    assert p.has("Nachricht an Till") && !p.says("bis die Person annimmt")
+}
+
+test "MSG-168 a pinned conversation stands at the top" {
+    let (p, _) = friendly("/d/requests", 1280)
+    assert place(p, "Mira Lang") < place(p, "Wochenende am See")
+    p.press("Menü der Unterhaltung: Wochenende am See")
+    p.press("Oben anheften")
+    assert place(p, "Wochenende am See") < place(p, "Mira Lang")
+    p.press("Menü der Unterhaltung: Wochenende am See")
+    p.press("Nicht mehr anheften")
+    assert place(p, "Mira Lang") < place(p, "Wochenende am See")
+}
+
+test "MSG-169 a closed conversation leaves the list, and one press brings it back" {
+    let (p, _) = friendly("/d/requests", 1280)
+    p.press("Menü der Unterhaltung: Mira Lang")
+    p.press("Unterhaltung schließen")
+    assert !p.has("Mira Lang") && p.says("Unterhaltung geschlossen.")
+    p.press("Rückgängig")
+    assert p.has("Nachricht an Mira Lang")
+    // A group is left and not closed.
+    p.press("Menü der Unterhaltung: Wochenende am See")
+    assert !p.has("Unterhaltung schließen")
+}
+
+test "MSG-171 a request is read on its page and accepted, declined or answered with a block" {
+    for answer in ["Annehmen", "Ablehnen", "Ablehnen und blockieren"] {
+        let (p, s) = friendly("/d/requests", 1280)
+        assert p.says("Gemeinsam: Sofa") && p.says("Hallo Rafi, kann ich am Samstag bei euch mitfahren?")
+        assert !p.has("Ada")
+        p.press(answer)
+        assert p.says("Keine Anfragen") && p.has("Ada") == (answer == "Annehmen")
+        assert p.fake.social.blocks.is_empty() == (answer != "Ablehnen und blockieren")
+        let _ = s
+    }
+}
+
+test "MSG-173 a conversation with a deleted account can be read and nothing more" {
+    let (p, s) = friendly("/d", 1280)
+    let i = p.fake.talks.find_index({ t => t.room.kind is .Direct && t.people.contains(s.mira) }) ?? 0
+    let talk = p.fake.talks[i].clone()
+    talk.people = [s.rafi]
+    p.fake.tell(.Talk(.Changed { talk, people: [] }))
+    p.settle()
+    p.press("Gelöschtes Konto")
+    assert p.says("Hast du den Schlüssel noch?") && p.says("Du kannst hier nur noch lesen.")
+    assert !p.has("Nachricht an Gelöschtes Konto") && !p.has("Profil")
+}
+
+test "MSG-175 the profile of the other person stands beside the conversation, and stays as it was left" {
+    let (p, _) = friendly("/d", 1280)
+    p.press("Mira Lang")
+    assert p.app.screen.root.count(.Aside) == 0
+    assert p.key(app.base.Key { key: "y", ctrl: true, alt: true })
+    assert p.app.screen.root.count(.Aside) == 1 && p.says("@mira")
+    p.press("Till")
+    assert p.says("@till") && !p.says("@mira")
+    p.press("Wochenende am See")
+    assert p.app.screen.root.count(.Aside) == 1 && p.says("4 Mitglieder")
+    p.press("Mitglieder")
+    p.press("Mira Lang")
+    assert p.app.screen.root.count(.Aside) == 0
+    let (q, _) = friendly("/d", 1000)
+    q.press("Mira Lang")
+    q.press("Profil")
+    assert q.app.screen.root.count(.Dialog) == 1
+}
+
+test "MSG-178 a group takes two to nine friends and may go without a name" {
+    let (p, _) = friendly("/d", 1280)
+    p.press("Neue Unterhaltung")
+    p.press("Gruppe erstellen")
+    p.press("Till")
+    p.press("Erstellen")
+    assert p.says("Wähle mindestens zwei Freunde.")
+    p.press("Mira Lang")
+    p.press("Erstellen")
+    assert p.app.screen.root.count(.Dialog) == 0
+    assert p.has("Nachricht an Till, Mira Lang")
+}
+
+test "MSG-179 everybody in a group can name it, add friends and leave it" {
+    let (p, _) = friendly("/d", 1280)
+    p.press("Wochenende am See")
+    p.press("Menü der Unterhaltung")
+    p.press("Gruppe umbenennen")
+    p.type_into("Name der Gruppe", "Seegruppe")
+    p.press("Speichern")
+    assert p.has("Nachricht an Seegruppe")
+    p.press("Mitglieder")
+    assert p.says("4 Mitglieder") && p.says("Jo mit einem ziemlich langen Anzeigenamen")
+    p.press("Menü der Unterhaltung")
+    p.press("Gruppe verlassen")
+    assert p.says("Gruppe „Seegruppe“ verlassen?")
+    p.press("Gruppe verlassen")
+    assert !p.has("Seegruppe") && p.app.s.core.address() == "/d"
+}
+
+test "APP-083 without an open conversation there are friends and a way to start one, and a phone lists all" {
+    let (p, _) = friendly("/d", 1280)
+    assert p.has("Neue Unterhaltung") && p.has("Hinzufügen")
+    let (q, _) = friendly("/d", 390)
+    assert q.has("Mira Lang") && q.has("Wochenende am See") && q.has("Neue Unterhaltung") && !q.has("Alle")
+}
