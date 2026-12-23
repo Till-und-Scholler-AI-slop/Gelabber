@@ -60,6 +60,11 @@ pub fn Bus.raw(b: Bus) -> i32 { b.fd.borrow().raw_fd() }
 pub fn Bus.send(mut b: Bus, move m: Message) -> u32 needs { std.sys.Net, std.sys.Poll } {
     b.serial += 1
     m.serial = b.serial
+    if b.post(m) { b.serial } else { 0 }
+}
+
+/// Sends it with the number it has. False when the bus is gone.
+pub fn Bus.post(mut b: Bus, m: Message) -> bool needs { std.sys.Net, std.sys.Poll } {
     let data = m.write()
     let at: u64 = 0
     while at < data.len() {
@@ -67,10 +72,36 @@ pub fn Bus.send(mut b: Bus, move m: Message) -> u32 needs { std.sys.Net, std.sys
         match move answered {
             .Ok(n) => { at += n }
             // A bus that takes nothing for so long is as good as gone.
-            .Err(why) => if !(why.kind is .WouldBlock) || !b.wait(std.sys.Interest.of(.Writable), PATIENCE_NS) { return 0 }
+            .Err(why) => if !(why.kind is .WouldBlock) || !b.wait(std.sys.Interest.of(.Writable), PATIENCE_NS) { return false }
         }
     }
-    b.serial
+    true
+}
+
+/// Waits, however long it takes, until something came from the bus or `other` can be read. False when
+/// the bus is gone.
+pub fn Bus.wait_with(b: Bus, other: i32) -> bool needs { std.sys.Poll } {
+    let opened = try std.sys.Poll.open()
+    let .Ok(p) = move opened else { return false }
+    defer { let _ = try std.sys.Poll.close(mut p) }
+    if (try std.sys.Poll.register_fd(mut p, b.fd.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))) is .Err(_) { return false }
+    if other >= 0 {
+        let lent = std.os.from_raw(other)
+        let added = (try std.sys.Poll.register_fd(mut p, lent.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_ok()
+        let _ = std.os.into_raw(move lent)
+        if !added { return false }
+    }
+    let events: Vec<std.sys.PollEvent> = []
+    (try std.sys.Poll.wait(mut p, mut events, .None)).is_ok()
+}
+
+/// The next message, however long it takes. `.None` when the bus is gone.
+pub fn Bus.next(mut b: Bus) -> Option<Message> needs { std.sys.Net, std.sys.Poll } {
+    while true {
+        if b.take() is .Some(m) { return .Some(m) }
+        if !b.wait_with(-1) || !b.read() { return .None }
+    }
+    .None
 }
 
 fn left(start: u64) -> i64 needs { std.sys.Clock } { PATIENCE_NS - (std.sys.Clock.now() - start).to_i64() }

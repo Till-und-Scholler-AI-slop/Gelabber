@@ -176,6 +176,9 @@ fn Rich.layout(mut r: Rich, width: f32, book: BookRef) needs { TextHost } {
 
 fn Rich.h(r: Rich) -> f32 { ui.engine.points(r.out.total_height) }
 
+/// As high as its text, or as the line that somebody is about to write.
+fn Rich.field_h(r: Rich) -> f32 { if r.out.lines.is_empty() { ui.engine.points(r.doc.styles[0].line_height.raw) } else { r.h() } }
+
 /// How wide the text is when nothing breaks it. The half point keeps rounding from breaking a line.
 fn Rich.widest(mut r: Rich, book: BookRef) -> f32 needs { TextHost } {
     if r.full < 0.0 {

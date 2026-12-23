@@ -59,6 +59,16 @@ uint32_t gab_desk_log(const uint8_t *path, size_t len) {
     return ok;
 }
 
+uint32_t gab_desk_user(void) { return getuid(); }
+
+// A file does this here, see `start.blood`.
+uint32_t gab_desk_starts(void) { return 0; }
+uint32_t gab_desk_start_with(const uint8_t *line, size_t len) {
+    (void)line; (void)len;
+    return 0;
+}
+void gab_desk_give_way(void) {}
+
 uint32_t gab_desk_open(const uint8_t *path, size_t len) { return [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:text_of(path, len)]]; }
 
 // Nothing installs itself on a Mac.
@@ -264,7 +274,7 @@ static OSStatus quietly(OSStatus (^work)(void)) {
 }
 
 static NSMutableDictionary *entry(const uint8_t *name, size_t name_len) {
-    return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword, (__bridge id)kSecAttrService: @"Gelabber", (__bridge id)kSecAttrAccount: text_of(name, name_len)} mutableCopy];
+    return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword, (__bridge id)kSecAttrService: @"Gelabber (Blood)", (__bridge id)kSecAttrAccount: text_of(name, name_len)} mutableCopy];
 }
 
 int32_t gab_desk_secret_get(const uint8_t *name, size_t name_len, uint8_t *out, size_t cap, uint64_t *len) {

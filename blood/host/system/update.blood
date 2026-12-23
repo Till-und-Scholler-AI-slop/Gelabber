@@ -42,7 +42,7 @@ pub fn setup_of(system: app.base.System, program: str) -> app.base.Setup needs {
     let folder = std.path.parent(program) ?? ""
     match system {
         .Windows => if (try std.sys.Fs.exists("$folder/uninstall.exe")).ok() ?? false { .Installer } else { .Archive }
-        .Linux => if (try std.sys.Fs.exists(SANDBOX)).ok() ?? false { .Flatpak } else if program.starts_with("/opt/gelabber/") { .Pacman } else { .Archive }
+        .Linux => if (try std.sys.Fs.exists(SANDBOX)).ok() ?? false { .Flatpak } else if program == PACKAGED { .Pacman } else { .Archive }
         .Mac => .Archive
     }
 }
