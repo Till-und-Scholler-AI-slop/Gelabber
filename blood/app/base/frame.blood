@@ -77,7 +77,7 @@ fn Core.travel(mut c: Core, move to: Address, how: How) {
     if how is .Told && to.side.is_none() && to.place != c.place { to.side = c.whole(to.place).side }
     let path = to.path()
     if path == was {
-        if !to.mark.is_empty() { c.sight(to.mark) }
+        c.point(to.mark)
         return
     }
     if c.guard && to.place != c.place {
@@ -95,6 +95,25 @@ fn Core.travel(mut c: Core, move to: Address, how: How) {
     c.arrive(move to)
 }
 
+/// Shows what stands behind the `#` of an address: a message of the open conversation, or a part of the page.
+fn Core.point(mut c: Core, mark: str) {
+    if mark.is_empty() { return }
+    if message_of(mark) is .Some(message) && conversation_of(c.place) is .Some(room) { c.news.push(.Jump { room, message }) } else { c.sight(mark) }
+}
+
+/// Somebody pressed a link. A place of ours is a step in the history, everything else is for the subject
+/// that asks before it leads away.
+fn Core.follow(mut c: Core, move href: str) {
+    let path = if !c.public.is_empty() && href.starts_with("${c.public}/") { href[c.public.len()..href.len()].clone() } else { href.clone() }
+    let to = Address.of(path)
+    if !path.starts_with("/") || path.starts_with("/api/") || to.place is .Lost { .. } {
+        c.news.push(.Follow { href: move href })
+        return
+    }
+    if to.side.is_none() { to.side = c.whole(to.place).side }
+    c.travel(move to, .Step)
+}
+
 /// What the person said after the question whether to lose what is not saved.
 pub fn Core.leave_anyway(mut c: Core) {
     c.guard = false
@@ -110,10 +129,13 @@ fn Core.arrive(mut c: Core, move to: Address) {
     // The pane of the last place does not fit the next one.
     c.place = to.place.clone()
     c.side = to.side
-    if !to.mark.is_empty() { c.sight(to.mark) }
-    if !(c.session is .In) { return }
+    if !(c.session is .In) {
+        c.point(to.mark)
+        return
+    }
     c.stand()
     c.news.push(.Went)
+    c.point(to.mark)
 }
 
 /// Opens what the place shows. An open server or conversation stays behind the settings.

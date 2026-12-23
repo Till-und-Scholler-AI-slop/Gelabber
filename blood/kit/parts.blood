@@ -8,7 +8,7 @@ pub enum Tone { Main, Quiet, Bare, Danger }
 /// A button. Without `words` it is square, and `label` is its name and its tooltip. `flags` takes
 /// `view.DISABLED`, `view.BUSY`, `view.SELECTED`, `view.SENDS`. `why` says in the tooltip why it is off,
 /// `keys` is its shortcut, `mark` a name for `Core.focus`.
-pub struct Button { label: str, tone: Tone = .Quiet, icon: str = "", words: bool = true, wide: bool = false, small: bool = false, flags: u32 = 0, key: u64 = 0, why: str = "", keys: str = "", mark: str = "" }
+pub struct Button { label: str, tone: Tone = .Quiet, icon: str = "", words: bool = true, wide: bool = false, small: bool = false, flags: u32 = 0, key: u64 = 0, why: str = "", keys: str = "", mark: str = "", look: str = "" }
 
 pub fn button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, move msg: Msg) {
     let on = b.on(.Press, move msg)
@@ -17,7 +17,7 @@ pub fn button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, move msg: Ms
 
 /// A button with reactions of any kind, such as `b.opens(.Press, key)`.
 pub fn button_on<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, on: Vec<view.On>) {
-    let look = if !p.words { match p.tone { .Main => if p.small { "icon-button-main-sm" } else { "icon-button-main" }, .Danger => "icon-button-danger", _ => if p.small { "icon-button-sm" } else { "icon-button" } } } else {
+    let look = if !p.look.is_empty() { p.look.clone() } else if !p.words { match p.tone { .Main => if p.small { "icon-button-main-sm" } else { "icon-button-main" }, .Danger => "icon-button-danger", _ => if p.small { "icon-button-sm" } else { "icon-button" } } } else {
         match p.tone {
             .Main => if p.wide { "main-wide" } else if p.small { "main-sm" } else { "main" }
             .Quiet => if p.wide { "quiet-wide" } else if p.small { "quiet-sm" } else { "quiet" }

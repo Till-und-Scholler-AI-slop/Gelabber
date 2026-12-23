@@ -18,7 +18,9 @@ pub enum Kind {
     Para, Pre, Quote
     /// Inline kinds. `Mention` and `Spoiler` react to `Press`, `Emoji` is a picture whose `label` is
     /// what copying gives.
-    Strong, Em, Strike, Code, Link, Mention, Spoiler, Emoji, Time
+    Strong, Em, Strike, Under, Code, Link, Mention, Spoiler, Emoji, Time
+    /// Text in a look of its own. `label` is said on hovering.
+    Span
     /// `text` is the icon's name in `kit`.
     Icon
     Button, Image, Video
@@ -54,6 +56,7 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Icon => 25, .Button => 26, .Image => 27, .Video => 28, .Form => 29, .Field => 30, .Area => 31, .FilePick => 32
         .Dialog => 33, .Menu => 34, .Status => 35, .Alert => 36
         .Switch => 37, .Check => 38, .Group => 39, .Radio => 40, .Tabs => 41, .Tab => 42, .Slider => 43, .Progress => 44, .Grip => 45, .Popover => 46
+        .Under => 47, .Span => 48
     }
 }
 
@@ -160,6 +163,11 @@ pub const MIXED: u32 = 4096
 pub const ASIDE: u32 = 8192
 /// A field whose text can be selected but not changed.
 pub const FIXED: u32 = 16384
+
+/// A link that somebody wrote. The host tells the app, which asks before it leads away.
+pub const FOREIGN: u32 = 32768
+/// A field of several lines where Enter begins a new one now, as in an open code block.
+pub const BREAKS: u32 = 65536
 
 /// A node's reaction to an event. `act` is the number of what it does in the frame. (A generic struct
 /// that holds itself does not link in Blood 0.0.20, so a node cannot hold the message.)

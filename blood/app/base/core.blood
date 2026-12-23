@@ -34,6 +34,10 @@ pub enum News {
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
+    /// Somebody pressed a link that leads out of the app.
+    Follow { href: str }
+    /// Show this message in its place.
+    Jump { room: model.Id<model.Room>, message: model.Id<model.Message> }
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
     /// `Core.place` or `Core.side` is another one.
@@ -54,6 +58,8 @@ pub enum Want {
     Focus { mark: str }
     Sight { mark: str }
     Row { list: u64, row: u64 }
+    /// The layer with this key, as if somebody had pressed its button.
+    Layer { key: u64 }
 }
 
 pub struct Core {
@@ -104,6 +110,10 @@ pub struct Core {
     browser: bool = false
     toasts: Vec<Toast> = []
     stored: Vec<str> = []
+    /// Rooms in which something waits to be sent.
+    drafted: Vec<model.Id<model.Room>> = []
+    /// Names of emoji, as soon as they are here.
+    emoji: Option<mark.EmojiTable> = .None
     /// `App` carries them out after the next frame.
     wants: Vec<Want> = []
     /// Changes with everything that many rows of a list show: names, language, width, the day.
@@ -116,7 +126,7 @@ pub fn Core.new(b: Begin) -> Core {
     let at = Address.of(b.path)
     c.place = at.place.clone()
     c.side = at.side
-    if !at.mark.is_empty() { c.sight(at.mark) }
+    c.point(at.mark)
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
     c.dark = match c.kept("dark") ?? "" { "yes" => .Some(true), "no" => .Some(false), _ => .None }
@@ -174,6 +184,12 @@ pub fn Core.reveal(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list,
 /// Tells a screen reader what others see happen.
 pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
 
+/// Puts a text on the clipboard and says so.
+pub fn Core.to_clipboard(mut c: Core, move text: str) {
+    c.fx.push(.Copy { text: move text })
+    c.say(c.t(lang.COPIED))
+}
+
 /// The name under which people see somebody here: on a server the one they chose for it.
 pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
     if c.server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
@@ -228,6 +244,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             if to.side.is_none() && to.place == c.place && c.side.is_some() { c.keep_side("none") }
             c.travel(move to, .Told)
         }
+        .Follow { href } => c.follow(move href)
         .Front { front } => {
             if front == c.front { return }
             c.front = front

@@ -9,8 +9,10 @@ pub enum Msg {
     Press { id: u32 }
     /// Something else than a press, for the nearest node around `id` that hears it.
     Does { id: u32, event: view.Event, text: str }
-    /// A link opens in the browser.
+    /// A link of ours: a place in the app, or something for the browser.
     Open { href: str }
+    /// A link that somebody wrote.
+    Follow { href: str }
     Edit { id: u32, op: EditOp }
     /// Enter and Escape in a field.
     Enter { id: u32 }
@@ -261,6 +263,10 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.asks.push(.Copy { text: text.clone() })
             return true
         }
+        .Visit { href } => {
+            d.asks.push(.Browse { href: href.clone() })
+            return true
+        }
         .Focus { node } => {
             d.want = first_in(a.screen.root, node)
             d.begin_edit(a.screen.root, d.want)
@@ -314,7 +320,11 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         }
         .Press { id } => d.press(mut a, now, id)
         .Does { id, event, text } => d.does(mut a, now, id, event, text)
-        .Open { href } => d.asks.push(.Browse { href: href.clone() })
+        .Open { href } => {
+            // Everything else that starts with "/" is a place in the app.
+            if href.starts_with("/") && !href.starts_with("/api/") { a.input(now, .Follow { href: href.clone() }) } else { d.asks.push(.Browse { href: href.clone() }) }
+        }
+        .Follow { href } => a.input(now, .Follow { href: href.clone() })
         .Edit { id, op } => d.edit(mut a, now, id, op)
         .Enter { id } => {
             let form = a.screen.root.hearer(id, .Submit)

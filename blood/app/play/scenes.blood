@@ -18,6 +18,7 @@ pub fn scenes() -> Vec<str> {
         "sign-in", "sign-in-wrong", "register", "account"
         "no-server", "new-server", "new-room", "invite", "join", "join-card"
         "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete", "picture", "offline"
+        "talk-more", "answer", "forward", "pins", "emoji", "leave", "reactors"
         "settings", "settings-list", "members", "lost"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
     ]
@@ -32,6 +33,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
+    if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)
@@ -45,6 +47,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "edit" => [.Menu { on: "Passt mir auch" }, .Press { name: "Bearbeiten" }]
         "menu" => [.Menu { on: "Passt mir auch" }]
         "delete" => [.Menu { on: "Passt mir auch" }, .Press { name: "Löschen" }]
+        "answer" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Antworten" }]
+        "forward" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Weiterleiten" }, .Press { name: "#pläne · Sofa" }]
+        "pins" => [.Press { name: "Angeheftete Nachrichten" }]
+        "emoji" => [.Menu { on: "Passt mir auch" }, .Press { name: "Reagieren" }]
+        "reactors" => [.Menu { on: "Ich habe Platz" }, .Press { name: "Reaktionen ansehen" }]
         "picture" => [.Press { name: "Bild see.png" }]
         "new-server" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }]
         "new-room" => [.Press { name: "Textkanal erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }]
@@ -65,6 +72,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: if name.starts_with("parts") { "/parts" } else { match name { "settings" => "/settings/appearance", "settings-list" => "/settings", "lost" => "/quatsch", _ => "/" } }, ..b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
+    if name == "leave" { p.tell(.Follow { href: "https://bahn.example/see" }) }
     if name == "offline" {
         p.fake.cut(false)
         p.settle()

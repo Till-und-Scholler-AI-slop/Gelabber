@@ -23,9 +23,20 @@ const T_HIDDEN: u32 = 8
 const T_COMPOSING: u32 = 16
 const T_EMOJI: u32 = 32
 const T_SPOILER: u32 = 64
+const T_FILL: u32 = 128
+/// Above the flags stands the ink of the run, as its place in `kit.COLORS` plus one, and above that
+/// the number of its control.
+const INK: u32 = 8
+const LIVE: u32 = 16
 
 /// A stretch of text that is a control of its own.
-pub struct Live { id: u32, href: str, name: str }
+pub struct Live {
+    id: u32
+    href: str
+    name: str
+    /// It leads to a place that somebody else wrote down.
+    foreign: bool
+}
 
 pub struct Rich {
     doc: ui.tokens.RichDoc
@@ -42,13 +53,13 @@ pub struct Rich {
 }
 
 @derive(Copy)
-struct Mark { bold: bool = false, italic: bool = false, strike: bool = false, tag: u32 = 0 }
+struct Mark { bold: bool = false, italic: bool = false, strike: bool = false, under: bool = false, tag: u32 = 0 }
 
 fn Env.style(e: Env, m: Mark) -> ui.tokens.TextStyle {
     let (size, line, weight) = e.text.font()
     let code = m.tag & T_CODE != 0
     let pt: f32 = if code { size.to_f32() * 0.9 } else { size.to_f32() }
-    let flags: u8 = (if m.italic { ui.tokens.TEXT_FLAG_ITALIC } else { 0 }) | (if m.strike { ui.tokens.TEXT_FLAG_STRIKETHROUGH } else { 0 })
+    let flags: u8 = (if m.italic { ui.tokens.TEXT_FLAG_ITALIC } else { 0 }) | (if m.strike { ui.tokens.TEXT_FLAG_STRIKETHROUGH } else { 0 }) | (if m.under { ui.tokens.TEXT_FLAG_UNDERLINE } else { 0 })
     ui.tokens.TextStyle {
         size: ui.tokens.Pt64 { raw: ui.engine.units(pt) }
         line_height: ui.tokens.Pt64 { raw: ui.engine.units(line.to_f32()) }
@@ -91,7 +102,7 @@ fn Rich.add(mut r: Rich, e: Env, text: view str, m: Mark) {
             continue
         }
         let next = ui.next_utf8_cluster(t, i, t.len())
-        if is_emoji(t[i..next]) {
+        if m.tag & T_HIDDEN == 0 && is_emoji(t[i..next]) {
             r.put(t[from..i], st, m.tag)
             r.put(t[i..next], ui.tokens.TextStyle { flags: st.flags | EMOJI, ..st }, m.tag | T_EMOJI)
             from = next
@@ -102,9 +113,9 @@ fn Rich.add(mut r: Rich, e: Env, text: view str, m: Mark) {
 }
 
 /// The paragraph of a node that holds only text and inline kinds, or of a single run.
-fn Rich.of(n: view.Node, e: Env) -> Rich {
+fn Rich.of(n: view.Node, e: Env, looks: Map<str, kit.Style>) -> Rich {
     let r = Rich.new(e)
-    if n.kind is .Run { r.add(e, n.text, Mark {}) } else { r.gather(n, e, if n.kind is .Pre { Mark { tag: T_CODE } } else { Mark {} }) }
+    if n.kind is .Run { r.add(e, n.text, Mark {}) } else { r.gather(n, e, if n.kind is .Pre { Mark { tag: T_CODE } } else { Mark {} }, looks) }
     r
 }
 
@@ -114,26 +125,40 @@ fn Rich.words(text: str, e: Env) -> Rich {
     r
 }
 
-fn Rich.gather(mut r: Rich, n: view.Node, e: Env, m: Mark) {
+fn Rich.gather(mut r: Rich, n: view.Node, e: Env, up: Mark, looks: Map<str, kit.Style>) {
     for kid in n.kids {
+        let m = up.looking(kid, looks)
         match kid.kind {
             .Run => r.add(e, kid.text, m)
-            .Strong => r.gather(kid, e, Mark { bold: true, ..m })
-            .Em => r.gather(kid, e, Mark { italic: true, ..m })
-            .Strike => r.gather(kid, e, Mark { strike: true, ..m })
-            .Code => r.gather(kid, e, Mark { tag: m.tag | T_CODE, ..m })
+            .Strong => r.gather(kid, e, Mark { bold: true, ..m }, looks)
+            .Em => r.gather(kid, e, Mark { italic: true, ..m }, looks)
+            .Strike => r.gather(kid, e, Mark { strike: true, ..m }, looks)
+            .Under => r.gather(kid, e, Mark { under: true, ..m }, looks)
+            .Code => r.gather(kid, e, Mark { tag: m.tag | T_CODE, ..m }, looks)
             .Emoji => r.add(e, kid.label, m)
-            .Link => r.gather(kid, e, Mark { tag: r.part(kid) | T_LINK, ..m })
-            .Mention => r.gather(kid, e, Mark { bold: true, tag: r.part(kid) | T_MENTION, ..m })
-            .Spoiler => r.gather(kid, e, Mark { tag: r.part(kid) | T_SPOILER | (if kid.has(view.SHOWN) { 0 } else { T_HIDDEN }), ..m })
-            _ => r.gather(kid, e, m)
+            .Link => r.gather(kid, e, Mark { tag: r.part(kid, m) | (if kid.look.is_empty() { T_LINK } else { 0 }), ..m }, looks)
+            .Mention => r.gather(kid, e, Mark { bold: true, tag: r.part(kid, m) | T_MENTION, ..m }, looks)
+            .Spoiler => r.gather(kid, e, Mark { tag: r.part(kid, m) | T_SPOILER | (if kid.has(view.SHOWN) { 0 } else { T_HIDDEN }), ..m }, looks)
+            _ => r.gather(kid, e, m, looks)
         }
     }
 }
 
-fn Rich.part(mut r: Rich, n: view.Node) -> u32 {
-    r.live.push(Live { id: n.id, href: n.href.clone(), name: n.name() })
-    r.live.len().to_u32() << 8
+/// What the look of an inline node adds to its text.
+fn Mark.looking(m: Mark, n: view.Node, looks: Map<str, kit.Style>) -> Mark {
+    let .Some(s) = looks.lookup(n.look) else { return m }
+    let tag = m.tag
+    if !(s.ink is .None) { tag = tag & ~(0xff << INK) | (kit.place(s.ink).to_u32() + 1) << INK }
+    if s.bg is .TintAccent { tag |= T_MENTION } else if !(s.bg is .None) { tag |= T_FILL }
+    Mark { bold: m.bold || s.strong, tag, ..m }
+}
+
+/// Takes a control up. Returns the tag of its text: a control inside another one takes over.
+fn Rich.part(mut r: Rich, n: view.Node, m: Mark) -> u32 {
+    // Hidden text is one control: a press shows it, whatever it says.
+    if m.tag & T_HIDDEN != 0 { return m.tag }
+    r.live.push(Live { id: n.id, href: n.href.clone(), name: n.name(), foreign: n.has(view.FOREIGN) })
+    r.live.len().to_u32() << LIVE | m.tag & ((1 << LIVE) - 1)
 }
 
 /// Breaks the text into lines of `width`. Does nothing when the width is the one it has.

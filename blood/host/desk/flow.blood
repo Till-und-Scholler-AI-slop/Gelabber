@@ -94,13 +94,13 @@ fn button_like(n: view.Node) -> bool { n.kind is .Button | .Link | .FilePick | .
 /// Whether the node stands over the others and takes no room.
 fn floats(n: view.Node, s: kit.Style) -> bool { n.kind.is_layer() || !(s.pin is .No) }
 
-fn inline(k: view.Kind) -> bool { k is .Run | .Strong | .Em | .Strike | .Code | .Mention | .Spoiler | .Emoji }
+fn inline(k: view.Kind) -> bool { k is .Run | .Strong | .Em | .Strike | .Under | .Span | .Code | .Mention | .Spoiler | .Emoji }
 
 /// Whether the node is one paragraph.
 fn is_text(n: view.Node, s: kit.Style) -> bool {
     if n.kind is .Run { return true }
     if s.row || button_like(n) && !(n.kind is .Link) || n.kind is .Field | .Area | .Feed | .Image | .Icon | .Slider | .Progress | .Grip || n.kids.is_empty() { return false }
-    for k in n.kids { if !(inline(k.kind) || k.kind is .Link && k.look.is_empty()) { return false } }
+    for k in n.kids { if !(inline(k.kind) || k.kind is .Link | .Time && (k.look.is_empty() || k.look == "mention" || k.look == "time-tag")) { return false } }
     true
 }
 
@@ -129,7 +129,7 @@ fn Flow.rich(mut f: Flow, n: view.Node, e: Env) -> Rich {
         old.turn = f.turn
         return move old
     }
-    let r = Rich.of(n, e)
+    let r = Rich.of(n, e, f.looks)
     r.stamp = stamp
     r.turn = f.turn
     r
@@ -138,6 +138,7 @@ fn Flow.rich(mut f: Flow, n: view.Node, e: Env) -> Rich {
 fn stamp_of(n: view.Node) -> u64 {
     let h = view.mix(view.mix(n.kind.code().to_u64(), n.flags.to_u64()), view.mix(view.key_of(n.text), n.id.to_u64()))
     if !n.href.is_empty() { h = view.mix(h, view.key_of(n.href)) }
+    if !n.look.is_empty() { h = view.mix(h, view.key_of(n.look)) }
     if n.kind is .Emoji { h = view.mix(h, view.key_of(n.label)) }
     for k in n.kids { h = view.mix(h, stamp_of(k)) }
     h

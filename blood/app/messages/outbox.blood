@@ -1,0 +1,193 @@
+/// The draft of a room and the messages on their way.
+namespace app.messages
+
+const SLOW: str = "messages.slow"
+/// A message that takes no longer needs no word about it.
+const SLOW_MS: i64 = 400
+
+/// The draft of the open room, to read.
+fn draft_of(s: State, c: app.base.Core) -> Draft { match c.room { .Some(r) => s.drafts.lookup(r) ?? Draft {}, .None => Draft {} } }
+
+/// Changes the draft of the open room and notes when.
+fn change_draft(mut s: State, mut c: app.base.Core, change: (mut Draft) -> ()) {
+    let .Some(r) = c.room else { return }
+    let d = s.drafts.remove(r) ?? Draft {}
+    change(mut d)
+    d.wrong = .None
+    d.at_ms = c.now_ms
+    if !d.is_empty() { s.drafts.insert(r, move d) }
+    keep_soon(s, mut c)
+}
+
+fn Draft.drop_file(mut d: Draft, file: str) { d.files.retain { f => f.from.file != file } }
+
+/// Whether the button sends: there is something, it fits, and no file is still on its way.
+pub fn ready(d: Draft) -> bool {
+    for f in d.files { if f.made.is_none() { return false } }
+    (!d.text.is_empty() || !d.files.is_empty()) && kit.count(d.text.source()) <= model.MESSAGE_TEXT_MOST
+}
+
+/// The text as it goes out: names of emoji become emoji.
+fn converted(c: app.base.Core, text: str) -> str {
+    if c.emoji is .Some(t) { t.convert(text, c.language, [], c.chose("smileys", false)) } else { text.clone() }
+}
+
+fn send(mut s: State, mut c: app.base.Core) {
+    let .Some(room) = c.room else { return }
+    if !ready(draft_of(s, c)) || !may_write(c, room) { return }
+    let d = s.drafts.remove(room) ?? Draft {}
+    let clean = try model.Message.clean(converted(c, d.text.source()), d.files.len())
+    match clean {
+        .Err(r) => {
+            d.wrong = .Some(r.clone())
+            s.drafts.insert(room, move d)
+        }
+        .Ok(text) => {
+            let files: Vec<model.File> = []
+            for f in d.files {
+                if f.made is .Some(x) { files.push(x.clone()) }
+                c.fx.push(.Forget { file: f.from.file.clone() })
+            }
+            s.outgoing.push(Outgoing { key: c.key(), room, text: text.clone(), files: move files, answers: d.answers.clone(), made_ms: c.now_ms })
+            s.said_ms = 0
+            c.fx.push(.After { tag: SLOW.clone(), ms: SLOW_MS })
+            pump(mut s, mut c)
+            keep(s, mut c)
+            to_newest(mut s, mut c)
+        }
+    }
+}
+
+/// Gives the server the next message of every room in which none is on its way.
+fn pump(mut s: State, mut c: app.base.Core) {
+    let busy: Vec<model.Id<model.Room>> = []
+    for o in s.outgoing { if o.asked { busy.push(o.room) } }
+    for o in mut s.outgoing {
+        if o.failed.is_some() || o.asked || busy.contains(o.room) { continue }
+        o.asked = true
+        busy.push(o.room)
+        c.ask(.Message(command_of(o)))
+    }
+}
+
+fn command_of(o: Outgoing) -> model.Message.Command {
+    let ids: Vec<model.Id<model.File>> = []
+    for f in o.files { ids.push(f.id) }
+    .Send { key: o.key.clone(), room: o.room, text: o.text.clone(), files: move ids, answers: o.answers.clone() }
+}
+
+fn sent(mut s: State, key: str, m: model.Message, mut c: app.base.Core) {
+    s.outgoing.retain { o => o.key != key }
+    if c.histories.remove(m.room) is .Some(h) {
+        if !h.newer { h.put(m.clone()) }
+        c.histories.insert(m.room, move h)
+    }
+    pump(mut s, mut c)
+    keep(s, mut c)
+}
+
+fn not_sent(mut s: State, key: str, r: model.Refusal, mut c: app.base.Core) {
+    for o in mut s.outgoing {
+        if o.key == key {
+            o.failed = .Some(r.clone())
+            o.asked = false
+        }
+    }
+    pump(mut s, mut c)
+    keep(s, mut c)
+}
+
+/// Whether sending the same once more may work. A missing right or a wrong text stays wrong.
+pub fn helps(r: model.Refusal) -> bool { r is .TooOften { .. } | .Broken | .Denied(.TimedOut { .. }) | .Denied(.Waiting { .. }) }
+
+fn again(mut s: State, key: str, mut c: app.base.Core) {
+    for o in mut s.outgoing {
+        if o.key == key {
+            o.failed = .None
+            o.slow = false
+        }
+    }
+    pump(mut s, mut c)
+    keep(s, mut c)
+    c.fx.push(.After { tag: SLOW.clone(), ms: SLOW_MS })
+}
+
+/// Throws a message away. One that the server may have already is taken back only while there is no
+/// connection.
+fn discard(mut s: State, key: str, mut c: app.base.Core) {
+    s.outgoing.retain { o => o.key != key }
+    c.link.forget { cmd => cmd is .Message(.Send { key: k, .. }) && k == key }
+    pump(mut s, mut c)
+    keep(s, mut c)
+}
+
+/// Puts a message back into the field, in front of what stands there.
+fn take_back(mut s: State, key: str, mut c: app.base.Core) {
+    for o in s.outgoing.clone() {
+        if o.key != key { continue }
+        discard(mut s, key, mut c)
+        c.open_room(o.room)
+        let before = draft_of(s, c).text
+        let text = app.text.Written.of(if before.is_empty() { o.text.clone() } else { "${o.text}\n${before.source()}" }, c)
+        change_draft(mut s, mut c) { mut d =>
+            d.text = text.clone()
+            if o.answers.is_some() { d.answers = o.answers.clone() }
+            for f in o.files {
+                if d.files.len() < model.MESSAGE_FILES_MOST { d.files.push(Attached { from: app.base.Picked { file: "sent.${f.id.n}", name: f.name.clone(), size: f.size, mime: f.mime.clone() }, made: .Some(f.clone()) }) }
+            }
+        }
+        c.fx.push(.Write)
+    }
+}
+
+fn attach(mut s: State, json: str, mut c: app.base.Core) {
+    let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
+    let start: Vec<app.base.Fx> = []
+    let over = false
+    change_draft(mut s, mut c) { mut d =>
+        for p in picked {
+            if d.files.len() >= model.MESSAGE_FILES_MOST {
+                over = true
+                start.push(.Forget { file: p.file.clone() })
+                continue
+            }
+            start.push(.Upload { tag: "$UPLOAD${p.file}", file: p.file.clone(), path: "/api/files?name=${query(p.name)}" })
+            d.files.push(Attached { from: p.clone() })
+        }
+    }
+    if over { if c.room is .Some(r) { let _ = s.drafts.modify(r, { mut d => d.wrong = .Some(.Bad { field: .Files, why: .Long }) }) } }
+    for x in start { c.fx.push(x.clone()) }
+    c.fx.push(.Write)
+}
+
+/// `s` as a value in an address.
+fn query(s: str) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..s.len() {
+        let x = s.byte(i)
+        if (x >= 'a' && x <= 'z') || (x >= 'A' && x <= 'Z') || (x >= '0' && x <= '9') || x == '-' || x == '_' || x == '.' { out.push(s[i..i + 1]) } else {
+            let hi = (x >> 4).to_u64()
+            let lo = (x & 15).to_u64()
+            out.push("%")
+            out.push(digits[hi..hi + 1])
+            out.push(digits[lo..lo + 1])
+        }
+    }
+    out
+}
+
+fn uploaded(mut s: State, file: str, status: i64, body: str, c: app.base.Core) {
+    let made: Option<model.File> = if status / 100 == 2 { (try std.json.decode<model.File>(body)).ok() } else { .None }
+    let why: Option<str> = if made.is_some() { .None } else if status == 0 { .Some(c.t(lang.messages.UPLOAD_FAILED)) } else {
+        .Some(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.messages.UPLOAD_FAILED) })
+    }
+    s.drafts.for_each_mut { _, mut d =>
+        for f in mut d.files {
+            if f.from.file == file {
+                f.made = made.clone()
+                f.failed = why.clone()
+            }
+        }
+    }
+}

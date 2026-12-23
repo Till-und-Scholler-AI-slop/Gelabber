@@ -86,6 +86,9 @@ pub fn Link.ask(mut l: Link, now: i64, move command: model.Command, mut fx: Vec<
     l.asked.push(move a)
 }
 
+/// Drops commands without an answer, so that they are not sent again. What the server has, it does.
+pub fn Link.forget(mut l: Link, which: (model.Command) -> bool) { l.asked.retain { a => !which(a.command) } }
+
 fn say(a: Asked) -> Fx { Fx.Say { text: std.json.encode(model.FromClient.Ask { id: a.id, command: a.command.clone() }) } }
 
 pub fn Link.opened(mut l: Link, mut fx: Vec<Fx>) {

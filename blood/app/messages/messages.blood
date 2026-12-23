@@ -1,311 +1,357 @@
+/// What people and the server do to the conversation. Sending is in `outbox.blood`, what is kept over
+/// a restart in `keep.blood`, moving around in `jump.blood`.
 namespace app.messages
 
-@derive(Copy, Eq, Show)
-pub enum Side { Newest, Older, Newer }
-
-/// A file on its way to the server.
-pub struct Attached {
-    from: app.base.Picked
-    sent: i64 = 0
-    made: Option<model.File> = .None
-    failed: Option<str> = .None
-}
-
-/// What stands in the composer of one room.
-pub struct Draft { text: str = "", files: Vec<Attached> = [], wrong: Option<model.Refusal> = .None }
-
-/// A message that the server has not confirmed.
-pub struct Outgoing { key: str, room: model.Id<model.Room>, text: str, files: Vec<model.File>, made_ms: i64, failed: Option<model.Refusal> = .None }
-
-pub struct Editing { id: model.Id<model.Message>, text: str, wrong: Option<model.Refusal> = .None, busy: bool = false }
-
-pub struct State {
-    drafts: Map<model.Id<model.Room>, Draft> = Map.new()
-    outgoing: Vec<Outgoing> = []
-    editing: Option<Editing> = .None
-    menu: Option<model.Id<model.Message>> = .None
-    deleting: Option<model.Id<model.Message>> = .None
-    picture: Option<model.File> = .None
-    /// Pages we asked for and do not have yet.
-    loading: Vec<(model.Id<model.Room>, Side)> = []
-    /// Why the open room has no messages to show.
-    failed: Option<model.Refusal> = .None
-}
-
-@derive(Eq, Show)
-pub enum Msg {
-    Write { text: str }
-    Send
-    Files { json: str }
-    RemoveFile { file: str }
-    Older
-    Newer
-    ToNewest
-    Again { key: str }
-    Discard { key: str }
-    Menu(model.Id<model.Message>)
-    CloseMenu
-    CopyText(model.Id<model.Message>)
-    Edit(model.Id<model.Message>)
-    EditText { text: str }
-    Save
-    StopEdit
-    AskDelete(model.Id<model.Message>)
-    Delete
-    KeepIt
-    Picture(model.Id<model.Message>, u64)
-    ClosePicture
-    Retry
-}
-
-impl view.Typed for Msg {
-    fn with_text(move m: Msg, text: str) -> Msg {
-        match m {
-            .Write { .. } => .Write { text: text.clone() }
-            .EditText { .. } => .EditText { text: text.clone() }
-            .Files { .. } => .Files { json: text.clone() }
-            _ => m
-        }
-    }
-}
-
-const UPLOAD: str = "messages.file."
+pub const UPLOAD: str = "messages.file."
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Write { text } => {
-            let d = take_draft(mut s, c)
-            d.text = move text
-            d.wrong = .None
-            keep_draft(mut s, c, move d)
+            change_draft(mut s, mut c) { mut d => d.text.typed(text) }
+            say_typing(mut s, mut c)
         }
         .Send => send(mut s, mut c)
         .Files { json } => attach(mut s, json, mut c)
         .RemoveFile { file } => {
-            let d = take_draft(mut s, c)
-            d.files.retain { f => f.from.file != file }
-            keep_draft(mut s, c, move d)
+            change_draft(mut s, mut c) { mut d => d.drop_file(file) }
             c.fx.push(.Forget { file: move file })
         }
         .Older => more(mut s, .Older, mut c)
         .Newer => more(mut s, .Newer, mut c)
-        .ToNewest => {
-            c.fx.push(.Newest)
-            if c.room is .Some(r) && c.histories.get_view(r) is .Some(h) && h.newer { read(mut s, r, .Newest, mut c) }
+        .More(side) => {
+            s.stuck = .None
+            more(mut s, side, mut c)
         }
-        .Again { key } => {
-            let again: Option<model.Message.Command> = .None
-            for o in mut s.outgoing {
-                if o.key == key {
-                    o.failed = .None
-                    again = .Some(command_of(o))
-                }
-            }
-            if again is .Some(x) { c.ask(.Message(x.clone())) }
-        }
-        .Discard { key } => s.outgoing.retain { o => o.key != key }
-        .Menu(id) => s.menu = if s.menu == .Some(id) { .None } else { .Some(id) }
-        .CloseMenu => s.menu = .None
-        .CopyText(id) => {
-            s.menu = .None
+        .ToNewest => to_newest(mut s, mut c)
+        .Again { key } => again(mut s, key, mut c)
+        .TakeBack { key } => take_back(mut s, key, mut c)
+        .Discard { key } => discard(mut s, key, mut c)
+        .ToFailed => { for o in s.outgoing { if o.failed.is_some() && c.room == .Some(o.room) { c.reveal(feed_key(o.room), view.key_of(o.key)) } } }
+        .Reply { id, call } => {
             if message(c, id) is .Some(m) {
-                c.fx.push(.Copy { text: m.text.clone() })
-                c.say(c.t(lang.COPIED))
+                let tells = call && m.author != c.me
+                change_draft(mut s, mut c) { mut d => d.answers = .Some(model.Message.Answer { id, call: tells }) }
             }
-        }
-        .Edit(id) => {
-            s.menu = .None
-            if message(c, id) is .Some(m) { s.editing = .Some(Editing { id, text: m.text.clone() }) }
-        }
-        .EditText { text } => {
-            if s.editing is .Some(e) { s.editing = .Some(Editing { id: e.id, text: move text }) }
-        }
-        .Save => save(mut s, mut c)
-        .StopEdit => {
-            s.editing = .None
             c.fx.push(.Write)
         }
-        .AskDelete(id) => {
-            s.menu = .None
-            s.deleting = .Some(id)
+        .Call => change_draft(mut s, mut c) { mut d => if d.answers is .Some(a) { d.answers = .Some(model.Message.Answer { id: a.id, call: !a.call }) } }
+        .StopReply => {
+            change_draft(mut s, mut c) { mut d => d.answers = .None }
+            c.fx.push(.Write)
         }
-        .Delete => {
-            if s.deleting is .Some(id) { c.ask(.Message(.Delete { id })) }
-            s.deleting = .None
+        .CopyText(id) => { if message(c, id) is .Some(m) { c.to_clipboard(mark.with_names(mark.mask_spoilers(m.text), c)) } }
+        .CopyLink(id) => { if c.room is .Some(r) { c.to_clipboard("${c.public}${c.room_path(r, .Some(id))}") } }
+        .Edit(id) => edit(mut s, id, mut c)
+        .EditLast => {
+            if draft_of(s, c).is_empty() && last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) is .Some(m) { edit(mut s, m.id, mut c) }
         }
-        .KeepIt => s.deleting = .None
+        .EditText { id, text } => for e in mut s.edits { if e.id == id { e.text.typed(text); e.wrong = .None } }
+        .EditFile(id, file) => for e in mut s.edits { if e.id == id { e.flip(file) } }
+        .Save(id) => save(mut s, id, mut c)
+        .StopEdit(id) => {
+            s.edits.retain { e => e.id != id }
+            c.fx.push(.Write)
+        }
+        .Delete(id) => {
+            s.edits.retain { e => e.id != id }
+            c.ask(.Message(.Delete { id }))
+        }
+        .React { id, emoji } => react(mut s, id, emoji, mut c)
+        .TakeOff { id, emoji, user } => c.ask(.Message(.Unreact { id, emoji: move emoji, user: .Some(user) }))
+        .ClearReaction { id, emoji } => c.ask(.Message(.ClearReaction { id, emoji: move emoji }))
+        .Reactors { id, emoji } => {
+            s.reactors = .Some(Reactors { id, emoji: emoji.clone() })
+            c.ask(.Message(.Reactors { id, emoji: move emoji }))
+        }
+        .CloseReactors => s.reactors = .None
+        .Pin(id) => c.ask(.Message(.Pin { id }))
+        .Unpin(id) => c.ask(.Message(.Unpin { id }))
+        .Pins => c.flip_side(.Pins)
+        .LoadPins => load_pins(mut s, mut c)
+        .Jump { to, from } => { if c.room is .Some(r) { jump(mut s, r, to, from, mut c) } }
+        .JumpTo { room, message: to, from } => jump(mut s, room, to, from, mut c)
+        .Back => go_back(mut s, mut c)
+        .Forward(id) => s.forward = .Some(Forwarding { id })
+        .ForwardFind { text } => change_forward(mut s) { mut f => f.find = text.clone() }
+        .ForwardNote { text } => change_forward(mut s) { mut f => f.note = text.clone() }
+        .ForwardTo(room) => change_forward(mut s) { mut f => f.pick(room) }
+        .ForwardSend => forward(mut s, mut c)
+        .CloseForward => s.forward = .None
+        .Leave => {
+            if std.mem.replace(mut s.leaving, .None) is .Some(l) {
+                if l.1 && host_of(l.0) is .Some(h) { trust(mut c, h, true) }
+                c.fx.push(.Visit { href: l.0.clone() })
+            }
+        }
+        .Stay => s.leaving = .None
+        .Trust => { if s.leaving is .Some(l) { s.leaving = .Some((l.0.clone(), !l.1)) } }
         .Picture(id, n) => { if message(c, id) is .Some(m) && n < m.files.len() { s.picture = .Some(m.files[n].clone()) } }
         .ClosePicture => s.picture = .None
         .Retry => {
             s.failed = .None
             if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
+            follow_pins(mut s, mut c)
+            if std.mem.replace(mut s.later, .None) is .Some(to) && c.room_at(to.0).is_some() { go(mut s, to.0, to.1, mut c) }
         }
+        // Two clicks of a mouse mark a word.
+        .Twice { id, by } => { if by == "touch" && message(c, id) is .Some(m) && may(c, m).react { react(mut s, id, FAVOURITE, mut c) } }
+        .Key { id, key } => key_on(mut s, id, key, mut c)
     }
 }
 
-/// The draft of the open room. It is taken out, changed and put back.
-fn take_draft(mut s: State, c: app.base.Core) -> Draft {
-    match c.room { .Some(r) => s.drafts.remove(r) ?? Draft {}, .None => Draft {} }
+/// A key on the message that has the focus.
+fn key_on(mut s: State, id: model.Id<model.Message>, key: str, mut c: app.base.Core) {
+    let .Some(m) = message(c, id) else { return }
+    match key {
+        "r" => { if may_write(c, m.room) { update(mut s, .Reply { id, call: true }, mut c) } }
+        "R" => { if may_write(c, m.room) { update(mut s, .Reply { id, call: false }, mut c) } }
+        "e" => { if c.may(m.room, .Edit { yours: m.author == c.me, fixed: m.is_fixed() }) { edit(mut s, id, mut c) } }
+        "c" => update(mut s, .CopyText(id), mut c)
+        "+" => { if may(c, m).react { c.wants.push(.Layer { key: layer_of(id, PICKER) }) } }
+        "Delete" => { if may(c, m).delete { c.wants.push(.Layer { key: layer_of(id, DELETION) }) } }
+        "Shift+Delete" => { if may(c, m).delete { update(mut s, .Delete(id), mut c) } }
+        _ => {}
+    }
 }
 
-fn keep_draft(mut s: State, c: app.base.Core, move d: Draft) {
-    if c.room is .Some(r) && (!d.text.is_empty() || !d.files.is_empty()) { s.drafts.insert(r, move d) }
-}
+pub fn may_write(c: app.base.Core, room: model.Id<model.Room>) -> bool { c.may(room, .Write(rights.Letter {})) }
 
-/// A message of the open room.
+/// A message of the open room, also one that only the list of pins holds.
 fn message(c: app.base.Core, id: model.Id<model.Message>) -> Option<model.Message> {
     let .Some(r) = c.room else { return .None }
     let .Some(h) = c.histories.get_view(r) else { return .None }
-    match h.find(id) { .Some(at) => .Some(h.rows[at].message.clone()), .None => .None }
+    h.at(id)
 }
 
-/// Whether the button sends: there is something, and no file is still on its way.
-pub fn ready(d: Draft) -> bool {
-    for f in d.files { if f.made.is_none() { return false } }
-    !d.text.trim().is_empty() || !d.files.is_empty()
+/// The newest own message of the open room for which `fits` holds.
+fn last_own(c: app.base.Core, fits: (model.Message) -> bool) -> Option<model.Message> {
+    let .Some(r) = c.room else { return .None }
+    let .Some(h) = c.histories.get_view(r) else { return .None }
+    let i = h.rows.len()
+    while i > 0 {
+        i -= 1
+        if h.rows[i].message.author == c.me && fits(h.rows[i].message) { return .Some(h.rows[i].message.clone()) }
+    }
+    .None
 }
 
-fn send(mut s: State, mut c: app.base.Core) {
-    let .Some(room) = c.room else { return }
-    let d = take_draft(mut s, c)
-    if !ready(d) {
-        keep_draft(mut s, c, move d)
+fn react(mut s: State, id: model.Id<model.Message>, emoji: str, mut c: app.base.Core) {
+    let mine = match message(c, id) { .Some(m) => m.reactions.any({ r => r.emoji == emoji && r.mine }), .None => false }
+    if mine {
+        c.ask(.Message(.Unreact { id, emoji: emoji.clone(), user: .None }))
         return
     }
-    let clean = try model.Message.clean(d.text, d.files.len())
-    match clean {
-        .Err(r) => {
-            d.wrong = .Some(r.clone())
-            keep_draft(mut s, c, move d)
-        }
-        .Ok(text) => {
-            let files: Vec<model.File> = []
-            for f in d.files {
-                if f.made is .Some(x) { files.push(x.clone()) }
-                c.fx.push(.Forget { file: f.from.file.clone() })
+    use_emoji(mut s, mut c, emoji)
+    c.ask(.Message(.React { id, emoji: emoji.clone() }))
+}
+
+/// Notes that this person took an emoji. The three beside a message stay as they are for now.
+fn use_emoji(mut s: State, mut c: app.base.Core, emoji: str) {
+    if emoji.starts_with("<") { return }
+    s.used.add(emoji, c.now_ms)
+    c.save("emoji.${c.me.n}", std.json.encode(s.used))
+}
+
+fn edit(mut s: State, id: model.Id<model.Message>, mut c: app.base.Core) {
+    let .Some(m) = message(c, id) else { return }
+    if !s.edits.any({ e => e.id == id }) { s.edits.push(Editing { id, text: app.text.Written.of(m.text, c) }) }
+    c.focus("edit.${id.n}")
+}
+
+fn save(mut s: State, id: model.Id<model.Message>, mut c: app.base.Core) {
+    let old = message(c, id)
+    let files: Vec<model.Id<model.File>> = []
+    let ask: Option<model.Message.Command> = .None
+    let same = false
+    for e in mut s.edits {
+        if e.id != id || e.busy { continue }
+        if old is .Some(m) { for f in m.files { if !e.without.contains(f.id) { files.push(f.id) } } }
+        let text = converted(c, e.text.source())
+        let done = try model.Message.clean(text, files.len())
+        match done {
+            // Nothing would be left. The view asks whether the message should go.
+            .Err(r) => e.wrong = .Some(r.clone())
+            .Ok(clean) => {
+                same = old is .Some(m) && m.text == clean && e.without.is_empty()
+                e.busy = !same
+                ask = .Some(.Edit { id, text: clean.clone(), files: if e.without.is_empty() { .None } else { .Some(files.clone()) } })
             }
-            let o = Outgoing { key: c.key(), room, text: text.clone(), files: move files, made_ms: c.now_ms }
-            c.ask(.Message(command_of(o)))
-            s.outgoing.push(move o)
-            update(mut s, .ToNewest, mut c)
         }
+    }
+    if same { update(mut s, .StopEdit(id), mut c) } else if ask is .Some(x) { c.ask(.Message(x.clone())) }
+}
+
+/// Has the pins of the open room while their pane is open.
+fn follow_pins(mut s: State, mut c: app.base.Core) {
+    if c.side != .Some(.Pins) { s.pins = .None } else if s.pins is .None { load_pins(mut s, mut c) }
+}
+
+fn load_pins(mut s: State, mut c: app.base.Core) {
+    let .Some(room) = c.room else { return }
+    s.pins = .Some(Pins { room })
+    c.ask(.Message(.Pins { room }))
+}
+
+fn change_forward(mut s: State, change: (mut Forwarding) -> ()) {
+    if std.mem.replace(mut s.forward, .None) is .Some(f) {
+        let new = Forwarding { id: f.id, find: f.find.clone(), to: f.to.clone(), note: f.note.clone(), state: f.state.clone(), keys: f.keys.clone() }
+        change(mut new)
+        s.forward = .Some(move new)
     }
 }
 
-fn command_of(o: Outgoing) -> model.Message.Command {
-    let ids: Vec<model.Id<model.File>> = []
-    for f in o.files { ids.push(f.id) }
-    .Send { key: o.key.clone(), room: o.room, text: o.text.clone(), files: move ids }
-}
-
-fn attach(mut s: State, json: str, mut c: app.base.Core) {
-    let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
-    let d = take_draft(mut s, c)
-    for p in picked {
-        if d.files.len() >= model.MESSAGE_FILES_MOST {
-            d.wrong = .Some(.Bad { field: .Files, why: .Long })
-            c.fx.push(.Forget { file: p.file.clone() })
+/// Sends the message to every chosen place, and the comment after it. What went through once is not
+/// sent again.
+fn forward(mut s: State, mut c: app.base.Core) {
+    let .Some(f) = std.mem.replace(mut s.forward, .None) else { return }
+    let new = Forwarding { id: f.id, find: f.find.clone(), to: f.to.clone(), note: f.note.clone(), state: [], keys: f.keys.clone() }
+    let note = converted(c, new.note).trim().clone()
+    for i in 0..new.to.len() {
+        if new.keys.len() <= i { new.keys.push((c.key(), c.key())) }
+        let was = if i < f.state.len() { f.state[i].clone() } else { Passing.Going }
+        if was is .Done {
+            new.state.push(.Done)
             continue
         }
-        c.fx.push(.Upload { tag: "$UPLOAD${p.file}", file: p.file.clone(), path: "/api/files?name=${query(p.name)}" })
-        d.files.push(Attached { from: p.clone() })
+        if !(was is .NoteFailed(_)) { c.ask(.Message(.Forward { key: new.keys[i].0.clone(), id: new.id, room: new.to[i] })) }
+        else { c.ask(.Message(.Send { key: new.keys[i].1.clone(), room: new.to[i], text: note.clone() })) }
+        new.state.push(.Going)
     }
-    keep_draft(mut s, c, move d)
-    c.fx.push(.Write)
+    s.forward = .Some(move new)
 }
 
-/// `s` as a value in an address.
-fn query(s: str) -> str {
-    let digits = "0123456789ABCDEF"
-    let out = ""
-    for i in 0..s.len() {
-        let x = s.byte(i)
-        if (x >= 'a' && x <= 'z') || (x >= 'A' && x <= 'Z') || (x >= '0' && x <= '9') || x == '-' || x == '_' || x == '.' { out.push(s[i..i + 1]) } else {
-            let hi = (x >> 4).to_u64()
-            let lo = (x & 15).to_u64()
-            out.push("%")
-            out.push(digits[hi..hi + 1])
-            out.push(digits[lo..lo + 1])
+/// One step of passing a message on is over. After the last one the dialog closes, unless something
+/// failed.
+fn passed(mut s: State, key: str, refusal: Option<model.Refusal>, mut c: app.base.Core) {
+    let ask: Option<(str, model.Id<model.Room>, str)> = .None
+    change_forward(mut s) { mut f =>
+        for i in 0..std.num.min(f.keys.len(), f.state.len()) {
+            if f.keys[i].0 == key {
+                f.state[i] = if refusal is .Some(r) { .Failed(r.clone()) } else if f.note.trim().is_empty() { .Done } else { .Going }
+                if refusal is .None && !f.note.trim().is_empty() { ask = .Some((f.keys[i].1.clone(), f.to[i], converted(c, f.note).trim().clone())) }
+            }
+            if f.keys[i].1 == key { f.state[i] = if refusal is .Some(r) { .NoteFailed(r.clone()) } else { .Done } }
         }
     }
-    out
-}
-
-fn save(mut s: State, mut c: app.base.Core) {
-    let .Some(e) = std.mem.replace(mut s.editing, .None) else { return }
-    let old = message(c, e.id)
-    if old is .Some(m) && m.text == e.text.trim() {
-        c.fx.push(.Write)
-        return
-    }
-    let files: u64 = match old { .Some(m) => m.files.len(), .None => 0 }
-    let clean = try model.Message.clean(e.text, files)
-    match clean {
-        .Err(r) => s.editing = .Some(Editing { id: e.id, text: e.text.clone(), wrong: .Some(r.clone()) })
-        .Ok(text) => {
-            c.ask(.Message(.Edit { id: e.id, text: text.clone() }))
-            s.editing = .Some(Editing { id: e.id, text: e.text.clone(), busy: true })
-        }
+    if ask is .Some(a) { c.ask(.Message(.Send { key: a.0.clone(), room: a.1, text: a.2.clone() })) }
+    if s.forward is .Some(f) && !f.state.is_empty() && f.state.all({ x => x is .Done }) {
+        s.forward = .None
+        c.say(c.t(lang.messages.FORWARDED_DONE))
     }
 }
-
-/// Asks for the page of the open room that lies before or after what we have.
-fn more(mut s: State, side: Side, mut c: app.base.Core) {
-    let .Some(r) = c.room else { return }
-    let .Some(h) = c.histories.get_view(r) else { return }
-    if (if side is .Older { h.older } else { h.newer }) && h.fresh { read(mut s, r, side, mut c) }
-}
-
-fn read(mut s: State, room: model.Id<model.Room>, side: Side, mut c: app.base.Core) {
-    if s.loading.contains((room, side)) { return }
-    let part = model.Message.Part.Newest
-    if c.histories.get_view(room) is .Some(h) {
-        if !h.rows.is_empty() {
-            match side { .Newest => {}, .Older => part = .Before(h.rows[0].message.id), .Newer => part = .After(h.rows[h.rows.len() - 1].message.id) }
-        }
-    } else { c.histories.insert(room, app.base.History {}) }
-    s.loading.push((room, side))
-    c.ask(.Message(.Read { room, part }))
-}
-
-fn side_of(p: model.Message.Part) -> Side { match p { .Newest | .Around(_) => .Newest, .Before(_) => .Older, .After(_) => .Newer } }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Opened(room) => {
-            s.menu = .None
-            s.editing = .None
-            s.deleting = .None
             s.failed = .None
+            s.stuck = .None
+            s.pins = .None
+            s.quick = s.used.quick(c.now_ms, 3)
             let known = match c.histories.get_view(room) { .Some(h) => h.fresh, .None => false }
             if !known { read(mut s, room, .Newest, mut c) }
             c.fx.push(.Newest)
             // On a phone the cursor would bring up the keyboard over the messages.
             if !c.coarse { c.fx.push(.Write) }
         }
+        .Went => follow_pins(mut s, mut c)
+        // An address that leads to a message is known before anything of the server is.
+        .Jump { room, message: to } => if c.session is .In { if c.room_at(room).is_some() { jump(mut s, room, to, .None, mut c) } } else { s.later = .Some((room, to)) }
         .Started => {
+            restore(mut s, mut c)
             // Pages for the old state of the room are of no use; the new one comes with the newest page.
             s.loading.clear()
             if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
+            if c.emoji is .None { c.fx.push(.Http { tag: EMOJI.clone(), method: "GET", path: "/emoji.txt", body: "" }) }
+            pump(mut s, mut c)
         }
         .Yes { command: .Message(cmd), reply } => answered(mut s, cmd, reply, mut c)
         .No { command: .Message(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
-        .Event(.Message(.New { key, .. })) => { if !key.is_empty() { s.outgoing.retain { o => o.key != key } } }
-        .Event(.Message(.Deleted { id, .. })) => {
-            if s.menu == .Some(id) { s.menu = .None }
-            if s.deleting == .Some(id) { s.deleting = .None }
-            if s.editing is .Some(e) && e.id == id { s.editing = .None }
+        .Event(.Message(e)) => happened(mut s, e, mut c)
+        .Http { tag, status, body } => {
+            if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, c) }
+            if tag == EMOJI && status == 200 {
+                c.emoji = .Some(mark.EmojiTable.read(body))
+                c.rev += 1
+            }
         }
-        .Http { tag, status, body } => { if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, c) } }
         .Progress { tag, sent } => {
             if tag.starts_with(UPLOAD) {
                 let file = tag[UPLOAD.len()..tag.len()].clone()
                 s.drafts.for_each_mut { _, mut d => for f in mut d.files { if f.from.file == file { f.sent = sent } } }
             }
         }
-        .SignedOut => s = State {}
+        .Timer { tag } => {
+            if tag == SAVE { keep(s, mut c) }
+            if tag == SLOW { for o in mut s.outgoing { if o.failed is .None && c.now_ms - o.made_ms >= SLOW_MS { o.slow = true } } }
+            if tag == TYPING { s.writers.retain { w => w.until_ms > c.now_ms } }
+        }
+        .Follow { href } => follow(mut s, href, mut c)
+        .SignedOut => {
+            if s.owner != 0 { for what in ["drafts", "outbox"] { c.save("$what.${s.owner}", "") } }
+            s = State {}
+        }
         _ => {}
     }
+}
+
+const EMOJI: str = "messages.emoji"
+
+fn happened(mut s: State, e: model.Message.Event, mut c: app.base.Core) {
+    match e {
+        .New { message: m, key } => {
+            if !key.is_empty() { s.outgoing.retain { o => o.key != key } }
+            s.writers.retain { w => w.room != m.room || w.user != m.author }
+            if m.author == c.me && !key.is_empty() { pump(mut s, mut c) }
+        }
+        .Deleted { id, .. } => {
+            s.edits.retain { e => e.id != id }
+            unpin(mut s, id)
+        }
+        .Edited(new) => change_pins(mut s) { mut rows => for m in mut rows { if m.id == new.id { m.text = new.text.clone(); m.files = new.files.clone(); m.edited_ms = new.edited_ms } } }
+        .Unpinned { id, .. } => unpin(mut s, id)
+        .Pinned { room, .. } => { if s.pins is .Some(p) && p.room == room { c.ask(.Message(.Pins { room })) } }
+        .Typing { room, user, for_ms } => {
+            if user == c.me { return }
+            s.writers.retain { w => w.room != room || w.user != user }
+            s.writers.push(Writer { room, user, until_ms: c.now_ms + for_ms })
+            c.fx.push(.After { tag: TYPING.clone(), ms: for_ms })
+        }
+        _ => {}
+    }
+}
+
+fn unpin(mut s: State, id: model.Id<model.Message>) {
+    if s.pins is .Some(p) && p.rows is .Some(old) {
+        let rows = old.clone()
+        rows.retain { m => m.id != id }
+        s.pins = .Some(Pins { room: p.room, rows: .Some(move rows) })
+    }
+}
+
+fn Editing.flip(mut e: Editing, file: model.Id<model.File>) {
+    if e.without.contains(file) { e.without.retain { f => f != file } } else { e.without.push(file) }
+}
+
+fn Forwarding.pick(mut f: Forwarding, room: model.Id<model.Room>) {
+    if f.to.contains(room) { f.to.retain { r => r != room } } else if f.to.len() < model.FORWARD_MOST { f.to.push(room) }
+}
+
+fn change_pins(mut s: State, change: (mut Vec<model.Message>) -> ()) {
+    if s.pins is .Some(p) && p.rows is .Some(old) {
+        let rows = old.clone()
+        change(mut rows)
+        s.pins = .Some(Pins { room: p.room, rows: .Some(move rows) })
+    }
+}
+
+const TYPING: str = "messages.typing"
+
+/// Tells the others that this person writes, not more often than they need to hear it.
+fn say_typing(mut s: State, mut c: app.base.Core) {
+    let .Some(room) = c.room else { return }
+    if draft_of(s, c).text.is_empty() || c.now_ms - s.said_ms < model.TYPING_EVERY_MS || !(c.link.phase is .Live) { return }
+    s.said_ms = c.now_ms
+    c.ask(.Message(.Typing { room }))
 }
 
 fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c: app.base.Core) {
@@ -318,20 +364,35 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 h.page(part, messages.clone(), older, newer)
                 h.new_pin = new_pin
                 c.histories.insert(room, move h)
+                if c.room == .Some(room) { arrive(mut s, room, mut c) }
             }
         }
         .Send { key, .. } => {
-            if reply is .Message(.Sent { message: m, .. }) {
-                s.outgoing.retain { o => o.key != key }
-                let h = c.histories.remove(m.room) ?? app.base.History {}
-                if !h.newer { h.put(m.clone()) }
-                c.histories.insert(m.room, move h)
+            if reply is .Message(.Sent { message: m, notice }) {
+                sent(mut s, key, m, mut c)
+                if notice is .Some(n) { c.say(c.t(match n { .LeftOut => lang.messages.LEFT_OUT, .CrowdTooOften => lang.messages.CROWD_TOO_OFTEN })) }
+            }
+            passed(mut s, key, .None, mut c)
+        }
+        .Forward { key, .. } => passed(mut s, key, .None, mut c)
+        .Edit { id, .. } => {
+            if s.edits.any({ e => e.id == id && e.busy }) { update(mut s, .StopEdit(id), mut c) }
+        }
+        .Pin { .. } => c.say(c.t(lang.messages.PINNED_DONE))
+        .Pins { room } => {
+            if reply is .Message(.Pins { messages, people }) {
+                for u in people { c.meet(u) }
+                if s.pins is .Some(p) && p.room == room { s.pins = .Some(Pins { room, rows: .Some(messages.clone()) }) }
             }
         }
-        .Edit { id, .. } => {
-            if s.editing is .Some(e) && e.id == id && e.busy {
-                s.editing = .None
-                c.fx.push(.Write)
+        .Reactors { id, emoji } => {
+            if reply is .Message(.People(people)) && s.reactors is .Some(r) && r.id == id && r.emoji == emoji {
+                let ids: Vec<model.Id<model.User>> = []
+                for u in people {
+                    c.meet(u)
+                    ids.push(u.id)
+                }
+                s.reactors = .Some(Reactors { id, emoji: emoji.clone(), people: .Some(move ids) })
             }
         }
         _ => {}
@@ -342,30 +403,37 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
     match cmd {
         .Read { room, part } => {
             s.loading.retain { l => l != (room, side_of(part)) }
-            if c.room == .Some(room) && side_of(part) is .Newest { s.failed = .Some(r.clone()) } else { c.say(lang.refusal(c.language, r)) }
-        }
-        .Send { key, .. } => for o in mut s.outgoing { if o.key == key { o.failed = .Some(r.clone()) } }
-        .Edit { id, .. } => {
-            if s.editing is .Some(e) && e.id == id { s.editing = .Some(Editing { id, text: e.text.clone(), wrong: .Some(r.clone()) }) } else { c.say(lang.refusal(c.language, r)) }
-        }
-        // Somebody else was faster, or an answer got lost: it is gone, as asked.
-        .Delete { .. } => { if !(r is .Missing) { c.say(lang.refusal(c.language, r)) } }
-        .Typing { .. } => {}
-        _ => c.say(lang.refusal(c.language, r))
-    }
-}
-
-fn uploaded(mut s: State, file: str, status: i64, body: str, c: app.base.Core) {
-    let made: Option<model.File> = if status / 100 == 2 { (try std.json.decode<model.File>(body)).ok() } else { .None }
-    let why: Option<str> = if made.is_some() { .None } else if status == 0 { .Some(c.t(lang.messages.UPLOAD_FAILED)) } else {
-        .Some(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.messages.UPLOAD_FAILED) })
-    }
-    s.drafts.for_each_mut { _, mut d =>
-        for f in mut d.files {
-            if f.from.file == file {
-                f.made = made.clone()
-                f.failed = why.clone()
+            if c.room != .Some(room) { return }
+            match part {
+                .Around(_) => {
+                    s.goal = .None
+                    c.say(c.t(lang.messages.GONE))
+                }
+                .Newest => s.failed = .Some(r.clone())
+                .Before(_) => s.stuck = .Some((.Older, r.clone()))
+                .After(_) => s.stuck = .Some((.Newer, r.clone()))
             }
         }
+        .Send { key, .. } => {
+            not_sent(mut s, key, r, mut c)
+            passed(mut s, key, .Some(r.clone()), mut c)
+        }
+        .Forward { key, .. } => passed(mut s, key, .Some(r.clone()), mut c)
+        .Edit { id, .. } => {
+            let open = false
+            for e in mut s.edits {
+                if e.id == id {
+                    e.busy = false
+                    e.wrong = .Some(r.clone())
+                    open = true
+                }
+            }
+            if !open { c.say(c.why(r)) }
+        }
+        .Pins { room } => s.pins = .Some(Pins { room, failed: .Some(r.clone()) })
+        // Somebody else was faster, or an answer got lost: it is gone, as asked.
+        .Delete { .. } | .Unreact { .. } | .Unpin { .. } => { if !(r is .Missing) { c.say(c.why(r)) } }
+        .Typing { .. } => {}
+        _ => c.say(c.why(r))
     }
 }

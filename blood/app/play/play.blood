@@ -129,6 +129,9 @@ pub fn Play.submit(mut p: Play, label: str) {
     p.at(id, .Submit, "")
 }
 
+/// What stands in a field.
+pub fn Play.field(p: Play, label: str) -> str { match p.app.screen.root.at(p.control(label)) { .Some(n) => n.text.clone(), .None => "" } }
+
 /// The help or the error under a field.
 pub fn Play.hint(p: Play, label: str) -> str {
     match p.app.screen.root.at(p.control(label)) { .Some(n) => n.hint.clone(), .None => "" }
@@ -139,6 +142,13 @@ pub fn Play.context(mut p: Play, text: str) {
     let id = article(p.app.screen.root, text)
     assert id != 0
     p.at(id, .Context, "")
+}
+
+/// Sends a key to the message that says `text`.
+pub fn Play.key_on(mut p: Play, text: str, key: str) {
+    let id = article(p.app.screen.root, text)
+    assert id != 0
+    p.at(id, .Key, key)
 }
 
 /// The message that says `text`, or 0.
