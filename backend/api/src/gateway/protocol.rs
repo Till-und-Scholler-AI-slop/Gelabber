@@ -13,7 +13,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::auth::user::ProfileSummary;
-use crate::i18n::Locale;
+use crate::i18n::{Locale, TimeFormat};
 use crate::operator::messages::Arrived;
 use crate::operator::report_notices::ReportNotice;
 use crate::typing_style::TypingStyle;
@@ -919,6 +919,10 @@ pub enum ServerFrame {
     /// socket of the account switches. Only to that account's own sockets.
     #[serde(rename = "lc")]
     Locale { l: Locale },
+    /// The account's time format changed on some device (GEL-260): every
+    /// socket of the account switches. Only to that account's own sockets.
+    #[serde(rename = "tf")]
+    TimeFormat { f: TimeFormat },
     /// The account's manual presence (#590) changed on some device or ran
     /// out: `m` the mode, `u` when it ends (none: until changed). Only to
     /// that account's own sockets, which show it instead of what others see.
@@ -1824,6 +1828,8 @@ pub enum UserFrame {
     Read { d: Vec<ReadSync> },
     #[serde(rename = "lc")]
     Locale { l: Locale },
+    #[serde(rename = "tf")]
+    TimeFormat { f: TimeFormat },
     #[serde(rename = "pm")]
     PresenceMode {
         m: PresenceMode,
@@ -1948,6 +1954,7 @@ impl UserFrame {
             UserFrame::NotificationSettings => ServerFrame::NotificationSettings,
             UserFrame::Read { d } => ServerFrame::Read { d },
             UserFrame::Locale { l } => ServerFrame::Locale { l },
+            UserFrame::TimeFormat { f } => ServerFrame::TimeFormat { f },
             UserFrame::PresenceMode { m, u } => ServerFrame::PresenceMode { m, u },
             UserFrame::Joined { s } => ServerFrame::Joined { s },
             UserFrame::RulesAccepted { s } => ServerFrame::RulesAccepted { s },

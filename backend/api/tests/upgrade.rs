@@ -762,6 +762,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(me["username"], "ada", "{me}");
     assert_eq!(me["username_chosen"], true, "{me}");
     assert_eq!(me["locale"], "en", "{me}");
+    assert_eq!(me["time_format"], "auto", "{me}");
     assert_eq!(me["pronouns"], "sie/ihr", "{me}");
     assert_eq!(me["accent_color"], "#336699", "{me}");
     assert_eq!(me["bio"], "Baut Möbel", "{me}");

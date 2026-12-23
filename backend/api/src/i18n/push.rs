@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, Utc};
 
-use super::Locale;
+use super::{Locale, TimeFormat};
 use crate::gateway::protocol::EventNews;
 
 /// Title of a hidden notification (#268): who wrote, nothing else.
@@ -327,11 +327,13 @@ pub fn unknown_channel(locale: Locale) -> &'static str {
     }
 }
 
-/// A time written in a message (GEL-338).
-pub fn time(locale: Locale, at: DateTime<Utc>) -> String {
-    let format = match locale {
-        Locale::De => "%d.%m.%Y, %H:%M UTC",
-        Locale::En => "%d/%m/%Y, %H:%M UTC",
+/// A time written in a message (GEL-338), on the reader's clock (GEL-260).
+pub fn time(locale: Locale, clock: TimeFormat, at: DateTime<Utc>) -> String {
+    let format = match (locale, clock) {
+        (Locale::De, TimeFormat::H12) => "%d.%m.%Y, %-I:%M %p UTC",
+        (Locale::De, _) => "%d.%m.%Y, %H:%M UTC",
+        (Locale::En, TimeFormat::H12) => "%d/%m/%Y, %-I:%M %P UTC",
+        (Locale::En, _) => "%d/%m/%Y, %H:%M UTC",
     };
     at.format(format).to_string()
 }

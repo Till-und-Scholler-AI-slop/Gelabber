@@ -81,7 +81,7 @@ use zip::write::SimpleFileOptions;
 use crate::attachments::voice::{Voice, VoiceColumns};
 use crate::avatars::{self, ImageKind};
 use crate::error::ApiError;
-use crate::i18n::{self, Locale};
+use crate::i18n::{self, Locale, TimeFormat};
 use crate::mail::Mail;
 use crate::servers;
 use crate::state::{AppState, Worker};
@@ -569,6 +569,7 @@ struct AccountRow {
     card_friends_only: bool,
     operator_badge: Option<bool>,
     locale: Locale,
+    time_format: TimeFormat,
     avatar_url: Option<String>,
     banner_url: Option<String>,
     presence_mode: String,
@@ -871,7 +872,7 @@ impl Archive {
                         message_requests, friend_requests_from, card_friends_only, \
                         (SELECT profile_badge FROM operator_preferences p \
                          WHERE p.user_id = u.id) AS operator_badge, \
-                        locale, avatar_url, banner_url, presence_mode, presence_mode_until \
+                        locale, time_format, avatar_url, banner_url, presence_mode, presence_mode_until \
                  FROM users u WHERE id = $1"
             ))
             .bind(user_id)
@@ -1057,6 +1058,7 @@ impl Archive {
                 "operator_badge": row.operator_badge,
                 "typing_style": row.typing_style,
                 "locale": row.locale,
+                "time_format": row.time_format,
                 // The manual presence (#590) as set, end included.
                 "presence_mode": row.presence_mode,
                 "presence_mode_until": row.presence_mode_until,

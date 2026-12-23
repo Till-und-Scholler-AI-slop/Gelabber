@@ -416,6 +416,15 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // The clock she reads times on, too (GEL-260).
+    let res = ada
+        .send(
+            Method::PUT,
+            "/api/me/locale",
+            Some(json!({ "time_format": "h23" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     // Whom Ada blocks goes with the account (#565). Blocking ends a
     // friendship, so the block goes to someone else than Bob.
     let cleo = signed_up(&state, "cleo@example.com", "Cleo").await;
@@ -495,6 +504,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         "{account}"
     );
     assert_eq!(account["locale"], "de");
+    assert_eq!(account["time_format"], "h23");
     assert_eq!(account["live_notices"], true);
     assert_eq!(account["message_requests"], false, "{account}");
     assert_eq!(account["friend_requests_from"], "code", "{account}");
