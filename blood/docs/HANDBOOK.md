@@ -274,6 +274,11 @@ w.tell(.Room(room), .Message(.New { ... }))                                    /
   `Joined`, `Left`, `Room`, `RoomGone`, `Board`, `Arrived`, `Member`, `Departed`, `Holds`. `w.laws` goes up when rights may have changed. What only you need, read from your table.
 - **Slow work** (`jobs.Job`): answer `.Later(job)`. Then the same command runs again from its first line with `w.job_done()`
   filled, because the world may have changed. `.ChangePassword` in `srv/accounts/accounts.blood` shows it.
+- **How often:** `w.limit("report", "${who.user.n}", Rate { most: 5, per_ms: HOUR_MS })?` counts and refuses with the wait. Before somebody
+  is signed in, count by `srv.live.network_of(r.from)`. `srv/live/limits.blood`.
+- **Mail:** `w.mail(.Person(id), letter)?` with a `lang.Letter`; it goes out in the person's language once the command is kept, and again
+  after a failure. A test sets `Settings.mail` to `.Folder` and reads the files, or reads the table `mails`.
+- **The internet:** a job `.Ask(jobs.Fetch { … })` asks another server. In tests nobody answers (`jobs.Alone`).
 - **Migrations:** append a step to `tables().steps`. Never change one that is on the branch.
 - **SQL:** `UPDATE` and `DELETE` by primary key only; `store.ids` finds the rows first. Otherwise they read the whole table.
 - **Tests:** `srv.live.Stage` has a server with an owner, a member and a stranger. `ask` and `s.heard(who)` in

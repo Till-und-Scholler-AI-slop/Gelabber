@@ -21,6 +21,11 @@ pub struct User {
 @derive(Copy, Eq, Show, std.Json)
 pub enum Language { German, English }
 
+/// As browsers and the database write it.
+pub fn Language.code(l: Language) -> str { match l { .German => "de", .English => "en" } }
+/// Also takes `en-GB`. Everything else is German.
+pub fn Language.read(code: str) -> Language { if code.starts_with("en") { .English } else { .German } }
+
 /// Body of `POST /api/register`. Signing in and up are plain HTTP, because they set the cookie.
 @derive(Eq, Show, std.Json)
 pub struct Account.Register { email: str, password: str, name: str, username: str, language: Language = .German }
