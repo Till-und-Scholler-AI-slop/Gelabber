@@ -9,7 +9,7 @@ use gelabber_i18n::shell;
 use uuid::Uuid;
 
 use super::folders::{self, Row};
-use super::{LIST_PAD, ROW, TILE, tile_at};
+use super::{Grid, TILE};
 use crate::screens::shell::arranging;
 use crate::theme::{Theme, corner};
 
@@ -157,14 +157,15 @@ pub(super) fn drag(
     response: &Response,
     id: Uuid,
     rows: &[Row],
+    grid: Grid,
     list: Rect,
     top: f32,
 ) -> Option<Drop> {
     let pointer = ui.ctx().pointer_latest_pos();
-    let first = top + LIST_PAD - (ROW - TILE) / 2.0;
+    let first = top + grid.top(0);
     let drop = |at: Pos2| {
         list.contains(at)
-            .then(|| drop_at(rows, id, (at.y - first) / ROW))
+            .then(|| drop_at(rows, id, (at.y - first) / grid.height()))
     };
     if response.dragged_by(egui::PointerButton::Primary)
         && let Some(at) = pointer
@@ -195,7 +196,14 @@ pub(super) fn drag(
 /// Where the carried tile would go, as a line in the gap or a ring around
 /// the tile that takes it in, and the list's scroll while it is held at the
 /// list's edge.
-pub(super) fn mark(ui: &Ui, theme: &Theme, layout: &RailLayout, list: Rect, area: Rect) {
+pub(super) fn mark(
+    ui: &Ui,
+    theme: &Theme,
+    layout: &RailLayout,
+    grid: Grid,
+    list: Rect,
+    area: Rect,
+) {
     let Some(Drag { id, drop, .. }) = ui.data(|d| d.get_temp(drag_id())) else {
         return;
     };
@@ -204,7 +212,7 @@ pub(super) fn mark(ui: &Ui, theme: &Theme, layout: &RailLayout, list: Rect, area
         let accent = theme.c.accent;
         match drop {
             Drop::Gap { row, place } => {
-                let y = area.top() + LIST_PAD - (ROW - TILE) / 2.0 + ROW * row as f32;
+                let y = area.top() + grid.top(row);
                 // Wider than the tile, whose carried copy lies over it; in a
                 // folder within its panel.
                 let width = TILE + if place.folder.is_some() { 0.0 } else { 16.0 };
@@ -223,7 +231,7 @@ pub(super) fn mark(ui: &Ui, theme: &Theme, layout: &RailLayout, list: Rect, area
                     _ => theme.radius.lg * 2.2,
                 };
                 ui.painter().rect_stroke(
-                    tile_at(area, row).expand(2.0),
+                    grid.tile(area, row).expand(2.0),
                     corner(radius + 2.0),
                     egui::Stroke::new(3.0, accent),
                     egui::StrokeKind::Outside,

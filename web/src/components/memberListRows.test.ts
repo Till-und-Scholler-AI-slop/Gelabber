@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
+import { LIST_SIZES } from "../interface/density.ts";
 import type { ServerRole } from "../servers/types.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import {
@@ -168,7 +169,10 @@ describe("member list rows", () => {
       group("o", "a"),
       group("x", "b"),
     ]);
-    expect(memberRowEstimate(first)).toBeLessThan(memberRowEstimate(second));
-    expect(memberRowEstimate(undefined)).toBe(0);
+    const { comfortable } = LIST_SIZES;
+    expect(memberRowEstimate(first, comfortable)).toBeLessThan(
+      memberRowEstimate(second, comfortable),
+    );
+    expect(memberRowEstimate(undefined, comfortable)).toBe(0);
   });
 });

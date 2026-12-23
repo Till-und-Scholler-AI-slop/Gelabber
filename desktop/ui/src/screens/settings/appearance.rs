@@ -1,6 +1,6 @@
 //! "Darstellung" (pages/AppearanceSettings.tsx): the account's language,
 //! light, dark or system, text size, how messages stand and their own text
-//! size, compact voice rooms, reduced motion, the DM list's message preview
+//! size, density, reduced motion, the DM list's message preview
 //! and the app icon.
 
 use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -9,7 +9,7 @@ use gelabber_i18n::{Locale, Text, common, language, settings as texts};
 
 use super::Section;
 use super::controls::{self, Scope, Status};
-use super::prefs::{self, MessageDisplay, MessageScale, Motion, UiScale};
+use super::prefs::{self, Density, MessageDisplay, MessageScale, Motion, UiScale};
 use super::themes::{self, preset};
 use crate::app::AppCtx;
 use crate::app_icon::{self, AppIcon};
@@ -435,14 +435,16 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             p.message_scale = MessageScale::parse(&key);
         }
     });
-    controls::switch_row(
-        ui,
-        "compact-rooms",
-        texts::appearance_compact_rooms(),
-        Some(texts::appearance_compact_rooms_hint()),
-        &mut p.compact_rooms,
-        false,
-    );
+    let name = texts::appearance_density();
+    let hint = texts::appearance_density_hint();
+    stacked_row(ui, "density-hint", name, hint, |ui| {
+        let labels = Density::ALL.map(Density::label);
+        let chosen = Density::ALL.iter().position(|d| *d == p.density);
+        if let Some(i) = controls::chips_wrapped(ui, "density", &labels, chosen.unwrap_or(1), 32.0)
+        {
+            p.density = Density::ALL[i];
+        }
+    });
     controls::switch_row(
         ui,
         "participant-names",
@@ -1042,7 +1044,7 @@ mod tab_tests {
                 "Textgröße",
                 "Nachrichtenanzeige",
                 "Textgröße der Nachrichten",
-                "Kompakte Sprachkanäle",
+                "Komfortabel",
                 "Teilnehmernamen immer anzeigen",
                 "Bewegung reduzieren",
                 "Nachrichtenvorschau in der DM-Liste",

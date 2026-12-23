@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
   chosen: "compact",
+  density: "comfortable",
   motion: "system",
   messageDisplay: "cozy",
   /** Null draws the chosen text size. */
@@ -30,6 +31,7 @@ vi.mock("../interface/preferences.ts", async (actual) => {
     useInterfacePreferences: () => ({
       ...module.parsePreferences({
         uiScale: fixture.chosen,
+        density: fixture.density,
         motion: fixture.motion,
         messageDisplay: fixture.messageDisplay,
       }),
@@ -133,6 +135,33 @@ describe("appearance settings", () => {
       ">112,5 %<",
       ">125 %<",
     ]);
+  });
+
+  it.each([
+    ["compact", "Kompakt"],
+    ["comfortable", "Komfortabel"],
+    ["spacious", "Geräumig"],
+  ])("offers three densities, %s chosen (GEL-236)", (density, name) => {
+    fixture.density = density;
+    try {
+      const html = renderToStaticMarkup(<AppearanceSettings />);
+      const group = html.match(
+        /<div role="radiogroup" aria-label="Dichte"[^>]*>(.*?)<\/div>/,
+      );
+      const steps = [
+        ...(group?.[1] ?? "").matchAll(
+          /aria-checked="(true|false)"[^>]*>([^<]*)</g,
+        ),
+      ].map(([, checked, label]) => [label, checked === "true"]);
+      expect(steps).toEqual(
+        ["Kompakt", "Komfortabel", "Geräumig"].map((step) => [
+          step,
+          step === name,
+        ]),
+      );
+    } finally {
+      fixture.density = "comfortable";
+    }
   });
 
   it("names the Gelabber presets in the interface language", () => {

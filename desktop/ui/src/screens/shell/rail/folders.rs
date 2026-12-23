@@ -2,12 +2,12 @@
 //! components/RailFolder.tsx): the rows the rail shows, a folder's tile,
 //! and the panel behind an open folder's servers.
 
-use egui::{Id, Rect, Response, Ui, Vec2, pos2};
+use egui::{Id, Rangef, Rect, Response, Ui, Vec2};
 use gelabber_client::{Badge, RailFolder, RailItem, RailLayout};
 use gelabber_i18n::{intl, shell};
 use uuid::Uuid;
 
-use super::{ROW, Server};
+use super::Server;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::initials::tile_initials;
@@ -109,18 +109,12 @@ pub(in crate::screens::shell) fn label(look: &RailFolder, names: &[&str]) -> Str
     }
 }
 
-/// The panel behind the open folder's tile and those of its `servers`,
-/// from the row's upper edge on.
-pub(super) fn panel(ui: &Ui, theme: &Theme, look: &RailFolder, servers: usize, row: Rect) {
+/// The panel behind the open folder's tile and those of its servers, on the
+/// rail `x` wide.
+pub(super) fn panel(ui: &Ui, theme: &Theme, look: &RailFolder, x: Rangef, y: Rangef) {
     let c = theme.c;
-    let rect = Rect::from_min_max(
-        pos2(row.left() + 6.0, row.top() + 4.0),
-        // Up to the rail's border.
-        pos2(
-            row.right() - 1.0 - 6.0,
-            row.top() + ROW * (servers + 1) as f32 - 4.0,
-        ),
-    );
+    // Up to the rail's border.
+    let rect = Rect::from_x_y_ranges(x.min + 6.0..=x.max - 1.0 - 6.0, y);
     let color = look.role_color().and_then(role_color).unwrap_or(c.muted);
     ui.painter().rect_filled(
         rect,

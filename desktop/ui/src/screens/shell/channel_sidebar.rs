@@ -28,6 +28,7 @@ use crate::icons::{self, Icon};
 use crate::images::ImageState;
 use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
+use crate::theme::layout::ListSizes;
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{AvatarFrame, Button, Popover, hairline_h, mention_badge, tooltip};
 
@@ -66,12 +67,12 @@ impl Seat {
 }
 
 impl Row {
-    fn slot(&self) -> f32 {
+    fn slot(&self, sizes: ListSizes) -> f32 {
         match self {
-            Row::Pinned | Row::Section | Row::Category(..) => 34.0,
+            Row::Pinned | Row::Section | Row::Category(..) => sizes.row,
             Row::Divider => 13.0,
-            Row::Empty | Row::Crowd(_) | Row::Person(_) => 28.0,
-            Row::Channel(_) => 36.0,
+            Row::Empty | Row::Crowd(_) | Row::Person(_) => sizes.person,
+            Row::Channel(_) => sizes.row + sizes.row_gap,
             Row::Status(..) => 22.0,
         }
     }
@@ -337,10 +338,11 @@ pub fn show(
         );
     }
 
+    let sizes = crate::screens::settings::prefs::list_sizes(ui.ctx());
     // "Übersicht".
     let link = Rect::from_min_size(
         pos2(rect.left() + 8.0, rect.top() + 62.0),
-        Vec2::new(rect.width() - 1.0 - 16.0, 34.0),
+        Vec2::new(rect.width() - 1.0 - 16.0, sizes.row),
     );
     let response = common::click(ui, link, Id::unique(("overview-link", server)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, shell::overview()));
@@ -372,7 +374,7 @@ pub fn show(
     }
 
     show_new(ui.ctx(), app, &detail);
-    // The list: rows from y 98, padding 0 8 12.
+    // The list: rows from 2px under the link, padding 0 8 12.
     let personal = Personal::of(ui.ctx(), app, &detail);
     let (rows, pins) = build_rows(ui.ctx(), app, &detail, &personal, channel);
     let list = Rect::from_min_max(
@@ -424,7 +426,7 @@ pub fn show(
         }
         return;
     }
-    let content_h: f32 = rows.iter().map(Row::slot).sum::<f32>() + 12.0;
+    let content_h: f32 = rows.iter().map(|row| row.slot(sizes)).sum::<f32>() + 12.0;
     let now = chrono::Utc::now();
     // Who may join gets into a voice channel from its row (GEL-167).
     let can_join = session::can_join(app, server);
@@ -492,14 +494,14 @@ pub fn show(
         rows.iter()
             .filter_map(|row| {
                 let top = y;
-                y += row.slot();
+                y += row.slot(sizes);
                 let Row::Channel(ch) = row else { return None };
                 let badge = s.channel_badge(ch.id, now);
                 (badge.count > 0 || badge.dot).then_some(UnreadRow {
                     id: ch.id,
                     mention: badge.count > 0,
                     top,
-                    bottom: top + 34.0,
+                    bottom: top + sizes.row,
                 })
             })
             .collect()
@@ -514,7 +516,7 @@ pub fn show(
     let view = channel_moves::View {
         server: &detail,
         personal: &personal,
-        slots: channel_moves::slots(&rows, |row| (row.kind(), row.slot())),
+        slots: channel_moves::slots(&rows, |row| (row.kind(), row.slot(sizes))),
         pins,
     };
     let carried = channel_moves::carried(ui, personal.account, &detail);
@@ -534,8 +536,8 @@ pub fn show(
             let left = area.left() + 8.0;
             let right = area.right() - 8.0;
             for (index, row) in rows.iter().enumerate() {
-                let slot = Rect::from_min_max(pos2(left, y), pos2(right, y + row.slot()));
-                y += row.slot();
+                let slot = Rect::from_min_max(pos2(left, y), pos2(right, y + row.slot(sizes)));
+                y += row.slot(sizes);
                 let at = nav_of[index];
                 let stop = at.and_then(|r| roved.stop.filter(|(s, _)| *s == r).map(|(_, i)| i));
                 let within = at.is_some_and(|r| roved.has_focus_within(r));
@@ -619,7 +621,8 @@ pub fn show(
                         paint_mid(ui.painter(), &block, slot.left() + 8.0, slot.center().y);
                     }
                     Row::Channel(ch) => {
-                        let row_rect = Rect::from_min_size(slot.min, Vec2::new(slot.width(), 34.0));
+                        let size = Vec2::new(slot.width(), sizes.row);
+                        let row_rect = Rect::from_min_size(slot.min, size);
                         let draft = drafts.contains(&ch.id) && channel != Some(ch.id);
                         channel_row(
                             ui,
@@ -1238,8 +1241,11 @@ fn channel_row(
     let actions = shown.then(|| {
         let count = (1 + usize::from(can_manage) + usize::from(join)) as f32;
         Rect::from_min_max(
-            pos2(row.right() - 3.0 - 6.0 - 26.0 * count, row.top() + 4.0),
-            pos2(row.right() - 3.0, row.top() + 30.0),
+            pos2(
+                row.right() - 3.0 - 6.0 - 26.0 * count,
+                row.center().y - 13.0,
+            ),
+            pos2(row.right() - 3.0, row.center().y + 13.0),
         )
     });
     // Two marks at most after the name (design review F25): the others are

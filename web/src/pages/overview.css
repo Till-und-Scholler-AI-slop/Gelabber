@@ -984,14 +984,14 @@
   opacity: 0.55;
   cursor: wait;
 }
-html[data-compact-rooms="true"] .voice-room {
+html[data-density="compact"] .voice-room {
   padding-block: 16px;
 }
-html[data-compact-rooms="true"] .voice-room-avatar {
+html[data-density="compact"] .voice-room-avatar {
   width: 64px;
   height: 64px;
 }
-html[data-compact-rooms="true"] .voice-room-participants {
+html[data-density="compact"] .voice-room-participants {
   gap: 12px;
   margin-block: 16px;
 }

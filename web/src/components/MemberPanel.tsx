@@ -2,7 +2,14 @@
 // The list is virtual (#613): only the rows in view are in the page, so a
 // server with thousands of members online stays light.
 import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useSession } from "../auth/session.ts";
@@ -13,6 +20,7 @@ import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { servers as serversCatalog } from "../i18n/catalogs/servers.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
+import { useListSizes } from "../interface/density.ts";
 import { accessOf, membersWhoSee, roleListSummary } from "../servers/roles.ts";
 import { useActiveTimeout } from "../servers/timeout.ts";
 import type { Channel, Member, ServerDetail } from "../servers/types.ts";
@@ -251,6 +259,7 @@ function MemberList({
   const t = useT(membersCatalog);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => memberListRows(groups), [groups]);
+  const sizes = useListSizes();
   const memberCount = groups.reduce(
     (total, group) => total + group.members.length,
     0,
@@ -260,18 +269,21 @@ function MemberList({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => memberRowEstimate(rows[index]),
+    estimateSize: (index) => memberRowEstimate(rows[index], sizes),
     getItemKey: (index) => rows[index]?.key ?? index,
     // A hidden list (the drawer closed, or still closed on the first render
     // on a wide screen) measures every row as 0. That size would stay
     // cached, and the list would jump once it shows: keep the guess.
     measureElement: (element, entry, instance) =>
       measureElement(element, entry, instance) ||
-      memberRowEstimate(rows[instance.indexFromElement(element)]),
+      memberRowEstimate(rows[instance.indexFromElement(element)], sizes),
     overscan: 10,
     // The first rows render before the list is measured.
     initialRect: { width: 0, height: 600 },
   });
+  // Rows out of view keep the height of the previous density. Before the
+  // paint: the rows in view report their new height right after it.
+  useLayoutEffect(() => virtualizer.measure(), [sizes, virtualizer]);
   const items = virtualizer.getVirtualItems();
   // The list is one Tab stop; ↑ and ↓ move between the members. The key
   // hint is read once, on the first member, not on every row.

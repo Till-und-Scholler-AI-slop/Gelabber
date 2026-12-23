@@ -90,12 +90,17 @@ export function messageScaleFactor(scale: MessageScale): number {
   return MESSAGE_SCALES.find((step) => step.key === scale)?.factor ?? 1;
 }
 
+/** How tight the server rail, the channel list and the member list are drawn
+ * (GEL-236), tightest first. `compact` tightens the voice channel view too. */
+export const DENSITIES = ["compact", "comfortable", "spacious"] as const;
+export type Density = (typeof DENSITIES)[number];
+
 type Preferences = {
   /** The logo on the start screen and the sign-in pages (GEL-214). */
   appIcon: AppIcon;
-  compactRooms: boolean;
   /** What a double tap on a message reacts with (GEL-100). */
   defaultReaction: string;
+  density: Density;
   /** The DM list shows the start of each conversation's last message
    *  (GEL-279). */
   dmPreview: boolean;
@@ -114,8 +119,8 @@ type Preferences = {
 };
 const defaults: Preferences = {
   appIcon: "amber",
-  compactRooms: false,
   defaultReaction: "👍",
+  density: "comfortable",
   dmPreview: true,
   emoticons: false,
   messageDisplay: "cozy",
@@ -157,6 +162,16 @@ function savedMotion(saved: object): MotionChoice {
     : defaults.motion;
 }
 
+/** The stored choice. Up to v0.30 it was the switch `compactRooms`, for the
+ * voice channel view only. */
+function savedDensity(saved: object): Density {
+  if ("density" in saved)
+    return DENSITIES.find((step) => step === saved.density) ?? defaults.density;
+  return "compactRooms" in saved && saved.compactRooms === true
+    ? "compact"
+    : defaults.density;
+}
+
 export function parsePreferences(saved: unknown): Preferences {
   if (!saved || typeof saved !== "object") return defaults;
   return {
@@ -164,13 +179,13 @@ export function parsePreferences(saved: unknown): Preferences {
       "appIcon" in saved && isAppIcon(saved.appIcon)
         ? saved.appIcon
         : defaults.appIcon,
-    compactRooms: "compactRooms" in saved && saved.compactRooms === true,
     defaultReaction:
       "defaultReaction" in saved &&
       typeof saved.defaultReaction === "string" &&
       saved.defaultReaction
         ? saved.defaultReaction
         : defaults.defaultReaction,
+    density: savedDensity(saved),
     dmPreview: !("dmPreview" in saved && saved.dmPreview === false),
     emoticons: "emoticons" in saved && saved.emoticons === true,
     messageDisplay:
@@ -214,8 +229,8 @@ export const useInterfacePreferences = create<
     set((current) => {
       const value = {
         appIcon: next.appIcon ?? current.appIcon,
-        compactRooms: next.compactRooms ?? current.compactRooms,
         defaultReaction: next.defaultReaction ?? current.defaultReaction,
+        density: next.density ?? current.density,
         dmPreview: next.dmPreview ?? current.dmPreview,
         emoticons: next.emoticons ?? current.emoticons,
         messageDisplay: next.messageDisplay ?? current.messageDisplay,

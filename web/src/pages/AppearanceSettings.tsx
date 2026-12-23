@@ -3,6 +3,7 @@ import { useEffect } from "react";
 
 import { SettingsGroup } from "../components/SettingsGroup.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select } from "../components/ui/Select.tsx";
@@ -18,6 +19,7 @@ import { useDrawnScale } from "../interface/drawnScale.ts";
 import {
   APP_ICONS,
   isAppIcon,
+  DENSITIES,
   isMessageDisplay,
   isMessageScale,
   isMotionChoice,
@@ -134,7 +136,7 @@ function LanguageSettings() {
 }
 
 /** Settings area "Darstellung": light or dark, text size, how messages are
- * laid out and their own text size, room density, the DM list's message
+ * laid out and their own text size, density, the DM list's message
  * preview, smaller uploads. */
 export function AppearanceSettings() {
   const t = useT(settings);
@@ -303,15 +305,21 @@ export function AppearanceSettings() {
             ))}
           </Select>
         </div>
-        <Switch
-          className="settings-row"
-          label={t("appearance.compactRooms")}
-          description={t("appearance.compactRoomsHint")}
-          checked={preferences.compactRooms}
-          onChange={(event) =>
-            preferences.patch({ compactRooms: event.target.checked })
-          }
-        />
+        <div className="settings-row settings-row--stacked">
+          <span className="ui-choice-text">
+            {t("appearance.density")}
+            <small>{t("appearance.densityHint")}</small>
+          </span>
+          <ChipGroup
+            label={t("appearance.density")}
+            options={DENSITIES.map((step) => ({
+              value: step,
+              label: t(`appearance.density.${step}`),
+            }))}
+            value={preferences.density}
+            onChange={(density) => preferences.patch({ density })}
+          />
+        </div>
         <Switch
           className="settings-row"
           label={t("appearance.participantNames")}

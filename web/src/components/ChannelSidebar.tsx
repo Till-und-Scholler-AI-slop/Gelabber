@@ -1,6 +1,7 @@
 import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { useBadge, useBadges } from "../messages/useBadge.ts";
 import { unreadKind } from "../messages/notifyLevel.ts";
+import { useListSizes, type ListSizes } from "../interface/density.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { unreadEdges, type EdgeHint } from "./unreadEdges.ts";
 import { openNotificationSettings } from "./notificationTarget.ts";
@@ -21,6 +22,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -178,15 +180,20 @@ import { memberPicture } from "../people/displayName.ts";
 // their content to match under the same media query.
 const TOUCH_ROWS = "(pointer: coarse)";
 
-function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
-  if (row?.kind === "section") return 34;
-  if (row?.kind === "category") return touch ? 44 : 34;
+function sidebarRowHeight(
+  row: SidebarRow | undefined,
+  sizes: ListSizes,
+  touch: boolean,
+): number {
+  const target = (px: number) => (touch ? Math.max(44, px) : px);
+  if (row?.kind === "section") return sizes.row;
+  if (row?.kind === "category") return target(sizes.row);
   if (row?.kind === "participant" || row?.kind === "crowd")
-    return touch ? 40 : 28;
-  if (row?.kind === "empty") return 28;
+    return target(sizes.person);
+  if (row?.kind === "empty") return sizes.person;
   if (row?.kind === "status") return 22;
   if (row?.kind === "divider") return 13;
-  return touch ? 46 : 36;
+  return target(sizes.row) + sizes.rowGap;
 }
 
 /**
@@ -717,6 +724,7 @@ export function ChannelList({
   const badges = useBadges();
   const reducedMotion = useReducedMotion();
   const touch = useMediaQuery(TOUCH_ROWS);
+  const sizes = useListSizes();
   const rowsRef = useRef<HTMLDivElement>(null);
   const { unseen } = usePersonalRows(server, activeChannelId);
   const order = useChannelMoves({
@@ -737,7 +745,7 @@ export function ChannelList({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => sidebarRowHeight(rows[index], touch),
+    estimateSize: (index) => sidebarRowHeight(rows[index], sizes, touch),
     getItemKey: (index) => rows[index]?.key ?? index,
     overscan: 10,
     // The first rows render before the list is measured.
@@ -750,7 +758,7 @@ export function ChannelList({
     },
   });
   // Cached row positions still use the previous pitch.
-  useEffect(() => virtualizer.measure(), [touch, virtualizer]);
+  useLayoutEffect(() => virtualizer.measure(), [touch, sizes, virtualizer]);
   const scrollToRow = (index: number) =>
     virtualizer.scrollToIndex(index, {
       align: "center",
