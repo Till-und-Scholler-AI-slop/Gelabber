@@ -126,6 +126,19 @@ priv fn admit(mut w: srv.live.World, user: model.Id<model.User>, server: model.I
         if r.state == OPEN { tell_settled(mut w, r) }
         w.tell(.User(user), .Join(.Withdrawn(r.id)))
     }
+    greet(mut w, user, server)?
+}
+
+/// Lines about newcomers in one minute. A crowd that comes in at once would push the conversation away.
+const GREETED_MOST: u64 = 10
+
+/// Says in the channel for it that somebody joined, once a day for the same person.
+priv fn greet(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(c) = w.servers.get_view(server) else { return }
+    let .Some(room) = c.server.greet else { return }
+    if w.is_limited("greeted", "${server.n} ${user.n}", srv.live.Rate { most: 1, per_ms: 24 * 3_600_000 }) { return }
+    if w.is_limited("greetings", "${server.n}", srv.live.Rate { most: GREETED_MOST, per_ms: srv.live.MINUTE_MS }) { return }
+    let _ = srv.post.note(mut w, user, room, .Joined)?
 }
 
 priv fn requests_of(user: model.Id<model.User>, server: model.Id<model.Server>) -> Vec<JoinRow> needs { sql.Db } fails { sql.Error } {

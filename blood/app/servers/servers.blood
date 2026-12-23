@@ -31,10 +31,13 @@ pub struct State {
     asking: Asking = Asking {}
     desk: Desk = Desk {}
     finding: Finding = Finding {}
+    home: Overview = Overview {}
     giving: Giving = Giving {}
     into: Coming = Coming {}
     /// Just made or joined, and shown as soon as it arrives.
     coming: Option<model.Id<model.Server>> = .None
+    /// The one that is coming was just made by this person.
+    fresh: bool = false
 }
 
 @derive(Eq, Show)
@@ -61,11 +64,12 @@ pub enum Msg {
     Edit(EditMsg)
     Ask(AskMsg)
     Find(FindMsg)
+    Home(HomeMsg)
     Invite(InviteMsg)
 }
 
 impl view.Typed for Msg {
-    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), other => other } }
+    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -106,6 +110,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Edit(x) => on_edit(mut s, move x, mut c)
         .Ask(x) => on_ask(mut s, move x, mut c)
         .Find(x) => on_find(mut s, move x, mut c)
+        .Home(x) => on_home(mut s, move x, mut c)
         .Leave => { if c.server is .Some(server) && !s.busy {
             s.busy = true
             c.ask(.Server(.Leave { server }))
@@ -157,7 +162,10 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Yes { command: .Server(cmd), reply } => {
             match reply {
-                .Server(.Created(id)) => arrive(mut s, id, mut c)
+                .Server(.Created(id)) => {
+                    s.fresh = true
+                    arrive(mut s, id, mut c)
+                }
                 .Server(.Added(id)) => {
                     done(mut s)
                     if c.room_at(id) is .Some(r) { if r.kind is .Text { c.open_room(id) } else { c.sight(spot_name(if r.kind is .Category { .Category(id) } else { .Room(id) })) } }
@@ -171,6 +179,13 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .No { command: .Join(cmd), refusal } => hear_no_join(mut s, cmd, refusal, mut c)
         .Yes { command: .Find(cmd), reply } => hear_find(mut s, cmd, reply, mut c)
         .No { command: .Find(cmd), refusal } => hear_no_find(mut s, cmd, refusal, mut c)
+        .Yes { command: .Notify(.Peek { .. }), reply: .Notify(.Peeked { messages, .. }) } => {
+            s.home.news = messages.clone()
+            s.home.loaded = true
+        }
+        .Yes { command: .Message(.Send { key, .. }), .. } => hear_sent(mut s, key, .None, mut c)
+        .No { command: .Message(.Send { key, .. }), refusal } => hear_sent(mut s, key, .Some(refusal.clone()), mut c)
+        .Event(.Message(.New { message, .. })) => { if c.place is .Overview(_) && message.author != c.me { s.home.news.push(message.clone()) } }
         .Timer { tag } => { if tag == FIND { search(mut s, mut c) } }
         .No { command: .Server(cmd), refusal } => {
             s.busy = false
@@ -218,5 +233,11 @@ fn arrive(mut s: State, id: model.Id<model.Server>, mut c: app.base.Core) {
         return
     }
     s.coming = .None
+    // Nobody but its owner is on a new server yet, so the next thing is to ask people in.
+    if std.mem.replace(mut s.fresh, false) {
+        c.go(.Overview(id))
+        on_invite(mut s, .Give(id), mut c)
+        return
+    }
     c.open_server(id)
 }

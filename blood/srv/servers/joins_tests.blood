@@ -196,3 +196,37 @@ test "the directory shows listed servers to strangers, by size, text, language a
         for tag in ["A", "ABCDE", "A-B", ""] { assert (try ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(.Some(model.Listing { tongue: "de", theme: .Music, open: true, tag: tag.clone(), tag_icon: "🎻" }))] }))).is_err() }
     }
 }
+
+test "SRV-014 a newcomer is announced once a day, at most ten in a minute, and calls nobody" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let server = s.server
+        let till = s.till.clone()
+        let .Yes(.Server(.Added(room))) = ask(mut s, till, .Server(.AddRoom { key: "k", server, kind: .Text, name: "hello", parent: .None }))? else { assert false }
+        set_all(mut s, [.Greet(.Some(room))])?
+        let code = link(mut s, till, model.Invite.Terms {})?
+        let eva = s.eva.clone()
+        let _ = s.heard(till)?
+        let _ = ask(mut s, eva, take_it(code))?
+        let lines: u64 = 0
+        for e in s.heard(till)? { if e is .Message(.New { message: m, .. }) { lines += 1; assert m.room == room && m.author == eva.user && m.line == .Some(.Joined) && m.calls is .None } }
+        assert lines == 1
+        // Out and in again on the same day says nothing.
+        let _ = ask(mut s, eva, .Server(.Leave { server }))?
+        let _ = ask(mut s, eva, take_it(code))?
+        assert !s.heard(till)?.any({ e => e is .Message(.New { .. }) })
+        wait(HOUR)
+        for i in 0..12 {
+            let fred = newcomer(mut s, "fred$i")?
+            let _ = ask(mut s, fred, take_it(code))?
+        }
+        for e in s.heard(till)? { if e is .Message(.New { .. }) { lines += 1 } }
+        assert lines == 11
+        // Without a channel for it nobody is announced.
+        set_all(mut s, [.Greet(.None)])?
+        wait(HOUR)
+        let last = newcomer(mut s, "last")?
+        let _ = ask(mut s, last, take_it(code))?
+        assert !s.heard(till)?.any({ e => e is .Message(.New { .. }) })
+    }
+}

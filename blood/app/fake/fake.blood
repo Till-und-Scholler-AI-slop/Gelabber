@@ -64,8 +64,9 @@ pub const PUBLIC: str = "https://chat.example"
 
 pub fn Fake.new(now_ms: i64) -> Fake { Fake { now_ms, release: model.RELEASE.clone() } }
 
+/// Ids carry the time, as those of the server do.
 pub fn Fake.id(mut f: Fake) -> i64 {
-    f.next += 1
+    f.next = std.num.max(f.next + 1, model.first_id<model.Message>(f.now_ms).n)
     f.next
 }
 
@@ -138,6 +139,7 @@ pub fn Fake.put(mut f: Fake, move m: model.Message, key: str) -> model.Message {
     // Until somebody says otherwise the person has read what is there.
     if f.me == .Some(m.author) || !f.met { f.read(m.room, m.id) }
     f.tell(.Message(.New { message: m.clone(), key: key.clone() }))
+    if f.me == .Some(m.author) && f.met { f.stand(m.author, m.room, m.id) }
     m
 }
 

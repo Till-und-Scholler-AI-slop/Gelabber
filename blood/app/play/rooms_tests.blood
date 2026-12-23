@@ -5,6 +5,8 @@ namespace app.play
 priv fn list(p: Play) -> Vec<str> {
     let out: Vec<str> = []
     rows(p.app.screen.root, false, mut out)
+    // The first row leads to the overview.
+    assert out.try_remove(0) == .Some("Übersicht")
     out
 }
 

@@ -188,6 +188,7 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let voices = c.row_of(id, .None, true)
     let categories = c.categories(id)
     b.enter(view.Node { kind: .List, look: "room-list" })
+    draw_way(c, id, mut b)
     if !pins.is_empty() {
         b.enter(view.Node { kind: .Item, look: "group", key: 5 })
         b.words(.Heading, "group-title", c.t(lang.rooms.PINNED))
@@ -208,6 +209,19 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     b.leave()
     if !manage && texts.is_empty() && voices.is_empty() && categories.is_empty() { b.words(.Para, "rooms-none", c.t(lang.rooms.NONE)) }
+    b.leave()
+}
+
+/// The first row leads to the page about the whole server.
+fn draw_way(c: app.base.Core, id: model.Id<model.Server>, mut b: view.Build<Msg>) {
+    let here = c.place is .Overview(_)
+    b.enter(view.Node { kind: .Item, look: "room-item", key: 7 })
+    let on = b.on(.Press, Msg.Home(.Open(id)))
+    b.enter(view.Node { kind: .Button, look: if here { "room-here" } else { "room" }, flags: if here { view.SELECTED } else { 0 }, on: [on] })
+    kit.dot(mut b, false)
+    kit.icon(mut b, "home", 16)
+    b.words(.Para, "room-name", c.t(lang.overview.TITLE))
+    b.leave()
     b.leave()
 }
 

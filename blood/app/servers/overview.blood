@@ -1,0 +1,243 @@
+/// The first page of a server: what it is, what its owner can do next, and what the person missed.
+namespace app.servers
+
+pub struct Overview {
+    /// The newest unread messages of the channels on the page.
+    news: Vec<model.Message> = []
+    loaded: bool = false
+    /// Answers that are typed but not sent.
+    answers: Vec<(model.Id<model.Room>, str)> = []
+    /// Sent, and not yet confirmed.
+    sending: Vec<(str, model.Id<model.Room>)> = []
+    wrong: Option<(model.Id<model.Room>, model.Refusal)> = .None
+    /// The whole welcome text is open.
+    whole: bool = false
+}
+
+@derive(Eq, Show)
+pub enum HomeMsg {
+    Open(model.Id<model.Server>)
+    Whole
+    /// Folds the welcome text away until it changes, or opens it again.
+    Fold
+    HideSteps
+    Settings
+    General
+    Answer { room: model.Id<model.Room>, text: str }
+    Send(model.Id<model.Room>)
+    Read(model.Id<model.Room>)
+}
+
+/// Channels with news that the page shows. More would push everything else off the screen.
+const MISSED_MOST: u64 = 4
+/// How long the owner of a new server sees the first steps.
+const STEPS_MS: i64 = 30 * 24 * 3_600_000
+const WELCOME_SHORT: u64 = 400
+
+fn HomeMsg.with_text(move m: HomeMsg, text: str) -> HomeMsg { match move m { .Answer { room, .. } => .Answer { room, text: text.clone() }, other => other } }
+
+/// The key under which this device keeps something about one server for one person.
+fn own(c: app.base.Core, what: str, server: model.Id<model.Server>) -> str { "$what.${c.me.n}.${server.n}" }
+
+fn server_here(c: app.base.Core) -> Option<model.Server> { match c.server { .Some(id) => c.server_at(id), .None => .None } }
+
+/// Channels with something new, those that call the person first, then the newest.
+fn missed(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    for r in c.rooms { if r.server == .Some(server) && !c.badge(r).is_empty() { out.push(r.clone()) } }
+    out.sort_by { a, b => news_rank(c, b).cmp(news_rank(c, a)) }
+    out
+}
+
+/// A call counts more than any time.
+fn news_rank(c: app.base.Core, r: model.Room) -> i64 {
+    match c.unread.get_view(r.id) { .Some(u) => u.since_ms + (if u.calls > 0 { model.FOR_EVER / 2 } else { 0 }), .None => 0 }
+}
+
+/// How many messages a card shows: a single channel has room for more, a busy one shows its last.
+fn shown(c: app.base.Core, r: model.Room, rooms: u64) -> u64 {
+    if rooms == 1 { return 3 }
+    match c.unread.get_view(r.id) { .Some(u) => if u.count >= 10 && u.calls == 0 { 1 } else { 2 }, .None => 2 }
+}
+
+fn load_news(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    let rooms: Vec<model.Id<model.Room>> = []
+    for r in missed(c, server) { if rooms.len() < MISSED_MOST { rooms.push(r.id) } }
+    if rooms.is_empty() { s.home.loaded = true } else { c.ask(.Notify(.Peek { rooms })) }
+}
+
+fn on_home(mut s: State, move m: HomeMsg, mut c: app.base.Core) {
+    match move m {
+        .Open(id) => c.go(.Overview(id))
+        .Whole => s.home.whole = !s.home.whole
+        .Fold => { if server_here(c) is .Some(h) { c.save(own(c, "welcome", h.id), if is_folded(c, h) { "" } else { mark_of(h.welcome) }) } }
+        .HideSteps => { if c.server is .Some(id) { c.save(own(c, "steps", id), "hidden") } }
+        .General => { if c.server is .Some(id) { c.go(.Settings { of: .Server { server: id }, section: "general" }) } }
+        .Settings => {
+            if c.server is .Some(id) {
+                c.save(own(c, "seen-settings", id), "yes")
+                c.go(.Settings { of: .Server { server: id }, section: "" })
+            }
+        }
+        .Answer { room, text } => {
+            s.home.answers.retain { a => a.0 != room }
+            if !text.is_empty() { s.home.answers.push((room, move text)) }
+        }
+        .Send(room) => {
+            let text = answer_to(s, room)
+            if text.trim().is_empty() || s.home.sending.any({ x => x.1 == room }) { return }
+            let key = c.key()
+            s.home.sending.push((key.clone(), room))
+            s.home.wrong = .None
+            c.ask(.Message(.Send { key, room, text: text.trim().clone() }))
+        }
+        .Read(room) => c.mark_read(.Room(room))
+    }
+}
+
+fn answer_to(s: State, room: model.Id<model.Room>) -> str {
+    for a in s.home.answers { if a.0 == room { return a.1.clone() } }
+    ""
+}
+
+/// The answer to `Send` when it came from this page.
+fn hear_sent(mut s: State, key: str, no: Option<model.Refusal>, mut c: app.base.Core) {
+    let room: Option<model.Id<model.Room>> = .None
+    for x in s.home.sending { if x.0 == key { room = .Some(x.1) } }
+    let .Some(r) = room else { return }
+    s.home.sending.retain { x => x.0 != key }
+    match no {
+        .Some(why) => s.home.wrong = .Some((r, why.clone()))
+        .None => {
+            s.home.answers.retain { a => a.0 != r }
+            c.say(c.t(lang.overview.SENT))
+        }
+    }
+}
+
+fn mark_of(text: str) -> str { "${view.key_of(text)}" }
+fn is_folded(c: app.base.Core, h: model.Server) -> bool { !h.welcome.is_empty() && c.kept(own(c, "welcome", h.id)) == .Some(mark_of(h.welcome)) }
+
+pub fn draw_overview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(h) = server_here(c) else { return }
+    b.el(.Col, "overview") { mut b =>
+        b.el(.Col, "overview-head") { mut b =>
+            b.words(.Heading, "overview-name", h.name)
+            if !h.about.is_empty() { b.words(.Para, "join-text", h.about) }
+            b.words(.Para, "field-hint", lang.servers.member_count(c.language, c.members_of(h.id).len()))
+            if h.listing is .Some(l) && c.directory { b.words(.Para, "field-hint", lang.joining.listed(c.language, l.open && !h.asks)) }
+        }
+        let waits = waiting(c, h.id).len()
+        if waits > 0 && c.can(h.id, .ManageJoins) {
+            kit.notice(mut b, kit.Notice { text: lang.overview.waiting(c.language, waits), icon: "inbox", inside: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.joining.REQUESTS), small: true }, Msg.Requests(h.id)) }
+        }
+        draw_welcome(s, c, h, mut b)
+        draw_steps_list(c, h, mut b)
+        draw_missed(s, c, h, mut b)
+    }
+}
+
+fn draw_welcome(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    if h.welcome.is_empty() { return }
+    let shut = is_folded(c, h)
+    let fold = b.on(.Press, Msg.Home(.Fold))
+    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.WELCOME) })
+    b.enter(view.Node { kind: .Button, look: "overview-fold", flags: if shut { 0 } else { view.EXPANDED }, label: c.t(lang.overview.WELCOME), on: [fold] })
+    kit.icon(mut b, if shut { "next" } else { "chevron" }, 16)
+    b.words(.Para, "overview-title", c.t(lang.overview.WELCOME))
+    b.leave()
+    if !shut {
+        let long = h.welcome.len() > WELCOME_SHORT
+        let text = if long && !s.home.whole { "${h.welcome[0..h.welcome.floor_char_boundary(WELCOME_SHORT)].trim()} …" } else { h.welcome.clone() }
+        for line in text.split("\n") { if !line.trim().is_empty() { b.words(.Para, "join-text", line) } }
+        if long { b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(if s.home.whole { lang.overview.LESS } else { lang.overview.MORE }), small: true }, Msg.Home(.Whole)) } }
+    }
+    b.leave()
+}
+
+/// What the owner of a new server has done of the first steps.
+struct Step { icon: str, label: lang.Text, done: bool, go: Msg }
+
+fn steps(c: app.base.Core, h: model.Server) -> Vec<Step> {
+    let made = false
+    for r in c.rooms { if r.server == .Some(h.id) && r.starter is .None && !(r.kind is .Category) { made = true } }
+    let settings = c.kept(own(c, "seen-settings", h.id)).is_some()
+    let general = Msg.Home(.General)
+    [
+        Step { icon: "people", label: lang.invites.INVITE, done: c.members_of(h.id).len() > 1, go: Msg.Invite(.Give(h.id)) }
+        Step { icon: "edit", label: lang.overview.STEP_WELCOME, done: !h.welcome.is_empty(), go: general }
+        Step { icon: "plus", label: lang.servers.NEW_ROOM, done: made, go: Msg.New(.NewRoom { kind: .Text, parent: .None, from: .None }) }
+        Step { icon: "settings", label: lang.overview.STEP_SETTINGS, done: settings, go: Msg.Home(.Settings) }
+    ]
+}
+
+fn draw_steps_list(c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    if h.owner != c.me || h.id.made_ms() + STEPS_MS < c.now_ms || c.kept(own(c, "steps", h.id)).is_some() { return }
+    let all = steps(c, h)
+    if all.all({ x => x.done }) { return }
+    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.FIRST_STEPS) })
+    b.el(.Row, "overview-line") { mut b =>
+        b.words(.Heading, "overview-title", c.t(lang.overview.FIRST_STEPS))
+        kit.button(mut b, kit.Button { label: c.t(lang.overview.HIDE), tone: .Bare, small: true }, Msg.Home(.HideSteps))
+    }
+    b.enter(view.Node { kind: .List, look: "cards", label: c.t(lang.overview.FIRST_STEPS) })
+    for x in all {
+        b.enter(view.Node { kind: .Item, look: "overview-step" })
+        kit.icon(mut b, if x.done { "check" } else { x.icon.clone() }, 20)
+        b.words(.Para, if x.done { "overview-done" } else { "grow" }, c.t(x.label))
+        if x.done { b.words(.Para, "field-hint", c.t(lang.overview.DONE)) } else { kit.button(mut b, kit.Button { label: c.t(x.label), icon: "next", words: false, tone: .Bare, small: true }, x.go.clone()) }
+        b.leave()
+    }
+    b.leave()
+    b.leave()
+}
+
+fn draw_missed(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.MISSED) })
+    b.words(.Heading, "overview-title", c.t(lang.overview.MISSED))
+    let rooms = missed(c, h.id)
+    if rooms.is_empty() { b.words(.Status, "field-hint", c.t(lang.overview.CAUGHT_UP)) }
+    for i in 0..std.num.min(rooms.len(), MISSED_MOST) { draw_missed_room(s, c, rooms[i], shown(c, rooms[i], rooms.len()), mut b) }
+    if rooms.len() > MISSED_MOST { b.words(.Para, "field-hint", lang.overview.more_rooms(c.language, rooms.len() - MISSED_MOST)) }
+    b.leave()
+}
+
+fn draw_missed_room(s: State, c: app.base.Core, r: model.Room, most: u64, mut b: view.Build<Msg>) {
+    let name = c.room_name(r)
+    let badge = c.badge(r)
+    b.enter(view.Node { kind: .Article, look: "missed", key: r.id.n.to_u64(), label: named(c, name, badge) })
+    b.el(.Row, "overview-line") { mut b =>
+        kit.icon(mut b, app.base.room_icon(r), 16)
+        b.words(.Heading, "found-name", name)
+        if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") }
+        b.leaf(view.Node { kind: .Col, look: "grow", flags: view.QUIET })
+        kit.button(mut b, kit.Button { label: c.t(lang.notify.MARK_READ), icon: "check", words: false, tone: .Bare, small: true }, Msg.Home(.Read(r.id)))
+        kit.button(mut b, kit.Button { label: c.t(lang.overview.OPEN_ROOM), small: true }, Msg.Room(r.id))
+    }
+    if c.veil(r.id) is .None {
+        let new: Vec<model.Message> = []
+        for m in s.home.news { if m.room == r.id { new.push(m.clone()) } }
+        for i in (if new.len() > most { new.len() - most } else { 0 })..new.len() { draw_line(c, new[i], mut b) }
+        if c.may(r.id, .Write(rights.Letter { files: false, plain: true })) { draw_answer(s, c, r, name, mut b) }
+    } else { b.words(.Para, "field-hint", c.t(lang.overview.VEILED)) }
+    b.leave()
+}
+
+/// One message in one line.
+fn draw_line(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
+    let who = match c.people.get_view(m.author) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+    b.el(.Row, "missed-line") { mut b =>
+        kit.avatar(mut b, who, m.author.n, 24)
+        b.words(.Para, "missed-who", who)
+        b.words(.Para, "missed-text", if m.text.is_empty() { c.t(lang.overview.FILE) } else { m.text.replace("\n", " ") })
+    }
+}
+
+fn draw_answer(s: State, c: app.base.Core, r: model.Room, name: str, mut b: view.Build<Msg>) {
+    let on = b.on(.Submit, Msg.Home(.Send(r.id)))
+    let label = lang.overview.answer(c.language, name)
+    b.enter(view.Node { kind: .Form, look: "form", label: label.clone(), on: [on] })
+    let error: Option<str> = match s.home.wrong { .Some((room, why)) => if room == r.id { .Some(lang.refusal(c.language, why)) } else { .None }, .None => .None }
+    kit.field(mut b, kit.Field { label, value: answer_to(s, r.id), error: move error, key: view.mix(r.id.n.to_u64(), 95) | 1 }, Msg.Home(.Answer { room: r.id, text: "" }))
+    b.leave()
+}

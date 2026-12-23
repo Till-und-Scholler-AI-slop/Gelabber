@@ -113,6 +113,10 @@ fn enter(mut s: State, mut c: app.base.Core) {
             if s.into.card is .None { check_pasted(mut s, mut c) }
         }
         .Discover { .. } => look_around(mut s, mut c)
+        .Overview(id) => {
+            s.home = Overview {}
+            load_news(mut s, id, mut c)
+        }
         _ => {}
     }
 }

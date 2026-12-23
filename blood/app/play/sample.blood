@@ -123,3 +123,17 @@ pub fn Sample.queue(mut s: Sample) {
         let _ = s.fake.add_join(s.sofa, id, text)
     }
 }
+
+/// A server with a text for newcomers and news in two channels.
+pub fn Sample.miss(mut s: Sample) {
+    for x in mut s.fake.servers {
+        if x.id != s.sofa { continue }
+        x.about = "Freunde, Ausflüge und ein sehr altes Sofa."
+        x.welcome = "Schön, dass du da bist.\nUnter #pläne steht, was wir als Nächstes vorhaben."
+    }
+    let garden = s.fake.add_room(s.sofa, .Text, "garten")
+    let _ = s.fake.write(s.mira, s.plans, "Samstag, neun Uhr, bei mir vor der Tür.")
+    let _ = s.fake.write(s.till, s.plans, "Ich bringe Brötchen mit.")
+    let _ = s.fake.write(s.till, garden, "Die Tomaten sind reif.")
+    for r in [s.plans, garden] { s.fake.read(r, model.Id<model.Message> { n: 1 }) }
+}

@@ -2,7 +2,7 @@ namespace srv.servers
 
 /// The usual small community, with the tables of this package.
 priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    srv.live.Stage.open([invite_tables(), join_tables()])?
+    srv.live.Stage.open([srv.post.tables(), invite_tables(), join_tables()])?
 }
 
 /// Runs a command as the server does: all of it or nothing.
