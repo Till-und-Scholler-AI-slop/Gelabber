@@ -8,23 +8,17 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 
 import { uploadQuotaQuery } from "../account/uploadQuotaQuery.ts";
 import { useUserId } from "../auth/scope.ts";
+import { ConversationPicker } from "../components/ConversationPicker.tsx";
 import { Modal } from "../components/Modal.tsx";
-import { Picker, type PickerOption } from "../components/Picker.tsx";
-import { EntryIcon } from "../components/QuickSwitcher.tsx";
-import { rankEntries } from "../components/quickSwitch.ts";
 import { notifyError } from "../components/toasts.ts";
-import { useWritableConversations } from "../components/useWritableConversations.ts";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { askForVoiceChat } from "../components/voiceChatState.ts";
-import { useDms } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { pwa } from "../i18n/catalogs/pwa.ts";
 import { fitFiles } from "../messages/attachmentFit.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
 import type { Conversation } from "../messages/forward.ts";
 import { formatSize } from "../messages/rules.ts";
-import { useServers } from "../servers/queries.ts";
-import { NO_RECENT_PLACES, useRecentPlaces } from "../servers/recentPlaces.ts";
 import { giveShare, useLanding } from "./landing.ts";
 import { dropShare, SHARE_FOR_MS, waitingShare, type Share } from "./store.ts";
 import "./share.css";
@@ -118,7 +112,6 @@ function SharePicker({
 }) {
   const t = useT(pwa);
   const userId = useUserId();
-  const [query, setQuery] = useState("");
   const { text } = share;
   const limits = useAttachmentLimits(userId);
   // Until then a file may be judged by the wrong limit.
@@ -127,28 +120,6 @@ function SharePicker({
     () => fitFiles([], share.files, limits),
     [share, limits],
   );
-  // Files alone go only where files may be sent; a message request takes
-  // text alone.
-  const conversations = useWritableConversations({
-    files: text === "",
-    textOnly: text !== "",
-  });
-  const servers = useServers();
-  const dms = useDms();
-  const recent = useRecentPlaces((s) => s.byUser[userId] ?? NO_RECENT_PLACES);
-  const opened = recent.flatMap(
-    (id) => conversations.find(({ target }) => target.channelId === id) ?? [],
-  );
-  const options = rankEntries(
-    [...new Set([...opened, ...conversations])],
-    query,
-  ).map((entry): PickerOption<Conversation> => ({
-    id: entry.id,
-    value: entry,
-    label: entry.kind === "text" ? `#${entry.label}` : entry.label,
-    detail: entry.detail,
-    icon: <EntryIcon entry={entry} />,
-  }));
   return (
     <div className="share-picker">
       {text ? <p className="share-text">{text}</p> : null}
@@ -171,22 +142,14 @@ function SharePicker({
         </ul>
       ) : null}
       {text || kept.length > 0 ? (
-        <Picker
-          label={t("share.search")}
-          placeholder={t("share.searchPlaceholder")}
+        // Files alone go only where files may be sent; a message request
+        // takes text alone.
+        <ConversationPicker
+          files={text === ""}
+          textOnly={text !== ""}
           hint={t("share.hint")}
-          query={query}
-          onQuery={setQuery}
-          options={options}
-          onPick={(option) => onPick(option.value)}
           busy={limitsLoading}
-          empty={
-            servers.isLoading || dms.isLoading
-              ? t("share.loading")
-              : query.trim()
-                ? t("share.empty", { query: query.trim() })
-                : t("share.none")
-          }
+          onPick={onPick}
         />
       ) : null}
     </div>

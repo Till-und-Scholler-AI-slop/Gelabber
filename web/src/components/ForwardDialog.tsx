@@ -9,6 +9,7 @@ import { takeStamp } from "../auth/scope.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import {
+  conversationTitle,
   deliver,
   MAX_FORWARD_TARGETS,
   newDelivery,
@@ -64,9 +65,6 @@ export function ForwardDialog({
 
 type Chosen = { to: Conversation; delivery: Delivery };
 
-const nameOf = (entry: Conversation) =>
-  entry.kind === "text" ? `#${entry.label}` : entry.label;
-
 function ForwardForm({
   target,
   onClose,
@@ -94,7 +92,7 @@ function ForwardForm({
   const full = chosen.length >= MAX_FORWARD_TARGETS;
   const failureOf = ({ to, delivery }: Chosen) =>
     t(delivery.forwarded ? "forward.commentFailed" : "forward.failed", {
-      name: nameOf(to),
+      name: conversationTitle(to),
       reason: delivery.error ?? "",
     });
   const isChosen = (entry: Conversation) =>
@@ -113,7 +111,7 @@ function ForwardForm({
       return {
         id: entry.id,
         value: entry,
-        label: nameOf(entry),
+        label: conversationTitle(entry),
         detail: entry.detail,
         icon: <EntryIcon entry={entry} />,
         checked,
@@ -174,11 +172,11 @@ function ForwardForm({
         <ul className="forward-chosen" aria-label={t("forward.chosen")}>
           {chosen.map(({ to }) => (
             <li key={to.id}>
-              <span>{nameOf(to)}</span>
+              <span>{conversationTitle(to)}</span>
               <button
                 type="button"
                 disabled={sending}
-                aria-label={t("forward.drop", { name: nameOf(to) })}
+                aria-label={t("forward.drop", { name: conversationTitle(to) })}
                 onClick={() => drop(to)}
               >
                 <CloseIcon size={13} />
