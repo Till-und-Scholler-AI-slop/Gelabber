@@ -39,7 +39,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     let code = if name == "join-card" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
-    if name.starts_with("roles") || name == "access" { let _ = s.roles() }
+    if name.starts_with("roles") { let _ = s.roles() }
+    let limited = if name == "access" { s.roles().rest } else { s.plans }
     if name.starts_with("mod-") { let _ = s.moderation() }
     let steps: Vec<Step> = match name {
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
@@ -68,7 +69,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "roles-add" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Mitglieder, 1" }, .Press { name: "Mitglieder hinzufügen" }, .Press { name: "Till" }]
         "roles-view" => [.Press { name: "Mehr zu „Spielleitung“" }, .Press { name: "Als diese Rolle ansehen" }]
         "access" => [.Press { name: "Hinzufügen" }]
-        "mod-ticked" => [.Press { name: "Till auswählen" }, .Press { name: "Ada auswählen" }]
+        "mod-ticked" => [.Press { name: "Till auswählen" }, .Press { name: "Zugfahrerin auswählen" }]
         "mod-menu" => [.Press { name: "Aktionen für Till" }]
         "mod-ban" => [.Press { name: "Aktionen für Till" }, .Press { name: "Sperren …" }]
         "mod-timeout" => [.Press { name: "Aktionen für Till" }, .Press { name: "Auszeit geben …" }]
@@ -80,7 +81,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "no-server", "invite", "join", "join-card"]
     let phone = b.width < 720
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: if name.starts_with("parts") { "/parts" } else if name.starts_with("roles") && name != "roles-pick" { "/s/${s.sofa.n}/settings/roles" } else { match name {
-        "access" => "/s/${s.sofa.n}/c/${s.plans.n}/settings/access"
+        "access" => "/s/${s.sofa.n}/c/${limited.n}/settings/access"
         "mod-members" | "mod-ticked" | "mod-menu" | "mod-ban" | "mod-timeout" | "mod-prune" => "/s/${s.sofa.n}/settings/members"
         "mod-bans" => "/s/${s.sofa.n}/settings/bans"
         "mod-safety" | "mod-pause" => "/s/${s.sofa.n}/settings/safety"
