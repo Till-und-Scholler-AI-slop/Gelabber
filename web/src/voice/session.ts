@@ -232,8 +232,9 @@ function createPageReturn(): PageReturn {
     gateway: () => voice.deps?.gateway ?? getGateway(),
     resume: joinAgain,
     rebuild: () => {
+      if (!seatNeedsRebuild()) return;
       voice.seatRetry.cancel();
-      rebuildClosedSeat();
+      scheduleSeatRebuild(true);
     },
     rejoin: ({ serverId, channelId, channelName }) =>
       joinVoice({
@@ -354,8 +355,11 @@ function ensureBound(): void {
       next.channelId !== prev.channelId ||
       next.connection !== prev.connection ||
       next.lostCall !== prev.lostCall
-    )
-      voice.pageReturn?.follow();
+    ) {
+      // A call just lost is followed once it is left (rollbackSeat): joined
+      // again from here, its leave would take the new seat.
+      if (!next.lostCall) voice.pageReturn?.follow();
+    }
   });
   voice.unsubscribeVoicePolicy?.();
   voice.unsubscribeVoicePolicy = onServerCacheChange(() => {
@@ -968,7 +972,8 @@ function joinAgain(): void {
     return;
   }
   const self = currentUserId();
-  const keepMedia = voice.seat.isOpen();
+  const rebuilds = seatNeedsRebuild();
+  const keepMedia = voice.seat.isOpen() && !rebuilds;
   voice.peers.clear();
   useVoice.setState({
     participants: self
@@ -990,16 +995,18 @@ function joinAgain(): void {
   });
   if (showsMuted(state)) sendFlag("m", state.serverId, state.channelId, true);
   if (state.deafened) sendFlag("d", state.serverId, state.channelId, true);
-  rebuildClosedSeat();
+  if (rebuilds) scheduleSeatRebuild(true);
 }
 
-/** Rebuilds only when the media transport has actually closed or failed; a
- * start still under way has no socket yet and is not one of those. */
-function rebuildClosedSeat(): void {
-  if (voice.seat.isOpen()) return;
-  if (voice.seatStarting !== 0 && voice.seatStarting === voice.seat.generation)
-    return;
-  scheduleSeatRebuild(true);
+/** Whether the media connection has actually closed or failed. An open
+ * socket whose rebuild was held back is one of those; a start still under
+ * way, which has no socket yet, is not. */
+function seatNeedsRebuild(): boolean {
+  const { generation } = voice.seat;
+  if (voice.heldRebuild === generation) return true;
+  const starting =
+    voice.seatStarting !== 0 && voice.seatStarting === generation;
+  return !voice.seat.isOpen() && !starting;
 }
 
 function diagnosticVideoSources(): Record<string, VideoSource> {
@@ -1377,6 +1384,7 @@ function rollbackSeat(error?: unknown, lost: LostCause | null = null): void {
   if (error !== undefined) {
     voice.deps?.onError?.(error);
   }
+  if (lost) voice.pageReturn?.follow();
 }
 
 /** Push-to-talk follows the call, the settings and the call's server: on
@@ -1711,7 +1719,10 @@ function onTransportState(
     slot.delete(direction);
     voice.seatRetry.cancel();
     voice.mediaPath = { ...voice.mediaPath, connected: true };
-    if (slot.size === 0) setConnection("connected");
+    if (slot.size === 0) {
+      voice.heldRebuild = null;
+      setConnection("connected");
+    }
     noteDiagnosticEvent({
       kind: "recovery",
       connection: "voice",
@@ -2433,20 +2444,27 @@ function scheduleSeatRebuild(now = false): void {
   const state = useVoice.getState();
   if (state.status !== "joined" || !state.serverId || !state.channelId) return;
   setConnection("reconnecting");
-  // Until the account's place is known, after the page was paused.
-  if (voice.pageReturn?.holds) return;
   const mine = voice.seat.generation;
+  // Until the account's place is known, after the page was paused.
+  if (voice.pageReturn?.holds) {
+    voice.heldRebuild = mine;
+    return;
+  }
+  voice.heldRebuild = null;
   voice.seatRetry.schedule(
     () => {
       const current = useVoice.getState();
       if (
-        voice.pageReturn?.holds ||
         voice.seat.generation !== mine ||
         current.serverId !== state.serverId ||
         current.channelId !== state.channelId ||
         current.status !== "joined"
       )
         return;
+      if (voice.pageReturn?.holds) {
+        voice.heldRebuild = mine;
+        return;
+      }
       void startPeer(state.serverId!, state.channelId!, true);
     },
     () => {

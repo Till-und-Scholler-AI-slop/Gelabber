@@ -6548,6 +6548,85 @@ describe("GEL-350: the page comes back after the system paused it", () => {
     expect(messages()).not.toContain(BACK);
   });
 
+  it("makes up for a rebuild that came due while the account's place was asked for", async () => {
+    for (const due of ["in the hold", "before it"]) {
+      const f = await running();
+      f.hide();
+      // The path is dead, and the media socket does not say so.
+      f.peers[0]!.setTransportState("send", "failed");
+      if (due === "before it") await vi.advanceTimersByTimeAsync(10_000);
+      f.silenceGateway();
+      f.show();
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(f.peers, due).toHaveLength(1);
+
+      f.reopenGateway([BOB]);
+
+      await until(() => expect(f.peers[1]?.audio, due).toBeTruthy());
+      expect(useVoice.getState().connection, due).toBe("connected");
+      expect(messages(), due).toEqual([BACK]);
+      resetVoiceForTests();
+      resetVoiceRoster();
+      useToasts.setState({ toasts: [] });
+    }
+  });
+
+  it("needs no rebuild once the path came back while the account's place was asked for", async () => {
+    const f = await running();
+    f.hide();
+    f.peers[0]!.setTransportState("send", "failed");
+    f.silenceGateway();
+    f.show();
+    await vi.advanceTimersByTimeAsync(11_000);
+    f.peers[0]!.setTransportState("send", "connected");
+    f.reopenGateway([BOB]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(f.peers).toHaveLength(1);
+    expect(useVoice.getState().connection).toBe("connected");
+  });
+
+  it("keeps a rebuild that waits its turn when the page comes back", async () => {
+    const f = await running();
+    f.hide();
+    f.peers[0]!.setTransportState("send", "failed");
+    // The restart's deadline has passed, the rebuild waits 250 ms.
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(f.peers).toHaveLength(1);
+    f.show();
+    await until(() => expect(f.peers[1]?.audio).toBeTruthy());
+    expect(messages()).toEqual([BACK]);
+  });
+
+  it("leaves the lost seat before it joins again", async () => {
+    // The media server is away until the call is given up.
+    let away = false;
+    const f = await running({ refuseMedia: () => away });
+    const sent = f.sent.length;
+    const seatFrames = () =>
+      f.sent
+        .slice(sent)
+        .flatMap((frame) =>
+          frame.op === "sig" && (frame.t === "j" || frame.t === "l")
+            ? [frame.t]
+            : [],
+        );
+    f.hide();
+    f.show();
+    away = true;
+    const off = useVoice.subscribe((next) => {
+      if (next.lostCall) away = false;
+    });
+    f.closeMedia();
+    await until(() => expect(seatFrames()).not.toEqual([]), 10 * 60_000);
+    off();
+    expect(seatFrames()).toEqual(["l", "j"]);
+    expect(
+      voiceOf(useVoiceRoster.getState().byServer, "srv", "u-self"),
+    ).not.toBeNull();
+    await until(() => expect(messages()).toContain(BACK));
+    expect(useVoice.getState().status).toBe("joined");
+  });
+
   it("does not join again when the account sits in a call on another device", async () => {
     for (const server of ["srv", "other"]) {
       const f = await running();

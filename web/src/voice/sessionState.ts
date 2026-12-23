@@ -127,6 +127,9 @@ export type VoiceSession = {
    * `gone`). "connected" does not clear it: a server that revokes every
    * rebuilt seat would otherwise loop for ever. */
   seatRevocations: number[];
+  /** The seat's generation whose rebuild came due while the account's place
+   * was asked for (GEL-350): it is made up for once that is known. */
+  heldRebuild: number | null;
   /** What this join learned about its way to the media server; it names
    * the cause when the seat cannot be built again (GEL-237). */
   mediaPath: MediaPath;
@@ -263,6 +266,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     seatRecoverySlot: new Map(),
     seatRetry: new MediaRetry(() => (session.deps?.random ?? Math.random)()),
     seatRevocations: [],
+    heldRebuild: null,
     mediaPath: newMediaPath(),
     startedConnections: new WeakSet(),
     seatStarting: 0,
