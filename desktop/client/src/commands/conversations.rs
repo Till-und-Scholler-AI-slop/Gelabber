@@ -1,7 +1,8 @@
 use crate::Client;
 use crate::api::HistoryQuery;
+use crate::forums::{Holds, post_op};
 use crate::models::Conversation;
-use crate::store::{PAGE_SIZE, State, View};
+use crate::store::{OpState, PAGE_SIZE, State, View};
 use uuid::Uuid;
 
 impl Client {
@@ -79,9 +80,9 @@ impl Client {
                     }
                 }
                 None => {
-                    let gone = this.with_state(|s| {
-                        matches!(s.op(key), Some(crate::store::OpState::Failed(e)) if e.is_gone())
-                    });
+                    let gone = this.with_state(
+                        |s| matches!(s.op(key), Some(OpState::Failed(e)) if e.is_gone()),
+                    );
                     if gone {
                         this.write_in(epoch, |s| s.dms.retain(|d| d.id() != channel));
                     }
@@ -100,6 +101,8 @@ impl Client {
         self.open_conversation(None, dm);
     }
 
+    /// A forum opens with its posts instead of messages, a post with its
+    /// card, which says whose rights it has.
     pub(super) fn open_conversation(&self, server: Option<Uuid>, channel: Uuid) {
         if server.is_some() {
             self.refresh_if_stale(server);
@@ -112,7 +115,7 @@ impl Client {
         // (GEL-264).
         let hidden = move |s: &State| server.is_some_and(|id| s.content_hidden(id, channel));
         // Errors are not retried every frame; `reload_channel` does.
-        let needed = self.with_state(|s| {
+        let (needed, opened) = self.with_state(|s| {
             let history = s.channels.get(&channel);
             let history_ok = hidden(s)
                 || history
@@ -120,7 +123,17 @@ impl Client {
             let detail_ok = server.is_none_or(|id| {
                 s.server_details.contains_key(&id) || s.op(&format!("server:{id}")).is_some()
             });
-            s.view != view || !history_ok || !detail_ok
+            let shown_ok = match server.map_or(Holds::Messages, |id| s.holds(id, channel)) {
+                Holds::Posts => s.post_lists.get(&channel).is_some_and(|l| l.read > 0),
+                Holds::MaybeReplies => match s.op(&post_op(channel)) {
+                    Some(OpState::Failed(_)) if !s.posts.contains_key(&channel) => true,
+                    Some(_) => history_ok,
+                    None => false,
+                },
+                Holds::Messages => history_ok,
+            };
+            let opened = s.view != view;
+            (opened || !shown_ok || !detail_ok, opened)
         });
         if !needed || !self.inner.opening.lock().insert(view) {
             return;
@@ -141,6 +154,28 @@ impl Client {
                 let key = format!("server:{id}");
                 let work = this.reload_server(id);
                 this.op_in(epoch, &key, work).await;
+            }
+            match this.with_state(|s| server.map(|id| s.holds(id, channel))) {
+                Some(Holds::Posts) => {
+                    this.read_posts(channel, epoch).await;
+                    this.inner.opening.lock().remove(&view);
+                    return;
+                }
+                Some(Holds::MaybeReplies) => {
+                    let key = post_op(channel);
+                    // What is held of it may be old: nothing told this
+                    // client of a change while it was not open. If it cannot
+                    // be read again, the replies still are.
+                    if opened || this.with_state(|s| s.op(&key).is_none()) {
+                        let op = this.begin(key);
+                        this.read_post(&op, channel).await;
+                    }
+                    if !this.with_state(|s| s.posts.contains_key(&channel)) {
+                        this.inner.opening.lock().remove(&view);
+                        return;
+                    }
+                }
+                Some(Holds::Messages) | None => {}
             }
             let fetch = this.with_state(|s| {
                 !hidden(s)

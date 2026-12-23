@@ -189,7 +189,12 @@ async function markRead(data) {
   await fetch(`/api/channels/${encodeURIComponent(data.channel)}/read`, {
     method: "PUT",
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": token,
+      // The conversation may be a post; remove in v0.33.
+      "X-Gelabber-Knows": "forums",
+    },
     body: JSON.stringify({ message_id: data.message }),
   });
 }

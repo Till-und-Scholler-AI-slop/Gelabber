@@ -80,7 +80,7 @@ export function voiceHeadingCategory(
 }
 
 /**
- * The sidebar's order: uncategorised text channels, the uncategorised voice
+ * The sidebar's order: uncategorised text channels and forums, the uncategorised voice
  * rooms under a "Sprachkanäle" heading of their own, then the categories.
  * A category of that name (in either language) takes the rooms at its top
  * instead, so the heading does not show twice. Only the list merges: the rooms stay
@@ -89,14 +89,14 @@ export function voiceHeadingCategory(
  */
 export function sidebarRows(server: ServerDetail): (Row | SectionRow)[] {
   const base = buildRows(server);
-  const loose = (kind: Channel["kind"]) =>
+  const loose = (voice: boolean) =>
     base.filter(
       (row) =>
         row.kind === "channel" &&
         row.channel.category_id === null &&
-        row.channel.kind === kind,
+        (row.channel.kind === "voice") === voice,
     );
-  const voice = loose("voice");
+  const voice = loose(true);
   const categorised = base.filter(
     (row) => row.kind !== "channel" || row.channel.category_id !== null,
   );
@@ -105,7 +105,7 @@ export function sidebarRows(server: ServerDetail): (Row | SectionRow)[] {
     : undefined;
   if (home)
     return [
-      ...loose("text"),
+      ...loose(false),
       ...categorised.flatMap((row) =>
         row.kind === "category" && row.category.id === home.id
           ? [row, ...voice]
@@ -115,7 +115,7 @@ export function sidebarRows(server: ServerDetail): (Row | SectionRow)[] {
       ),
     ];
   return [
-    ...loose("text"),
+    ...loose(false),
     ...(voice.length
       ? [
           {

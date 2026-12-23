@@ -263,13 +263,17 @@ fn channel_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
     mentions::channel_suggestions(query, source.mentionable)
         .into_iter()
         .filter_map(|channel| {
-            let Kind::Channel { voice, category } = &channel.kind else {
+            let Kind::Channel {
+                channel: kind,
+                category,
+            } = &channel.kind
+            else {
                 return None;
             };
             Some(Suggestion {
                 pick: Pick::Inserts(format!("#{}", channel.name)),
                 label: channel.name.clone(),
-                icon: Some(if *voice { Icon::Speaker } else { Icon::Hash }),
+                icon: Some(crate::screens::shell::common::channel_icon(*kind)),
                 note: category.clone(),
                 names: Some(channel.pick()),
                 ..Default::default()

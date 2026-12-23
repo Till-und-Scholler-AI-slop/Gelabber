@@ -1,0 +1,488 @@
+//! "Neuer Beitrag" (web forums/NewPostDialog.tsx): title, text, files and
+//! tags of a new post. It stays until the post is there, which then opens.
+
+use std::collections::{HashMap, HashSet};
+
+use egui::{Id, Ui, Vec2, vec2};
+use gelabber_client::{
+    AttachmentLimits, Channel, NewPost, OpState, OutgoingFile, POST_TITLE_MAX, Permission,
+    ServerDetail, State,
+};
+use gelabber_i18n::{chat, common, forums as texts};
+use uuid::Uuid;
+
+use super::chips;
+use crate::app::AppCtx;
+use crate::icons::Icon;
+use crate::platform::files::{PickedMany, pick_many};
+use crate::rules::{Failure, FormErrors, field_message};
+use crate::screens::auth::form_error;
+use crate::screens::chat::alt_text::{AltDialog, AltOutcome, AltTarget, normalised};
+use crate::screens::chat::composer::{self, AttachedChips, CONTENT_MAX};
+use crate::screens::chat::content::{self, Mentions, RoleTag};
+use crate::screens::chat::emoji::{self, PickerEvent, PickerState};
+use crate::screens::chat::mentions::{self, Member};
+use crate::screens::chat::message_text::{Look, MessageText, Shown};
+use crate::screens::chat::own_emoji::OwnEmoji;
+use crate::screens::chat::topic::{self, Topic};
+use crate::screens::chat::{alt_text, attachment_limits, emoji_usage, files};
+use crate::screens::settings::prefs;
+use crate::screens::shell::welcome;
+use crate::text;
+use crate::theme::Theme;
+use crate::widgets::modal::ModalWidth;
+use crate::widgets::{Button, Modal, TextField, announce};
+
+const FIELDS: [&str; 3] = ["title", "content", "tag_ids"];
+const TEXT_HEIGHT: f32 = 116.0;
+const GUIDELINE_MAX: f32 = 160.0;
+
+/// The post as it is written.
+pub struct Draft {
+    pub server: Uuid,
+    forum: Uuid,
+    title: String,
+    text: MessageText,
+    tags: Vec<Uuid>,
+    files: Files,
+    errors: FormErrors,
+    /// What was sent last: sent again unchanged it keeps its nonce, so a
+    /// lost answer does not make two posts of it.
+    attempt: Option<NewPost>,
+    sending: bool,
+    picker: Option<PickerState>,
+    /// The guideline's spoilers that were opened.
+    revealed: HashSet<usize>,
+}
+
+/// The files to attach, as the composer has them.
+#[derive(Default)]
+struct Files {
+    attached: Vec<OutgoingFile>,
+    chosen: Option<PickedMany>,
+    loading: Vec<files::Loading>,
+    /// Which were left out, and why.
+    note: Option<String>,
+    rows: usize,
+    edited: Option<AltDialog>,
+}
+
+impl Files {
+    /// Takes what was chosen, dropped or pasted; true when files arrived.
+    fn take(&mut self, ctx: &egui::Context, limits: AttachmentLimits) -> bool {
+        let mut sources = Vec::new();
+        let picked = self.chosen.as_ref().and_then(|slot| slot.lock().take());
+        if let Some(paths) = picked {
+            self.chosen = None;
+            sources.extend(paths.into_iter().map(files::Source::Path));
+        }
+        crate::drops::form_takes(ctx);
+        ctx.input(|i| {
+            for file in &i.raw.dropped_files {
+                sources.push(files::Source::Path(file.path().to_path_buf()));
+            }
+            for event in &i.events {
+                if let egui::Event::PasteImage(image) = event {
+                    sources.push(files::Source::Pasted(image.clone()));
+                }
+            }
+        });
+        if !sources.is_empty() {
+            let now = chrono::Utc::now();
+            self.loading.push(files::load(ctx, sources, now, limits));
+        }
+        let mut arrived = false;
+        while let Some((next, mut notes)) = self.loading.first().and_then(|l| l.lock().take()) {
+            self.loading.remove(0);
+            notes.extend(files::add_files(&mut self.attached, next, limits));
+            self.note = (!notes.is_empty()).then(|| notes.join(" "));
+            arrived = true;
+        }
+        arrived
+    }
+
+    fn show(&mut self, ui: &mut Ui) {
+        if !self.attached.is_empty() {
+            let width = ui.available_width();
+            let height = composer::chips_height(self.rows);
+            let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+            let id = Id::unique("gelabber-new-post-files");
+            let AttachedChips {
+                rows,
+                remove,
+                describe,
+            } = composer::attached_chips(ui, &self.attached, rect.min, width, id);
+            if let Some(i) = describe {
+                self.edited = Some(AltDialog::composer(i, &self.attached[i]));
+            }
+            if let Some(i) = remove {
+                self.attached.remove(i);
+                self.note = None;
+            }
+            if rows != self.rows {
+                self.rows = rows;
+                ui.ctx().request_repaint();
+            }
+        }
+        if let Some(note) = &self.note {
+            let c = Theme::of(ui.ctx()).c;
+            let line = text::label(ui, note, text::META, c.danger);
+            announce(&line, egui::Role::Status, note);
+        }
+    }
+
+    /// "Anhang bearbeiten" over the dialog.
+    fn edit(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.edited else {
+            return;
+        };
+        match alt_text::show(ctx, dialog) {
+            AltOutcome::Open => return,
+            AltOutcome::Close => {}
+            AltOutcome::Save {
+                name,
+                text,
+                spoiler,
+            } => {
+                if let AltTarget::Composer(i) = dialog.target
+                    && let Some(file) = self.attached.get_mut(i)
+                {
+                    file.filename = name;
+                    file.description = normalised(&text);
+                    file.spoiler = spoiler;
+                }
+            }
+        }
+        self.edited = None;
+    }
+}
+
+impl Draft {
+    pub fn new(server: Uuid, forum: Uuid) -> Self {
+        Self {
+            server,
+            forum,
+            title: String::new(),
+            text: MessageText::default(),
+            tags: Vec::new(),
+            files: Files::default(),
+            errors: FormErrors::default(),
+            attempt: None,
+            sending: false,
+            picker: None,
+            revealed: HashSet::new(),
+        }
+    }
+
+    fn dirty(&self) -> bool {
+        !self.title.trim().is_empty()
+            || self.text.dirty()
+            || !self.tags.is_empty()
+            || !self.files.attached.is_empty()
+    }
+
+    /// Takes the answer: the post once it is there.
+    fn answered(&mut self, app: &AppCtx) -> Option<Uuid> {
+        let nonce = self.attempt.as_ref().filter(|_| self.sending)?.nonce;
+        let (created, op) = app.client.with_state(|s| {
+            let created = s.created_post.filter(|(of, _)| *of == nonce);
+            (created, s.op("post_create").cloned())
+        });
+        if let Some((_, post)) = created {
+            return Some(post);
+        }
+        if let Some(OpState::Failed(error)) = op {
+            app.client.clear_op("post_create");
+            self.sending = false;
+            self.errors
+                .from_failure(&Failure::from_api(&error), &FIELDS);
+        }
+        None
+    }
+
+    /// Checks what is written and sends it.
+    fn submit(&mut self, app: &AppCtx, forum: &Channel, text: &Shown) {
+        let mut wrong = Vec::new();
+        if self.title.trim().is_empty() {
+            wrong.push(("title", field_message("title", "required")));
+        }
+        if let Some(code) = text.code {
+            wrong.push(("content", field_message("content", code)));
+        } else if text.wire.is_empty() && self.files.attached.is_empty() {
+            wrong.push(("content", texts::new_text_required().to_owned()));
+        }
+        if needs_tag(forum) && self.tags.is_empty() {
+            wrong.push(("tag_ids", texts::new_tags_required().to_owned()));
+        }
+        if !wrong.is_empty() {
+            self.errors.set_fields(wrong);
+            return;
+        }
+        let mut post = NewPost {
+            forum: self.forum,
+            title: self.title.trim().to_owned(),
+            tag_ids: self.tags.clone(),
+            content: text.wire.clone(),
+            files: self.files.attached.clone(),
+            nonce: Uuid::nil(),
+        };
+        let again = self.attempt.take().filter(|last| {
+            post.nonce = last.nonce;
+            *last == post
+        });
+        if again.is_none() {
+            post.nonce = Uuid::new_v4();
+        }
+        self.errors = FormErrors::default();
+        self.sending = true;
+        self.attempt = Some(post.clone());
+        app.client.create_post(post);
+    }
+}
+
+fn needs_tag(forum: &Channel) -> bool {
+    forum.require_tag && !forum.tags.is_empty()
+}
+
+/// Whom and what a text on the server can name.
+struct Named {
+    /// Who reads the forum, the roles, channels and emoji.
+    offered: Vec<Member>,
+    names: HashMap<String, String>,
+    roles: HashMap<Uuid, RoleTag>,
+    channels: mentions::Channels,
+}
+
+impl Named {
+    fn of(s: &State, detail: &ServerDetail, forum: &Channel) -> Self {
+        let members = mentions::server_members(detail);
+        Self {
+            names: mentions::shown_names(&members, s),
+            offered: Member::with_nicknames(mentions::mentionable(detail, forum), s),
+            roles: content::role_tags(detail),
+            channels: mentions::known_channels(s),
+        }
+    }
+}
+
+/// The dialog; false once it closes.
+pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
+    if let Some(post) = draft.answered(app) {
+        app.nav.navigate(&format!("/s/{}/c/{post}", draft.server));
+        return false;
+    }
+    // A forum that is gone takes its dialog along.
+    let Some((detail, forum, named, me, limits)) = app.client.with_state(|s| {
+        let detail = s.detail(draft.server)?.clone();
+        let forum = s.forum(draft.forum)?.clone();
+        let named = Named::of(s, &detail, &forum);
+        Some((detail, forum, named, s.me()?.id, attachment_limits(s)))
+    }) else {
+        return false;
+    };
+    let ctx = ui.ctx().clone();
+    draft
+        .tags
+        .retain(|id| forum.tags.iter().any(|tag| tag.id == *id));
+    let attaches = detail.server.can(Permission::SendFiles);
+    let covered = draft.files.edited.is_some() || draft.picker.is_some();
+    if attaches && !covered && draft.files.take(&ctx, limits) {
+        draft.errors.clear_field("content");
+    }
+    let mut done = false;
+    let output = Modal::new("new-post", texts::list_new())
+        .width(ModalWidth::Wide)
+        .dirty(draft.dirty())
+        .covered(covered || draft.text.takes_esc())
+        .show(
+            &ctx,
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 16.0;
+                guideline(ui, app, &detail, &forum, &named, &mut draft.revealed);
+                let field = TextField::new("new-post-title", &mut draft.title)
+                    .label(texts::new_title_label())
+                    .autofocus(true)
+                    .char_limit(POST_TITLE_MAX)
+                    .error(draft.errors.field("title"))
+                    .show(ui);
+                if field.response.changed() {
+                    draft.errors.clear_field("title");
+                }
+                let text = written(ui, app, draft, &named, me, attaches);
+                tools(ui, &ctx, draft, attaches);
+                draft.files.show(ui);
+                if !forum.tags.is_empty() {
+                    tags(ui, draft, &forum);
+                }
+                form_error(ui, &draft.errors);
+                let mut submit = field.submitted;
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), 36.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let button = Button::new(texts::new_submit())
+                            .primary()
+                            .pending(draft.sending.then_some(texts::new_submitting()));
+                        submit |= ui.add(button).clicked();
+                        done = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                    },
+                );
+                if submit && !draft.sending && draft.errors.cooldown() == 0 {
+                    draft.submit(app, &forum, &text);
+                    if draft.errors.focus.as_deref() == Some("content") {
+                        ui.memory_mut(|m| m.request_focus(text.id));
+                    }
+                }
+            },
+            None,
+        );
+    if !output.close_requested && !done {
+        draft.files.edit(&ctx);
+        let own = OwnEmoji {
+            list: &detail.emoji,
+            images: app.images,
+        };
+        pick_emoji(&ctx, draft, own, me);
+        return true;
+    }
+    false
+}
+
+fn guideline(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    detail: &ServerDetail,
+    forum: &Channel,
+    named: &Named,
+    revealed: &mut HashSet<usize>,
+) {
+    let Some(text) = forum.topic.as_ref().and_then(Option::as_deref) else {
+        return;
+    };
+    let every_role: Vec<Uuid> = named.roles.keys().copied().collect();
+    let topic = Topic {
+        channel: forum.id,
+        text,
+        guideline: true,
+        mentions: Mentions {
+            names: &named.names,
+            roles: &named.roles,
+            channels: &named.channels,
+            me: None,
+            everyone: false,
+            mentions: &[],
+            mention_roles: &every_role,
+            replied: None,
+            own: Some(OwnEmoji {
+                list: &detail.emoji,
+                images: app.images,
+            }),
+            spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(false),
+        },
+        revealed,
+        copied: None,
+    };
+    if let Some(action) = topic::framed(ui, &topic, GUIDELINE_MAX) {
+        welcome::act(ui, app, action, revealed);
+    }
+}
+
+fn written(
+    ui: &mut Ui,
+    app: &AppCtx,
+    draft: &mut Draft,
+    named: &Named,
+    me: Uuid,
+    attaches: bool,
+) -> Shown {
+    let look = Look {
+        id: Id::unique("new-post-text"),
+        field: "content",
+        label: texts::new_text_label(),
+        hint: if attaches { texts::new_text_hint() } else { "" },
+        max: CONTENT_MAX,
+        gap: 10.0,
+        min_height: TEXT_HEIGHT,
+        list_below: true,
+    };
+    let shown = ui
+        .vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let refused = draft.errors.field("content");
+            draft
+                .text
+                .show(ui, app.images, &look, me, &named.offered, "", refused)
+        })
+        .inner;
+    if shown.edited {
+        draft.errors.clear_field("content");
+    }
+    shown
+}
+
+/// "Emoji einfügen" and "Datei anhängen".
+fn tools(ui: &mut Ui, ctx: &egui::Context, draft: &mut Draft, attaches: bool) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(8.0);
+        let label = chat::composer_insert_emoji();
+        if ui
+            .add(Button::new(label).small().icon(Icon::Smile))
+            .clicked()
+        {
+            draft.picker = Some(PickerState::default());
+        }
+        let label = chat::composer_attach_file();
+        if attaches
+            && ui
+                .add(Button::new(label).small().icon(Icon::Paperclip))
+                .clicked()
+            && draft.files.chosen.is_none()
+        {
+            draft.files.chosen = Some(pick_many(ctx, label));
+        }
+    });
+}
+
+fn tags(ui: &mut Ui, draft: &mut Draft, forum: &Channel) {
+    let c = Theme::of(ui.ctx()).c;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        text::label(ui, texts::tags_label(), text::UI, c.text);
+        let chosen = chips::toggles(ui, texts::tags_label(), &forum.tags, &draft.tags);
+        if let Some(tags) = chosen {
+            draft.tags = tags;
+            draft.errors.clear_field("tag_ids");
+        }
+        let refused = draft.errors.field("tag_ids");
+        if refused.is_some() || needs_tag(forum) {
+            let words = refused.unwrap_or(texts::new_tags_required());
+            let (color, role) = match refused {
+                Some(_) => (c.danger, egui::Role::Alert),
+                None => (c.muted, egui::Role::Label),
+            };
+            let line = text::label(ui, words, text::META, color);
+            announce(&line, role, words);
+        }
+    });
+}
+
+/// The emoji picker over the dialog; with Shift it stays open.
+fn pick_emoji(ctx: &egui::Context, draft: &mut Draft, own: OwnEmoji, me: Uuid) {
+    let Some(state) = &mut draft.picker else {
+        return;
+    };
+    let title = chat::composer_insert_emoji();
+    match emoji::show(ctx, "new-post-emoji", title, me, own, &[], state) {
+        Some(PickerEvent::Picked { emoji, keep_open }) => {
+            emoji_usage::record(ctx, me, &emoji, emoji_usage::Use::Insert);
+            draft.text.insert(&emoji);
+            draft.errors.clear_field("content");
+            if !keep_open {
+                draft.picker = None;
+            }
+        }
+        Some(PickerEvent::Closed) => draft.picker = None,
+        None => {}
+    }
+}

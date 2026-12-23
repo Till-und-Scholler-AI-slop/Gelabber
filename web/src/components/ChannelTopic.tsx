@@ -27,7 +27,14 @@ function TopicText({ topic }: { topic: string }) {
 }
 
 /** In the header, after the channel's name; a phone has it in the details. */
-export function ChannelTopicLine({ topic }: { topic: string }) {
+export function ChannelTopicLine({
+  topic,
+  guideline = false,
+}: {
+  topic: string;
+  /** A forum's (GEL-272). */
+  guideline?: boolean;
+}) {
   const t = useT(servers);
   const { members, roles, channels } = useMentions();
   const emoji = useServerEmoji();
@@ -39,7 +46,7 @@ export function ChannelTopicLine({ topic }: { topic: string }) {
         ref={anchor}
         type="button"
         className="channel-topic-line"
-        title={t("channel.topicOpen")}
+        title={t(guideline ? "channel.guidelineOpen" : "channel.topicOpen")}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((was) => !was)}
@@ -50,7 +57,7 @@ export function ChannelTopicLine({ topic }: { topic: string }) {
         open={open}
         onClose={() => setOpen(false)}
         anchor={anchor}
-        label={t("channel.topicLabel")}
+        label={t(guideline ? "channel.guidelineLabel" : "channel.topicLabel")}
         className="channel-topic-card"
       >
         <TopicText topic={topic} />
@@ -60,16 +67,23 @@ export function ChannelTopicLine({ topic }: { topic: string }) {
 }
 
 /** At the top of the conversation's details (GEL-148). */
-export function ChannelTopicDetails({ topic }: { topic: string }) {
+export function ChannelTopicDetails({
+  topic,
+  guideline = false,
+}: {
+  topic: string;
+  guideline?: boolean;
+}) {
   const t = useT(servers);
+  const label = t(guideline ? "channel.guidelineLabel" : "channel.topicLabel");
   return (
     <section
       className="channel-topic-details"
-      aria-label={t("channel.topicLabel")}
+      aria-label={label}
       // A long one scrolls, with the arrow keys too.
       tabIndex={0}
     >
-      <h2 className="ui-label">{t("channel.topicLabel")}</h2>
+      <h2 className="ui-label">{label}</h2>
       <TopicText topic={topic} />
     </section>
   );

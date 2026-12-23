@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::attachments::{self, MediaAction};
 use super::dm_note::{DmAction, DmNote};
 use super::draft_look::Names;
+use super::forum::chips;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::mentions::{self, Channels, Member};
@@ -68,6 +69,14 @@ pub enum Start {
     },
     /// A group of friends (GEL-311), by what it is called.
     Group { name: String },
+    /// A post (GEL-272), with its tags as their chips say them.
+    Post { title: String, tags: Vec<String> },
+}
+
+/// A post's title over its first message, beside the forum's icon.
+fn post_title(ui: &Ui, title: &str, width: f32) -> Block {
+    let c = Theme::of(ui.ctx()).c;
+    Block::wrapped(ui, title, text::TITLE, c.text, width)
 }
 
 /// A line under the start's first one, as "Dieser Kanal ist für …"
@@ -184,7 +193,7 @@ impl Start {
                     .collect(),
                 greet: note.greet.then(|| note.busy(DmAction::Wave)),
             },
-            Start::Group { .. } => Below {
+            Start::Group { .. } | Start::Post { .. } => Below {
                 lines: Vec::new(),
                 actions: Vec::new(),
                 greet: None,
@@ -195,9 +204,13 @@ impl Start {
     /// Its height in a list whose rows are `width` wide inside their
     /// padding.
     fn height(&self, ui: &Ui, width: f32) -> f32 {
-        let lines = 25.0 + 4.0 + 17.55;
+        let mut lines = 25.0 + 4.0 + 17.55;
         let head = match self {
             Start::Channel { .. } | Start::Group { .. } => 24.0,
+            Start::Post { title, .. } => {
+                lines = post_title(ui, title, width).height() + 4.0 + chips::HEIGHT;
+                24.0
+            }
             Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0,
         };
         head + lines + self.below().height(ui, width) + 8.0
@@ -400,6 +413,7 @@ pub struct ListInput<'a> {
     /// The server's own emoji (GEL-349); none in a DM.
     pub own: OwnEmoji<'a>,
     pub can_send: bool,
+    pub can_edit: bool,
     pub can_react: bool,
     pub can_moderate: bool,
     /// The rows' bars, menus and reactions; off during a preview of the
@@ -706,6 +720,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
                 .is_some_and(|a| input.state.blocks_user(a.id)),
         send: item.send.clone(),
         can_send: input.can_send,
+        can_edit: input.can_edit,
         can_react: input.can_react,
         can_delete: mine || input.can_moderate,
         moderate_reactions: input.can_moderate,
@@ -1796,6 +1811,18 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
             Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
             gelabber_i18n::dms::group_start()
         }
+        Start::Post { title, tags } => {
+            let title = post_title(ui, title, width - 2.0 * input.pad_x);
+            title.paint(ui.painter(), pos2(x, y));
+            y += title.height() - 25.0;
+            if !tags.is_empty() {
+                let mid = y + 25.0 + 4.0 + chips::HEIGHT / 2.0;
+                let id = egui::Id::unique("gelabber-post-start");
+                chips::line(ui, tags, (x, at.x + width - input.pad_x), mid, id);
+                return None;
+            }
+            gelabber_i18n::forums::post_start()
+        }
     };
     y += 25.0 + 4.0;
     let first = Block::single(ui, label, text::UI.weight(400.0), c.muted);
@@ -2498,6 +2525,9 @@ mod tests {
             muted_until: None,
             suppress_everyone: false,
             content_hidden: false,
+            forum_id: None,
+            title: None,
+            following: false,
         };
         let later = joined + chrono::Duration::minutes(5);
         let earlier = joined - chrono::Duration::minutes(5);

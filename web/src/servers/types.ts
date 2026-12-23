@@ -3,6 +3,7 @@
 import type { ProfileCard } from "../auth/types.ts";
 import type { Measure } from "../components/measure.ts";
 import type { JoinMode, Listing } from "../discover/types.ts";
+import type { ForumTag } from "../forums/types.ts";
 
 export type Permission =
   | "administrator"
@@ -27,7 +28,7 @@ export type Permission =
 
 export type Role = "owner" | "member";
 
-export type ChannelKind = "text" | "voice";
+export type ChannelKind = "text" | "voice" | "forum";
 
 /** What a channel warns of before someone opens it for the first time
  * (GEL-264). */
@@ -191,6 +192,10 @@ export type Channel = {
   /** `null` for none. Absent from a v0.31 server, which knows none (remove
    * in v0.33). */
   content_warning?: ContentWarning | null;
+  /** A forum's tags, in order (GEL-272); only a forum has them. */
+  tags?: ForumTag[];
+  /** New posts of the forum need a tag; absent: they do not. */
+  require_tag?: true;
 };
 
 export type Member = Pick<
@@ -318,6 +323,9 @@ export type ServerDetail = Server & {
   /** The channels whose content warning the caller has not confirmed yet
    * (GEL-264). Absent from a v0.31 server: none (remove in v0.33). */
   channel_notices?: string[];
+  /** The server has forum channels (GEL-272). Absent from a v0.31 server:
+   * nothing offers one (remove in v0.33). */
+  forums?: boolean;
 };
 
 export type Rules = {
@@ -463,6 +471,8 @@ export type UpdateChannelInput = {
   topic?: string;
   /** Empty for none. */
   content_warning?: ContentWarning | "";
+  /** Forums only (GEL-272). */
+  require_tag?: boolean;
 };
 
 export type UpdateServerInput = {
@@ -660,6 +670,8 @@ export type Layout = {
     name: string;
     starter_key?: string;
     kind: ChannelKind;
+    /** A forum's (GEL-272). */
+    tags?: Pick<ForumTag, "name" | "emoji">[];
     /** Its place in `categories`. */
     category: number | null;
   })[];

@@ -31,7 +31,9 @@ use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::layout::ListSizes;
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::{AvatarFrame, Button, Popover, hairline_h, mention_badge, tooltip};
+use crate::widgets::{
+    AvatarFrame, Button, Popover, count_badge, hairline_h, mention_badge, tooltip,
+};
 
 /// What the list shows, in the web's order (servers/rows.ts).
 enum Row {
@@ -823,7 +825,7 @@ pub(super) enum Listed<'a> {
     Channel(&'a Channel),
 }
 
-/// `sidebarRows`: uncategorised text channels, the uncategorised voice
+/// `sidebarRows`: uncategorised text channels and forums, the uncategorised voice
 /// rooms under their own heading, then the categories. A category named
 /// like the heading in either language ("Sprachkanäle" or "Voice
 /// channels") takes the rooms at its top instead, so the heading does not
@@ -831,15 +833,15 @@ pub(super) enum Listed<'a> {
 /// so a channel created from one of them is uncategorised too, and deleting
 /// that category leaves them under their own heading again.
 pub(super) fn listed(detail: &gelabber_client::ServerDetail) -> Vec<Listed<'_>> {
-    let loose = |kind: ChannelKind| {
+    let loose = |voice: bool| {
         detail
             .channels
             .iter()
-            .filter(move |c| c.category_id.is_none() && c.kind == kind)
+            .filter(move |c| c.category_id.is_none() && (c.kind == ChannelKind::Voice) == voice)
     };
-    let voice: Vec<&Channel> = loose(ChannelKind::Voice).collect();
+    let voice: Vec<&Channel> = loose(true).collect();
     let home = detail.voice_home().filter(|_| !voice.is_empty());
-    let mut out: Vec<Listed<'_>> = loose(ChannelKind::Text).map(Listed::Channel).collect();
+    let mut out: Vec<Listed<'_>> = loose(false).map(Listed::Channel).collect();
     if home.is_none() && !voice.is_empty() {
         out.push(Listed::Section);
         out.extend(voice.iter().map(|c| Listed::Channel(c)));
@@ -1231,7 +1233,7 @@ fn channel_row(
     }
     icons::paint(
         &painter,
-        if voice { Icon::Speaker } else { Icon::Hash },
+        common::channel_icon(ch.kind),
         pos2(row.left() + 10.0, row.center().y - 8.5),
         17.0,
         icon_color,
@@ -1266,7 +1268,7 @@ fn channel_row(
         lock: ch.limited && !full,
     });
     // The LIVE chip sits at the end of the link, the "@" of an unread
-    // mention (a server channel counts nothing else) before it.
+    // mention or a forum's unread replies before it.
     if marks.live {
         let chip_style = text::TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
         let block = Block::single(ui, "LIVE", chip_style, c.on_live);
@@ -1282,7 +1284,12 @@ fn channel_row(
         // Beside the hover actions, not under them (GEL-213).
         let right = actions.map_or(name_right, |a| name_right.min(a.left() - 6.0));
         let count = badge.count.min(i64::from(u32::MAX)) as u32;
-        let r = mention_badge(&painter, ui, pos2(right, row.center().y + 9.0), count, None);
+        let at = pos2(right, row.center().y + 9.0);
+        // A forum's number counts replies.
+        let r = match ch.kind {
+            ChannelKind::Forum => count_badge(&painter, ui, at, count, None),
+            _ => mention_badge(&painter, ui, at, count, None),
+        };
         name_right = r.left() - 10.0;
     }
     if let Some(Occupancy { people, limit }) = occupancy {

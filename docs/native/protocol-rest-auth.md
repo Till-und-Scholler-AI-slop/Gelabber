@@ -53,6 +53,7 @@ Safe methods = `GET`, `HEAD`, `OPTIONS` (`csrf.rs:35-37`, `limits.rs:433-435`).
 | URL | `${API_BASE}${path}` (same origin as the page) |
 | `Accept` | `application/json` (always) |
 | `Content-Type` | `application/json` when a JSON body is present; for a `Blob` body (avatar, banner, server icon) the blob's type, fallback `application/octet-stream` |
+| `X-Gelabber-Knows` | `forums` (v0.32, GEL-272), always: without it the server leaves forums, posts and what is in them out of every answer (§6.6; remove in v0.33) |
 | `X-CSRF-Token` | in-memory token, on every method except `GET` (only when a token is known) |
 | credentials | `same-origin` → browser attaches `gelabber_session` and `gelabber_csrf` cookies |
 | body | `JSON.stringify(body)` or raw Blob; no body when `body === undefined` |
@@ -176,6 +177,8 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `blocks_full` | 409 | You already block as many people as you can. | v0.11: `auth` `error.blocksFull` |
 | `gif_favourites_full` | 409 | You already have 100 favourite GIFs. Remove one first. | v0.23: `auth` `error.gifFavouritesFull` |
 | `scheduled_full` | 409 | You already have 25 scheduled messages. Send or delete one first. | v0.23 (§6.3a): `chat` `error.scheduledFull` |
+| `post_closed` | 409 | This post is closed and takes no replies. | v0.32 (§6.6) |
+| `forum_tags_full` | 409 | This forum already has 20 tags. Delete one first. | v0.32 (§6.6) |
 | `pins_full` | 409 | This channel already has 50 pinned messages. Unpin one first. | v0.24 (§6.3b): `chat` `error.pinsFull` |
 | `bookmarks_full` | 409 | You can save up to 500 messages. Remove some first. | v0.24 (§6.3c): `chat` `error.bookmarksFull` |
 | `events_full` | 409 | This server already has 100 planned events. Cancel one first. | v0.32 (§4.9): `servers` `error.eventsFull` |
@@ -566,7 +569,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions`:
 
 - `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`, `join_requests.json` (v0.30, only if there are any), `events.json` (v0.32, only if there are any)
-- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25), `dm_list.json` (v0.28, only if there are any), `missed_calls.json` (v0.32, only if there are any), `whiteboard.json` (v0.32, only if there are any)
+- `messages`: `messages/`, `followed_posts.json` (v0.32, only if there are any), `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25), `dm_list.json` (v0.28, only if there are any), `missed_calls.json` (v0.32, only if there are any), `whiteboard.json` (v0.32, only if there are any)
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
 
@@ -620,6 +623,8 @@ scheduled_messages.json                     v0.23: { messages: [ {id, channel_id
                                               reply_to, attachments} ] } as in §6.3a, attachments as in a channel file
 reactions.json                              [ {message_id, channel_id, emoji} ]
 poll_votes.json                             [ {message_id, channel_id, answer, created_at} ]                 v0.23
+followed_posts.json                         v0.32 (GEL-272), only if there are any: [ {post_id, forum_id, server_id, following: bool} ],
+                                              the forum posts the person follows, or (false) stopped following
 bookmarks.json                              [ {message_id, channel_id | null, remind_at | null, created_at} ]
                                             v0.24, newest first; channel_id null: the message is deleted
 pins.json                                   v0.25: { pins: [ {message_id, channel_id, pinned_at} ],
@@ -647,13 +652,15 @@ A channel file:
 
 ```json
 { "channel": { "id", "name", "kind", "server": {"id","name"} | null, "peer": {"id","name"} | null,
-               "members": [ {"id","name","joined_at"} ] },                                  v0.28, a group only (GEL-311)
+               "members": [ {"id","name","joined_at"} ],                                    v0.28, a group only (GEL-311)
+               "forum": {"id","name"}, "opened_at" },                                       v0.32, a post only (GEL-272)
   "messages": [ { "id", "created_at", "edited_at", "content", "reply_to", "gif",
                   "poll": <Poll> | null, "system": {"kind", "params"} | null,                            v0.23
                   "attachments": [ {"id","filename","content_type","size_bytes","path": "files/<id>/<file name>" | null,
                                      "voice": {"duration_ms","waveform"} | null} ] } ] }
 ```
 
+- A post's `name` is its title; `opened_at` is there only when the person opened it. Such a post has a file also without a message of theirs.
 - Only messages the person wrote, in `(created_at, id)` order, also in servers they have left.
 - `<file name>` is the attachment's name made safe as one path part: path separators, characters Windows forbids (`<>:"/\|?*`) and control characters become `_`, it is cut to 200 bytes, leading and trailing dots and spaces go, a Windows device name (`CON`, `COM1`, …) gets a leading `_`, and an empty name becomes `file`. `path` is `null` when the request left `files` out, or when the object was gone while the archive was built.
 - Push endpoints and keys, the password hash, session tokens and other people's messages are never part of it.
@@ -797,7 +804,7 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 `Category` (`servers/channel.rs`): `{id, server_id, name, starter_key?: string, created_at, limited: bool, role_ids: uuid[], send_limited: bool, send_role_ids: uuid[]}`. The two lists (v0.19, GEL-95) work as on a channel, without single members: `limited`/`role_ids` say who sees the category, `send_limited`/`send_role_ids` who writes or speaks in channels created in it; `limited: true` with `role_ids: []` is "Nur Inhaber". A new channel in the category starts with each list its create body gives none of the fields of; channels already in it keep their own lists until `apply-access`, and moving a channel in or deleting the category changes no channel's lists. The server detail lists a category that holds a channel the caller sees (single members of a channel included), or that holds no hidden channel and is open to the caller by its own list; a member without `view_channels` gets no category and no channel at all (GEL-103). A category without these fields (a server before v0.19) is open.
 `starter_key` (v0.30, GEL-115) marks the categories and channels a new server starts with, until they are renamed: `text_channels`, `voice_channels` on a category, `general`, `living_room` on a channel. `name` is what the server stores, in the language of whoever created it; a client shows its own reader's word for a key it knows and `name` for any other. A rename clears the key: `name` in a `PATCH` clears it when it differs from the stored name, and `starter_key: ""` clears it in any case. A client that shows the translated name sends `name` only when the user changed it, together with `starter_key: ""`. Servers created before v0.30 have no keys. The first channels have the `created_at` of their server (to the microsecond, the second one 1 µs later; a few milliseconds later on v0.29), so a channel made more than a second after the server is one somebody added. Push notifications name these channels in the recipient's language; the audit log and the data export keep the stored name.
 
-`Channel` (`servers/channel.rs`): `{id, server_id: uuid (nullable; null only for DM channels), category_id: nullable uuid, name, starter_key?: string, kind: "text"|"voice"|"dm", created_at, limited: bool, role_ids: uuid[], member_ids: uuid[], send_limited: bool, send_role_ids: uuid[], user_limit: 1..99 \| null, audio_quality: "standard"\|"high"\|"music", topic: string \| null, content_warning: "spoiler" \| "adult" \| null}`. `content_warning` (v0.32, GEL-264) is what people confirm before they first open a server's channel (§4.3a), `null` without one and in a DM. `topic` (v0.31, GEL-186) says what a server's channel is for: 1–1024 characters in the formatting of messages (ui-chat §11), `null` without one and in a DM. It mentions nobody and gets no link previews. A server before v0.31 leaves the field out, and clients then offer none (remove in v0.32). The audit log records a change as `"channel_topic": {"old": null, "new": null}`, without the text. `user_limit` and `audio_quality` (v0.25, GEL-158) are a voice channel's; others have `null` and `"standard"`. The limit counts people, not devices (protocol-gateway §5.2). The quality caps what a member's microphone sends: 128, 192 or 256 kbit/s; economy mode caps lower, "Original / Musik" sends 510 kbit/s in every channel. `limited`/`role_ids` (v0.10) and `member_ids` (v0.19, GEL-99) say who sees the channel: everyone with `view_channels`, or the owner, administrators, and among members with `view_channels` the holders of one of `role_ids` and the single members in `member_ids` (GEL-103). A limited channel with neither roles nor members is "Nur Inhaber": the owner and administrators alone. `member_ids` is sorted by user id and empty when the channel is not limited; leaving the server, a kick or a ban removes a member from it for good (a rejoin does not bring the access back). A channel without `member_ids` (a server before v0.19) has none. `send_limited`/`send_role_ids` (v0.19, GEL-92) say who writes in a text channel or speaks in a voice channel: everyone who sees it, or the owner, administrators and holders of one of `send_role_ids`; `send_messages` and `speak` still apply on top. Both role id lists are sorted by id and empty when the list is not limited; a limited list whose last role was deleted stays limited with `[]`. DMs are never limited. A channel without `send_limited` (a server before v0.19) is open. The chat of a voice channel follows `send_messages` alone. Clients decide "talks in" from the server detail: `role: "owner"`, `administrator` in `permissions`, the channel's `send_limited`/`send_role_ids` and the caller's own `role_ids` in `members`.
+`Channel` (`servers/channel.rs`): `{id, server_id: uuid (nullable; null only for DM channels), category_id: nullable uuid, name, starter_key?: string, kind: "text"|"voice"|"dm"|"forum"|"post", created_at, limited: bool, role_ids: uuid[], member_ids: uuid[], send_limited: bool, send_role_ids: uuid[], user_limit: 1..99 \| null, audio_quality: "standard"\|"high"\|"music", topic: string \| null, content_warning: "spoiler" \| "adult" \| null, parent_id?: uuid, require_tag?: true, tags?: ForumTag[]}`. `forum` and `post` with the last three fields (v0.32, GEL-272) are in §6.6; a client that did not say it knows them gets neither. `content_warning` (v0.32, GEL-264) is what people confirm before they first open a server's channel (§4.3a), a post's is its forum's, `null` without one and in a DM. `topic` (v0.31, GEL-186) says what a server's channel is for: 1–1024 characters in the formatting of messages (ui-chat §11), `null` without one and in a DM. It mentions nobody and gets no link previews. A server before v0.31 leaves the field out, and clients then offer none (remove in v0.32). The audit log records a change as `"channel_topic": {"old": null, "new": null}`, without the text. `user_limit` and `audio_quality` (v0.25, GEL-158) are a voice channel's; others have `null` and `"standard"`. The limit counts people, not devices (protocol-gateway §5.2). The quality caps what a member's microphone sends: 128, 192 or 256 kbit/s; economy mode caps lower, "Original / Musik" sends 510 kbit/s in every channel. `limited`/`role_ids` (v0.10) and `member_ids` (v0.19, GEL-99) say who sees the channel: everyone with `view_channels`, or the owner, administrators, and among members with `view_channels` the holders of one of `role_ids` and the single members in `member_ids` (GEL-103). A limited channel with neither roles nor members is "Nur Inhaber": the owner and administrators alone. `member_ids` is sorted by user id and empty when the channel is not limited; leaving the server, a kick or a ban removes a member from it for good (a rejoin does not bring the access back). A channel without `member_ids` (a server before v0.19) has none. `send_limited`/`send_role_ids` (v0.19, GEL-92) say who writes in a text channel or speaks in a voice channel: everyone who sees it, or the owner, administrators and holders of one of `send_role_ids`; `send_messages` and `speak` still apply on top. Both role id lists are sorted by id and empty when the list is not limited; a limited list whose last role was deleted stays limited with `[]`. DMs are never limited. A channel without `send_limited` (a server before v0.19) is open. The chat of a voice channel follows `send_messages` alone. Clients decide "talks in" from the server detail: `role: "owner"`, `administrator` in `permissions`, the channel's `send_limited`/`send_role_ids` and the caller's own `role_ids` in `members`.
 `Member` (`servers/mod.rs:100-118`, flattened): `{user_id, name, username (v0.22), avatar_url: nullable, joined_at: ts, status_text: nullable, accent_color: nullable, avatar_decoration: nullable, name_font: nullable (v0.29), name_color: nullable (v0.29), tag: ServerTag|null (v0.29, §4.7), role: "owner"|"member", timeout_until: nullable ts, nickname: nullable (v0.29), server_avatar_url: nullable (v0.29)}`. `nickname` (v0.29, GEL-91) is the name and `server_avatar_url` (v0.29, GEL-94) the picture the member chose for this server (§4.3), shown there in place of `name` and `avatar_url`, which stay the account's. They are `null` in the join event `{"k":"j"}`. The member event `{"k":"m","profile":…}` carries `"nickname"` and `"server_avatar_url"` from v0.29 as well: the member's current ones in that server, on a profile change and after a change of what they show there (a banner, about text or pronouns too: read an open card again). `timeout_until` (v0.20, GEL-113) is when the member's timeout ends (§4.3). A caller with `moderate_members` gets it for every member, everyone else only on their own row; it is `null` on every other row and in the join event `{"k":"j"}`.
 `ServerDetail` (`servers/mod.rs:121-128`): `ServerView` fields flattened + `categories: Category[]`, `channels: Channel[]`, `members: Member[]`, v0.23: `emoji: ServerEmoji[]` (§4.8; missing from older servers), v0.30: `welcome: {text, updated_at}` or `null` (GEL-156), `directory_join_mode: "open"|"request"|null` (GEL-168): how strangers join while they find the server in the directory (§4.7), `null` while they do not (directory off, not listed, delisted or blocked), `"request"` whatever the listing says while new members need approval (GEL-153). When it changes, members get the `a` event; `rules: {text, required, version}` or `null` (GEL-160, §4.3), v0.32: `channel_notices: uuid[]` (GEL-264, §4.3a): those of `channels` whose content warning the caller still has to confirm.
 
@@ -970,7 +977,7 @@ v0.30 (GEL-142). A template link holds a server's structure as it was when the o
 
 - `LayoutRole`: `{name, color, color2, icon, description, permissions, hoist, mentionable, self_assignable}` as in §4.2a, in the order of the role list.
 - `LayoutCategory`: `{name, starter_key?, seen_by, talk_by}`.
-- `LayoutChannel`: `{name, starter_key?, kind: "text" \| "voice", category: int \| null, user_limit, audio_quality, topic?, content_warning?, seen_by, talk_by}`; `category` is a place in `categories`. `content_warning` (v0.32, GEL-264) and `topic` (v0.31, GEL-186) are missing for a channel without one. A server's own "18+" is not in a layout. The topic holds no ids: channels, roles and emoji stand in it by name, members as "@…".
+- `LayoutChannel`: `{name, starter_key?, kind: "text" \| "voice" \| "forum", category: int \| null, user_limit, audio_quality, topic?, content_warning?, seen_by, talk_by}`; `category` is a place in `categories`. `content_warning` (v0.32, GEL-264) and `topic` (v0.31, GEL-186) are missing for a channel without one. A server's own "18+" is not in a layout. A forum (v0.32) also has `require_tag` and `tags: {name, emoji}[]`; its posts are not part of a layout, and a client that does not know forums (§6.6) gets the layout without them. The topic holds no ids: channels, roles and emoji stand in it by name, members as "@…".
 - `seen_by` and `talk_by` are `null` for every member, else places in `roles`. A channel open only to single members has an empty list: their names and ids are not part of a layout.
 
 | Method + path | Web fn | Body | Success | Errors / notes |
@@ -994,7 +1001,7 @@ v0.32 (GEL-288, migration 0152). `GET /api/servers/{id}/stats` (web `getStats`),
 - **Every number is `null` for 1 or 2**, so that it points to nobody; `0` stays `0`. The clients say "weniger als 3".
 - `joins` counts everyone who became a member, but not who created the server. `leaves` also counts members who were removed, banned or pruned, and deleted accounts. `requests` counts requests to join, a new one after a withdrawal again. `active_members` counts each member once a week who wrote a message or joined a voice channel.
 - `takes_requests` is `false` when the server asks nobody for approval and had no request in these weeks; the clients then leave the requests out.
-- `text_channels` and `voice_channels` are the five busiest of the last four weeks, the running one included, by messages and by started minutes, busiest first. A limited channel is there only for a caller who sees it. A channel nobody used is missing.
+- `text_channels` and `voice_channels` are the five busiest of the last four weeks, the running one included, by messages and by started minutes, busiest first. `text_channels` has forums too, with the messages of their posts (GEL-272), for a client that knows them (§6.6; remove in v0.33). A limited channel is there only for a caller who sees it. A channel nobody used is missing.
 - Voice time counts when a person leaves the channel, in that week and once for all their devices; the AFK channel does not count. It is written once a minute and when the server shuts down.
 - `server_member_activity` holds who was active in which week, for 13 weeks and until the account is deleted; the counts stay for 53 weeks.
 
@@ -1465,6 +1472,8 @@ Search parameters and answer (v0.24, GEL-141):
 - `since` (inclusive), `until` (exclusive): timestamps. The client turns the reader's days into them.
 - `sort`: `newest` (default) or `oldest`.
 
+v0.32 (GEL-272): the search of a server also covers its posts, and the first route takes a forum's id for all its posts. The first page of a search by words then has `posts: PostCard[]` (§6.6), at most 25 whose title has the words, unless `mentions` or `has` is set. `places: {<post id>: {forum_id, title}}` names the post of every hit that is in one. Both are missing when empty.
+
 `SearchPage`: a `MessagePage` (always oldest → newest within the page) with `total?: int` and `matched: string[]`. `total` counts the hits, on the first page only; 1001 means more than 1000. `matched` holds the words of the page's messages that the query found, in lower case, for marking them.
 
 ### 6.5 Polls (v0.23, GEL-90; `messages/polls.rs`)
@@ -1488,6 +1497,34 @@ A poll is a message. It is sent with `POST /api/channels/{id}/messages` and `{po
 
 ---
 
+### 6.6 Forums and their posts (v0.32, GEL-272, `backend/api/src/forums/`)
+
+A forum is a channel of kind `forum`: it holds posts instead of messages, and its `topic` is the guideline people read before they post. A post is a channel of kind `post` with the forum as `parent_id`: its messages, files, reactions, pins and read position go through the routes of every channel, with the post's id. It is never in a server's `channels`. Who sees it and who writes in it is the forum's setting. Sending a message to the forum itself is `403`.
+
+A client says that it knows forums with `X-Gelabber-Knows: forums`. Without it every route of `/api/channels/{id}` and the routes below are `404` for a forum or post, and the server detail, unread rows, searches, mentions, flags, saved and scheduled messages and templates leave them out (remove in v0.33).
+
+A server detail has `forums: true`; a client offers to create a forum only where it is there, as a v0.31 server has none (remove in v0.33).
+
+`ForumTag`: `{id, name, emoji: string | null}`; `Channel.tags` has them oldest first and is missing without any, `Channel.require_tag` is missing unless a new post needs one. `PATCH /api/channels/{id}` takes `require_tag`.
+
+`PostCard`: `{id, server_id, forum_id, title, author: Author, created_at, last_activity_at, first_message_id: uuid | null, excerpt: string | null, files: int, tag_ids: uuid[], reply_count: int, pinned, closed, following: bool, unread_count: int}`. `last_activity_at` is the time of the newest message. `first_message_id` and `excerpt` (one line, at most 280 characters) are `null` once the first message is deleted, and for a reader without `read_history` who joined later. `reply_count` 1000 means 1000 or more. `unread_count` is 0 unless the reader follows the post.
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/channels/{id}/posts` | `sort=activity` (default) or `newest`, `tags` (comma list of ids: posts with any of them), `limit` 1–100, `before` = `next` of the page before | `200 {pinned: PostCard[], posts: PostCard[], next?}`; `pinned` on the first page only, and those posts are not in `posts` | `422 before`, `tags`, `limit`: `invalid` |
+| `POST /api/channels/{id}/posts` | `{title, tag_ids?, content?, attachment_ids?, attachment_descriptions?, attachment_spoilers?, nonce?}`; files are uploaded to the forum first | `201 PostCard` with `dropped_mentions?`; `200` for a `nonce` the caller used already | `403` without the right to write; `422 title: required\|too_long\|invalid` (100 characters), `content: required` without text or file, `tag_ids: required\|invalid`; `429` (`message`) |
+| `GET /api/posts/{id}` | — | `200 PostCard` | `404` |
+| `PATCH /api/posts/{id}` | `{title?, tag_ids?, pinned?, closed?}` | `200 PostCard` | `403`: `title` is its author's, `tag_ids` its author's or `manage_messages`, `pinned` `pin_messages`, `closed` `manage_messages`; `409 pins_full` over 50 pinned posts |
+| `DELETE /api/posts/{id}` | — | `204`, the post with every reply | `manage_messages`. Audit `channel.post_delete`. An author deletes their first message like any other; the post stays. A ban that deletes messages also deletes the posts the person opened in that time and nobody else wrote in |
+| `PUT`, `DELETE /api/posts/{id}/follow` | — | `204` | `404` |
+| `PUT /api/forums/{id}/read` | — | `200 ReadState[]` (only rows that moved) of the followed posts | `read_bulk` limit |
+| `POST /api/channels/{id}/tags` | `{name, emoji?}` | `201 ForumTag` | `manage_channels`; `409 forum_tags_full` over 20; `422 name: required\|too_long\|taken\|invalid` |
+| `PATCH`, `DELETE /api/forum-tags/{id}` | `{name?, emoji?}`; a blank `emoji` removes it | `200 ForumTag`, `204` | as `POST` |
+
+- **Closed:** nobody writes in a closed post, `409 post_closed`. Edits, reactions and deletions still work.
+- **Following:** the author and everyone who replies follow a post; `DELETE …/follow` stops that for good, also for later replies. A reply notifies its followers like a reply to their own message. `GET /api/messages/unread` has a row for each followed post with a message in the last 30 days, at most 200 (the most recently active), where `mention_count` counts every unread reply (not the line under an ended poll), and one for each forum that only carries its notification level. The level of a post is its forum's; a post has none of its own (`404`).
+- **Names:** where another answer names a channel (saved and scheduled messages, the inbox of mentions, a forward's origin), a post has its title as `channel_name` and `forum_name` beside it.
+
 ## 7. Read state and unread counts (`messages/workflows.rs:42-436`; web `messages/readState.ts:20-60`)
 
 `ReadState`:
@@ -1506,6 +1543,7 @@ A poll is a message. It is sent with `POST /api/channels/{id}/messages` and `{po
 | `level` | `"all"` \| `"mentions"` \| `"none"` — effective notification level (channel → category (v0.31, GEL-171) → server → the server's default, `all` for a DM) |
 | `muted` | bool — channel or its server muted now, or its category (v0.31, GEL-171) while the channel has no level of its own |
 | `muted_until` | nullable ts — null while muted indefinitely or not muted |
+| `forum_id`, `title`, `following` | v0.32 (GEL-272), only for a post; see §6.6 |
 | `suppress_everyone` | bool — the server's setting ignores `@everyone` and `@here` (v0.21, GEL-207); false for a DM or without a server setting |
 | `content_hidden` | bool (v0.32, GEL-264, §4.3a): the caller has not confirmed the content notice of the channel or its server, so previews and notices leave out who wrote and what. A v0.31 server omits it, which reads as `false` |
 
@@ -1819,6 +1857,12 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/messages/{id}/poll/end | yes | 6.5 (v0.23) |
 | GET | /api/channels/{id}/attachments | yes | 6.3d (v0.24) |
 | GET | /api/channels/{id}/links | yes | 6.3d (v0.24) |
+| GET, POST | /api/channels/{id}/posts | yes | 6.6 (v0.32) |
+| GET, PATCH, DELETE | /api/posts/{id} | yes | 6.6 (v0.32) |
+| PUT, DELETE | /api/posts/{id}/follow | yes | 6.6 (v0.32) |
+| PUT | /api/forums/{id}/read | yes | 6.6 (v0.32) |
+| POST | /api/channels/{id}/tags | yes | 6.6 (v0.32) |
+| PATCH, DELETE | /api/forum-tags/{id} | yes | 6.6 (v0.32) |
 | GET | /api/channels/{id}/pins | yes | 6.3b (v0.24) |
 | PUT, DELETE | /api/channels/{id}/pins/{message_id} | yes | 6.3b (v0.24) |
 | PUT | /api/channels/{id}/pins/seen | yes | 6.3b (v0.24) |

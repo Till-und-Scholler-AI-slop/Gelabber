@@ -187,22 +187,27 @@ impl Reply {
 /// hidden, and the cut never splits a token ([`super::tokens`]), so the
 /// client can still render what it shows.
 pub fn excerpt(content: &str) -> String {
-    cut(&fold(&mask_spoilers(&unmarked(content))))
+    excerpt_of(content, EXCERPT_MAX)
+}
+
+/// [`excerpt`] of the first `max` characters.
+pub fn excerpt_of(content: &str, max: usize) -> String {
+    cut(&fold(&mask_spoilers(&unmarked(content))), max)
 }
 
 /// [`excerpt`] of text without formatting: nothing in it is a mark, and only
 /// the cut is the same.
 pub fn plain_excerpt(content: &str) -> String {
-    cut(&fold(content))
+    cut(&fold(content), EXCERPT_MAX)
 }
 
 fn fold(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn cut(line: &str) -> String {
+fn cut(line: &str, max: usize) -> String {
     let mut chars = line.chars();
-    let mut out: String = chars.by_ref().take(EXCERPT_MAX).collect();
+    let mut out: String = chars.by_ref().take(max).collect();
     if chars.next().is_some() {
         if let Some(start) = out.rfind('<')
             && let Some((_, len)) = token_at(&line[start..])

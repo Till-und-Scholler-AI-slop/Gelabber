@@ -850,6 +850,7 @@ describe("PWA push: read elsewhere and mark as read", () => {
       headers: {
         "Content-Type": "application/json",
         "X-CSRF-Token": "token-1",
+        "X-Gelabber-Knows": "forums",
       },
       body: JSON.stringify({ message_id: "m2" }),
     });

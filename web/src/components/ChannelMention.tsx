@@ -1,5 +1,5 @@
 import { isPlainClick } from "./plainClick.ts";
-import { HashIcon, SpeakerIcon } from "./Icons.tsx";
+import { ChannelIcon } from "./ChannelIcon.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { conversationPath } from "../messages/appLinks.ts";
@@ -28,10 +28,9 @@ export function ChannelMention({
         {t("channel.unknown")}
       </span>
     );
-  const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
   const label = (
     <>
-      <Icon size={14} />
+      <ChannelIcon kind={channel.kind} size={14} />
       {channel.name}
     </>
   );

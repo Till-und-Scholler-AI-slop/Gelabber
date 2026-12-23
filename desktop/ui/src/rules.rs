@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use gelabber_client::store::SendStage;
 use gelabber_client::{ApiError, AttachmentLimits, Measure, NetworkFault};
-use gelabber_i18n::{auth, chat, polls, server_settings, servers};
+use gelabber_i18n::{auth, chat, forums, polls, server_settings, servers};
 
 use crate::screens::chat::time::format_clock;
 
@@ -158,6 +158,7 @@ fn field_label(field: &str) -> Option<&'static str> {
         "rules_text" => servers::rules_label(),
         "topic" => servers::channel_topic_label(),
         "content_warning" => servers::channel_warning_label(),
+        "tag_ids" => forums::tags_label(),
         "language" => auth::field_label_language(),
         "note" => auth::field_label_note(),
         "expires_in_days" => auth::field_label_expires_in_days(),
@@ -373,6 +374,9 @@ pub fn error_message(code: &str) -> &'static str {
         "gif_favourites_full" => auth::error_gif_favourites_full(),
         "scheduled_full" => chat::error_scheduled_full(),
         "pins_full" => chat::error_pins_full(),
+        "forum_pins_full" => forums::error_pins_full(),
+        "post_closed" => forums::error_post_closed(),
+        "forum_tags_full" => forums::error_tags_full(),
         "bookmarks_full" => chat::error_bookmarks_full(),
         "events_full" => servers::error_events_full(),
         "whiteboard_full" => gelabber_i18n::whiteboard::full(),
@@ -1455,6 +1459,9 @@ mod tests {
             "gif_favourites_full",
             "scheduled_full",
             "pins_full",
+            "forum_pins_full",
+            "post_closed",
+            "forum_tags_full",
             "bookmarks_full",
             "events_full",
             "owns_servers",

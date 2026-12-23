@@ -25,7 +25,7 @@ pub enum Kind {
     /// A channel of the server (GEL-338), with its category's name, which
     /// tells two channels of one name apart.
     Channel {
-        voice: bool,
+        channel: ChannelKind,
         category: Option<String>,
     },
     /// One of the server's own emoji (GEL-349) and where its picture is.
@@ -280,7 +280,7 @@ pub fn server_channels(detail: &ServerDetail) -> Vec<Member> {
             id: channel.id,
             name: channel.name().to_owned(),
             kind: Kind::Channel {
-                voice: channel.kind == ChannelKind::Voice,
+                channel: channel.kind,
                 category: channel.category_id.and_then(|id| {
                     let category = detail.categories.iter().find(|c| c.id == id)?;
                     Some(category.name().to_owned())
@@ -295,7 +295,7 @@ pub fn server_channels(detail: &ServerDetail) -> Vec<Member> {
 pub struct ChannelTag {
     pub server: Uuid,
     pub name: String,
-    pub voice: bool,
+    pub kind: ChannelKind,
 }
 
 /// Every channel this client knows: those of the servers it has loaded. The
@@ -313,7 +313,7 @@ pub fn known_channels(state: &State) -> Channels {
                 let tag = ChannelTag {
                     server,
                     name: channel.name().to_owned(),
-                    voice: channel.kind == ChannelKind::Voice,
+                    kind: channel.kind,
                 };
                 (channel.id, tag)
             })
@@ -971,7 +971,7 @@ mod tests {
             id: Uuid::from_u128(n),
             name: name.into(),
             kind: Kind::Channel {
-                voice: false,
+                channel: ChannelKind::Text,
                 category: category.map(str::to_owned),
             },
         }
@@ -1074,7 +1074,7 @@ mod tests {
         let tag = ChannelTag {
             server: Uuid::nil(),
             name: "allgemein".into(),
-            voice: false,
+            kind: ChannelKind::Text,
         };
         let channels = HashMap::from([(Uuid::from_u128(10), tag)]);
         let at = chrono::Local

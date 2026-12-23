@@ -918,6 +918,26 @@ pub enum ServerFrame {
     /// A message was pinned or unpinned in a channel or DM (GEL-116).
     #[serde(rename = "pin")]
     Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
+    /// Post `p` of forum `c` is new or changed (GEL-272): its title, tags,
+    /// state, first message or replies. Fetch `/api/posts/{p}` again, or
+    /// with `x` drop it: it was deleted. To whoever has the forum or the
+    /// post open, a deletion to everyone on the server who sees the forum.
+    #[serde(rename = "po")]
+    Post {
+        s: Uuid,
+        c: Uuid,
+        p: Uuid,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        x: bool,
+    },
+    /// The posts the account follows changed (GEL-272), on some device or
+    /// because one was deleted: fetch `/api/messages/unread` again. Only to
+    /// the account's own sockets.
+    #[serde(rename = "fp")]
+    FollowedPosts,
+    /// See [`PostMention`]. Only to the sockets of who is mentioned.
+    #[serde(rename = "mp")]
+    MentionedInPost(Box<PostMention>),
     /// The account's notification settings changed on some device: fetch
     /// them again. Only to that account's own sockets.
     #[serde(rename = "ns")]
@@ -1788,7 +1808,7 @@ fn reduce_summary(row: &mut Value) {
     }
 }
 
-/// Owned presence, typing or pin payload on Redis Pub/Sub. Separate from
+/// Owned presence, typing, pin or post payload on Redis Pub/Sub. Separate from
 /// [`ServerFrame`] so we do not deserialize the `'static` `err` variant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op")]
@@ -1815,6 +1835,28 @@ pub enum LiveFrame {
     },
     #[serde(rename = "pin")]
     Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
+    #[serde(rename = "po")]
+    Post {
+        s: Uuid,
+        c: Uuid,
+        p: Uuid,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        x: bool,
+    },
+}
+
+/// A message of a post the account does not follow mentions it (GEL-272):
+/// its clients hold no such post, so the frame says what a notification
+/// shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PostMention {
+    pub s: Uuid,
+    /// The forum.
+    pub c: Uuid,
+    /// The post's title.
+    pub t: String,
+    /// The message, as the post's event stream has it.
+    pub d: Value,
 }
 
 /// News of a friend or message request for its popup (GEL-242), on `fr`
@@ -1879,6 +1921,10 @@ pub enum UserFrame {
     NotificationSettings,
     #[serde(rename = "ds")]
     DisplaySettings,
+    #[serde(rename = "fp")]
+    FollowedPosts,
+    #[serde(rename = "mp")]
+    MentionedInPost(Box<PostMention>),
     #[serde(rename = "rd")]
     Read { d: Vec<ReadSync> },
     #[serde(rename = "lc")]
@@ -2016,6 +2062,8 @@ impl UserFrame {
         Some(match self {
             UserFrame::NotificationSettings => ServerFrame::NotificationSettings,
             UserFrame::DisplaySettings => ServerFrame::DisplaySettings,
+            UserFrame::FollowedPosts => ServerFrame::FollowedPosts,
+            UserFrame::MentionedInPost(mention) => ServerFrame::MentionedInPost(mention),
             UserFrame::Read { d } => ServerFrame::Read { d },
             UserFrame::Locale { l } => ServerFrame::Locale { l },
             UserFrame::TimeFormat { f } => ServerFrame::TimeFormat { f },
@@ -2075,6 +2123,7 @@ impl From<LiveFrame> for ServerFrame {
             LiveFrame::Presence { s, u, st, snap } => Self::Presence { s, u, st, snap },
             LiveFrame::Typing { s, c, u, on, st } => Self::Typing { s, c, u, on, st },
             LiveFrame::Pin { s, c, m, on } => Self::Pin { s, c, m, on },
+            LiveFrame::Post { s, c, p, x } => Self::Post { s, c, p, x },
         }
     }
 }

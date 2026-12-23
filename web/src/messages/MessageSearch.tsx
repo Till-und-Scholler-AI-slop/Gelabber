@@ -41,19 +41,29 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { personName } from "../components/personName.ts";
+import { PostHits } from "../forums/PostHits.tsx";
+import { type PostCard, type PostPlace } from "../forums/types.ts";
 
 /** What a conversation's search covers beyond it (GEL-137). */
 export type WideSearch = {
   scope: Exclude<SearchScope, { in: "channel" }>;
-  /** Names the conversation a hit is in. */
-  place: (message: Message) => string;
-  /** A hit in a channel whose content warning the user has not confirmed
-   * (GEL-264) shows only where it is. */
-  hidden?: (message: Message) => boolean;
-  /** Opens another conversation at this message. */
-  open: (message: Message) => void;
+  /** The other choice: this conversation, by what it is. */
+  here?: string;
   /** Who the hits can mention, when not the open conversation's members. */
   members?: readonly MentionMember[];
+} & Elsewhere;
+
+/** The hits outside the open conversation. */
+export type Elsewhere = {
+  /** Names the conversation a hit is in, or the `post` it is in. */
+  place: (message: Message, post?: PostPlace) => string;
+  /** A hit in a channel or `post` whose content warning the user has not
+   * confirmed (GEL-264) shows only where it is. */
+  hidden?: (message: Message, post?: PostPlace) => boolean;
+  /** Opens another conversation at this message. */
+  open: (message: Message) => void;
+  /** Opens a post whose title matches. */
+  openPost?: (post: PostCard) => void;
 };
 
 /**
@@ -68,10 +78,12 @@ export function MessageSearch({
   onText,
   people,
   wide,
+  elsewhere = wide,
   searchesWide,
   onScope,
   fold,
   onClose,
+  closeLabel,
   renderMessage,
   listed,
   onJoin,
@@ -85,12 +97,16 @@ export function MessageSearch({
   /** Whom a filter can name. */
   people: readonly MentionMember[];
   wide?: WideSearch;
+  /** A forum's hits are all in its posts, also without `wide`. */
+  elsewhere?: Elsewhere;
   /** The search covers `wide`, not this conversation alone. */
   searchesWide: boolean;
   onScope: (wide: boolean) => void;
   /** Fold the hits of people the user blocks, as the list does (#565). */
   fold: boolean;
   onClose: () => void;
+  /** Where that leads, when not back to a chat. */
+  closeLabel?: string;
   renderMessage: (message: Message) => ReactNode;
   /** A hit's context hands over to the live list (MessageContextView). */
   listed?: (id: string) => boolean;
@@ -154,7 +170,14 @@ export function MessageSearch({
     () => pages?.flatMap((page) => page.matched) ?? [],
     [pages],
   );
-  const total = pages?.[0]?.total;
+  const newest = pages?.[0];
+  const posts = newest?.posts ?? [];
+  const total =
+    newest?.total === undefined ? undefined : newest.total + posts.length;
+  const places = useMemo(
+    () => Object.assign({}, ...(pages?.map((page) => page.places) ?? [])),
+    [pages],
+  ) as Record<string, PostPlace>;
   if (selected)
     return (
       <MessageContextView
@@ -185,11 +208,13 @@ export function MessageSearch({
               },
               {
                 value: "conversation",
-                label: t(
-                  wide.scope.in === "dms"
-                    ? "search.thisConversation"
-                    : "search.thisChannel",
-                ),
+                label:
+                  wide.here ??
+                  t(
+                    wide.scope.in === "dms"
+                      ? "search.thisConversation"
+                      : "search.thisChannel",
+                  ),
               },
             ]}
             value={searchesWide ? "wide" : "conversation"}
@@ -197,7 +222,7 @@ export function MessageSearch({
           />
         ) : null}
         <button type="button" onClick={onClose} className="lr-search-close">
-          {t("pane.backToChat")}
+          {closeLabel ?? t("pane.backToChat")}
         </button>
       </div>
       <SearchFilterRow text={typed} onText={onText} people={people} />
@@ -241,7 +266,16 @@ export function MessageSearch({
             </button>
           </div>
         ) : null}
-        {query.isSuccess && rows.length === 0 ? (
+        <PostHits
+          posts={posts}
+          onOpen={
+            elsewhere?.openPost &&
+            ((post) =>
+              // The open one is behind the hits.
+              post.id === channelId ? onClose() : elsewhere.openPost?.(post))
+          }
+        />
+        {query.isSuccess && rows.length === 0 && posts.length === 0 ? (
           <p>{t("search.none")}</p>
         ) : null}
         {rows.map((message, index) => {
@@ -256,8 +290,8 @@ export function MessageSearch({
                 }
               />
             ) : null;
-          const place = wide?.place(message);
-          if (wide?.hidden?.(message))
+          const place = elsewhere?.place(message, places[message.channel_id]);
+          if (wide?.hidden?.(message, places[message.channel_id]))
             return (
               <article key={message.id}>
                 <button
@@ -296,8 +330,8 @@ export function MessageSearch({
                   else resultButtons.current.delete(message.id);
                 }}
                 onClick={() => {
-                  if (wide && message.channel_id !== channelId)
-                    wide.open(message);
+                  if (elsewhere && message.channel_id !== channelId)
+                    elsewhere.open(message);
                   else setOpened({ in: text, id: message.id });
                 }}
                 aria-label={

@@ -26,6 +26,16 @@ export function HashIcon(props: IconProps) {
   );
 }
 
+/** Lucide's `messages-square`: a forum channel (GEL-272). */
+export function ForumIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M16 10a2 2 0 0 1-2 2H6.8a2 2 0 0 0-1.4.6l-2.2 2.2A.7.7 0 0 1 2 14.3V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+      <path d="M20 9a2 2 0 0 1 2 2v10.3a.7.7 0 0 1-1.2.5l-2.2-2.2a2 2 0 0 0-1.4-.6H10a2 2 0 0 1-2-2v-1" />
+    </svg>
+  );
+}
+
 export function SpeakerIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -730,6 +740,15 @@ export function LockIcon(props: IconProps) {
     <svg {...base(props)}>
       <rect x="5" y="11" width="14" height="10" rx="2" />
       <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </svg>
+  );
+}
+
+export function TagIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z" />
+      <circle cx="7.5" cy="7.5" r=".5" />
     </svg>
   );
 }

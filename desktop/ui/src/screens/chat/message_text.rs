@@ -40,6 +40,8 @@ pub struct Look<'a> {
     pub label: &'a str,
     pub hint: &'a str,
     pub max: i64,
+    /// Between the label and the field.
+    pub gap: f32,
     pub min_height: f32,
     /// The suggestions open under the field, where a dialog has the room;
     /// else over it.
@@ -70,6 +72,12 @@ impl MessageText {
         self.draft.as_deref()
     }
 
+    /// Puts `emoji` where the caret is.
+    pub fn insert(&mut self, emoji: &str) {
+        self.ui.insert(self.draft.get_or_insert_default(), emoji);
+        self.focus = true;
+    }
+
     /// Follows the saved text again.
     pub fn reset(&mut self) {
         self.draft = None;
@@ -98,7 +106,7 @@ impl MessageText {
 
         let c = Theme::of(ui.ctx()).c;
         controls::paint(ui, ui.cursor().min, look.label, text::UI, c.text);
-        ui.add_space(layout_unit(text::UI.line_px()) + space::S1_5);
+        ui.add_space(layout_unit(text::UI.line_px()) + look.gap);
         let invalid = refused.is_some()
             || check(&wire(ui.ctx(), &draft, members, &self.ui), look.max).is_some();
         self.field(ui, images, look, me, members, invalid, &mut draft);

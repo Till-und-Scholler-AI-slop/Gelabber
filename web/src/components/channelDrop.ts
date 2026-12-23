@@ -163,7 +163,7 @@ function topOf(
   }
   const category = categoryShowing(server, moved.kind, place);
   if (category === null) {
-    if (moved.kind === "text") return rows[0]?.start ?? 0;
+    if (moved.kind !== "voice") return rows[0]?.start ?? 0;
     const heading = rows.find(({ row }) => row.kind === "section");
     if (heading) return heading.end;
     const first = rows.find(({ row }) => row.kind === "category");

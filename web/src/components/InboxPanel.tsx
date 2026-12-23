@@ -34,13 +34,7 @@ import { starterName } from "../servers/starterNames.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
 import { confirmWithUndo, useMarkEverythingRead } from "./confirmedActions.ts";
-import {
-  CheckCheckIcon,
-  CheckIcon,
-  CloseIcon,
-  HashIcon,
-  SpeakerIcon,
-} from "./Icons.tsx";
+import { CheckCheckIcon, CheckIcon, CloseIcon } from "./Icons.tsx";
 import {
   closeInbox,
   showInbox,
@@ -60,6 +54,8 @@ import { shellShortcut } from "./shellShortcuts.ts";
 import { notifyError } from "./toasts.ts";
 import { nextChipIndex } from "./ui/chipKeys.ts";
 import "./inbox.css";
+import { ChannelIcon } from "./ChannelIcon.tsx";
+import { postName } from "../forums/postName.ts";
 
 export function InboxPanel() {
   const t = useT(shell);
@@ -277,12 +273,22 @@ function MentionRow({
     ) : (
       <span className="inbox-where">
         <span className="inbox-where__place">
-          {mention.channel_kind === "voice" ? (
-            <SpeakerIcon size={14} />
-          ) : (
-            <HashIcon size={14} />
-          )}
-          {starterName(mention.channel_name ?? "", mention.channel_starter_key)}
+          <ChannelIcon
+            kind={
+              mention.channel_kind === "voice"
+                ? "voice"
+                : mention.channel_kind === "post"
+                  ? "forum"
+                  : "text"
+            }
+            size={14}
+          />
+          {mention.forum_name
+            ? postName(mention.forum_name, mention.channel_name ?? "")
+            : starterName(
+                mention.channel_name ?? "",
+                mention.channel_starter_key,
+              )}
         </span>
         <span className="inbox-where__detail">
           {mention.server_name ?? detail?.name ?? ""}
@@ -499,10 +505,11 @@ function UnreadSection({
                     url={entry.avatar ?? null}
                     decorative
                   />
-                ) : entry.kind === "voice" ? (
-                  <SpeakerIcon size={16} />
                 ) : (
-                  <HashIcon size={16} />
+                  <ChannelIcon
+                    kind={entry.kind === "post" ? "forum" : entry.kind}
+                    size={16}
+                  />
                 )}
               </span>
               <span className="inbox-unread__name">{entry.name}</span>

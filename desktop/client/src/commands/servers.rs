@@ -380,8 +380,8 @@ impl Client {
     }
 
     /// The channel once the server has it and its detail is fetched again;
-    /// `None` when creating it failed. If only its voice settings fail, it
-    /// is there without them.
+    /// `None` when creating it failed. If only its voice settings or its
+    /// tags fail, it is there without them.
     pub async fn create_channel(&self, server: Uuid, new: NewChannel) -> Option<Channel> {
         let epoch = self.epoch();
         let http = self.http();
@@ -395,17 +395,20 @@ impl Client {
             new.content_warning,
         );
         let created = self.op_in(epoch, "create_channel", create).await;
-        if let Some(channel) = &created
-            && (new.user_limit.is_some() || new.audio_quality != AudioQuality::Standard)
-        {
+        if let Some(channel) = &created {
+            let voice = new.user_limit.is_some() || new.audio_quality != AudioQuality::Standard;
             let settings = ChannelPatch {
                 user_limit: new.user_limit,
-                audio_quality: Some(new.audio_quality),
+                audio_quality: voice.then_some(new.audio_quality),
+                require_tag: new.require_tag.then_some(true),
                 ..ChannelPatch::default()
             };
-            let save = http.update_channel(channel.id, &settings);
-            self.op_in(epoch, &format!("channel:{}", channel.id), save)
-                .await;
+            if settings != ChannelPatch::default() {
+                let save = http.update_channel(channel.id, &settings);
+                self.op_in(epoch, &format!("channel:{}", channel.id), save)
+                    .await;
+            }
+            self.apply_forum_tags(epoch, channel.id, new.tags).await;
         }
         if created.is_some() || self.failed_on_stale_ids("create_channel") {
             let _ = self.reload_server(server).await;

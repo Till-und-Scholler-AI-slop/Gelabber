@@ -23,6 +23,8 @@ export type ScheduledTarget =
       channel_name: string;
       /** As `Channel.starter_key`, beside the stored name. */
       channel_starter_key?: string | null;
+      /** The forum of a post (GEL-272), whose title is `channel_name`. */
+      forum_name?: string | null;
     }
   /** `null`: the conversation is gone. */
   | { kind: "dm"; peer: MessageAuthor | null }
@@ -51,7 +53,8 @@ const isTarget = (value: unknown): boolean =>
     ? textOrNull(value.server_id) &&
       text(value.server_name) &&
       text(value.channel_name) &&
-      absentOr(value.channel_starter_key, textOrNull)
+      absentOr(value.channel_starter_key, textOrNull) &&
+      absentOr(value.forum_name, textOrNull)
     : value.kind === "group"
       ? absentOr(value.name, textOrNull)
       : value.kind === "dm" &&

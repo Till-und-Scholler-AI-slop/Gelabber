@@ -39,6 +39,8 @@ export type MenuIcon =
   | "arrow-down"
   | "pin"
   | "folder"
+  | "lock"
+  | "tag"
   | "close";
 
 export type LeafEntry =

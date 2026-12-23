@@ -4907,3 +4907,55 @@ async fn a_marked_channel_pushes_no_text_until_confirmed(pool: PgPool) {
     assert_eq!(payload["title"], "Neue Nachricht in #allgemein · Chat");
     assert_eq!(payload["body"], "");
 }
+
+/// GEL-272: a reply in a forum post reaches those who follow the post, as an
+/// answer to their own message does, and nobody else.
+#[sqlx::test]
+async fn a_reply_in_a_post_pushes_to_its_followers(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let known = |request: &mut axum::http::request::Builder| {
+        let builder = std::mem::take(request);
+        *request = builder.header("x-gelabber-knows", "forums");
+    };
+    let forum = json!({"name": "hilfe", "kind": "forum"});
+    let path = format!("/api/servers/{server}/channels");
+    let forum = a.send_with(Method::POST, &path, Some(forum), known).await;
+    let forum = forum.body["id"].as_str().expect("a forum").to_owned();
+    // Only what names Ada or Bob pushes.
+    level(&mut a, "servers", &server, json!("mentions")).await;
+    level(&mut b, "servers", &server, json!("mentions")).await;
+    let ada = Browser::new(&service, "sub/ada");
+    subscribe(&mut a, &ada).await;
+    let bob = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &bob).await;
+
+    let body = json!({"title": "Drucker klemmt", "content": "Papierstau"});
+    let path = format!("/api/channels/{forum}/posts");
+    let opened = a.send_with(Method::POST, &path, Some(body), known).await;
+    let opened = opened.body["id"].as_str().expect("a post").to_owned();
+    let replies = format!("/api/channels/{opened}/messages");
+    settled(&state).await;
+    assert!(hits.try_recv().is_err(), "Bob does not follow it");
+
+    let body = json!({"content": "Klappe auf"});
+    let sent = b.send_with(Method::POST, &replies, Some(body), known).await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let push = ada.open(&next(&mut hits).await);
+    assert_eq!(push["title"], "Bob · hilfe › Drucker klemmt · Chat");
+    assert_eq!(push["body"], "Klappe auf");
+
+    // Bob follows it by replying.
+    let body = json!({"content": "Danke"});
+    let sent = a.send_with(Method::POST, &replies, Some(body), known).await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let push = bob.open(&next(&mut hits).await);
+    assert_eq!(push["title"], "Ada · hilfe › Drucker klemmt · Chat");
+}

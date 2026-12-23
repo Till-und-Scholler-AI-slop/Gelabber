@@ -82,7 +82,10 @@ const renamed = (
  * where they changed. A new channel sends both as the dialog shows them,
  * which start as its category's (GEL-95). */
 export function channelRequest(
-  editing: Pick<Channel, "id" | "name" | "kind" | "starter_key"> | null,
+  editing: Pick<
+    Channel,
+    "id" | "name" | "kind" | "starter_key" | "require_tag"
+  > | null,
   form: {
     name: string;
     kind: ChannelKind;
@@ -102,6 +105,8 @@ export function channelRequest(
     topic?: string;
     /** The content warning (GEL-264) where it changed, empty for none. */
     contentWarning?: UpdateChannelInput["content_warning"];
+    /** A forum's (GEL-272). */
+    requireTag?: boolean;
   },
 ):
   | { mode: "edit"; id: string; patch: UpdateChannelInput }
@@ -136,6 +141,10 @@ export function channelRequest(
         category_id,
         ...fields,
         ...form.voice,
+        ...(form.requireTag !== undefined &&
+          form.requireTag !== (editing.require_tag === true) && {
+            require_tag: form.requireTag,
+          }),
       },
     };
   return {

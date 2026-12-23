@@ -124,10 +124,61 @@ const read: ReadState = {
 };
 
 type Body = Record<string, unknown>;
+const verein: Body = {
+  id: "s1",
+  name: "Verein",
+  owner_id: "u2",
+  icon_url: null,
+  created_at: "2026-01-01T00:00:00.000Z",
+  role: "member",
+  permissions: [],
+  member_permissions: [],
+  blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
+  default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
+  system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
+  categories: [],
+  channels: [],
+  members: [],
+  roles: [],
+  emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
+};
 /** The server's list. */
 let rows: Scheduled[];
 /** What it answers to the next change instead of doing it. */
 let refusal: { status: number; error: string } | null;
+const post = {
+  id: "p1",
+  server_id: "s1",
+  forum_id: "f1",
+  title: "Wer kommt?",
+  author: { id: "u2", name: "Bea", avatar_url: null },
+  created_at: "2026-11-27T08:00:00.000Z",
+  last_activity_at: "2026-11-27T08:00:00.000Z",
+  first_message_id: null,
+  excerpt: null,
+  files: 0,
+  tag_ids: [],
+  reply_count: 0,
+  pinned: false,
+  closed: false,
+  following: true,
+  unread_count: 0,
+};
 /** The server of channel c1, as far as it answers. */
 let server: Body;
 /** Holds the answer to a change back until it settles. */
@@ -173,6 +224,7 @@ async function answer(
       : [change(method, path, body)];
   }
   if (path === "/api/servers/s1") return [server];
+  if (path === "/api/posts/p1") return [post];
   if (path === "/api/channels/c1/messages")
     return [{ messages: [question], has_more: false }];
   if (path === "/api/channels/c1/read") return [read];
@@ -671,33 +723,7 @@ describe("the list", () => {
   it("shows the server's own emoji, and edits them as `:name:`", async () => {
     const id = "00000000-0000-4000-8000-0000000000e1";
     server = {
-      id: "s1",
-      name: "Verein",
-      owner_id: "u2",
-      icon_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      role: "member",
-      permissions: [],
-      member_permissions: [],
-      blocked: false,
-      timeout_until: null,
-      waiting_until: null,
-      joins_pause: null,
-      default_notify_level: "all",
-      afk_channel_id: null,
-      afk_timeout_s: 900,
-      system_channel_id: null,
-      banner_url: null,
-      description: "",
-      role_choice: false,
-      join_approval: false,
-      join_request_prompt: null,
-      join_message_required: false,
-      needs_rules: false,
-      categories: [],
-      channels: [],
-      members: [],
-      roles: [],
+      ...verein,
       emoji: [
         {
           id,
@@ -707,9 +733,6 @@ describe("the list", () => {
           created_at: "2026-11-27T08:00:00.000Z",
         },
       ],
-      welcome: null,
-      directory_join_mode: null,
-      rules: null,
     };
     await openList(scheduled({ id: "a", content: `Los <:party:${id}>` }));
     await expect
@@ -729,6 +752,66 @@ describe("the list", () => {
     expect(changes[0]!.body).toEqual({
       content: `Los <:party:${id}> <:party:${id}>`,
     });
+  });
+
+  it("suggests in a forum post only who sees the forum (GEL-272)", async () => {
+    const member = (user_id: string, name: string) => ({
+      user_id,
+      name,
+      username: name.toLowerCase(),
+      avatar_url: null,
+      nickname: null,
+      server_avatar_url: null,
+      joined_at: "2026-01-01T00:00:00.000Z",
+      deactivated: false,
+      role: "member",
+      role_ids: [],
+    });
+    server = {
+      ...verein,
+      member_permissions: ["view_channels"],
+      channels: [
+        {
+          id: "f1",
+          server_id: "s1",
+          category_id: null,
+          name: "hilfe",
+          kind: "forum",
+          created_at: "2026-01-01T00:00:00.000Z",
+          limited: true,
+          role_ids: [],
+          member_ids: ["u1", "u3"],
+          user_limit: null,
+          audio_quality: "standard",
+        },
+      ],
+      members: [
+        member("u1", "Ada"),
+        { ...member("u2", "Bea"), role: "owner" },
+        member("u3", "Carla"),
+        member("u4", "Carl"),
+      ],
+    };
+    await openList(
+      scheduled({
+        id: "a",
+        content: "Hallo",
+        channel_id: "p1",
+        target: {
+          kind: "channel",
+          server_id: "s1",
+          server_name: "Verein",
+          channel_name: "Wer kommt?",
+          forum_name: "hilfe",
+        },
+      }),
+    );
+    await act("Hallo", "Bearbeiten").click();
+    await userEvent.keyboard(" @Car");
+    await expect
+      .element(page.getByRole("option", { name: /Carla/ }))
+      .toBeVisible();
+    expect(page.getByRole("option").elements()).toHaveLength(1);
   });
 
   it("keeps the order of what is typed right after a pick", async () => {

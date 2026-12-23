@@ -574,7 +574,7 @@
   .ui-chip:hover:not(:disabled) {
     background: var(--lr-hover);
   }
-  .ui-chip[aria-checked="true"] {
+  .ui-chip:is([aria-checked="true"], [aria-pressed="true"]) {
     border-color: var(--lr-accent);
     background: var(--lr-selected);
     font-weight: 600;

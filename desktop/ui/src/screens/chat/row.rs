@@ -166,6 +166,8 @@ pub struct RowCx<'a> {
     pub reply_folded: bool,
     pub send: Option<SendState>,
     pub can_send: bool,
+    /// Edit one's own: also in a closed post, which takes no reply.
+    pub can_edit: bool,
     /// Add reactions (GEL-329); taking one's own away needs no flag.
     pub can_react: bool,
     pub can_delete: bool,
@@ -400,10 +402,15 @@ impl ForwardLine {
         if let Some(origin) = &forward.origin {
             place.push_str(" · "); // i18n-ok
             match origin.server_id {
-                Some(_) => {
-                    place.push('#');
-                    place.push_str(origin.channel_name());
-                }
+                Some(_) => match &origin.forum_name {
+                    Some(forum) => {
+                        place.push_str(&gelabber_i18n::forums::place(forum, origin.channel_name()))
+                    }
+                    None => {
+                        place.push('#');
+                        place.push_str(origin.channel_name());
+                    }
+                },
                 None => place.push_str(texts::forward_dm()),
             }
         }
@@ -1035,7 +1042,7 @@ fn offers(cx: &RowCx) -> Option<Offers> {
     let offers = Offers {
         react: cx.can_react,
         reply: cx.can_send,
-        edit: cx.mine && cx.can_send && cx.msg.text_editable(),
+        edit: cx.mine && cx.can_edit && cx.msg.text_editable(),
         delete: cx.can_delete,
         copy: !cx.msg.content.is_empty(),
     };
@@ -2185,6 +2192,7 @@ mod tests {
             reply_folded: false,
             send: None,
             can_send: true,
+            can_edit: true,
             can_react: true,
             can_delete: true,
             moderate_reactions: false,
@@ -2339,6 +2347,7 @@ mod tests {
                 reply_folded: false,
                 send: None,
                 can_send: true,
+                can_edit: true,
                 can_react: true,
                 can_delete: true,
                 moderate_reactions: false,
@@ -2437,6 +2446,7 @@ mod tests {
 
         let silent = RowCx {
             can_send: false,
+            can_edit: false,
             can_react: false,
             ..f.cx()
         };
@@ -2449,6 +2459,7 @@ mod tests {
         // GEL-329: reacting follows add_reactions, not send_messages.
         let reader = RowCx {
             can_send: false,
+            can_edit: false,
             ..f.cx()
         };
         assert_eq!(
@@ -2615,6 +2626,7 @@ mod tests {
                     reply_folded: false,
                     send: None,
                     can_send: true,
+                    can_edit: true,
                     can_react: true,
                     can_delete: true,
                     moderate_reactions: false,
@@ -2733,6 +2745,7 @@ mod tests {
                         reply_folded: false,
                         send: None,
                         can_send: true,
+                        can_edit: true,
                         can_react: true,
                         can_delete: true,
                         moderate_reactions: false,
@@ -3094,6 +3107,7 @@ mod tests {
                     reply_folded: false,
                     send: None,
                     can_send: true,
+                    can_edit: true,
                     can_react: true,
                     can_delete: true,
                     moderate_reactions: false,
@@ -3462,6 +3476,7 @@ mod tests {
                         reply_folded: false,
                         send: Some(send.clone()),
                         can_send: true,
+                        can_edit: true,
                         can_react: true,
                         can_delete: true,
                         moderate_reactions: false,

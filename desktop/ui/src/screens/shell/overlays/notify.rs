@@ -9,8 +9,8 @@
 use chrono::{DateTime, Datelike, Local, Utc};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2};
 use gelabber_client::{
-    ChannelKind, ModeDuration, NotificationLevel, NotificationSetting, NotificationSettingBody,
-    OpState, ReadScope, ReadTarget, SettingScope, SettingTarget,
+    Channel, ChannelKind, ModeDuration, NotificationLevel, NotificationSetting,
+    NotificationSettingBody, OpState, ReadScope, ReadTarget, SettingScope, SettingTarget,
 };
 use gelabber_i18n::{Locale, Text, intl, notifications as texts, shell};
 use uuid::Uuid;
@@ -19,7 +19,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::chat::time::format_o_clock;
 use crate::screens::settings::controls::{self, place, radio_mark};
-use crate::screens::shell::common::paint_mid;
+use crate::screens::shell::common::{self, paint_mid};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Button, ButtonSize, Modal, Switch, eased, focus_ring, keyboard_focus, snap};
@@ -40,6 +40,8 @@ pub struct Target {
     /// A voice channel: its notifications are those of its chat (GEL-211),
     /// and its menu says so.
     pub voice_chat: bool,
+    /// A forum: what is unread in it are the posts the user follows.
+    pub forum: bool,
 }
 
 impl Target {
@@ -52,13 +54,17 @@ impl Target {
             dm: false,
             all_dms: false,
             voice_chat: false,
+            forum: false,
         }
     }
 
-    /// The chat of a voice channel.
-    pub fn voice_chat(mut self) -> Self {
-        self.voice_chat = true;
-        self
+    pub fn of_channel(server: Uuid, channel: &Channel) -> Self {
+        let name = common::channel_tag(channel.kind, channel.name());
+        Self {
+            voice_chat: channel.kind == ChannelKind::Voice,
+            forum: channel.kind == ChannelKind::Forum,
+            ..Self::channel(channel.id, server, name)
+        }
     }
 
     /// `name` is "#channel".
@@ -71,6 +77,7 @@ impl Target {
             dm: false,
             all_dms: false,
             voice_chat: false,
+            forum: false,
         }
     }
 
@@ -90,6 +97,7 @@ impl Target {
             dm: true,
             all_dms: false,
             voice_chat: false,
+            forum: false,
         }
     }
 
@@ -102,6 +110,7 @@ impl Target {
             dm: false,
             all_dms: true,
             voice_chat: false,
+            forum: false,
         }
     }
 }
@@ -481,6 +490,7 @@ pub(crate) fn read_target(target: &Target) -> ReadTarget {
     match target.scope {
         SettingScope::Server => ReadTarget::Server(target.id),
         SettingScope::Category => ReadTarget::Category(target.id),
+        SettingScope::Channel if target.forum => ReadTarget::Forum(target.id),
         SettingScope::Channel => ReadTarget::Conversation(target.id),
     }
 }
@@ -498,6 +508,7 @@ pub(crate) fn has_unread(s: &gelabber_client::State, target: &Target) -> bool {
                             .and_then(|server| s.category_of(server, r.channel_id))
                             .is_some_and(|category| category == target.id)
                 }
+                SettingScope::Channel if target.forum => r.forum_id == Some(target.id),
                 SettingScope::Channel => r.channel_id == target.id,
             }
     })
@@ -572,10 +583,7 @@ pub(crate) fn own_settings(s: &gelabber_client::State, server: Uuid) -> Vec<OwnS
         .filter_map(|item| {
             let target = match item {
                 Listed::Category(c) => Target::category(c.id, server, c.name().to_owned()),
-                Listed::Channel(c) if c.kind == ChannelKind::Voice => {
-                    Target::channel(c.id, server, c.name().to_owned())
-                }
-                Listed::Channel(c) => Target::channel(c.id, server, format!("#{}", c.name())),
+                Listed::Channel(c) => Target::of_channel(server, c),
                 Listed::Section | Listed::Empty => return None,
             };
             own_setting(s, target)

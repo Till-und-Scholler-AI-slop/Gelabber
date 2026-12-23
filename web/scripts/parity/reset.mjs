@@ -13,8 +13,9 @@
 // no server has an event (say.mjs event).
 // Feedback goes back to the seeded entries and threads: anything a scene
 // added is deleted, and Tom's reply is unread again. The seeded running
-// poll has its time again. Wohnzimmer's statistics (GEL-288) are twelve
-// made-up weeks, whatever the scenes before did.
+// poll has its time again, and the forum's posts are as old as ever.
+// Wohnzimmer's statistics (GEL-288) are twelve made-up weeks, whatever the
+// scenes before did.
 // Run in web/: node scripts/parity/reset.mjs
 // GELABBER_PARITY_PSQL is the psql command line (default: the gnative-pg
 // container of the local stack).
@@ -44,6 +45,8 @@ const kino = uuid(fixture.servers.home.channels.Kino);
 const home = uuid(fixture.servers.home.id);
 const polls = uuid(fixture.servers.evening.polls);
 const poll = uuid(fixture.servers.evening.poll);
+const posts = fixture.servers.evening.posts;
+const forumPosts = Object.values(posts).map(uuid).join(", ");
 const people = Object.values(fixture.users)
   .map((u) => uuid(u.id))
   .join(", ");
@@ -67,6 +70,19 @@ update channel_read_state r set message_id = m.id, message_at = m.created_at, cr
 from (select id, created_at, created_order from messages where channel_id = ${allgemein}
       order by created_order desc limit 1) m
 where r.user_id = ${lena} and r.channel_id = ${allgemein};
+insert into channel_read_state (user_id, channel_id, membership_at, message_at, message_id, created_order)
+select distinct on (m.channel_id) ${lena}::uuid, m.channel_id, sm.joined_at, m.created_at, m.id, m.created_order
+from messages m join channels c on c.id = m.channel_id
+  join server_members sm on sm.server_id = c.server_id and sm.user_id = ${lena}
+where m.channel_id in (${forumPosts})
+order by m.channel_id, m.created_order desc;
+-- The cards tell how long ago the last reply was.
+update posts p set last_activity_at = now() - v.age, created_at = now() - v.age - interval '1 hour'
+from (values (${uuid(posts.followed)}::uuid, interval '2 hours 5 minutes'),
+             (${uuid(posts.own)}::uuid, interval '5 hours 5 minutes'),
+             (${uuid(posts.closed)}::uuid, interval '2 days 5 minutes'),
+             (${uuid(posts.pinned)}::uuid, interval '9 days 5 minutes')) v(id, age)
+where p.channel_id = v.id;
 -- The running poll always has the same time left, also after it ran out.
 delete from messages where reply_to = ${poll} and system is not null;
 update polls set ended_at = null, ends_at = now() + interval '6 days 12 hours'

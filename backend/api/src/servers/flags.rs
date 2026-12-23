@@ -238,10 +238,15 @@ pub struct FlagPage {
 /// `GET /api/servers/{id}/flags`: the open flags the caller sees, oldest
 /// first, at most [`LISTED`]. `403` for a member who is no flag moderator,
 /// `404` for anyone else.
+///
+/// A client that does not know forums gets the flags in posts neither here
+/// nor in `total`; the count of `fl` has them (`crate::knows`, remove in
+/// v0.33).
 async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    knows: crate::knows::Knows,
 ) -> Result<Json<FlagPage>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
     if !moderates_flags(&member) {
@@ -249,7 +254,7 @@ async fn list(
             "You need the moderate_members or manage_messages permission.",
         ));
     }
-    let total = open_count(&state.db, server_id, user.id).await?;
+    let total = open_count(&state.db, server_id, user.id, knows).await?;
     let rows: Vec<FlagRow> = sqlx::query_as(
         "SELECT f.id, f.message_id, f.channel_id, f.reporter_id, u.name AS reporter_name, \
              f.reason, f.details, f.created_at, \
@@ -259,12 +264,14 @@ async fn list(
          FROM message_flags f LEFT JOIN users u ON u.id = f.reporter_id \
          WHERE f.server_id = $1 AND f.status = $2 \
            AND flag_visible_to(f.channel_id, f.server_id, $3) \
+           AND ($5 OR NOT EXISTS (SELECT 1 FROM posts p WHERE p.channel_id = f.channel_id)) \
          ORDER BY f.created_at, f.id LIMIT $4",
     )
     .bind(server_id)
     .bind(Status::Open)
     .bind(user.id)
     .bind(LISTED)
+    .bind(knows.forums)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(FlagPage {
@@ -335,14 +342,22 @@ async fn done(
 }
 
 /// The open flags of the server that `user` sees.
-async fn open_count(db: &PgPool, server_id: Uuid, user: Uuid) -> Result<i64, ApiError> {
+async fn open_count(
+    db: &PgPool,
+    server_id: Uuid,
+    user: Uuid,
+    knows: crate::knows::Knows,
+) -> Result<i64, ApiError> {
     Ok(sqlx::query_scalar(
         "SELECT count(*) FROM message_flags \
-         WHERE server_id = $1 AND status = $2 AND flag_visible_to(channel_id, server_id, $3)",
+         WHERE server_id = $1 AND status = $2 AND flag_visible_to(channel_id, server_id, $3) \
+           AND ($4 OR NOT EXISTS (SELECT 1 FROM posts p \
+                                   WHERE p.channel_id = message_flags.channel_id))",
     )
     .bind(server_id)
     .bind(Status::Open)
     .bind(user)
+    .bind(knows.forums)
     .fetch_one(db)
     .await?)
 }

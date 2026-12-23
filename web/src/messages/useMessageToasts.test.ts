@@ -13,11 +13,12 @@ import type { ServerDetail } from "../servers/types.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
 import { privacyKey } from "./notificationPrivacy.ts";
 import { settingsKey } from "./notificationSettings.ts";
-import { readKey } from "./readState.ts";
+import { readKey, type ReadState } from "./readState.ts";
 import type { MessageToast } from "./toasts.ts";
 import {
   channelLabel,
   createMessageNotices,
+  mentionEvent,
   type MessageDevice,
 } from "./useMessageToasts.ts";
 
@@ -164,6 +165,7 @@ describe("a new message", () => {
         { id: "spiele", name: "spiele" },
         { id: "lesen", name: "lesen" },
         { id: "lobby", name: "Lobby", kind: "voice" },
+        { id: "hilfe", name: "hilfe", kind: "forum" },
       ],
       members: [],
     } as unknown as ServerDetail);
@@ -212,8 +214,8 @@ describe("a new message", () => {
       open,
       notified,
       /** Hands the event in and waits for a notification's answer. */
-      async hear(heard: ChatEvent) {
-        handle(heard);
+      async hear(heard: ChatEvent, named?: { forumId: string; title: string }) {
+        handle(heard, named);
         await settled;
         await Promise.resolve();
       },
@@ -619,6 +621,126 @@ describe("a new message", () => {
 
   // GEL-201 design pass: where the system shows the title on one line, a
   // long name does not push the server out.
+  describe("in a forum post (GEL-272)", () => {
+    const away = { desktop: true, hidden: true, focused: false };
+    /** The account follows "frage" of #hilfe, whose level the row has. */
+    const follows = (
+      w: ReturnType<typeof world>,
+      row: Partial<ReadState> = {},
+    ) =>
+      w.client.setQueryData<ReadState[]>(
+        readKey({ userId: "me", generation: 0 }),
+        [
+          {
+            channel_id: "frage",
+            server_id: "srv",
+            read_message_id: null,
+            read_at: null,
+            read_order: null,
+            membership_at: "2026-12-01T00:00:00Z",
+            latest_order: 1,
+            unread_count: 0,
+            mention_count: 0,
+            level: "mentions",
+            muted: false,
+            muted_until: null,
+            suppress_everyone: false,
+            forum_id: "hilfe",
+            title: "Wie richte ich mein Mikrofon ein?",
+            following: true,
+            ...row,
+          },
+        ],
+      );
+
+    it("announces a reply in a followed one like a reply to me, titled by forum and post", async () => {
+      const w = world(away);
+      follows(w);
+      await w.hear(created("srv", "frage", { content: "Geht jetzt" }));
+      expect(w.notified[0]).toMatchObject({
+        title: "Ada · hilfe › Wie richte ich mein… · Runde",
+        body: "Geht jetzt",
+        path: "/s/srv/c/frage",
+      });
+      expect(w.addressed).toHaveBeenCalledOnce();
+      const front = world();
+      follows(front);
+      await front.hear(created("srv", "frage"));
+      expect(front.toast).toHaveBeenCalledOnce();
+      expect(front.sound).toHaveBeenCalledOnce();
+    });
+
+    it("stays quiet where the forum is muted or on no notifications", async () => {
+      for (const row of [{ muted: true }, { level: "none" as const }]) {
+        const w = world(away);
+        follows(w, row);
+        await w.hear(created("srv", "frage"));
+        expect(w.notified, JSON.stringify(row)).toEqual([]);
+      }
+    });
+
+    it("stays quiet for replies in an open one that is not followed", async () => {
+      const w = world(away);
+      follows(w, { following: false });
+      await w.hear(created("srv", "frage"));
+      expect(w.notified).toEqual([]);
+      expect(w.addressed).not.toHaveBeenCalled();
+    });
+
+    it("announces a mention in one it does not follow, and opens that post", async () => {
+      const w = world();
+      const written = created("srv", "frage", {
+        content: "<@me> weißt du das?",
+        mentions: ["me"],
+      });
+      const event = mentionEvent(
+        "srv",
+        written.d as { channel_id: string },
+        "me",
+      );
+      await w.hear(event, { forumId: "hilfe", title: "Regelfrage" });
+      expect(w.toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          channelLabel: "hilfe › Regelfrage · Runde",
+          serverId: "srv",
+          channelId: "frage",
+          mentioned: true,
+        }),
+      );
+    });
+
+    // `mp` comes also for a followed post that was quiet for 30 days; `fp`
+    // follows, with which the app reads the rows and subscribes the post.
+    it("announces a mention in a followed one that was quiet once", async () => {
+      const w = world();
+      const written = created("srv", "frage", { mentions: ["me"] });
+      await w.hear(
+        mentionEvent("srv", written.d as { channel_id: string }, "me"),
+        { forumId: "hilfe", title: "Regelfrage" },
+      );
+      follows(w, { unread_count: 1, mention_count: 1 });
+      await w.hear(written);
+      expect(w.toast).toHaveBeenCalledOnce();
+      await w.hear(created("srv", "frage"));
+      expect(w.toast).toHaveBeenCalledTimes(2);
+    });
+
+    it("announces a mention that an edit adds there", async () => {
+      const w = world(away);
+      const late = edited(created("srv", "frage"), ["me"]);
+      const event = mentionEvent(
+        "srv",
+        late.d as { channel_id: string; mentioned_now: string[] },
+        "me",
+      );
+      await w.hear(event, { forumId: "hilfe", title: "Regelfrage" });
+      expect(w.notified[0]).toMatchObject({
+        title: "Ada hat dich erwähnt",
+        path: "/s/srv/c/frage",
+      });
+    });
+  });
+
   it("cuts each part of the title on its own", async () => {
     const w = world({ desktop: true, hidden: true, focused: false });
     w.client.setQueryData(serverKeys.detail("me", 0, "srv"), {

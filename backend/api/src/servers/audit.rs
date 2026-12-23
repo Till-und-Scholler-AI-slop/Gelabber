@@ -89,6 +89,9 @@ pub enum Action {
     ChannelCreate,
     ChannelUpdate,
     ChannelDelete,
+    /// A post deleted with its replies (GEL-272): the user is its author,
+    /// the target its title.
+    PostDelete,
     /// Likewise; the changes name the `category` when it is another one.
     ChannelMove,
     /// An invite made; the changes name the `roles` it gives (GEL-127).
@@ -164,6 +167,7 @@ impl Action {
         Self::ChannelCreate,
         Self::ChannelUpdate,
         Self::ChannelDelete,
+        Self::PostDelete,
         Self::ChannelMove,
         Self::InviteCreate,
         Self::InviteRevoke,
@@ -218,6 +222,7 @@ impl Action {
             Self::ChannelCreate => "channel.create",
             Self::ChannelUpdate => "channel.update",
             Self::ChannelDelete => "channel.delete",
+            Self::PostDelete => "channel.post_delete",
             Self::ChannelMove => "channel.move",
             Self::InviteCreate => "invite.create",
             Self::InviteRevoke => "invite.revoke",

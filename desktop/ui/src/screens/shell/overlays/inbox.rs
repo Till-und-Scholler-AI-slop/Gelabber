@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{ChannelKind, InboxMention, ReadTarget, State, Timestamp};
-use gelabber_i18n::{common as common_texts, notifications, shell};
+use gelabber_i18n::{common as common_texts, forums, notifications, shell};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
@@ -53,6 +53,8 @@ pub(crate) enum Place {
     Text(Uuid),
     /// A voice channel's chat (GEL-211).
     Voice(Uuid),
+    /// A followed post of a forum (GEL-272).
+    Post(Uuid),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -77,7 +79,8 @@ pub(crate) struct UnreadGroup {
 
 /// The conversations with unread messages, muted ones left out: the DMs
 /// first in their list's order, then each server in the rail's order with
-/// its channels in the sidebar's. `only` keeps one server (and no DMs).
+/// its channels in the sidebar's, a forum's followed posts in its place.
+/// `only` keeps one server (and no DMs).
 /// Also the servers whose details are missing, whose channels cannot be
 /// named yet.
 pub(crate) fn unread_groups(
@@ -121,6 +124,7 @@ pub(crate) fn unread_groups(
             groups.push(UnreadGroup { server: None, rows });
         }
     }
+    let posts = s.followed_posts();
     let mut missing = Vec::new();
     for server in s.servers.iter().filter(|v| only.is_none_or(|o| o == v.id)) {
         let Some(detail) = s.detail(server.id) else {
@@ -129,26 +133,37 @@ pub(crate) fn unread_groups(
             }
             continue;
         };
-        let rows: Vec<UnreadRow> = channel_sidebar::channel_order(detail)
-            .into_iter()
-            .filter_map(|id| {
-                let ch = detail.channels.iter().find(|c| c.id == id)?;
-                let (unread, mentions) = row_of(id)?;
-                Some(UnreadRow {
-                    channel: id,
-                    place: if ch.kind == ChannelKind::Voice {
-                        Place::Voice(server.id)
-                    } else {
-                        Place::Text(server.id)
-                    },
-                    name: ch.name().to_owned(),
-                    avatar: None,
-                    person: None,
-                    unread,
-                    mentions,
-                })
+        let row = |channel: Uuid, place: Place, name: String| {
+            let (unread, mentions) = row_of(channel)?;
+            Some(UnreadRow {
+                channel,
+                place,
+                name,
+                avatar: None,
+                person: None,
+                unread,
+                mentions,
             })
-            .collect();
+        };
+        let mut rows: Vec<UnreadRow> = Vec::new();
+        for id in channel_sidebar::channel_order(detail) {
+            let Some(ch) = detail.channels.iter().find(|c| c.id == id) else {
+                continue;
+            };
+            let place = match ch.kind {
+                ChannelKind::Voice => Place::Voice(server.id),
+                ChannelKind::Forum => {
+                    let of_forum = posts.iter().filter(|(_, post)| post.forum == id);
+                    rows.extend(of_forum.filter_map(|(id, post)| {
+                        let name = forums::place(ch.name(), &post.title);
+                        row(*id, Place::Post(server.id), name)
+                    }));
+                    continue;
+                }
+                _ => Place::Text(server.id),
+            };
+            rows.extend(row(id, place, ch.name().to_owned()));
+        }
         if !rows.is_empty() {
             groups.push(UnreadGroup {
                 server: Some((server.id, server.name.clone())),
@@ -162,7 +177,7 @@ pub(crate) fn unread_groups(
 fn unread_path(row: &UnreadRow) -> String {
     match row.place {
         Place::Dm => format!("/d/{}", row.channel),
-        Place::Text(server) => format!("/s/{server}/c/{}", row.channel),
+        Place::Text(server) | Place::Post(server) => format!("/s/{server}/c/{}", row.channel),
         Place::Voice(server) => crate::screens::voice::chat::path(server, row.channel),
     }
 }
@@ -177,7 +192,7 @@ pub(crate) fn mention_path(m: &InboxMention) -> String {
         (ChannelKind::Voice, Some(server)) => {
             format!("/s/{server}/c/{channel}?m={id}#chat")
         }
-        (ChannelKind::Text, Some(server)) => format!("/s/{server}/c/{channel}?m={id}"),
+        (_, Some(server)) => format!("/s/{server}/c/{channel}?m={id}"),
         _ => format!("/d/{channel}?m={id}"),
     }
 }
@@ -213,9 +228,12 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
                     "{server} · {}",
                     gelabber_i18n::chat::toast_voice_chat(m.channel_name())
                 ),
-                (Some(server), _) => {
-                    format!("{server} · #{}", m.channel_name())
-                }
+                (Some(server), _) => match &m.forum_name {
+                    Some(forum) => {
+                        format!("{server} · {}", forums::place(forum, m.channel_name()))
+                    }
+                    None => format!("{server} · #{}", m.channel_name()),
+                },
                 (None, _) => format!(
                     "{} · {}",
                     shell::switcher_dm_detail(),
@@ -647,6 +665,7 @@ fn unread_row(ui: &mut Ui, app: &AppCtx, row: &UnreadRow, act: &mut Option<Act>)
             .paint(ui, sign),
         Place::Text(_) => icons::paint_centered(&painter, Icon::Hash, sign, 18.0, c.muted),
         Place::Voice(_) => icons::paint_centered(&painter, Icon::Speaker, sign, 18.0, c.muted),
+        Place::Post(_) => icons::paint_centered(&painter, Icon::Forum, sign, 18.0, c.muted),
     }
     if row.mentions > 0 {
         let badge = mention_badge(

@@ -115,9 +115,9 @@ pub fn greeting(name: &str, hour: u32) -> String {
 pub struct Unread {
     pub channel: Uuid,
     pub name: String,
-    /// A voice channel's chat (GEL-512): its speaker, its name without
-    /// "#", and its way in opens the chat.
-    pub voice: bool,
+    /// A text channel, or a voice channel with its chat (GEL-512), whose way
+    /// in opens the chat.
+    pub kind: ChannelKind,
     /// Its place in the sidebar, for equal ones.
     pub place: usize,
     pub unread: i64,
@@ -1442,20 +1442,10 @@ fn has_chat(kind: ChannelKind) -> bool {
     matches!(kind, ChannelKind::Text | ChannelKind::Voice)
 }
 
-/// How the overview names a channel (`channelTag`): "#allgemein", a voice
-/// channel by its name alone, as the sidebar shows it.
-fn channel_tag(name: &str, voice: bool) -> String {
-    if voice {
-        name.to_owned()
-    } else {
-        format!("#{name}")
-    }
-}
-
 /// Where a card leads: the channel, a voice channel's page with its chat
 /// open (`voice::chat::path`).
 fn card_path(server: Uuid, card: &Unread) -> String {
-    if card.voice {
+    if card.kind == ChannelKind::Voice {
         voice::chat::path(server, card.channel)
     } else {
         format!("/s/{server}/c/{}", card.channel)
@@ -1481,7 +1471,7 @@ fn unread_channels(app: &AppCtx, detail: &ServerDetail) -> Vec<Unread> {
                 Some(Unread {
                     channel: ch.id,
                     name: ch.name().to_owned(),
-                    voice: ch.kind == ChannelKind::Voice,
+                    kind: ch.kind,
                     place: order
                         .iter()
                         .position(|id| *id == ch.id)
@@ -1845,7 +1835,7 @@ fn missed_card(
                         id: *id,
                         name: channel.name.clone(),
                         kind: mentions::Kind::Channel {
-                            voice: channel.voice,
+                            channel: channel.kind,
                             category: None,
                         },
                     }),
@@ -1857,7 +1847,7 @@ fn missed_card(
             app,
             theme,
             (channel, &members),
-            &channel_tag(&card.name, card.voice),
+            &common::channel_tag(card.kind, &card.name),
             Rect::from_min_size(pos2(inner_left, y), vec2(inner_right - inner_left, 42.0)),
         );
     }
@@ -1997,15 +1987,11 @@ fn card_name(
     crate::widgets::announce(
         &response,
         egui::Role::Link,
-        &channel_tag(&card.name, card.voice),
+        &common::channel_tag(card.kind, &card.name),
     );
     icons::paint(
         ui.painter(),
-        if card.voice {
-            Icon::Speaker
-        } else {
-            Icon::Hash
-        },
+        common::channel_icon(card.kind),
         pos2(left, cy - 8.0),
         16.0,
         c.muted,
@@ -2523,7 +2509,7 @@ fn shared_column(
         .channels
         .iter()
         .filter(|ch| has_chat(ch.kind))
-        .map(|ch| (ch.id, channel_tag(ch.name(), ch.kind == ChannelKind::Voice)))
+        .map(|ch| (ch.id, common::channel_tag(ch.kind, ch.name())))
         .collect();
     let several = tags_channels(files);
     let channel_name = |id: Uuid| {
@@ -2843,7 +2829,7 @@ mod tests {
         Unread {
             channel: Uuid::from_u128(n),
             name: format!("c{n}"),
-            voice: false,
+            kind: ChannelKind::Text,
             place: n as usize,
             unread: 3,
             mentions,

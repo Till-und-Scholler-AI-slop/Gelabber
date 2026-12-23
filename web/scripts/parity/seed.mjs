@@ -33,7 +33,8 @@ class Client {
   }
 
   async call(method, path, body) {
-    const headers = { Accept: "application/json" };
+    // remove the header in v0.33
+    const headers = { Accept: "application/json", "X-Gelabber-Knows": "forums" };
     if (this.cookies.size)
       headers.Cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -236,6 +237,39 @@ await vote(lena, game, 0);
 await vote(lena, game, 3);
 for (const p of [lena, jonas, tom]) await p.call("PUT", `/channels/${polls}/read`, {});
 
+// A forum (v0.32), below Spieleabend's allgemein: the pinned post is Jonas',
+// the closed one Tom's, and Lena follows Tom's other one, which she replied
+// to. reset.mjs keeps their times and marks them read; say.mjs posts-unread
+// makes the replies after Lena's unread again.
+const forum = await jonas.call("POST", `/servers/${evening.id}/channels`, {
+  name: "hilfe",
+  kind: "forum",
+  category_id: eveningDetail.channels.find((c) => c.id === polls).category_id,
+});
+await jonas.call("PATCH", `/channels/${forum.id}`, {
+  topic: "Fragen zu Spielen, Regeln und Technik. **Eine Frage je Beitrag**, und schreib dazu, was du schon probiert hast.",
+});
+const tag = async (name, emoji) =>
+  (await jonas.call("POST", `/channels/${forum.id}/tags`, { name, emoji })).id;
+const technik = await tag("Technik", "🎧");
+const regeln = await tag("Regeln", "📖");
+const mitspieler = await tag("Mitspieler", "🎲");
+const open = async (client, title, content, tag_ids) =>
+  (await client.call("POST", `/channels/${forum.id}/posts`, { title, content, tag_ids })).id;
+const posts = {
+  closed: await open(tom, "Wie viele Karten zieht man am Anfang?", "In der Anleitung steht fünf, im Video sind es sieben.", [regeln]),
+  pinned: await open(jonas, "So bekommst du schnell eine Antwort", "Schreib in den Titel, worum es geht, und wähl einen Tag. Ein Bild vom Tisch hilft oft mehr als drei Absätze.", []),
+  own: await open(lena, "Wer hat am Samstag Zeit für eine Runde?", "Mir fehlen noch zwei Leute, Vorkenntnisse braucht ihr keine.", [mitspieler]),
+  followed: await open(tom, "Mein Mikrofon knackt beim Beitreten", "Seit gestern knackt es in den ersten Sekunden, danach ist alles gut. Am Handy passiert es nicht.", [technik, mitspieler]),
+};
+await say(jonas, posts.closed, "Fünf, das Video zeigt eine ältere Auflage.");
+await say(tom, posts.closed, "Danke, dann passt es ja.");
+await say(lena, posts.followed, "Hast du die Rauschunterdrückung an?");
+await say(tom, posts.followed, "Ja, auf **Stark**.");
+await say(jonas, posts.followed, "Stell sie mal auf *Standard*, bei mir war es dann weg.");
+await jonas.call("PATCH", `/posts/${posts.closed}`, { closed: true });
+await jonas.call("PATCH", `/posts/${posts.pinned}`, { pinned: true });
+
 // Roles (v0.10), as in roles-editor.png: Moderation for Jonas, Stammgäste
 // for Jonas, Mira and Tom; spiele is only for them, so Ada does not see it.
 const moderators = await lena.call("POST", `/servers/${home.id}/roles`, {
@@ -386,7 +420,7 @@ const fixture = {
   ),
   servers: {
     home: { id: home.id, channels: { allgemein: g, spiele: games.id, musik: music.id, Sofa: sofa.id, Kino: cinema.id } },
-    evening: { id: evening.id, polls, poll: game.id },
+    evening: { id: evening.id, polls, poll: game.id, forum: forum.id, posts },
   },
   dm: dm.id,
 };

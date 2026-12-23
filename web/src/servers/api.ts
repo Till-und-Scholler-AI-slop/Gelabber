@@ -249,6 +249,9 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
       ...(patch.content_warning !== undefined
         ? { content_warning: patch.content_warning }
         : {}),
+      ...(patch.require_tag !== undefined
+        ? { require_tag: patch.require_tag }
+        : {}),
       ...accessFields(patch),
     },
   }).then(wholeChannel);

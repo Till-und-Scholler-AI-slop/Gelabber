@@ -5,6 +5,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     Hash,
+    Forum,
     Speaker,
     Plus,
     Gear,
@@ -81,6 +82,7 @@ pub enum Icon {
     Key,
     QrCode,
     Lock,
+    Tag,
     Stop,
     Inbox,
     Compass,
@@ -114,8 +116,9 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 107] = [
+    pub const ALL: [Icon; 109] = [
         Icon::Hash,
+        Icon::Forum,
         Icon::Speaker,
         Icon::Plus,
         Icon::Gear,
@@ -192,6 +195,7 @@ impl Icon {
         Icon::Key,
         Icon::QrCode,
         Icon::Lock,
+        Icon::Tag,
         Icon::Stop,
         Icon::Inbox,
         Icon::Compass,
@@ -228,6 +232,7 @@ impl Icon {
     pub fn svg(self) -> &'static [u8] {
         match self {
             Icon::Hash => include_bytes!("../assets/icons/hash.svg"),
+            Icon::Forum => include_bytes!("../assets/icons/forum.svg"),
             Icon::Speaker => include_bytes!("../assets/icons/speaker.svg"),
             Icon::Plus => include_bytes!("../assets/icons/plus.svg"),
             Icon::Gear => include_bytes!("../assets/icons/gear.svg"),
@@ -304,6 +309,7 @@ impl Icon {
             Icon::Key => include_bytes!("../assets/icons/key.svg"),
             Icon::QrCode => include_bytes!("../assets/icons/qr-code.svg"),
             Icon::Lock => include_bytes!("../assets/icons/lock.svg"),
+            Icon::Tag => include_bytes!("../assets/icons/tag.svg"),
             Icon::Stop => include_bytes!("../assets/icons/stop.svg"),
             Icon::Inbox => include_bytes!("../assets/icons/inbox.svg"),
             Icon::Compass => include_bytes!("../assets/icons/compass.svg"),

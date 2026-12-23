@@ -167,7 +167,7 @@ export function roleReach(detail: ServerDetail, role: string): RoleReach {
   );
   return {
     sees: view.filter((channel) => !open.has(channel.id)),
-    writes: talks.filter((channel) => channel.kind === "text"),
+    writes: talks.filter((channel) => channel.kind !== "voice"),
     speaks: talks.filter((channel) => channel.kind === "voice"),
   };
 }

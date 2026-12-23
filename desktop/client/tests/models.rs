@@ -752,7 +752,7 @@ fn a_newer_server_degrades_per_element() {
     let mut detail = fixture("server_detail");
     let channels = detail["channels"].as_array_mut().unwrap();
     let count = channels.len();
-    channels[0]["kind"] = "forum".into();
+    channels[0]["kind"] = "stage".into();
     let detail: ServerDetail = serde_json::from_value(detail).unwrap();
     assert_eq!(detail.channels.len(), count - 1);
 
@@ -2717,4 +2717,83 @@ fn a_calls_line_is_new_only_to_whoever_missed_it() {
     let new_to = |kind: &str| [1, 2, 3].map(|user| line(kind).new_to(id(user)));
     assert_eq!(new_to("call"), [false, false, true]);
     assert_eq!(new_to("group_left"), [false, true, true]);
+}
+
+/// GEL-272: a server that knows a kind of channel this client does not
+/// keeps its other channels, in the detail and in a template's layout.
+#[test]
+fn a_channel_of_an_unknown_kind_is_left_out_and_the_server_still_loads() {
+    use serde_json::json;
+    let mut detail = fixture("server_wohnzimmer");
+    let before: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+    let mut stage = detail["channels"][0].clone();
+    stage["id"] = json!("00000000-0000-0000-0000-0000000000aa");
+    stage["kind"] = json!("stage");
+    detail["channels"].as_array_mut().unwrap().insert(0, stage);
+    let read: ServerDetail = serde_json::from_value(detail).unwrap();
+    assert_eq!(read.channels, before.channels);
+
+    let layout: Layout = serde_json::from_value(json!({
+        "categories": [],
+        "channels": [
+            {"name": "Bühne", "kind": "stage"},
+            {"name": "Hilfe", "kind": "forum", "require_tag": true, "tags": [{"name": "Frage"}]},
+        ],
+    }))
+    .unwrap();
+    let kinds: Vec<_> = layout.channels.iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, [ChannelKind::Forum]);
+}
+
+/// The shapes of forums and posts (GEL-272) as backend/api sends them
+/// (`backend/api/tests/forums.rs`).
+#[test]
+fn forums_posts_and_their_frames() {
+    use serde_json::json;
+    let id = |n: u128| uuid::Uuid::from_u128(n);
+    let mut detail = fixture("server_wohnzimmer");
+    detail["forums"] = json!(true);
+    let mut forum = detail["channels"][0].clone();
+    forum["id"] = json!(id(20));
+    forum["kind"] = json!("forum");
+    forum["require_tag"] = json!(true);
+    forum["tags"] = json!([{"id": id(21), "name": "Frage", "emoji": "❓"},
+        {"id": id(22), "name": "Idee", "emoji": null}]);
+    detail["channels"].as_array_mut().unwrap().push(forum);
+    let read: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+    assert!(read.forums);
+    let forum = read.channels.last().unwrap();
+    assert!(forum.kind == ChannelKind::Forum && forum.require_tag && forum.tags.len() == 2);
+    assert_eq!(serde_json::to_value(&read).unwrap(), detail);
+
+    let card = json!({
+        "id": id(30), "server_id": id(6), "forum_id": id(20), "title": "Wie geht das?",
+        "author": {"id": id(1), "name": "Ada", "avatar_url": null},
+        "created_at": "2026-12-19T12:00:00Z", "last_activity_at": "2026-12-19T13:00:00Z",
+        "first_message_id": null, "excerpt": null, "files": 2, "tag_ids": [id(21)],
+        "reply_count": 1000, "pinned": true, "closed": false, "following": true,
+        "unread_count": 3,
+    });
+    let read: PostCard = serde_json::from_value(card.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), card);
+
+    let page: SearchPage = serde_json::from_value(json!({
+        "messages": [], "has_more": false, "total": 0, "matched": [], "posts": [card],
+        "places": {id(30).to_string(): {"forum_id": id(20), "title": "Wie geht das?"}},
+    }))
+    .unwrap();
+    assert_eq!(page.posts, [read]);
+    assert_eq!(page.places[&id(30)].forum_id, id(20));
+
+    let frame = |value| serde_json::from_value::<ServerFrame>(value).unwrap();
+    let (s, c, p) = (id(6), id(20), id(30));
+    assert_eq!(
+        frame(json!({"op": "po", "s": s, "c": c, "p": p})),
+        ServerFrame::Post { s, c, p, x: false }
+    );
+    assert_eq!(
+        frame(json!({"op": "po", "s": s, "c": c, "p": p, "x": true})),
+        ServerFrame::Post { s, c, p, x: true }
+    );
+    assert_eq!(frame(json!({"op": "fp"})), ServerFrame::FollowedPosts);
 }

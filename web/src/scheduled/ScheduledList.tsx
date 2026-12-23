@@ -27,7 +27,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { useLocalDay } from "../lib/localDay.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
-import { mentionRoles } from "../messages/mentions.ts";
+import { mentionMembers, mentionRoles } from "../messages/mentions.ts";
 import { VOICE_CHAT_FRAGMENT } from "../messages/notify.ts";
 import { attachmentLabel } from "../messages/voiceMessage.ts";
 import { can } from "../servers/permissions.ts";
@@ -48,7 +48,8 @@ import { ScheduledEdit } from "./ScheduledEdit.tsx";
 import { TimeDialog } from "./TimeDialog.tsx";
 import { formatSendAt } from "./times.ts";
 import "./scheduled.css";
-import { memberPicture } from "../people/displayName.ts";
+import { postName } from "../forums/postName.ts";
+import { usePost } from "../forums/queries.ts";
 
 const REASONS: Record<string, () => string> = {
   no_access: () => translate(chat, "schedule.reason.noAccess"),
@@ -233,7 +234,7 @@ function ScheduledRow({
   };
 
   return (
-    <MentionContext.Provider value={useRowMentions(message, detail)}>
+    <MentionContext.Provider value={useRowMentions(message, detail, editing)}>
       <ServerEmojiContext.Provider value={detail?.emoji ?? NO_SERVER_EMOJI}>
         <article
           className={`scheduled-row${failure === null ? "" : " is-failed"}`}
@@ -349,25 +350,30 @@ function ScheduledRow({
 }
 
 /** Names the mentions as the conversation does, as far as it is known here. */
-function useRowMentions(message: Scheduled, detail: ServerDetail | undefined) {
+function useRowMentions(
+  message: Scheduled,
+  detail: ServerDetail | undefined,
+  editing: boolean,
+) {
   const me = useUserId();
   const self = useSession((state) => state.user);
   const { target, channel_id } = message;
   const peer = target.kind === "dm" ? target.peer : null;
+  // Who sees a post is its forum's; only the suggestions ask.
+  const inPost = target.kind === "channel" && Boolean(target.forum_name);
+  const { data: post } = usePost(channel_id ?? "", inPost && editing);
+  const place = inPost ? post?.forum_id : channel_id;
   return useMemo(() => {
     if (detail) {
-      const named = (rows: ServerDetail["members"]) =>
-        rows.map((member) => ({
-          id: member.user_id,
-          name: member.name,
-          username: member.username,
-          avatar_url: memberPicture(member),
-        }));
-      const channel = detail.channels.find((row) => row.id === channel_id);
+      const channel = detail.channels.find((row) => row.id === place);
       return {
-        members: named(detail.members),
-        mentionable: named(
-          channel ? membersWhoSee(detail, channel) : detail.members,
+        members: mentionMembers(detail.members),
+        mentionable: mentionMembers(
+          channel
+            ? membersWhoSee(detail, channel)
+            : inPost
+              ? []
+              : detail.members,
         ),
         roles: mentionRoles(detail),
         channels: channelOptions(detail),
@@ -389,7 +395,7 @@ function useRowMentions(message: Scheduled, detail: ServerDetail | undefined) {
       me,
       keywords: false,
     };
-  }, [detail, channel_id, peer, self, me]);
+  }, [detail, inPost, place, peer, self, me]);
 }
 
 function Text({ content }: { content: string }) {
@@ -446,7 +452,10 @@ function Target({
       <span className="scheduled-target">{name}</span>
     );
   }
-  const name = `#${starterName(target.channel_name, target.channel_starter_key)} · ${target.server_name}`;
+  const channel = target.forum_name
+    ? postName(target.forum_name, target.channel_name)
+    : `#${starterName(target.channel_name, target.channel_starter_key)}`;
+  const name = `${channel} · ${target.server_name}`;
   const voice = detail?.channels.some(
     (channel) => channel.id === channel_id && channel.kind === "voice",
   );

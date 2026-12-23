@@ -183,7 +183,7 @@ pub(super) struct Socket {
     catching_up: HashMap<Topic, Vec<Event>>,
     /// What the client said it knows (`/ws?knows=…`, [`crate::knows`]).
     /// remove in v0.33.
-    knows: crate::knows::Knows,
+    pub(super) knows: crate::knows::Knows,
     pub(super) tx: mpsc::Sender<ServerFrame>,
 }
 
@@ -957,6 +957,10 @@ impl Gateway {
             ServerFrame::Typing { c, .. } | ServerFrame::Pin { c, .. } => {
                 socket.topics.contains(&Topic::Channel(*c))
             }
+            ServerFrame::Post { s, x: true, .. } => socket.servers.contains(s),
+            ServerFrame::Post { c, p, .. } => [c, p]
+                .into_iter()
+                .any(|id| socket.topics.contains(&Topic::Channel(*id))),
             _ => true,
         }
     }
@@ -1254,22 +1258,35 @@ impl Gateway {
     /// which would otherwise keep its last bodies. Call it after the delete,
     /// which also removed the channel's queued outbox rows, has committed.
     /// Best effort.
-    pub async fn drop_channel_log(&self, channel_id: Uuid) {
-        let topic = Topic::Channel(channel_id);
-        let dropped = self
-            .connections
-            .with_conn(|mut conn| async move {
-                redis::cmd("DEL")
-                    .arg(topic.seq_key())
-                    .arg(topic.log_key())
-                    .arg(topic.epoch_key())
-                    .arg(topic.delivery_key())
-                    .query_async::<()>(&mut conn)
-                    .await
-            })
-            .await;
-        if let Err(err) = dropped {
-            warn!(error = %err, %channel_id, "deleted channel's realtime keys not dropped");
+    pub async fn drop_channel_logs(&self, channel_ids: &[Uuid]) {
+        for some in channel_ids.chunks(500) {
+            let keys: Vec<String> = some
+                .iter()
+                .map(|id| Topic::Channel(*id))
+                .flat_map(|topic| {
+                    [
+                        topic.seq_key(),
+                        topic.log_key(),
+                        topic.epoch_key(),
+                        topic.delivery_key(),
+                    ]
+                })
+                .collect();
+            let dropped = self
+                .connections
+                .with_conn(|mut conn| {
+                    let keys = keys.clone();
+                    async move {
+                        redis::cmd("DEL")
+                            .arg(keys)
+                            .query_async::<()>(&mut conn)
+                            .await
+                    }
+                })
+                .await;
+            if let Err(err) = dropped {
+                warn!(error = %err, channels = some.len(), "deleted channels' realtime keys not dropped");
+            }
         }
     }
 
@@ -1721,6 +1738,25 @@ impl Gateway {
     ) -> Result<(), ApiError> {
         let raw = serde_json::to_string(frame)
             .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
+        self.publish_user_raw(user, raw).await
+    }
+
+    /// [`Self::publish_user`] for a frame about a post (GEL-272): only the
+    /// sockets that know forums get it. remove in v0.33 (`crate::knows`).
+    pub async fn publish_post_user(
+        &self,
+        user: Uuid,
+        frame: &super::protocol::UserFrame,
+    ) -> Result<(), ApiError> {
+        let mut value = serde_json::to_value(frame)
+            .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
+        if let Some(fields) = value.as_object_mut() {
+            fields.insert("post".to_owned(), serde_json::Value::Bool(true));
+        }
+        self.publish_user_raw(user, value.to_string()).await
+    }
+
+    async fn publish_user_raw(&self, user: Uuid, raw: String) -> Result<(), ApiError> {
         self.connections.ensure_subscriber();
         let channel = format!("{USER_PREFIX}{user}");
         self.connections
@@ -2007,7 +2043,7 @@ mod resilience_tests {
             .await
             .unwrap();
         g.revoke_channel(s, c).await.unwrap();
-        g.drop_channel_log(c).await;
+        g.drop_channel_logs(&[c]).await;
         // Redis hands a subscriber the messages in the order it ran their
         // PUBLISH: everything the revoke published comes before this.
         let mut conn = client.get_multiplexed_async_connection().await.unwrap();

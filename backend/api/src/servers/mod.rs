@@ -58,6 +58,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, delivery, publish_server};
 use crate::i18n::layouts::StarterLayout;
 use crate::json::Body;
+use crate::knows::Knows;
 use crate::messages::{self, validate::CONTENT_MAX};
 use crate::notifications;
 use crate::operator::measure::Measure;
@@ -333,6 +334,11 @@ pub struct ServerDetail {
     /// Those of `channels` whose content warning the caller still has to
     /// confirm (GEL-264).
     pub channel_notices: Vec<Uuid>,
+    /// Always true, and only for a client that knows forums: it offers to
+    /// create one where a server says this. remove in v0.33: every
+    /// supported server then has them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forums: bool,
 }
 
 /// What `PATCH /api/servers/{id}` answers: the server with the settings that
@@ -439,6 +445,7 @@ async fn list_servers(
 async fn create_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     Body(body): Body<CreateServerBody>,
 ) -> Result<Response, ApiError> {
     let mut errors = FieldErrors::new();
@@ -482,7 +489,7 @@ async fn create_server(
         warn!(error = err.code(), server_id = %server.id, "creator's presence not announced");
     }
 
-    let detail = load_detail(&state, Membership::base(server, user.id)).await?;
+    let detail = load_detail(&state, Membership::base(server, user.id), knows).await?;
     Ok((StatusCode::CREATED, Json(detail)).into_response())
 }
 
@@ -490,12 +497,19 @@ async fn get_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    knows: Knows,
 ) -> Result<Json<ServerDetail>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
-    Ok(Json(load_detail(&state, member).await?))
+    Ok(Json(load_detail(&state, member, knows).await?))
 }
 
-async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetail, ApiError> {
+/// Without its forums for a client that does not know them ([`Knows`], remove
+/// in v0.33).
+async fn load_detail(
+    state: &AppState,
+    member: Membership,
+    knows: Knows,
+) -> Result<ServerDetail, ApiError> {
     let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
@@ -520,7 +534,8 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         rules::load(db, server_id),
         content_warning::unconfirmed_channels(db, server_id, member.user_id),
     )?;
-    let (categories, channels) = visible_to(&member, categories, channels);
+    let (categories, mut channels) = visible_to(&member, categories, channels);
+    channels.retain(|channel| knows.forums || channel.kind != ChannelKind::Forum);
     channel_notices.retain(|id| channels.iter().any(|channel| channel.id == *id));
     let moderates = member.can(Permission::ModerateMembers);
     let members = members
@@ -549,6 +564,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         )
         .collect();
     Ok(ServerDetail {
+        forums: knows.forums,
         server: member.into(),
         categories,
         channels,

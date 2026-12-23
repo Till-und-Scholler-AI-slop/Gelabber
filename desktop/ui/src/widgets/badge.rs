@@ -85,6 +85,20 @@ pub fn count_badge(
     label_badge(painter, ui, anchor_bottom_right, &count_text(count), ring)
 }
 
+/// How wide [`count_badge`] draws `count`.
+pub fn count_width(ui: &Ui, count: u32) -> f32 {
+    label_width(&label_block(ui, &count_text(count)))
+}
+
+fn label_block(ui: &Ui, label: &str) -> Block {
+    let style = text::TextStyle::new(11.0, 700.0, 1.0);
+    Block::single(ui, label, style, Theme::of(ui.ctx()).c.accent_ink)
+}
+
+fn label_width(block: &Block) -> f32 {
+    (block.width() + 10.0).max(18.0)
+}
+
 /// A count as the pill shows it: `99+` above 99.
 fn count_text(count: u32) -> String {
     if count > 99 {
@@ -119,9 +133,8 @@ fn label_badge(
 ) -> Rect {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    let style = text::TextStyle::new(11.0, 700.0, 1.0);
-    let block = Block::single(ui, label, style, c.accent_ink);
-    let width = (block.width() + 10.0).max(18.0);
+    let block = label_block(ui, label);
+    let width = label_width(&block);
     let rect = Rect::from_min_max(
         anchor_bottom_right - Vec2::new(width, 18.0),
         anchor_bottom_right,

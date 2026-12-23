@@ -644,6 +644,8 @@ crate::strings! {
         | "{actor} renamed #{old} to #{new}";
     audit_channel_move = "{actor} hat #{target} verschoben" | "{actor} moved #{target}";
     audit_channel_delete = "{actor} hat #{target} gelöscht" | "{actor} deleted #{target}";
+    audit_channel_post_delete = "{actor} hat den Beitrag „{target}“ von {user} gelöscht"
+        | "{actor} deleted the post “{target}” by {user}";
     audit_invite_create = "{actor} hat die Einladung {target} erstellt"
         | "{actor} created the invite {target}";
     audit_invite_revoke = "{actor} hat die Einladung {target} widerrufen"

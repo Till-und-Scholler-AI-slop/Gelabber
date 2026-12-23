@@ -3,21 +3,19 @@
 //! behind a template link.
 
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
-use gelabber_client::{ChannelKind, Layout, LayoutChannel, LayoutRole};
+use gelabber_client::{Layout, LayoutChannel, LayoutRole};
 use gelabber_i18n::{roles as role_texts, servers as texts};
 
 use super::server_settings::permission_labels;
 use super::server_settings::roles::dot;
+use super::shell::common::{channel_icon, channel_tag};
 use crate::icons::{self, Icon};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, role_color, space};
 
 /// A channel's name in a line of text, as mentions write it.
 fn written(channel: &LayoutChannel) -> String {
-    match channel.kind {
-        ChannelKind::Voice => channel.name().to_owned(),
-        _ => format!("#{}", channel.name()),
-    }
+    channel_tag(channel.kind, channel.name())
 }
 
 /// "#allgemein, Wohnzimmer", and its roles in a line of their own.
@@ -97,10 +95,7 @@ fn show(ui: &mut Ui, layout: &Layout) {
             line(ui, None, category.name(), text::META, muted, limited);
         }
         for channel in channels {
-            let icon = match channel.kind {
-                ChannelKind::Voice => Icon::Speaker,
-                _ => Icon::Hash,
-            };
+            let icon = channel_icon(channel.kind);
             let color = Theme::of(ui.ctx()).c.text;
             let limited = channel.seen_by.is_some();
             line(ui, Some(icon), channel.name(), text::UI, color, limited);

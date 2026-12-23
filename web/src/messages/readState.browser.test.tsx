@@ -237,6 +237,27 @@ describe("Rückgängig after a mark read", () => {
     ]);
   });
 
+  it("reads the followed posts of a forum at once (GEL-272)", async () => {
+    const post = (id: string, unread: number) => ({
+      ...row(id, 6 - unread, unread),
+      forum_id: "hilfe",
+      title: id,
+      following: true,
+    });
+    const stamp = takeStamp()!;
+    client.setQueryData(readKey(stamp), [post("a", 2), row("spiele", 2, 4)]);
+    answer = (path) => (path === "/forums/hilfe/read" ? [post("a", 0)] : []);
+    await render(app(null));
+    await hooks.markMany({ forum: "hilfe" });
+    expect(calls("/forums/hilfe/read")).toEqual([
+      ["/forums/hilfe/read", { method: "PUT" }],
+    ]);
+    expect(client.getQueryData(readKey(stamp))).toMatchObject([
+      { channel_id: "a", forum_id: "hilfe", title: "a", unread_count: 0 },
+      { channel_id: "spiele", unread_count: 4 },
+    ]);
+  });
+
   it("asks nothing when nothing moved", async () => {
     client.setQueryData(readKey(takeStamp()!), [row("a", 6, 0)]);
     answer = () => [];

@@ -89,7 +89,7 @@ pub(super) struct ServerParams {
 }
 
 /// The newest files of the server's text channels and voice channel chats
-/// (GEL-512) the user may read, newest message first; a message's own
+/// (GEL-512) the user may read, not of its forums' posts, newest message first; a message's own
 /// files in the order they were sent. Only what each channel's history
 /// already shows: no DM, no limited channel the user cannot see, no
 /// sender-only message of someone else.
@@ -133,7 +133,7 @@ pub(super) async fn in_server(
          JOIN messages m ON m.id = picked.message_id AND m.channel_id = c.id \
          JOIN attachments a ON a.message_id = m.id \
          JOIN users u ON u.id = m.author_id \
-         WHERE c.server_id = $1 AND c.kind IN ('text', 'voice') \
+         WHERE c.server_id = $1 AND c.parent_id IS NULL AND c.kind IN ('text', 'voice') \
            AND channel_visible_to(c.id, $2) \
          ORDER BY m.created_at DESC, m.id DESC, a.created_at, a.id \
          LIMIT $3",

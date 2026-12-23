@@ -16,6 +16,8 @@ export type NotificationTarget = {
   /** A voice channel: its notifications are those of its chat (GEL-211),
    * and the menu says so, apart from the call's microphone mute. */
   voiceChat?: boolean;
+  /** A forum (GEL-272): marking it read reads its followed posts. */
+  forum?: boolean;
 };
 
 export const useNotificationTarget = create<{

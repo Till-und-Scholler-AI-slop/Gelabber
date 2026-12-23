@@ -47,7 +47,6 @@ import { fitFiles } from "../messages/attachmentFit.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
 import { fileNameOf } from "../messages/fileName.ts";
 import { moveMarks, shrinkPicture } from "../messages/pictures.ts";
-import { isSpoiler } from "../messages/spoilers.ts";
 import { AttachmentDialog } from "./AttachmentDialog.tsx";
 import {
   carriesFiles,
@@ -56,7 +55,6 @@ import {
 } from "../messages/clipboard.ts";
 import {
   CONTENT_MAX,
-  formatSize,
   validateAttachment,
   validateAttachmentSet,
   validateContent,
@@ -82,7 +80,6 @@ import {
   CloseIcon,
   FileIcon,
   PaperclipIcon,
-  PencilIcon,
   PollIcon,
   ReplyIcon,
   SendIcon,
@@ -111,7 +108,6 @@ import { Textarea } from "./ui/Textarea.tsx";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useFormatting } from "./useFormatting.tsx";
 import { PictureEditor } from "./PictureEditor.tsx";
-import { useEditable } from "./useEditable.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { useFileNote } from "./useFileNote.ts";
 import type { TextCommands } from "./useTextCommands.ts";
@@ -122,6 +118,7 @@ import { ScheduleSend } from "../scheduled/ScheduleSend.tsx";
 import { TimeDialog as ScheduleDialog } from "../scheduled/TimeDialog.tsx";
 import { SchedulingProgress } from "../scheduled/SchedulingProgress.tsx";
 import { VoiceRecorder } from "./VoiceRecorder.tsx";
+import { AttachedFiles } from "./AttachedFiles.tsx";
 
 export function Composer({
   handle,
@@ -1002,54 +999,13 @@ export function Composer({
             </p>
           ) : null}
           {files.length > 0 ? (
-            <ul
-              className="lr-composer-attachments"
-              aria-label={t("composer.attachmentsLabel")}
-            >
-              {files.map((attached, index) => {
-                const preview = previews.get(attached);
-                const name = fileNameOf(attached);
-                return (
-                  <li
-                    key={`${index}:${attached.name}:${attached.size}:${attached.lastModified}`}
-                    className="lr-composer-attachment"
-                  >
-                    {preview ? (
-                      <TrayPicture
-                        file={attached}
-                        preview={preview}
-                        onEdit={() => setCropping(attached)}
-                      />
-                    ) : null}
-                    <div>
-                      <p>{name}</p>
-                      <p>
-                        {formatSize(attached.size)}
-                        {isSpoiler(attached)
-                          ? ` · ${t("attachment.spoiler")}`
-                          : null}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditing(attached)}
-                      aria-label={`${t("composer.editFile")}: ${name}`}
-                      title={t("composer.editFile")}
-                    >
-                      <PencilIcon size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeFile(index)}
-                      aria-label={t("composer.removeFileLabel", { name })}
-                      title={t("composer.removeFile")}
-                    >
-                      <CloseIcon size={14} />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <AttachedFiles
+              files={files}
+              previews={previews}
+              onEdit={setEditing}
+              onCrop={setCropping}
+              onRemove={removeFile}
+            />
           ) : null}
           {attachedGif ? (
             <ul
@@ -1342,32 +1298,6 @@ export function Composer({
         />
       ) : null}
     </>
-  );
-}
-
-/** A picture in the tray; a tap edits it, where that is possible. */
-function TrayPicture({
-  file,
-  preview,
-  onEdit,
-}: {
-  file: File;
-  preview: string;
-  onEdit: () => void;
-}) {
-  const t = useT(chat);
-  const picture = <img src={preview} alt="" />;
-  if (!useEditable(file)) return picture;
-  return (
-    <button
-      type="button"
-      className="lr-composer-picture"
-      aria-label={`${t("picture.edit")}: ${fileNameOf(file)}`}
-      title={t("picture.edit")}
-      onClick={onEdit}
-    >
-      {picture}
-    </button>
   );
 }
 

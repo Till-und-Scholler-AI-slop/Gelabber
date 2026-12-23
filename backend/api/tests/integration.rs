@@ -37,6 +37,7 @@ mod feedback;
 mod feedback_operator;
 mod feedback_public;
 mod flags;
+mod forums;
 mod forwarding;
 mod friends;
 mod gateway;

@@ -10,7 +10,13 @@
 import { formatMoment } from "../components/messageTime.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
-import type { RoleColor, ServerDetail, ServerEmoji } from "../servers/types.ts";
+import { memberPicture } from "../people/displayName.ts";
+import type {
+  Member,
+  RoleColor,
+  ServerDetail,
+  ServerEmoji,
+} from "../servers/types.ts";
 import { linkLengthAt, proseSpans } from "./markdown.ts";
 import { emojiToken } from "./serverEmoji.ts";
 import type { Typed } from "./typed.ts";
@@ -40,6 +46,15 @@ export type MentionRole = {
   /** The members holding it, by user id. */
   holders: readonly string[];
 };
+
+/** A server's members for mentions, with their pictures there. */
+export const mentionMembers = (members: readonly Member[]): MentionMember[] =>
+  members.map((member) => ({
+    id: member.user_id,
+    name: member.name,
+    username: member.username,
+    avatar_url: memberPicture(member),
+  }));
 
 /** The server's roles for mentions. */
 export function mentionRoles(

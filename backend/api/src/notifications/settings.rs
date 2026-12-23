@@ -168,8 +168,11 @@ async fn put_channel(
     Body(body): Body<SettingBody>,
 ) -> Result<Json<Setting>, ApiError> {
     // Channels of the user's servers (a voice channel's setting is its
-    // chat's, GEL-211) and their DMs.
-    messaging_channel(&state.db, channel_id, user.id).await?;
+    // chat's, GEL-211) and their DMs. A post has its forum's.
+    let access = messaging_channel(&state.db, channel_id, user.id).await?;
+    if access.post().is_some() {
+        return Err(ApiError::NotFound);
+    }
     store(&state, user.id, "channel", channel_id, body).await
 }
 

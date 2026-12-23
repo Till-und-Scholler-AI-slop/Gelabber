@@ -11,7 +11,8 @@
 //! time, and the channel only while they see it ([`Origin`]), so a private
 //! channel's name never leaves it. A forward of a forward names the first
 //! original. Events in the gateway's log carry no origin at all; each socket
-//! is given its own reader's ([`origins`]).
+//! is given its own reader's ([`origins`]). A client that does not know
+//! forums is never told an original in a post ([`tell`]).
 
 use std::collections::HashMap;
 
@@ -20,11 +21,12 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgExecutor, PgPool};
 use uuid::Uuid;
 
-use super::{CreateBody, MessagingChannel, message_for};
+use super::{CreateBody, Message, MessagingChannel, message_for};
 use crate::blocks::{self, Block};
 use crate::error::{ApiError, FieldErrors};
 use crate::gifs::Gif;
 use crate::i18n::Starter;
+use crate::knows::Knows;
 
 /// What a forwarded message says about its original.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -50,6 +52,27 @@ pub struct Origin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_starter_key: Option<Starter>,
     pub message_id: Uuid,
+    /// The forum of the post the original is in (GEL-272).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_name: Option<String>,
+}
+
+impl Origin {
+    /// Whether a client that knows `knows` is told where the original is. A
+    /// v0.31 client would open a post as a channel it does not have, so it
+    /// reads only when the original was written. remove in v0.33
+    /// (`crate::knows`).
+    pub(crate) fn told_to(&self, knows: Knows) -> bool {
+        knows.forums || self.forum_name.is_none()
+    }
+}
+
+/// Leaves out the origins of `messages` that their client is not told
+/// ([`Origin::told_to`]). remove in v0.33
+pub(crate) fn tell<'a>(messages: impl IntoIterator<Item = &'a mut Message>, knows: Knows) {
+    for forward in messages.into_iter().filter_map(|m| m.forward.as_mut()) {
+        forward.origin = forward.origin.take().filter(|origin| origin.told_to(knows));
+    }
 }
 
 /// SQL condition: the reader bound at `$n` sees channel `c` of server `s`
@@ -86,6 +109,7 @@ macro_rules! forward_json {
                  'origin', (SELECT jsonb_build_object('server_id', c.server_id, 'channel_id', c.id, \
                                     'channel_name', CASE WHEN c.server_id IS NOT NULL THEN c.name END, \
                                     'channel_starter_key', c.starter_key, \
+                                    'forum_name', (SELECT f.name FROM channels f WHERE f.id = c.parent_id), \
                                     'message_id', m.forward_message_id) \
                             FROM channels c LEFT JOIN servers s ON s.id = c.server_id \
                             WHERE c.id = m.forward_channel_id AND ",
@@ -113,6 +137,7 @@ pub(crate) async fn origins(
         "SELECT m.id, c.server_id, c.id AS channel_id, \
                 CASE WHEN c.server_id IS NOT NULL THEN c.name END AS channel_name, \
                 c.starter_key AS channel_starter_key, \
+                (SELECT f.name FROM channels f WHERE f.id = c.parent_id) AS forum_name, \
                 m.forward_message_id AS message_id \
          FROM messages m JOIN channels c ON c.id = m.forward_channel_id \
          LEFT JOIN servers s ON s.id = c.server_id \

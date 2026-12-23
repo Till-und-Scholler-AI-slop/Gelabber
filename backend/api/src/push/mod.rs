@@ -637,21 +637,38 @@ enum Preview {
     Unconfirmed,
 }
 
+/// Whom a message goes to beside those it is addressed to by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Named,
+    /// Who listens to every message of its channel.
+    Listening,
+    /// Who follows the post it was written in (GEL-272): it is meant for them
+    /// as an answer would be.
+    Followers,
+}
+
 /// After a message is stored: push it in the background, unless
-/// [`MAX_DELIVERIES`] of its kind are under way already.
-pub fn announce(state: &AppState, message: &Message, server: Option<Uuid>) {
+/// [`MAX_DELIVERIES`] of its kind are under way already. `in_post`: it was
+/// written in a post of a forum.
+pub fn announce(state: &AppState, message: &Message, server: Option<Uuid>, in_post: bool) {
     let Some(push) = state.push.clone() else {
         return;
     };
-    let names_someone = message.mention_everyone || !message.mentioned().is_empty();
+    let names_someone = in_post || message.mention_everyone || !message.mentioned().is_empty();
     let Some((slot, ordinary)) = slot(state, &push, message.channel_id, server, names_someone)
     else {
         return;
     };
+    let reach = match (in_post, ordinary) {
+        (true, _) => Reach::Followers,
+        (false, true) => Reach::Listening,
+        (false, false) => Reach::Named,
+    };
     let state = state.clone();
     let message = message.clone();
     tokio::spawn(async move {
-        if let Err(err) = deliver(&state, &push, &message, server, ordinary).await {
+        if let Err(err) = deliver(&state, &push, &message, server, reach).await {
             debug!(error = err.code(), "push not sent");
         }
         drop(slot);
@@ -678,7 +695,7 @@ pub fn announce_mentions(state: &AppState, message: &Message, server: Uuid) {
     let state = state.clone();
     let message = message.clone();
     tokio::spawn(async move {
-        if let Err(err) = deliver(&state, &push, &message, Some(server), false).await {
+        if let Err(err) = deliver(&state, &push, &message, Some(server), Reach::Named).await {
             debug!(error = err.code(), "push not sent");
         }
         drop(slot);
@@ -720,7 +737,7 @@ async fn deliver(
     push: &Push,
     message: &Message,
     server: Option<Uuid>,
-    ordinary: bool,
+    reach: Reach,
 ) -> Result<(), ApiError> {
     let author = message.author.id;
     // Whom the message is for by name: the other side of a direct message,
@@ -764,8 +781,12 @@ async fn deliver(
     };
     // Who else may hear it.
     let listening = match server {
-        Some(server) if ordinary => listening(state, message, server).await?,
+        Some(server) if reach == Reach::Listening => listening(state, message, server).await?,
         _ => Vec::new(),
+    };
+    let followers = match reach {
+        Reach::Followers => followers(state, message).await?,
+        Reach::Named | Reach::Listening => Vec::new(),
     };
     let mentioned = message.mentioned();
     let crowd = match server {
@@ -788,6 +809,7 @@ async fn deliver(
         _ => Vec::new(),
     };
     addressed.retain(|id| !crowd.contains(id));
+    addressed.extend(&followers);
     let recipients: Vec<Uuid> = {
         let mut all = addressed.clone();
         all.extend(&listening);
@@ -801,8 +823,9 @@ async fn deliver(
     // Live sessions only, not from someone the recipient blocks (#565), and
     // not where the conversation is muted; the channel's own level wins
     // over its category's (GEL-171), that over its server's, and the
-    // server's default level over all missing (GEL-203); a DM has no server and "all". Someone addressed is left
-    // out only at "nothing", someone listening is in only at "all".
+    // server's default level over all missing (GEL-203); a DM has no server
+    // and "all", a post its forum's settings. Someone addressed is left out
+    // only at "nothing", someone listening is in only at "all".
     // Do not disturb (#590): no push of any kind while it lasts. Only to
     // devices that take this kind (GEL-235).
     let targets: Vec<Target> = sqlx::query_as(concat!(
@@ -813,9 +836,10 @@ async fn deliver(
          FROM push_subscriptions p
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
          JOIN users u ON u.id=p.user_id
+         LEFT JOIN channels ch
+           ON ch.id=(SELECT COALESCE(parent_id, id) FROM channels WHERE id=$2)
          LEFT JOIN notification_settings cs ON cs.user_id=p.user_id
-           AND cs.scope_kind='channel' AND cs.scope_id=$2
-         LEFT JOIN channels ch ON ch.id=$2
+           AND cs.scope_kind='channel' AND cs.scope_id=ch.id
          LEFT JOIN notification_settings gs ON gs.user_id=p.user_id
            AND gs.scope_kind='category' AND gs.scope_id=ch.category_id
          LEFT JOIN notification_settings ss ON ss.user_id=p.user_id
@@ -1756,6 +1780,21 @@ async fn listening(
     Ok(chose)
 }
 
+/// Who follows the post `message` was written in and still sees it, without
+/// its author.
+async fn followers(state: &AppState, message: &Message) -> Result<Vec<Uuid>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT user_id FROM post_follows \
+         WHERE post_id=$1 AND following AND user_id<>$2 AND channel_visible_to($1, user_id) \
+         LIMIT $3",
+    )
+    .bind(message.channel_id)
+    .bind(message.author.id)
+    .bind(MAX_RECIPIENTS as i64)
+    .fetch_all(&state.db)
+    .await?)
+}
+
 /// Whether this server's `@everyone` may still page its members by push.
 fn everyone_may_push(state: &AppState, server: Uuid) -> bool {
     let allowed = state
@@ -1864,6 +1903,8 @@ enum Place {
         /// The chat of a voice channel (GEL-211), named "Chat in Lounge" as
         /// the pages and the desktop app do (GEL-511).
         voice: bool,
+        /// The forum of a post (GEL-272): "hilfe › Wie geht das?".
+        forum: Option<String>,
         server: Option<String>,
     },
 }
@@ -1924,24 +1965,26 @@ async fn heading(
         name: Option<String>,
         starter_key: Option<Starter>,
         kind: Option<String>,
+        forum: Option<String>,
         server: String,
     }
     let names: Option<Names> = sqlx::query_as(
-        "SELECT c.name, c.starter_key, c.kind, s.name AS server FROM servers s
+        "SELECT c.name, c.starter_key, c.kind, f.name AS forum, s.name AS server FROM servers s
          LEFT JOIN channels c ON c.id=$1 AND c.server_id=s.id
+         LEFT JOIN channels f ON f.id=c.parent_id
          WHERE s.id=$2",
     )
     .bind(channel_id)
     .bind(server)
     .fetch_optional(&state.db)
     .await?;
-    let (channel, kind, server_name) = match names {
+    let (channel, kind, forum, server_name) = match names {
         Some(row) => {
             let starter_key = row.starter_key;
             let channel = row.name.map(|name| ChannelName { name, starter_key });
-            (channel, row.kind, Some(row.server))
+            (channel, row.kind, row.forum, Some(row.server))
         }
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
     let voice = kind.as_deref() == Some("voice");
     let fragment = if voice { "#chat" } else { "" };
@@ -1949,6 +1992,7 @@ async fn heading(
         Place::Channel {
             channel,
             voice,
+            forum,
             server: server_name,
         },
         format!("/s/{server}/c/{channel_id}{fragment}"),
@@ -2075,13 +2119,14 @@ async fn crowd_only(
 }
 
 /// A channel's place, "#allgemein · Runde"; a voice channel's chat "Chat in
-/// Lounge · Runde" (GEL-511), as the pages and the desktop app name it
+/// Lounge · Runde" (GEL-511), a post "hilfe › Wie geht das? · Runde", as the pages and the desktop app name it
 /// (`channelLabel` in web/src/messages/useMessageToasts.ts). Each part is
 /// cut on its own ([`title_part`]). None for a DM: its author names it.
 fn label(locale: Locale, place: &Place) -> Option<String> {
     let Place::Channel {
         channel,
         voice,
+        forum,
         server,
     } = place
     else {
@@ -2091,7 +2136,9 @@ fn label(locale: Locale, place: &Place) -> Option<String> {
         Some(channel) => channel.shown(locale),
         None => i18n::unnamed_channel(locale),
     };
-    let channel = if *voice {
+    let channel = if let Some(forum) = forum {
+        format!("{} › {}", title_part(forum), title_part(channel))
+    } else if *voice {
         title_part(&i18n::voice_chat(locale, channel))
     } else {
         title_part(&format!("#{channel}"))
@@ -2190,7 +2237,8 @@ pub(crate) async fn with_names(
     {
         let rows: Vec<(Uuid, String, Option<Starter>)> = sqlx::query_as(
             "SELECT c.id, c.name, c.starter_key FROM channels c JOIN servers s ON s.id=c.server_id \
-             WHERE s.id=$1 AND NOT c.limited AND s.member_permissions & $2 <> 0 \
+             LEFT JOIN channels f ON f.id=c.parent_id \
+             WHERE s.id=$1 AND NOT COALESCE(f.limited, c.limited) AND s.member_permissions & $2 <> 0 \
                AND strpos(lower($3), '<#' || c.id::text || '>') > 0",
         )
         .bind(server)
@@ -2410,6 +2458,7 @@ mod tests {
         Place::Channel {
             channel: channel("allgemein"),
             voice: false,
+            forum: None,
             server: Some("Runde".into()),
         }
     }
@@ -2421,6 +2470,7 @@ mod tests {
         let place = Place::Channel {
             channel: channel("ankündigungen-und-termine"),
             voice: false,
+            forum: None,
             server: Some("Die Wohnzimmer-Runde am Sonntag".into()),
         };
         assert_eq!(
@@ -2442,6 +2492,7 @@ mod tests {
         let lounge = |server: Option<&str>| Place::Channel {
             channel: channel("Lounge"),
             voice: true,
+            forum: None,
             server: server.map(Into::into),
         };
         for locale in [Locale::De, Locale::En] {
@@ -2454,11 +2505,26 @@ mod tests {
         let long = Place::Channel {
             channel: channel("Wohnzimmer-Sofa"),
             voice: true,
+            forum: None,
             server: Some("Runde".into()),
         };
         assert_eq!(
             title(Locale::En, "Ada", &long),
             "Ada · Chat in Wohnzimmer-S… · Runde"
+        );
+    }
+
+    #[test]
+    fn a_posts_message_names_its_forum_and_title() {
+        let place = Place::Channel {
+            channel: channel("Wie richte ich mein Mikrofon ein?"),
+            voice: false,
+            forum: Some("hilfe".into()),
+            server: Some("Runde".into()),
+        };
+        assert_eq!(
+            title(Locale::De, "Ada", &place),
+            "Ada · hilfe › Wie richte ich mein… · Runde"
         );
     }
 

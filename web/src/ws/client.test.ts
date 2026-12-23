@@ -831,10 +831,10 @@ describe("gateway client", () => {
     };
 
     it("opens the gateway on the page's host", () => {
-      expect(gatewayUrl()).toBe("/ws?knows=events");
+      expect(gatewayUrl()).toBe("/ws?knows=events,forums");
       vi.stubGlobal("location", { protocol: "https:", host: "chat.test" });
       try {
-        expect(gatewayUrl()).toBe("wss://chat.test/ws?knows=events");
+        expect(gatewayUrl()).toBe("wss://chat.test/ws?knows=events,forums");
       } finally {
         vi.unstubAllGlobals();
       }

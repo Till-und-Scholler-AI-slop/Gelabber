@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
+use crate::forums::tags::Tag;
 use crate::gateway::Recheck;
 use crate::gateway::protocol::EventNews;
 use crate::i18n::Starter;
@@ -73,6 +74,11 @@ pub enum ChannelKind {
     /// A group conversation among friends (GEL-311), opened via
     /// `/api/dms/groups`.
     Group,
+    /// Holds posts instead of messages (GEL-272, [`crate::forums`]).
+    Forum,
+    /// A post under a forum (`Channel::parent_id`), its title the channel's
+    /// name. Never in a server's channel list.
+    Post,
 }
 
 impl ChannelKind {
@@ -82,6 +88,8 @@ impl ChannelKind {
             Self::Voice => "voice",
             Self::Dm => "dm",
             Self::Group => "group",
+            Self::Forum => "forum",
+            Self::Post => "post",
         }
     }
 
@@ -91,6 +99,8 @@ impl ChannelKind {
             "voice" => Some(Self::Voice),
             "dm" => Some(Self::Dm),
             "group" => Some(Self::Group),
+            "forum" => Some(Self::Forum),
+            "post" => Some(Self::Post),
             _ => None,
         }
     }
@@ -104,7 +114,7 @@ impl ChannelKind {
 }
 
 impl From<String> for ChannelKind {
-    /// Column → enum. The CHECK constraint guarantees one of the four names.
+    /// Column → enum. The CHECK constraint guarantees one of these names.
     fn from(value: String) -> Self {
         Self::from_name(&value).unwrap_or(Self::Text)
     }
@@ -190,16 +200,30 @@ impl Category {
 
 /// The select list that builds a [`Channel`] from `channels c`. Every query
 /// that returns one uses it (`INSERT … AS c` / `UPDATE … AS c` included).
+/// Who sees a post and who writes in it are its forum's lists.
 macro_rules! channel_columns {
     () => {
-        "c.id, c.server_id, c.category_id, c.name, c.starter_key, c.kind, c.created_at, c.limited, \
-         ARRAY(SELECT cr.role_id FROM channel_roles cr WHERE cr.channel_id = c.id \
+        "c.id, c.server_id, c.category_id, c.name, c.starter_key, c.kind, c.created_at, \
+         COALESCE((SELECT p.limited FROM channels p WHERE p.id = c.parent_id), c.limited) \
+             AS limited, \
+         ARRAY(SELECT cr.role_id FROM channel_roles cr \
+               WHERE cr.channel_id = COALESCE(c.parent_id, c.id) \
                ORDER BY cr.role_id) AS role_ids, \
-         ARRAY(SELECT am.user_id FROM channel_access_members am WHERE am.channel_id = c.id \
-               ORDER BY am.user_id) AS member_ids, c.send_limited, \
-         ARRAY(SELECT cr.role_id FROM channel_send_roles cr WHERE cr.channel_id = c.id \
+         ARRAY(SELECT am.user_id FROM channel_access_members am \
+               WHERE am.channel_id = COALESCE(c.parent_id, c.id) \
+               ORDER BY am.user_id) AS member_ids, \
+         COALESCE((SELECT p.send_limited FROM channels p WHERE p.id = c.parent_id), \
+                  c.send_limited) AS send_limited, \
+         ARRAY(SELECT cr.role_id FROM channel_send_roles cr \
+               WHERE cr.channel_id = COALESCE(c.parent_id, c.id) \
                ORDER BY cr.role_id) AS send_role_ids, c.user_limit, c.audio_quality, c.topic, \
-         c.content_warning"
+         COALESCE((SELECT p.content_warning FROM channels p WHERE p.id = c.parent_id), \
+                  c.content_warning) AS content_warning, \
+         c.parent_id, c.require_tag, \
+         COALESCE((SELECT jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name, \
+                                                       'emoji', t.emoji) \
+                                    ORDER BY t.position, t.id) \
+                     FROM forum_tags t WHERE t.forum_id = c.id), '[]'::jsonb) AS tags"
     };
 }
 pub(crate) use channel_columns;
@@ -242,12 +266,27 @@ pub struct Channel {
     #[sqlx(try_from = "String")]
     pub audio_quality: AudioQuality,
     /// What the channel is for (GEL-186), written like a message: it
-    /// mentions nobody and gets no link previews. Never empty.
+    /// mentions nobody and gets no link previews. Never empty. A forum's is
+    /// the guideline people read before they post.
     pub topic: Option<String>,
     /// The notice in front of the channel (GEL-264,
-    /// [`super::content_warning`]); `None` for none. A server of v0.31 lacks
-    /// the field and takes no change of it (remove in v0.33).
+    /// [`super::content_warning`]), for a post its forum's; `None` for none.
+    /// A server of v0.31 lacks the field and takes no change of it (remove in
+    /// v0.33).
     pub content_warning: Option<ContentWarning>,
+    /// The forum a post is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Uuid>,
+    /// A new post in this forum needs one of its tags.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub require_tag: bool,
+    /// A forum's tags, oldest first.
+    #[serde(skip_serializing_if = "no_tags")]
+    pub tags: sqlx::types::Json<Vec<Tag>>,
+}
+
+fn no_tags(tags: &sqlx::types::Json<Vec<Tag>>) -> bool {
+    tags.is_empty()
 }
 
 impl Channel {
@@ -645,6 +684,7 @@ async fn get_category<'e>(
     .await?)
 }
 
+/// The server's channels, without the posts of its forums.
 pub async fn list_channels(
     db: impl PgExecutor<'_>,
     server_id: Uuid,
@@ -652,7 +692,7 @@ pub async fn list_channels(
     Ok(sqlx::query_as::<_, Channel>(concat!(
         "SELECT ",
         channel_columns!(),
-        " FROM channels c WHERE c.server_id = $1 ORDER BY ",
+        " FROM channels c WHERE c.server_id = $1 AND c.parent_id IS NULL ORDER BY ",
         channel_order!()
     ))
     .bind(server_id)
@@ -695,7 +735,8 @@ pub async fn insert_channel<'e>(
         "INSERT INTO channels AS c \
              (server_id, category_id, name, kind, topic, content_warning, created_at, position) \
          VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), \
-                 (SELECT COALESCE(max(position) + 1, 0) FROM channels WHERE server_id = $1)) \
+                 (SELECT COALESCE(max(position) + 1, 0) FROM channels \
+                   WHERE server_id = $1 AND parent_id IS NULL)) \
          RETURNING ",
         channel_columns!()
     ))
@@ -805,6 +846,8 @@ pub struct UpdateChannelBody {
     pub topic: Option<String>,
     /// A [`ContentWarning`] name, `""` for none.
     pub content_warning: Option<String>,
+    /// Forums only (GEL-272).
+    pub require_tag: Option<bool>,
 }
 
 async fn create_category(
@@ -1140,6 +1183,9 @@ async fn update_channel(
         validate::audio_quality(body.audio_quality.as_deref(), current.kind, &mut errors);
     let topic = validate::topic(body.topic.as_deref(), &mut errors);
     let warning = validate::content_warning(body.content_warning.as_deref(), &mut errors);
+    if body.require_tag.is_some() && current.kind != ChannelKind::Forum {
+        errors.insert("require_tag", "invalid");
+    }
     let touched = Touched::parse(body.lists, body.member_ids, &mut errors);
     validate::finish(errors)?;
     let any = touched.any();
@@ -1150,6 +1196,7 @@ async fn update_channel(
         && audio_quality.is_none()
         && topic.is_none()
         && warning.is_none()
+        && body.require_tag.is_none()
         && !any
     {
         return Ok(Json(current));
@@ -1204,6 +1251,7 @@ async fn update_channel(
              audio_quality = COALESCE($7, c.audio_quality), \
              topic = CASE WHEN $9 THEN $10 ELSE c.topic END, \
              content_warning = CASE WHEN $11 THEN $12 ELSE c.content_warning END, \
+             require_tag = COALESCE($13, c.require_tag), \
              updated_at = now() \
          WHERE c.id = $1 \
          RETURNING ",
@@ -1221,6 +1269,7 @@ async fn update_channel(
     .bind(topic.flatten())
     .bind(warning.is_some())
     .bind(warning.flatten())
+    .bind(body.require_tag)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -1234,6 +1283,7 @@ async fn update_channel(
         .field("send_limited", old.send_limited, updated.send_limited)
         .field("user_limit", old.user_limit, updated.user_limit)
         .field("audio_quality", old.audio_quality, updated.audio_quality)
+        .field("require_tag", old.require_tag, updated.require_tag)
         .unnamed("channel_topic", old.topic != updated.topic)
         .field(
             "content_warning",
@@ -1306,14 +1356,20 @@ async fn delete_channel(
     let cancelled = events::News::of_channel(&mut tx, channel_id, user.id).await?;
     state.gateway.revoke_channel(server_id, channel_id).await?;
 
+    // A forum's posts go with it.
+    let posts: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM channels WHERE parent_id = $1")
+        .bind(channel_id)
+        .fetch_all(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM channels WHERE id = $1")
         .bind(channel_id)
         .execute(&mut *tx)
         .await?;
     // After the row: writers that held it have committed their outbox rows.
     // Delivered later, a row would bring back the realtime keys dropped below.
-    sqlx::query("DELETE FROM gateway_outbox WHERE channel_id = $1")
+    sqlx::query("DELETE FROM gateway_outbox WHERE channel_id = $1 OR channel_id = ANY($2)")
         .bind(channel_id)
+        .bind(&posts)
         .execute(&mut *tx)
         .await?;
     audit::record(
@@ -1324,10 +1380,16 @@ async fn delete_channel(
     )
     .await?;
     tx.commit().await?;
-    state.gateway.drop_channel_log(channel_id).await;
+    let gone: Vec<Uuid> = posts.iter().copied().chain([channel_id]).collect();
+    state.gateway.drop_channel_logs(&gone).await;
+    // Whoever had one of the posts open is subscribed to that post alone.
     state
         .gateway
-        .announce_recheck(Recheck::Channel(channel_id))
+        .announce_recheck(if posts.is_empty() {
+            Recheck::Channel(channel_id)
+        } else {
+            Recheck::Server(server_id)
+        })
         .await;
     info!(server_id = %member.server.id, channel_id = %channel_id, "channel deleted");
     access::publish_channel_deleted(&state, server_id, channel_id).await;
@@ -1453,9 +1515,10 @@ pub(crate) async fn visible_category(
     }
 }
 
-/// Resolves a channel to the caller's membership. A channel in a server the
-/// caller is not part of, or one they cannot see, is a plain 404 — same as a
-/// missing id.
+/// Resolves one of a server's channels to the caller's membership. A channel
+/// in a server the caller is not part of, or one they cannot see, is a plain
+/// 404 — same as a missing id. So is a post: it has no settings of its own
+/// ([`crate::forums::posts`]).
 pub async fn channel_for(
     db: &PgPool,
     channel_id: Uuid,
@@ -1470,7 +1533,10 @@ pub async fn channel_for_conn(
     channel_id: Uuid,
     user_id: Uuid,
 ) -> Result<(Membership, Channel), ApiError> {
-    let channel = get(&mut *db, channel_id).await?.ok_or(ApiError::NotFound)?;
+    let channel = get(&mut *db, channel_id)
+        .await?
+        .filter(|channel| channel.kind != ChannelKind::Post)
+        .ok_or(ApiError::NotFound)?;
     let server_id = channel.server_id.ok_or(ApiError::NotFound)?;
     let member = membership::load(db, server_id, user_id).await?;
     if !member.sees(&channel) {

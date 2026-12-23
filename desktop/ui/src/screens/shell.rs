@@ -22,6 +22,7 @@ mod dm_sidebar;
 mod edges;
 pub mod events;
 pub mod first_steps;
+mod forum_tags;
 pub mod friends;
 pub mod groups;
 mod home;
@@ -54,6 +55,8 @@ mod tests_content_notice;
 mod tests_density;
 #[cfg(test)]
 mod tests_events;
+#[cfg(test)]
+mod tests_forum_dialog;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
@@ -358,10 +361,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Route::Server(s) | Route::Channel(s, _) if let Some(notice) = notice => {
             if open {
                 let channel = match route {
-                    Route::Channel(_, c) => Some(c),
+                    // A post stands in the list as its forum.
+                    Route::Channel(_, c) => {
+                        Some(app.client.with_state(|state| state.listed_channel(c)))
+                    }
                     _ => None,
                 };
-                channel_sidebar::show(ui, app, sidebar, s, channel, channel.is_none());
+                in_sidebar(ui, |ui| {
+                    channel_sidebar::show(ui, app, sidebar, s, channel, channel.is_none())
+                });
             }
             panel(ui, app);
             let page = layout::page_rect(content, cols, false);
@@ -388,9 +396,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
         }
         Route::Channel(s, c) => {
+            // A post stands in the lists as its forum.
+            let listed = app.client.with_state(|state| state.listed_channel(c));
             if open {
                 in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, Some(c), false)
+                    channel_sidebar::show(ui, app, sidebar, s, Some(listed), false)
                 });
             }
             panel(ui, app);
@@ -408,11 +418,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             edges::members(ui, content, cols, beside);
             if beside {
                 in_sidebar(ui, |ui| {
-                    members::show(ui, app, members_rect(content, cols), s, Some(c));
+                    members::show(ui, app, members_rect(content, cols), s, Some(listed));
                 });
             } else if over {
                 over_page(ui, page, "gelabber-members-over", |ui, rect| {
-                    members::show(ui, app, rect, s, Some(c));
+                    members::show(ui, app, rect, s, Some(listed));
                 });
             }
         }
@@ -430,7 +440,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }
         Route::Whiteboard(s) => {
             if open {
-                channel_sidebar::show(ui, app, sidebar, s, None, false);
+                in_sidebar(ui, |ui| {
+                    channel_sidebar::show(ui, app, sidebar, s, None, false)
+                });
             }
             panel(ui, app);
             let page = layout::page_rect(content, cols, false);
@@ -819,9 +831,10 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
                 _ => app.client.open_server_channel(*s, *c),
             }
             if first || kind.is_some() {
+                let listed = app.client.with_state(|st| st.listed_channel(*c));
                 state::remember(ui.ctx(), user, |m| {
                     m.place = Some(Place::Server(*s));
-                    m.channels.insert(*s, *c);
+                    m.channels.insert(*s, listed);
                     m.visit(*c);
                 });
             }
@@ -999,7 +1012,8 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
     };
     let server = route.server();
     let current = match route {
-        Route::Channel(_, c) | Route::Dm(c) => Some(*c),
+        Route::Channel(_, c) => Some(app.client.with_state(|s| s.listed_channel(*c))),
+        Route::Dm(c) => Some(*c),
         _ => None,
     };
     if kind == Step::Server {

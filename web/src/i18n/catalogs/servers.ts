@@ -74,7 +74,10 @@ export const servers = defineCatalog(
     "channel.kindTextHint": "Nachrichten, Dateien",
     "channel.kindVoice": "Sprache",
     "channel.kindVoiceHint": "Reden, Kamera, Live",
+    "channel.kindForum": "Forum",
+    "channel.kindForumHint": "Beiträge mit Titel, Tags und eigenen Antworten",
     "channel.savedAs": "Wird gespeichert als #{name}",
+    "channel.savedAsForum": "Wird gespeichert als {name}",
     "channel.nameInUse": "Es gibt schon einen Kanal mit diesem Namen",
     // GEL-186: what a channel is for.
     "channel.topicLabel": "Thema",
@@ -96,6 +99,11 @@ export const servers = defineCatalog(
     "contentNotice.adultConfirm": "Ich bin 18 oder älter",
     "contentNotice.hidden": "Wird erst angezeigt, wenn du den Kanal öffnest.",
     "error.contentNotConfirmed": "Bestätigung nicht gespeichert.",
+    // GEL-272: a forum's topic.
+    "channel.guidelineLabel": "Leitfaden",
+    "channel.guidelineOpen": "Ganzen Leitfaden anzeigen",
+    "channel.guidelineHint":
+      "Was hierher gehört. Steht oben im Forum und im Fenster für neue Beiträge. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten.",
     "channel.categoryLabel": "Kategorie",
     "channel.noCategory": "Ohne Kategorie",
     // GEL-158: what a voice channel allows.
@@ -490,7 +498,10 @@ export const servers = defineCatalog(
     "channel.kindTextHint": "Messages, files",
     "channel.kindVoice": "Voice",
     "channel.kindVoiceHint": "Talk, camera, Live",
+    "channel.kindForum": "Forum",
+    "channel.kindForumHint": "Posts with a title, tags and their own replies",
     "channel.savedAs": "Will be saved as #{name}",
+    "channel.savedAsForum": "Will be saved as {name}",
     "channel.nameInUse": "A channel with this name already exists",
     "channel.topicLabel": "Topic",
     "channel.topicHint":
@@ -508,6 +519,10 @@ export const servers = defineCatalog(
     "contentNotice.adultConfirm": "I am 18 or older",
     "contentNotice.hidden": "Shown once you open the channel.",
     "error.contentNotConfirmed": "Confirmation not saved.",
+    "channel.guidelineLabel": "Guidelines",
+    "channel.guidelineOpen": "Show the whole guidelines",
+    "channel.guidelineHint":
+      "What belongs here. Shows at the top of the forum and in the window for new posts. Formatting, links, @names, #channels and emoji work as in messages.",
     "channel.categoryLabel": "Category",
     "channel.noCategory": "No category",
     "channel.userLimitLabel": "User limit",

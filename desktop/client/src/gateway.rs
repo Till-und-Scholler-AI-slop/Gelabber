@@ -885,9 +885,9 @@ impl Failure {
 
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
-        // This app knows server events (GEL-280): without that the server
-        // sends none (remove in v0.33).
-        .ws_url("/ws?knows=events")
+        // This app knows server events (GEL-280) and forums (GEL-272): without
+        // that the server sends none (remove in v0.33).
+        .ws_url("/ws?knows=events,forums")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
     let cookies = http.cookie_header();
@@ -1744,7 +1744,7 @@ mod tests {
         };
 
         let uri = upgrades.recv_timeout(wait).unwrap();
-        assert!(uri.ends_with("/ws?knows=events"), "{uri}");
+        assert!(uri.ends_with("/ws?knows=events,forums"), "{uri}");
         until(&limited);
         // The backoff's first retry is immediate; the long delay is not.
         assert!(upgrades.recv_timeout(Duration::from_millis(500)).is_err());

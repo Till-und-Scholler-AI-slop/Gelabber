@@ -1640,6 +1640,9 @@ fn badges_follow_the_web_rules() {
         muted_until: None,
         suppress_everyone: false,
         content_hidden: false,
+        forum_id: None,
+        title: None,
+        following: false,
     };
     let mut s = State::default();
     s.apply_read_states(vec![
@@ -1691,6 +1694,9 @@ fn only_mentions_stays_out_of_the_tray_without_a_mention() {
         muted_until: None,
         suppress_everyone: false,
         content_hidden: false,
+        forum_id: None,
+        title: None,
+        following: false,
     };
     let mut s = State::default();
     s.apply_read_states(vec![row(1, Some(id(50)), 0)]);
@@ -1740,6 +1746,9 @@ fn a_muted_dm_counts_its_mentions() {
         muted_until: None,
         suppress_everyone: false,
         content_hidden: false,
+        forum_id: None,
+        title: None,
+        following: false,
     };
     let mut s = State::default();
     s.apply_read_states(vec![row(1, NotificationLevel::All)]);
@@ -1776,6 +1785,9 @@ fn the_rail_shows_unread_dms_newest_first() {
         muted_until: None,
         suppress_everyone: false,
         content_hidden: false,
+        forum_id: None,
+        title: None,
+        following: false,
     };
     let dm = |channel: u128| DirectMessage {
         id: id(channel),
@@ -1864,6 +1876,9 @@ fn read_rows_apply_by_position_not_arrival() {
         muted_until: None,
         suppress_everyone: false,
         content_hidden: false,
+        forum_id: None,
+        title: None,
+        following: false,
     };
     let mut s = State::default();
     s.replace_read_states(vec![row(1, 3, 10, 7), row(2, 1, 1, 0)]);
@@ -1898,6 +1913,9 @@ fn a_rewound_read_sync_moves_the_position_back() {
         muted_until: None,
         suppress_everyone: false,
         content_hidden: false,
+        forum_id: None,
+        title: None,
+        following: false,
     }]);
     let back = |rewound| ReadSync {
         channel_id: id(1),
@@ -1990,6 +2008,7 @@ pub(super) fn server_event(t: EventKind, user: Option<Uuid>, d: serde_json::Valu
         i: user,
         d: Some(d),
         r: None,
+        personal: false,
     }
 }
 

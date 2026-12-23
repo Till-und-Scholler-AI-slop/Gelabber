@@ -25,8 +25,8 @@ const inGroup = (moved: Channel, category: string | null) => (other: Channel) =>
   other.id !== moved.id &&
   !isPendingId(other.id) &&
   other.category_id === category &&
-  // Without a category, text and voice channels are listed apart.
-  (category !== null || other.kind === moved.kind);
+  // Without a category, voice channels are listed apart from the others.
+  (category !== null || (other.kind === "voice") === (moved.kind === "voice"));
 
 const NONE: ReadonlySet<string> = new Set();
 

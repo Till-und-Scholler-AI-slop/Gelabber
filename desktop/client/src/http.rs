@@ -268,7 +268,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 75] = [
+const KNOWN_CODES: [&str; 78] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -330,6 +330,9 @@ const KNOWN_CODES: [&str; 75] = [
     "gif_favourites_full",
     "scheduled_full",
     "pins_full",
+    "forum_pins_full",
+    "post_closed",
+    "forum_tags_full",
     "bookmarks_full",
     "events_full",
     "whiteboard_full",
@@ -417,6 +420,9 @@ pub fn error_message(code: &str) -> &'static str {
         "gif_favourites_full" => auth::error_gif_favourites_full(),
         "scheduled_full" => gelabber_i18n::chat::error_scheduled_full(),
         "pins_full" => gelabber_i18n::chat::error_pins_full(),
+        "forum_pins_full" => gelabber_i18n::forums::error_pins_full(),
+        "post_closed" => gelabber_i18n::forums::error_post_closed(),
+        "forum_tags_full" => gelabber_i18n::forums::error_tags_full(),
         "bookmarks_full" => gelabber_i18n::chat::error_bookmarks_full(),
         "events_full" => gelabber_i18n::servers::error_events_full(),
         "whiteboard_full" => gelabber_i18n::whiteboard::full(),
@@ -836,6 +842,8 @@ impl Http {
             // The interface's language, as the browser sends its own: Klipy
             // picks the GIF locale from it.
             req = req.header(header::ACCEPT_LANGUAGE, accept_language());
+            // A v0.32 server leaves forums out without it (remove in v0.33).
+            req = req.header("X-Gelabber-Knows", "forums");
             if let Some(cookies) = &cookies {
                 req = req.header(header::COOKIE, cookies.as_str());
             }
@@ -2242,6 +2250,25 @@ mod tests {
                 .unwrap();
             assert_eq!(agent, expected, "{head}");
         }
+    }
+
+    /// Without it a v0.32 server answers as if there were no forums (remove
+    /// in v0.33).
+    #[test]
+    fn every_request_says_that_the_app_knows_forums() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = serve(|_| {
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]".into()
+        });
+        let http = Http::new(&base).unwrap();
+        runtime.block_on(http.unread()).unwrap();
+        let heads = seen.lock();
+        assert!(
+            heads.iter().any(|head| head
+                .to_lowercase()
+                .contains("\r\nx-gelabber-knows: forums\r\n")),
+            "{heads:?}"
+        );
     }
 
     /// The export goes to disk as it comes, past the caps of what is held

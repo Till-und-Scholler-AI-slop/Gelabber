@@ -5,7 +5,7 @@
 //! as the browser tab does (GEL-315), behind the unread mark (`titleWith`,
 //! [`tray::Unread::title`]).
 
-use gelabber_client::State;
+use gelabber_client::{ChannelKind, State};
 
 use super::tray;
 use crate::route::Route;
@@ -33,15 +33,22 @@ pub fn instance_host(base: &url::Url) -> Option<String> {
 }
 
 /// The place `route` shows, as the title names it: a channel as
-/// `#Kanal · Server`, a DM as its person, settings as "Einstellungen"
-/// (`usePlaceTitle` in unreadIndicators.ts). Read from the state each time,
+/// `#Kanal · Server`, a post as `Forum › Titel · Server`, a DM as its
+/// person, settings as "Einstellungen" (`usePlaceTitle` in
+/// unreadIndicators.ts). Read from the state each time,
 /// so a rename shows at once; `None` while the names are not loaded.
 pub fn place(route: &Route, state: &State) -> Option<String> {
     match route {
         Route::Channel(server, channel) => {
             let detail = state.server_details.get(server)?;
-            let channel = detail.channels.iter().find(|c| c.id == *channel)?;
-            Some(format!("#{} · {}", channel.name(), detail.server.name))
+            let listed = state.listed_channel(*channel);
+            let found = detail.channels.iter().find(|c| c.id == listed)?;
+            let name = match state.post_place(*channel) {
+                Some(post) => gelabber_i18n::forums::place(found.name(), &post.title),
+                None if found.kind == ChannelKind::Forum => found.name().to_owned(),
+                None => format!("#{}", found.name()),
+            };
+            Some(format!("{name} · {}", detail.server.name))
         }
         Route::Dm(id) => state
             .dm(*id)
@@ -211,6 +218,30 @@ mod tests {
         assert_eq!(
             title(&Route::Channel(server, channel), &state),
             "(3) #allgemein · Lerngruppe – Gelabber"
+        );
+        // A forum has no "#", and its post stands under it (GEL-272).
+        let (forum, post) = (Uuid::from_u128(5), Uuid::from_u128(6));
+        let detail = state.server_details.get_mut(&server).unwrap();
+        let mut listed = detail.channels[0].clone();
+        listed.id = forum;
+        listed.kind = ChannelKind::Forum;
+        listed.stored_name = "hilfe".into();
+        detail.channels.push(listed);
+        let row = serde_json::from_value(json!({
+            "channel_id": post, "server_id": server, "forum_id": forum, "title": "Grüße",
+            "following": true, "read_message_id": null, "read_at": null, "read_order": null,
+            "membership_at": at, "latest_order": null, "unread_count": 0, "mention_count": 0,
+            "suppress_everyone": false,
+        }))
+        .unwrap();
+        state.read.insert(post, row);
+        assert_eq!(
+            title(&Route::Channel(server, forum), &state),
+            "(3) hilfe · Lerngruppe – Gelabber"
+        );
+        assert_eq!(
+            title(&Route::Channel(server, post), &state),
+            "(3) hilfe › Grüße · Lerngruppe – Gelabber"
         );
         assert_eq!(title(&Route::Dm(dm), &state), "(3) Anna – Gelabber");
         assert_eq!(

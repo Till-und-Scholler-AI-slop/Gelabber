@@ -57,6 +57,12 @@ export type ReadState = {
    * server yet (GEL-264): previews leave its messages out. Absent from a
    * v0.31 server (remove in v0.33). */
   content_hidden?: boolean;
+  /** The rows of the forum posts the user follows (GEL-272): the forum, whose
+   * level and mute hold, and the post's title. Every unread reply counts in
+   * `mention_count`. */
+  forum_id?: string;
+  title?: string;
+  following?: boolean;
 };
 export const readKey = (stamp: ScopeStamp) =>
   ["user", stamp.userId, stamp.generation, "unread"] as const;
@@ -74,6 +80,9 @@ export const markCategoryRead = (categoryId: string) =>
   api<unknown>(`/categories/${categoryId}/read`, { method: "PUT" }).then(
     readRows,
   );
+/** The followed posts of a forum (GEL-272), likewise. */
+export const markForumRead = (forumId: string) =>
+  api<unknown>(`/forums/${forumId}/read`, { method: "PUT" }).then(readRows);
 /** One conversation up to its newest message, wherever the view is. */
 export const markChannelRead = (channelId: string) =>
   api<unknown>(`/channels/${channelId}/read`, { method: "PUT", body: {} }).then(
@@ -318,6 +327,7 @@ export function useReadBridge() {
     const stopSync = gateway.onAccount((frame) => {
       if (frame.op === "rd")
         applyReadSync(client, stamp, wholeSyncRows(frame.d));
+      if (frame.op === "fp") void refreshReadState(client, stamp);
     });
     return () => {
       stopRecovery();
@@ -444,7 +454,7 @@ function previousPositions(
   });
 }
 
-/** "Als gelesen markieren" for a server, a category, a conversation, or everything /
+/** "Als gelesen markieren" for a server, a category, a conversation, a forum, or everything /
  * all DMs. Ends the unread hold of what it read; resolves to its undo. */
 export function useMarkManyRead() {
   const client = useQueryClient();
@@ -455,6 +465,7 @@ export function useMarkManyRead() {
       | { server: string }
       | { category: string }
       | { channel: string }
+      | { forum: string }
       | { all: "all" | "dms" },
   ): Promise<UndoRead> => {
     const stamp = { userId, generation };
@@ -466,7 +477,9 @@ export function useMarkManyRead() {
           ? await markCategoryRead(what.category)
           : "channel" in what
             ? [await markChannelRead(what.channel)]
-            : await markAllRead(what.all);
+            : "forum" in what
+              ? await markForumRead(what.forum)
+              : await markAllRead(what.all);
     await applyAnswer(client, stamp, rows);
     for (const row of rows) releaseUnreadHold(row.channel_id);
     const positions = previousPositions(before, rows);

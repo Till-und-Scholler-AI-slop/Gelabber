@@ -527,6 +527,8 @@ export const serverSettings = defineCatalog(
     "audit.action.channel.update": "{actor} hat den Kanal #{target} geändert",
     "audit.action.channel.move": "{actor} hat den Kanal #{target} verschoben",
     "audit.action.channel.delete": "{actor} hat den Kanal #{target} gelöscht",
+    "audit.action.channel.postDelete":
+      "{actor} hat den Beitrag „{target}“ von {user} gelöscht",
     "audit.action.invite.create": "{actor} hat die Einladung {target} erstellt",
     "audit.action.invite.revoke":
       "{actor} hat die Einladung {target} widerrufen",
@@ -591,6 +593,8 @@ export const serverSettings = defineCatalog(
     "audit.field.inviteRoles": "Rollen",
     "audit.field.sendRoles": "Rollen, die schreiben dürfen",
     "audit.field.members": "Einzelne Mitglieder",
+    "audit.field.tags": "Tags",
+    "audit.field.requireTag": "Neue Beiträge brauchen einen Tag",
     "audit.field.category": "Kategorie",
     "audit.field.userLimit": "Benutzerlimit",
     "audit.field.audioQuality": "Audioqualität",
@@ -1237,6 +1241,8 @@ export const serverSettings = defineCatalog(
     "audit.action.channel.update": "{actor} changed the channel #{target}",
     "audit.action.channel.move": "{actor} moved the channel #{target}",
     "audit.action.channel.delete": "{actor} deleted the channel #{target}",
+    "audit.action.channel.postDelete":
+      "{actor} deleted the post “{target}” by {user}",
     "audit.action.invite.create": "{actor} created the invite {target}",
     "audit.action.invite.revoke": "{actor} revoked the invite {target}",
     "audit.action.server.update": "{actor} changed the server",
@@ -1289,6 +1295,8 @@ export const serverSettings = defineCatalog(
     "audit.field.inviteRoles": "Roles",
     "audit.field.sendRoles": "Roles that may write",
     "audit.field.members": "Individual members",
+    "audit.field.tags": "Tags",
+    "audit.field.requireTag": "New posts need a tag",
     "audit.field.category": "Category",
     "audit.field.userLimit": "User limit",
     "audit.field.audioQuality": "Audio quality",

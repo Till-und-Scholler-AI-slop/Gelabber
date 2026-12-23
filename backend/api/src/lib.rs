@@ -14,6 +14,7 @@ pub mod display_settings;
 pub mod dms;
 pub mod error;
 pub mod feedback;
+pub mod forums;
 pub mod friends;
 pub mod gateway;
 pub mod gifs;
@@ -107,6 +108,7 @@ pub fn app(state: AppState) -> Router {
         .merge(blocks::router())
         .merge(nicknames::router())
         .merge(messages::router())
+        .merge(forums::router())
         .merge(media::router())
         .merge(attachments::router())
         .merge(gifs::router())
@@ -120,6 +122,10 @@ pub fn app(state: AppState) -> Router {
         .merge(feedback::router())
         // CSRF runs first: a refused cross-site post must not use up the
         // visitor's address window (the outer layer runs first).
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            knows::hide_forums,
+        ))
         .layer(middleware::from_fn_with_state(state.clone(), limits::gate))
         .layer(middleware::from_fn(csrf::require));
 
