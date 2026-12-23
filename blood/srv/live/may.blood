@@ -10,6 +10,11 @@ pub enum What {
     Moderate
     /// Change the server and its rooms.
     Manage
+    /// Also a vote in a poll.
+    React
+    Pin
+    /// Call many at once, with `@everyone` or `@here`.
+    CallCrowd
 }
 
 @derive(Eq, Show)
@@ -29,9 +34,9 @@ pub fn may(w: World, who: model.Id<model.User>, what: What, place: Place) -> boo
     let .Some(c) = w.servers.get_view(server) else { return false }
     if !c.members.contains(who) { return false }
     match what {
-        .See => true
+        .See | .React => true
         .Write => kind is .Some(.Text | .Voice)
-        .Moderate | .Manage => c.server.owner == who
+        .Moderate | .Manage | .Pin | .CallCrowd => c.server.owner == who
     }
 }
 
@@ -41,10 +46,37 @@ pub fn need(w: World, who: Actor, what: What, place: Place) fails { model.Refusa
     if !may(w, who.user, what, place) { fail .Forbidden }
 }
 
+/// Since when this person may read what stands in the room; zero is all of it.
+pub fn reads_from(w: World, who: model.Id<model.User>, room: model.Id<model.Room>) -> i64 fails { model.Refusal } {
+    if !may(w, who, .See, .Room(room)) { fail .Missing }
+    0
+}
+
+/// Whether this person may read a message that was written then.
+pub fn reads(w: World, who: model.Id<model.User>, room: model.Id<model.Room>, made_ms: i64) -> bool {
+    let from = try reads_from(w, who, room)
+    from is .Ok(ms) && made_ms >= ms
+}
+
+/// Everybody who sees a room.
+pub fn World.readers(w: World, room: model.Id<model.Room>) -> Vec<model.Id<model.User>> {
+    let out: Vec<model.Id<model.User>> = []
+    let .Some(r) = w.rooms.get_view(room) else { return out }
+    let .Some(server) = r.server else { return out }
+    let .Some(c) = w.servers.get_view(server) else { return out }
+    for who in c.members.keys_view() { if may(w, who, .See, .Room(room)) { out.push(who) } }
+    out
+}
+
 priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
     match audience {
         .User(id) => who == id
         .Room(id) => may(w, who, .See, .Room(id))
+        .Readers { room, of, not } => {
+            if !may(w, who, .See, .Room(room)) || not is .Some(x) && reads(w, who, x.room, x.made_ms) { return false }
+            for x in of { if !reads(w, who, x.room, x.made_ms) { return false } }
+            true
+        }
         .Server(id) => may(w, who, .See, .Server(id))
         .Near(id) => who == id || w.servers.values_view().any({ c => c.members.contains(id) && c.members.contains(who) })
     }

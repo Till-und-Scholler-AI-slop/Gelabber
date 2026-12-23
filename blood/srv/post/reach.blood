@@ -1,0 +1,72 @@
+/// Whom a text calls.
+namespace srv.post
+
+/// `@everyone` and `@here` of one person on one server, in `CROWD_MS`.
+priv const CROWDS_MOST: u64 = 3
+priv const CROWD_MS: i64 = 600_000
+
+@derive(sql.Row)
+priv struct Crowd { at_ms: i64 }
+
+priv struct Reach { calls: Option<model.Message.Calls>, notice: Option<model.Message.Notice> }
+
+/// `answered` is the author of the original, if they are to be told. `old` are the calls of the
+/// message before an edit: who was called stays called, and that counts against no limit.
+priv fn reach_of(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, text: str, answered: Option<model.Id<model.User>>, old: Option<model.Message.Calls>) -> Reach needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let out = model.Message.Calls {}
+    let notice: Option<model.Message.Notice> = .None
+    if answered is .Some(who) { call(w, mut out, author, room, who) }
+    // Most messages name nobody and are not worth a parse.
+    if text.contains("@") {
+        let named = mark.parse(text).mentions()
+        for who in named.people { call(w, mut out, author, room, who) }
+        if named.left_out { notice = .Some(.LeftOut) }
+        if named.everyone || named.here { crowd(mut w, mut out, author, room, named.everyone, named.here, old, mut notice)? }
+    }
+    Reach { calls: if out.is_empty() { .None } else { .Some(out) }, notice }
+}
+
+/// Oneself, and who cannot read it, are not called.
+priv fn call(w: srv.live.World, mut out: model.Message.Calls, author: model.Id<model.User>, room: model.Id<model.Room>, who: model.Id<model.User>) {
+    if who == author || out.people.contains(who) || !srv.live.may(w, who, .See, .Room(room)) { return }
+    out.people.push(who)
+}
+
+priv fn crowd(mut w: srv.live.World, mut out: model.Message.Calls, author: model.Id<model.User>, room: model.Id<model.Room>, everyone: bool, here: bool, old: Option<model.Message.Calls>, mut notice: Option<model.Message.Notice>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(r) = w.rooms.lookup(room) else { return }
+    if r.kind is .Group { return }
+    let .Some(server) = r.server else {
+        // Of two people it means the other one.
+        for who in w.readers(room) { call(w, mut out, author, room, who) }
+        return
+    }
+    let kept_all = old is .Some(o) && o.everyone
+    let kept_here = old is .Some(o) && !o.here.is_empty()
+    let more = everyone && !kept_all || here && !kept_here
+    if more {
+        if !srv.live.may(w, author, .CallCrowd, .Room(room)) { more = false } else if !crowd_allowed(server, author)? {
+            more = false
+            notice = .Some(.CrowdTooOften)
+        }
+    }
+    out.everyone = everyone && (kept_all || more)
+    if !here { return }
+    if old is .Some(o) && kept_here { out.here = o.here.clone() } else if more {
+        for who in w.readers(room) {
+            if out.here.len() == model.CROWD_MOST { break }
+            if who != author && w.is_here(who) { out.here.push(who) }
+        }
+    }
+}
+
+priv fn crowd_allowed(server: model.Id<model.Server>, author: model.Id<model.User>) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    let after = now - CROWD_MS
+    let recent = sql"SELECT at_ms FROM crowds WHERE server = $server AND user = $author AND at_ms > $after ORDER BY at_ms".query_as<Crowd>()?
+    if recent.len() >= CROWDS_MOST { return false }
+    // Two of one moment are still two.
+    let at = if recent.is_empty() { now } else { std.num.max(now, recent[recent.len() - 1].at_ms + 1) }
+    for id in store.ids<model.Message>(sql"SELECT id FROM crowds WHERE server = $server AND user = $author AND at_ms <= $after")? { let _ = sql"DELETE FROM crowds WHERE id = $id".exec()? }
+    let _ = sql"INSERT INTO crowds(server, user, at_ms) VALUES($server, $author, $at)".exec()?
+    true
+}

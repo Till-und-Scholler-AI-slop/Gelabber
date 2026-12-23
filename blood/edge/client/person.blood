@@ -119,6 +119,7 @@ priv fn hear(mut p: Person, message: model.FromServer) {
             p.seen = .Some(model.Seen { session: s.session.clone(), seq })
             p.events.push(event.clone())
         }
+        .Passing { event } => p.events.push(event.clone())
         .Yes { id, reply } => answered(mut p, id, .Ok(reply.clone()))
         .No { id, refusal } => answered(mut p, id, .Err(refusal.clone()))
     }
