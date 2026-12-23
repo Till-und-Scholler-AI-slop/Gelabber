@@ -235,7 +235,7 @@ fn note(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     b.leave()
 }
 
-fn said(mut b: view.Build<DoorMsg>, icon: str, text: str) { kit.notice(mut b, kit.Notice { icon: icon.clone(), text: text.clone(), inside: true }) { mut b => } }
+fn said(mut b: view.Build<DoorMsg>, icon: str, text: str) { kit.notice(mut b, kit.Notice { icon: icon.clone(), text: text.clone(), inside: true }) { mut _ => } }
 
 fn invited_note(c: app.base.Core, mut b: view.Build<DoorMsg>) { if !invited(c).is_empty() { said(mut b, "people", c.t(lang.accounts.YOU_ARE_INVITED)) } }
 

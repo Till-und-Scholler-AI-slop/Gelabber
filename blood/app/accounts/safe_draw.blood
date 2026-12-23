@@ -95,7 +95,7 @@ fn devices(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMs
     }
 }
 
-fn row(mut b: view.Build<SafeMsg>, key: u64, icon: str, name: str, text: str, end: (mut view.Build<SafeMsg>) -> ()) { row_with(mut b, key, icon, name, text, { mut b => }, end) }
+fn row(mut b: view.Build<SafeMsg>, key: u64, icon: str, name: str, text: str, end: (mut view.Build<SafeMsg>) -> ()) { row_with(mut b, key, icon, name, text, { mut _ => }, end) }
 
 fn row_with(mut b: view.Build<SafeMsg>, key: u64, icon: str, name: str, text: str, mark: (mut view.Build<SafeMsg>) -> (), end: (mut view.Build<SafeMsg>) -> ()) {
     b.enter(view.Node { kind: .Row, look: "safe-row", key, label: name.clone() })
