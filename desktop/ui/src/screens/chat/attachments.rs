@@ -639,6 +639,7 @@ impl Piece {
             Self::Voice(row) => row.width(),
             Self::Video(row) => row.width(),
             Self::Text(card) => card.size().x,
+            Self::Theme(card) => card.size().x,
         }
     }
 }
