@@ -9,6 +9,8 @@ Package {
         Dep { name: "host.desk", caps: [.Clock], allow_ffi: true }
         Dep { name: "host.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "host.window", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "host.system", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "model", caps: [.Clock] }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }
     ]

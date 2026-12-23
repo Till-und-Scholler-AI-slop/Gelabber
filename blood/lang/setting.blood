@@ -1,0 +1,47 @@
+/// What the operator can change, in words: a name for each setting and one sentence that says what it does.
+namespace lang
+
+pub struct SettingText { name: Text, about: Text }
+
+pub fn setting(s: model.Setting) -> SettingText {
+    match s {
+        .Contact => SettingText {
+            name: Text { de: "Kontakt", en: "Contact" }
+            about: Text { de: "Eine E-Mail-Adresse oder ein Link. Steht in offiziellen Nachrichten und dort, wo ein Konto oder Server gesperrt ist. Ohne Angabe verweist Gelabber auf das Impressum.", en: "An email address or a link. It appears in official messages and wherever an account or a server is blocked. Without it Gelabber points to the imprint." }
+        }
+        .ChangesPerMinute => SettingText {
+            name: Text { de: "Änderungen pro Minute", en: "Changes per minute" }
+            about: Text { de: "So viel kann ein Konto in einer Minute ändern, auf allen Geräten zusammen. Lesen zählt nicht.", en: "How much one account can change in a minute, on all its devices together. Reading does not count." }
+        }
+        .FramesPerMinute => SettingText {
+            name: Text { de: "Anfragen pro Minute und Verbindung", en: "Requests per minute and connection" }
+            about: Text { de: "Wer schneller fragt, bekommt die Antworten später. 0 schaltet die Grenze aus.", en: "Whoever asks faster gets the answers later. 0 turns the limit off." }
+        }
+        .FramesBurst => SettingText {
+            name: Text { de: "Anfragen auf einmal", en: "Requests at once" }
+            about: Text { de: "So viele Anfragen darf eine Verbindung stellen, bevor die Grenze pro Minute gilt.", en: "How many requests a connection may send before the limit per minute applies." }
+        }
+    }
+}
+
+pub fn setting_group(g: model.Setting.Group) -> Text {
+    match g {
+        .People => Text { de: "Kontakt", en: "Contact" }
+        .Limits => Text { de: "Grenzen", en: "Limits" }
+    }
+}
+
+/// What is wrong with a value, with what would be right.
+priv fn bad_setting(s: model.Setting, why: model.Why) -> Text {
+    match (s.kind(), why) {
+        (.Number { least, .. }, .Short) => Text { de: "Mindestens $least.", en: "At least $least." }
+        (.Number { most, .. }, .Long) => Text { de: "Höchstens $most.", en: "At most $most." }
+        (.Number { .. }, _) => Text { de: "Gib eine ganze Zahl ein.", en: "Enter a whole number." }
+        (.Switch { .. }, _) => Text { de: "Wähle ein oder aus.", en: "Choose on or off." }
+        (.Line { most, .. }, .Long) => Text { de: "Höchstens $most Zeichen.", en: "At most $most characters." }
+        (.Line { shape: .Email, .. }, _) => Text { de: "Das ist keine E-Mail-Adresse.", en: "This is not an email address." }
+        (.Line { shape: .Link, .. }, _) => Text { de: "Gib einen Link ein, der mit https:// beginnt.", en: "Enter a link that starts with https://." }
+        (.Line { shape: .Contact, .. }, _) => Text { de: "Gib eine E-Mail-Adresse oder einen Link ein, der mit https:// beginnt.", en: "Enter an email address or a link that starts with https://." }
+        (.Line { shape: .Any, .. }, _) => Text { de: "Der Text enthält Zeichen, die nicht erlaubt sind.", en: "The text contains characters that are not allowed." }
+    }
+}

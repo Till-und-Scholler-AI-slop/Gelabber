@@ -1,0 +1,181 @@
+/// The program around the window, with a desktop that is only pretended.
+namespace host.window
+
+fn a_desk() -> app.base.Desk { app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", can_hide: true } }
+
+layer Files: System {
+    fn keep(text: str) {}
+    fn copy(text: str) {}
+    fn paste() -> Option<str> { .None }
+    fn choose() -> Vec<str> { [] }
+    fn size(path: str) -> i64 { 0 }
+    fn put(path: str) -> Put { .No }
+    fn browse(href: str) -> bool { true }
+    fn show(path: str) -> bool { true }
+    fn reveal(path: str) {}
+    fn open_logs() {}
+    fn log(line: str) {}
+    fn start_with(on: bool) -> app.base.AutoStart { if on { .On } else { .Off } }
+    fn install(path: str) -> bool { true }
+}
+
+/// Lets the news and orders go back and forth as a turn of the window does.
+fn go(mut a: Around, mut c: Client, clock: i64 = 1000, front: bool = true) needs { host.system.Outside, System } {
+    for _ in 0..8 {
+        if a.tend(mut c, app.play.NOW, clock, front) { c.step(.Bell) }
+        let tasks = std.mem.replace(mut c.tasks, [])
+        if tasks.is_empty() { return }
+        for t in move tasks { if move t is .Order(o) { a.order(mut c, move o, app.play.NOW) } }
+    }
+    // Client and desktop never come to rest.
+    assert false
+}
+
+fn wants(keys: Vec<str>) -> Kept {
+    let k = Kept { address: "https://chat.example.org" }
+    for key in keys { k.saved.push(app.base.Saved { key: key.clone(), value: "yes" }) }
+    k
+}
+
+test "the tray opens and quits the program, and without a tray the program runs all the same" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        assert a.desk.tray
+        assert host.system.Stage.seen().items.len() == 2
+        a.hidden = true
+        host.system.Stage.feed(.Tray { line: -1 })
+        go(mut a, mut c)
+        assert !a.hidden && a.raise
+        host.system.Stage.feed(.Tray { line: 1 })
+        go(mut a, mut c)
+        assert a.ends == .Some(.Quit)
+    }
+    provide { host.system.Outside.Pretend, Files } {
+        host.system.Stage.set(false, true)
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        assert !a.desk.tray && a.ends is .None
+    }
+}
+
+test "closing keeps the program in the tray only when the person wants it and there is a way back" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([app.desktop.TO_TRAY]))
+        a.close(c)
+        // No tray yet.
+        assert a.ends == .Some(.Quit)
+        a.ends = .None
+        go(mut a, mut c)
+        a.close(c)
+        assert a.hidden && a.ends is .None
+        // The tray goes, and with it the only way back.
+        host.system.Stage.feed(.TrayGone)
+        go(mut a, mut c)
+        assert !a.hidden
+        host.system.Stage.feed(.TrayHere)
+        go(mut a, mut c)
+        a.desk.can_hide = false
+        a.close(c)
+        assert !a.hidden && a.ends == .Some(.Quit)
+    }
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        a.close(c)
+        assert a.ends == .Some(.Quit)
+    }
+}
+
+test "a start in the background shows the window for the sign-in and when no tray comes within 5 s" {
+    let all = wants([app.desktop.HIDDEN, "signed-in"])
+    assert stays_away(all, true, "abc")
+    assert !stays_away(all, false, "abc")
+    assert !stays_away(all, true, "")
+    assert !stays_away(wants(["signed-in"]), true, "abc")
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk(), hidden: true }
+        let c = start(all)
+        go(mut a, mut c, 1000)
+        go(mut a, mut c, 60_000)
+        assert a.hidden
+        c.app.s.core.session = .Out
+        go(mut a, mut c, 60_000)
+        assert !a.hidden
+    }
+    provide { host.system.Outside.Pretend, Files } {
+        host.system.Stage.set(false, true)
+        let a = Around { desk: a_desk(), hidden: true }
+        let c = start(all)
+        go(mut a, mut c, 1000)
+        go(mut a, mut c, 5999)
+        assert a.hidden
+        go(mut a, mut c, 6000)
+        assert !a.hidden
+    }
+}
+
+test "the session lies in the password store, and in our own file only where there is none" {
+    provide { host.system.Outside.Pretend } {
+        let k = wants([])
+        sign_in(mut k, "abc")
+        assert k.logins.is_empty()
+        assert host.system.Stage.seen().secrets == [("session chat.example.org", "abc")]
+        assert session(k) == "abc"
+        // Another server has its own.
+        assert session(Kept { address: "https://other.example" }) == ""
+        host.system.Stage.set(true, false)
+        assert session(k) == ""
+        sign_in(mut k, "def")
+        assert k.logins == [Login { address: "https://chat.example.org", token: "def" }]
+        assert session(k) == "def"
+        // The store is open again: the file is newer, and the next sign-in clears it.
+        host.system.Stage.set(true, true)
+        assert session(k) == "def"
+        sign_in(mut k, "ghi")
+        assert k.logins.is_empty() && session(k) == "ghi"
+        sign_in(mut k, "")
+        assert session(k) == ""
+    }
+}
+
+test "a second start brings the window forward and hands over its link" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        a.hidden = true
+        a.called(mut c, .Show, app.play.NOW)
+        assert !a.hidden && a.raise
+        a.called(mut c, .Open { link: "gelabber://other.example/invite/x" }, app.play.NOW)
+        go(mut a, mut c)
+        assert c.app.screen.root.words().contains("other.example")
+    }
+}
+
+test "the taskbar flashes only while the window is not in front" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        a.order(mut c, .Flash, app.play.NOW)
+        assert host.system.Stage.seen().flashes == 0
+        go(mut a, mut c, 1000, false)
+        assert !c.app.s.core.front
+        a.order(mut c, .Flash, app.play.NOW)
+        assert host.system.Stage.seen().flashes == 1
+    }
+}
+
+test "a file that runs something is only saved, never opened, whatever the page called it" {
+    let c = start(wants([]))
+    c.news(.Downloaded { path: .Some("/loaded/0/photo.png.exe"), goal: .Open })
+    assert c.tasks == [.Save { path: "/loaded/0/photo.png.exe" }]
+    c.tasks.clear()
+    c.news(.Downloaded { path: .Some("/loaded/1/photo.png"), goal: .Open })
+    assert c.tasks == [.Show { path: "/loaded/1/photo.png" }]
+}

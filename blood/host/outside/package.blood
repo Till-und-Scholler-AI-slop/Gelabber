@@ -1,0 +1,29 @@
+/// `host.system.Outside` on a real system, over a small host in C and Objective-C in `c/`.
+Package {
+    name: "host.outside"
+    deps: [
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "host.dbus", caps: [.Clock, .Net] }
+        Dep { name: "host.system", caps: [.Clock, .Fs, .Net, .Random] }
+        // The native half posts events to its window.
+        Dep { name: "ui", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["gab_desk_*"]
+        common: Link { include_dirs: ["c"] }
+        macos: Link {
+            c_sources: ["c/gab_desk_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "Carbon", "Security"]
+        }
+        linux: Link {
+            c_sources: ["c/gab_desk_linux.c"]
+            c_flags: ["-std=c23", "-Wall", "-Wextra"]
+        }
+        windows: Link {
+            c_sources: ["c/gab_desk_win.c"]
+            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
+            libs: ["user32", "shell32", "ole32", "advapi32", "gdi32", "uuid"]
+        }
+    }
+}
