@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { BUILTIN_IDS, BUILTIN_THEMES } from "./presets.ts";
+import { BUILTIN_THEMES, builtinTheme } from "./presets.ts";
 import {
   COLOR_KEYS,
   contrast,
@@ -7,13 +7,19 @@ import {
   derivedColors,
   fixContrast,
   importTheme,
-  isThemeDocument,
+  parseThemeDocument,
+  sidebarPalette,
+  chatPalette,
   themeVariables,
   toHsl,
+  withSidebarColors,
 } from "./model.ts";
+const parse = (v: unknown) => parseThemeDocument(v, BUILTIN_THEMES);
+const sidebars = builtinTheme("light-dark-sidebars");
+
 describe("theme catalogue and files", () => {
-  it("ships twelve adapted Omarchy palettes plus both original modes", () => {
-    expect(BUILTIN_THEMES).toHaveLength(14);
+  it("ships twelve adapted Omarchy palettes plus three of its own", () => {
+    expect(BUILTIN_THEMES).toHaveLength(15);
     for (const theme of BUILTIN_THEMES) {
       expect(contrastIssues(theme), theme.name).toEqual([]);
       const variables = themeVariables(theme);
@@ -27,16 +33,19 @@ describe("theme catalogue and files", () => {
     }
   });
   it("imports an independent copy and rejects executable/unknown/versioned data", () => {
-    const exported = JSON.stringify(BUILTIN_THEMES[2]);
+    const exported = JSON.stringify(builtinTheme("nord"));
     expect(importTheme(exported).id).not.toBe(importTheme(exported).id);
     for (const invalid of [
       "[]",
       "{",
-      JSON.stringify({ ...BUILTIN_THEMES[2], version: 2 }),
-      JSON.stringify({ ...BUILTIN_THEMES[2], css: "body{}" }),
+      JSON.stringify({ ...builtinTheme("nord"), version: 3 }),
+      JSON.stringify({ ...builtinTheme("nord"), css: "body{}" }),
       JSON.stringify({
-        ...BUILTIN_THEMES[2],
-        colors: { ...BUILTIN_THEMES[2].colors, background: "url(https://x)" },
+        ...builtinTheme("nord"),
+        colors: {
+          ...builtinTheme("nord").colors,
+          background: "url(https://x)",
+        },
       }),
       " ".repeat(65537),
     ])
@@ -45,42 +54,36 @@ describe("theme catalogue and files", () => {
   it.each(["clear", "soft", "terminal"])(
     "rejects a %s style array in imports and cached documents",
     (style) => {
-      const theme = importTheme(JSON.stringify(BUILTIN_THEMES[2]));
+      const theme = importTheme(JSON.stringify(builtinTheme("nord")));
       const invalid = { ...theme, style: [style] };
       expect(() => importTheme(JSON.stringify(invalid))).toThrow();
       expect(
-        isThemeDocument(
-          {
-            version: 1,
-            revision: 1,
-            active: theme.id,
-            customThemes: [invalid],
-          },
-          BUILTIN_IDS,
-        ),
-      ).toBe(false);
+        parse({
+          version: 1,
+          revision: 1,
+          active: theme.id,
+          customThemes: [invalid],
+        }),
+      ).toBeNull();
     },
   );
   it.each(COLOR_KEYS)(
     "rejects a %s colour array in imports and cached documents",
     (key) => {
-      const theme = importTheme(JSON.stringify(BUILTIN_THEMES[2]));
+      const theme = importTheme(JSON.stringify(builtinTheme("nord")));
       const invalid = {
         ...theme,
         colors: { ...theme.colors, [key]: [theme.colors[key]] },
       };
       expect(() => importTheme(JSON.stringify(invalid))).toThrow();
       expect(
-        isThemeDocument(
-          {
-            version: 1,
-            revision: 1,
-            active: theme.id,
-            customThemes: [invalid],
-          },
-          BUILTIN_IDS,
-        ),
-      ).toBe(false);
+        parse({
+          version: 1,
+          revision: 1,
+          active: theme.id,
+          customThemes: [invalid],
+        }),
+      ).toBeNull();
     },
   );
   it("validates references, unique custom IDs, names and limits", () => {
@@ -91,7 +94,7 @@ describe("theme catalogue and files", () => {
       active: theme.id,
       customThemes: [theme],
     };
-    expect(isThemeDocument(doc, BUILTIN_IDS)).toBe(true);
+    expect(parse(doc)).toMatchObject({ active: theme.id });
     for (const invalid of [
       { ...doc, active: "missing" },
       { ...doc, revision: -1 },
@@ -99,7 +102,54 @@ describe("theme catalogue and files", () => {
       { ...doc, customThemes: [{ ...theme, id: "dark" }] },
       { ...doc, customThemes: [{ ...theme, name: "x".repeat(61) }] },
     ])
-      expect(isThemeDocument(invalid, BUILTIN_IDS)).toBe(false);
+      expect(parse(invalid)).toBeNull();
+  });
+  it("reads a version 1 document with the default pair", () => {
+    const old = {
+      version: 1,
+      revision: 3,
+      active: "system",
+      customThemes: [],
+    };
+    expect(parse(old)).toEqual({
+      ...old,
+      version: 2,
+      system: { light: "light", dark: "dark" },
+    });
+    expect(parse({ ...old, system: { light: "light", dark: "dark" } })).toBe(
+      null,
+    );
+  });
+  it("takes any theme of the matching mode for System, and no other", () => {
+    const custom = importTheme(JSON.stringify(sidebars));
+    const doc = {
+      version: 2,
+      revision: 1,
+      active: "system",
+      system: { light: custom.id, dark: "nord" },
+      customThemes: [custom],
+    };
+    expect(parse(doc)?.system).toEqual({ light: custom.id, dark: "nord" });
+    for (const system of [
+      undefined,
+      { light: "nord", dark: "dark" },
+      { light: "light", dark: "rose-pine" },
+      { light: "light", dark: "missing" },
+      { light: "system", dark: "dark" },
+      { light: "light" },
+    ])
+      expect(parse({ ...doc, system }), JSON.stringify(system)).toBeNull();
+  });
+  it("takes sidebar colours in version 2 only, and only as a pair", () => {
+    const half = { ...sidebars.colors, sidebarMuted: undefined };
+    expect(importTheme(JSON.stringify(sidebars)).colors).toEqual(
+      sidebars.colors,
+    );
+    for (const invalid of [
+      { ...sidebars, version: 1 },
+      { ...sidebars, colors: half },
+    ])
+      expect(() => importTheme(JSON.stringify(invalid))).toThrow();
   });
   it("repairs low contrast while keeping editable colours scoped", () => {
     const original = BUILTIN_THEMES[0];
@@ -119,49 +169,105 @@ describe("theme catalogue and files", () => {
   });
 });
 
+describe("own text colours for the sidebars", () => {
+  const paint = (colors: Partial<Record<string, string>>) =>
+    ({
+      ...sidebars,
+      colors: { ...sidebars.colors, ...colors },
+    }) as typeof sidebars;
+
+  it("checks sidebar text on the sidebars only", () => {
+    // White reads on the dark sidebars; on the light page it would not.
+    expect(contrastIssues(paint({ sidebarText: "#ffffff" }))).toEqual([]);
+    const issues = contrastIssues(
+      paint({
+        sidebarText: sidebars.colors.panel,
+        sidebarMuted: sidebars.colors.panel,
+      }),
+    );
+    expect(issues).toHaveLength(2);
+  });
+
+  it("checks page text on the page only", () => {
+    expect(contrast(sidebars.colors.text, sidebars.colors.panel)).toBeLessThan(
+      4.5,
+    );
+    expect(contrastIssues(sidebars)).toEqual([]);
+    expect(
+      contrastIssues(paint({ text: sidebars.colors.background })),
+    ).toHaveLength(1);
+  });
+
+  it("repairs either side without touching the other", () => {
+    const fixed = fixContrast(paint({ sidebarText: sidebars.colors.panel }));
+    expect(contrastIssues(fixed)).toEqual([]);
+    expect(fixed.colors.text).toBe(sidebars.colors.text);
+  });
+
+  it("draws nothing outside the sidebars in their colours", () => {
+    const { background, surface } = sidebars.colors;
+    const page = chatPalette(sidebars).colors;
+    for (const color of [page.panel, page.rail]) {
+      expect(contrast(color, background)).toBeLessThan(1.3);
+      expect(contrast(color, surface)).toBeLessThan(1.3);
+    }
+    expect(sidebarPalette(sidebars)).toMatchObject({
+      mode: "dark",
+      colors: {
+        panel: sidebars.colors.panel,
+        rail: sidebars.colors.rail,
+        text: sidebars.colors.sidebarText,
+      },
+    });
+    expect(sidebarPalette(builtinTheme("light"))).toBeNull();
+  });
+
+  it("switches on with readable colours and off without a trace", () => {
+    const light = builtinTheme("light");
+    const on = withSidebarColors(light, true);
+    expect(on.colors.sidebarText).toBeDefined();
+    expect(contrastIssues(on)).toEqual([]);
+    // A theme without them is one that older clients read.
+    expect(withSidebarColors(on, false)).toEqual(light);
+  });
+});
+
 describe("derived interface colours", () => {
   const surfaces = (theme: (typeof BUILTIN_THEMES)[number]) => {
     const d = derivedColors(theme);
-    return { c: theme.colors, d };
+    return { c: chatPalette(theme).colors, d };
   };
 
-  it.each(BUILTIN_THEMES.map((theme) => [theme.name, theme] as const))(
-    "%s meets the contrast targets of every role",
-    (_, theme) => {
-      const { c, d } = surfaces(theme);
-      const atLeast = (fg: string, bgs: string[], ratio: number) => {
-        for (const bg of bgs)
-          expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(
-            ratio,
-          );
-      };
-      atLeast(d.accentInk, [c.accent], 4.5);
-      atLeast(
-        d.accentText,
-        [c.background, c.panel, c.surface, d.selected],
-        4.5,
-      );
-      atLeast(
-        d.borderStrong,
-        [c.background, c.panel, c.surface, d.elevated],
-        3,
-      );
-      atLeast(d.onlineText, [c.panel, c.surface], 4.5);
-      atLeast(d.muted, [c.panel, c.surface, d.hover], 4.5);
-      atLeast(
-        d.subtle,
-        [c.background, c.panel, c.surface, d.elevated, d.hover],
-        4.5,
-      );
-      atLeast(d.danger, [c.background, c.panel, c.surface], 4.5);
-      atLeast("#ffffff", [d.dangerBg], 4.5);
-      atLeast(d.onLive, [d.live], 4.5);
-      atLeast(d.live, [c.background, c.panel, c.surface], 3);
-      atLeast(d.liveText, [c.background, c.panel, c.surface], 4.5);
-      for (const tile of d.tiles) atLeast(c.text, [tile], 4.5);
-      for (const [, hex] of d.code) atLeast(hex, [c.panel], 4.5);
-    },
-  );
+  it.each(
+    [...BUILTIN_THEMES, { ...sidebarPalette(sidebars)!, name: "Sidebars" }].map(
+      (theme) => [theme.name, theme] as const,
+    ),
+  )("%s meets the contrast targets of every role", (_, theme) => {
+    const { c, d } = surfaces(theme);
+    const atLeast = (fg: string, bgs: string[], ratio: number) => {
+      for (const bg of bgs)
+        expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(
+          ratio,
+        );
+    };
+    atLeast(d.accentInk, [c.accent], 4.5);
+    atLeast(d.accentText, [c.background, c.panel, c.surface, d.selected], 4.5);
+    atLeast(d.borderStrong, [c.background, c.panel, c.surface, d.elevated], 3);
+    atLeast(d.onlineText, [c.panel, c.surface], 4.5);
+    atLeast(d.muted, [c.panel, c.surface, d.hover], 4.5);
+    atLeast(
+      d.subtle,
+      [c.background, c.panel, c.surface, d.elevated, d.hover],
+      4.5,
+    );
+    atLeast(d.danger, [c.background, c.panel, c.surface], 4.5);
+    atLeast("#ffffff", [d.dangerBg], 4.5);
+    atLeast(d.onLive, [d.live], 4.5);
+    atLeast(d.live, [c.background, c.panel, c.surface], 3);
+    atLeast(d.liveText, [c.background, c.panel, c.surface], 4.5);
+    for (const tile of d.tiles) atLeast(c.text, [tile], 4.5);
+    for (const [, hex] of d.code) atLeast(hex, [c.panel], 4.5);
+  });
 
   it("keeps the colours of code the same in every built-in theme of a mode", () => {
     for (const mode of ["dark", "light"] as const) {

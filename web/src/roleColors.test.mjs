@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+  chatPalette,
   contrast,
   derivedColors,
   ROLE_HEX,
@@ -41,7 +42,7 @@ describe("role colour tokens", () => {
   it.each(BUILTIN_THEMES.map((theme) => [theme.id, theme]))(
     "colours names in %s only at 4.5:1, else shows the dot",
     (_, theme) => {
-      const c = theme.colors;
+      const c = chatPalette(theme).colors;
       const surfaces = [
         c.background,
         c.panel,

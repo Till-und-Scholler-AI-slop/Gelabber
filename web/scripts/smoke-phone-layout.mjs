@@ -169,8 +169,14 @@ function answer(path, method, body) {
     return { friends: [], incoming: [], outgoing: [] };
   if (path === "/api/notification-privacy")
     return { hide_content: false, reactions: "dms", live_notices: true };
-  if (path === "/api/me/themes")
-    return { version: 1, revision: 1, active: "dark", customThemes: [] };
+  if (path === "/api/me/themes/v2")
+    return {
+      version: 2,
+      revision: 1,
+      active: "dark",
+      system: { light: "light", dark: "dark" },
+      customThemes: [],
+    };
   if (path === `/api/channels/${TEXT}/messages`)
     return method === "GET"
       ? { messages: history, has_more: false }

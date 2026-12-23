@@ -2,20 +2,26 @@ import { create } from "zustand";
 import { api, ApiError } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { themes } from "../i18n/catalogs/themes.ts";
-import { BUILTIN_IDS } from "./presets.ts";
+import { BUILTIN_THEMES } from "./presets.ts";
 import {
-  isThemeDocument,
-  isTheme,
+  DEFAULT_SYSTEM,
   isCustomId,
+  isTheme,
   MAX_THEMES,
+  modeOf,
+  parseThemeDocument,
+  type SystemPair,
   type ThemeDefinition,
   type ThemeDocument,
+  type ThemeMode,
 } from "./model.ts";
 import { loadThemePreference } from "./theme.ts";
 
 type Operation =
   | { kind: "apply"; id: string }
-  | { kind: "save"; theme: ThemeDefinition }
+  /** `keepActive`: only stored, while this device shows a theme of its own. */
+  | { kind: "save"; theme: ThemeDefinition; keepActive?: boolean }
+  | { kind: "system"; system: SystemPair }
   | { kind: "delete"; id: string };
 type State = {
   owner: string | null;
@@ -24,10 +30,13 @@ type State = {
   status: "loading" | "ready" | "saving" | "error" | "conflict";
   error: string;
 };
+const PATH = "/me/themes/v2";
+const parse = (v: unknown) => parseThemeDocument(v, BUILTIN_THEMES);
 const initial = (): ThemeDocument => ({
-  version: 1,
+  version: 2,
   revision: 0,
   active: loadThemePreference(),
+  system: DEFAULT_SYSTEM,
   customThemes: [],
 });
 export const useAccountThemes = create<State>(() => ({
@@ -40,16 +49,22 @@ export const useAccountThemes = create<State>(() => ({
 let generation = 0;
 let readId = 0;
 let busy = false;
+/** The newest revision the gateway told of (`th`). */
+let announced = 0;
 const key = (owner: string) => `gelabber.themes.v1:${owner}`;
 /** A sending mark older than this belongs to a tab that went away mid-save. */
 const SENDING_STALE_MS = 30_000;
 function validOperation(v: unknown): v is Operation {
   if (!v || typeof v !== "object" || !("kind" in v)) return false;
-  return v.kind === "save"
-    ? "theme" in v && isTheme(v.theme) && isCustomId(v.theme.id)
-    : (v.kind === "apply" || v.kind === "delete") &&
-        "id" in v &&
-        typeof v.id === "string";
+  if (v.kind === "save")
+    return "theme" in v && isTheme(v.theme) && isCustomId(v.theme.id);
+  // Its ids are checked against the document it is applied to.
+  if (v.kind === "system") return "system" in v && !!v.system;
+  return (
+    (v.kind === "apply" || v.kind === "delete") &&
+    "id" in v &&
+    typeof v.id === "string"
+  );
 }
 /** `sending`: when the PUT went out, so another tab does not adopt it while
  * it is in flight. */
@@ -74,6 +89,7 @@ export function bindThemeAccount(owner: string | null): void {
   generation++;
   readId++;
   busy = false;
+  announced = 0;
   let doc = initial();
   let pending: Operation | null = null;
   if (owner) {
@@ -85,9 +101,9 @@ export function bindThemeAccount(owner: string | null): void {
         saved &&
         typeof saved === "object" &&
         "doc" in saved &&
-        isThemeDocument(saved.doc, BUILTIN_IDS)
+        parse(saved.doc)
       ) {
-        doc = saved.doc;
+        doc = parse(saved.doc) ?? doc;
         // A save still marked as sending after a while never finished: the
         // tab closed or switched account, so this one takes the change over.
         const sending =
@@ -123,14 +139,24 @@ function applyOperation(doc: ThemeDocument, op: Operation): ThemeDocument {
     if (next.customThemes.length >= MAX_THEMES)
       throw new Error(translate(themes, "error.tooMany"));
     next.customThemes.push(op.theme);
-    next.active = op.theme.id;
+    if (!op.keepActive) next.active = op.theme.id;
   } else if (op.kind === "delete") {
     next.customThemes = next.customThemes.filter((t) => t.id !== op.id);
     if (next.active === op.id) next.active = "dark";
-  } else next = { ...next, active: op.id };
-  if (!isThemeDocument(next, BUILTIN_IDS))
-    throw new Error(translate(themes, "error.unavailable"));
-  return next;
+  } else if (op.kind === "system") next.system = op.system;
+  else next = { ...next, active: op.id };
+  if (op.kind === "save" || op.kind === "delete") {
+    // A theme "System" shows is gone, or changed its mode.
+    const all = [...BUILTIN_THEMES, ...next.customThemes];
+    const kept = (mode: ThemeMode) =>
+      modeOf(next.system[mode], all) === mode
+        ? next.system[mode]
+        : DEFAULT_SYSTEM[mode];
+    next.system = { light: kept("light"), dark: kept("dark") };
+  }
+  const valid = parse(next);
+  if (!valid) throw new Error(translate(themes, "error.unavailable"));
+  return valid;
 }
 export async function syncThemes(): Promise<void> {
   const before = useAccountThemes.getState();
@@ -144,15 +170,14 @@ export async function syncThemes(): Promise<void> {
   const stamp = generation;
   const request = ++readId;
   try {
-    const remote = await api<ThemeDocument>("/me/themes");
+    const remote = parse(await api<unknown>(PATH));
     if (
       stamp !== generation ||
       request !== readId ||
       useAccountThemes.getState().pending
     )
       return;
-    if (!isThemeDocument(remote, BUILTIN_IDS))
-      throw new Error(translate(themes, "error.serverFormat"));
+    if (!remote) throw new Error(translate(themes, "error.serverFormat"));
     if (remote.revision === 0) {
       // Import the old device preference only for an account without theme settings.
       useAccountThemes.setState({
@@ -215,19 +240,16 @@ async function sendPending(refresh: boolean, importing = false): Promise<void> {
   try {
     let next = s.doc;
     if (refresh) {
-      const remote = await api<ThemeDocument>("/me/themes");
+      const remote = parse(await api<unknown>(PATH));
       if (stamp !== generation) return;
-      if (!isThemeDocument(remote, BUILTIN_IDS))
-        throw new Error(translate(themes, "error.unknownFormat"));
+      if (!remote) throw new Error(translate(themes, "error.unknownFormat"));
       next = applyOperation(remote, s.pending);
     }
-    const saved = await api<ThemeDocument>("/me/themes", {
-      method: "PUT",
-      body: next,
-    });
+    const saved = parse(
+      await api<unknown>(PATH, { method: "PUT", body: next }),
+    );
     if (stamp !== generation) return;
-    if (!isThemeDocument(saved, BUILTIN_IDS))
-      throw new Error(translate(themes, "error.unknownFormat"));
+    if (!saved) throw new Error(translate(themes, "error.unknownFormat"));
     useAccountThemes.setState({
       doc: saved,
       pending: null,
@@ -254,6 +276,18 @@ async function sendPending(refresh: boolean, importing = false): Promise<void> {
     if (stamp === generation) busy = false;
   }
   if (reread) await syncThemes();
+  else if (stamp === generation) await catchUp();
+}
+/** The gateway said that the account's themes are at `revision` now. */
+export async function themesAnnounced(revision: number): Promise<void> {
+  announced = Math.max(announced, revision);
+  await catchUp();
+}
+/** Reads the themes again when another device changed them. The own change is
+ * announced here too, often before its answer: `sendPending` ends here. */
+async function catchUp(): Promise<void> {
+  const { pending, doc } = useAccountThemes.getState();
+  if (!busy && !pending && doc.revision < announced) await syncThemes();
 }
 export async function retryThemes(): Promise<void> {
   if (useAccountThemes.getState().pending) await sendPending(true);

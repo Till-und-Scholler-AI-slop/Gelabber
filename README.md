@@ -34,7 +34,7 @@ in the browser and as a native desktop app for Linux and Windows.
   stronger level; self-hosted assets) and an
   input sensitivity gate (automatic or a threshold) that sends silence
   between your words. No audio leaves your server for processing.
-- **Themes:** 14 presets and a theme editor, checked for contrast.
+- **Themes:** 15 presets and a theme editor, checked for contrast.
 - **Notifications:** Web Push and desktop notifications, per channel and
   per server.
 - **Self-hosted media:** your own mediasoup SFU and coturn. Signaling is

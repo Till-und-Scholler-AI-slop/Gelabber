@@ -179,7 +179,7 @@ async function contextFor(
                       reactions: "dms",
                       live_notices: true,
                     }
-                  : path === "/api/me/themes"
+                  : path === "/api/me/themes/v2"
                     ? themes
                     : path === "/api/me/operator-messages"
                       ? {
@@ -891,9 +891,10 @@ async function themeColour() {
   const account = await contextFor(devices["Pixel 7"], {
     authenticated: true,
     themes: {
-      version: 1,
+      version: 2,
       revision: 3,
       active: custom.id,
+      system: { light: "light", dark: "dark" },
       customThemes: [custom],
     },
   });

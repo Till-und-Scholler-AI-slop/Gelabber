@@ -52,7 +52,8 @@ const seededTheme = `'{"active": "dark", "version": 1, "revision": 1, "customThe
 const sql = `
 update account_themes set revision = 1, document = ${seededTheme}, updated_at = now()
 where user_id in (${people})
-  and (document->>'active' <> 'dark' or document->'customThemes' <> '[]'::jsonb);
+  and (document->>'active' <> 'dark' or document->'customThemes' <> '[]'::jsonb
+    or coalesce(document->'system' <> '{"light": "light", "dark": "dark"}'::jsonb, false));
 delete from notification_settings where user_id in (${people});
 update users set notifications_hide_content = false
 where id in (${people}) and notifications_hide_content;

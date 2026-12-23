@@ -10,7 +10,12 @@ import "../index.css";
 import { formatUntil } from "../i18n/format.ts";
 import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
 import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
-import { contrast, derivedColors, ROLE_HEX } from "../theme/model.ts";
+import {
+  contrast,
+  derivedColors,
+  sidebarPalette,
+  ROLE_HEX,
+} from "../theme/model.ts";
 import { BUILTIN_THEMES } from "../theme/presets.ts";
 import { applyDefinition } from "../theme/theme.ts";
 import { applyPresence, resetLiveStores } from "../ws/live.ts";
@@ -266,12 +271,14 @@ describe("member list roles", () => {
       const text = name.querySelector<HTMLElement>(".styled-name__text")!;
       const dot = name.querySelector<HTMLElement>(".styled-name__dot")!;
       const hex = ROLE_HEX.violet;
-      const c = theme.colors;
+      // The list takes a theme's own sidebar colours.
+      const palette = sidebarPalette(theme) ?? theme;
+      const c = palette.colors;
       const reads = [
         c.background,
         c.panel,
         c.surface,
-        derivedColors(theme).hover,
+        derivedColors(palette).hover,
       ].every((bg) => contrast(hex, bg) >= 4.5);
       const rgb = (value: string) =>
         `rgb(${[1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16)).join(", ")})`;

@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { builtinTheme } from "./presets.ts";
+import type { ThemeDocument } from "./model.ts";
+import {
+  chooseTheme,
+  ownThemeId,
+  setDeviceTheme,
+  useDeviceTheme,
+} from "./device.ts";
+import { builtinTheme, themeShown } from "./presets.ts";
 import {
   THEME_STORAGE_KEY,
   applyDefinition,
@@ -8,6 +15,7 @@ import {
   loadThemePreference,
   resolveTheme,
   saveThemePreference,
+  sidebarCss,
   type ThemePreference,
 } from "./theme.ts";
 
@@ -96,5 +104,51 @@ describe("applied theme", () => {
       querySelector: () => null,
     });
     expect(() => applyDefinition(custom)).not.toThrow();
+  });
+
+  it("keeps the sidebar colours of a theme to the sidebars", () => {
+    // The stylesheet API is a browser's; here only what goes into it counts.
+    expect(sidebarCss(builtinTheme("light"))).toBe("");
+    const theme = builtinTheme("light-dark-sidebars");
+    const [inside, apart] = sidebarCss(theme).split("\n");
+    expect(inside).toContain(".channel-sidebar");
+    expect(inside).toContain(`--lr-text:${theme.colors.sidebarText}`);
+    // A dialog or menu opened from a sidebar reads like any other.
+    expect(apart).toContain("dialog");
+    expect(apart).toContain(".shell-menu");
+    expect(apart).toContain(`--lr-text:${theme.colors.text}`);
+  });
+});
+
+describe("the theme this device shows", () => {
+  afterEach(() => setDeviceTheme(null));
+  const doc: ThemeDocument = {
+    version: 2,
+    revision: 1,
+    active: "system",
+    system: { light: "rose-pine", dark: "nord" },
+    customThemes: [],
+  };
+
+  it("follows the device with the chosen pair", () => {
+    expect(themeShown("system", doc, false).id).toBe("rose-pine");
+    expect(themeShown("system", doc, true).id).toBe("nord");
+    expect(themeShown("gruvbox", doc, false).id).toBe("gruvbox");
+  });
+
+  it("prefers the device's own theme until it is switched off", async () => {
+    const own = () => ownThemeId(doc, useDeviceTheme.getState().id);
+    expect(own()).toBeNull();
+    setDeviceTheme("system");
+    expect(own()).toBe("system");
+    expect(await chooseTheme("gruvbox", doc)).toBe(true);
+    expect(own()).toBe("gruvbox");
+    setDeviceTheme(null);
+    expect(own()).toBeNull();
+  });
+
+  it("follows the account when the device's theme was deleted", () => {
+    setDeviceTheme("custom-00000000-0000-4000-8000-000000000000");
+    expect(ownThemeId(doc, useDeviceTheme.getState().id)).toBeNull();
   });
 });

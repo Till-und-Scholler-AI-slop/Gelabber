@@ -297,7 +297,7 @@ if (command === "post") {
 } else if (command === "theme") {
   // A built-in id, or a whole custom theme (theme/model.ts ThemeDefinition)
   // that becomes the active one.
-  const doc = await call("GET", "/me/themes");
+  const doc = await call("GET", "/me/themes/v2");
   const spec = [target, ...words].join(" ");
   if (spec.startsWith("{")) {
     const theme = JSON.parse(spec);
@@ -306,7 +306,7 @@ if (command === "post") {
   } else {
     doc.active = spec;
   }
-  await call("PUT", "/me/themes", doc);
+  await call("PUT", "/me/themes/v2", doc);
 } else if (command === "profile") {
   await call("PATCH", "/me", JSON.parse([target, ...words].join(" ")));
 } else if (command === "folder") {
