@@ -1,0 +1,169 @@
+/// The program around the window: what happens in the tray, on the desktop and in a second copy goes to
+/// the client as news, and what the client orders is carried out.
+namespace host.window
+
+/// How the program ends.
+@derive(Eq, Show)
+pub enum End {
+    Quit
+    /// Ends and starts anew, and opens this address.
+    Again { link: str }
+}
+
+pub struct Around {
+    pub desk: app.base.Desk
+    told: Option<app.base.Desk> = .None
+    /// The window is in the tray, or has not shown itself since the start.
+    pub hidden: bool = false
+    /// Comes to the front as soon as it is on the screen.
+    raise: bool = false
+    shown: Option<app.base.Tray> = .None
+    pub ends: Option<End> = .None
+    front: bool = true
+    /// Where new versions are asked for.
+    updates: str = ""
+    /// A start in the background waits this long for a tray, by the clock that never goes back.
+    waits: i64 = 0
+}
+
+/// How long a system may take after the sign-in to have a tray.
+const TRAY_MS: i64 = 5000
+
+/// Whether this start leaves the window in the tray: the system started the program, the person wants it
+/// so, and somebody was signed in.
+pub fn stays_away(kept: Kept, by_system: bool, token: str) -> bool {
+    by_system && !kept.address.is_empty() && !token.is_empty() && has(kept, app.desktop.HIDDEN) && has(kept, "signed-in")
+}
+
+fn has(kept: Kept, key: str) -> bool {
+    for s in kept.saved { if s.key == key { return s.value == "yes" } }
+    false
+}
+
+/// Closing the window leaves it in the tray, where a call goes on.
+fn Around.stays(a: Around, c: Client) -> bool { a.desk.tray && a.desk.can_hide && c.app.s.core.chose(app.desktop.TO_TRAY, false) }
+
+pub fn Around.close(mut a: Around, c: Client) { if a.stays(c) { a.hidden = true } else { a.ends = .Some(.Quit) } }
+
+fn Around.show(mut a: Around) {
+    a.hidden = false
+    a.raise = true
+}
+
+/// Everything that came since the last turn. True when the client heard something.
+pub fn Around.tend(mut a: Around, mut c: Client, now: i64, clock: i64, front: bool) -> bool needs { host.system.Outside } {
+    let heard = false
+    while true {
+        let got = host.system.Outside.next()
+        let .Some(s) = move got else { break }
+        if a.sign(move s) is .Some(news) {
+            c.app.input(now, .Desk(move news))
+            heard = true
+        }
+    }
+    if a.hidden {
+        if a.waits == 0 {
+            a.waits = clock + TRAY_MS
+            c.alarms.push(Alarm { tag: "host.tray", ms: TRAY_MS })
+        }
+        // Nobody could find the window without a tray, and nobody can sign in without a window.
+        if c.app.s.core.session is .Out || (!a.desk.tray && clock >= a.waits) { a.show() }
+    }
+    let front = front && !a.hidden
+    if front != a.front {
+        a.front = front
+        c.app.input(now, .Front { front })
+        heard = true
+    }
+    if a.told == .Some(a.desk.clone()) { return heard }
+    a.told = .Some(a.desk.clone())
+    c.app.input(now, .Desk(.Is(a.desk.clone())))
+    true
+}
+
+fn Around.sign(mut a: Around, move s: host.system.Sign) -> Option<app.base.DeskNews> {
+    match move s {
+        .Tray { line } => {
+            if line < 0 { return .Some(.Tray(.Open)) }
+            let .Some(t) = a.shown else { return .None }
+            if line.to_u64() >= t.items.len() { return .None }
+            let act = t.items[line.to_u64()].act
+            if act is .Some(x) { .Some(.Tray(x)) } else { .None }
+        }
+        .TrayHere => {
+            a.desk.tray = true
+            .None
+        }
+        .TrayGone => {
+            a.desk.tray = false
+            // The only way back to the window went with it.
+            if a.hidden { a.show() }
+            .None
+        }
+        .Reopen => {
+            a.show()
+            .None
+        }
+        .Link { href } => .Some(.Link { href: move href })
+        .Hotkey { act, down } => .Some(.Hotkey { act: move act, down })
+        .Dropped { .. } => .None
+    }
+}
+
+/// Another copy of the program was started.
+pub fn Around.called(mut a: Around, mut c: Client, move call: host.system.Call, now: i64) {
+    a.show()
+    if move call is .Open { link } { c.app.input(now, .Desk(.Link { href: move link })) }
+}
+
+/// Icons are drawn once, large enough for a screen with small pixels.
+const ICON: u32 = 64
+
+pub fn Around.order(mut a: Around, mut c: Client, move o: app.base.DeskOrder, now: i64) needs { host.system.Outside, System } {
+    match move o {
+        .Raise => a.show()
+        .Quit => a.ends = .Some(.Quit)
+        .Tray(t) => {
+            a.desk.tray = host.system.Outside.tray(host.system.icon(t.call, t.mark, ICON), t.tip, t.items)
+            host.system.Outside.badge(app.desktop.badge(t.mark))
+            a.shown = .Some(move t)
+        }
+        .Flash => if !a.front { host.system.Outside.flash() }
+        .AutoStart { on } => a.desk.auto_start = System.start_with(on)
+        .Hotkeys(keys) => {
+            let bound = host.system.Outside.hotkeys(keys)
+            c.app.input(now, .Desk(.Bound(move bound)))
+        }
+        .Switch { address, path } => {
+            let link = "gelabber://${app.desktop.host_of(address)}$path"
+            c.kept.address = move address
+            c.tasks.push(.Keep)
+            a.ends = .Some(.Again { link: move link })
+        }
+        .OpenLogs => System.open_logs()
+        .VerboseLog { on } => if !a.desk.log_fixed { a.desk.log_verbose = on }
+        .OpenFile { href, name } => {
+            let opens = host.system.may_open(name)
+            c.fetch(move href, if opens { .Open } else { .Save })
+        }
+        .Reveal { path } => System.reveal(path)
+        .CheckUpdate => c.orders.push(.Newest { url: a.updates.clone(), platform: host.system.platform(a.desk.system) })
+        .InstallUpdate => c.load_update()
+    }
+}
+
+/// The session goes into the system's password store. Only what that does not take lies in our file.
+pub fn sign_in(mut kept: Kept, token: str) needs { host.system.Outside } {
+    let stored = host.system.Outside.keep_secret(name_of(kept.address), token)
+    let address = kept.address.clone()
+    kept.logins.retain { l => l.address != address }
+    if !stored && !token.is_empty() { kept.logins.push(Login { address, token: token.clone() }) }
+}
+
+/// The session of the last time. Our file comes first: what lies there is newer.
+pub fn session(kept: Kept) -> str needs { host.system.Outside } {
+    for l in kept.logins { if l.address == kept.address { return l.token.clone() } }
+    if host.system.Outside.secret(name_of(kept.address)) is .Has { text } { text.clone() } else { "" }
+}
+
+fn name_of(address: str) -> str { "session ${app.desktop.host_of(address)}" }

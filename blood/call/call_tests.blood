@@ -181,7 +181,7 @@ fn sounds(todo: Vec<Do>) -> Vec<media.wire.Header> {
 
 fn told(todo: Vec<Do>) -> Vec<Event> {
     let all: Vec<Event> = []
-    for d in todo { if d is .Tell(e) { all.push(e) } }
+    for d in todo { if d is .Tell(e) { all.push(e.clone()) } }
     all
 }
 
@@ -220,7 +220,7 @@ test "a client says who it is on both connections, and everything it wants after
         e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [person(2)] }, 0), 0)?
         let todo = e.take()
         assert uttered(todo) == [.Shows { codecs: [] }, .Set { muted: true, deafened: false }, .Share { source: .Camera, offer: .Some(CAM) }]
-        assert told(todo) == [.Joined { seat: 1 }, .Changed { seat: 2 }]
+        assert told(todo) == [.Joined { seat: 1 }, .Changed { person: person(2) }]
         assert e.people().len() == 1
     }
 }

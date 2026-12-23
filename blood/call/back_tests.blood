@@ -11,7 +11,7 @@ fn Engine.live(mut e: Engine, at: i64, ms: i64, there: bool, mut seq: u32) -> Ve
         for d in e.take() {
             match d {
                 .Tell(.Cleaning(_)) => ()
-                .Tell(x) => all.push((at + t * 50, x))
+                .Tell(x) => all.push((at + t * 50, x.clone()))
                 .Connect { lane } => if !there { e.down(lane, now) }
                 .Send { lane, object, .. } => if there && media.wire.read_control<media.wire.ToServer>(object.view_of()) is .Some(.Here) {
                     if lane is .Main { seq += 1 }
@@ -32,7 +32,7 @@ fn Engine.tries(mut e: Engine, at: i64, ms: i64) -> (Vec<i64>, Vec<Event>) {
         let now = at + t * 50
         e.on_time(now * SMS)
         for d in e.take() {
-            if d is .Tell(x) && !(x is .Cleaning(_)) { heard.push(x) }
+            if d is .Tell(x) && !(x is .Cleaning(_)) { heard.push(x.clone()) }
             if d is .Connect { lane } {
                 if lane is .Main { asked.push(now) }
                 e.down(lane, now * SMS)
@@ -65,7 +65,7 @@ test "VOX-160 a connection that broke, or says nothing for ten seconds, is made 
         let after: Vec<Event> = []
         for t in 1i64..=230 {
             e.on_time((60_500 + t * 50) * SMS)
-            for x in told(e.take()) { if !(x is .Cleaning(_)) { after.push(x) } }
+            for x in told(e.take()) { if !(x is .Cleaning(_)) { after.push(x.clone()) } }
         }
         assert after == [.Broken]
     }
@@ -116,7 +116,7 @@ test "VOX-161 a server that started anew takes the call back under a new ticket"
         assert uttered(e.take()) == [.Hello { version: media.wire.VERSION, ticket: "other", lane: .Main }]
         // The numbers of the seats start anew: 2 is somebody else now.
         e.receive(.Main, say(.Welcome { seat: 2, rights: model.Call.Rights {}, people: [anna(.None), person(1)] }, 0), 9_200 * SMS)?
-        assert told(e.take()) == [.Gone { seat: 2 }, .Joined { seat: 2 }, .Changed { seat: 2 }, .Changed { seat: 1 }]
+        assert told(e.take()) == [.Gone { seat: 2 }, .Joined { seat: 2 }, .Changed { person: anna(.None) }, .Changed { person: person(1) }]
     }
 }
 

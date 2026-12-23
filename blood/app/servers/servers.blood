@@ -5,6 +5,9 @@ pub enum Form {
     None
     NewServer
     Join
+    Invite
+    /// Asks before the person leaves the open server.
+    Leave
     NewRoom { kind: model.RoomKind }
 }
 
@@ -21,6 +24,8 @@ pub struct State {
     /// The same list over the conversation, where there is not.
     over: bool = false
     menu: bool = false
+    giving: Giving = Giving {}
+    into: Coming = Coming {}
     /// Just made or joined, and shown as soon as it arrives.
     coming: Option<model.Id<model.Server>> = .None
 }
@@ -29,7 +34,6 @@ pub struct State {
 pub enum Msg {
     Open(model.Id<model.Server>)
     Room(model.Id<model.Room>)
-    Voice
     People
     New(Form)
     Kind(model.RoomKind)
@@ -37,11 +41,12 @@ pub enum Msg {
     Create
     Shut
     Menu
-    CopyNumber
+    Leave
+    Invite(InviteMsg)
 }
 
 impl view.Typed for Msg {
-    fn with_text(move m: Msg, text: str) -> Msg { match m { .Name { .. } => .Name { text: text.clone() }, _ => m } }
+    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), other => other } }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -51,7 +56,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.open_server(id)
         }
         .Room(id) => c.open_room(id)
-        .Voice => c.say(c.t(lang.servers.VOICE_LATER))
         .People => {
             match c.shape {
                 .Phone => c.pane = .People
@@ -64,6 +68,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .New(form) => {
             s.menu = false
+            s.into = Coming {}
             s.form = form
             s.name = ""
             s.wrong = .None
@@ -74,17 +79,16 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Name { text } => s.name = move text
         .Create => create(mut s, mut c)
         .Shut => {
+            take_back(mut s, mut c)
             s.form = .None
             s.menu = false
         }
         .Menu => s.menu = !s.menu
-        .CopyNumber => {
-            s.menu = false
-            if c.server is .Some(id) {
-                c.fx.push(.Copy { text: "${id.n}" })
-                c.say(c.t(lang.COPIED))
-            }
-        }
+        .Leave => { if c.server is .Some(server) && !s.busy {
+            s.busy = true
+            c.ask(.Server(.Leave { server }))
+        } }
+        .Invite(x) => on_invite(mut s, move x, mut c)
     }
 }
 
@@ -103,13 +107,9 @@ fn create(mut s: State, mut c: app.base.Core) {
 
 fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Refusal } {
     match s.form {
-        .NewServer | .None => {
+        .NewServer | .None | .Join | .Invite | .Leave => {
             model.check_line(.Name, s.name, model.SERVER_NAME_MOST)?
             .Create { key: s.key.clone(), name: s.name.trim().clone(), language: c.language }
-        }
-        .Join => {
-            let n = std.num.parse_i64(s.name.trim()) catch { _ => fail .Bad { field: .Name, why: .Wrong } }
-            .Join { server: model.Id<model.Server> { n } }
         }
         .NewRoom { kind } => {
             let name = model.Room.clean_name(kind, s.name)?
@@ -128,9 +128,11 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                     done(mut s)
                     if c.room_at(id) is .Some(r) && r.kind is .Text { c.open_room(id) }
                 }
-                _ => { if cmd is .Join { server } { arrive(mut s, server, mut c) } }
+                _ => { if cmd is .Leave { .. } { done(mut s) } }
             }
         }
+        .Yes { command: .Invite(cmd), reply } => hear_invite(mut s, cmd, reply, mut c)
+        .No { command: .Invite(cmd), refusal } => hear_no_invite(mut s, cmd, refusal)
         .No { command: .Server(_), refusal } => {
             s.busy = false
             s.wrong = .Some(refusal.clone())

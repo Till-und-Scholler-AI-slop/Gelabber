@@ -1,0 +1,242 @@
+namespace host.call
+
+pub enum Order {
+    /// `turn` counts the calls, so that nothing is heard of an old one.
+    Do { turn: u64, what: app.base.CallOrder }
+    /// The file of a noise filter came, or did not.
+    Loaded { model: call.Model, bytes: Option<Vec<u8>> }
+}
+pub struct News { pub turn: u64, pub what: app.base.CallTold }
+
+/// What the thread needs of the machine.
+pub bundle Machine = { quic.Native, opus.Native, media.host.Devices, host.net.Reach }
+
+const MAIN: u64 = 0
+const SOUND: u64 = 1
+const ORDERS: u64 = 2
+const MS: u64 = 1_000_000
+const MODEL_MOST: u64 = 16 * 1024 * 1024
+
+linear struct Running { turn: u64, client: media.client.Client, main: quic.UdpSocket, sound: quic.UdpSocket, server: std.sys.SocketAddr }
+
+/// The threads of the window and of the call, and how they wake each other.
+@derive(Copy)
+pub struct Bells { pub orders: host.net.Bell, pub news: host.net.Bell }
+
+/// Runs until `orders` closes. `bells.orders` rings after an order was sent.
+pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: Bells) needs { Machine, std.tasks.Tasks } {
+    let wants: std.sync.Channel<call.Model> = std.sync.Channel.new(0)
+    scope {
+        let library = fork { fetch(at, wants, orders, bells) }
+        run(at, orders, wants, news, bells)
+        std.sync.Channel.close(wants)
+        std.tasks.Task.join_ok(move library)
+    }
+    std.sync.Channel.release(move wants)
+}
+
+/// Fetches the files of the noise filters from the server, so that the call does not wait for them.
+fn fetch(at: host.net.Place, wants: std.sync.Channel<call.Model>, orders: std.sync.Channel<Order>, bells: Bells) needs { host.net.Reach } {
+    while true {
+        let got = try wants.recv()
+        let .Ok(model) = move got else { return }
+        let bytes = host.net.get(at, match model { .Standard => "/calls/standard.weights", .Strong => "/calls/strong.weights" }, MODEL_MOST)
+        let _ = orders.try_send(.Loaded { model, bytes: move bytes })
+        bells.orders.ring()
+    }
+}
+
+fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) needs { Machine } {
+    let opened = try std.sys.Poll.open()
+    let .Ok(poller) = move opened else { return refuse(orders, news, bells) }
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    if (try std.sys.Poll.register(mut poller, bells.orders.hears, std.sys.Token { raw: ORDERS }, std.sys.Interest.of(.Readable))) is .Err(_) { return refuse(orders, news, bells) }
+    let next: Option<Order> = .None
+    while true {
+        let o = match std.mem.replace(mut next, .None) {
+            .Some(o) => o
+            .None => {
+                let got = try orders.recv()
+                let .Ok(o) = move got else { return }
+                o
+            }
+        }
+        if o is .Do { turn, what: .Join { join, muted, deafened } } {
+            let begun = try begin(at, join, turn, mut poller)
+            match move begun {
+                .Err(why) => give_up(news, bells, turn, why.why)
+                .Ok(c) => {
+                    c.client.engine.set(muted, deafened)
+                    let run = try serve(at, mut c, mut poller, orders, wants, news, bells)
+                    match move run {
+                        .Ok(o) => next = move o
+                        .Err(why) => give_up(news, bells, c.turn, "$why")
+                    }
+                    end(move c)
+                }
+            }
+        }
+    }
+}
+
+fn tell(news: std.sync.Channel<News>, bells: Bells, turn: u64, move what: app.base.CallTold) needs { host.net.Pipes } {
+    let _ = news.try_send(News { turn, what: move what })
+    bells.news.ring()
+}
+
+fn give_up(news: std.sync.Channel<News>, bells: Bells, turn: u64, why: str) needs { host.net.Pipes } {
+    tell(news, bells, turn, .Trouble { what: .Engine, why: why.clone() })
+    tell(news, bells, turn, .Ended { why: .Lost })
+}
+
+/// The system has nothing left to wait with, so that no call can run.
+fn refuse(orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: Bells) needs { host.net.Pipes } {
+    while true {
+        let got = try orders.recv()
+        let .Ok(o) = move got else { return }
+        if o is .Do { turn, what: .Join { .. } } { give_up(news, bells, turn, "the system has no more files to give") }
+    }
+}
+
+/// Why no call begins.
+struct NoCall { why: str }
+
+fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.sys.Poller) -> Running needs { Machine } fails { NoCall } {
+    let found = host.net.find(host.net.Place { port: join.udp, ..at.clone() }) catch { _ => fail NoCall { why: "the name of the server has no address" } }
+    if found.is_empty() { fail NoCall { why: "the server has no address of version 4" } }
+    let any = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0), 0)
+    let main = quic.UdpSocket.bind(any) catch { _ => fail NoCall { why: "no UDP port is free" } }
+    errdefer main.close()
+    let sound = quic.UdpSocket.bind(any) catch { _ => fail NoCall { why: "no UDP port is free" } }
+    errdefer sound.close()
+    main.register(mut poller, MAIN) catch { _ => fail NoCall { why: "the system does not watch a socket" } }
+    sound.register(mut poller, SOUND) catch { _ => fail NoCall { why: "the system does not watch a socket" } }
+    let address = media.client.Address { local_main: main.local_addr(), local_sound: sound.local_addr(), server: found[0] }
+    let client = media.client.Client.join(join, move address, std.sys.Clock.now()) catch { _ => fail NoCall { why: "the engine does not start with the ticket of the server" } }
+    Running { turn, client: move client, main: move main, sound: move sound, server: found[0] }
+}
+
+fn end(move c: Running) needs { Machine } {
+    let Running { client, main, sound, .. } = move c
+    client.close()
+    main.close()
+    sound.close()
+}
+
+/// Goes on in the seat that `join` names, over the same sockets.
+fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) needs { Machine } fails { NoCall } {
+    let found = host.net.find(host.net.Place { port: join.udp, ..at.clone() }) catch { _ => fail NoCall { why: "the name of the server has no address" } }
+    if found.is_empty() { fail NoCall { why: "the server has no address of version 4" } }
+    c.server = found[0]
+    let address = media.client.Address { local_main: c.main.local_addr(), local_sound: c.sound.local_addr(), server: c.server }
+    c.client.renew(join, move address, std.sys.Clock.now()) catch { _ => fail NoCall { why: "the engine does not go on with the ticket of the server" } }
+}
+
+/// The call from its start to its end. Answers an order that came in between and is not for it.
+fn serve(at: host.net.Place, mut c: Running, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
+    // The connections start first, as the devices may take a while to open.
+    c.client.on_time(std.sys.Clock.now())?
+    c.write()
+    c.client.open_sound(media.host.SoundConfig {}, std.sys.Clock.now())
+    let trouble: Option<media.host.Trouble> = .None
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(16)
+    while true {
+        c.read(events)?
+        bells.orders.quiet()
+        while true {
+            let got = orders.try_recv()
+            match move got {
+                .Ok(.Loaded { model, bytes }) => c.client.engine.loaded(model, bytes.clone(), (std.sys.Clock.now() / 1_000).to_i64())
+                .Ok(.Do { what: .Set { muted, deafened }, .. }) => c.client.engine.set(muted, deafened)
+                // What does not work now is asked for again.
+                .Ok(.Do { what: .Renew { join }, .. }) => { let _ = try c.renew(at, join) }
+                .Ok(o) => {
+                    c.leave()?
+                    return if o is .Do { what: .Leave, .. } { .None } else { .Some(o.clone()) }
+                }
+                .Err(.Empty) => break
+                .Err(.Closed) => {
+                    c.leave()?
+                    return .None
+                }
+            }
+        }
+        c.client.tick(std.sys.Clock.now())?
+        c.write()
+        for m in c.client.loads() { let _ = wants.try_send(m) }
+        if c.client.trouble() != trouble {
+            trouble = c.client.trouble()
+            if trouble is .Some(t) { tell(news, bells, c.turn, .Trouble { what: .Sound, why: "$t" }) }
+        }
+        let over = false
+        for e in c.client.events() {
+            if e is .Ended { .. } { over = true }
+            tell(news, bells, c.turn, told(e))
+        }
+        if over { return .None }
+        events.clear()
+        // The devices have a clock of their own, and nothing wakes this thread when they have a block.
+        let now = std.sys.Clock.now()
+        let _ = try std.sys.Poll.wait(mut poller, mut events, .Some(std.num.min(5 * MS, std.num.max(c.client.next_deadline(), now) - now)))
+    }
+    .None
+}
+
+fn told(e: call.Event) -> app.base.CallTold {
+    match e {
+        .Joined { seat } => .Joined { seat }
+        .Changed { person } => .Changed { person: person.clone() }
+        .Gone { seat } => .Gone { seat }
+        .Speaks { seat, on } => .Speaks { seat, on }
+        .Rights(rights) => .Rights { rights }
+        .Cleaning(c) => .Cleaning { cleaning: app.base.CallCleaning { runs: filter(c.runs), why: without(c.why) } }
+        .Coded(c) => .Coded { coded: app.base.CallCoded { codec: if c.runs is .Some(r) { .Some(r.codec) } else { .None }, hardware: c.runs is .Some(r) && r.hardware, declined: declined(c.declined), hardware_failed: c.hardware_failed } }
+        .Broken => .Broken
+        .NeedsTicket => .NeedsTicket
+        .Returned => .Returned
+        .Ended { why } => .Ended { why }
+    }
+}
+
+fn filter(m: Option<call.Model>) -> Option<app.base.CallFilter> {
+    match m { .Some(.Standard) => .Some(.Standard), .Some(.Strong) => .Some(.Strong), .None => .None }
+}
+
+fn declined(d: Option<call.Declined>) -> Option<app.base.CallDeclined> {
+    match d { .Some(.NotHere) => .Some(.NotHere), .Some(.NotForAll) => .Some(.NotForAll), .None => .None }
+}
+
+fn without(w: Option<call.Without>) -> Option<app.base.CallWithout> {
+    match w { .Some(.Loading) => .Some(.Loading), .Some(.NotLoaded) => .Some(.NotLoaded), .Some(.Damaged) => .Some(.Damaged), .Some(.Slow) => .Some(.Slow), .None => .None }
+}
+
+/// Takes the packets of the sockets that `events` names.
+fn Running.read(mut c: Running, events: Vec<std.sys.PollEvent>) needs { Machine } fails { opus.Error } {
+    let now = std.sys.Clock.now()
+    for e in events {
+        if e.token.raw == ORDERS { continue }
+        let is_main = e.token.raw == MAIN
+        while true {
+            // A socket reports here that nobody answered an earlier packet. The engine notices by itself.
+            let got = (if is_main { try c.main.recv_batch() } else { try c.sound.recv_batch() }).ok() ?? 0
+            for k in 0..got { if is_main { c.client.on_udp(.Main, c.main.packet(k), now)? } else { c.client.on_udp(.Sound, c.sound.packet(k), now)? } }
+            if got < 32 { break }
+        }
+    }
+}
+
+fn Running.write(mut c: Running) needs { Machine } {
+    while c.client.write_udp(std.sys.Clock.now()) is .Some((lane, packets)) {
+        for p in packets {
+            // What a network without a way swallows is lost like any other packet.
+            let _ = if lane is .Main { try c.main.send_batch(c.server, p.view_of(), [p.len().to_u32()]) } else { try c.sound.send_batch(c.server, p.view_of(), [p.len().to_u32()]) }
+        }
+    }
+}
+
+/// Says goodbye, so that the others see it at once.
+fn Running.leave(mut c: Running) needs { Machine } fails { opus.Error } {
+    c.client.engine.leave()
+    c.client.on_time(std.sys.Clock.now())?
+    c.write()
+}

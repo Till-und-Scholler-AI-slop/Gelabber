@@ -1,0 +1,119 @@
+/// The calls of the fake server, and the call engine that the client's host would have.
+namespace app.fake
+
+/// Somebody sits down in a call, or changes what the others see of them.
+pub fn Fake.sit(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, state: model.Call.State) {
+    for call in f.calls.clone() {
+        if call.room != room { continue }
+        for s in call.sitters {
+            if s.seat.user == who && !f.is_mine(s.seat) {
+                f.place(s.seat, state)
+                return
+            }
+        }
+    }
+    f.place(model.Seat { id: model.Id<model.Seat> { n: f.id() }, room, user: who }, state)
+}
+
+fn Fake.is_mine(f: Fake, seat: model.Seat) -> bool { f.seat is .Some(s) && s.id == seat.id }
+
+/// The number that the call engine gives a seat.
+fn number(seat: model.Seat) -> u16 { (seat.id.n % 60_000).to_u16() }
+
+fn person(s: model.Call.Sitter) -> media.wire.Person {
+    let offer = media.wire.Offer { width: 1280, height: 720 }
+    media.wire.Person {
+        seat: number(s.seat), user: s.seat.user, muted: s.state.muted, deafened: s.state.deafened
+        camera: if s.state.camera { .Some(offer) } else { .None }, live: if s.state.live { .Some(offer) } else { .None }
+    }
+}
+
+fn Fake.place(mut f: Fake, seat: model.Seat, state: model.Call.State) {
+    let sitter = model.Call.Sitter { seat: seat.clone(), state }
+    let fresh = true
+    for call in mut f.calls {
+        if call.room != seat.room { continue }
+        fresh = false
+        call.sitters = without(call, seat)
+        call.sitters.push(sitter.clone())
+    }
+    if fresh {
+        let call = model.Call { room: seat.room, since_ms: f.now_ms, sitters: [sitter.clone()] }
+        f.calls.push(call.clone())
+        f.tell(.Call(.Now(move call)))
+    } else { f.tell(.Call(.Sits(sitter.clone()))) }
+    if f.seat is .Some(mine) && mine.room == seat.room && mine.id != seat.id { f.out.push(.Call(.Changed { person: person(sitter) })) }
+}
+
+fn without(call: model.Call, seat: model.Seat) -> Vec<model.Call.Sitter> { [s.clone() for s in call.sitters if s.seat.id != seat.id] }
+
+/// A seat becomes empty.
+pub fn Fake.rise(mut f: Fake, seat: model.Seat, why: model.Call.Why) {
+    for call in mut f.calls { if call.room == seat.room { call.sitters = without(call, seat) } }
+    f.calls.retain { c => !c.sitters.is_empty() }
+    f.tell(.Call(.Rose { seat: seat.clone(), why }))
+    if f.is_mine(seat) {
+        f.seat = .None
+        f.out.push(.Call(.Ended { why }))
+    } else if f.seat is .Some(mine) && mine.room == seat.room { f.out.push(.Call(.Gone { seat: number(seat) })) }
+}
+
+/// The connection of our call breaks for so long that the server gives the seat away.
+pub fn Fake.lose_seat(mut f: Fake) {
+    let .Some(mine) = std.mem.replace(mut f.seat, .None) else { return }
+    f.rise(mine, .Lost)
+    f.out.push(.Call(.Broken))
+    f.out.push(.Call(.NeedsTicket))
+}
+
+/// Everybody of this person leaves the call.
+pub fn Fake.stand_up(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>) {
+    for call in f.calls.clone() { if call.room == room { for s in call.sitters { if s.seat.user == who { f.rise(s.seat, .Left) } } } }
+}
+
+/// Somebody in our call begins or stops to speak.
+pub fn Fake.speaks(mut f: Fake, who: model.Id<model.User>, on: bool) {
+    let .Some(mine) = f.seat.clone() else { return }
+    for call in f.calls.clone() { if call.room == mine.room { for s in call.sitters { if s.seat.user == who { f.out.push(.Call(.Speaks { seat: number(s.seat), on })) } } } }
+}
+
+/// The call engine gets through to a call that it was held back from.
+pub fn Fake.let_in(mut f: Fake) {
+    f.hold_calls = false
+    if f.seat is .Some(s) { f.enter(s.clone(), model.Call.State {}) }
+}
+
+fn Fake.enter(mut f: Fake, seat: model.Seat, state: model.Call.State) {
+    f.place(seat, state)
+    f.out.push(.Call(.Joined { seat: number(seat) }))
+    for call in f.calls.clone() { if call.room == seat.room { for s in call.sitters { if s.seat.id != seat.id { f.out.push(.Call(.Changed { person: person(s) })) } } } }
+}
+
+fn Fake.engine(mut f: Fake, o: app.base.CallOrder) {
+    match o {
+        .Join { join, muted, deafened } => {
+            f.quit()
+            let .Ok(seat) = try std.json.decode<model.Seat>(join.ticket) else { return }
+            f.seat = .Some(seat.clone())
+            if !f.hold_calls { f.enter(seat, model.Call.State { muted, deafened }) }
+        }
+        .Renew { join } => {
+            let .Ok(seat) = try std.json.decode<model.Seat>(join.ticket) else { return }
+            f.seat = .Some(seat.clone())
+            f.enter(seat, model.Call.State {})
+        }
+        .Leave => f.quit()
+        .Set { muted, deafened } => {
+            let .Some(mine) = f.seat.clone() else { return }
+            for call in f.calls.clone() { for s in call.sitters { if s.seat.id == mine.id { f.place(mine, model.Call.State { muted, deafened, ..s.state }) } } }
+        }
+    }
+}
+
+/// The engine leaves by itself and tells its client nothing more.
+fn Fake.quit(mut f: Fake) {
+    let .Some(mine) = std.mem.replace(mut f.seat, .None) else { return }
+    let there = false
+    for call in f.calls { for s in call.sitters { if s.seat.id == mine.id { there = true } } }
+    if there { f.rise(mine, .Left) }
+}

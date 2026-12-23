@@ -1,0 +1,88 @@
+/// What goes between the client and the call engine of its host. The engine, its connections and its
+/// devices belong to the host; the client says what the person wants and hears what happened.
+namespace app.base
+
+/// Something the host should do with its call. There is at most one, and without one the host skips
+/// all but `Join`.
+@derive(Eq, Show, std.Json)
+pub enum CallOrder {
+    /// Opens the devices and joins, after ending the call before.
+    Join { join: model.Call.Join, muted: bool, deafened: bool }
+    /// Goes on in another seat, after `CallTold.NeedsTicket`. Devices, camera and Live stay as they are.
+    Renew { join: model.Call.Join }
+    Leave
+    Set { muted: bool, deafened: bool }
+}
+
+/// What the host tells of its call. After `Leave`, or a new `Join`, it tells nothing more of the
+/// old one.
+@derive(Eq, Show, std.Json)
+pub enum CallTold {
+    /// We are in, also after a broken connection. `seat` is our number among the seats of this call.
+    Joined { seat: u16 }
+    /// Somebody else came or changed.
+    Changed { person: media.wire.Person }
+    Gone { seat: u16 }
+    Speaks { seat: u16, on: bool }
+    Rights { rights: model.Call.Rights }
+    /// Another noise filter runs than before, or the one that was chosen cannot.
+    Cleaning { cleaning: CallCleaning }
+    /// The own pictures are coded in another way than before.
+    Coded { coded: CallCoded }
+    /// The connection broke. The engine tries to get it back.
+    Broken
+    /// Our seat is gone while the engine tries, so `CallOrder.Renew` has to bring another one. It is
+    /// said again until then.
+    NeedsTicket
+    /// We are in again after the program itself stood still, as on a phone that was put away.
+    Returned
+    Ended { why: model.Call.Why }
+    Trouble { what: CallPart, why: str }
+}
+
+/// How our camera and Live are coded.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallCoded {
+    /// `.None`: this device cannot code pictures at all.
+    codec: Option<media.wire.Codec> = .None
+    hardware: bool = false
+    /// Set while that is not the codec that was chosen.
+    declined: Option<CallDeclined> = .None
+    /// The hardware failed in this call, so the processor does its work.
+    hardware_failed: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallDeclined {
+    /// This device cannot code it.
+    NotHere
+    /// Somebody in the call cannot show it.
+    NotForAll
+}
+
+/// What cleans the microphone right now.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallCleaning {
+    /// `.None`: no filter.
+    runs: Option<CallFilter> = .None
+    /// Set while that is not what was chosen.
+    why: Option<CallWithout> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallFilter { Standard, Strong }
+
+/// Why the filter that was chosen does not run.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallWithout { Loading, NotLoaded, Damaged, Slow }
+
+/// The part of a call that does not work, while the rest goes on.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallPart {
+    Microphone
+    /// The loudspeaker, and with it the microphone.
+    Sound
+    Pictures
+    /// The engine itself did not start.
+    Engine
+}

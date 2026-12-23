@@ -1,0 +1,294 @@
+namespace app.play
+
+/// The orders for the call engine since the start.
+fn orders(p: Play) -> Vec<app.base.CallOrder> {
+    let out: Vec<app.base.CallOrder> = []
+    for x in p.fake.done { if x is .Call(o) { out.push(o.clone()) } }
+    out
+}
+
+fn joins(p: Play) -> u64 {
+    let n: u64 = 0
+    for o in orders(p) { if o is .Join { .. } { n += 1 } }
+    n
+}
+
+test "a voice channel opens its page without joining, and its button joins" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    assert joins(p) == 0
+    assert p.has("Beitreten") && p.says("Mira Lang")
+    p.press("Beitreten")
+    assert joins(p) == 1 && p.fake.calls[0].sitters.len() == 2
+    assert !p.has("Beitreten") && p.has("Verlassen") && p.says("Sofa · Wohnzimmer")
+}
+
+test "the call stands on the screen at once, while it still connects" {
+    let s = sample()
+    s.fake.hold_calls = true
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    assert p.has("Verlassen") && p.says("Verbindet …") && p.has("Anruf anzeigen: Wohnzimmer, Verbindet …")
+    p.fake.let_in()
+    p.settle()
+    assert !p.says("Verbindet …")
+}
+
+test "VOX-011 leaving ends the call and takes the person out of the list" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.press("Verlassen")
+    assert !p.has("Verlassen") && p.has("Beitreten") && p.says("Noch niemand hier")
+    assert p.fake.calls.is_empty() && orders(p)[1] == .Leave
+}
+
+test "somebody who leaves before the server has answered does not end up in the call" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    let join = p.control("Beitreten")
+    // Both presses come before the answer.
+    assert p.app.act(p.fake.now_ms, p.app.screen.root.hearer(join, .Press), .Press, "")
+    p.keep()
+    assert p.app.act(p.fake.now_ms, p.app.screen.root.hearer(p.control("Verlassen"), .Press), .Press, "")
+    p.keep()
+    p.settle()
+    assert !p.has("Verlassen") && joins(p) == 0 && p.fake.calls.is_empty()
+    assert p.fake.asked.any { c => c is .Call(.Leave { .. }) }
+}
+
+test "VOX-007 joining another channel moves the call, and the page says which one is left" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.press("Mikrofon ausschalten")
+    p.press("Küche")
+    assert p.says("Du verlässt dann „Wohnzimmer“.")
+    p.press("Beitreten")
+    assert p.fake.calls.len() == 1 && p.fake.calls[0].room == s.kitchen
+    assert p.fake.calls[0].sitters[0].state.muted
+    assert p.says("Sofa · Küche")
+}
+
+test "a call goes on when the other channel lets nobody in" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.press("Küche")
+    p.fake.refuse = .Some(.Denied(.RoomFull))
+    p.press("Beitreten")
+    assert p.says("Dieser Kanal ist voll.") && p.has("Erneut beitreten")
+    assert p.says("Sofa · Wohnzimmer") && p.fake.calls[0].room == s.lounge
+    p.fake.refuse = .None
+    p.press("Erneut beitreten")
+    assert p.fake.calls[0].room == s.kitchen
+}
+
+test "VOX-008 an account that sits elsewhere is asked, and moves its call or adds a device" {
+    for alone in [true, false] {
+        let s = sample()
+        s.fake.sit(s.rafi, s.kitchen, model.Call.State {})
+        let p = Play.start(move s.fake, begin_wide())
+        p.press("Wohnzimmer")
+        p.press("Beitreten")
+        assert joins(p) == 0 && p.says("Auf einem anderen Gerät bist du in „Küche“.")
+        p.press(if alone { "Hierher holen" } else { "Zusätzlich beitreten" })
+        assert joins(p) == 1 && !p.has("Hierher holen")
+        assert p.fake.calls.len() == if alone { 1 } else { 2 }
+    }
+}
+
+test "VOX-008 a call that another device took says so" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    let seat = p.fake.calls[0].sitters[0].seat.clone()
+    p.fake.rise(seat, .Elsewhere)
+    p.settle()
+    assert p.says("Der Anruf läuft jetzt auf einem anderen Gerät.") && !p.has("Verlassen")
+    p.wait(60_000)
+    assert joins(p) == 1
+}
+
+test "VOX-020 muting shows at once, reaches the others and is lifted with one press" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.press("Mikrofon ausschalten")
+    assert p.fake.calls[0].sitters[0].state == (model.Call.State { muted: true })
+    assert p.has("Mikrofon einschalten")
+    p.press("Ton ausschalten")
+    p.press("Mikrofon einschalten")
+    assert p.fake.calls[0].sitters[0].state == (model.Call.State {})
+}
+
+test "VOX-021 somebody who hears nothing is muted, and gets their own choice back" {
+    for muted in [false, true] {
+        let s = sample()
+        let p = Play.start(move s.fake, begin_wide())
+        p.press("Wohnzimmer")
+        p.press("Beitreten")
+        if muted { p.press("Mikrofon ausschalten") }
+        p.press("Ton ausschalten")
+        assert p.fake.calls[0].sitters[0].state == (model.Call.State { muted: true, deafened: true })
+        p.press("Ton einschalten")
+        assert p.fake.calls[0].sitters[0].state == (model.Call.State { muted })
+    }
+}
+
+test "VOX-012 the next call starts as the last one was left, also after a restart" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.press("Mikrofon ausschalten")
+    p.press("Verlassen")
+    let saved = p.app.s.core.saved.clone()
+    let t = sample()
+    let q = Play.start(move t.fake, app.base.Begin { saved, ..begin_wide() })
+    q.press("Wohnzimmer")
+    q.press("Beitreten")
+    assert q.fake.calls[0].sitters[0].state.muted && q.has("Mikrofon einschalten")
+}
+
+test "the list of channels shows who is in a call, who is muted and who comes and goes" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State { muted: true })
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.app.screen.root.find(.Item, "Mira Lang, stumm") != 0
+    p.fake.sit(s.till, s.lounge, model.Call.State {})
+    p.settle()
+    assert p.app.screen.root.find(.Item, "Till") != 0
+    p.press("Wohnzimmer")
+    assert p.says("Mira Lang und Till · 0:00")
+    p.fake.stand_up(s.mira, s.lounge)
+    p.settle()
+    assert p.app.screen.root.find(.Item, "Mira Lang, stumm") == 0
+}
+
+test "whoever speaks in our call is marked" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.fake.speaks(s.mira, true)
+    p.fake.speaks(s.rafi, true)
+    p.settle()
+    assert p.app.screen.root.find(.Item, "Mira Lang, spricht") != 0 && p.app.screen.root.find(.Item, "Rafi, spricht") != 0
+    p.fake.speaks(s.mira, false)
+    p.settle()
+    assert p.app.screen.root.find(.Item, "Mira Lang, spricht") == 0
+}
+
+/// In the call in "Wohnzimmer".
+fn in_call(move f: app.fake.Fake) -> Play {
+    let p = Play.start(move f, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p
+}
+
+fn renewals(p: Play) -> u64 {
+    let n: u64 = 0
+    for o in orders(p) { if o is .Renew { .. } { n += 1 } }
+    n
+}
+
+test "VOX-161 a call whose seat is gone goes on in another one, without a new start of the engine" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    p.fake.hold_calls = true
+    p.tell(.Call(.Broken))
+    assert p.says("Verbindung unterbrochen, wird wiederhergestellt …") && p.has("Verlassen")
+    p.fake.lose_seat()
+    p.settle()
+    assert joins(p) == 1 && renewals(p) == 1 && p.fake.calls.len() == 1
+    assert !p.says("unterbrochen") && p.says("Sofa · Wohnzimmer")
+    // The next one counts for the seat that we have now.
+    p.press("Verlassen")
+    assert p.fake.calls.is_empty()
+}
+
+test "VOX-161 a server that takes no calls yet is asked again, and one that says no ends the call" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    p.fake.refuse = .Some(.Broken)
+    p.fake.lose_seat()
+    p.settle()
+    assert renewals(p) == 0 && p.has("Verlassen")
+    p.fake.refuse = .None
+    p.tell(.Call(.NeedsTicket))
+    assert renewals(p) == 1
+    p.fake.refuse = .Some(.Denied(.Lacks(.JoinVoice)))
+    p.fake.lose_seat()
+    p.settle()
+    assert p.says("Keine Berechtigung für Sprachkanäle.") && !p.has("Verlassen") && p.has("Erneut beitreten")
+}
+
+test "a call that the engine gives up says so and offers to join again" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    p.tell(.Call(.Ended { why: .Lost }))
+    assert p.says("Die Verbindung zum Anruf ist abgebrochen.") && p.has("Erneut beitreten")
+}
+
+test "VOX-165 a phone that was put away is back in the call, unless the call has moved to another device" {
+    for (moved, both) in [(false, false), (true, false), (true, true)] {
+        let s = sample()
+        if both { s.fake.sit(s.rafi, s.kitchen, model.Call.State {}) }
+        let p = Play.start(move s.fake, begin_wide())
+        p.press("Wohnzimmer")
+        p.press("Beitreten")
+        if both { p.press("Zusätzlich beitreten") }
+        p.fake.cut(false)
+        p.settle()
+        if moved && !both { p.fake.sit(s.rafi, s.kitchen, model.Call.State {}) }
+        p.fake.lose_seat()
+        p.settle()
+        // The page knows of other devices only when it hears from the server again.
+        assert renewals(p) == 0
+        p.fake.cut(true)
+        p.wait(1_000)
+        p.tell(.Call(.NeedsTicket))
+        if moved && !both {
+            assert renewals(p) == 0 && p.says("Der Anruf läuft jetzt auf einem anderen Gerät.")
+            continue
+        }
+        assert renewals(p) == 1
+        p.tell(.Call(.Returned))
+        assert p.says("Der Anruf war unterbrochen. Du bist wieder dabei.")
+    }
+}
+
+test "the time of the call goes on by the second" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    for _ in 0..65 { p.wait(1000) }
+    assert p.says("1:05")
+}
+
+test "on a phone the call has a page of its own, and a small bar everywhere else" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    let p = Play.start(move s.fake, app.base.Begin { width: 390, coarse: true, ..begin_wide() })
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    assert p.has("Ton ausschalten") && p.app.screen.root.find(.Item, "Rafi") != 0
+    p.press("Zurück")
+    assert p.has("Verlassen") && !p.has("Ton ausschalten")
+    p.press("Anruf anzeigen: Wohnzimmer, 0:00")
+    p.press("Verlassen")
+    assert !p.has("Verlassen")
+}

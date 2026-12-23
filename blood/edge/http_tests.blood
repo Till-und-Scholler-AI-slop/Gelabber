@@ -2,11 +2,19 @@
 /// `edge_tests.blood`.
 namespace edge
 
-/// The first bytes of a picture two points wide and one high, as `jobs` wants them, and filler.
+/// A picture two points wide and one high, with `size` bytes.
 priv fn picture(size: u64) -> Vec<u8> {
-    let bytes = std.enc.hex_decode_vec("47494638396102000100800000000000ffffff2c000000000200010000020204") ?? []
-    bytes.append_copy([0x0A, 0x00, 0x3B])
-    for i in bytes.len()..size { bytes.push((i * 7 % 251).to_u8()) }
+    let bytes = std.enc.hex_decode_vec("47494638396102000100800000000000ffffff2c0000000002000100000202040a") ?? []
+    // Blocks of picture data up to the last byte but two, so all of it is a part of the picture.
+    let left = size - bytes.len() - 2
+    while left > 0 {
+        let n = std.num.min(left - 1, 255)
+        if left - 1 - n == 1 { n -= 1 }
+        bytes.push(n.to_u8())
+        for i in 0..n { bytes.push((i * 7 % 251).to_u8()) }
+        left -= n + 1
+    }
+    bytes.append_copy([0x00, 0x3B])
     bytes
 }
 
@@ -27,7 +35,7 @@ test "a picture is uploaded over a bad network, sent, and loaded whole and in pa
             let up = ask(mut e, mut w, "POST", "/api/files?name=K%C3%A4se.gif", token, "Content-Type: image/gif\r\n", bytes)?
             assert up.status == 201
             let f = std.json.decode<model.File>(up.text())?
-            assert f == model.File { id: f.id, name: "Käse.gif", mime: "image/gif", size: 90_000, width: 2, height: 1 }
+            assert f.name == "Käse.gif" && f.mime == "image/gif" && f.size == 90_000 && f.width == 2 && f.height == 1
             let sent = done(mut e, mut till, .Message(.Send { key: "k", room, text: "", files: [f.id] }))?
             assert sent is .Message(.Sent(m)) && m.files == [f.clone()]
 
@@ -62,7 +70,7 @@ test "what a browser could run comes as a download, and a lie about the type is 
             assert got.field("Content-Type") == "application/octet-stream" && got.field("X-Content-Type-Options") == "nosniff"
             assert got.field("Content-Disposition") == "attachment; filename*=UTF-8''a.html"
             let lie = ask(mut e, mut w, "POST", "/api/files?name=a.png", token, "Content-Type: image/png\r\n", std.bytes.of_str("<script>"))?
-            assert lie.status == 422 && std.json.decode<model.Refusal>(lie.text())? == .Bad { field: .Files, why: .Wrong }
+            assert lie.status == 422 && std.json.decode<model.Refusal>(lie.text())? == .File(.NotWhatItSays)
             // Nothing is left of the refused one.
             assert std.sys.Fs.list("/data/files")?.len() == 1
         }
@@ -182,6 +190,29 @@ test "a live connection without a session says so and ends" {
     }
 }
 
+test "a client that asks too fast gets every answer, only later" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let till = edge.client.Person.new(PORT, register(mut e, "till")?)
+            defer till.close()
+            settle_down(mut e, mut till)?
+            e.app.world.set(.FramesPerMinute, "120")?
+            e.app.world.set(.FramesBurst, "2")?
+            let from = std.sys.Clock.now()
+            for n in 0u64..8 { let _ = till.ask(.Account(.Rename { name: "Till $n" })) }
+            settle_down(mut e, mut till)?
+            assert till.answers.len() == 8 && till.faults.is_empty() && till.welcomes == 1
+            // Two at once at most, then one every half second.
+            let took = (std.sys.Clock.now() - from) / MS
+            assert took >= 2500 && took < 6000
+            assert e.app.world.meters.text([]).contains("gelabber_rate_limited_total{bucket=\"frames\"}")
+        }
+    }
+}
+
 test "signing out ends the live connection of that sign-in" {
     provide { Sims } {
         std.sim.Env.seed(1)
@@ -235,7 +266,7 @@ test "a client that stops reading is cut off, the others hear everything, and it
             let till = edge.client.Person.new(PORT, register(mut e, "till")?)
             defer till.close()
             let (server, room) = found(mut e, mut till)?
-            let _ = slow.ask(.Server(.Join { server }))
+            let _ = slow.ask(.Invite(.Take { code: invite(mut e, mut till, server)? }))
             slow.step()
             let long = "x".repeat(1900)
             for n in 0..60 { let _ = done(mut e, mut till, send("k$n", room, "$n $long"))? }
@@ -399,4 +430,39 @@ test "a part of a file is what RFC 9110 says" {
     assert range_of("bytes=2-99", 10) == .Some((2, 10)) && range_of("bytes=-99", 10) == .Some((0, 10))
     for odd in ["bytes=1-2,4-5", "bytes=x-2", "items=1-2", "bytes=5-2", "bytes=-", "bytes=1-x", ""] { assert range_of(odd, 10) is .None }
     for outside in ["bytes=10-", "bytes=10-12", "bytes=-0"] { assert range_of(outside, 10) is .Some((a, b)) && a == b }
+}
+
+test "a connection for the pictures and sound of a call leaves the loop with everything it has sent" (seed: u64) {
+    provide { Sims } {
+        std.sim.Env.seed(seed)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(Options { media: true, ..options() })?
+            defer e.close()
+            bad_network(0)
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let head = "GET /media HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: AQIDBAUGBwgJCgsMDQ4PEA==\r\n\r\n"
+            w.talk.write(head)
+            let got = ""
+            for _ in 0..400 {
+                w.pump()
+                e.turn(5)?
+                let guest = e.take_guest()
+                if move guest is .Some(g) {
+                    let (fd, bytes) = g.take()
+                    got = std.bytes.to_str(bytes.view_of()) ?? ""
+                    // Whoever took it can answer on it.
+                    let _ = try std.sys.Net.send(fd, std.bytes.of_str("HTTP/1.1 101 Switching Protocols\r\nContent-Length: 0\r\n\r\n"))
+                    std.sys.Net.close_quiet(move fd)
+                    break
+                }
+            }
+            assert got == head
+            for _ in 0..400 {
+                w.pump()
+                e.turn(5)?
+            }
+            assert w.talk.answer() is .Some(a) && a.status == 101
+        }
+    }
 }

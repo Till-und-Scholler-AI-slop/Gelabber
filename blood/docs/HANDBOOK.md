@@ -322,3 +322,6 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {        
   Teach `app/fake` your commands. Then add a scene to `app/play/scenes.blood` and look at it:
   `tools/web.sh demo && tools/build.sh tools.shot.main && tools/shot.sh /tmp/pictures my-scene`.
 - **Real browsers and programs:** `tools/web-test.sh` for a change in `host/web/site/dom.js`, `tools/live.sh` for both clients at the real server.
+- **Calls in tests** never open a device. A page needs `globalThis.gelabberSynthetic` before it loads (`host/web/test/site.mjs` and
+  `live.mjs` set it), the desktop program `GELABBER_SYNTHETIC=1`: a voice out of numbers speaks then. In `app/play` the fake is the
+  engine: `fake.sit`, `fake.speaks`, `fake.hold_calls`.

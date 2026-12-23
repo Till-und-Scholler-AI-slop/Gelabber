@@ -11,7 +11,9 @@ priv const LIVE_WAITS_MOST: i64 = 500
 pub fn Engine.mic(mut e: Engine, pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } requires pcm.len() == dsp.BLOCK || pcm.len() == 2 * dsp.BLOCK {
     let lane = e.sound_lane()
     let open = !e.muted && !e.deafened && e.rights.speak && lane.is_some()
+    let spoke = e.mic.loud
     let made = e.mic.take(pcm, open, media.wire.Track { seat: e.seat, slot: .Voice }, e.repeats, now_us)?
+    if e.mic.loud != spoke { e.todo.push(.Tell(.Speaks { seat: e.seat, on: e.mic.loud })) }
     if made is .Some(object) && lane is .Some(l) { e.todo.push(.Send { lane: l, sure: false, object: object.clone() }) }
 }
 

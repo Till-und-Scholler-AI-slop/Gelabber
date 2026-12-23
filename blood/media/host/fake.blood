@@ -11,6 +11,8 @@ pub shareable service World {
     fn speak(sound: u32, what: Utterance)
     /// How much of what the speakers play the microphones hear, unless the system takes it out.
     fn room(gain: f32)
+    /// What every microphone hears that is opened from now on.
+    fn voice(what: Utterance)
     /// Takes what the speaker of `sound` played since the last call: left and right in turn.
     fn heard(sound: u32) -> Vec<f32>
     /// From now on every call about `sound` fails, as after pulling out a headset.
@@ -95,6 +97,7 @@ pub const LIVE_RIGHT: f64 = 1_500.0
 priv struct Machine {
     hangs: bool = false
     no_hardware: bool = false
+    voice: Utterance = Utterance.Silence
     toil: u64 = 0
     room: f32 = 0.0
     worked: u64 = 0
@@ -169,6 +172,8 @@ priv fn Machine.pass(mut m: Machine) {
                 m.sounds[k].stats.captured += 1
             } else { m.sounds[k].stats.overrun += 1 }
         }
+        // Nobody takes it: no memory for more than a minute.
+        if m.sounds[k].heard.len() > 60 * RATE * c { m.sounds[k].heard.clear() }
         for i in 0..want {
             let x: f32 = if i < have { m.sounds[k].queued[i] } else { 0.0 }
             m.sounds[k].heard.push(x)
@@ -266,7 +271,7 @@ pub layer Fake: Devices, World {
         shop.with_mutex { mut m =>
             m.answers()?
             m.sounds.push(FakeSound {
-                loopback: c.mode is .Loopback, raw: c.raw, channels: c.out_channels.to_u64(), room: c.ring_frames.to_u64(), stats: SoundStats { device_rate: 48000, device_frames: 480 }
+                hears: m.voice, loopback: c.mode is .Loopback, raw: c.raw, channels: c.out_channels.to_u64(), room: c.ring_frames.to_u64(), stats: SoundStats { device_rate: 48000, device_frames: 480 }
             })
             SOUND + (m.sounds.len() - 1).to_u32()
         }
@@ -410,6 +415,7 @@ pub layer Fake: Devices, World {
     fn pass_blocks(n: u64) { shop.with_mutex { mut m => for _ in 0..n { m.pass() } } }
     fn speak(sound: u32, what: Utterance) { shop.with_mutex { mut m => if (try m.sound(sound)) is .Ok(s) { m.sounds[s].hears = what } } }
     fn room(gain: f32) { shop.with_mutex { mut m => m.room = gain } }
+    fn voice(what: Utterance) { shop.with_mutex { mut m => m.voice = what } }
     fn hang() { shop.with_mutex { mut m => m.hangs = true } }
     fn break_hardware() { shop.with_mutex { mut m => m.no_hardware = true } }
     fn wake() { shop.with_mutex { mut m => m.hangs = false } }

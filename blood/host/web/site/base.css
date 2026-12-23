@@ -74,7 +74,7 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
 @media (pointer: coarse) {
   /* `#_` only lifts these rules over the looks. */
   :is(button, label, #_) { min-height: 44px }
-  :is(.icon-button, .icon-button-sm, .icon-button-main, #_) { min-width: 44px }
+  :is(.icon-button, .icon-button-sm, .icon-button-main, .icon-button-off, .icon-button-danger, #_) { min-width: 44px }
   .message-tools { display: none }
   .message-late { visibility: hidden }
   article { user-select: none; -webkit-touch-callout: none }

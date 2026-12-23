@@ -1,0 +1,101 @@
+/// Smaller versions of a picture for the conversation, and the colour that stands in for it while it loads.
+namespace upload
+
+priv struct Made { all: Vec<Vec<u8>>, colour: u32 }
+
+priv const QUALITY: u32 = 80
+
+/// `w` and `h` are the size before the turn.
+priv fn smaller(b: [u8], mime: str, w: u64, h: u64, turn: u64) -> Made fails { image.Error } {
+    let caps = image.Caps { max_pixels: PICTURE_PIXELS_MOST }
+    let side = std.num.max(w, h)
+    let whole = if mime == "image/jpeg" { image.jpeg_decode(b, caps, eighths(side))? } else { image.decode(b, caps)? }
+    let profile = if mime == "image/jpeg" { profile_of(b) } else { [] }
+    let all: Vec<Vec<u8>> = []
+    // From large to small, so each one is made from less.
+    let i = model.SMALL_SIDES.len()
+    while i > 0 {
+        i -= 1
+        let most = model.SMALL_SIDES[i]
+        whole = fit(whole, w, h, std.num.min(most, side))?
+        if side > most { all.push(encode(turned(whole, turn), profile)?) }
+    }
+    all.reverse()
+    Made { all, colour: average(whole) }
+}
+
+/// How many eighths of the size to decode, so that enough is left for the largest version.
+priv fn eighths(side: u64) -> u32 {
+    let most = model.SMALL_SIDES[model.SMALL_SIDES.len() - 1]
+    for n in [1u32, 2, 4] { if side * n.to_u64() / 8 >= most { return n } }
+    8
+}
+
+priv fn fit(p: image.Image, w: u64, h: u64, most: u64) -> image.Image fails { image.Error } {
+    let side = std.num.max(w, h)
+    let (nw, nh) = (std.num.max(1u64, (w * most + side / 2) / side).to_u32(), std.num.max(1u64, (h * most + side / 2) / side).to_u32())
+    if nw >= p.w && nh >= p.h { return image.Image { w: p.w, h: p.h, pixels: p.pixels.clone() } }
+    image.resize(p, nw, nh)?
+}
+
+/// The picture as the camera was held.
+priv fn turned(p: image.Image, turn: u64) -> image.Image {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let (tw, th) = if turn >= 5 { (h, w) } else { (w, h) }
+    let out = std.bytes.Bytes.with_capacity(p.pixels.len())
+    for y in 0..th {
+        for x in 0..tw {
+            let (sx, sy): (u64, u64) = match turn {
+                2 => (w - 1 - x, y)
+                3 => (w - 1 - x, h - 1 - y)
+                4 => (x, h - 1 - y)
+                5 => (y, x)
+                6 => (y, h - 1 - x)
+                7 => (w - 1 - y, h - 1 - x)
+                8 => (w - 1 - y, x)
+                _ => (x, y)
+            }
+            let at = (sy * w + sx) * 4
+            out.push_bytes(p.pixels.view_of()[at..at + 4])
+        }
+    }
+    image.Image { w: tw.to_u32(), h: th.to_u32(), pixels: std.bytes.Bytes.into_vec(move out) }
+}
+
+priv fn is_clear(p: image.Image) -> bool {
+    let i: u64 = 3
+    while i < p.pixels.len() {
+        if p.pixels[i] != 255 { return true }
+        i += 4
+    }
+    false
+}
+
+/// `profile` are the pieces of the original that say what its colours mean.
+priv fn encode(p: image.Image, profile: [u8]) -> Vec<u8> fails { image.Error } {
+    if is_clear(p) { return image.webp_encode(p)? }
+    let plain = image.jpeg_encode_420(p, QUALITY)?
+    if profile.is_empty() { return plain }
+    let out = std.bytes.Bytes.with_capacity(plain.len() + profile.len())
+    out.push_bytes(plain.view_of()[0..2])
+    out.push_bytes(profile)
+    out.push_bytes(plain.view_of()[2..])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// As 0xRRGGBB. What is clear does not count.
+priv fn average(p: image.Image) -> u32 {
+    let sum: [u64; 3] = [0, 0, 0]
+    let weight: u64 = 0
+    let i: u64 = 0
+    while i + 3 < p.pixels.len() {
+        let a = p.pixels[i + 3].to_u64()
+        for k in 0..3u64 { sum[k] += p.pixels[i + k].to_u64() * a }
+        weight += a
+        i += 4
+    }
+    if weight == 0 { return 0 }
+    let out: u32 = 0
+    for k in 0..3u64 { out = (out << 8) | (sum[k] / weight).to_u32() }
+    out
+}

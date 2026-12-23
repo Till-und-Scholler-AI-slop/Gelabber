@@ -1,0 +1,155 @@
+namespace srv.calls
+
+/// Runs a command as the server does: all of it or nothing.
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Call.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn news(mut s: srv.live.Stage, n: model.Call.News) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    s.world.act<()>(.None) { mut w => hear(mut w, n) }?
+}
+
+/// A second goes by.
+priv fn second(mut s: srv.live.Stage) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    s.world.act<()>(.None) { mut w =>
+        let now = srv.live.now_ms()
+        beat(mut w, now)?
+    }?
+}
+
+priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    let s = srv.live.Stage.open([])?
+    s.world.seats.door = .Some(media.wire.Door { signer: media.wire.Signer.with_key([1, 2, 3]), udp: 9, hashes: ["h"], certificates: "c" })
+    s
+}
+
+/// Asks for a seat and answers it.
+priv fn seat(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>, leaving: Option<model.Id<model.Seat>>, alone: bool) -> model.Seat needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let got = ask(mut s, who, .Join { room, leaving, alone })?
+    let .Yes(.Call(.Seat { seat, .. })) = got else { fail .Broken }
+    seat
+}
+
+/// Asks for a seat and sits down.
+priv fn sit(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>) -> model.Seat needs { sql.Db, std.sys.Clock } fails { model.Refusal, sql.Error } {
+    let x = seat(mut s, who, room, .None, false)?
+    news(mut s, .Joined(x.clone()))?
+    x
+}
+
+test "a ticket names the seat and what it may do, and the seat shows once the device is there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice)
+        let got = ask(mut s, till, .Join { room: voice, leaving: .None, alone: false })?
+        let .Yes(.Call(.Seat { seat, rights, join })) = got else { assert false }
+        assert join.udp == 9 && join.hashes == ["h"]
+        let .Some(t) = media.wire.Signer.with_key([1, 2, 3]).read(join.ticket) else { assert false }
+        assert t.seat == seat && t.rights == rights && t.seat.user == till.user && t.seat.room == voice
+        assert s.heard(rafi)?.is_empty() && start(s.world, rafi).calls.is_empty()
+        news(mut s, .Joined(seat.clone()))?
+        let call = model.Call { room: voice, since_ms: srv.live.now_ms(), sitters: [model.Call.Sitter { seat: seat.clone() }] }
+        assert s.heard(rafi)? == [.Call(.Now(call.clone()))] && start(s.world, rafi).calls == [call]
+        assert s.heard(eva)?.is_empty() && start(s.world, eva).calls.is_empty()
+        // A second person joins the running call; what they do is seen by all.
+        let other = sit(mut s, rafi, voice)?
+        assert s.heard(till)?.len() == 2
+        news(mut s, .Changed { seat: other.clone(), now: model.Call.State { muted: true } })?
+        assert s.heard(till)? == [.Call(.Sits(model.Call.Sitter { seat: other, state: model.Call.State { muted: true } }))]
+    }
+}
+
+test "nobody gets a seat where they see nothing, or where no call can be" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, eva, voice, text) = (s.till.clone(), s.eva.clone(), s.voice, s.text)
+        assert (try seat(mut s, eva, voice, .None, false)) == .Err(.Missing)
+        assert (try seat(mut s, till, text, .None, false)) == .Err(.Denied(.WrongRoom))
+        s.world.seats.door = .None
+        assert (try seat(mut s, till, voice, .None, false)) == .Err(.Broken) && s.world.sittings().is_empty()
+    }
+}
+
+test "VOX-011 leaving frees the seat at once and everybody hears it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let mine = sit(mut s, till, voice)?
+        let _ = s.heard(rafi)?
+        // Nobody else can empty the seat.
+        let _ = ask(mut s, rafi, .Leave { seat: mine.id })?
+        assert s.world.sittings().len() == 1
+        let _ = ask(mut s, till, .Leave { seat: mine.id })?
+        assert s.heard(rafi)? == [.Call(.Rose { seat: mine.clone(), why: .Left })]
+        assert s.world.take_call_orders() == [.Remove { seat: mine.id, why: .Left }]
+        assert start(s.world, rafi).calls.is_empty()
+        // The media thread confirms it, which changes nothing any more.
+        news(mut s, .Left { seat: mine, why: .Left })?
+        assert s.heard(rafi)?.is_empty()
+    }
+}
+
+test "VOX-016 a seat whose device is gone disappears, and one that was never taken frees its place" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let mine = sit(mut s, till, voice)?
+        let _ = s.heard(rafi)?
+        news(mut s, .Left { seat: mine.clone(), why: .Lost })?
+        assert s.heard(rafi)? == [.Call(.Rose { seat: mine, why: .Lost })] && s.world.sittings().is_empty()
+        let _ = seat(mut s, till, voice, .None, false)?
+        std.sys.Clock.Test.advance(std.time.nanos(29_000_000_000))
+        second(mut s)?
+        assert s.world.sittings().len() == 1
+        std.sys.Clock.Test.advance(std.time.nanos(2_000_000_000))
+        second(mut s)?
+        assert s.world.sittings().is_empty() && s.heard(rafi)?.is_empty()
+    }
+}
+
+test "VOX-008 a call moves to another device, or both stay in it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let phone = srv.live.Actor { user: till.user, sign_in: model.Id<model.Account.SignIn> { n: 77 } }
+        let first = sit(mut s, till, voice)?
+        let second = sit(mut s, phone, voice)?
+        assert s.world.sittings().len() == 2 && s.world.people_in(voice).len() == 1
+        let _ = s.heard(rafi)?
+        // The second device goes to another seat and ends the first one's call.
+        let third = seat(mut s, phone, voice, .Some(second.id), true)?
+        assert s.world.sittings().len() == 1 && s.world.sittings()[0].seat == third
+        assert s.heard(rafi)? == [.Call(.Rose { seat: first, why: .Elsewhere }), .Call(.Rose { seat: second, why: .Moved })]
+    }
+}
+
+test "VOX-009 one account sits in calls on eight devices at most" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, voice) = (s.till.clone(), s.voice)
+        for _ in 0..8 { let _ = sit(mut s, till, voice)? }
+        assert (try seat(mut s, till, voice, .None, false)) == .Err(.Denied(.TooMany))
+        // Going to another place with one of them is no ninth call.
+        let one = s.world.sittings()[0].seat.id
+        let _ = seat(mut s, till, voice, .Some(one), false)?
+        let _ = seat(mut s, till, voice, .None, true)?
+        assert s.world.sittings().len() == 1
+    }
+}
+
+test "a refused command gives and takes no seat, and who signs out leaves the call" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, text, voice) = (s.till.clone(), s.text, s.voice)
+        let mine = sit(mut s, till, voice)?
+        assert (try seat(mut s, till, text, .Some(mine.id), true)).is_err()
+        assert s.world.sittings().len() == 1 && s.world.take_call_orders().is_empty()
+        s.world.act<()>(.None) { mut w => w.end_sign_in(till.sign_in) }?
+        assert s.world.sittings().is_empty() && s.world.take_call_orders() == [.Remove { seat: mine.id, why: .Removed }]
+    }
+}

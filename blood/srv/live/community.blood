@@ -44,6 +44,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     w.people = Map.new()
     w.servers = Map.new()
     w.rooms = Map.new()
+    load_setup(mut w)?
     for u in move sql"SELECT id, name, username, picture FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
     for s in move sql"SELECT id, name, owner, picture FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, Community { server: move s, members: Map.new() }) }
     for r in move sql"SELECT id, kind, name, server, parent, place FROM rooms".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
@@ -82,6 +83,13 @@ pub fn World.put_member(mut w: World, server: model.Id<model.Server>, user: mode
     let _ = sql"INSERT INTO members(server, user, joined_ms) VALUES($server, $user, $now_ms)".exec()?
     w.touched = true
     note_member(mut w, Member { server, user, joined_ms: now_ms })
+}
+
+pub fn World.drop_member(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM members WHERE server = $server AND user = $user".exec()?
+    w.touched = true
+    let .Some(i) = w.servers.index_of_opt(server) else { return }
+    w.servers.with_value_mut(i, { mut c => { let _ = c.members.shift_remove(user) } })
 }
 
 /// The rooms of a server, in the order of their place.

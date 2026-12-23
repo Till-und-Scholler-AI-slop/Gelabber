@@ -2,7 +2,7 @@
 /// holds a `Calls`, the thread runs the `Worker`, and between them go orders and news.
 ///
 ///     let (calls, worker) = Calls.open(EdgeConfig { address }, waker)?
-///     scope { fork { run(worker)? } … calls.join(seat, rights)? … calls.stop() }
+///     scope { fork { run(worker)? } … calls.door().join(seat, rights, now) … calls.stop() }
 namespace media.edge
 
 priv const UDP_TOKEN: u64 = 1
@@ -84,12 +84,18 @@ pub fn Calls.open(config: EdgeConfig, move heard: std.sys.Waker) -> (Calls, std.
 /// The UDP port, on every address of the server.
 pub fn Calls.port(c: Calls) -> u16 { c.port }
 
-/// Makes what a client needs to take `seat`. The ticket counts for 30 seconds. The seat exists for
-/// others from the news `Joined` on, and until the news `Left`.
-pub fn Calls.join(mut c: Calls, seat: model.Seat, rights: model.Call.Rights) -> model.Call.Join needs { Crypto, std.sys.Clock } fails { NoCertificate } {
-    if c.certificates.renew(seconds())? { c.order(.Renew(c.certificates.current.clone())) }
-    let ticket = c.signer.sign(media.wire.Ticket { seat: seat.clone(), rights, until_ns: std.sys.Clock.now() + model.CALL_TICKET_LASTS_MS * MS })
-    model.Call.Join { ticket, udp: c.port, hashes: c.certificates.hashes(), certificates: c.certificates.pem() }
+/// What is needed to let somebody in: `Door.join` makes the ticket. The seat exists for others from the
+/// news `Joined` on, and until the news `Left`. Take a new door whenever `renew` says so.
+pub fn Calls.door(c: Calls) -> media.wire.Door {
+    media.wire.Door { signer: c.signer.clone(), udp: c.port, hashes: c.certificates.hashes(), certificates: c.certificates.pem() }
+}
+
+/// Changes to the next certificate when it is time, and answers whether that happened. Call it every
+/// few minutes at least.
+pub fn Calls.renew(mut c: Calls) -> bool needs { Crypto, std.sys.Clock } fails { NoCertificate } {
+    if !c.certificates.renew(seconds())? { return false }
+    c.order(.Renew(c.certificates.current.clone()))
+    true
 }
 
 /// Changes what a seat may do from now on, also when its ticket was not used yet.

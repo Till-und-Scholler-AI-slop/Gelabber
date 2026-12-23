@@ -151,7 +151,7 @@ fn Desk.border(d: Desk, n: view.Node, s: kit.Style) -> (f32, ui.Color) {
     let id = d.flow.editor.id
     if id != 0 && !(s.line is .None) && (n.id == id || n.kind is .Form && n.at(id) is .Some(_)) { return (2.0, d.ink(.Focus)) }
     if s.line is .None { return (0.0, ui.Color.clear()) }
-    (1.0, d.ink(if n.has(view.INVALID) { .DangerText } else { s.line }))
+    (edge(n, s), d.ink(if n.has(view.INVALID) { .DangerText } else { s.line }))
 }
 
 /// Paints a paragraph with its first line at `x`, `y`.

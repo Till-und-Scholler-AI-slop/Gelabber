@@ -3,9 +3,9 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 9] = [
+pub const NAMES: [str; 10] = [
     "GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_PROXIES", "GELABBER_LOG", "GELABBER_OPERATORS"
-    "GELABBER_MAIL", "GELABBER_MAIL_FROM"
+    "GELABBER_MAIL", "GELABBER_MAIL_FROM", "GELABBER_CALLS"
 ]
 
 pub struct Settings {
@@ -13,6 +13,8 @@ pub struct Settings {
     data: str
     /// Empty: no web client, only the desktop client can connect.
     web: str
+    /// Where the sound and pictures of calls come in, over UDP.
+    calls: std.sys.SocketAddr
     proxies: edge.Proxies
     live: srv.live.Settings
 }
@@ -40,6 +42,11 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     if !live.is_local() && !(url.starts_with("https://") && is_host(url[8..])) {
         fail Wrong { name: "GELABBER_PUBLIC", advice: "write the address people type, such as https://chat.example.org; plain http works only for localhost" }
     }
+    // A proxy in front of the server brings no UDP, so clients have to reach it from everywhere.
+    let alone = at.text().starts_with("127.") || at.text().starts_with("[::1]")
+    let calls = if of(vars, "GELABBER_CALLS") is .Some(c) {
+        std.sys.SocketAddr.parse(c) catch { std.Malformed { .. } => fail Wrong { name: "GELABBER_CALLS", advice: "write an IP address and a UDP port, such as 0.0.0.0:8080" } }
+    } else if live.is_local() || !alone { at } else { std.sys.SocketAddr.unspecified(at.port()) }
     // `none` and not an empty value, which counts as not set.
     let listed = of(vars, "GELABBER_PROXIES")
     let proxies = match listed {
@@ -61,7 +68,33 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let mail: Option<jobs.Office> = match of(vars, "GELABBER_MAIL") { .Some(m) => .Some(office(m, host)?), .None => .None }
     let mail_from = of(vars, "GELABBER_MAIL_FROM") ?? "Gelabber <noreply@$host>"
     model.Account.check_email(jobs.bare(mail_from)) catch { _ => fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
-    Settings { address: at, data, web: of(vars, "GELABBER_WEB") ?? "", proxies, live: srv.live.Settings { log, operators, mail, mail_from, ..live } }
+    let web = of(vars, "GELABBER_WEB") ?? ""
+    let fixed: Vec<model.Operator.Fixed> = []
+    for name in NAMES {
+        let value = match name {
+            "GELABBER_ADDRESS" => at.text()
+            "GELABBER_CALLS" => calls.text()
+            "GELABBER_DATA" => data.clone()
+            "GELABBER_PUBLIC" => url.clone()
+            "GELABBER_WEB" => web.clone()
+            "GELABBER_PROXIES" => of(vars, name) ?? "private_ranges"
+            "GELABBER_LOG" => log.word()
+            "GELABBER_OPERATORS" => std.text.join(operators, ", ")
+            "GELABBER_MAIL" => plain_office(mail)
+            _ => mail_from.clone()
+        }
+        fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_) })
+    }
+    Settings { address: at, calls, data, web, proxies, live: srv.live.Settings { log, operators, mail, mail_from, fixed, ..live } }
+}
+
+/// Where mail goes, without the name and the password.
+priv fn plain_office(m: Option<jobs.Office>) -> str {
+    match m {
+        .None => ""
+        .Some(.Folder { path }) => "folder:$path"
+        .Some(.Smtp(s)) => "${s.host}:${s.port}"
+    }
 }
 
 /// A name with or without a port, and nothing after it.

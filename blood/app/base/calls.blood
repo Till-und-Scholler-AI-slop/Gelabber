@@ -1,0 +1,154 @@
+/// The running calls as everybody sees them, and the one that this device is in.
+namespace app.base
+
+pub struct Calls {
+    running: Vec<model.Call> = []
+    /// Where the person wants to be, until the server has given them a seat there. A call that runs
+    /// goes on meanwhile.
+    going: Option<model.Id<model.Room>> = .None
+    here: Option<Here> = .None
+    /// What the person chose for their microphone. While they are deafened it is off anyway.
+    muted: bool = false
+    deafened: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Reach { Opening, In, Broken }
+
+/// The call this device is in.
+pub struct Here {
+    seat: model.Seat
+    rights: model.Call.Rights
+    reach: Reach = .Opening
+    /// Our number among the seats of the call, 0 until we are in.
+    number: u16 = 0
+    /// Everybody else, with what they show.
+    people: Vec<media.wire.Person> = []
+    /// Our own microphone hears somebody speak.
+    loud: bool = false
+    cleaning: CallCleaning = CallCleaning {}
+    coded: CallCoded = CallCoded {}
+}
+
+pub fn Calls.at(c: Calls, room: model.Id<model.Room>) -> Option<model.Call> {
+    for x in c.running { if x.room == room { return .Some(x.clone()) } }
+    .None
+}
+
+/// The room of our call, from the press on "Beitreten" on.
+pub fn Calls.place(c: Calls) -> Option<model.Id<model.Room>> {
+    if c.going is .Some(r) { return .Some(r) }
+    if c.here is .Some(h) { .Some(h.seat.room) } else { .None }
+}
+
+/// Whether nobody hears us because we want it so.
+pub fn Calls.silent(c: Calls) -> bool { c.muted || c.deafened }
+
+/// Where a person sits, on whatever device.
+pub fn Calls.sitting(c: Calls, user: model.Id<model.User>) -> Vec<model.Call.Sitter> {
+    let out: Vec<model.Call.Sitter> = []
+    for x in c.running { for s in x.sitters { if s.seat.user == user { out.push(s.clone()) } } }
+    out
+}
+
+fn Calls.apply(mut c: Calls, e: model.Call.Event) {
+    match e {
+        .Now(call) => c.put(call)
+        .Sits(s) => {
+            let .Some(call) = c.at(s.seat.room) else { return }
+            call.sitters = [x.clone() for x in call.sitters if x.seat.id != s.seat.id]
+            call.sitters.push(s.clone())
+            c.put(call)
+        }
+        .Rose { seat, .. } => {
+            let .Some(call) = c.at(seat.room) else { return }
+            call.sitters = [x.clone() for x in call.sitters if x.seat.id != seat.id]
+            c.put(call)
+        }
+    }
+}
+
+fn Calls.put(mut c: Calls, call: model.Call) {
+    c.running.retain { x => x.room != call.room }
+    if !call.sitters.is_empty() { c.running.push(call.clone()) }
+}
+
+/// Takes the news of the call engine about the people.
+fn Calls.hear(mut c: Calls, t: CallTold) {
+    let .Some(h) = std.mem.replace(mut c.here, .None) else { return }
+    match t {
+        .Joined { seat } => {
+            h.reach = .In
+            h.number = seat
+        }
+        .Changed { person } => {
+            h.people.retain { p => p.seat != person.seat }
+            h.people.push(person.clone())
+        }
+        .Gone { seat } => h.people.retain { p => p.seat != seat }
+        .Speaks { seat, on } => {
+            if seat == h.number { h.loud = on }
+            for p in mut h.people { if p.seat == seat { p.speaks = on } }
+        }
+        .Rights { rights } => h.rights = rights
+        .Cleaning { cleaning } => h.cleaning = cleaning
+        .Broken => {
+            h.reach = .Broken
+            h.loud = false
+            for p in mut h.people { p.speaks = false }
+        }
+        .Coded { coded } => h.coded = coded
+        .Ended { .. } | .Trouble { .. } | .NeedsTicket | .Returned => {}
+    }
+    c.here = .Some(move h)
+}
+
+/// One person in a call, whatever number of devices they sit there with.
+@derive(Eq, Show)
+pub struct Present {
+    user: model.Id<model.User>
+    /// Muted and deafened only when every device is, camera and Live when one is.
+    state: model.Call.State
+    /// Only our own call tells who speaks.
+    speaks: bool = false
+}
+
+/// The people of a call by name, for lists. We are there from the press on "Beitreten" on.
+pub fn Core.present(c: Core, room: model.Id<model.Room>) -> Vec<Present> {
+    let sitters: Vec<model.Call.Sitter> = if c.calls.at(room) is .Some(call) { call.sitters.clone() } else { [] }
+    if c.calls.place() == .Some(room) {
+        let mine = model.Seat { id: model.Id<model.Seat> { n: 0 }, room, user: c.me }
+        if c.calls.here is .Some(h) && h.seat.room == room { mine = h.seat.clone() }
+        let state = model.Call.State {}
+        for s in sitters { if s.seat.id == mine.id { state = s.state } }
+        sitters.retain { s => s.seat.id != mine.id }
+        state.muted = c.calls.silent()
+        state.deafened = c.calls.deafened
+        sitters.push(model.Call.Sitter { seat: mine, state })
+    } else if c.calls.here is .Some(h) {
+        // On the way to another room this seat is given up already.
+        sitters.retain { s => s.seat.id != h.seat.id }
+    }
+    let out: Vec<Present> = []
+    for s in sitters {
+        let known = false
+        for p in mut out {
+            if p.user != s.seat.user { continue }
+            known = true
+            p.state = model.Call.State {
+                muted: p.state.muted && s.state.muted, deafened: p.state.deafened && s.state.deafened
+                camera: p.state.camera || s.state.camera, live: p.state.live || s.state.live
+            }
+        }
+        if !known { out.push(Present { user: s.seat.user, state: s.state }) }
+    }
+    if c.calls.here is .Some(h) && h.seat.room == room {
+        for p in mut out { p.speaks = p.user == c.me && h.loud || h.people.any { x => x.user == p.user && x.speaks } }
+    }
+    let names: Vec<(str, Present)> = [(std.text.lower(c.person(p.user)), p.clone()) for p in out]
+    names.sort_by { a, b => a.0.cmp(b.0).then(a.1.user.n.cmp(b.1.user.n)) }
+    [p.1.clone() for p in names]
+}
+
+/// Whether a person sits in a call of a room.
+pub fn Core.is_in(c: Core, room: model.Id<model.Room>, user: model.Id<model.User>) -> bool { c.present(room).any { p => p.user == user } }

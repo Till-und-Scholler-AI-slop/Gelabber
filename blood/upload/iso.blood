@@ -1,0 +1,227 @@
+/// Files made of nested boxes: HEIC and AVIF pictures, MP4 and QuickTime films. What must not be told
+/// is overwritten in place, because other boxes point into the file by position.
+namespace upload
+
+@derive(Copy)
+priv struct Part { name: u64, body: u64, end: u64 }
+
+priv fn boxes(b: [u8], from: u64, to: u64) -> Vec<Part> fails { Odd } {
+    let out: Vec<Part> = []
+    let at = from
+    while at + 8 <= to {
+        let n = big(b, at, 4)?
+        let head: u64 = 8
+        if n == 0 { n = to - at }
+        if n == 1 {
+            n = big(b, at + 8, 8)?
+            head = 16
+        }
+        if n < head || n > to - at { fail Odd {} }
+        out.push(Part { name: at + 4, body: at + head, end: at + n })
+        at += n
+    }
+    out
+}
+
+priv fn box(b: [u8], all: Vec<Part>, name: str) -> Option<Part> {
+    for p in all { if is_at(b, p.name, name) { return .Some(p) } }
+    .None
+}
+
+/// Whether the file says that it follows one of these brands.
+priv fn is_brand(b: [u8], names: str) -> bool {
+    if !is_at(b, 4, "ftyp") { return false }
+    let end = std.num.min(b.len(), (big(b, 0, 4) catch { Odd {} => 0 }))
+    let at: u64 = 8
+    while at + 4 <= end {
+        if at != 12 && is_one_of(b, at, names) { return true }
+        at += 4
+    }
+    false
+}
+
+priv struct Metas { exif: Vec<u64>, xmp: Vec<u64> }
+
+/// The numbers of the items that hold notes of the camera.
+priv fn notes_of(b: [u8], p: Part) -> Metas fails { Odd } {
+    let m = Metas { exif: [], xmp: [] }
+    let count: u64 = if byte(b, p.body)? == 0 { 2 } else { 4 }
+    for i in boxes(b, p.body + 4 + count, p.end)? {
+        let version = byte(b, i.body)?
+        if !is_at(b, i.name, "infe") || version < 2 { continue }
+        let wide: u64 = if version == 2 { 2 } else { 4 }
+        let id = big(b, i.body + 4, wide)?
+        let kind = i.body + 4 + wide + 2
+        if is_at(b, kind, "Exif") { m.exif.push(id) }
+        if is_at(b, kind, "mime") {
+            let at = kind + 4
+            while byte(b, at)? != 0 { at += 1 }
+            if is_at(b, at + 1, "application/rdf+xml") { m.xmp.push(id) }
+        }
+    }
+    m
+}
+
+/// More pieces than any real note has.
+priv const PIECES_MOST: u64 = 1024
+
+/// Overwrites the notes. A reader refuses a picture whose EXIF is empty, so one that says nothing takes its place.
+priv fn wipe_notes(mut out: Vec<u8>, p: Part, m: Metas) fails { Odd } {
+    let empty = std.bytes.Bytes.new()
+    empty.push_u32_be(0)
+    push_turn(mut empty, 1)
+    let version = byte(out, p.body)?
+    if version > 2 { fail Odd {} }
+    let sizes = big(out, p.body + 4, 2)?
+    let (offset, length, base) = (sizes >> 12, (sizes >> 8) & 15, (sizes >> 4) & 15)
+    let index: u64 = if version == 0 { 0 } else { sizes & 15 }
+    for n in [offset, length, base, index] { if n != 0 && n != 4 && n != 8 { fail Odd {} } }
+    let wide: u64 = if version < 2 { 2 } else { 4 }
+    let at = p.body + 6
+    let count = big(out, at, wide)?
+    at += wide
+    let pieces: u64 = 0
+    for _ in 0..count {
+        let id = big(out, at, wide)?
+        at += wide
+        let method: u64 = 0
+        if version > 0 {
+            method = big(out, at, 2)? & 15
+            at += 2
+        }
+        let elsewhere = big(out, at, 2)?
+        let start = big(out, at + 2, base)?
+        let n = big(out, at + 2 + base, 2)?
+        at += 4 + base
+        let is_exif = m.exif.contains(id)
+        if !is_exif && !m.xmp.contains(id) {
+            at += n * (index + offset + length)
+            if at > p.end { fail Odd {} }
+            continue
+        }
+        pieces += n
+        if pieces > PIECES_MOST || method != 0 || elsewhere != 0 { fail Odd {} }
+        let done: u64 = 0
+        for _ in 0..n {
+            let from = big(out, at + index, offset)?
+            let size = big(out, at + index + offset, length)?
+            at += index + offset + length
+            if from > out.len() || start > out.len() || size == 0 { fail Odd {} }
+            let _ = part(out, start + from, size)?
+            for k in 0..size {
+                out[start + from + k] = if is_exif && done < empty.len() { empty.view_of()[done] } else { 0 }
+                done += 1
+            }
+        }
+    }
+}
+
+priv fn clean_heif(b: [u8]) -> Vec<u8> fails { Odd } {
+    let out: Vec<u8> = b.to_vec()
+    let .Some(meta) = box(b, boxes(b, 0, b.len())?, "meta") else { fail Odd {} }
+    let inside = boxes(b, meta.body + 4, meta.end)?
+    let .Some(list) = box(b, inside, "iinf") else { fail Odd {} }
+    let m = notes_of(b, list)?
+    if m.exif.is_empty() && m.xmp.is_empty() { return out }
+    let .Some(places) = box(b, inside, "iloc") else { fail Odd {} }
+    wipe_notes(mut out, places, m)?
+    out
+}
+
+/// The size of a HEIC or AVIF as it is shown. The largest picture inside is the whole one, its tiles are smaller.
+priv fn heif_size(b: [u8]) -> (u64, u64) fails { Odd } {
+    let .Some(meta) = box(b, boxes(b, 0, b.len())?, "meta") else { fail Odd {} }
+    let .Some(iprp) = box(b, boxes(b, meta.body + 4, meta.end)?, "iprp") else { fail Odd {} }
+    let .Some(ipco) = box(b, boxes(b, iprp.body, iprp.end)?, "ipco") else { fail Odd {} }
+    let (w, h, turned): (u64, u64, bool) = (0, 0, false)
+    for p in boxes(b, ipco.body, ipco.end)? {
+        if is_at(b, p.name, "ispe") {
+            let (pw, ph) = (big(b, p.body + 4, 4)?, big(b, p.body + 8, 4)?)
+            if pw * ph > w * h {
+                w = pw
+                h = ph
+            }
+        }
+        if is_at(b, p.name, "irot") { turned = byte(b, p.body)? & 1 == 1 }
+    }
+    if turned { (h, w) } else { (w, h) }
+}
+
+/// Boxes in which phones keep the place where a film was made.
+priv const NOTES: str = "udtameta"
+
+/// Turns the notes of a film into empty space. The film itself stays as it is.
+priv fn clean_film(b: [u8]) -> Vec<u8> fails { Odd } {
+    let out: Vec<u8> = b.to_vec()
+    let top = boxes(b, 0, b.len())?
+    for p in top { if is_one_of(b, p.name, NOTES) { blank(mut out, p) } }
+    if box(b, top, "moov") is .Some(moov) {
+        for p in boxes(b, moov.body, moov.end)? {
+            if is_one_of(b, p.name, NOTES) { blank(mut out, p) }
+            if !is_at(b, p.name, "trak") { continue }
+            for q in boxes(b, p.body, p.end)? { if is_one_of(b, q.name, NOTES) { blank(mut out, q) } }
+        }
+    }
+    out
+}
+
+priv fn blank(mut out: Vec<u8>, p: Part) {
+    let free = "free"
+    for i in 0..4 { out[p.name + i] = free.byte(i) }
+    for i in p.body..p.end { out[i] = 0 }
+}
+
+/// The size of the first track that has a picture, turned as the phone was held.
+priv fn film_size(b: [u8]) -> (u64, u64) fails { Odd } {
+    let .Some(moov) = box(b, boxes(b, 0, b.len())?, "moov") else { return (0, 0) }
+    for t in boxes(b, moov.body, moov.end)? {
+        if !is_at(b, t.name, "trak") { continue }
+        let .Some(head) = box(b, boxes(b, t.body, t.end)?, "tkhd") else { continue }
+        // After the times come 16 bytes, the matrix of 36 and the size in 16.16 bits.
+        let matrix = head.body + (if byte(b, head.body)? == 1 { 52 } else { 40 })
+        let (w, h) = (big(b, matrix + 36, 4)? >> 16, big(b, matrix + 40, 4)? >> 16)
+        if w == 0 || h == 0 { continue }
+        return if big(b, matrix, 4)? == 0 { (h, w) } else { (w, h) }
+    }
+    (0, 0)
+}
+
+/// The size a WebM film says for its first track with a picture. Matroska boxes have lengths of their own kind.
+priv fn webm_size(b: [u8]) -> (u64, u64) fails { Odd } {
+    // Segment, Tracks, TrackEntry, Video: the way down to the size. Everything beside it is skipped.
+    let at: u64 = 0
+    let (w, h): (u64, u64) = (0, 0)
+    let steps: u64 = 0
+    while at < b.len() && steps < 4096 && (w == 0 || h == 0) {
+        steps += 1
+        let id_len = lead(byte(b, at)?)?
+        let id = big(b, at, id_len)?
+        at += id_len
+        let first = byte(b, at)?
+        let n = lead(first)?
+        let size = big(b, at, n)? & ((1u64 << (7 * n)) - 1)
+        at += n
+        match id {
+            0x18538067 | 0x1654AE6B | 0xAE | 0xE0 => {}
+            0xB0 => {
+                w = big(b, at, std.num.min(size, 8))?
+                at += size
+            }
+            0xBA => {
+                h = big(b, at, std.num.min(size, 8))?
+                at += size
+            }
+            _ => {
+                if size > b.len() { return (w, h) }
+                at += size
+            }
+        }
+    }
+    (w, h)
+}
+
+/// How many bytes a number takes, by its first one.
+priv fn lead(first: u64) -> u64 fails { Odd } {
+    for n in 1..=8u64 { if first & (0x100u64 >> n) != 0 { return n } }
+    fail Odd {}
+}

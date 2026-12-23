@@ -1,0 +1,81 @@
+namespace lang.calls
+
+pub const JOIN: lang.Text = lang.Text { de: "Beitreten", en: "Join" }
+pub const JOIN_AGAIN: lang.Text = lang.Text { de: "Erneut beitreten", en: "Join again" }
+pub const LEAVE: lang.Text = lang.Text { de: "Verlassen", en: "Leave" }
+pub const EMPTY: lang.Text = lang.Text { de: "Noch niemand hier", en: "Nobody here yet" }
+pub const PEOPLE: lang.Text = lang.Text { de: "Im Anruf", en: "In the call" }
+pub const CALL: lang.Text = lang.Text { de: "Anruf", en: "Call" }
+pub const SHOW: lang.Text = lang.Text { de: "Anruf anzeigen", en: "Show the call" }
+pub const MIC: lang.Text = lang.Text { de: "Mikrofon", en: "Microphone" }
+pub const SOUND: lang.Text = lang.Text { de: "Ton", en: "Sound" }
+pub const MUTE: lang.Text = lang.Text { de: "Mikrofon ausschalten", en: "Turn microphone off" }
+pub const UNMUTE: lang.Text = lang.Text { de: "Mikrofon einschalten", en: "Turn microphone on" }
+pub const DEAFEN: lang.Text = lang.Text { de: "Ton ausschalten", en: "Turn sound off" }
+pub const UNDEAFEN: lang.Text = lang.Text { de: "Ton einschalten", en: "Turn sound on" }
+pub const MUTED: lang.Text = lang.Text { de: "stumm", en: "muted" }
+pub const DEAFENED: lang.Text = lang.Text { de: "hört nichts", en: "hears nothing" }
+pub const SPEAKS: lang.Text = lang.Text { de: "spricht", en: "speaking" }
+pub const JOINING: lang.Text = lang.Text { de: "Verbindet …", en: "Connecting …" }
+pub const BROKEN: lang.Text = lang.Text { de: "Verbindung unterbrochen, wird wiederhergestellt …", en: "Connection lost, reconnecting …" }
+pub const RETURNED: lang.Text = lang.Text { de: "Der Anruf war unterbrochen. Du bist wieder dabei.", en: "The call was interrupted. You are back in it." }
+
+pub const ELSEWHERE_TITLE: lang.Text = lang.Text { de: "Du bist schon in einem Anruf", en: "You are already in a call" }
+pub const ELSEWHERE_HERE: lang.Text = lang.Text { de: "Hierher holen", en: "Move here" }
+pub const ELSEWHERE_BOTH: lang.Text = lang.Text { de: "Zusätzlich beitreten", en: "Join here as well" }
+
+pub const NO_RIGHT: lang.Text = lang.Text { de: "Keine Berechtigung für Sprachkanäle.", en: "You may not join voice channels." }
+pub const FULL: lang.Text = lang.Text { de: "Dieser Kanal ist voll.", en: "This channel is full." }
+pub const TOO_MANY: lang.Text = lang.Text { de: "Du bist auf zu vielen Geräten in Anrufen.", en: "You are in calls on too many devices." }
+pub const NO_CALLS: lang.Text = lang.Text { de: "Der Server kann gerade keine Anrufe annehmen.", en: "The server cannot take calls right now." }
+
+/// Someone sits in `room` on another device.
+pub fn elsewhere(l: model.Language, room: str) -> str {
+    match l {
+        .German => "Auf einem anderen Gerät bist du in „$room“. Du kannst den Anruf auf dieses Gerät holen oder hier zusätzlich beitreten."
+        .English => "On another device you are in “$room”. You can move the call to this device or join here as well."
+    }
+}
+
+/// What the page of a voice channel says about our call in `room`, before moving to this one.
+pub fn moves_from(l: model.Language, room: str) -> str {
+    match l { .German => "Du verlässt dann „$room“.", .English => "You will leave “$room”." }
+}
+
+/// "Mira, Till und 3 weitere"
+pub fn summary(l: model.Language, names: Vec<str>) -> str {
+    let shown = [n.clone() for n in names]
+    let rest: u64 = 0
+    if names.len() > 3 {
+        shown = names.slice(0, 3)
+        rest = names.len() - 3
+    }
+    let and = match l { .German => "und", .English => "and" }
+    let more = match l { .German => if rest == 1 { "1 weitere Person" } else { "$rest weitere" }, .English => if rest == 1 { "1 other" } else { "$rest others" } }
+    if rest > 0 { shown.push(more) }
+    if shown.len() < 2 { return std.text.join(shown, "") }
+    let last = shown[shown.len() - 1].clone()
+    "${std.text.join(shown.slice(0, shown.len() - 1), ", ")} $and $last"
+}
+
+/// "4:07", "1:02:09"
+pub fn length(ms: i64) -> str {
+    let s = std.num.max(ms, 0) / 1000
+    if s >= 3600 { "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" } else { "${s / 60}:${two(s % 60)}" }
+}
+
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Why our call is over, unless the person ended it themselves.
+pub fn ended(l: model.Language, why: model.Call.Why) -> str {
+    let t = match why {
+        .Elsewhere => lang.Text { de: "Der Anruf läuft jetzt auf einem anderen Gerät.", en: "The call is now running on another device." }
+        .Moderator => lang.Text { de: "Ein Moderator hat dich aus dem Anruf entfernt.", en: "A moderator removed you from the call." }
+        .Removed => lang.Text { de: "Du darfst in diesem Anruf nicht mehr sein.", en: "You may no longer be in this call." }
+        .Full => lang.Text { de: "Dieser Sprachkanal ist voll.", en: "This voice channel is full." }
+        .Outdated => lang.Text { de: "Für Anrufe braucht Gelabber eine neuere Version. Lade die Seite neu.", en: "Calls need a newer version of Gelabber. Reload the page." }
+        .Left | .Moved => lang.Text { de: "Du hast den Anruf verlassen.", en: "You left the call." }
+        .Lost | .Ticket | .Closing => lang.Text { de: "Die Verbindung zum Anruf ist abgebrochen.", en: "The connection to the call was lost." }
+    }
+    t.to(l)
+}

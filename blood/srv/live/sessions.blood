@@ -75,6 +75,7 @@ pub fn World.leave(mut w: World, conn: u64) needs { std.sys.Clock } {
 pub fn World.end_sign_in(mut w: World, sign_in: model.Id<model.Account.SignIn>) {
     for s in w.sessions { if s.who.sign_in == sign_in && s.conn is .Some(conn) { w.out.push(.Close { conn }) } }
     w.sessions.retain({ s => s.who.sign_in != sign_in })
+    for s in w.sittings() { if s.sign_in == sign_in { w.take_seat(s.seat.id, .Removed) } }
 }
 
 pub fn World.forget_sessions(mut w: World) needs { std.sys.Clock } {
@@ -88,6 +89,9 @@ pub fn World.connected(w: World) -> Vec<model.Id<model.Account.SignIn>> {
     for s in w.sessions { if s.conn is .Some(_) && !out.contains(s.who.sign_in) { out.push(s.who.sign_in) } }
     out
 }
+
+/// Open live connections.
+pub fn World.connections(w: World) -> u64 { w.sessions.filter({ s => s.conn is .Some(_) }).len() }
 
 /// Gives every session the events it may hear. The text of an event is made and kept once, its
 /// number is put around it for each session.

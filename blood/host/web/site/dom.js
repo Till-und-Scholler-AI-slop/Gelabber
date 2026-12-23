@@ -2,6 +2,8 @@
 // effects into requests, and what a person does into events. It knows the vocabulary of
 // `view/node.blood` and nothing about the app.
 
+import { calls } from './call.js'
+
 // By `Kind.code`.
 const TAGS = [
   '', '', 'div', 'div', 'nav', 'main', 'aside', 'section',
@@ -170,7 +172,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function size(el, w, h) {
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    else { el.style.width = `${w}px`; el.style.height = `${h}px` }
+    // Looks with a fixed size say it as the least size too.
+    else { el.style.width = el.style.minWidth = `${w}px`; el.style.height = el.style.minHeight = `${h}px` }
   }
 
   function forget(el) {
@@ -180,6 +183,26 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
 
   // Browsers without `field-sizing` need help with the height of a text area.
   const grow = el => { if (el._kind === AREA && !CSS.supports('field-sizing', 'content')) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px` } }
+
+  // ---- tiles -------------------------------------------------------------------------------
+  // The browser's half of `kit.tile_fit`: columns and width of boxes of 16 to 9 that fill `el` best.
+  function fit(el) {
+    const s = getComputedStyle(el), gap = parseFloat(s.columnGap) || 0, n = el.childElementCount
+    const w = el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), h = el.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)
+    let best = 0
+    for (let cols = 1; cols <= Math.min(5, n); cols++) {
+      const rows = Math.ceil(n / cols)
+      best = Math.max(best, Math.min((w - (cols - 1) * gap) / cols, (h - (rows - 1) * gap) / rows * 16 / 9))
+    }
+    el.style.setProperty('--tile', `${Math.floor(best * 100) / 100}px`)
+  }
+  const boxes = new ResizeObserver(all => { for (const { target } of all) fit(target) })
+  function tiles() {
+    for (const el of root.querySelectorAll('[class$="-tiles"]')) {
+      if (!el._fits) { el._fits = true; boxes.observe(el) }
+      if (el._count !== el.childElementCount) { el._count = el.childElementCount; fit(el) }
+    }
+  }
 
   // ---- layers ------------------------------------------------------------------------------
   function show(el) {
@@ -291,6 +314,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (!n) return
     const list = feed(), held = anchor(list), was = before()
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
+    tiles()
     const now = feed()
     if (now) {
       hold(now, now === list ? held : null)
@@ -372,6 +396,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     Newest() { const f = feed(); if (f) { stay = f; f.scrollTop = f.scrollHeight; f.parentNode.removeAttribute('data-away') } },
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
     Reload() { location.reload() },
+    Call: calls(tell),
     ...carry,
   }
 

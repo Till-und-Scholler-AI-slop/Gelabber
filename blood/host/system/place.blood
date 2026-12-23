@@ -9,8 +9,8 @@ pub struct Rect { x: f32, y: f32, w: f32, h: f32 }
 
 pub const FIRST_W: f32 = 1280.0
 pub const FIRST_H: f32 = 800.0
-const LEAST_W: f32 = 360.0
-const LEAST_H: f32 = 320.0
+pub const LEAST_W: f32 = 360.0
+pub const LEAST_H: f32 = 320.0
 
 /// The size to open with: the last one if it makes sense, never larger than the largest screen.
 pub fn size_of(last: Option<Place>, screens: Vec<Rect>) -> (f32, f32) {

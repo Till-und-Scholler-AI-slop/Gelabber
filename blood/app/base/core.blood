@@ -35,6 +35,8 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    /// Applied to `Core.calls` already.
+    Call(CallTold)
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
@@ -72,7 +74,10 @@ pub struct Core {
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
     members: Map<model.Id<model.Server>, Vec<model.Id<model.User>>> = Map.new()
+    /// The address of the installation. Links to its servers and channels start with it.
+    public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
+    calls: Calls = Calls {}
 
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
@@ -184,7 +189,8 @@ fn Core.show(mut c: Core, id: model.Id<model.Room>) {
     if c.room_at(id) is .Some(r) && r.server is .Some(s) {
         c.server = .Some(s)
         c.save("server", "${s.n}")
-        c.save("room.${s.n}", "${id.n}")
+        // Coming back to a server opens a conversation, not the page of a call.
+        if r.kind is .Text { c.save("room.${s.n}", "${id.n}") }
     }
     if c.room == .Some(id) { return }
     c.room = .Some(id)
@@ -213,6 +219,10 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
+        .Call(t) => {
+            c.calls.hear(t)
+            c.news.push(.Call(move t))
+        }
         .Front { front } => {
             if front == c.front { return }
             c.front = front
@@ -256,6 +266,7 @@ pub fn Core.forget(mut c: Core) {
     c.rooms = []
     c.members = Map.new()
     c.histories = Map.new()
+    c.calls = Calls {}
     c.server = .None
     c.room = .None
     c.pane = .Rooms
@@ -268,12 +279,14 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.save("signed-in", "yes")
     c.rev += 1
     c.me = s.accounts.me
+    c.public = s.public.clone()
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
     c.members = Map.new()
     for m in s.servers.members { c.members.insert(m.server, m.people.clone()) }
+    c.calls.running = s.calls.calls.clone()
     // The open conversation stays readable until its newest page is here; the others load anew.
     let open = Map.new<model.Id<model.Room>, History>()
     if c.room is .Some(r) && c.histories.remove(r) is .Some(h) {
@@ -306,6 +319,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Server(.Room(r)) => c.put_room(r)
         .Server(.RoomGone(id)) => {
             c.rooms.retain { r => r.id != id }
+            c.calls.running.retain { x => x.room != id }
             let _ = c.histories.remove(id)
             if c.room == .Some(id) {
                 c.room = .None
@@ -318,6 +332,11 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if !ids.contains(user.id) { ids.push(user.id) }
             c.members.insert(server, move ids)
         }
+        .Server(.Gone { server, user }) => {
+            let ids = c.members.remove(server) ?? []
+            ids.retain { id => id != user }
+            c.members.insert(server, move ids)
+        }
         .Message(.New { message, .. } | .Edited(message)) => {
             let isnew = e is .Message(.New { .. })
             if c.histories.remove(message.room) is .Some(h) {
@@ -326,12 +345,24 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(message.room, move h)
             }
         }
+        .File(.Changed { room, message, file }) => {
+            if c.histories.remove(room) is .Some(h) {
+                if h.find(message) is .Some(at) {
+                    let m = h.rows[at].message.clone()
+                    for f in mut m.files { if f.id == file.id { f = file.clone() } }
+                    h.put(move m)
+                }
+                c.histories.insert(room, move h)
+            }
+        }
         .Message(.Deleted { room, id }) => {
             if c.histories.remove(room) is .Some(h) {
                 h.drop(id)
                 c.histories.insert(room, move h)
             }
         }
+        .Call(x) => c.calls.apply(x)
+        .Contact(_) | .Operator(_) => {}
     }
 }
 
