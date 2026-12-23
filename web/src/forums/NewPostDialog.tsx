@@ -81,7 +81,7 @@ function NewPostForm({
   const { errors, clearField, setFields, setForm, fromError, cooldown } =
     useFormErrors(form);
   const [title, setTitle] = useState("");
-  const [tagIds, setTagIds] = useState<string[]>([]);
+  const [chosen, setChosen] = useState<string[]>([]);
   const clearContent = () => clearField("content");
   const text = useMessageText("", CONTENT_MAX, clearContent);
   const limits = useAttachmentLimits(useUserId());
@@ -94,6 +94,8 @@ function NewPostForm({
   const { publish, percent } = usePublishPost(forum.id);
   const pending = percent !== null;
   const tags = forum.tags ?? [];
+  // One can be deleted while the dialog is open.
+  const tagIds = chosen.filter((id) => tags.some((tag) => tag.id === id));
   const needsTag = forum.require_tag === true && tags.length > 0;
 
   const dirty =
@@ -265,7 +267,7 @@ function NewPostForm({
               tags={tags}
               ids={tagIds}
               onChange={(next) => {
-                setTagIds(next);
+                setChosen(next);
                 clearField("tag_ids");
               }}
               label={t("tags.label")}

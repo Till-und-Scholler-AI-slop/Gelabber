@@ -1,7 +1,7 @@
 // A post of a forum (GEL-272): a chat under its title, on the real channel
 // page.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import { card, followed, ME, World } from "./forumWorld.testing.tsx";
 
@@ -16,6 +16,11 @@ afterEach(() => world.stop());
 const composer = page.getByRole("combobox", { name: /^Nachricht/ });
 const openMenu = () =>
   page.getByRole("button", { name: "Aktionen für den Beitrag" }).click();
+const openMessageMenu = async () => {
+  const text = page.getByText("Text von frage");
+  await expect.element(text).toBeVisible();
+  await text.click({ button: "right" });
+};
 const item = (name: string) => page.getByRole("menuitem", { name });
 /** The menu's entries under the ones everyone has. */
 const offered = () =>
@@ -107,6 +112,30 @@ describe("a closed post", () => {
     ).toBeNull();
   });
 
+  it("still lets authors edit and delete their messages", async () => {
+    world.change("frage", {
+      closed: true,
+      author: { id: ME, name: "Lena", avatar_url: null },
+    });
+    await world.open("frage");
+    await openMessageMenu();
+    await expect.element(item("Bearbeiten")).toBeVisible();
+    await expect.element(item("Löschen")).toBeVisible();
+    await expect.element(item("Antworten")).not.toBeInTheDocument();
+    await item("Bearbeiten").click();
+    await page
+      .getByRole("combobox", { name: "Nachricht bearbeiten" })
+      .fill("Neuer Text");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Neuer Text")).toBeVisible();
+    await expect
+      .element(page.getByRole("combobox", { name: "Nachricht bearbeiten" }))
+      .not.toBeInTheDocument();
+    expect(world.writes.map(({ call }) => call)).toEqual([
+      "PATCH /messages/frage-1",
+    ]);
+  });
+
   it("is opened again by a moderator", async () => {
     world.allow("manage_messages");
     world.change("frage", { closed: true });
@@ -117,6 +146,20 @@ describe("a closed post", () => {
       { call: "PATCH /posts/frage", body: { closed: false } },
     ]);
   });
+});
+
+it("is marked unread only by someone who follows it", async () => {
+  await world.open("frage");
+  await openMessageMenu();
+  await expect.element(item("Als ungelesen markieren")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  world.change("frage", { following: false });
+  await expect
+    .element(page.getByRole("button", { name: "Folgen", exact: true }))
+    .toBeVisible();
+  await openMessageMenu();
+  await expect.element(item("Link kopieren")).toBeVisible();
+  await expect.element(item("Als ungelesen markieren")).not.toBeInTheDocument();
 });
 
 describe("the menu", () => {
@@ -159,6 +202,24 @@ describe("the menu", () => {
     await expect.element(dialog).not.toBeInTheDocument();
     expect(world.writes).toEqual([
       { call: "PATCH /posts/frage", body: { title: "Neue Frage" } },
+      { call: "PATCH /posts/frage", body: { tag_ids: ["regeln"] } },
+    ]);
+  });
+
+  it("saves tags without one that is deleted meanwhile", async () => {
+    world.allow("manage_messages");
+    await world.open("frage");
+    await openMenu();
+    await item("Tags ändern").click();
+    const dialog = page.getByRole("dialog", { name: "Tags ändern" });
+    await dialog.getByRole("button", { name: "Regeln" }).click();
+    world.dropTag("technik");
+    await expect
+      .element(dialog.getByRole("button", { name: "Technik" }))
+      .not.toBeInTheDocument();
+    await dialog.getByRole("button", { name: "Speichern" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(world.writes).toEqual([
       { call: "PATCH /posts/frage", body: { tag_ids: ["regeln"] } },
     ]);
   });

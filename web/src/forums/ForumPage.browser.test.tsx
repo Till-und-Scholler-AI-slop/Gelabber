@@ -162,6 +162,26 @@ it("loads older posts on demand", async () => {
   await expect.element(more).not.toBeInTheDocument();
 });
 
+it("keeps what others post and delete while older posts load", async () => {
+  world.pageSize = 2;
+  world.posts = [card("a", 4), card("b", 3), card("c", 2), card("d", 1)];
+  await world.open("hilfe");
+  await expect.poll(listed).toEqual(["a", "b"]);
+  let arrive = () => {};
+  world.late = ({ search }) =>
+    search.has("before")
+      ? new Promise((resolve) => (arrive = resolve))
+      : undefined;
+  await page.getByRole("button", { name: "Weitere Beiträge laden" }).click();
+  world.posts = [...world.posts, card("neu", 5)];
+  world.change("neu", {});
+  world.drop("b");
+  world.drop("d");
+  await expect.poll(listed).toEqual(["neu", "a"]);
+  arrive();
+  await expect.poll(listed).toEqual(["neu", "a", "c"]);
+});
+
 it("says that the posts could not be loaded, and tries again", async () => {
   world.posts = [card("frage", 1)];
   world.instead = ({ path }) =>
@@ -257,6 +277,47 @@ it("searches the forum: posts by their title, and messages with their post", asy
     .getByRole("button", { name: /karten/ })
     .click();
   await expect.poll(at).toBe("karten");
+});
+
+it("searches again when a message or a post of the forum changes", async () => {
+  world.posts = [card("frage", 1)];
+  let content = "Fünf Karten";
+  world.instead = ({ path }) =>
+    path === "/api/channels/hilfe/messages/search"
+      ? {
+          status: 200,
+          body: {
+            messages: world.posts.map((post) => ({
+              id: "m1",
+              channel_id: post.id,
+              author: post.author,
+              content,
+              created_at: post.created_at,
+              edited_at: null,
+              attachments: [],
+              reactions: [],
+              mentions: [],
+              mention_everyone: false,
+              revision: 1,
+            })),
+            has_more: false,
+            matched: ["karten"],
+            posts: [],
+            places: { frage: { forum_id: "hilfe", title: "Wie viele?" } },
+          },
+        }
+      : undefined;
+  await world.open("hilfe");
+  await page.getByRole("searchbox").fill("karten");
+  await page.getByRole("radio", { name: "Dieses Forum" }).click();
+  const hit = (text: RegExp) => page.getByRole("button", { name: text });
+  await expect.element(hit(/Fünf Karten/)).toBeVisible();
+
+  content = "Sechs Karten";
+  world.says({ op: "e", t: "e", s: "s1", c: "frage", n: 1, i: "m1" });
+  await expect.element(hit(/Sechs Karten/)).toBeVisible();
+  world.drop("frage");
+  await expect.element(hit(/Sechs Karten/)).not.toBeInTheDocument();
 });
 
 it("follows what others do: a new post, a reply, a pin, a deletion", async () => {

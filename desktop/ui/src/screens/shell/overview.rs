@@ -224,6 +224,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             .iter()
             .any(|ch| has_chat(ch.kind) && s.read.contains_key(&ch.id))
     });
+    let forums_read = forums_read(app, &detail);
     let unread = unread_channels(app, &detail);
     let single = unread.len() == 1;
     let (cards, more_channels) = cards(unread);
@@ -271,7 +272,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
 
             // Nothing missed: "Alles gelesen" beside the greeting, no
             // "Verpasst" box (GEL-75).
-            let all_read = read_loaded && cards.is_empty();
+            let all_read = read_loaded && cards.is_empty() && forums_read;
             let top = notices(ui, app, &theme, (left, top, left_w));
             let top = join_requests(ui, app, &theme, server, (left, top, left_w));
             let steps = FirstSteps::of(ui, app, &detail);
@@ -1451,6 +1452,19 @@ fn card_path(server: Uuid, card: &Unread) -> String {
     } else {
         format!("/s/{server}/c/{}", card.channel)
     }
+}
+
+/// Whether no followed post has unread replies: the sidebar counts them at
+/// their forum, no card does.
+fn forums_read(app: &AppCtx, detail: &ServerDetail) -> bool {
+    let now = Utc::now();
+    app.client.with_state(|s| {
+        let mut forums = detail
+            .channels
+            .iter()
+            .filter(|ch| ch.kind == ChannelKind::Forum);
+        forums.all(|forum| s.channel_badge(forum.id, now).count == 0)
+    })
 }
 
 /// The server's unread text channels and voice channel chats, as the

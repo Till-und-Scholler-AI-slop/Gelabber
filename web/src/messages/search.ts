@@ -42,16 +42,17 @@ export function messageContext(
   });
 }
 
-/** Where a search looks: one conversation, a server's channels the reader
- * sees, or all their DMs (GEL-137). */
+/** Where a search looks: one conversation, the posts of a forum (GEL-272), a
+ * server's channels the reader sees, or all their DMs (GEL-137). */
 export type SearchScope =
-  | { in: "channel"; channelId: string }
+  | { in: "channel" | "forum"; channelId: string }
   | { in: "server"; serverId: string }
   | { in: "dms" };
 
 function searchPath(scope: SearchScope): string {
   switch (scope.in) {
     case "channel":
+    case "forum":
       return `/channels/${scope.channelId}/messages/search`;
     case "server":
       return `/servers/${scope.serverId}/messages/search`;

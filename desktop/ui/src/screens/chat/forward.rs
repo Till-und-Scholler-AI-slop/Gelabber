@@ -417,15 +417,19 @@ fn conversations(
         }
         Target::Channel(server, id) => s.detail(server).is_some_and(|detail| {
             let can = |permission| detail.server.can(permission);
-            // A voice channel's list is about speaking (GEL-92).
-            let channel = detail.channels.iter().find(|c| c.id == id);
-            let kind = channel.map(|c| c.kind);
-            let voice = kind == Some(ChannelKind::Voice);
-            // A forum takes posts, which have a title.
-            kind != Some(ChannelKind::Forum)
+            let kind = detail.channels.iter().find(|c| c.id == id).map(|c| c.kind);
+            let talks = match kind {
+                Some(ChannelKind::Text) => detail.talks_in(id, me).talks(),
+                // Its list is about speaking (GEL-92).
+                Some(ChannelKind::Voice) => true,
+                // A forum takes posts, which have a title. A followed post is
+                // not offered, as on the web: nothing here says whether it is
+                // closed.
+                _ => false,
+            };
+            talks
                 && can(Permission::SendMessages)
                 && (!files || can(Permission::SendFiles))
-                && (voice || detail.talks_in(id, me).talks())
                 && detail.server.hold(now).is_none()
                 && !s.previewing(server)
         }),

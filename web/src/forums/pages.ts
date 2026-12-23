@@ -3,17 +3,32 @@ import type { PostCard, PostPage, PostSort } from "./types.ts";
 
 export type PostView = { sort: PostSort; tags: readonly string[] };
 
+/** A page as it was read. */
+export type LoadedPage = PostPage & {
+  /** When its last post was (`endOf`): the next page goes on there, wherever
+   * that post is now. */
+  end: number | undefined;
+};
+
 const at = (post: PostCard, sort: PostSort) =>
   Date.parse(sort === "newest" ? post.created_at : post.last_activity_at);
+
+export function endOf(
+  posts: readonly PostCard[],
+  sort: PostSort,
+): number | undefined {
+  const last = posts.at(-1);
+  return last && at(last, sort);
+}
 
 const fits = (post: PostCard, tags: readonly string[]) =>
   tags.length === 0 || post.tag_ids.some((id) => tags.includes(id));
 
 /** `pages` without the post. */
 export function withoutPost(
-  pages: readonly PostPage[],
+  pages: readonly LoadedPage[],
   postId: string,
-): PostPage[] {
+): LoadedPage[] {
   const keep = (post: PostCard) => post.id !== postId;
   return pages.map((page) => ({
     ...page,
@@ -25,10 +40,10 @@ export function withoutPost(
 /** `pages` with the post as it is now, in its place: a reply moves it up, a
  * pin to the top. One that belongs below what is loaded comes with its page. */
 export function withPost(
-  pages: readonly PostPage[],
+  pages: readonly LoadedPage[],
   post: PostCard,
   { sort, tags }: PostView,
-): PostPage[] {
+): LoadedPage[] {
   const pinned = pages[0]?.pinned.findIndex((row) => row.id === post.id) ?? -1;
   const [first, ...rest] = withoutPost(pages, post.id);
   if (!first) return [];
@@ -43,10 +58,10 @@ export function withPost(
     ];
   const listed = [first, ...rest];
   const time = at(post, sort);
-  const end = pages.flatMap((page) => page.posts).at(-1);
+  const last = listed.at(-1);
   /** Whether what follows the loaded pages is older than the post. */
   const loaded =
-    listed.at(-1)?.next === undefined || (end && time >= at(end, sort));
+    last?.next === undefined || (last.end !== undefined && time >= last.end);
   for (const [index, page] of listed.entries()) {
     const older = page.posts.findIndex((row) => at(row, sort) < time);
     const place =

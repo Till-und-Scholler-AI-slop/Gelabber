@@ -133,6 +133,7 @@ import {
   AuthorStyles,
   BanAuthor,
   ConversationPath,
+  CountsUnread,
   Bookmarking,
   Pinning,
   FlagsToModerators,
@@ -173,6 +174,8 @@ type MessageRowProps = {
   arrival?: Arrival;
   mine: boolean;
   canSend: boolean;
+  /** May edit their own message; as `canSend` unless given. */
+  canEdit?: boolean;
   /** May add reactions (`add_reactions`); independent of `canSend`. */
   canReact: boolean;
   canDelete: boolean;
@@ -255,6 +258,7 @@ function MessageRowContent({
   arrival,
   mine,
   canSend: sends,
+  canEdit: edits = sends,
   canReact: reacts,
   canDelete: deletes,
   canModerate: moderates = false,
@@ -264,6 +268,7 @@ function MessageRowContent({
   onDelete,
 }: MessageRowProps) {
   const canSend = sends && !readOnly;
+  const canEdit = edits && !readOnly;
   const canReact = reacts && !readOnly;
   const canDelete = deletes && !readOnly;
   const canModerate = moderates && !readOnly;
@@ -478,7 +483,7 @@ function MessageRowContent({
     : undefined;
   const linkOnly = hidesLinkText(message.content, asPreviewList(previews));
   const description = (!editing && !linkOnly && excerpt) || undefined;
-  const showEdit = mine && canSend && !pending && !editing && hasText(message);
+  const showEdit = mine && canEdit && !pending && !editing && hasText(message);
   const offerReactions = canReact && !pending && !editing;
   const [taps] = useState(doubleTapGesture);
   const canReply = canSend && !pending && !editing;
@@ -506,6 +511,7 @@ function MessageRowContent({
   );
 
   const conversation = useContext(ConversationPath);
+  const counts = useContext(CountsUnread);
   const markUnread = useMarkUnread();
   const pinning = useContext(Pinning);
   const bookmarking = useContext(Bookmarking);
@@ -575,12 +581,17 @@ function MessageRowContent({
               ? () => bookmarking.remind(message.id)
               : undefined,
           // Only in a pane: leaving it ends the hold (unreadHold.ts).
-          markUnread: conversation
-            ? () =>
-                void markUnread(message.channel_id, message.id).catch((error) =>
-                  notifyError(error, translate(chat, "menu.notMarkedUnread")),
-                )
-            : undefined,
+          markUnread:
+            conversation && counts
+              ? () =>
+                  void markUnread(message.channel_id, message.id).catch(
+                    (error) =>
+                      notifyError(
+                        error,
+                        translate(chat, "menu.notMarkedUnread"),
+                      ),
+                  )
+              : undefined,
           flag: canFlag
             ? () =>
                 openReport({

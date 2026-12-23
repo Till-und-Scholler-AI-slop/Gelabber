@@ -135,6 +135,7 @@ export function PostPage({
       post={{
         id: post.id,
         title: post.title,
+        following: post.following,
         searchLabel: t("post.here"),
         begin: (
           <div className="lr-history-start">

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
+import { translate } from "../i18n/catalog.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import { notifyDroppedMentions } from "../messages/droppedMentions.ts";
 import {
@@ -87,7 +89,15 @@ export function usePublishPost(forumId: string) {
       } catch (error) {
         if (controller.signal.aborted) return { state: "stopped" };
         const reasons = rejectedUploads(error, files);
-        if (reasons?.length) return { state: "refused", reasons };
+        if (reasons)
+          return {
+            state: "refused",
+            // Without a file's name: the uploads are gone, or not what was
+            // announced.
+            reasons: reasons.length
+              ? reasons
+              : [translate(chat, "send.uploadFailed")],
+          };
         throw error;
       } finally {
         setPercent(null);

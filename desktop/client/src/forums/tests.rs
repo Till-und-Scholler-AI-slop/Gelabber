@@ -103,6 +103,37 @@ fn a_changed_post_moves_to_its_place_in_the_open_list() {
     assert_eq!(shown(&state), (vec![9], vec![3, 1, 2]));
 }
 
+/// "Load more" goes on after the last post as it was read, so that one and
+/// all above its place stay in the list.
+#[test]
+fn a_changed_last_post_stays_in_a_list_with_more_pages() {
+    let mut state = listing(Some("ts|id"));
+    state.take_post(read(card(3, "Umbenannt", 10)));
+    assert_eq!(shown(&state), (vec![9], vec![1, 2, 3]));
+    // A reply that is deleted again.
+    state.take_post(read(card(3, "Drei", 40)));
+    assert_eq!(shown(&state), (vec![9], vec![3, 1, 2]));
+    state.take_post(read(card(3, "Drei", 10)));
+    assert_eq!(shown(&state), (vec![9], vec![1, 2, 3]));
+}
+
+/// The last pin leads, whatever is written in the others.
+#[test]
+fn a_changed_pinned_post_keeps_its_place() {
+    let mut state = listing(None);
+    let pin = |active| {
+        let mut pin = card(8, "Alt", active);
+        pin["pinned"] = json!(true);
+        read(pin)
+    };
+    state.take_post(pin(0));
+    assert_eq!(shown(&state).0, [8, 9]);
+    let mut rules = card(9, "Regeln", 50);
+    rules["pinned"] = json!(true);
+    state.take_post(read(rules));
+    assert_eq!(shown(&state).0, [8, 9]);
+}
+
 /// A post the list would show further down than it is read comes with its
 /// page; one that no longer has the chosen tag leaves.
 #[test]
