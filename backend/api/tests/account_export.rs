@@ -1090,6 +1090,16 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let template = res.body;
 
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/bots"),
+            Some(json!({ "name": "Wetter" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let bot = res.body;
+
     request_parts(&mut ada, json!({})).await;
     assert_eq!(built(&state, ada_id).await, "ready");
     let entries = download(&mut ada).await;
@@ -1108,6 +1118,17 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         json!([{ "id": role, "name": "Moderation" }]),
         "{}",
         account["invites"]
+    );
+    // And the bots she created (GEL-292).
+    assert_eq!(
+        account["bots"],
+        json!([{
+            "id": bot["user_id"],
+            "name": "Wetter",
+            "server_id": server_id,
+            "created_at": bot["created_at"],
+            "token_last_used_at": null,
+        }])
     );
 
     let server = json_entry(&entries, &name);

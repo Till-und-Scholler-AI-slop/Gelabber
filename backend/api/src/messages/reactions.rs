@@ -321,6 +321,7 @@ const NOTICE_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// the author wants to hear of the reaction at all.
 #[derive(sqlx::FromRow)]
 struct Heard {
+    bot: bool,
     locale: Locale,
     server: Option<Uuid>,
     name: String,
@@ -343,7 +344,7 @@ async fn notify(
 ) -> Result<(), ApiError> {
     let author = message.author.id;
     let heard: Option<Heard> = sqlx::query_as(concat!(
-        "SELECT a.locale, c.server_id AS server, r.name, r.avatar_url,
+        "SELECT a.locale, c.server_id AS server, r.name, r.avatar_url, r.kind='bot' AS bot,
                 (SELECT count(DISTINCT o.user_id) FROM message_reactions o
                  WHERE o.message_id=$1 AND NOT o.sender_only
                    AND o.user_id<>a.id AND o.user_id<>r.id
@@ -407,6 +408,7 @@ async fn notify(
             name: heard.name,
             avatar_url: heard.avatar_url,
             deleted: false,
+            bot: heard.bot,
         },
         others: heard.others,
         excerpt: crate::push::excerpt(state, message, heard.server, heard.locale).await?,

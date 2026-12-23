@@ -131,10 +131,16 @@ pub enum Action {
     ServerTemplateDelete,
     /// "Ask everyone again" for the rules (GEL-160).
     ServerRulesAskAgain,
+    /// A bot of the server (GEL-292), the user: created, its name or picture
+    /// changed, given a new token, deleted.
+    ServerBotCreate,
+    ServerBotUpdate,
+    ServerBotToken,
+    ServerBotDelete,
 }
 
 impl Action {
-    pub const ALL: [Action; 49] = [
+    pub const ALL: [Action; 53] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -184,6 +190,10 @@ impl Action {
         Self::ServerTemplateSync,
         Self::ServerTemplateDelete,
         Self::ServerRulesAskAgain,
+        Self::ServerBotCreate,
+        Self::ServerBotUpdate,
+        Self::ServerBotToken,
+        Self::ServerBotDelete,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -237,6 +247,10 @@ impl Action {
             Self::ServerTemplateSync => "server.template_sync",
             Self::ServerTemplateDelete => "server.template_delete",
             Self::ServerRulesAskAgain => "server.rules_ask_again",
+            Self::ServerBotCreate => "server.bot_create",
+            Self::ServerBotUpdate => "server.bot_update",
+            Self::ServerBotToken => "server.bot_token",
+            Self::ServerBotDelete => "server.bot_delete",
         }
     }
 }

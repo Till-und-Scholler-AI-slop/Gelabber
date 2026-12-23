@@ -12,6 +12,7 @@
 pub mod access;
 pub mod afk;
 pub mod audit;
+pub mod bots;
 pub mod channel;
 pub mod emoji;
 pub mod events;
@@ -49,7 +50,7 @@ use sqlx::FromRow;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::auth::session::CurrentUser;
+use crate::auth::session::{self, CurrentUser, EndReason};
 use crate::auth::user::ProfileSummary;
 use crate::directory;
 use crate::error::{ApiError, FieldErrors};
@@ -82,6 +83,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/servers/{id}/leave", post(leave_server))
         .route("/api/servers/{id}/transfer", post(transfer_server))
         .merge(audit::router())
+        .merge(bots::router())
         .merge(channel::router())
         .merge(emoji::router())
         .merge(events::router())
@@ -282,6 +284,9 @@ pub struct MemberRow {
     pub timeout_until: Option<DateTime<Utc>>,
     /// Its owner deactivated the account (GEL-287): the list labels it.
     pub deactivated: bool,
+    /// A bot (GEL-292): the list labels it. A server of v0.31 lacks the
+    /// field and has no bots (remove in v0.33).
+    pub bot: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -571,7 +576,7 @@ macro_rules! member_rows {
              (SELECT t.until FROM server_timeouts t \
                WHERE t.server_id = m.server_id AND t.user_id = m.user_id \
                  AND t.until > now()) AS timeout_until, \
-             u.deactivated_at IS NOT NULL AS deactivated, ",
+             u.deactivated_at IS NOT NULL AS deactivated, u.kind = 'bot' AS bot, ",
             $crate::worn_tag!("$2"),
             " AS tag",
             $($more,)+
@@ -960,6 +965,8 @@ pub(crate) struct ServerRemoval {
     members: Vec<Uuid>,
     channel_ids: Vec<Uuid>,
     images: Vec<String>,
+    /// The token hashes of its bots (GEL-292), deleted with it.
+    bots: Vec<Vec<u8>>,
 }
 
 /// Deletes the server in the caller's transaction, which holds its row
@@ -974,12 +981,12 @@ pub(crate) async fn remove(
             .fetch_all(&mut *tx)
             .await?;
     let channel_ids = moderation::channel_ids(tx, server_id).await?;
+    let (bots, mut images) = bots::before_server_removal(tx, server_id).await?;
     let (icon, banner): (Option<String>, Option<String>) =
         sqlx::query_as("DELETE FROM servers WHERE id = $1 RETURNING icon_url, banner_url")
             .bind(server_id)
             .fetch_one(&mut *tx)
             .await?;
-    let mut images = Vec::new();
     for (image, url) in [(ServerImage::Icon, icon), (ServerImage::Banner, banner)] {
         images.extend(image::schedule_removal(tx, image, server_id, url.as_deref()).await?);
     }
@@ -988,6 +995,7 @@ pub(crate) async fn remove(
         members,
         channel_ids,
         images,
+        bots,
     })
 }
 
@@ -1015,6 +1023,7 @@ impl ServerRemoval {
             .gateway
             .announce_recheck(Recheck::Server(self.server_id))
             .await;
+        session::disconnect(state, &self.bots, EndReason::Deleted).await;
         info!(server_id = %self.server_id, "server deleted");
     }
 }
@@ -1248,7 +1257,7 @@ enum Usable {
 async fn account_usable(tx: &mut sqlx::PgConnection, user_id: Uuid) -> Result<Usable, ApiError> {
     let found: Option<(bool, bool)> = sqlx::query_as(
         "SELECT disabled_at IS NOT NULL, deactivated_at IS NOT NULL FROM users \
-         WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+         WHERE id = $1 AND deleted_at IS NULL AND kind = 'person' FOR SHARE",
     )
     .bind(user_id)
     .fetch_optional(&mut *tx)

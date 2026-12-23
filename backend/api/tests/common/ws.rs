@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::header::{COOKIE, ORIGIN, USER_AGENT};
+use tokio_tungstenite::tungstenite::http::header::{
+    AUTHORIZATION, COOKIE, HeaderName, ORIGIN, USER_AGENT,
+};
 
 use super::{Client, SESSION};
 
@@ -38,7 +40,8 @@ pub async fn connect(addr: SocketAddr, client: &Client) -> Ws {
 #[allow(dead_code)]
 pub async fn connect_app(addr: SocketAddr, path: &str, client: &Client, version: &str) -> Ws {
     let agent = format!("Gelabber-Desktop/{version} (linux)");
-    connect_with(addr, path, Some(&client.jar[SESSION]), None, Some(&agent)).await
+    let session = session_cookie(&client.jar[SESSION]);
+    connect_with(addr, path, &[(COOKIE, session), (USER_AGENT, agent)]).await
 }
 
 /// A socket on `path` (`/ws?caps=dnd`, say) with the session cookie and
@@ -49,36 +52,29 @@ pub async fn connect_to(
     session: Option<&str>,
     origin: Option<&str>,
 ) -> Ws {
-    connect_with(addr, path, session, origin, None).await
+    let session = session.map(|raw| (COOKIE, session_cookie(raw)));
+    let origin = origin.map(|origin| (ORIGIN, origin.to_owned()));
+    let headers: Vec<_> = session.into_iter().chain(origin).collect();
+    connect_with(addr, path, &headers).await
 }
 
-async fn connect_with(
-    addr: SocketAddr,
-    path: &str,
-    session: Option<&str>,
-    origin: Option<&str>,
-    agent: Option<&str>,
-) -> Ws {
+/// A bot's socket on `/ws`, opened with its token (GEL-292).
+pub async fn connect_bot(addr: SocketAddr, token: &str) -> Ws {
+    connect_with(addr, "/ws", &[(AUTHORIZATION, format!("Bot {token}"))]).await
+}
+
+fn session_cookie(raw: &str) -> String {
+    format!("{SESSION}={raw}")
+}
+
+async fn connect_with(addr: SocketAddr, path: &str, headers: &[(HeaderName, String)]) -> Ws {
     let mut request = format!("ws://{addr}{path}")
         .into_client_request()
         .expect("ws request");
-    if let Some(agent) = agent {
+    for (name, value) in headers {
         request
             .headers_mut()
-            .insert(USER_AGENT, agent.parse().expect("user agent header"));
-    }
-    if let Some(session) = session {
-        request.headers_mut().insert(
-            COOKIE,
-            format!("{SESSION}={session}")
-                .parse()
-                .expect("cookie header"),
-        );
-    }
-    if let Some(origin) = origin {
-        request
-            .headers_mut()
-            .insert(ORIGIN, origin.parse().expect("origin header"));
+            .insert(name, value.parse().expect("header value"));
     }
     let (ws, response) = tokio::time::timeout(WAIT, tokio_tungstenite::connect_async(request))
         .await

@@ -265,7 +265,8 @@ macro_rules! visible_listings {
     () => {
         concat!(
             "SELECT s.id AS server_id, s.name, s.icon_url, s.description, l.language, l.topic, \
-                (SELECT count(*) FROM server_members m WHERE m.server_id = s.id) AS member_count, ",
+                (SELECT count(*) FROM server_members m JOIN users mu ON mu.id = m.user_id \
+                  WHERE m.server_id = s.id AND mu.kind = 'person') AS member_count, ",
             join_mode!(),
             ", s.join_request_prompt AS request_prompt, \
                 s.join_message_required AS message_required, \

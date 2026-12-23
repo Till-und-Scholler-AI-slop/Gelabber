@@ -532,6 +532,7 @@ mod tests {
             expires_at,
             id: uuid::Uuid::nil(),
             use_unrecorded: false,
+            bot: None,
         };
         (state, session, conn)
     }

@@ -328,6 +328,7 @@ async fn send_request(
             let found: Option<(Uuid, bool)> = sqlx::query_as(
                 "SELECT id, COALESCE(friend_code = $2, false) AS by_code FROM users \
                  WHERE (username = $1 OR friend_code = $2) AND deleted_at IS NULL \
+                     AND kind = 'person' \
                      AND NOT (registration_pending AND email_verified_at IS NULL) \
                  ORDER BY by_code DESC LIMIT 1",
             )
@@ -458,7 +459,7 @@ async fn admission(
     them: Uuid,
     via: Via,
 ) -> Result<Admission, ApiError> {
-    if !crate::servers::account_alive(conn, them).await? {
+    if !crate::servers::account_alive(conn, them).await? || crate::bots::is_bot(conn, them).await? {
         return Ok(Admission::Unknown);
     }
     match crate::blocks::between(&mut *conn, me, them).await? {

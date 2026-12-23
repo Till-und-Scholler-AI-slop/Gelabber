@@ -86,7 +86,8 @@ macro_rules! user_columns {
             $crate::status_columns!(),
             ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
              u.profile_effect, u.card_frame, u.card_tinted, u.name_font, u.name_color, u.locale, \
-             CASE WHEN u.status_until > now() THEN u.status_until END AS status_until"
+             CASE WHEN u.status_until > now() THEN u.status_until END AS status_until, \
+             u.kind = 'bot' AS bot"
         )
     };
 }
@@ -113,6 +114,9 @@ pub struct User {
     /// The account's language (migration 0030). Private to the account:
     /// [`PublicProfile`] and member lists do not carry it.
     pub locale: Locale,
+    /// A bot (GEL-292), which no session belongs to.
+    #[serde(skip)]
+    pub bot: bool,
 }
 
 /// The optional profile card fields (migration 0013). `None` everywhere is
@@ -239,6 +243,8 @@ pub struct PublicProfile {
     pub tag: Option<ServerTag>,
     /// Its owner deactivated the account (GEL-287): the card labels it.
     pub deactivated: bool,
+    /// A bot (GEL-292): the card labels it.
+    pub bot: bool,
 }
 
 /// Who may see `u`'s profile card (bound as `$1` = viewer): themselves,
@@ -287,7 +293,7 @@ pub async fn public_profile(
         crate::status_columns!(),
         ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
                 u.profile_effect, u.card_frame, u.card_tinted, u.name_font, u.name_color, \
-                u.deactivated_at IS NOT NULL AS deactivated, ",
+                u.deactivated_at IS NOT NULL AS deactivated, u.kind = 'bot' AS bot, ",
         crate::worn_tag!("$3"),
         " AS tag, ",
         crate::card_whole!("$1"),
@@ -310,11 +316,13 @@ pub async fn public_profile(
 }
 
 /// Whether `viewer` may ask `target` to be friends from their profile: by
-/// the rule of [`public_profile`], and `target` does not block them. A card
+/// the rule of [`public_profile`], and `target` is no bot (GEL-292) and does
+/// not block them. A card
 /// for friends only (GEL-102) still takes requests.
 pub async fn reachable(db: &PgPool, viewer: Uuid, target: Uuid) -> Result<bool, ApiError> {
     Ok(sqlx::query_scalar::<_, bool>(concat!(
         "SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL \
+             AND u.kind = 'person' \
              AND NOT EXISTS (SELECT 1 FROM user_blocks b \
                              WHERE b.blocker_id = u.id AND b.blocked_id = $1) AND ",
         card_visible_to_viewer!(),
@@ -531,19 +539,20 @@ pub async fn record_consent(
 }
 
 /// The account behind `email` and whether its address is confirmed. An
-/// account under deletion (migration 0034) has none.
+/// account under deletion (migration 0034) has none, and a bot (GEL-292)
+/// gets no mail.
 pub async fn verified_by_email(db: &PgPool, email: &str) -> Result<Option<(Uuid, bool)>, ApiError> {
     Ok(sqlx::query_as(
         "SELECT id, email_verified_at IS NOT NULL FROM users \
-         WHERE lower(email) = $1 AND deleted_at IS NULL",
+         WHERE lower(email) = $1 AND deleted_at IS NULL AND kind = 'person'",
     )
     .bind(email)
     .fetch_optional(db)
     .await?)
 }
 
-/// An account under deletion has none, so it signs in like an unknown
-/// address.
+/// An account under deletion and a bot (GEL-292) have none, so they sign in
+/// like an unknown address.
 pub async fn credentials_by_email(
     db: &PgPool,
     email: &str,
@@ -551,7 +560,7 @@ pub async fn credentials_by_email(
     Ok(sqlx::query_as::<_, Credentials>(
         "SELECT id, password_hash, email_verified_at IS NOT NULL AS email_verified, \
              disabled_at IS NOT NULL AS disabled \
-             FROM users WHERE lower(email) = $1 AND deleted_at IS NULL",
+             FROM users WHERE lower(email) = $1 AND deleted_at IS NULL AND kind = 'person'",
     )
     .bind(email)
     .fetch_optional(db)

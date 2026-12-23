@@ -1049,7 +1049,7 @@ pub enum Opening {
     Paused,
     /// `403 dm_not_allowed`: strangers, a peer who blocks the caller (who
     /// hears what a stranger would), or a shared server while the peer
-    /// takes no message requests (GEL-320).
+    /// takes no message requests (GEL-320), or a bot (GEL-292).
     NotAllowed,
 }
 
@@ -1079,6 +1079,9 @@ impl Opening {
 /// How a new DM from `me` to `peer` would open, checked in this order:
 /// block, deactivation, relation, the peer's `message_requests`.
 async fn opening(conn: &mut PgConnection, me: Uuid, peer: Uuid) -> Result<Opening, ApiError> {
+    if crate::bots::is_bot(&mut *conn, peer).await? {
+        return Ok(Opening::NotAllowed);
+    }
     match crate::blocks::between(&mut *conn, me, peer).await? {
         Block::Mine => return Ok(Opening::Blocked),
         Block::Theirs => return Ok(Opening::NotAllowed),

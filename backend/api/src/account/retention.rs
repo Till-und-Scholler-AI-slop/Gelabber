@@ -246,7 +246,7 @@ async fn schedule(state: &AppState, rule: Rule, today: NaiveDate) -> Result<(), 
     loop {
         let page: Vec<Account> = sqlx::query_as(concat!(
             account_select!(),
-            "WHERE u.deleted_at IS NULL AND u.id > $1 \
+            "WHERE u.deleted_at IS NULL AND u.kind = 'person' AND u.id > $1 \
                AND (u.retention_delete_on IS NOT NULL OR u.last_seen_on <= $2) \
              ORDER BY u.id LIMIT $3"
         ))
@@ -342,7 +342,7 @@ async fn step(
 async fn delete_due(state: &AppState, rule: Rule, today: NaiveDate) -> Result<(), ApiError> {
     let due: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM users \
-         WHERE deleted_at IS NULL AND retention_delete_on <= $1 AND ($2 OR retention_mails = 2) \
+         WHERE deleted_at IS NULL AND kind = 'person' AND retention_delete_on <= $1 AND ($2 OR retention_mails = 2) \
            AND last_seen_on <= $4 \
          ORDER BY retention_delete_on, id LIMIT $3",
     )
@@ -447,7 +447,7 @@ async fn heirs(
     Ok(sqlx::query_scalar(
         "SELECT m.user_id FROM server_members m \
          JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL AND u.disabled_at IS NULL \
-             AND u.deactivated_at IS NULL \
+             AND u.deactivated_at IS NULL AND u.kind = 'person' \
          WHERE m.server_id = $1 AND m.user_id <> $2 \
          ORDER BY server_member_top_position(m.server_id, m.user_id) NULLS LAST, \
              m.joined_at, m.user_id",

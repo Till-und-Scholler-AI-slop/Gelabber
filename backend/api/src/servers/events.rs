@@ -156,6 +156,7 @@ impl EventRow {
                     name,
                     avatar_url: self.creator_avatar,
                     deleted: false,
+                    bot: false,
                 }),
             id: self.id,
             server_id: self.server_id,

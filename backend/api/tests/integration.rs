@@ -21,6 +21,7 @@ mod auth;
 mod avatars;
 mod blocks;
 mod bookmarks;
+mod bots;
 mod channel_access;
 mod channel_positions;
 mod chat_workflows;
