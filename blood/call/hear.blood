@@ -1,0 +1,95 @@
+/// The voices of the others, and the sound of a Live: from packets to samples.
+namespace call
+
+/// A listener tells the server this often how much of a voice it misses.
+priv const REPORT_EVERY: i64 = 2_000 * MS
+/// Below this the loss is not worth a message, in thousandths.
+priv const REPORT_FROM: u64 = 5
+
+/// One sound track that this client hears.
+linear struct Ear {
+    seat: u16
+    slot: media.wire.Slot
+    buffer: dsp.Jitter
+    decoder: opus.Decoder
+    pcm: Vec<f32>
+    block: Vec<f32>
+    volume: dsp.Volume
+    level: f32
+    /// From the sender's clock to the moment it sounds here.
+    offset: Option<i64>
+    sounded_at: i64
+    waits_ms: i64
+    /// Packets since the last report: the number before the first, the highest, and how many came.
+    before: u32
+    most: u32
+    came: u64
+    reported_at: i64
+    missed: u64
+    damaged: u64
+}
+
+fn Ear.open(seat: u16, slot: media.wire.Slot, first: u32, now_us: i64) -> Ear needs { opus.Native } fails { opus.Error } {
+    let c: u64 = if slot is .LiveSound { 2 } else { 1 }
+    Ear {
+        seat, slot, buffer: dsp.Jitter.new(c), decoder: opus.Decoder.open(c.to_u32())?, pcm: Vec.filled(dsp.PACKET * c, 0.0), block: Vec.filled(dsp.BLOCK * c, 0.0)
+        volume: dsp.Volume.even(0.0), level: 0.0, offset: .None, sounded_at: 0, waits_ms: 0
+        before: if first == 0 { 0 } else { first - 1 }, most: first, came: 0, reported_at: now_us, missed: 0, damaged: 0
+    }
+}
+
+fn Ear.close(move e: Ear) needs { opus.Native } {
+    let Ear { decoder, .. } = move e
+    opus.Decoder.close(move decoder)
+}
+
+priv fn stamp(time_us: u64) -> i64 { (time_us * 48 / 1_000).to_i64() }
+
+/// One sound object from the network.
+fn Ear.put(mut e: Ear, h: media.wire.Header, object: [u8], now_us: i64) {
+    let .Some(parts) = media.wire.read_sound(h, object) else { return }
+    e.came += 1
+    e.most = std.num.max(e.most, h.seq)
+    let at = stamp(h.time_us)
+    if parts.before is .Some((from, to)) && h.seq > 0 { e.buffer.put((h.seq - 1).to_u64(), at - dsp.PACKET.to_i64(), object[from..to], now_us) }
+    if parts.now is .Some((from, to)) { e.buffer.put(h.seq.to_u64(), at, object[from..to], now_us) }
+    if h.has(media.wire.FLAG_END) { e.buffer.put_end(at) }
+}
+
+/// The next 10 ms into `block`. A packet that Opus refuses counts as lost.
+fn Ear.play(mut e: Ear, heard_us: i64) needs { opus.Native } {
+    loop {
+        let made: Result<u64, opus.Error> = match e.buffer.poll(heard_us) {
+            .Ready => break
+            .Decode(slot) => try e.decoder.decode(e.buffer.packet(slot), mut e.pcm)
+            .Recover(slot) => try e.decoder.recover(e.buffer.packet(slot), mut e.pcm)
+            .Conceal => try e.decoder.conceal(mut e.pcm)
+        }
+        if !(made is .Ok(n) && n == dsp.PACKET) {
+            e.damaged += 1
+            for x in mut e.pcm { x = 0.0 }
+        }
+        e.buffer.accept(e.pcm)
+    }
+    if e.buffer.sounding() is .Some(s) {
+        let now = heard_us - s * 1_000 / 48
+        e.offset = .Some(if e.offset is .Some(o) && heard_us - e.sounded_at < 500 * MS { o + (now - o) / 8 } else { now })
+        e.sounded_at = heard_us
+    }
+    e.buffer.read(mut e.block)
+    e.level = dsp.rms(e.block)
+}
+
+/// What to tell the server about lost packets, if it is time.
+fn Ear.report(mut e: Ear, now_us: i64) -> Option<media.wire.ToServer> {
+    if now_us < e.reported_at + REPORT_EVERY { return .None }
+    e.reported_at = now_us
+    let sent = (e.most - e.before).to_u64()
+    let permille: u64 = if sent < 10 { 0 } else { (sent - std.num.min(e.came, sent)) * 1_000 / sent }
+    e.before = e.most
+    e.came = 0
+    let was = e.missed
+    e.missed = permille
+    if permille < REPORT_FROM && was < REPORT_FROM { return .None }
+    .Some(.Missing { seat: e.seat, permille })
+}

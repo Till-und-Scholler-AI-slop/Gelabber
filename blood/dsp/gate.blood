@@ -94,6 +94,8 @@ priv const SPEAKS_ON: u64 = 40
 @derive(Copy, Eq, Show)
 pub struct Speaking { priv left: u64 = 0 }
 
+pub fn Speaking.new() -> Speaking { Speaking {} }
+
 pub fn Speaking.now(mut s: Speaking, level: f32) -> bool {
     if level >= SPEAKS_AT { s.left = SPEAKS_ON } else if s.left > 0 { s.left -= 1 }
     s.left > 0

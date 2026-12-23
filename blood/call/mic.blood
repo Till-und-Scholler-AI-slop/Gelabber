@@ -1,0 +1,119 @@
+/// From the microphone to packets: noise filter, input gate, Opus, and the mark that says "the voice
+/// ends here", so that nobody invents sound for a pause.
+namespace call
+
+/// How often the mark is sent, 20 ms apart. One may get lost.
+priv const MARKS: u64 = 3
+priv const VOICE_BITS: i32 = 40_000
+
+/// Times of a stream of blocks, freed from the jumps with which a system hands them over.
+@derive(Copy)
+struct Steady { next: Option<i64> = .None }
+
+/// The time of the first sample of a block of 10 ms that was handed over at `now_us`.
+fn Steady.at(mut s: Steady, now_us: i64) -> i64 {
+    let heard = std.num.max(now_us - 10 * MS, 0)
+    let at = if s.next is .Some(n) && heard - n < 100 * MS && n - heard < 100 * MS { n + (heard - n) / 64 } else { heard }
+    s.next = .Some(at + 10 * MS)
+    at
+}
+
+/// Turns blocks of 10 ms into the objects of one sound track.
+linear struct Sender {
+    encoder: opus.Encoder
+    channels: u64
+    steady: Steady
+    pcm: Vec<f32>
+    filled: u64
+    stamp: i64
+    audible: bool
+    seq: u32
+    /// The packet before the next one, if that one directly follows.
+    before: Vec<u8>
+    packet: Vec<u8>
+    marks: u64
+    ended: i64
+}
+
+fn Sender.open(channels: u32) -> Sender needs { opus.Native } fails { opus.Error } {
+    let c = if channels == 1 { opus.Config { bitrate: VOICE_BITS } } else { opus.Config { channels, application: .Music, bitrate: 128_000, fec: false } }
+    let samples = opus.FRAME * channels.to_u64()
+    Sender {
+        encoder: opus.Encoder.open(c)?, channels: channels.to_u64(), steady: Steady {}, pcm: Vec.filled(samples, 0.0), filled: 0, stamp: 0
+        audible: false, seq: 0, before: [], packet: Vec.filled(opus.MAX_PACKET, 0), marks: 0, ended: 0
+    }
+}
+
+fn Sender.close(move s: Sender) needs { opus.Native } {
+    let Sender { encoder, .. } = move s
+    opus.Encoder.close(move encoder)
+}
+
+/// Takes 10 ms and answers the object that is due, at most one every 20 ms.
+fn Sender.take(mut s: Sender, pcm: [f32], audible: bool, track: media.wire.Track, loud: bool, repeat: bool, now_us: i64)
+    -> Option<std.bytes.Bytes> needs { opus.Native } fails { opus.Error } {
+    let at = s.steady.at(now_us)
+    if s.filled == 0 {
+        s.stamp = at
+        s.audible = false
+    }
+    for i in 0..pcm.len() { s.pcm[s.filled + i] = pcm[i] }
+    s.filled += pcm.len()
+    if audible { s.audible = true }
+    if s.filled < s.pcm.len() { return .None }
+    s.filled = 0
+    let head = media.wire.Header { kind: .Sound, track, seq: s.seq, time_us: s.stamp.to_u64() }
+    // Opus says with a packet of two bytes that it goes quiet.
+    let size = if s.audible { s.encoder.encode(s.pcm, mut s.packet)? } else { 0 }
+    let old: Vec<u8> = if repeat { std.mem.take(mut s.before) } else { [] }
+    s.before.clear()
+    if size > 2 {
+        s.marks = MARKS
+        s.ended = s.stamp + 20 * MS
+        if loud { head.flags = media.wire.FLAG_LOUD }
+        s.seq += 1
+        s.before = s.packet.slice(0, size)
+        return .Some(media.wire.write_sound(head, old, s.packet.view_of()[0..size]))
+    }
+    if s.marks == 0 { return .None }
+    s.marks -= 1
+    s.seq += 1
+    head.flags = media.wire.FLAG_END
+    head.time_us = s.ended.to_u64()
+    .Some(media.wire.write_sound(head, old, []))
+}
+
+/// The microphone of this client.
+linear struct Mic {
+    sender: Sender
+    gate: dsp.Gate
+    filter: Option<dsp.NoiseModel>
+    filtering: bool
+    denoiser: dsp.Denoiser
+    speaking: dsp.Speaking
+    loud: bool
+    level: f32
+}
+
+fn Mic.open() -> Mic needs { opus.Native } fails { opus.Error } {
+    Mic {
+        sender: Sender.open(1)?, gate: dsp.Gate.new(.Automatic), filter: .None, filtering: false, denoiser: dsp.Denoiser.new()
+        speaking: dsp.Speaking.new(), loud: false, level: 0.0
+    }
+}
+
+fn Mic.close(move m: Mic) needs { opus.Native } {
+    let Mic { sender, .. } = move m
+    sender.close()
+}
+
+/// Works on 10 ms in place and answers the object that is due.
+fn Mic.take(mut m: Mic, mut pcm: [f32], open: bool, track: media.wire.Track, repeat: bool, now_us: i64)
+    -> Option<std.bytes.Bytes> needs { opus.Native } fails { opus.Error } {
+    let voice: Option<f32> = .None
+    if m.filtering && m.filter is .Some(f) { voice = .Some(m.denoiser.process(f, mut pcm)) }
+    let audible = m.gate.process(mut pcm, voice)
+    m.level = if audible { dsp.rms(pcm) } else { 0.0 }
+    m.loud = m.speaking.now(if open { m.level } else { 0.0 })
+    m.sender.take(pcm, audible && open, track, m.loud, repeat, now_us)?
+}

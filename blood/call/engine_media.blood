@@ -1,0 +1,141 @@
+/// Sound and pictures of the engine, in both directions.
+namespace call
+
+/// How much a voice may be held back for its camera, and the sound of a Live for its picture.
+priv const VOICE_WAITS_MOST: i64 = 160
+priv const LIVE_WAITS_MOST: i64 = 500
+
+// ---- sound ----
+
+/// 10 ms of the microphone, one channel, just recorded. The engine works on them in place.
+pub fn Engine.mic(mut e: Engine, mut pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } requires pcm.len() == dsp.BLOCK {
+    let lane = e.sound_lane()
+    let open = !e.muted && e.rights.speak && lane.is_some()
+    let made = e.mic.take(mut pcm, open, media.wire.Track { seat: e.seat, slot: .Voice }, e.repeats, now_us)?
+    if made is .Some(object) && lane is .Some(l) { e.todo.push(.Send { lane: l, sure: false, object: object.clone() }) }
+}
+
+/// 10 ms of what a Live sounds like, left and right in turn.
+pub fn Engine.live_sound(mut e: Engine, pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } requires pcm.len() == 2 * dsp.BLOCK {
+    let lane = e.sound_lane()
+    let open = lane.is_some() && e.live is .Some(s) && s.offer.sound && (s.small || s.large)
+    let made = e.live_sound.take(pcm, open, media.wire.Track { seat: e.seat, slot: .LiveSound }, false, e.repeats, now_us)?
+    if made is .Some(object) && lane is .Some(l) { e.todo.push(.Send { lane: l, sure: false, object: object.clone() }) }
+}
+
+fn Engine.hears(mut e: Engine, h: media.wire.Header, object: [u8], now_us: i64) needs { opus.Native } fails { opus.Error } {
+    if h.track.slot.is_picture() || !(e.people.any { p => p.seat == h.track.seat }) { return }
+    if h.track.slot is .LiveSound && e.tile(h.track.seat, .Live) is .None { return }
+    if e.ear(h.track.seat, h.track.slot) is .None { e.ears.push_linear(Ear.open(h.track.seat, h.track.slot, h.seq, now_us)?) }
+    let .Some(i) = e.ear(h.track.seat, h.track.slot) else { return }
+    e.ears[i].put(h, object, now_us)
+}
+
+/// The next 10 ms for the loudspeaker, left and right in turn. It has to be called every 10 ms.
+pub fn Engine.play(mut e: Engine, mut out: [f32], now_us: i64) needs { opus.Native } requires out.len() == 2 * dsp.BLOCK {
+    for i in 0..e.ears.len() {
+        e.ears[i].play(now_us)
+        let loud = if e.deafened || !e.rights.hear { 0.0 } else { e.gain(e.ears[i].seat, e.ears[i].slot) }
+        let volume = dsp.Volume.even(loud)
+        if e.ears[i].slot is .LiveSound {
+            e.mixer.add_stereo(e.ears[i].block, e.ears[i].volume, volume)
+        } else {
+            e.mixer.add(e.ears[i].block, e.ears[i].volume, volume)
+        }
+        e.ears[i].volume = volume
+    }
+    e.mixer.finish(mut out)
+}
+
+fn Engine.gain(e: Engine, seat: u16, slot: media.wire.Slot) -> f32 {
+    if slot is .LiveSound { return 1.0 }
+    for p in e.people { if p.seat == seat { return e.gains.lookup(p.user.n) ?? 1.0 } }
+    1.0
+}
+
+/// The way of the sound that belongs to a picture, while there is any.
+fn Engine.sound_of(e: Engine, seat: u16, source: media.wire.Source, now_us: i64) -> Option<i64> {
+    let .Some(i) = e.ear(seat, if source is .Camera { .Voice } else { .LiveSound }) else { return .None }
+    if now_us > e.ears[i].sounded_at + 2_000 * MS { return .None }
+    let .Some(o) = e.ears[i].offset else { return .None }
+    .Some(o + e.out_delay + AHEAD_US)
+}
+
+/// The mixer holds sound back this long.
+priv const AHEAD_US: i64 = 5 * MS
+
+/// Holds a voice back when its pictures come later, as far as that does no harm to talking.
+fn Engine.keep_together(mut e: Engine, now_us: i64) {
+    for i in 0..e.ears.len() {
+        let live = e.ears[i].slot is .LiveSound
+        let source: media.wire.Source = if live { .Live } else { .Camera }
+        let behind: i64 = 0
+        if e.tile(e.ears[i].seat, source) is .Some(t) && e.tiles[t].delay() is .Some(d) && e.sound_of(e.ears[i].seat, source, now_us) is .Some(s) { behind = (d - s) / MS }
+        let most = if live { LIVE_WAITS_MOST } else { VOICE_WAITS_MOST }
+        let waits = e.ears[i].waits_ms
+        let now = if behind > 60 {
+            std.num.min(most, std.num.max(waits, e.ears[i].buffer.stats().target_ms) + std.num.min(behind - 40, 40))
+        } else if behind < 20 { std.num.max(waits - 2, 0) } else { waits }
+        if now == waits { continue }
+        e.ears[i].waits_ms = now
+        e.ears[i].buffer.wait_for_picture(now)
+    }
+}
+
+// ---- pictures ----
+
+/// Whether the host should code a picture for `slot` now. While the line is behind it only waits.
+pub fn Engine.wants_picture(e: Engine, slot: media.wire.Slot, now_us: i64) -> bool {
+    e.layers[place(slot)].coding.is_some() && e.main.link is .Up && !e.uplink.is_behind(now_us)
+}
+
+/// A picture that the host coded for `slot`. `taken_us` is when the camera or the screen showed it.
+pub fn Engine.picture(mut e: Engine, slot: media.wire.Slot, codec: media.wire.Codec, key: bool, taken_us: i64, data: [u8], now_us: i64) {
+    let i = place(slot)
+    if e.layers[i].coding is .None || data.is_empty() || taken_us < 0 { return }
+    if e.layers[i].needs_key && !key {
+        e.todo.push(.Key { slot })
+        return
+    }
+    e.layers[i].needs_key = false
+    let seq = e.layers[i].seq
+    e.layers[i].seq += 1
+    let h = media.wire.Header { kind: .Picture, flags: if key { media.wire.FLAG_KEY } else { 0 }, track: media.wire.Track { seat: e.seat, slot }, seq, time_us: taken_us.to_u64() }
+    let object = media.wire.write_picture(h, codec, std.num.max(now_us - taken_us, 0).to_u64(), data)
+    e.uplink.sends(slot, seq, object.len(), now_us)
+    e.todo.push(.Send { lane: .Main, sure: true, object: move object })
+}
+
+/// The decoder of a tile refused a picture. A key frame is asked for.
+pub fn Engine.broke(mut e: Engine, seat: u16, source: media.wire.Source, now_us: i64) {
+    let .Some(i) = e.tile(seat, source) else { return }
+    if e.tiles[i].broke(now_us) is .Some(h) { e.todo.push(.Send { lane: .Main, sure: true, object: h.alone() }) }
+}
+
+fn Engine.wants_key(mut e: Engine, slot: media.wire.Slot) {
+    let i = place(slot)
+    if e.layers[i].coding is .None || e.layers[i].needs_key { return }
+    e.todo.push(.Key { slot })
+}
+
+/// Gives the encoders their work: what somebody looks at, within the rate.
+fn Engine.arrange(mut e: Engine) {
+    let running = [l.slot for l in e.layers if l.coding.is_some()]
+    let plan = if e.ended { [] } else { divide(e.uplink.rate(), e.camera, e.live, running) }
+    for i in 0..e.layers.len() {
+        let slot = e.layers[i].slot
+        let new: Option<Coding> = .None
+        for p in plan { if p.0 == slot { new = .Some(p.1) } }
+        let old = e.layers[i].coding
+        if new is .Some(n) {
+            if old is .Some(o) && !o.differs(n) { continue }
+            if old is .None { e.layers[i].needs_key = true }
+            e.layers[i].coding = new
+            e.todo.push(.Code { slot, coding: n })
+        } else if old.is_some() {
+            e.layers[i].coding = .None
+            e.uplink.forget(slot)
+            e.todo.push(.Stop { slot })
+        }
+    }
+}

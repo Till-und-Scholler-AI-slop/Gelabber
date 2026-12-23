@@ -1,0 +1,130 @@
+/// The pictures this client sends: in which sizes, and how the bits are divided.
+namespace call
+
+/// A tenth of a bit for each pixel is where more bits stop to show.
+priv const PIXELS_PER_BIT: u64 = 10
+priv const CAMERA_MOST: u64 = 4_000_000
+priv const LIVE_MOST: u64 = 10_000_000
+/// With less than this a large picture looks worse than a small one.
+priv const CAMERA_LARGE_LEAST: u64 = 250_000
+priv const LIVE_LARGE_LEAST: u64 = 400_000
+/// Smaller changes of the bitrate are not worth a call to the encoder, in hundredths.
+priv const CHANGE_LEAST: u64 = 6
+
+/// What an encoder of the host has to do.
+@derive(Copy, Eq, Show)
+pub struct Coding { pub width: u32, pub height: u32, pub fps: u32, pub bits: u32 }
+
+/// One size of one source.
+@derive(Copy)
+struct Layer {
+    slot: media.wire.Slot
+    coding: Option<Coding> = .None
+    seq: u32 = 1
+    /// Until a key frame comes, its pictures are of no use to anybody.
+    needs_key: bool = true
+}
+
+/// One source and who looks at it.
+@derive(Copy)
+struct Sharing { offer: media.wire.Offer, fps: u32, small: bool = false, large: bool = false }
+
+fn layers() -> Vec<Layer> { [Layer { slot: .Camera }, Layer { slot: .CameraSmall }, Layer { slot: .Live }, Layer { slot: .LiveSmall }] }
+
+fn place(slot: media.wire.Slot) -> u64 { match slot { .Camera => 0, .CameraSmall => 1, .Live => 2, .LiveSmall => 3, .Voice | .LiveSound => 0 } }
+
+/// The small size: a camera 270 lines high, a Live 360, because it holds text. `.None` when the
+/// picture is hardly larger than that itself.
+priv fn small_size(o: media.wire.Offer, source: media.wire.Source) -> Option<(u32, u32)> {
+    let lines: u32 = if source is .Camera { 270 } else { 360 }
+    if o.height * 2 < lines * 3 { return .None }
+    let width = (o.width.to_u64() * lines.to_u64() / o.height.to_u64() / 2 * 2).to_u32()
+    .Some((std.num.max(width, 2), lines))
+}
+
+priv fn worth(width: u32, height: u32, fps: u32, most: u64) -> u64 {
+    std.num.clamp(width.to_u64() * height.to_u64() * fps.to_u64() / PIXELS_PER_BIT, RATE_LEAST, most)
+}
+
+/// A size that somebody looks at.
+@derive(Copy)
+priv struct Wanted { slot: media.wire.Slot, width: u32, height: u32, fps: u32, worth: u64, least: u64, weight: u64 }
+
+priv fn wanted(s: Sharing, source: media.wire.Source) -> Vec<Wanted> {
+    let all: Vec<Wanted> = []
+    let live = source is .Live
+    let most = if live { LIVE_MOST } else { CAMERA_MOST }
+    let tiny = small_size(s.offer, source)
+    if s.small && tiny is .Some((w, h)) {
+        all.push(Wanted { slot: source.slot(true), width: w, height: h, fps: s.fps, worth: worth(w, h, s.fps, most) / 2 * 3, least: 0, weight: 1 })
+    }
+    if s.large || (s.small && tiny is .None) {
+        let least = if live { LIVE_LARGE_LEAST } else { CAMERA_LARGE_LEAST }
+        let o = s.offer
+        all.push(Wanted { slot: source.slot(false), width: o.width, height: o.height, fps: s.fps, worth: worth(o.width, o.height, s.fps, most), least: if tiny is .None { 0 } else { least }, weight: if live { 6 } else { 3 } })
+    }
+    all
+}
+
+/// What all pictures that somebody looks at could use, in bits per second.
+fn worth_of(camera: Option<Sharing>, live: Option<Sharing>) -> u64 {
+    let sum: u64 = 0
+    if camera is .Some(s) { for w in wanted(s, .Camera) { sum += w.worth } }
+    if live is .Some(s) { for w in wanted(s, .Live) { sum += w.worth } }
+    sum
+}
+
+/// Divides `rate` among the sizes that are wanted. A large one that would get too little is left
+/// out, and its small one goes instead. `running` says which sizes run now: one that was left out
+/// has to be worth it by a margin before it comes back.
+fn divide(rate: u64, camera: Option<Sharing>, live: Option<Sharing>, running: Vec<media.wire.Slot>) -> Vec<(media.wire.Slot, Coding)> {
+    let cam = camera
+    let show = live
+    loop {
+        let all: Vec<Wanted> = []
+        if cam is .Some(s) { for w in wanted(s, .Camera) { all.push(w) } }
+        if show is .Some(s) { for w in wanted(s, .Live) { all.push(w) } }
+        let bits = share_out(rate, all)
+        let dropped = false
+        for i in 0..all.len() {
+            let least = if running.contains(all[i].slot) { all[i].least } else { all[i].least * 13 / 10 }
+            if bits[i] >= least { continue }
+            dropped = true
+            if all[i].slot is .Camera { cam = without_large(cam) } else { show = without_large(show) }
+            break
+        }
+        if dropped { continue }
+        return [(all[i].slot, Coding { width: all[i].width, height: all[i].height, fps: all[i].fps, bits: bits[i].to_u32() }) for i in 0..all.len()]
+    }
+}
+
+priv fn without_large(s: Option<Sharing>) -> Option<Sharing> {
+    let .Some(x) = s else { return .None }
+    .Some(Sharing { small: true, large: false, ..x })
+}
+
+/// Everybody gets its share by weight, and nobody more than it is worth.
+priv fn share_out(rate: u64, all: Vec<Wanted>) -> Vec<u64> {
+    let bits: Vec<u64> = Vec.filled(all.len(), 0)
+    let rest = rate
+    for _ in 0..all.len() {
+        let weight: u64 = 0
+        for i in 0..all.len() { if bits[i] < all[i].worth { weight += all[i].weight } }
+        if weight == 0 || rest < 1_000 { break }
+        let part = rest
+        for i in 0..all.len() {
+            if bits[i] >= all[i].worth { continue }
+            let more = std.num.min(part * all[i].weight / weight, all[i].worth - bits[i])
+            bits[i] += more
+            rest -= more
+        }
+    }
+    for i in 0..all.len() { bits[i] = std.num.max(bits[i], 30_000) }
+    bits
+}
+
+/// Whether an encoder has to hear about the difference.
+fn Coding.differs(a: Coding, b: Coding) -> bool {
+    let near = std.num.max(a.bits, b.bits) - std.num.min(a.bits, b.bits)
+    a.width != b.width || a.height != b.height || a.fps != b.fps || near.to_u64() * 100 > a.bits.to_u64() * CHANGE_LEAST
+}
