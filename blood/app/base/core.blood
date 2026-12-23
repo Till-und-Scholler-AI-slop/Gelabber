@@ -74,6 +74,7 @@ pub struct Core {
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
+    priv confirmed: Vec<model.Confirmed> = []
     histories: Map<model.Id<model.Room>, History> = Map.new()
 
     server: Option<model.Id<model.Server>> = .None
@@ -277,6 +278,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
+    c.confirmed = s.servers.confirmed.clone()
     c.realms = Map.new()
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }
@@ -317,6 +319,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if c.server == .Some(id) { c.leave_place() }
         }
         .Server(.Room(r)) => c.put_room(r)
+        .Server(.Confirmed(x)) => c.keep_confirmed(x)
         .Server(.RoomGone(id)) => {
             c.rooms.retain { r => r.id != id }
             let _ = c.histories.remove(id)

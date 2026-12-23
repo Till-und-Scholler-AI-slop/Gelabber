@@ -1,0 +1,146 @@
+/// The fake server's side of servers and channels.
+namespace app.fake
+
+fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Create { name, layout, .. } => {
+            model.check_line(.Name, name, model.SERVER_NAME_MOST)?
+            let id = f.add_server(name.trim(), [me])
+            let made: Vec<model.Id<model.Room>> = []
+            for r in (layout.clone() ?? model.Layout.usual()).rooms {
+                let room = model.Room {
+                    id: model.Id<model.Room> { n: f.id() }, kind: r.kind, name: r.name.clone(), server: .Some(id), place: made.len().to_i64() + 1
+                    parent: match r.parent { .Some(p) => .Some(made[p]), .None => .None }, topic: r.topic.clone(), warning: r.warning, starter: r.starter, gallery: r.gallery
+                }
+                made.push(room.id)
+                f.rooms.push(room)
+            }
+            f.tell_joined(f.servers.len() - 1)
+            .Server(.Created(id))
+        }
+        .Change { server, changes } => {
+            let s = f.owned(me, server)?
+            for x in changes {
+                match x {
+                    .Name(name) => s.name = name.trim().clone()
+                    .About(about) => s.about = about.trim().clone()
+                    .Welcome(text) => s.welcome = text.trim().clone()
+                    .Accent(colour) => s.accent = colour
+                    .Adult(adult) => s.adult = adult
+                    .Greet(room) => s.greet = room
+                }
+            }
+            f.keep_server(s)
+            .Done
+        }
+        .Transfer { server, to } => {
+            let s = f.owned(me, server)?
+            f.keep_server(model.Server { owner: to, ..s })
+            .Done
+        }
+        .Delete { server } => {
+            let _ = f.owned(me, server)?
+            for i in 0..f.servers.len() { if f.servers[i].id == server { f.members[i].members = [] } }
+            f.tell(.Server(.Left(server)))
+            .Done
+        }
+        .Leave { server } => {
+            for i in 0..f.servers.len() {
+                if f.servers[i].id != server { continue }
+                if f.servers[i].owner == me { fail .Denied(.TheOwner) }
+                let rest: Vec<model.Member> = []
+                for m in f.members[i].members { if m.user != me { rest.push(m.clone()) } }
+                f.members[i].members = move rest
+                f.tell(.Server(.Left(server)))
+                return .Done
+            }
+            fail .Missing
+        }
+        .AddRoom { server, kind, name, parent, gallery, changes, .. } => {
+            let _ = f.owned(me, server)?
+            let r = model.Room { id: model.Id<model.Room> { n: f.id() }, kind, name: model.Room.clean_name(kind, name)?, server: .Some(server), parent, gallery, place: f.next }
+            changed(mut r, changes)?
+            f.rooms.push(r.clone())
+            f.tell(.Server(.Room(r.clone())))
+            .Server(.Added(r.id))
+        }
+        .ChangeRoom { room, changes } => {
+            let r = f.managed(me, room)?
+            changed(mut r, changes)?
+            f.keep_room(r)
+            .Done
+        }
+        .MoveRoom { room, parent, before } => {
+            let r = model.Room { parent, ..f.managed(me, room)? }
+            let row: Vec<model.Room> = []
+            let others = f.rooms.clone()
+            others.sort_by { a, b => a.place.cmp(b.place) }
+            for x in others {
+                if x.server != r.server || x.id == r.id || (x.kind == .Category) != (r.kind == .Category) || x.parent != parent { continue }
+                if before == .Some(x.id) { row.push(r.clone()) }
+                row.push(x.clone())
+            }
+            if before is .None { row.push(r) }
+            for i in 0..row.len() { f.keep_room(model.Room { place: i.to_i64() + 1, ..row[i].clone() }) }
+            .Done
+        }
+        .DeleteRoom { room } => {
+            let _ = f.managed(me, room)?
+            let rest: Vec<model.Room> = []
+            for r in f.rooms { if r.id != room { rest.push(r.clone()) } }
+            f.rooms = move rest
+            for r in f.rooms.clone() { if r.parent == .Some(room) { f.keep_room(model.Room { parent: .None, ..r.clone() }) } }
+            f.tell(.Server(.RoomGone(room)))
+            .Done
+        }
+        .Confirm { server, room, warning } => {
+            let x = model.Confirmed { server, room, warning }
+            f.confirmed.push(x.clone())
+            f.tell(.Server(.Confirmed(x)))
+            .Done
+        }
+    }
+}
+
+fn Fake.owned(f: Fake, me: model.Id<model.User>, server: model.Id<model.Server>) -> model.Server fails { model.Refusal } {
+    for s in f.servers {
+        if s.id != server { continue }
+        if s.owner != me { fail .Denied(.Lacks(.ManageServer)) }
+        return s.clone()
+    }
+    fail .Missing
+}
+
+fn Fake.managed(f: Fake, me: model.Id<model.User>, room: model.Id<model.Room>) -> model.Room fails { model.Refusal } {
+    for r in f.rooms {
+        if r.id != room { continue }
+        if r.server is .Some(s) { let _ = f.owned(me, s)? }
+        return r.clone()
+    }
+    fail .Missing
+}
+
+pub fn Fake.keep_server(mut f: Fake, s: model.Server) {
+    for i in 0..f.servers.len() { if f.servers[i].id == s.id { f.servers[i] = s.clone() } }
+    f.tell(.Server(.Changed(s.clone())))
+}
+
+pub fn Fake.keep_room(mut f: Fake, r: model.Room) {
+    for i in 0..f.rooms.len() { if f.rooms[i].id == r.id { f.rooms[i] = r.clone() } }
+    f.tell(.Server(.Room(r.clone())))
+}
+
+priv fn changed(mut r: model.Room, changes: Vec<model.Room.Change>) fails { model.Refusal } {
+    for x in changes {
+        match x {
+            .Name(name) => {
+                r.name = model.Room.clean_name(r.kind, name)?
+                r.starter = .None
+            }
+            .Topic(topic) => r.topic = topic.trim().clone()
+            .Warning(warning) => r.warning = warning
+            .SeenBy(list) => r.seen_by = list.clone()
+            .UsedBy(list) => r.used_by = list.clone()
+        }
+    }
+}

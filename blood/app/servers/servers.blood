@@ -111,7 +111,7 @@ fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Ref
     match s.form {
         .NewServer | .None | .Join | .Invite | .Leave => {
             model.check_line(.Name, s.name, model.SERVER_NAME_MOST)?
-            .Create { key: s.key.clone(), name: s.name.trim().clone(), language: c.language }
+            .Create { key: s.key.clone(), name: s.name.trim().clone(), layout: .Some(lang.layouts.layout(c.language, .Empty)) }
         }
         .NewRoom { kind } => {
             let name = model.Room.clean_name(kind, s.name)?
