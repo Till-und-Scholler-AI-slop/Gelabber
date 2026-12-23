@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ThemeDocument } from "./model.ts";
+import { themeVariables, type ThemeDocument } from "./model.ts";
+import { accentShown } from "./serverAccent.ts";
 import {
   chooseTheme,
   ownThemeId,
@@ -106,6 +107,41 @@ describe("applied theme", () => {
     expect(() => applyDefinition(custom)).not.toThrow();
   });
 
+  it("draws a server's accent over the theme, and remembers the theme (GEL-232)", () => {
+    const { properties } = page();
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+    const own = builtinTheme("nord");
+    applyDefinition(own, false, { accent: "#3aa89f" });
+    const changed = Object.entries(themeVariables(own))
+      .filter(([name, value]) => properties.get(name) !== value)
+      .map(([name]) => name);
+    expect(properties.get("--lr-accent")).toBe("#3aa89f");
+    // What follows the accent, and no surface or text.
+    expect(changed.sort()).toEqual([
+      "--lr-accent",
+      "--lr-accent-text",
+      "--lr-field-border-focus",
+      "--lr-focus",
+      "--lr-selected",
+    ]);
+    const paint: unknown = JSON.parse(stored.get("gelabber.theme.paint")!);
+    expect(paint).toEqual({ theme: own, system: false });
+    applyDefinition(own);
+    expect(properties.get("--lr-accent")).toBe(own.colors.accent);
+  });
+
+  it("shows no server's accent once switched off, nor over a theme tried on", () => {
+    const on = { useServerAccents: true };
+    expect(accentShown(on, "#3aa89f", null)).toBe("#3aa89f");
+    expect(accentShown(on, "#3aa89f", "nord")).toBeNull();
+    expect(accentShown({ useServerAccents: false }, "#3aa89f", null)).toBe(
+      null,
+    );
+  });
+
   it("keeps the sidebar colours of a theme to the sidebars", () => {
     // The stylesheet API is a browser's; here only what goes into it counts.
     expect(sidebarCss(builtinTheme("light"))).toBe("");
@@ -127,6 +163,7 @@ describe("the theme this device shows", () => {
     revision: 1,
     active: "system",
     system: { light: "rose-pine", dark: "nord" },
+    useServerAccents: true,
     customThemes: [],
   };
 

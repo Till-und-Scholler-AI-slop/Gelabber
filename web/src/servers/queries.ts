@@ -435,6 +435,7 @@ function toListItem(detail: ServerDetail): Server {
     rail_folder,
     adult,
     adult_notice,
+    accent,
   } = detail;
   return {
     id,
@@ -463,6 +464,7 @@ function toListItem(detail: ServerDetail): Server {
     rail_folder,
     adult,
     adult_notice,
+    accent,
   };
 }
 
@@ -912,6 +914,7 @@ export function useUpdateServer(serverId: string) {
         if (patch.join_message_required !== undefined)
           next.join_message_required = patch.join_message_required;
         if (patch.adult !== undefined) next.adult = patch.adult;
+        if (patch.accent !== undefined) next.accent = patch.accent || null;
         if (patch.member_permissions !== undefined) {
           next.member_permissions = patch.member_permissions;
           if (server.role === "member")

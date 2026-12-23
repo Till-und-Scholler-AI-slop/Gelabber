@@ -12,6 +12,7 @@ import {
   chatPalette,
   themeVariables,
   toHsl,
+  withAccent,
   withSidebarColors,
 } from "./model.ts";
 const parse = (v: unknown) => parseThemeDocument(v, BUILTIN_THEMES);
@@ -115,6 +116,7 @@ describe("theme catalogue and files", () => {
       ...old,
       version: 2,
       system: { light: "light", dark: "dark" },
+      useServerAccents: true,
     });
     expect(parse({ ...old, system: { light: "light", dark: "dark" } })).toBe(
       null,
@@ -127,6 +129,7 @@ describe("theme catalogue and files", () => {
       revision: 1,
       active: "system",
       system: { light: custom.id, dark: "nord" },
+      useServerAccents: true,
       customThemes: [custom],
     };
     expect(parse(doc)?.system).toEqual({ light: custom.id, dark: "nord" });
@@ -139,6 +142,28 @@ describe("theme catalogue and files", () => {
       { light: "light" },
     ])
       expect(parse({ ...doc, system }), JSON.stringify(system)).toBeNull();
+  });
+  it("makes a server's accent readable in every preset", () => {
+    for (const theme of BUILTIN_THEMES)
+      for (let red = 0; red < 256; red += 15) {
+        const hex = red.toString(16).padStart(2, "0");
+        const shown = withAccent(theme, `#${hex}7777`);
+        const variables = themeVariables(shown);
+        const { accent } = shown.colors;
+        expect(
+          contrast(variables["--lr-accent-ink"], accent),
+          `${theme.id} ${hex}`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrast(variables["--lr-accent-text"], theme.colors.background),
+          `${theme.id} ${hex}`,
+        ).toBeGreaterThanOrEqual(4.5);
+        // What "Improve contrast" makes of the same accent.
+        const edited = { ...theme.colors, accent: `#${hex}7777` };
+        expect(fixContrast({ ...theme, colors: edited }).colors.accent).toBe(
+          accent,
+        );
+      }
   });
   it("takes sidebar colours in version 2 only, and only as a pair", () => {
     const half = { ...sidebars.colors, sidebarMuted: undefined };

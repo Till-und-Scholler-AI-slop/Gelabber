@@ -52,6 +52,7 @@ import {
   galleryPreview,
   previewTheme,
 } from "./preview.ts";
+import { ColorField } from "./ColorField.tsx";
 import { ThemePreview } from "./ThemePreview.tsx";
 import "./themes.css";
 
@@ -81,50 +82,6 @@ function exportTheme(theme: ThemeDefinition) {
   link.download = `${theme.name.replace(/[^\p{L}\p{N}-]+/gu, "-")}.gelabber-theme.json`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function ColorField({
-  name,
-  value,
-  onChange,
-}: {
-  name: string;
-  value: string;
-  onChange: (color: string) => void;
-}) {
-  const [editing, setEditing] = useState<string | null>(null);
-  const t = useT(themes);
-  return (
-    <label className="theme-color-field">
-      <span>{name}</span>
-      <div>
-        <input
-          type="color"
-          className="ui-color"
-          aria-label={t("color.pickLabel", { name })}
-          value={value}
-          onChange={(e) => {
-            setEditing(null);
-            onChange(e.target.value);
-          }}
-        />
-        <Input
-          aria-label={t("color.hexLabel", { name })}
-          value={editing ?? value}
-          pattern="#[0-9a-fA-F]{6}"
-          required
-          maxLength={7}
-          onChange={(e) => {
-            setEditing(e.target.value);
-            if (/^#[0-9a-fA-F]{6}$/.test(e.target.value))
-              onChange(e.target.value);
-          }}
-          onFocus={(e) => e.target.select()}
-          onBlur={() => setEditing(null)}
-        />
-      </div>
-    </label>
-  );
 }
 
 export function ThemesPanel() {
@@ -240,6 +197,14 @@ export function ThemesPanel() {
         : { tone: "error", message: tc("notSaved") },
     );
   };
+  const chooseServerAccents = async (on: boolean) => {
+    if (state.status === "saving") return;
+    setNotice(
+      (await changeTheme({ kind: "serverAccents", on }))
+        ? { tone: "success", message: tc("saved") }
+        : { tone: "error", message: tc("notSaved") },
+    );
+  };
   const colorField = (
     key: (typeof COLOR_KEYS | typeof SIDEBAR_COLOR_KEYS)[number],
   ) => {
@@ -351,6 +316,14 @@ export function ThemesPanel() {
           setPicked(null);
           setNotice(null);
         }}
+      />
+      <Switch
+        className="themes-device"
+        label={t("serverAccents.label")}
+        description={t("serverAccents.hint")}
+        checked={state.doc.useServerAccents}
+        disabled={blocked && state.status !== "saving"}
+        onChange={(event) => void chooseServerAccents(event.target.checked)}
       />
       <InlineStatus className="themes-notice" status={notice} />
       <ChipGroup

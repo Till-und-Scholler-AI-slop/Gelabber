@@ -155,6 +155,7 @@ function answer(path) {
       revision: 1,
       active: "dark",
       system: { light: "light", dark: "dark" },
+      useServerAccents: true,
       customThemes: [],
     };
   if (path.endsWith("/messages")) return { messages: [], has_more: false };

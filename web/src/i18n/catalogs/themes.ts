@@ -47,6 +47,9 @@ export const themes = defineCatalog(
     "device.off": "Dieses Gerät zeigt das Theme deines Kontos.",
     "device.on":
       "Was du hier wählst, gilt nur auf diesem Gerät. Dein Konto behält „{name}“.",
+    "serverAccents.label": "Akzentfarben von Servern verwenden",
+    "serverAccents.hint":
+      "Hat ein Server eine eigene Akzentfarbe, ersetzt sie dort die deines Themes.",
 
     "action.copy": "Als eigenes Theme kopieren",
     "action.import": "Importieren",
@@ -171,6 +174,9 @@ export const themes = defineCatalog(
     "device.off": "This device shows your account’s theme.",
     "device.on":
       "What you pick here applies to this device only. Your account keeps “{name}”.",
+    "serverAccents.label": "Use server accent colours",
+    "serverAccents.hint":
+      "If a server has its own accent colour, it replaces the one of your theme there.",
 
     "action.copy": "Copy as custom theme",
     "action.import": "Import",

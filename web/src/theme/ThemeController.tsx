@@ -17,6 +17,7 @@ import {
   useDeviceTheme,
 } from "./device.ts";
 import { displayedThemeId, useThemePreview } from "./preview.ts";
+import { accentShown, useServerAccent } from "./serverAccent.ts";
 
 export function ThemeController() {
   const sessionStatus = useSession((s) => s.status);
@@ -25,6 +26,11 @@ export function ThemeController() {
   const doc = useAccountThemes((s) => s.doc);
   const device = useDeviceTheme((s) => s.id);
   const preview = useThemePreview((s) => s.id);
+  const accent = accentShown(
+    doc,
+    useServerAccent((s) => s.accent),
+    preview,
+  );
   const reduced = useReducedMotion();
   // The theme last put on the page: another one crossfades in.
   const appliedId = useRef<string | null>(null);
@@ -67,6 +73,7 @@ export function ThemeController() {
       const put = () =>
         applyDefinition(theme, shown === "system" && systemThemes(doc), {
           remember: preview === null,
+          accent,
         });
       // A different theme (picked, tried on, the system's turn) crossfades
       // the page where the browser can; the first paint and edits to the
@@ -85,6 +92,6 @@ export function ThemeController() {
     const onSystem = () => apply(true);
     media.addEventListener("change", onSystem);
     return () => media.removeEventListener("change", onSystem);
-  }, [doc, device, preview, owner, user, sessionStatus, reduced]);
+  }, [doc, device, preview, accent, owner, user, sessionStatus, reduced]);
   return null;
 }

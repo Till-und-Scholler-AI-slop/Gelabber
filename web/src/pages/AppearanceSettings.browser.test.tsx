@@ -22,6 +22,7 @@ vi.mock("../theme/account.ts", () => ({
       revision: 1,
       active: "dark",
       system: { light: "light", dark: "dark" },
+      useServerAccents: true,
       customThemes: [],
     },
     pending: null,

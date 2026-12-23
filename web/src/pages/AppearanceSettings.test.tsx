@@ -16,6 +16,7 @@ const fixture = vi.hoisted(() => ({
       revision: 1,
       active: "dark",
       system: { light: "light", dark: "dark" },
+      useServerAccents: true,
       customThemes: [] as { id: string; name: string }[],
     },
     pending: { kind: "apply", id: "light" } as unknown,

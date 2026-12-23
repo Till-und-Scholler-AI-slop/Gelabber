@@ -23,6 +23,7 @@ type Operation =
   /** `keepActive`: only stored, while this device shows a theme of its own. */
   | { kind: "save"; theme: ThemeDefinition; keepActive?: boolean }
   | { kind: "system"; system: SystemPair }
+  | { kind: "serverAccents"; on: boolean }
   | { kind: "delete"; id: string };
 type State = {
   owner: string | null;
@@ -38,6 +39,7 @@ const initial = (): ThemeDocument => ({
   revision: 0,
   active: loadThemePreference(),
   system: DEFAULT_SYSTEM,
+  useServerAccents: true,
   customThemes: [],
 });
 export const useAccountThemes = create<State>(() => ({
@@ -61,6 +63,7 @@ function validOperation(v: unknown): v is Operation {
     return "theme" in v && isTheme(v.theme) && isCustomId(v.theme.id);
   // Its ids are checked against the document it is applied to.
   if (v.kind === "system") return "system" in v && !!v.system;
+  if (v.kind === "serverAccents") return "on" in v && typeof v.on === "boolean";
   return (
     (v.kind === "apply" || v.kind === "delete") &&
     "id" in v &&
@@ -145,6 +148,7 @@ function applyOperation(doc: ThemeDocument, op: Operation): ThemeDocument {
     next.customThemes = next.customThemes.filter((t) => t.id !== op.id);
     if (next.active === op.id) next.active = "dark";
   } else if (op.kind === "system") next.system = op.system;
+  else if (op.kind === "serverAccents") next.useServerAccents = op.on;
   else next = { ...next, active: op.id };
   if (op.kind === "save" || op.kind === "delete") {
     // A theme "System" shows is gone, or changed its mode.

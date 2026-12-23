@@ -3,6 +3,7 @@ import {
   chatPalette,
   sidebarPalette,
   themeVariables,
+  withAccent,
   type ThemeDefinition,
   type ThemeMode,
 } from "./model.ts";
@@ -135,14 +136,19 @@ function applySidebars(theme: ThemeDefinition): void {
  * Shared by the app and startup paint cache; only validated theme tokens
  * enter CSS. A theme tried on in the gallery passes `remember: false`, so a
  * reload never opens with it. `system`: both themes of "System" while it is
- * chosen, so the next first paint can follow the device.
+ * chosen, so the next first paint can follow the device. `accent`: that of
+ * the open server, drawn in place of the theme's own and never remembered.
  */
 export function applyDefinition(
-  theme: ThemeDefinition,
+  own: ThemeDefinition,
   system: Record<ThemeMode, ThemeDefinition> | false = false,
-  { remember = true }: { remember?: boolean } = {},
+  {
+    remember = true,
+    accent = null,
+  }: { remember?: boolean; accent?: string | null } = {},
 ): void {
   if (typeof document === "undefined") return;
+  const theme = accent === null ? own : withAccent(own, accent);
   const root = document.documentElement;
   root.classList.toggle("dark", theme.mode === "dark");
   root.dataset.theme = theme.id;
@@ -160,7 +166,7 @@ export function applyDefinition(
   try {
     localStorage.setItem(
       "gelabber.theme.paint",
-      JSON.stringify({ theme, system }),
+      JSON.stringify({ theme: own, system }),
     );
   } catch {
     /* Optional first-paint cache. */

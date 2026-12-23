@@ -114,6 +114,9 @@ export type Server = {
   /** The caller has not confirmed that yet. Absent likewise (remove in
    * v0.33). */
   adult_notice?: boolean;
+  /** The accent colour the server suggests (GEL-232), `#rrggbb`, `null` for
+   * none. Absent from a v0.31 server, which takes none (remove in v0.33). */
+  accent?: string | null;
   /** The server has a whiteboard (GEL-284). Absent from a v0.31 server, which
    * has none (remove in v0.33). */
   whiteboard?: boolean;
@@ -514,6 +517,8 @@ export type UpdateServerInput = {
   rules_required?: boolean;
   /** Turned on, it takes the server out of the directory (GEL-264). */
   adult?: boolean;
+  /** `#rrggbb`, empty for none (GEL-232). */
+  accent?: string;
 };
 
 export type CreateInviteInput = {
