@@ -1,5 +1,5 @@
 /// RFC 9114 & RFC 9204 protocol state machine, framing edge cases, and malformed-input tests.
-namespace http.h3
+namespace h3
 
 priv fn mk_sid(raw: u64) -> quic.StreamId fails { Error } {
     quic.StreamId.from_raw(raw) catch { e => fail map_quic_err(e) }

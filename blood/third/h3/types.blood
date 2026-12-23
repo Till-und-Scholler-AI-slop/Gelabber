@@ -1,6 +1,6 @@
 /// Public HTTP/3 (RFC 9114), QPACK (RFC 9204), and HTTP/3 Datagram (RFC 9297) types,
 /// wire constants, error codes, configuration, and events for `pkg/http/h3`.
-namespace http.h3
+namespace h3
 
 /// HTTP/3 ALPN protocol identifier (RFC 9114 §3.1).
 pub const ALPN: str = "h3"

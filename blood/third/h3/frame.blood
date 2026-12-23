@@ -1,7 +1,7 @@
 /// RFC 9114 §7 HTTP/3 wire frame and RFC 9297 HTTP/3 datagram codecs (pure, no capabilities).
 ///
 /// Reuses `quic.encode_varint`, `quic.decode_varint`, and `quic.varint_len` directly.
-namespace http.h3
+namespace h3
 
 /// Decoded HTTP/3 frame header (`Type` varint + `Length` varint).
 @derive(Copy, Eq, Show)

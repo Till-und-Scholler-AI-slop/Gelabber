@@ -3,7 +3,7 @@
 /// Owns no sockets or clocks: drive packets with `read_packet` / `write_packet`,
 /// advance timers with `next_expiry_ns` / `handle_expiry`, and
 /// exchange HTTP/3 requests, streaming bodies, trailers, and RFC 9297 datagrams.
-namespace http.h3
+namespace h3
 
 priv const RX_FIRST_CHUNK_BYTES: u64 = 4_096u64
 priv const RX_CHUNK_BYTES: u64 = 65_536u64
