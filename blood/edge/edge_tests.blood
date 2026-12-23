@@ -74,6 +74,12 @@ priv fn found(mut e: Edge, mut p: edge.client.Person) -> (model.Id<model.Server>
     (server, model.Id<model.Room> { n: 0 })
 }
 
+/// The code of a link into the server.
+priv fn invite(mut e: Edge, mut p: edge.client.Person, server: model.Id<model.Server>) -> str needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    let made = done(mut e, mut p, .Invite(.Make { key: "invite", server, terms: model.Invite.Terms {} }))?
+    match made { .Invite(.Made { invite, .. }) => invite.code.clone(), _ => "" }
+}
+
 priv fn send(key: str, room: model.Id<model.Room>, text: str) -> model.Command { .Message(.Send { key: key.clone(), room, text: text.clone() }) }
 
 /// What the room holds, from old to new.
@@ -118,7 +124,7 @@ test "two people write over a network that breaks, and both see every message on
             let rafi = edge.client.Person.new(PORT, register(mut e, "rafi")?)
             defer rafi.close()
             let (server, room) = found(mut e, mut till)?
-            let _ = done(mut e, mut rafi, .Server(.Join { server }))?
+            let _ = done(mut e, mut rafi, .Invite(.Take { code: invite(mut e, mut till, server)? }))?
             settle_down(mut e, mut till)?
 
             bad_network(150)

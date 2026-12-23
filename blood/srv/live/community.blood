@@ -85,6 +85,13 @@ pub fn World.put_member(mut w: World, server: model.Id<model.Server>, user: mode
     note_member(mut w, Member { server, user, joined_ms: now_ms })
 }
 
+pub fn World.drop_member(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM members WHERE server = $server AND user = $user".exec()?
+    w.touched = true
+    let .Some(i) = w.servers.index_of_opt(server) else { return }
+    w.servers.with_value_mut(i, { mut c => { let _ = c.members.shift_remove(user) } })
+}
+
 /// The rooms of a server, in the order of their place.
 pub fn World.rooms_of(w: World, server: model.Id<model.Server>) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
