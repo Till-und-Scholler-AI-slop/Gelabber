@@ -10,6 +10,7 @@
 
 static gab_table frames = GAB_TABLE_INIT(3), encoders = GAB_TABLE_INIT(4), decoders = GAB_TABLE_INIT(5);
 static uint64_t now_us(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000; }
+uint64_t gab_clock_us(void) { return now_us(); }
 
 /* ---- frames ---- */
 uint32_t gab_frame_wrap(CVPixelBufferRef pb) {

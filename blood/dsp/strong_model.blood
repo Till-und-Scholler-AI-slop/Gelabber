@@ -1,0 +1,352 @@
+/// The three networks of DeepFilterNet3, one step of 10 ms at a time. Rows are channels, columns are
+/// frequencies, and every length is a multiple of four.
+namespace dsp
+
+priv const NUMBERS: u64 = 2_134_384
+const CH: u64 = 64
+priv const WIDE: u64 = 256
+priv const EMB: u64 = 512
+const ERBS: u64 = 32
+/// The lowest bins, up to 4.8 kHz, are filtered over time as well.
+const LOW: u64 = 96
+/// Steps such a filter looks at.
+const TAPS: u64 = 5
+
+/// A convolution over three frequencies, each channel for itself, and then one that mixes them.
+priv struct Pair { own: Vec<f32>, mix: Vec<f32>, bias: Vec<f32> }
+/// A factor and an offset for each channel.
+priv struct Scale { by: Vec<f32>, bias: Vec<f32> }
+priv struct Gru { input: Vec<f32>, state: Vec<f32>, input_bias: Vec<f32>, state_bias: Vec<f32> }
+
+pub struct StrongModel {
+    erb: Vec<f32>
+    erb_bias: Vec<f32>
+    erb1: Pair
+    erb2: Pair
+    erb3: Pair
+    low: Pair
+    low1: Pair
+    low_in: Vec<f32>
+    enc_in: Vec<f32>
+    enc: Gru
+    enc_out: Vec<f32>
+    snr: Vec<f32>
+    snr_bias: f32
+    mask_in: Vec<f32>
+    mask1: Gru
+    mask2: Gru
+    mask_out: Vec<f32>
+    skip3: Scale
+    up3: Pair
+    skip2: Scale
+    up2: Pair
+    skip1: Scale
+    up1: Pair
+    skip0: Scale
+    last: Vec<f32>
+    last_bias: f32
+    taps_in: Vec<f32>
+    taps1: Gru
+    taps2: Gru
+    taps_skip: Vec<f32>
+    path: Vec<f32>
+    path_mix: Vec<f32>
+    path_bias: Vec<f32>
+    taps_out: Vec<f32>
+}
+
+priv struct Reader { file: Vec<u8>, at: u64 }
+
+priv fn Reader.next(mut r: Reader, n: u64) -> Vec<f32> {
+    let from = r.at
+    r.at += 2 * n
+    [half_float(r.file[from + 2 * i].to_u32() | (r.file[from + 2 * i + 1].to_u32() << 8)) for i in 0..n]
+}
+
+/// A number of 16 bits: sign, 5 bits of exponent, 10 of fraction.
+priv fn half_float(h: u32) -> f32 {
+    let size = h & 0x7fff
+    // Tiny ones have no hidden bit; 2^-24 is their unit.
+    let x = if size < 0x400 { size.to_f32() * 0.000000059604645 } else { std.f32.from_bits((size << 13) + (112 << 23)) }
+    if h >= 0x8000 { -x } else { x }
+}
+
+priv fn Reader.pair(mut r: Reader, own: u64) -> Pair {
+    let a = r.next(own)
+    let b = r.next(CH * CH)
+    Pair { own: a, mix: b, bias: r.next(CH) }
+}
+
+priv fn Reader.scale(mut r: Reader) -> Scale {
+    let by = r.next(CH)
+    Scale { by, bias: r.next(CH) }
+}
+
+priv fn Reader.gru(mut r: Reader) -> Gru {
+    let input = r.next(3 * WIDE * WIDE)
+    let state = r.next(3 * WIDE * WIDE)
+    let input_bias = r.next(3 * WIDE)
+    Gru { input, state, input_bias, state_bias: r.next(3 * WIDE) }
+}
+
+/// Reads what tools/strong-weights.py wrote. Whether it is the right file says its SHA-256.
+pub fn StrongModel.parse(move file: Vec<u8>) -> StrongModel fails { std.Malformed } {
+    if file.len() != 2 * NUMBERS { fail std.Malformed { at: file.len() } }
+    let r = Reader { file: move file, at: 0 }
+    let erb = r.next(9 * CH)
+    let erb_bias = r.next(CH)
+    let erb1 = r.pair(3 * CH)
+    let erb2 = r.pair(3 * CH)
+    let erb3 = r.pair(3 * CH)
+    let low = r.pair(9 * CH)
+    let low1 = r.pair(3 * CH)
+    let low_in = r.next(32 * 96 * 16)
+    let enc_in = r.next(16 * 32 * 16)
+    let enc = r.gru()
+    let enc_out = r.next(16 * 16 * 32)
+    let snr = r.next(EMB)
+    let snr_bias = r.next(1)[0]
+    let mask_in = r.next(16 * 32 * 16)
+    let mask1 = r.gru()
+    let mask2 = r.gru()
+    let mask_out = r.next(16 * 16 * 32)
+    let skip3 = r.scale()
+    let up3 = r.pair(3 * CH)
+    let skip2 = r.scale()
+    let up2 = r.pair(3 * CH)
+    let skip1 = r.scale()
+    let up1 = r.pair(3 * CH)
+    let skip0 = r.scale()
+    let last = r.next(3 * CH)
+    let last_bias = r.next(1)[0]
+    let taps_in = r.next(8 * 64 * 32)
+    let taps1 = r.gru()
+    let taps2 = r.gru()
+    let taps_skip = r.next(16 * 32 * 16)
+    let path = r.next(10 * 32 * TAPS)
+    let path_mix = r.next(100)
+    let path_bias = r.next(10)
+    let taps_out = r.next(16 * 16 * 60)
+    StrongModel {
+        erb, erb_bias, erb1, erb2, erb3, low, low1, low_in, enc_in, enc, enc_out, snr, snr_bias, mask_in, mask1, mask2, mask_out, skip3, up3, skip2, up2, skip1, up1, skip0
+        last, last_bias, taps_in, taps1, taps2, taps_skip, path, path_mix, path_bias, taps_out
+    }
+}
+
+/// What the networks remember from step to step, and room to work in.
+pub struct StrongMemory {
+    /// The features of the last three steps, the newest last.
+    erb: Vec<f32>
+    low: Vec<f32>
+    /// The first layer of the last five steps.
+    before: Vec<f32>
+    enc: Vec<f32>
+    mask1: Vec<f32>
+    mask2: Vec<f32>
+    taps1: Vec<f32>
+    taps2: Vec<f32>
+    e0: Vec<f32>
+    e1: Vec<f32>
+    e2: Vec<f32>
+    e3: Vec<f32>
+    c0: Vec<f32>
+    c1: Vec<f32>
+    emb: Vec<f32>
+    a: Vec<f32>
+    b: Vec<f32>
+    zrh: Vec<f32>
+    rec: Vec<f32>
+}
+
+fn StrongMemory.new() -> StrongMemory {
+    StrongMemory {
+        erb: Vec.filled(3 * ERBS, 0.0), low: Vec.filled(6 * LOW, 0.0), before: Vec.filled(TAPS * CH * LOW, 0.0), enc: Vec.filled(WIDE, 0.0)
+        mask1: Vec.filled(WIDE, 0.0), mask2: Vec.filled(WIDE, 0.0), taps1: Vec.filled(WIDE, 0.0), taps2: Vec.filled(WIDE, 0.0)
+        e0: Vec.filled(CH * 32, 0.0), e1: Vec.filled(CH * 16, 0.0), e2: Vec.filled(CH * 8, 0.0), e3: Vec.filled(CH * 8, 0.0)
+        c0: Vec.filled(CH * LOW, 0.0), c1: Vec.filled(CH * LOW / 2, 0.0), emb: Vec.filled(EMB, 0.0)
+        a: Vec.filled(CH * LOW, 0.0), b: Vec.filled(CH * LOW, 0.0), zrh: Vec.filled(3 * WIDE, 0.0), rec: Vec.filled(3 * WIDE, 0.0)
+    }
+}
+
+/// `y += k * x` for the `n` numbers from `to` and `from` on.
+@inline(always)
+priv fn add_scaled(mut y: [f32], to: u64, x: [f32], from: u64, n: u64, k: f32) {
+    let by = std.simd.f32x4.splat(k)
+    let i: u64 = 0
+    while i < n {
+        std.simd.f32x4.store_slice(madd(by, std.simd.f32x4.load_slice(x, from + i), std.simd.f32x4.load_slice(y, to + i)), mut y, to + i)
+        i += 4
+    }
+}
+
+priv fn clear(mut x: [f32]) { for i in 0..x.len() { x[i] = 0.0 } }
+
+/// `x + bias`, and nothing below zero.
+priv fn rectify(mut x: [f32], from: u64, n: u64, bias: f32) {
+    let zero = std.simd.f32x4.splat(0.0)
+    let b = std.simd.f32x4.splat(bias)
+    let i = from
+    while i < from + n {
+        std.simd.f32x4.store_slice(std.simd.f32x4.max(std.simd.f32x4.load_slice(x, i) + b, zero), mut x, i)
+        i += 4
+    }
+}
+
+/// Mixes the channels of `x`, each `n` wide, into `out`.
+priv fn mix(p: Pair, x: [f32], n: u64, mut out: [f32]) {
+    clear(mut out[0..CH * n])
+    for c in 0..CH {
+        for k in 0..CH { add_scaled(mut out, c * n, x, k * n, n, p.mix[c * CH + k]) }
+        rectify(mut out, c * n, n, p.bias[c])
+    }
+}
+
+/// `x`, each channel `n` wide, over three neighbours; `step` 2 halves the width.
+priv fn down(p: Pair, x: [f32], n: u64, step: u64, mut work: [f32], mut out: [f32]) {
+    let m = n / step
+    for c in 0..CH {
+        for f in 0..m {
+            let at = c * n + f * step
+            let left: f32 = if f == 0 { 0.0 } else { x[at - 1] }
+            let right: f32 = if f * step + 1 < n { x[at + 1] } else { 0.0 }
+            work[c * m + f] = p.own[3 * c] * left + p.own[3 * c + 1] * x[at] + p.own[3 * c + 2] * right
+        }
+    }
+    mix(p, work, m, mut out)
+}
+
+/// The other way: from `n` to twice as many frequencies.
+priv fn up(p: Pair, x: [f32], n: u64, mut work: [f32], mut out: [f32]) {
+    for c in 0..CH {
+        for f in 0..n {
+            work[2 * (c * n + f)] = x[c * n + f] * p.own[3 * c + 1]
+            let next: f32 = if f + 1 < n { x[c * n + f + 1] } else { 0.0 }
+            work[2 * (c * n + f) + 1] = x[c * n + f] * p.own[3 * c + 2] + next * p.own[3 * c]
+        }
+    }
+    mix(p, work, 2 * n, mut out)
+}
+
+/// Adds what `x` is worth after its scale.
+priv fn add_skip(s: Scale, x: [f32], n: u64, mut out: [f32]) {
+    for c in 0..CH { for i in c * n..(c + 1) * n { out[i] = out[i] + std.f32.max(x[i] * s.by[c] + s.bias[c], 0.0) } }
+}
+
+/// A matrix for each of `groups` equal parts of `x`.
+priv fn grouped(w: [f32], x: [f32], groups: u64, mut out: [f32]) {
+    let n = x.len() / groups
+    let m = out.len() / groups
+    clear(mut out)
+    for g in 0..groups { for i in 0..n { add_scaled(mut out, g * m, w, (g * n + i) * m, m, x[g * n + i]) } }
+}
+
+priv fn step_gru(g: Gru, x: [f32], mut state: [f32], mut zrh: [f32], mut rec: [f32]) {
+    for r in 0..3 * WIDE {
+        zrh[r] = dot(g.input.view_of()[r * WIDE..(r + 1) * WIDE], x, WIDE) + g.input_bias[r]
+        rec[r] = dot(g.state.view_of()[r * WIDE..(r + 1) * WIDE], state, WIDE) + g.state_bias[r]
+    }
+    for i in 0..2 * WIDE { zrh[i] = zrh[i] + rec[i] }
+    sigmoid_all(mut zrh[0..2 * WIDE])
+    for i in 0..WIDE { zrh[2 * WIDE + i] = zrh[2 * WIDE + i] + rec[2 * WIDE + i] * zrh[WIDE + i] }
+    tanh_all(mut zrh[2 * WIDE..3 * WIDE])
+    for i in 0..WIDE { state[i] = zrh[i] * state[i] + (1.0 - zrh[i]) * zrh[2 * WIDE + i] }
+}
+
+/// Three frequencies of three steps of one input channel, for the output channels `from..to`.
+priv fn first(w: [f32], x: [f32], steps: u64, at: u64, n: u64, from: u64, to: u64, mut out: [f32]) {
+    for c in from..to {
+        for f in 0..n {
+            let sum: f32 = 0.0
+            for t in 0u64..3 {
+                let row = t * steps + at + f
+                let k = (c * 3 + t) * 3
+                if f > 0 { sum = sum + w[k] * x[row - 1] }
+                sum = sum + w[k + 1] * x[row]
+                if f + 1 < n { sum = sum + w[k + 2] * x[row + 1] }
+            }
+            out[c * n + f] = sum
+        }
+    }
+}
+
+/// Takes the features of a step, the newest in `erb` and `low`, and answers the ratio of voice to noise
+/// in dB.
+@budget(max_heap_allocs: 0)
+fn StrongModel.encode(m: StrongModel, mut s: StrongMemory) -> f32 {
+    first(m.erb, s.erb, ERBS, 0, ERBS, 0, CH, mut s.e0)
+    for c in 0..CH { rectify(mut s.e0, c * 32, 32, m.erb_bias[c]) }
+    down(m.erb1, s.e0, 32, 2, mut s.a, mut s.e1)
+    down(m.erb2, s.e1, 16, 2, mut s.a, mut s.e2)
+    down(m.erb3, s.e2, 8, 1, mut s.a, mut s.e3)
+    first(m.low.own, s.low, 2 * LOW, 0, LOW, 0, CH / 2, mut s.a)
+    first(m.low.own, s.low, 2 * LOW, LOW, LOW, CH / 2, CH, mut s.a)
+    mix(m.low, s.a, LOW, mut s.c0)
+    down(m.low1, s.c0, LOW, 2, mut s.a, mut s.c1)
+    for c in 0..CH { for f in 0..LOW / 2 { s.a[f * CH + c] = s.c1[c * (LOW / 2) + f] } }
+    grouped(m.low_in, s.a.view_of()[0..CH * LOW / 2], 32, mut s.emb)
+    rectify(mut s.emb, 0, EMB, 0.0)
+    for c in 0..CH { for f in 0u64..8 { s.emb[f * CH + c] = s.emb[f * CH + c] + s.e3[c * 8 + f] } }
+    grouped(m.enc_in, s.emb, 16, mut s.a[0..WIDE])
+    rectify(mut s.a, 0, WIDE, 0.0)
+    step_gru(m.enc, s.a, mut s.enc, mut s.zrh, mut s.rec)
+    grouped(m.enc_out, s.enc, 16, mut s.emb)
+    rectify(mut s.emb, 0, EMB, 0.0)
+    let x = dot(m.snr, s.emb, EMB) + m.snr_bias
+    50.0 / (1.0 + std.f64.exp(-x.to_f64()).to_f32()) - 15.0
+}
+
+/// How much of each band is voice, from 0 to 1.
+@budget(max_heap_allocs: 0)
+fn StrongModel.mask(m: StrongModel, mut s: StrongMemory, mut gains: [f32]) {
+    grouped(m.mask_in, s.emb, 16, mut s.a[0..WIDE])
+    rectify(mut s.a, 0, WIDE, 0.0)
+    step_gru(m.mask1, s.a, mut s.mask1, mut s.zrh, mut s.rec)
+    step_gru(m.mask2, s.mask1, mut s.mask2, mut s.zrh, mut s.rec)
+    grouped(m.mask_out, s.mask2, 16, mut s.b[0..EMB])
+    rectify(mut s.b, 0, EMB, 0.0)
+    for c in 0..CH { for f in 0u64..8 { s.a[c * 8 + f] = s.b[f * CH + c] } }
+    add_skip(m.skip3, s.e3, 8, mut s.a)
+    down(m.up3, s.a, 8, 1, mut s.b, mut s.rec[0..CH * 8])
+    add_skip(m.skip2, s.e2, 8, mut s.rec)
+    up(m.up2, s.rec, 8, mut s.b, mut s.a)
+    add_skip(m.skip1, s.e1, 16, mut s.a)
+    // `c1` is not needed any more in this step.
+    up(m.up1, s.a, 16, mut s.b, mut s.c1)
+    add_skip(m.skip0, s.e0, 32, mut s.c1)
+    for f in 0..ERBS {
+        let sum = m.last_bias
+        for c in 0..CH {
+            let at = c * ERBS + f
+            sum = sum + s.c1[at] * m.last[3 * c + 1]
+            if f > 0 { sum = sum + s.c1[at - 1] * m.last[3 * c] }
+            if f + 1 < ERBS { sum = sum + s.c1[at + 1] * m.last[3 * c + 2] }
+        }
+        gains[f] = sum
+    }
+    sigmoid_all(mut gains)
+}
+
+/// The filters over time of the lowest bins: for each bin real and imaginary parts of `TAPS` factors.
+@budget(max_heap_allocs: 0)
+fn StrongModel.taps(m: StrongModel, mut s: StrongMemory, mut out: [f32]) {
+    grouped(m.taps_in, s.emb, 8, mut s.a[0..WIDE])
+    rectify(mut s.a, 0, WIDE, 0.0)
+    step_gru(m.taps1, s.a, mut s.taps1, mut s.zrh, mut s.rec)
+    step_gru(m.taps2, s.taps1, mut s.taps2, mut s.zrh, mut s.rec)
+    grouped(m.taps_skip, s.emb, 16, mut s.a[0..WIDE])
+    for i in 0..WIDE { s.a[i] = s.a[i] + s.taps2[i] }
+    grouped(m.taps_out, s.a.view_of()[0..WIDE], 16, mut out)
+    tanh_all(mut out)
+    clear(mut s.a[0..10 * LOW])
+    clear(mut s.b[0..10 * LOW])
+    for o in 0u64..10 {
+        for i in 0u64..32 {
+            for t in 0..TAPS { add_scaled(mut s.a, o * LOW, s.before, (t * CH + (o / 5) * 32 + i) * LOW, LOW, m.path[(o * 32 + i) * TAPS + t]) }
+        }
+    }
+    for o in 0u64..10 {
+        for k in 0u64..10 { add_scaled(mut s.b, o * LOW, s.a, k * LOW, LOW, m.path_mix[o * 10 + k]) }
+        rectify(mut s.b, o * LOW, LOW, m.path_bias[o])
+        for f in 0..LOW { out[f * 10 + o] = out[f * 10 + o] + s.b[o * LOW + f] }
+    }
+}

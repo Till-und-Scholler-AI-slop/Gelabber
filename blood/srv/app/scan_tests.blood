@@ -58,7 +58,7 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($n, $where, $user, $long, 0, $n)")?
             if i % 20 == 0 { let _ = tx.exec(sql"INSERT INTO invites(code, server, maker, made_ms, ends_ms) VALUES(${"old$n"}, ${if i == 20 { server } else { 1 + n % 500 }}, $user, 0, 9000000000000)")? }
             let _ = tx.exec(sql"INSERT INTO keys(user, key, made, at_ms) VALUES($user, ${"old$n"}, $n, 9000000000000)")?
-            if i % 2 == 0 { let _ = tx.exec(sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms, room, message) VALUES($n, $user, $long, 'image/png', 1, 1, 1, 1, 0, $where, $n)")? }
+            if i % 2 == 0 { let _ = tx.exec(sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms, room, message, shown, body, pos) VALUES($n, $user, $long, 'image/png', 1, 1, 1, 1, $n, $where, $n, ${1 + n / 2 % 2}, $n, ${n * 16})")? }
         }
     }?
 }
@@ -105,6 +105,11 @@ test "no command reads a whole table" {
             .Message(.Read { room, part: .Before(id) })
             .Message(.Read { room, part: .After(id) })
             .Message(.Read { room, part: .Around(id) })
+            .File(.Shared { room, kind: .Pictures, before: .None })
+            .File(.Shared { room, kind: .Others, before: .Some(90_000) })
+            .File(.Describe { id: model.Id<model.File> { n: 9_996 }, alt: "x" })
+            .File(.Cover { id: model.Id<model.File> { n: 9_996 }, spoiler: true })
+            .File(.Allowance)
             .Message(.Delete { id })
         ].to_vec()
         for c in commands {
@@ -113,6 +118,7 @@ test "no command reads a whole table" {
             let got = heard(mut a, 7)
             assert std.json.decode<model.FromServer>(got[got.len() - 1])? is .Yes { .. }
         }
+        assert a.expect(srv.live.Request { method: .Post, path: "/api/files", token: token.clone(), length: 5 })? is .Store { .. }
         for path in ["/api/files/9996", "/api/files/123456"] {
             a.receive(1, srv.live.Request { method: .Get, path: path.clone(), token: token.clone() })
         }

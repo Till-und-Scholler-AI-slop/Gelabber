@@ -1,0 +1,143 @@
+/// The strong noise filter: DeepFilterNet3 in Blood. It also takes typing and clicks out, 30 ms late.
+///
+/// A port of libDF and its model under the MIT licence (Hendrik Schröter).
+namespace dsp
+
+/// Bins in each band: narrow where the ear tells tones apart, wide above.
+priv const WIDTHS: [u64; 32] = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 5, 5, 7, 7, 8, 10, 12, 13, 15, 18, 20, 24, 28, 31, 37, 42, 50, 56, 67]
+/// What the features remember of a step ago.
+priv const KEEP: f32 = 0.99
+/// Below this many dB of voice against noise there is only noise, and above it nothing to clean.
+priv const NOISE_ONLY: f32 = -15.0
+priv const CLEAN: f32 = 35.0
+/// Steps the filter waits for before it decides about one.
+priv const LATE: u64 = 2
+
+pub struct Strong {
+    priv fft: Rfft
+    priv memory: StrongMemory
+    priv window: Vec<f32>
+    priv history: Vec<f32>
+    priv tail: Vec<f32>
+    priv wave: Vec<f32>
+    /// The spectra of the last `TAPS` steps, the newest at `at`.
+    priv re: Vec<f32>
+    priv im: Vec<f32>
+    priv at: u64
+    priv out_re: Vec<f32>
+    priv out_im: Vec<f32>
+    priv mean: Vec<f32>
+    priv size: Vec<f32>
+    priv gains: Vec<f32>
+    priv taps: Vec<f32>
+    priv silent: u64
+}
+
+pub fn Strong.new() -> Strong {
+    let window: Vec<f32> = []
+    for i in 0..FFT_SIZE {
+        let s = std.f64.sin(0.5 * std.f64.PI * (i.to_f64() + 0.5) / BLOCK.to_f64())
+        window.push(std.f64.sin(0.5 * std.f64.PI * s * s).to_f32())
+    }
+    Strong {
+        fft: Rfft.new(), memory: StrongMemory.new(), window, history: Vec.filled(BLOCK, 0.0), tail: Vec.filled(BLOCK, 0.0), wave: Vec.filled(FFT_SIZE, 0.0)
+        re: Vec.filled(TAPS * BINS, 0.0), im: Vec.filled(TAPS * BINS, 0.0), at: 0, out_re: Vec.filled(BINS, 0.0), out_im: Vec.filled(BINS, 0.0)
+        mean: [-60.0 - 30.0 * i.to_f32() / 31.0 for i in 0..ERBS], size: [0.001 - 0.0009 * i.to_f32() / 95.0 for i in 0..LOW]
+        gains: Vec.filled(ERBS, 0.0), taps: Vec.filled(LOW * 2 * TAPS, 0.0), silent: 0
+    }
+}
+
+/// The features of the newest step: how loud each band is against its past, and the lowest bins.
+priv fn Strong.look(mut d: Strong) {
+    for i in 0..2 * ERBS { d.memory.erb[i] = d.memory.erb[ERBS + i] }
+    for i in 0..4 * LOW { d.memory.low[i] = d.memory.low[2 * LOW + i] }
+    let row = d.at * BINS
+    let bin: u64 = 0
+    for b in 0..ERBS {
+        let sum: f32 = 0.0
+        for _ in 0..WIDTHS[b] {
+            sum = sum + d.re[row + bin] * d.re[row + bin] + d.im[row + bin] * d.im[row + bin]
+            bin += 1
+        }
+        let db = (10.0 * std.f64.log10((sum / WIDTHS[b].to_f32()).to_f64() + 1e-10)).to_f32()
+        d.mean[b] = db * (1.0 - KEEP) + d.mean[b] * KEEP
+        d.memory.erb[2 * ERBS + b] = (db - d.mean[b]) / 40.0
+    }
+    for f in 0..LOW {
+        let r = d.re[row + f]
+        let i = d.im[row + f]
+        d.size[f] = std.f32.sqrt(r * r + i * i) * (1.0 - KEEP) + d.size[f] * KEEP
+        let by = 1.0 / std.f32.sqrt(d.size[f])
+        d.memory.low[4 * LOW + f] = r * by
+        d.memory.low[5 * LOW + f] = i * by
+    }
+}
+
+/// Cleans 480 samples between -1 and 1 in place; what comes out is 1,440 samples old. Answers how far
+/// the voice is above the noise, in dB.
+@budget(max_heap_allocs: 0)
+pub fn Strong.process(mut d: Strong, model: StrongModel, mut samples: [f32]) -> f32 requires samples.len() == BLOCK {
+    let loud = dot(samples, samples, BLOCK) / BLOCK.to_f32()
+    d.silent = if loud < 0.0000001 { d.silent + 1 } else { 0 }
+    if d.silent > 5 {
+        for i in 0..BLOCK { samples[i] = 0.0 }
+        return NOISE_ONLY
+    }
+    for i in 0..BLOCK {
+        d.wave[i] = d.history[i] * d.window[i]
+        d.wave[BLOCK + i] = samples[i] * d.window[BLOCK + i]
+        d.history[i] = samples[i]
+    }
+    d.at = (d.at + 1) % TAPS
+    let row = d.at * BINS
+    d.fft.forward(d.wave, mut d.re[row..row + BINS], mut d.im[row..row + BINS])
+    d.look()
+    let snr = model.encode(mut d.memory)
+    let layer = CH * LOW
+    for i in 0..(TAPS - 1) * layer { d.memory.before[i] = d.memory.before[layer + i] }
+    for i in 0..layer { d.memory.before[(TAPS - 1) * layer + i] = d.memory.c0[i] }
+    let now = (d.at + TAPS - LATE) % TAPS * BINS
+    for f in 0..BINS {
+        d.out_re[f] = d.re[now + f]
+        d.out_im[f] = d.im[now + f]
+    }
+    if snr < NOISE_ONLY {
+        clear(mut d.out_re)
+        clear(mut d.out_im)
+    } else if snr <= CLEAN {
+        model.mask(mut d.memory, mut d.gains)
+        let bin: u64 = 0
+        for b in 0..ERBS {
+            for _ in 0..WIDTHS[b] {
+                d.out_re[bin] = d.out_re[bin] * d.gains[b]
+                d.out_im[bin] = d.out_im[bin] * d.gains[b]
+                bin += 1
+            }
+        }
+        model.taps(mut d.memory, mut d.taps)
+        d.filter_low()
+    }
+    d.fft.inverse(d.out_re, d.out_im, mut d.wave)
+    for i in 0..BLOCK {
+        samples[i] = d.wave[i] * d.window[i] + d.tail[i]
+        d.tail[i] = d.wave[BLOCK + i] * d.window[BLOCK + i]
+    }
+    snr
+}
+
+/// The lowest bins are a sum over the last steps, each turned and scaled by its own factor.
+priv fn Strong.filter_low(mut d: Strong) {
+    for f in 0..LOW {
+        let re: f32 = 0.0
+        let im: f32 = 0.0
+        for t in 0..TAPS {
+            let at = (d.at + 1 + t) % TAPS * BINS + f
+            let a = d.taps[(f * TAPS + t) * 2]
+            let b = d.taps[(f * TAPS + t) * 2 + 1]
+            re = re + d.re[at] * a - d.im[at] * b
+            im = im + d.re[at] * b + d.im[at] * a
+        }
+        d.out_re[f] = re
+        d.out_im[f] = im
+    }
+}

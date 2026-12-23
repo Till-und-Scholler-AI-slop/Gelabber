@@ -3,15 +3,22 @@ namespace srv.files
 
 /// An upload that nobody sends is kept this long.
 pub const UNSENT_MS: i64 = 3_600_000
-priv const NAME_MOST: u64 = 200
+priv const HOUR_MS: i64 = 3_600_000
 
 /// Refuses before the first byte of the body is read.
-pub fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Plan> needs { std.sys.Clock } fails { model.Refusal } {
+pub fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Plan> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     if r.path != "/api/files" || !(r.method is .Post) { return .None }
-    if who is .None { fail .SignedOut }
-    if r.length == 0 { fail .Bad { field: .Files, why: .Empty } }
-    if r.length > w.settings.upload_most { fail .Bad { field: .Files, why: .Long } }
-    .Some(.Store { id: w.new_id(), most: w.settings.upload_most })
+    let .Some(me) = who else { fail .SignedOut }
+    if r.length == 0 { fail .File(.Empty) }
+    if r.length > w.settings.upload_most { fail .File(.TooLarge { most: w.settings.upload_most.to_i64() }) }
+    let _ = voice_of(r)?
+    let now = srv.live.now_ms()
+    let (often, day) = (w.settings.uploads_an_hour, w.settings.upload_day_most)
+    if often > 0 && store.uploads_since(me.user, now - HOUR_MS)?.to_u64() >= often { fail .TooOften { wait_ms: 60_000 } }
+    if day > 0 && store.used_today(me.user, now)?.to_u64() + r.length > day { fail .File(.UsedUp { until_ms: store.day_end(now) }) }
+    let id: model.Id<model.File> = w.new_id()
+    store.plan_upload(id, me.user, r.length.to_i64(), now)?
+    .Some(.Store { id, most: w.settings.upload_most })
 }
 
 pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -22,17 +29,37 @@ pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.R
     if r.path.starts_with("/api/files/") && r.method is .Get {
         let .Some(me) = who else { fail .SignedOut }
         let n = std.num.parse_i64(r.path["/api/files/".len()..]) ?? 0
-        return .Some(.File(open_file(w, me, model.Id<model.File> { n })?))
+        let held = visible(w, me, model.Id<model.File> { n })?
+        let path = w.settings.file_path(held.body)
+        let small: u64 = std.num.parse_u64(r.asked("small") ?? "") ?? 9
+        // What is as small as this already has no smaller version.
+        if small >= held.file.small.to_u64() { return .Some(.File { file: held.file.clone(), path }) }
+        return .Some(.File { file: model.File { mime: held.small_mime.clone(), ..held.file.clone() }, path: jobs.small_path(path, small.to_u8()) })
     }
     .None
+}
+
+/// What the recorder of a voice message says about it, `&voice=<milliseconds>&bars=<loudness>`.
+priv fn voice_of(r: srv.live.Request) -> Option<model.Voice> fails { model.Refusal } {
+    let .Some(ms) = r.asked("voice") else { return .None }
+    let v = model.Voice { ms: std.num.parse_i64(ms) ?? 0, bars: r.asked("bars") ?? "" }
+    v.check()?
+    .Some(v)
 }
 
 priv fn take_in(mut w: srv.live.World, me: srv.live.Actor, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let .Some(id) = r.stored else { fail .Broken }
     match w.job_done() {
-        .Some(.Kept(look)) => {
-            let file = model.File { id, name: clean_name(r.asked("name") ?? ""), mime: look.mime.clone(), size: r.length.to_i64(), width: look.width, height: look.height }
-            store.add_file(file, me.user, srv.live.now_ms())?
+        .Some(.Kept(k)) => {
+            let voice = voice_of(r)?
+            if voice.is_some() && !k.look.mime.starts_with("audio/") { fail .File(.NotWhatItSays) }
+            let look = k.look.clone()
+            let file = model.File {
+                id, name: clean_name(r.asked("name") ?? ""), mime: look.mime.clone(), size: k.size, width: look.width, height: look.height, moves: look.moves, small: k.small, colour: look.colour, voice
+            }
+            let now = srv.live.now_ms()
+            store.add_file(file, me.user, now, k.small_mime)?
+            store.count_upload(id, me.user, r.length.to_i64(), now)?
             .Json { status: 201, body: std.json.encode(file) }
         }
         .Some(.Refused(no)) => fail no
@@ -41,11 +68,11 @@ priv fn take_in(mut w: srv.live.World, me: srv.live.Actor, r: srv.live.Request) 
 }
 
 /// Somebody else's unsent file and one that does not exist look the same.
-priv fn open_file(w: srv.live.World, me: srv.live.Actor, id: model.Id<model.File>) -> model.File needs { sql.Db } fails { sql.Error, model.Refusal } {
+priv fn visible(w: srv.live.World, me: srv.live.Actor, id: model.Id<model.File>) -> store.Held needs { sql.Db } fails { sql.Error, model.Refusal } {
     let .Some(held) = store.find_file(id)? else { fail .Missing }
-    let visible = if held.room is .Some(room) { srv.live.may(w, me.user, .See, .Room(room)) } else { held.owner == me.user }
-    if !visible { fail .Missing }
-    held.file.clone()
+    let sees = held.public || (if held.room is .Some(room) { srv.live.may(w, me.user, .See, .Room(room)) } else { held.owner == me.user })
+    if !sees { fail .Missing }
+    held
 }
 
 /// The last part of a path, on one line. A long name loses its middle and keeps its ending.
@@ -56,33 +83,100 @@ priv fn clean_name(sent: str) -> str {
             letters.clear()
             continue
         }
-        if c >= 32 && c != 127 { letters.push(c) }
+        if c >= 32 && c != 127 && !model.is_direction(c) { letters.push(c) }
     }
     let out = ""
+    let most = model.FILE_NAME_MOST
     for i in 0..letters.len() {
-        if letters.len() > NAME_MOST && i >= NAME_MOST - 50 && i < letters.len() - 50 { continue }
+        if letters.len() > most && i >= most - 50 && i < letters.len() - 50 { continue }
         std.text.push_char(mut out, letters[i])
     }
-    let fine: Option<()> = try model.check_line(.Files, out, NAME_MOST)
-    if fine is .Some(_) { out } else { "file" }
+    let fine: Option<()> = try model.check_line(.Files, out, most)
+    if fine is .Some(_) { out.trim().clone() } else { "file" }
 }
 
-/// Clears what a crash left behind: halves of uploads, and files the database never heard of.
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Rename { id, name } => {
+            let held = own(w, who, id)?
+            if held.message is .Some(_) { fail .Forbidden }
+            changed(mut w, held, model.File { name: model.File.renamed(held.file.name, name)?, ..held.file.clone() })?
+        }
+        .Describe { id, alt } => {
+            let held = own(w, who, id)?
+            if !held.file.mime.starts_with("image/") { fail .Bad { field: .Files, why: .Wrong } }
+            changed(mut w, held, model.File { alt: model.File.clean_alt(alt)?, ..held.file.clone() })?
+        }
+        .Cover { id, spoiler } => {
+            let held = own(w, who, id)?
+            changed(mut w, held, model.File { spoiler, ..held.file.clone() })?
+        }
+        .Shared { room, kind, before } => .Yes(.File(shared(w, who, room, kind, before ?? std.i64.MAX)?))
+        .Allowance => {
+            let now = srv.live.now_ms()
+            let day = w.settings.upload_day_most
+            .Yes(.File(.Allowance(model.File.Allowance {
+                file_most: w.settings.upload_most.to_i64(), message_most: w.settings.message_most().to_i64(), used: store.used_today(who.user, now)?
+                most: if day > 0 { .Some(day.to_i64()) } else { .None }, until_ms: store.day_end(now)
+            })))
+        }
+    }
+}
+
+/// A file this person uploaded and still sees.
+priv fn own(w: srv.live.World, who: srv.live.Actor, id: model.Id<model.File>) -> store.Held needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let held = visible(w, who, id)?
+    if held.owner != who.user { fail .Forbidden }
+    held
+}
+
+priv fn changed(mut w: srv.live.World, held: store.Held, file: model.File) -> srv.live.Answer needs { sql.Db } fails { sql.Error } {
+    if file != held.file {
+        store.change_file(file)?
+        if held.room is .Some(room) && held.message is .Some(message) { w.tell(.Room(room), .File(.Changed { room, message, file: file.clone() })) }
+    }
+    .Yes(.File(.File(file.clone())))
+}
+
+priv fn shared(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, kind: model.File.Kind, before: i64) -> model.File.Reply needs { sql.Db } fails { sql.Error, model.Refusal } {
+    srv.live.need(w, who, .See, .Room(room))?
+    let rows = store.files_shown(room, kind, before, model.Id<model.Message> { n: 0 }, model.SHARED_PAGE + 1)?
+    let more = rows.len() > model.SHARED_PAGE.to_u64()
+    rows.truncate(model.SHARED_PAGE.to_u64())
+    let files: Vec<model.File.Shared> = []
+    let authors: Vec<model.Id<model.User>> = []
+    for (held, at) in rows {
+        let .Some(message) = held.message else { continue }
+        authors.push(held.owner)
+        files.push(model.File.Shared { file: held.file.clone(), message, author: held.owner, made_ms: srv.live.made_ms(message), at })
+    }
+    .Shared { files, people: w.people_of(authors), more }
+}
+
+/// Clears what a crash left behind: halves of uploads, and bytes the database never heard of.
 pub fn sweep(w: srv.live.World) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     std.sys.Fs.make_dir_all(w.settings.files)?
     for e in std.sys.Fs.list(w.settings.files)? {
-        let id = std.num.parse_i64(e.name) ?? 0
-        if store.find_file(model.Id<model.File> { n: id })? is .Some(_) { continue }
+        // `12` and its smaller versions `12.0` and `12.1` belong to the file 12.
+        let parts = e.name.split(".")
+        let id = std.num.parse_i64(parts[0]) ?? 0
+        if parts[parts.len() - 1] != "part" && store.has_body(model.Id<model.File> { n: id })? { continue }
         std.sys.Fs.remove(std.path.join(w.settings.files, e.name))?
     }
 }
 
 /// The bytes go first. If the server stops in between, the row still says what is left to do.
 pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
-    for id in store.unused_files(srv.live.now_ms() - UNSENT_MS)? {
-        let path = w.settings.file_path(id)
+    let now = srv.live.now_ms()
+    store.forget_plans(now)?
+    for (id, body) in store.unused_files(now - UNSENT_MS)? {
         // A full or broken disk is no reason to lose the row; the next minute tries again.
-        let gone: Option<()> = try { if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? } }
+        let gone: Option<()> = try {
+            if body is .Some(b) {
+                let path = w.settings.file_path(b)
+                for p in [path, jobs.small_path(path, 0), jobs.small_path(path, 1)] { if std.sys.Fs.exists(p)? { std.sys.Fs.remove(p)? } }
+            }
+        }
         if gone is .Some(_) { store.forget_file(id)? }
     }
 }

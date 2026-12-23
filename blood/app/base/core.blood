@@ -334,6 +334,16 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(message.room, move h)
             }
         }
+        .File(.Changed { room, message, file }) => {
+            if c.histories.remove(room) is .Some(h) {
+                if h.find(message) is .Some(at) {
+                    let m = h.rows[at].message.clone()
+                    for f in mut m.files { if f.id == file.id { f = file.clone() } }
+                    h.put(move m)
+                }
+                c.histories.insert(room, move h)
+            }
+        }
         .Message(.Deleted { room, id }) => {
             if c.histories.remove(room) is .Some(h) {
                 h.drop(id)
