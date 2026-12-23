@@ -79,10 +79,10 @@ priv fn warn_of_proxy(mut e: Edge, i: u64, r: Incoming) needs { std.sys.Clock } 
     e.app.world.note(.Warn, "the proxy does not send X-Forwarded-For, so limits count everybody as one", [("proxy", plain_ip(e.peers[i].caller).text())].to_vec())
 }
 
-/// Browsers guess no types, show us in no frame, tell no other site where a person was, and give no
+/// Browsers guess no types, tell no other site where a person was, and give no
 /// page of ours a sensor it never uses.
 priv fn common_fields(s: srv.live.Settings) -> str {
-    let out = "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: same-origin\r\nPermissions-Policy: geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=()\r\n"
+    let out = "X-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\nPermissions-Policy: geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=()\r\n"
     if s.public.starts_with("https://") { out.push("Strict-Transport-Security: max-age=31536000\r\n") }
     out
 }

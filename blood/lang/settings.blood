@@ -6,6 +6,8 @@ pub const OPERATOR: lang.Text = lang.Text { de: "Betrieb", en: "Operator" }
 pub const SECTIONS: lang.Text = lang.Text { de: "Bereiche", en: "Sections" }
 pub const FIND: lang.Text = lang.Text { de: "Einstellung suchen", en: "Find a setting" }
 pub const NOT_FOUND: lang.Text = lang.Text { de: "Keine Einstellung heißt so.", en: "No setting has that name." }
+/// Beside a number: things that nobody has dealt with.
+pub const WAITING: lang.Text = lang.Text { de: "offen", en: "open" }
 pub const UNSAVED: lang.Text = lang.Text { de: "Ungespeicherte Änderungen", en: "Unsaved changes" }
 pub const RESET: lang.Text = lang.Text { de: "Zurücksetzen", en: "Reset" }
 pub const LOSE: lang.Text = lang.Text { de: "Änderungen verwerfen?", en: "Discard changes?" }
