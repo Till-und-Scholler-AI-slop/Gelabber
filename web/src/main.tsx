@@ -15,6 +15,7 @@ import { InterfacePreferences } from "./interface/InterfacePreferences.tsx";
 import { trackInstallation } from "./pwa/install.ts";
 import { startPwa } from "./pwa/start.ts";
 import { followSavedConversations } from "./saved/sync.ts";
+import { followShare } from "./share/follow.ts";
 import { watchLiveDucking } from "./voice/liveDucking.ts";
 import { watchSpeaking } from "./voice/speaking.ts";
 
@@ -35,6 +36,8 @@ const stopStarterNames = followStarterNames(queryClient);
 if (import.meta.hot) import.meta.hot.dispose(stopStarterNames);
 const stopSaved = followSavedConversations(queryClient);
 if (import.meta.hot) import.meta.hot.dispose(stopSaved);
+const stopShare = followShare();
+if (import.meta.hot) import.meta.hot.dispose(stopShare);
 
 // Kick off the session bootstrap in parallel with the first render; the
 // route guards await the same promise instead of starting a second request.

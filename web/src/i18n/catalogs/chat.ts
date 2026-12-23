@@ -228,6 +228,8 @@ export const chat = defineCatalog(
       other: "{count} Zeichen zu viel",
     },
     "composer.notAttached": "Nicht angehängt: {names}. {reason}",
+    // Files another app shared, given to a conversation without files.
+    "composer.noFilesHere": "Hier kannst du keine Dateien senden.",
     "composer.empty": "{name} ist leer.",
     "composer.folder":
       "Ordner können nicht angehängt werden. Häng die Dateien darin an.",
@@ -237,6 +239,8 @@ export const chat = defineCatalog(
     "composer.attachAsTextFile": "Als Textdatei anhängen",
     "composer.pasteTooLong":
       "Der eingefügte Text ist zu lang für eine Nachricht.",
+    "composer.shareTooLong":
+      "Der geteilte Text ist zu lang für eine Nachricht.",
     "composer.pasteAnyway": "Trotzdem einfügen",
     "composer.draftTooLong": "Der Text ist zu lang für eine Nachricht.",
     // Before @everyone or @here in a large server (GEL-340). `upTo`: who is
@@ -962,11 +966,13 @@ export const chat = defineCatalog(
       other: "{count} characters too many",
     },
     "composer.notAttached": "Not attached: {names}. {reason}",
+    "composer.noFilesHere": "You can’t send files here.",
     "composer.empty": "{name} is empty.",
     "composer.folder": "Folders can't be attached. Attach the files inside.",
     "composer.pastedImageName": "Image-{stamp}",
     "composer.attachAsTextFile": "Attach as text file",
     "composer.pasteTooLong": "The pasted text is too long for one message.",
+    "composer.shareTooLong": "The shared text is too long for one message.",
     "composer.pasteAnyway": "Paste anyway",
     "composer.draftTooLong": "The text is too long for one message.",
     "composer.notifies": {

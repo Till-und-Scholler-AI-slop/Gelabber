@@ -282,6 +282,25 @@ describe("PWA offline worker", () => {
     expect(w.fetch).not.toHaveBeenCalled();
   });
 
+  it("takes what was shared, and nothing else that is posted (GEL-348)", async () => {
+    const app = worker();
+    // No IndexedDB here: stored shares are in share/store.browser.test.tsx.
+    const answer = await app.navigate("/share", "navigate", "POST");
+    expect(answer.status).toBe(303);
+    expect(answer.headers.get("Location")).toBe(`${origin}/share?failed=true`);
+    for (const [path, mode] of [
+      ["/share", "cors"],
+      ["https://other.example/share", "navigate"],
+      ["/share/more", "navigate"],
+      ["/api/share", "navigate"],
+      ["/", "navigate"],
+    ])
+      expect(app.navigate(path, mode, "POST"), `${path} ${mode}`).toBe(
+        undefined,
+      );
+    expect(app.fetch).not.toHaveBeenCalled();
+  });
+
   it("preserves HTTP failures instead of disguising them as offline success", async () => {
     const w = worker();
     const unavailable = new Response("upstream unavailable", { status: 503 });

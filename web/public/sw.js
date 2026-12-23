@@ -1,6 +1,7 @@
 /* Only a public offline page is cached. App assets and authenticated data
    stay on the network, so deployment updates never mix cached app versions. */
-/* global self, caches, fetch, URL, Request, Response, AbortSignal, btoa, setTimeout */
+/* global self, caches, fetch, URL, Request, Response, AbortSignal, btoa, setTimeout,
+   indexedDB */
 const CACHE_PREFIX = "gelabber-pwa-offline-";
 // Raise with every change to offline.html: nothing else replaces the cached
 // copy. src/pwa/worker.test.mjs fails when the page changes without it.
@@ -9,7 +10,7 @@ const OFFLINE_URL = "/offline.html";
 // Pages of the app itself. API, gateway/media traffic, attachment downloads
 // and static files never match.
 const APP_PAGE =
-  /^(?:\/(?:login|register|forgot-password|reset-password|verify-email|confirm-email|profile|sign-in\/(?:name|code)|passkey-sign-in|discover|join-requests)\/?|\/(?:s|d|invite|template|friend|settings|operator|betrieb)(?:\/.*)?|\/)$/;
+  /^(?:\/(?:login|register|forgot-password|reset-password|verify-email|confirm-email|profile|sign-in\/(?:name|code)|passkey-sign-in|discover|join-requests|share)\/?|\/(?:s|d|invite|template|friend|settings|operator|betrieb)(?:\/.*)?|\/)$/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -37,9 +38,68 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// What another app shares to the installed app (GEL-348, `share_target` in
+// the manifest) waits on the device until the page at /share reads it.
+// Database, version, store, key and fields as in src/share/store.ts.
+const SHARE_PAGE = "/share";
+
+function inShareStore(work) {
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open("gelabber-share", 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore("shares");
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      try {
+        const transaction = db.transaction("shares", "readwrite");
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () => reject(transaction.error);
+        work(transaction.objectStore("shares"));
+      } catch (error) {
+        reject(error);
+      }
+      // Once the transaction is through.
+      db.close();
+    };
+  });
+}
+
+// One share at a time. The one before goes first, on its own: it neither
+// takes the room nor comes back when this one cannot be stored.
+async function keepShare(request) {
+  await inShareStore((shares) => shares.clear());
+  const form = await request.formData();
+  const text = (name) => {
+    const value = form.get(name);
+    return typeof value === "string" ? value : "";
+  };
+  const share = {
+    at: Date.now(),
+    text: text("text"),
+    url: text("url"),
+    files: form.getAll("files").filter((file) => typeof file !== "string"),
+  };
+  await inShareStore((shares) => shares.put(share, "waiting"));
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
+  if (
+    request.method === "POST" &&
+    request.mode === "navigate" &&
+    url.origin === self.location.origin &&
+    url.pathname === SHARE_PAGE
+  ) {
+    const goTo = (path) => Response.redirect(new URL(path, url).href, 303);
+    event.respondWith(
+      keepShare(request).then(
+        () => goTo(SHARE_PAGE),
+        () => goTo(`${SHARE_PAGE}?failed=true`),
+      ),
+    );
+    return;
+  }
   // Only real app-page navigations receive an offline fallback. In particular,
   // API, gateway/media traffic and attachment downloads are never intercepted.
   if (

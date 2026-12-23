@@ -5,7 +5,7 @@
 // notifications remain device checks).
 /* global process, URL, window, navigator, caches, document, console, Event,
    fetch, localStorage, getComputedStyle, self, NotificationEvent, setTimeout,
-   ServiceWorkerRegistration, indexedDB */
+   ServiceWorkerRegistration, indexedDB, DataTransfer, File */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -136,6 +136,7 @@ async function contextFor(
   await context.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/auth/logout") signedIn = false;
+    if (path === "/api/auth/login") signedIn = true;
     const user = signedIn
       ? {
           id: USER,
@@ -158,7 +159,7 @@ async function contextFor(
     const history = /^\/api\/channels\/([^/]+)\/messages$/.exec(path);
     if (history) await server.answers;
     const json =
-      path === "/api/auth/session"
+      path === "/api/auth/session" || path === "/api/auth/login"
         ? { user, csrf_token: "a".repeat(64), operator: false }
         : path === "/api/dms"
           ? dms
@@ -1308,6 +1309,196 @@ async function notificationTap() {
   );
 }
 
+// Another app's share to the installed app (GEL-348), as Android sends it: a
+// form posted to /share as a navigation. The system's share sheet is a device
+// check.
+const shareTo = (page, { text = "", link = "", files = [] }) =>
+  page.evaluate(
+    ([text, link, files]) => {
+      const form = Object.assign(document.createElement("form"), {
+        action: "/share",
+        method: "post",
+        enctype: "multipart/form-data",
+      });
+      const field = (name, value) =>
+        form.append(
+          Object.assign(document.createElement("input"), { name, value }),
+        );
+      field("text", text);
+      field("url", link);
+      const given = new DataTransfer();
+      for (const [name, type] of files)
+        given.items.add(new File([`bytes of ${name}`], name, { type }));
+      const picked = Object.assign(document.createElement("input"), {
+        type: "file",
+        name: "files",
+        multiple: true,
+      });
+      picked.files = given.files;
+      form.append(picked);
+      document.body.append(form);
+      form.submit();
+    },
+    [text, link, files],
+  );
+const sharePicker = (page) => page.getByRole("dialog", { name: "Teilen in …" });
+/** Picks `name` for the share, and waits for its text in the composer. */
+async function pickForShare(page, conversation, text) {
+  await sharePicker(page)
+    .getByRole("option", { name: new RegExp(conversation.peer.name) })
+    .click();
+  await page.waitForURL(url(`/d/${conversation.id}`));
+  const field = page.getByRole("combobox", { name: /^Nachricht an/ });
+  await until(
+    async () => (await field.inputValue()) === text,
+    `the composer must hold what was shared: ${text}`,
+  );
+}
+const PHOTO = ["foto.png", "image/png"];
+
+async function shareTarget() {
+  // Without a worker nginx takes the post, larger than its usual limit.
+  const unclaimed = await fetch(url("/share"), {
+    method: "POST",
+    body: new Uint8Array(3 * 1024 * 1024),
+    redirect: "manual",
+  });
+  assert.equal(unclaimed.status, 303, "a share without a worker");
+  assert.equal(
+    new URL(unclaimed.headers.get("location"), origin).pathname,
+    "/",
+  );
+  secured(unclaimed, "POST /share");
+
+  for (const authenticated of [true, false]) {
+    const app = await contextFor(devices["Pixel 7"], {
+      standalone: true,
+      authenticated,
+      dms: [ADA, GRACE],
+    });
+    const page = await app.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const posted = [];
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url());
+      if (request.method() === "POST" && pathname.startsWith("/api/"))
+        posted.push(pathname);
+    });
+    await page.goto(url("/"));
+    await controlled(page);
+    await shareTo(page, {
+      text: "Schau mal",
+      link: "https://example.org/a",
+      files: [PHOTO],
+    });
+    if (!authenticated) {
+      await page.waitForURL(/\/login\?redirect=/);
+      await page.getByLabel("E-Mail").fill("pwa@example.test");
+      await page.getByLabel("Passwort", { exact: true }).fill("a password");
+      await page.getByRole("button", { name: "Anmelden", exact: true }).click();
+    }
+    await sharePicker(page).getByText("foto.png").waitFor();
+    assert.equal(new URL(page.url()).pathname, "/share");
+    await pickForShare(page, ADA, "Schau mal\nhttps://example.org/a");
+    await page
+      .getByRole("list", { name: "Anhänge" })
+      .getByText("foto.png")
+      .waitFor();
+    assert.deepEqual(
+      posted.filter((path) => /channels|uploads|attachments/.test(path)),
+      [],
+      "nothing shared may leave the device before it is sent",
+    );
+    // Taken once: the page has nothing more to offer.
+    await page.goto(url("/share"));
+    await page.getByText("Es liegt nichts Geteiltes mehr bereit.").waitFor();
+    assert.deepEqual(errors, []);
+    await app.close();
+  }
+  console.log(
+    "PASS: text, link and photo shared to the app reach the composer picked, signed in and after a sign-in, nothing sent; without a worker the start page",
+  );
+}
+
+// An installed app whose worker knows no shares yet gets the new one. The
+// previous one is this worker without that branch, or the file
+// GELABBER_PWA_PREVIOUS_WORKER names (`git show v0.31.0:web/public/sw.js`).
+async function workerUpdate() {
+  const file = join(dist, "sw.js");
+  const next = await readFile(file, "utf8");
+  const named = process.env.GELABBER_PWA_PREVIOUS_WORKER;
+  const previous = named
+    ? await readFile(named, "utf8")
+    : next.replace('request.method === "POST" &&', "false &&");
+  assert.notEqual(previous, next, "the previous worker takes no shares");
+  const app = await contextFor(devices["Pixel 7"], {
+    standalone: true,
+    authenticated: true,
+    dms: [ADA],
+  });
+  await app.grantPermissions(["notifications"], { origin: origin.origin });
+  try {
+    await writeFile(file, previous);
+    const page = await app.newPage();
+    await page.goto(url(`/d/${ADA.id}`));
+    await controlled(page);
+    await page.evaluate(() => {
+      window.stillRunning = true;
+    });
+
+    await writeFile(file, next);
+    await page.evaluate(async () => {
+      await (await navigator.serviceWorker.ready).update();
+    });
+    await until(
+      () =>
+        page.evaluate(async () =>
+          Boolean((await navigator.serviceWorker.ready).waiting),
+        ),
+      "the new worker must be installed and wait",
+    );
+    // An app that runs, with a call or without, goes on undisturbed.
+    assert.equal(await page.evaluate(() => window.stillRunning), true);
+    const other = await app.newPage();
+    await other.goto(url("/"));
+    await shareTo(other, { text: "Zu früh" });
+    await other.waitForURL(url("/"));
+    await other.close();
+    await page.close();
+
+    let later;
+    await until(async () => {
+      later = await app.newPage();
+      await later.goto(url("/"));
+      const waiting = await later.evaluate(async () =>
+        Boolean((await navigator.serviceWorker.ready).waiting),
+      );
+      if (waiting) await later.close();
+      return !waiting;
+    }, "the new worker must take over once the app was closed");
+    await shareTo(later, { text: "Nach dem Update" });
+    await pickForShare(later, ADA, "Nach dem Update");
+    const titles = await later.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      await registration.showNotification("Ada", { tag: "t" });
+      return (await registration.getNotifications()).map(({ title }) => title);
+    });
+    assert.deepEqual(titles, ["Ada"], "notifications after the update");
+    await app.setOffline(true);
+    await later.reload();
+    await later
+      .getByRole("heading", { name: "Gerade keine Verbindung" })
+      .waitFor();
+  } finally {
+    await writeFile(file, next);
+    await app.close();
+  }
+  console.log(
+    `PASS: ${named ? "the named previous" : "a previous"} worker is replaced once the app was closed, an open app is not reloaded; shares, notifications and the offline page work after it`,
+  );
+}
+
 // The app after a server upgrade. A real browser profile with its HTTP cache
 // and no request routing (routing would switch the cache off). The first
 // build's shell is given an old date, as on a server that has been running
@@ -1428,6 +1619,8 @@ try {
   await messageNotifications();
   await notificationTap();
   await savedConversations();
+  await shareTarget();
+  await workerUpdate();
   await secondDeployment();
 } finally {
   await browser.close();

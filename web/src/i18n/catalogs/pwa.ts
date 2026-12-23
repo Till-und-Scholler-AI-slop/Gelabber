@@ -1,5 +1,6 @@
 // Installing Gelabber: the web app (Einstellungen → App, and the disclosure
-// where signing in comes first) and the desktop app for Windows and Linux.
+// where signing in comes first), sharing to it, and the desktop app for
+// Windows and Linux.
 // Web only; the native app has no install page. Menu and dialog names in
 // quotes are the ones the browser or system shows in that language.
 import { defineCatalog } from "../catalog.ts";
@@ -67,6 +68,20 @@ export const pwa = defineCatalog(
     "desktopBrowser.firefoxWindows":
       "Klicke in Firefox auf die Web-App-Schaltfläche in der Adressleiste, oder nimm die Desktop-App für {platform}.",
     "install.online": "Die App braucht weiterhin eine Internetverbindung.",
+
+    // The page another app's "Teilen" opens (GEL-348).
+    "share.title": "Teilen in …",
+    "share.files": "Geteilte Dateien",
+    "share.search": "Unterhaltung suchen",
+    "share.searchPlaceholder": "Kanal oder Person",
+    "share.hint": "Du siehst die Nachricht noch einmal, bevor du sie sendest.",
+    "share.loading": "Unterhaltungen werden geladen…",
+    "share.empty": "Keine Unterhaltung für „{query}“ gefunden.",
+    "share.none": "Es gibt keine Unterhaltung, in die du das senden kannst.",
+    "share.failed":
+      "Das Geteilte konnte nicht übernommen werden. Vielleicht hat dein Gerät nicht genug Speicherplatz.",
+    "share.gone":
+      "Es liegt nichts Geteiltes mehr bereit. Teile es noch einmal.",
   },
   {
     "desktop.label": "Desktop app",
@@ -125,5 +140,17 @@ export const pwa = defineCatalog(
     "desktopBrowser.firefoxWindows":
       "In Firefox, click the web app button (“Add to taskbar”) in the address bar, or use the desktop app for {platform}.",
     "install.online": "The app still needs an internet connection.",
+
+    "share.title": "Share to…",
+    "share.files": "Shared files",
+    "share.search": "Search conversations",
+    "share.searchPlaceholder": "Channel or person",
+    "share.hint": "You’ll see the message once more before you send it.",
+    "share.loading": "Loading conversations…",
+    "share.empty": "No conversation found for “{query}”.",
+    "share.none": "There is no conversation you can send this to.",
+    "share.failed":
+      "What you shared could not be taken over. Your device may be out of storage space.",
+    "share.gone": "There is nothing shared here any more. Share it again.",
   },
 );
