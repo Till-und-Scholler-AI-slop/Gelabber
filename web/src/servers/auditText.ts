@@ -308,6 +308,17 @@ const ACTIONS: Record<string, Action> = {
   },
   "server.bot_token": { sentence: "audit.action.server.botToken" },
   "server.bot_delete": { sentence: "audit.action.server.botDelete" },
+  "server.webhook_create": { sentence: "audit.action.server.webhookCreate" },
+  "server.webhook_update": {
+    sentence: "audit.action.server.webhookUpdate",
+    renamed: "audit.renamed.webhook",
+    fields: {
+      avatar: { label: "audit.field.picture", show: "changed" },
+      allow_mentions: { label: "audit.field.allowMentions" },
+    },
+  },
+  "server.webhook_token": { sentence: "audit.action.server.webhookToken" },
+  "server.webhook_delete": { sentence: "audit.action.server.webhookDelete" },
   "server.template_create": { sentence: "audit.action.server.templateCreate" },
   "server.template_sync": { sentence: "audit.action.server.templateSync" },
   "server.template_delete": { sentence: "audit.action.server.templateDelete" },

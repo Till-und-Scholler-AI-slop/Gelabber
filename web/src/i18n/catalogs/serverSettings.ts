@@ -324,11 +324,53 @@ export const serverSettings = defineCatalog(
     "bots.secretCopy": "Token kopieren",
     "bots.secretCopyFailed":
       "Nicht kopiert. Markiere das Token und kopiere es.",
-    "bots.secretDone": "Fertig",
     "bots.deleteLabel": "{name} löschen",
     "bots.deleteTitle": "{name} löschen?",
     "bots.deleteMessage":
       "Das Token gilt sofort nicht mehr. Die Nachrichten des Bots bleiben stehen.",
+    "secret.done": "Fertig",
+
+    // Integrationen: addresses other services post to (GEL-337).
+    "section.integrations": "Integrationen",
+    "webhooks.hint":
+      "Über einen Webhook schreibt ein anderer Dienst in einen Textkanal, zum Beispiel wenn ein Build fertig ist.",
+    "webhooks.channelHint":
+      "Über einen Webhook schreibt ein anderer Dienst in diesen Kanal. Änderungen gelten sofort.",
+    "webhooks.docs": "Anleitung für Dienste",
+    "webhooks.loading": "Webhooks werden geladen…",
+    "webhooks.loadFailed": "Webhooks nicht geladen.",
+    "webhooks.empty": "Dieser Server hat noch keine Webhooks.",
+    "webhooks.emptyChannel": "Dieser Kanal hat noch keine Webhooks.",
+    "webhooks.count": "{count} von {max}",
+    "webhooks.create": "Webhook erstellen",
+    "webhooks.channelLabel": "Kanal",
+    "webhooks.addressEnd": "Adresse endet auf {end}",
+    "webhooks.edit": "Webhook bearbeiten",
+    "webhooks.editLabel": "{name} bearbeiten",
+    "webhooks.picturePick": "Bild für den Webhook auswählen",
+    "webhooks.mentions": "Erwähnungen erlauben",
+    "webhooks.mentionsHint":
+      "@everyone, @here und Rollen in seinen Nachrichten benachrichtigen Mitglieder. Einzelne Personen erreicht er immer.",
+    "webhooks.mentionsRefused":
+      "Das kann nur einschalten, wer selbst alle erwähnen darf.",
+    "webhooks.tokenLabel": "Neue Adresse für {name}",
+    "webhooks.tokenTitle": "Neue Adresse für {name}?",
+    "webhooks.tokenMessage":
+      "Die bisherige Adresse gilt sofort nicht mehr. Trag die neue in dem Dienst ein, der sie benutzt.",
+    "webhooks.tokenConfirm": "Neue Adresse",
+    "webhooks.tokenRefused":
+      "Dieser Webhook darf alle erwähnen. Eine neue Adresse bekommt nur, wer das selbst darf.",
+    "webhooks.secretTitle": "Adresse von {name}",
+    "webhooks.secretLead":
+      "Kopiere die Adresse jetzt: Sie wird nur dieses eine Mal angezeigt. Wer sie hat, kann in den Kanal schreiben.",
+    "webhooks.secretField": "Adresse",
+    "webhooks.secretCopy": "Adresse kopieren",
+    "webhooks.secretCopyFailed":
+      "Nicht kopiert. Markiere die Adresse und kopiere sie.",
+    "webhooks.deleteLabel": "{name} löschen",
+    "webhooks.deleteTitle": "{name} löschen?",
+    "webhooks.deleteMessage":
+      "Die Adresse gilt sofort nicht mehr. Die Nachrichten des Webhooks bleiben stehen.",
     "section.template": "Vorlagen",
     "template.hint":
       "Speichere Kanäle und Rollen dieses Servers als Link. Wer ihn öffnet, kann daraus einen eigenen Server erstellen.",
@@ -609,7 +651,17 @@ export const serverSettings = defineCatalog(
       "{actor} hat dem Bot {user} ein neues Token gegeben",
     "audit.action.server.botDelete": "{actor} hat den Bot {user} gelöscht",
     "audit.renamed.bot": "{actor} hat den Bot {old} in {new} umbenannt",
+    "audit.action.server.webhookCreate":
+      "{actor} hat den Webhook {user} erstellt",
+    "audit.action.server.webhookUpdate":
+      "{actor} hat den Webhook {user} bearbeitet",
+    "audit.action.server.webhookToken":
+      "{actor} hat dem Webhook {user} eine neue Adresse gegeben",
+    "audit.action.server.webhookDelete":
+      "{actor} hat den Webhook {user} gelöscht",
+    "audit.renamed.webhook": "{actor} hat den Webhook {old} in {new} umbenannt",
     "audit.field.picture": "Bild",
+    "audit.field.allowMentions": "Erwähnungen erlauben",
     "audit.action.server.templateCreate":
       "{actor} hat einen Vorlagenlink erstellt",
     "audit.action.server.templateSync":
@@ -1108,11 +1160,51 @@ export const serverSettings = defineCatalog(
     "bots.secretField": "Token",
     "bots.secretCopy": "Copy token",
     "bots.secretCopyFailed": "Not copied. Select the token and copy it.",
-    "bots.secretDone": "Done",
     "bots.deleteLabel": "Delete {name}",
     "bots.deleteTitle": "Delete {name}?",
     "bots.deleteMessage":
       "The token stops working at once. The bot's messages stay.",
+    "secret.done": "Done",
+
+    "section.integrations": "Integrations",
+    "webhooks.hint":
+      "Through a webhook another service posts in a text channel, for example when a build is done.",
+    "webhooks.channelHint":
+      "Through a webhook another service posts in this channel. Changes apply at once.",
+    "webhooks.docs": "Guide for services",
+    "webhooks.loading": "Loading webhooks…",
+    "webhooks.loadFailed": "Webhooks not loaded.",
+    "webhooks.empty": "This server has no webhooks yet.",
+    "webhooks.emptyChannel": "This channel has no webhooks yet.",
+    "webhooks.count": "{count} of {max}",
+    "webhooks.create": "Create webhook",
+    "webhooks.channelLabel": "Channel",
+    "webhooks.addressEnd": "Address ends in {end}",
+    "webhooks.edit": "Edit webhook",
+    "webhooks.editLabel": "Edit {name}",
+    "webhooks.picturePick": "Choose a picture for the webhook",
+    "webhooks.mentions": "Allow mentions",
+    "webhooks.mentionsHint":
+      "@everyone, @here and roles in its messages notify members. It always reaches single people.",
+    "webhooks.mentionsRefused":
+      "Only someone who may mention everyone can turn this on.",
+    "webhooks.tokenLabel": "New address for {name}",
+    "webhooks.tokenTitle": "New address for {name}?",
+    "webhooks.tokenMessage":
+      "The current address stops working at once. Enter the new one in the service that uses it.",
+    "webhooks.tokenConfirm": "New address",
+    "webhooks.tokenRefused":
+      "This webhook may mention everyone. Only someone who may do that gets a new address.",
+    "webhooks.secretTitle": "Address of {name}",
+    "webhooks.secretLead":
+      "Copy the address now: it is shown only this once. Whoever has it can post in the channel.",
+    "webhooks.secretField": "Address",
+    "webhooks.secretCopy": "Copy address",
+    "webhooks.secretCopyFailed": "Not copied. Select the address and copy it.",
+    "webhooks.deleteLabel": "Delete {name}",
+    "webhooks.deleteTitle": "Delete {name}?",
+    "webhooks.deleteMessage":
+      "The address stops working at once. The webhook's messages stay.",
     "section.template": "Templates",
     "template.hint":
       "Save this server’s channels and roles as a link. Whoever opens it can create a server of their own from it.",
@@ -1358,7 +1450,14 @@ export const serverSettings = defineCatalog(
     "audit.action.server.botToken": "{actor} gave the bot {user} a new token",
     "audit.action.server.botDelete": "{actor} deleted the bot {user}",
     "audit.renamed.bot": "{actor} renamed the bot {old} to {new}",
+    "audit.action.server.webhookCreate": "{actor} created the webhook {user}",
+    "audit.action.server.webhookUpdate": "{actor} edited the webhook {user}",
+    "audit.action.server.webhookToken":
+      "{actor} gave the webhook {user} a new address",
+    "audit.action.server.webhookDelete": "{actor} deleted the webhook {user}",
+    "audit.renamed.webhook": "{actor} renamed the webhook {old} to {new}",
     "audit.field.picture": "Picture",
+    "audit.field.allowMentions": "Allow mentions",
     "audit.action.server.templateCreate": "{actor} created a template link",
     "audit.action.server.templateSync": "{actor} synced the template link",
     "audit.action.server.templateDelete": "{actor} deleted the template link",

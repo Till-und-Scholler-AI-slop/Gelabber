@@ -41,6 +41,7 @@ export type MenuPerson = {
   name: string;
   deleted?: boolean;
   bot?: boolean;
+  webhook?: boolean;
 };
 
 /** Where the menu opened, and what it offers there. */

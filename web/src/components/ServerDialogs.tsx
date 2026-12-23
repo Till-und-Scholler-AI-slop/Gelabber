@@ -16,7 +16,7 @@ import {
 import { fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useDirectoryStatus, useOwnJoinRequests } from "../discover/queries.ts";
-import { useT } from "../i18n/catalog.ts";
+import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import {
@@ -94,6 +94,7 @@ import { Select } from "./ui/Select.tsx";
 import "./channelTopic.css";
 import "./invite.css";
 import { ChannelIcon } from "./ChannelIcon.tsx";
+import { lazyPart } from "./lazyPart.tsx";
 import { ForumTagsField } from "../forums/ForumTagsField.tsx";
 import { useForumFields } from "../forums/useForumFields.ts";
 
@@ -586,6 +587,15 @@ function NamesInTopic({
   );
 }
 
+/** The channel's webhooks (GEL-337) come with the server settings' code. */
+const ChannelWebhooks = lazyPart(
+  () =>
+    import("../pages/ServerWebhooks.tsx").then(
+      (module) => module.ChannelWebhooks,
+    ),
+  () => translate(servers, "channel.webhooksFailed"),
+).Component;
+
 function ChannelForm({
   server,
   state,
@@ -678,9 +688,8 @@ function ChannelForm({
   useReportDirty(onDirty, dirty);
   // The roles are made in Server settings > Rollen (GEL-99): one click
   // there for whoever sees that section, asking first about unsaved input.
-  const manageRoles = serverSettingsSections(server, undefined).includes(
-    "rollen",
-  )
+  const sections = serverSettingsSections(server, undefined);
+  const manageRoles = sections.includes("rollen")
     ? () =>
         void requestClose({ dirty, onClose }).then((closed) => {
           if (closed)
@@ -968,6 +977,9 @@ function ChannelForm({
         </div>
       </form>
       {topic.suggestions.dialog}
+      {editing?.kind === "text" && sections.includes("integrationen") ? (
+        <ChannelWebhooks server={server} channel={editing} />
+      ) : null}
     </>
   );
 }

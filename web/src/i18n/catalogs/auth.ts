@@ -117,6 +117,8 @@ export const auth = defineCatalog(
       "Du kannst nur Rechte vergeben, die du selbst hast.",
     "error.botsFull":
       "Dieser Server hat schon {max} Bots. Lösche zuerst einen.",
+    "error.webhooksFull":
+      "Ein Kanal hat höchstens {channel} Webhooks, ein Server {server}. Lösche zuerst einen.",
     "error.ownManageServer":
       "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
     "error.administratorOwnerOnly":
@@ -685,6 +687,8 @@ export const auth = defineCatalog(
     "error.permissionNotHeld":
       "You can only grant permissions you hold yourself.",
     "error.botsFull": "This server already has {max} bots. Delete one first.",
+    "error.webhooksFull":
+      "A channel has {channel} webhooks at most, a server {server}. Delete one first.",
     "error.ownManageServer":
       "You cannot take “Manage server” away from yourself.",
     "error.administratorOwnerOnly":

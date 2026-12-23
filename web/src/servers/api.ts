@@ -55,6 +55,8 @@ import type {
   UpdateRoleInput,
   UpdateServerInput,
   WaitMinutes,
+  NewWebhook,
+  Webhook,
 } from "./types.ts";
 
 /** A server row the server answered with, whole, or the request fails. */
@@ -190,6 +192,43 @@ export const setBotPicture = (
 
 export const deleteBot = (serverId: string, botId: string) =>
   api<null>(`/servers/${serverId}/bots/${botId}`, { method: "DELETE" });
+
+/** The webhooks of the server's text channels the caller sees (GEL-337); all
+ * of these need `manage_server`. */
+export const listWebhooks = (serverId: string, signal?: AbortSignal) =>
+  api<Webhook[]>(`/servers/${serverId}/webhooks`, { signal });
+
+const webhookPath = ({ id, channel_id }: Pick<Webhook, "id" | "channel_id">) =>
+  `/channels/${channel_id}/webhooks/${id}`;
+
+/** The answer alone carries the token. */
+export const createWebhook = (channelId: string, name: string) =>
+  api<NewWebhook>(`/channels/${channelId}/webhooks`, {
+    method: "POST",
+    body: { name },
+  });
+
+export const updateWebhook = (
+  webhook: Webhook,
+  patch: { name?: string; allow_mentions?: boolean },
+) => api<Webhook>(webhookPath(webhook), { method: "PATCH", body: patch });
+
+/** Ends the webhook's address and answers its new one. */
+export const newWebhookToken = (webhook: Webhook) =>
+  api<NewWebhook>(`${webhookPath(webhook)}/token`, { method: "POST" });
+
+/** An image rendered at `AVATAR_TARGET`; `null` removes the picture. */
+export const setWebhookPicture = (webhook: Webhook, image: Blob | null) =>
+  api<Webhook>(`${webhookPath(webhook)}/avatar`, {
+    ...(image ? { method: "PUT", body: image } : { method: "DELETE" }),
+  });
+
+export const deleteWebhook = (webhook: Webhook) =>
+  api<null>(webhookPath(webhook), { method: "DELETE" });
+
+/** Where another service posts to. */
+export const webhookUrl = ({ id, token }: NewWebhook): string =>
+  `${window.location.origin}/api/webhooks/${id}/${token}`;
 
 export const deleteServer = (id: string) =>
   api<null>(`/servers/${id}`, { method: "DELETE" });

@@ -28,6 +28,11 @@ export const EMOJI_NAME_MAX = 32;
 
 /** Most bots of one server (GEL-292). */
 export const BOTS_MAX = 10;
+
+/** Most webhooks of one channel, and of all channels of a server (GEL-337). */
+export const WEBHOOKS_PER_CHANNEL = 10;
+export const WEBHOOKS_PER_SERVER = 50;
+
 /** How many emoji of its own a server holds (GEL-349). */
 export const SERVER_EMOJI_MAX = 50;
 
