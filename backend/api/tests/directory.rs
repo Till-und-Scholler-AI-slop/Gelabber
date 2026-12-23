@@ -194,6 +194,7 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "tag_emoji": null,
             "request_prompt": null,
             "message_required": false,
+            "adult": false,
             "delisted": false,
             "listed_at": null,
             "delisting": null,
@@ -243,6 +244,7 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
     assert_eq!(
         keys,
         [
+            "adult",
             "delisted",
             "delisting",
             "description",
@@ -3080,4 +3082,54 @@ async fn saving_the_form_is_logged(pool: PgPool) {
         ]
     );
     assert!(log.iter().all(|e| e["action"] == "server.listing"));
+}
+
+/// GEL-264: a server marked "18+" leaves the directory, says so on its form,
+/// and comes back only when its owner lists it again without the mark.
+#[sqlx::test]
+async fn an_adult_server_is_never_listed(pool: PgPool) {
+    let state = directory_state(pool);
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut bob = registered(&state, "bob@example.test", "Bob").await;
+    let server = create_server(&mut ada, "Filmclub").await;
+    list(&mut ada, server, "de", "Kino").await;
+    assert_eq!(names(&mut bob, "").await, ["Filmclub"]);
+
+    let res = patch(&mut ada, server, json!({ "adult": true })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert!(names(&mut bob, "").await.is_empty());
+    assert!(counts(&mut bob).await.is_empty());
+    assert_eq!(join(&mut bob, server).await.status, StatusCode::NOT_FOUND);
+    let form = get_listing(&mut ada, server).await.body;
+    assert_eq!(
+        (&form["adult"], &form["listed"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(form["description"], "Kino", "the form keeps the rest");
+    let log = crate::server_audit::entries(&mut ada, &server.to_string(), "server").await;
+    assert_eq!(
+        log[0]["changes"],
+        json!({
+            "adult": { "old": false, "new": true },
+            "listed": { "old": true, "new": false },
+        })
+    );
+
+    let saved = |listed: bool| {
+        json!({
+            "listed": listed, "description": "Kino", "language": "de",
+            "topic": "other", "join_mode": "open",
+        })
+    };
+    let res = put_listing(&mut ada, server, saved(true)).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["listed"], "adult");
+    let res = put_listing(&mut ada, server, saved(false)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let res = patch(&mut ada, server, json!({ "adult": false })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert!(names(&mut bob, "").await.is_empty(), "not by itself");
+    list(&mut ada, server, "de", "Kino").await;
+    assert_eq!(names(&mut bob, "").await, ["Filmclub"]);
 }

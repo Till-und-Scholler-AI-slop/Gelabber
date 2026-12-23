@@ -8,6 +8,7 @@ use crate::error::FieldErrors;
 use crate::messages;
 
 use super::channel::{AudioQuality, ChannelKind};
+use super::content_warning::ContentWarning;
 use super::permissions::Permissions;
 
 pub const NAME_MAX: usize = 100;
@@ -239,6 +240,23 @@ pub fn voice_status(raw: &str) -> Option<Option<String>> {
 pub fn topic(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option<String>> {
     let value = messages::validate::text("topic", raw?, TOPIC_MAX, errors)?;
     Some((!value.is_empty()).then_some(value))
+}
+
+/// A channel's content warning by name (GEL-264): `None` = field absent,
+/// `Some(None)` for `""`, i.e. no warning.
+pub fn content_warning(
+    raw: Option<&str>,
+    errors: &mut FieldErrors,
+) -> Option<Option<ContentWarning>> {
+    let raw = raw?;
+    if raw.is_empty() {
+        return Some(None);
+    }
+    let warning = ContentWarning::from_name(raw);
+    if warning.is_none() {
+        errors.insert("content_warning", "invalid");
+    }
+    warning.map(Some)
 }
 
 fn breaks_line(c: char) -> bool {

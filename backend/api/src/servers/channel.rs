@@ -37,6 +37,7 @@ use crate::state::AppState;
 
 use super::access;
 use super::audit::{self, Action, Changes, Entry};
+use super::content_warning::ContentWarning;
 use super::events;
 use super::membership::{self, Membership};
 use super::permissions::Permission;
@@ -197,7 +198,8 @@ macro_rules! channel_columns {
          ARRAY(SELECT am.user_id FROM channel_access_members am WHERE am.channel_id = c.id \
                ORDER BY am.user_id) AS member_ids, c.send_limited, \
          ARRAY(SELECT cr.role_id FROM channel_send_roles cr WHERE cr.channel_id = c.id \
-               ORDER BY cr.role_id) AS send_role_ids, c.user_limit, c.audio_quality, c.topic"
+               ORDER BY cr.role_id) AS send_role_ids, c.user_limit, c.audio_quality, c.topic, \
+         c.content_warning"
     };
 }
 pub(crate) use channel_columns;
@@ -242,6 +244,10 @@ pub struct Channel {
     /// What the channel is for (GEL-186), written like a message: it
     /// mentions nobody and gets no link previews. Never empty.
     pub topic: Option<String>,
+    /// The notice in front of the channel (GEL-264,
+    /// [`super::content_warning`]); `None` for none. A server of v0.31 lacks
+    /// the field and takes no change of it (remove in v0.33).
+    pub content_warning: Option<ContentWarning>,
 }
 
 impl Channel {
@@ -681,13 +687,14 @@ pub async fn insert_channel<'e>(
     name: &str,
     kind: ChannelKind,
     topic: Option<&str>,
+    content_warning: Option<ContentWarning>,
 ) -> Result<Channel, ApiError> {
     Ok(sqlx::query_as::<_, Channel>(concat!(
         // `clock_timestamp()`, not `now()`: two created at once can get the
         // same position, and then the later one goes last.
         "INSERT INTO channels AS c \
-             (server_id, category_id, name, kind, topic, created_at, position) \
-         VALUES ($1, $2, $3, $4, $5, clock_timestamp(), \
+             (server_id, category_id, name, kind, topic, content_warning, created_at, position) \
+         VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), \
                  (SELECT COALESCE(max(position) + 1, 0) FROM channels WHERE server_id = $1)) \
          RETURNING ",
         channel_columns!()
@@ -697,6 +704,7 @@ pub async fn insert_channel<'e>(
     .bind(name)
     .bind(kind.name())
     .bind(topic)
+    .bind(content_warning)
     .fetch_one(db)
     .await?)
 }
@@ -769,6 +777,8 @@ pub struct CreateChannelBody {
     pub member_ids: Option<Vec<String>>,
     /// Blank for none, as without the field (GEL-186).
     pub topic: Option<String>,
+    /// A [`ContentWarning`] name; `""` for none, as without the field.
+    pub content_warning: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -793,6 +803,8 @@ pub struct UpdateChannelBody {
     pub audio_quality: Option<String>,
     /// `""` clears it (GEL-186).
     pub topic: Option<String>,
+    /// A [`ContentWarning`] name, `""` for none.
+    pub content_warning: Option<String>,
 }
 
 async fn create_category(
@@ -1032,6 +1044,7 @@ async fn create_channel(
     let category_id = validate::category_id(body.category_id.as_deref(), &mut errors).flatten();
     let topic = validate::topic(body.topic.as_deref(), &mut errors).flatten();
     let topic = topic.as_deref();
+    let warning = validate::content_warning(body.content_warning.as_deref(), &mut errors).flatten();
     let touched = Touched::parse(body.lists, body.member_ids, &mut errors);
     validate::finish(errors)?;
     let (kind, name) = (kind.expect("validated"), name.expect("validated"));
@@ -1040,7 +1053,16 @@ async fn create_channel(
 
     if !any && category_id.is_none() {
         let mut tx = state.db.begin().await?;
-        let channel = insert_channel(&mut *tx, server_id, category_id, &name, kind, topic).await?;
+        let channel = insert_channel(
+            &mut *tx,
+            server_id,
+            category_id,
+            &name,
+            kind,
+            topic,
+            warning,
+        )
+        .await?;
         audit::record(
             &mut tx,
             server_id,
@@ -1069,7 +1091,16 @@ async fn create_channel(
     };
     lists.check(&mut tx, server_id).await?;
     let before = access::snapshot(&mut tx, server_id).await?;
-    let created = insert_channel(&mut *tx, server_id, category_id, &name, kind, topic).await?;
+    let created = insert_channel(
+        &mut *tx,
+        server_id,
+        category_id,
+        &name,
+        kind,
+        topic,
+        warning,
+    )
+    .await?;
     lists
         .write(&mut tx, &CHANNEL, server_id, created.id)
         .await?;
@@ -1108,6 +1139,7 @@ async fn update_channel(
     let audio_quality =
         validate::audio_quality(body.audio_quality.as_deref(), current.kind, &mut errors);
     let topic = validate::topic(body.topic.as_deref(), &mut errors);
+    let warning = validate::content_warning(body.content_warning.as_deref(), &mut errors);
     let touched = Touched::parse(body.lists, body.member_ids, &mut errors);
     validate::finish(errors)?;
     let any = touched.any();
@@ -1117,6 +1149,7 @@ async fn update_channel(
         && user_limit.is_none()
         && audio_quality.is_none()
         && topic.is_none()
+        && warning.is_none()
         && !any
     {
         return Ok(Json(current));
@@ -1170,6 +1203,7 @@ async fn update_channel(
              user_limit = CASE WHEN $5 THEN $6 ELSE c.user_limit END, \
              audio_quality = COALESCE($7, c.audio_quality), \
              topic = CASE WHEN $9 THEN $10 ELSE c.topic END, \
+             content_warning = CASE WHEN $11 THEN $12 ELSE c.content_warning END, \
              updated_at = now() \
          WHERE c.id = $1 \
          RETURNING ",
@@ -1185,6 +1219,8 @@ async fn update_channel(
     .bind(own_name)
     .bind(topic.is_some())
     .bind(topic.flatten())
+    .bind(warning.is_some())
+    .bind(warning.flatten())
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -1198,7 +1234,12 @@ async fn update_channel(
         .field("send_limited", old.send_limited, updated.send_limited)
         .field("user_limit", old.user_limit, updated.user_limit)
         .field("audio_quality", old.audio_quality, updated.audio_quality)
-        .unnamed("channel_topic", old.topic != updated.topic);
+        .unnamed("channel_topic", old.topic != updated.topic)
+        .field(
+            "content_warning",
+            old.content_warning,
+            updated.content_warning,
+        );
     if old.category_id != updated.category_id {
         changes = changes.field(
             "category",

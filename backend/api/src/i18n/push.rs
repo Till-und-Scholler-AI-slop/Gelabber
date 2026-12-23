@@ -25,6 +25,25 @@ pub fn new_messages_from(locale: Locale, author: &str) -> String {
     }
 }
 
+/// Title of a message behind a content notice the reader has not confirmed
+/// (GEL-264): where, neither who nor what. The pages say
+/// `notify.newMessageIn`.
+pub fn new_message_in(locale: Locale, place: &str) -> String {
+    match locale {
+        Locale::De => format!("Neue Nachricht in {place}"),
+        Locale::En => format!("New message in {place}"),
+    }
+}
+
+/// That title once the notification stands for several messages
+/// (`data.many`).
+pub fn new_messages_in(locale: Locale, place: &str) -> String {
+    match locale {
+        Locale::De => format!("Neue Nachrichten in {place}"),
+        Locale::En => format!("New messages in {place}"),
+    }
+}
+
 /// Title of a mention (GEL-514, F12): the person only; the place is the
 /// first line of the text. The pages say `notify.mentionedTitle`.
 pub fn mentioned_you(locale: Locale, author: &str) -> String {

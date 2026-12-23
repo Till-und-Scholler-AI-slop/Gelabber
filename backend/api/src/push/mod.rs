@@ -34,7 +34,9 @@
 //! recalls.
 //!
 //! An account that hides the content of its notifications (#268) gets only
-//! "Neue Nachricht von Ada": no preview, no conversation.
+//! "Neue Nachricht von Ada": no preview, no conversation. Until a person
+//! confirms the content notice of a channel or server (GEL-264), its
+//! messages push as "Neue Nachricht in #kanal".
 //!
 //! A deleted message is recalled (#277): each subscription that took its
 //! push gets another one under the same `Topic`. A push service still
@@ -87,7 +89,7 @@ use crate::{
     operator::{self, messages::Arrived},
     previews::urls::{mask_spoilers, unmarked},
     servers::{
-        DefaultLevel,
+        DefaultLevel, content_warning,
         member_profile::Shown,
         permissions::{Permission, Permissions},
     },
@@ -599,6 +601,36 @@ struct Target {
     /// someone who only listens to every message of the channel.
     #[sqlx(default)]
     addressed: bool,
+    /// They have not confirmed the content notice in front of the message
+    /// (GEL-264).
+    #[sqlx(default)]
+    content_hidden: bool,
+}
+
+impl Target {
+    fn hides_text(&self) -> bool {
+        self.hide_content || self.content_hidden
+    }
+
+    /// The text of the message's push, from `preview`, or why it has none.
+    fn shown(&self, preview: impl FnOnce() -> String) -> Preview {
+        if self.hide_content {
+            Preview::Hidden
+        } else if self.content_hidden {
+            Preview::Unconfirmed
+        } else {
+            Preview::Text(preview())
+        }
+    }
+}
+
+/// What a message's notification may show of it.
+enum Preview {
+    Text(String),
+    /// The account hides the content of its notifications (#268).
+    Hidden,
+    /// The content notice in front of it is not confirmed (GEL-264).
+    Unconfirmed,
 }
 
 /// After a message is stored: push it in the background, unless
@@ -772,7 +804,8 @@ async fn deliver(
     let targets: Vec<Target> = sqlx::query_as(concat!(
         "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
                 u.notifications_hide_content AS hide_content, u.locale,
-                p.user_id=ANY($5) AS addressed
+                p.user_id=ANY($5) AS addressed,
+                COALESCE(content_hidden_from($2, p.user_id), false) AS content_hidden
          FROM push_subscriptions p
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
          JOIN users u ON u.id=p.user_id
@@ -824,7 +857,7 @@ async fn deliver(
     let icon = shown.icon.as_deref();
     let link = navigate(state, &path);
     let link = link.as_str();
-    let named = if targets.iter().all(|t| t.hide_content) {
+    let named = if targets.iter().all(Target::hides_text) {
         Named::default()
     } else {
         with_names(state, message, server).await?
@@ -874,7 +907,7 @@ async fn deliver(
                     &author_name,
                     &place,
                     mentions(message.mention_everyone, &mentioned, &crowd, target.user_id),
-                    (!target.hide_content).then(|| preview(locale, message, &named)),
+                    target.shown(|| preview(locale, message, &named)),
                 );
                 let payload = Payload {
                     title: &shown.title,
@@ -893,17 +926,18 @@ async fn deliver(
                     },
                     recall: None,
                 };
-                // Who wrote is said either way, so the picture stays with
-                // the content hidden.
+                // Who wrote is said with the content hidden, so the picture
+                // stays; in front of an unconfirmed notice nobody is named.
+                let hidden = target.hides_text();
                 let extras = Extras {
-                    icon,
-                    more: Some(if target.hide_content {
+                    icon: icon.filter(|_| target.hide_content || !target.content_hidden),
+                    more: Some(if hidden {
                         ""
                     } else {
                         i18n::new_messages(locale)
                     }),
-                    many: shown.many.as_deref().filter(|_| target.hide_content),
-                    many_title: shown.many.as_deref().filter(|_| !target.hide_content),
+                    many: shown.many.as_deref().filter(|_| hidden),
+                    many_title: shown.many.as_deref().filter(|_| !hidden),
                     many_body: shown.many_body.as_deref(),
                     read_action: Some(i18n::mark_as_read(locale)),
                 };
@@ -1348,10 +1382,12 @@ pub fn recall(state: &AppState, message: Recalled, server: Option<Uuid>) {
 async fn take_receipts(state: &AppState, message: Uuid) -> Result<Vec<Target>, ApiError> {
     Ok(sqlx::query_as(
         "WITH taken AS (
-            DELETE FROM push_receipts WHERE message_id=$1 RETURNING endpoint, sent_at
+            DELETE FROM push_receipts WHERE message_id=$1
+            RETURNING endpoint, channel_id, sent_at
          )
          SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
-                u.notifications_hide_content AS hide_content, u.locale
+                u.notifications_hide_content AS hide_content, u.locale,
+                COALESCE(content_hidden_from(t.channel_id, p.user_id), false) AS content_hidden
          FROM taken t
          JOIN push_subscriptions p ON p.endpoint=t.endpoint
          JOIN users u ON u.id=p.user_id
@@ -1412,7 +1448,7 @@ async fn send_recall(
                 &crowd,
                 target.user_id,
             ),
-            (!target.hide_content).then(String::new),
+            target.shown(String::new),
         )
         .title;
         let payload = Payload {
@@ -1928,31 +1964,40 @@ struct Texts {
 }
 
 impl Texts {
-    /// `preview` is None with the content hidden: then only who wrote, no
-    /// place and no text (#268).
+    /// With the content hidden only who wrote, no place and no text (#268);
+    /// in front of an unconfirmed content notice only where (GEL-264).
     ///  - A DM: "Ada", its text.
     ///  - A channel's message: "Ada · #allgemein · Runde", its text; two
     ///    servers may each have an #allgemein (GEL-201).
     ///  - A mention (F12): "Ada hat dich erwähnt", the place as the first
     ///    line of the text.
     ///  - Several of a channel (F13): titled by place, "Ada: hallo".
-    fn of(
-        locale: Locale,
-        author: &str,
-        place: &Place,
-        mentioned: bool,
-        preview: Option<String>,
-    ) -> Self {
+    fn of(locale: Locale, author: &str, place: &Place, mentioned: bool, preview: Preview) -> Self {
         let author = title_part(author);
-        let Some(preview) = preview else {
-            return Self {
-                title: i18n::new_message_from(locale, &author),
-                body: String::new(),
-                many: Some(i18n::new_messages_from(locale, &author)),
-                many_body: None,
-            };
+        let place = label(locale, place);
+        let without_text = |title, many| Self {
+            title,
+            body: String::new(),
+            many: Some(many),
+            many_body: None,
         };
-        let Some(label) = label(locale, place) else {
+        let preview = match (preview, &place) {
+            (Preview::Text(preview), _) => preview,
+            (Preview::Unconfirmed, Some(place)) => {
+                return without_text(
+                    i18n::new_message_in(locale, place),
+                    i18n::new_messages_in(locale, place),
+                );
+            }
+            // No DM has a content notice.
+            (Preview::Hidden | Preview::Unconfirmed, _) => {
+                return without_text(
+                    i18n::new_message_from(locale, &author),
+                    i18n::new_messages_from(locale, &author),
+                );
+            }
+        };
+        let Some(label) = place else {
             return Self {
                 title: author,
                 body: preview,
@@ -2185,13 +2230,18 @@ fn preview(locale: Locale, message: &Message, named: &Named) -> String {
     }
 }
 
-/// The text of `message` as its push previews it to a reader in `locale`.
+/// The text of `message` as its push previews it to `reader` in `locale`;
+/// empty while they have not confirmed the content notice in front of it.
 pub(crate) async fn excerpt(
     state: &AppState,
     message: &Message,
     server: Option<Uuid>,
+    reader: Uuid,
     locale: Locale,
 ) -> Result<String, ApiError> {
+    if content_warning::hidden_from(&state.db, message.channel_id, reader).await? {
+        return Ok(String::new());
+    }
     let named = with_names(state, message, server).await?;
     Ok(preview(locale, message, &named))
 }
@@ -2340,7 +2390,7 @@ mod tests {
 
     /// The title of one ordinary message.
     fn title(locale: Locale, author: &str, place: &Place) -> String {
-        Texts::of(locale, author, place, false, Some(String::new())).title
+        Texts::of(locale, author, place, false, Preview::Text(String::new())).title
     }
 
     fn channel(name: &str) -> Option<ChannelName> {
@@ -2412,7 +2462,13 @@ mod tests {
     #[test]
     fn a_notification_says_who_and_where_as_decided() {
         let text = |place: &Place, mentioned: bool| {
-            let t = Texts::of(Locale::De, "Ada", place, mentioned, Some("hallo".into()));
+            let t = Texts::of(
+                Locale::De,
+                "Ada",
+                place,
+                mentioned,
+                Preview::Text("hallo".into()),
+            );
             (t.title, t.body, t.many, t.many_body)
         };
         assert_eq!(
@@ -2438,7 +2494,13 @@ mod tests {
             text(&Place::Dm, true),
             ("Ada".into(), "hallo".into(), None, None)
         );
-        let en = Texts::of(Locale::En, "Ada", &runde(), true, Some("hi".into()));
+        let en = Texts::of(
+            Locale::En,
+            "Ada",
+            &runde(),
+            true,
+            Preview::Text("hi".into()),
+        );
         assert_eq!(en.title, "Ada mentioned you");
     }
 
@@ -2447,10 +2509,24 @@ mod tests {
     #[test]
     fn a_hidden_notification_names_only_who_wrote() {
         for (place, mentioned) in [(runde(), true), (runde(), false), (Place::Dm, true)] {
-            let t = Texts::of(Locale::De, "Ada", &place, mentioned, None);
+            let t = Texts::of(Locale::De, "Ada", &place, mentioned, Preview::Hidden);
             assert_eq!(t.title, "Neue Nachricht von Ada");
             assert_eq!(t.body, "");
             assert_eq!(t.many.as_deref(), Some("Neue Nachrichten von Ada"));
+            assert_eq!(t.many_body, None);
+        }
+    }
+
+    #[test]
+    fn a_notification_before_an_unconfirmed_notice_names_only_the_place() {
+        for mentioned in [true, false] {
+            let t = Texts::of(Locale::De, "Ada", &runde(), mentioned, Preview::Unconfirmed);
+            assert_eq!(t.title, "Neue Nachricht in #allgemein · Runde");
+            assert_eq!(t.body, "");
+            assert_eq!(
+                t.many.as_deref(),
+                Some("Neue Nachrichten in #allgemein · Runde")
+            );
             assert_eq!(t.many_body, None);
         }
     }

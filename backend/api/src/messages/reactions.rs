@@ -409,7 +409,7 @@ async fn notify(
             deleted: false,
         },
         others: heard.others,
-        excerpt: crate::push::excerpt(state, message, heard.server, heard.locale).await?,
+        excerpt: crate::push::excerpt(state, message, heard.server, author, heard.locale).await?,
         at: chrono::Utc::now(),
     };
     let frame = UserFrame::Reaction(notice.clone());

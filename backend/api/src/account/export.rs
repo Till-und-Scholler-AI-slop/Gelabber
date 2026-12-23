@@ -83,7 +83,7 @@ use crate::avatars::{self, ImageKind};
 use crate::error::ApiError;
 use crate::i18n::{self, Locale};
 use crate::mail::Mail;
-use crate::servers;
+use crate::servers::{self, content_warning::ContentWarning};
 use crate::state::{AppState, Worker};
 use crate::storage::{ObjectStore, StoreError};
 
@@ -637,6 +637,16 @@ struct ServerRow {
     banner_url: Option<String>,
 }
 
+/// A content notice the person confirmed (GEL-264): of a channel, with the
+/// warning it named, or of a server marked "18+".
+#[derive(Serialize, FromRow)]
+struct AcknowledgementRow {
+    server_id: Option<Uuid>,
+    channel_id: Option<Uuid>,
+    content_warning: Option<ContentWarning>,
+    created_at: DateTime<Utc>,
+}
+
 /// A friend, or the other side of a pending friend request (#563), and
 /// since when.
 #[derive(Serialize, FromRow)]
@@ -954,6 +964,15 @@ impl Archive {
             .bind(user_id)
             .fetch_all(&db),
         )?;
+        let acknowledgements: Vec<AcknowledgementRow> = self.wait(
+            sqlx::query_as(
+                "SELECT server_id, channel_id, content_warning, created_at \
+                 FROM content_acknowledgements WHERE user_id = $1 \
+                 ORDER BY created_at, COALESCE(channel_id, server_id)",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
         let invites: Vec<InviteRow> = self.wait(
             sqlx::query_as(
                 "SELECT i.code, i.server_id, i.created_at, i.expires_at, i.max_uses, i.uses, \
@@ -1086,6 +1105,7 @@ impl Archive {
                 "sessions": sessions,
                 "servers": servers,
                 "active_weeks": active_weeks,
+                "content_acknowledgements": acknowledgements,
                 "invites": invites,
                 "blocks": blocks,
                 "friend_code": friend_code,

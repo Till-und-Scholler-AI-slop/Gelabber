@@ -980,6 +980,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(voice["user_limit"], 8, "{voice}");
     assert_eq!(voice["audio_quality"], "music", "{voice}");
     assert!(voice["topic"].is_null(), "{voice}");
+    assert!(voice["content_warning"].is_null(), "{voice}");
     // Nobody renamed it: each reader sees its name in their own language.
     assert_eq!(voice["starter_key"], "living_room", "{voice}");
     let afk = find(channels, "id", AFK);
@@ -1007,6 +1008,10 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         "{server}"
     );
     assert_eq!(server["needs_rules"], false, "{server}");
+    // Nothing is marked, so nobody is asked (GEL-264).
+    assert_eq!(server["adult"], false, "{server}");
+    assert_eq!(server["adult_notice"], false, "{server}");
+    assert_eq!(server["channel_notices"], json!([]), "{server}");
     let starter = find(&server["categories"], "id", VOICE_CATEGORY);
     assert_eq!(starter["name"], "Sprachkanäle", "{starter}");
     assert_eq!(starter["starter_key"], "voice_channels", "{starter}");

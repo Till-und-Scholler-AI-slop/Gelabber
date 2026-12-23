@@ -936,6 +936,15 @@ pub enum ServerFrame {
     /// (GEL-160): it takes part there now. Only to its own sockets.
     #[serde(rename = "ra")]
     RulesAccepted { s: Uuid },
+    /// The account confirmed a content notice of server `s` on some device
+    /// (GEL-264): of its channel `c`, or without one its own. Only to its own
+    /// sockets.
+    #[serde(rename = "ca")]
+    ContentAcknowledged {
+        s: Uuid,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        c: Option<Uuid>,
+    },
     /// Server `s` has `n` pending requests to join now (issue #520). Only to
     /// the accounts that answer them, on every change and, since v0.30, for
     /// each of their servers when a socket opens (0 included). With `w` new
@@ -1258,7 +1267,8 @@ pub struct ReactionNotice {
     /// message whom the author does not block: those a bundled notice
     /// stands for too.
     pub others: i64,
-    /// The message as its push previews it, in the author's language.
+    /// The message as its push previews it, in the author's language; empty
+    /// while they have not confirmed the content notice in front of it.
     pub excerpt: String,
     pub at: DateTime<Utc>,
 }
@@ -1280,7 +1290,8 @@ pub struct ReminderNotice {
     pub voice_chat: bool,
     /// Who wrote the message.
     pub from: crate::messages::Author,
-    /// The message as its push previews it, in the account's language.
+    /// The message as its push previews it, in the account's language; empty
+    /// while it has not confirmed the content notice in front of it.
     pub excerpt: String,
     pub at: DateTime<Utc>,
 }
@@ -1834,6 +1845,12 @@ pub enum UserFrame {
     Joined { s: Uuid },
     #[serde(rename = "ra")]
     RulesAccepted { s: Uuid },
+    #[serde(rename = "ca")]
+    ContentAcknowledged {
+        s: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        c: Option<Uuid>,
+    },
     #[serde(rename = "jq")]
     JoinRequests {
         s: Uuid,
@@ -1951,6 +1968,7 @@ impl UserFrame {
             UserFrame::PresenceMode { m, u } => ServerFrame::PresenceMode { m, u },
             UserFrame::Joined { s } => ServerFrame::Joined { s },
             UserFrame::RulesAccepted { s } => ServerFrame::RulesAccepted { s },
+            UserFrame::ContentAcknowledged { s, c } => ServerFrame::ContentAcknowledged { s, c },
             UserFrame::JoinRequests { s, n, w } => ServerFrame::JoinRequests { s, n, w },
             UserFrame::JoinDeclined(notice) => ServerFrame::JoinDeclined(notice),
             UserFrame::Flags { s, n } => ServerFrame::Flags { s, n },
@@ -2751,6 +2769,17 @@ mod tests {
             (
                 super::UserFrame::RulesAccepted { s },
                 r#"{"op":"ra","s":"00000000-0000-0000-0000-000000000001"}"#,
+            ),
+            (
+                super::UserFrame::ContentAcknowledged { s, c: None },
+                r#"{"op":"ca","s":"00000000-0000-0000-0000-000000000001"}"#,
+            ),
+            (
+                super::UserFrame::ContentAcknowledged {
+                    s,
+                    c: Some(Uuid::from_u128(2)),
+                },
+                r#"{"op":"ca","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002"}"#,
             ),
             (
                 super::UserFrame::JoinDeclined(super::JoinDecline {

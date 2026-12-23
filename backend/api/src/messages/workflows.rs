@@ -74,6 +74,10 @@ pub(crate) struct ReadState {
     /// message counts as a mention only by `<@id>`, a role the user holds or
     /// a reply to them (`names_personally`). False for a DM.
     pub(crate) suppress_everyone: bool,
+    /// The person has not confirmed the content notice of the channel or of
+    /// its server (GEL-264): no preview shows what is written there. A server
+    /// of v0.31 lacks the field (remove in v0.33).
+    pub(crate) content_hidden: bool,
 }
 
 /// Whether message `m` counts as unread for `$1` besides who wrote it: a
@@ -169,7 +173,8 @@ pub(crate) const UNREAD: &str = concat!(
                     CASE WHEN n.category_muted THEN n.category_until END,
                     CASE WHEN n.server_muted THEN n.server_until END)
     END AS muted_until,
-    n.suppress_everyone
+    n.suppress_everyone,
+    content_hidden_from(v.channel_id, $1) AS content_hidden
   FROM visible v JOIN mutes n ON n.channel_id=v.channel_id
   LEFT JOIN channel_read_state r ON r.user_id=$1 AND r.channel_id=v.channel_id
     AND r.membership_at=v.joined_at
