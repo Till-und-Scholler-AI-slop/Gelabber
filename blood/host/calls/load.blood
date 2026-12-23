@@ -1,0 +1,147 @@
+/// `calls load`: many people in one call against `calls serve`, over real sockets. Their machines
+/// are the fake ones, so nothing is heard on this one.
+namespace calls
+
+priv const MS: u64 = 1_000_000
+priv const SECOND: u64 = 1_000_000_000
+priv const BLOCK: u64 = 10 * MS
+
+priv linear struct Guest { client: media.client.Client, main: quic.UdpSocket, sound: quic.UdpSocket, measure: media.sim.Measure }
+
+priv fn Guest.look(mut g: Guest, now_ns: u64) needs { media.host.World } {
+    let m = std.mem.replace(mut g.measure, media.sim.Measure.new())
+    m.take(g.client, now_ns)
+    g.measure = move m
+}
+
+/// Asks the server over HTTP and answers the body.
+priv fn ask(http: u16, target: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(http), .None)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, std.bytes.of_str("GET $target HTTP/1.1\r\nHost: localhost\r\n\r\n"))?
+    let all = std.bytes.Bytes.new()
+    while std.sys.Net.recv_upto(fd, mut all, 65_536)? > 0 {}
+    let text = std.bytes.to_str(all.view_of()) ?? ""
+    let from = text.find("\r\n\r\n") ?? return ""
+    text[from + 4..text.len()].clone()
+}
+
+pub fn load(args: Args) needs { quic.Native, opus.Native, media.host.Devices, media.host.World, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
+    fails { quic.Error, opus.Error, std.sys.IoError, media.host.Trouble } {
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    let guests = Vec.new_linear<Guest>()
+    defer guests.drain_with { move g =>
+        let Guest { client, main, sound, .. } = move g
+        client.close()
+        main.close()
+        sound.close()
+    }
+    // The clock of the fake machines starts now.
+    let zero = std.sys.Clock.now()
+    for i in 0..args.people {
+        let given = std.json.decode<Given>(ask(args.http, "/join?room=1")?) ?? {
+            std.sys.Stdio.eprintln("no `calls serve` answers on port ${args.http}")
+            return
+        }
+        let main = quic.UdpSocket.bind(std.sys.SocketAddr.localhost(0))?
+        errdefer main.close()
+        let sound = quic.UdpSocket.bind(std.sys.SocketAddr.localhost(0))?
+        errdefer sound.close()
+        main.register(mut poller, 2 * i)?
+        sound.register(mut poller, 2 * i + 1)?
+        let address = media.client.Address { local_main: main.local_addr(), local_sound: sound.local_addr(), server: std.sys.SocketAddr.localhost(given.join.udp) }
+        let now = std.sys.Clock.now() - zero
+        let client = media.client.Client.join(given.join, move address, now)?
+        client.open_sound(media.host.SoundConfig {}, now)
+        if i < args.talking && client.sound() is .Some(s) { media.host.World.speak(s, .Speech { hz: 110.0 + 20.0 * i.to_f64(), level: 0.25 }) }
+        guests.push_linear(Guest { client: move client, main: move main, sound: move sound, measure: media.sim.Measure.new() })
+    }
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(256)
+    let blocks: u64 = 0
+    let shown = false
+    let counts = false
+    let late: u64 = 0
+    let begin = std.sys.Clock.now() - zero
+    let count_from = begin + 5 * SECOND
+    let stop = count_from + args.seconds * SECOND
+    loop {
+        let now = std.sys.Clock.now() - zero
+        if now >= stop { break }
+        if !shown && now > begin + SECOND {
+            shown = true
+            for i in 0..std.num.min(args.live, guests.len()) { guests[i].client.share(.Live, media.host.CaptureConfig { what: .Display(1), width: 1920, height: 1080, fps: 30 })? }
+        }
+        if !counts && now >= count_from {
+            counts = true
+            late = 0
+            for i in 0..guests.len() { guests[i].measure.restart(now) }
+        }
+        for e in events {
+            let i = e.token.raw / 2
+            loop {
+                let is_main = e.token.raw % 2 == 0
+                let got = if is_main { guests[i].main.recv_batch()? } else { guests[i].sound.recv_batch()? }
+                for k in 0..got { if is_main { guests[i].client.on_udp(.Main, guests[i].main.packet(k), now)? } else { guests[i].client.on_udp(.Sound, guests[i].sound.packet(k), now)? } }
+                if got < 32 { break }
+            }
+        }
+        while blocks * BLOCK <= now {
+            blocks += 1
+            if now > (blocks + 1) * BLOCK { late += 1 }
+            media.host.World.pass_blocks(1)
+            for i in 0..guests.len() {
+                guests[i].client.tick(now)?
+                guests[i].look(now)
+            }
+            if blocks % 50 == 0 { for i in 0..guests.len() { watch(mut guests[i].client) } }
+        }
+        let next = std.num.min(blocks * BLOCK, stop)
+        for i in 0..guests.len() {
+            guests[i].client.on_time(now)?
+            while guests[i].client.write_udp(now) is .Some((lane, packets)) {
+                for p in packets {
+                    let to = std.sys.SocketAddr.localhost(args.udp)
+                    let _ = if lane is .Main { guests[i].main.send_batch(to, p.view_of(), [p.len().to_u32()])? } else { guests[i].sound.send_batch(to, p.view_of(), [p.len().to_u32()])? }
+                }
+            }
+            next = std.num.min(next, guests[i].client.next_deadline())
+        }
+        let after = std.sys.Clock.now() - zero
+        events.clear()
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(if next > after { next - after } else { 0 }))?
+    }
+    report(guests, late, args)?
+}
+
+priv fn watch(mut c: media.client.Client) needs { opus.Native } {
+    let all: Vec<media.wire.Person> = [p.clone() for p in c.engine.people()]
+    for p in all { if p.live is .Some(_) { c.engine.show(p.seat, .Live, .Large) } }
+}
+
+priv fn report(guests: Vec<Guest>, late: u64, args: Args) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let ways: Vec<u32> = []
+    let pictures: Vec<u32> = []
+    let made_up: u64 = 0
+    let pairs: u64 = 0
+    let joined: u64 = 0
+    let freezes: u64 = 0
+    for i in 0..guests.len() {
+        if guests[i].client.engine.seat() != 0 { joined += 1 }
+        for h in guests[i].measure.heard {
+            for x in h.ways { ways.push(x) }
+            if h.stats is .Some(s) {
+                pairs += 1
+                made_up = std.num.max(made_up, media.sim.gaps(s))
+            }
+        }
+        for s in guests[i].measure.watched {
+            for x in s.ways { pictures.push(x) }
+            freezes += s.freezes
+        }
+    }
+    std.sys.Stdio.write_out("joined $joined of ${args.people}; pairs that hear each other $pairs\n")?
+    std.sys.Stdio.write_out("voice: ${media.sim.ms_at(ways, 500)} ms, 95 % ${media.sim.ms_at(ways, 950)}, 99.9 % ${media.sim.ms_at(ways, 999)}; made up at most $made_up of 1000\n")?
+    if args.live > 0 { std.sys.Stdio.write_out("pictures: ${pictures.len()}, ${media.sim.ms_at(pictures, 500)} ms, 95 % ${media.sim.ms_at(pictures, 950)}, 99.9 % ${media.sim.ms_at(pictures, 999)}; freezes $freezes\n")? }
+    std.sys.Stdio.write_out("blocks of 10 ms that this program was late for: $late\n")?
+}

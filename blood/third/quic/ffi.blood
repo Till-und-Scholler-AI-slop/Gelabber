@@ -66,6 +66,7 @@ priv struct RawTransportCfg {
     handshake_timeout_ns: u64,
     cc_algo: u32,
     grease_quic_bit: u32,
+    initial_rtt_ns: u64,
 }
 
 @repr(C)
@@ -408,6 +409,7 @@ priv fn raw_transport_cfg(cfg: TransportConfig) -> RawTransportCfg {
         handshake_timeout_ns: cfg.handshake_timeout_ms * 1_000_000u64,
         cc_algo,
         grease_quic_bit: if cfg.grease_quic_bit { 1u32 } else { 0u32 },
+        initial_rtt_ns: cfg.initial_rtt_ms * 1_000_000u64,
     }
 }
 

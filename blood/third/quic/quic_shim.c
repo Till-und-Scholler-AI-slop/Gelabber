@@ -119,6 +119,7 @@ typedef struct {
     uint64_t handshake_timeout_ns;
     uint32_t cc_algo; /* 0 = Reno, 1 = Cubic, 2 = BBR */
     uint32_t grease_quic_bit;
+    uint64_t initial_rtt_ns;
 } bq_transport_cfg;
 
 typedef struct {
@@ -1401,6 +1402,9 @@ static void bq_apply_settings_and_params(
     settings->max_tx_udp_payload_size = max_tx;
     if (cfg->handshake_timeout_ns > 0) {
         settings->handshake_timeout = cfg->handshake_timeout_ns;
+    }
+    if (cfg->initial_rtt_ns > 0) {
+        settings->initial_rtt = cfg->initial_rtt_ns;
     }
     uint64_t max_win = cfg->initial_max_data * 2u;
     if (max_win < 32u * 1024u * 1024u) max_win = 32u * 1024u * 1024u;

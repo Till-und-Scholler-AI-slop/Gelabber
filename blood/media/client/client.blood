@@ -1,0 +1,206 @@
+/// One participant. The caller owns two sockets and a clock: it feeds received packets to `on_udp`,
+/// calls `tick` whenever the sound device has moved on, and sends what `write_udp` answers.
+namespace media.client
+
+/// How long a connection may take before it counts as failed.
+priv const OPENS_WITHIN: u64 = 5_000_000_000
+
+/// The connection for one lane, if there is one.
+priv linear struct Cable { lane: media.wire.Lane, line: media.line.Line, up: bool, opened: u64 }
+
+pub struct Address { pub local_main: std.sys.SocketAddr, pub local_sound: std.sys.SocketAddr, pub server: std.sys.SocketAddr }
+
+pub linear struct Client {
+    pub engine: call.Engine
+    priv desk: Desk
+    priv tls: quic.ClientTlsCtx
+    priv address: Address
+    priv cables: Vec<Cable>
+    /// Last packets of connections that ended.
+    priv last: Vec<(media.wire.Lane, std.bytes.Bytes)>
+    priv events: Vec<call.Event>
+    priv trouble: Option<media.host.Trouble>
+}
+
+/// Joins with what the main server gave out.
+pub fn Client.join(j: model.Call.Join, move address: Address, now_ns: u64) -> Client needs { quic.Native, opus.Native } fails { quic.Error, opus.Error } {
+    let tls = media.line.trust(j.certificates)?
+    errdefer tls.close()
+    Client {
+        engine: call.Engine.open(j.ticket, us(now_ns))?, desk: Desk.new(), tls: move tls, address: move address
+        cables: Vec.new_linear<Cable>(), last: [], events: [], trouble: .None
+    }
+}
+
+priv fn us(now_ns: u64) -> i64 { (now_ns / 1_000).to_i64() }
+
+/// Closes the devices first, then the connections. `engine.leave` before it tells the others.
+pub fn Client.close(move c: Client) needs { quic.Native, opus.Native, media.host.Devices } {
+    c.desk.close()
+    let Client { engine, tls, cables, .. } = move c
+    cables.drain_with { move x =>
+        let Cable { line, .. } = move x
+        line.close()
+    }
+    engine.close()
+    tls.close()
+}
+
+/// Opens the microphone and the loudspeaker. Without them the call goes on in silence, and
+/// `trouble` says why.
+pub fn Client.open_sound(mut c: Client, config: media.host.SoundConfig, now_ns: u64) needs { media.host.Devices } { c.desk.open_sound(config, us(now_ns)) }
+
+pub fn Client.sound(c: Client) -> Option<u32> { c.desk.sound }
+pub fn Client.trouble(c: Client) -> Option<media.host.Trouble> { c.desk.trouble }
+
+/// Shows a camera or a Live to the others.
+pub fn Client.share(mut c: Client, source: media.wire.Source, config: media.host.CaptureConfig) needs { media.host.Devices } fails { media.host.Trouble } {
+    c.desk.open_source(source, config)?
+    let sound = config.sound && source is .Live
+    c.engine.share(source, .Some(media.wire.Offer { width: config.width, height: config.height, sound }), config.fps)
+}
+
+pub fn Client.stop_sharing(mut c: Client, source: media.wire.Source) needs { media.host.Devices } {
+    c.desk.close_source(source)
+    c.engine.share(source, .None, 0)
+}
+
+/// The picture of a tile, for the renderer to bind until the next `tick`.
+pub fn Client.picture(c: Client, seat: u16, source: media.wire.Source) -> Option<u32> { c.desk.picture(seat, source) }
+/// What the last `tick` put on the screen.
+pub fn Client.shown(c: Client) -> Vec<Shown> { c.desk.shown.clone() }
+pub fn Client.events(mut c: Client) -> Vec<call.Event> { std.mem.take(mut c.events) }
+
+// ---- packets ----
+
+pub fn Client.on_udp(mut c: Client, lane: media.wire.Lane, packet: [u8], now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { opus.Error } {
+    let .Some(i) = c.cable(lane) else { return }
+    c.cables[i].line.on_udp(packet, now_ns)
+    c.listen(i, now_ns)?
+}
+
+priv fn Client.cable(c: Client, lane: media.wire.Lane) -> Option<u64> {
+    for i in 0..c.cables.len() { if c.cables[i].lane == lane { return .Some(i) } }
+    .None
+}
+
+/// Hands what arrived to the engine.
+priv fn Client.listen(mut c: Client, i: u64, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { opus.Error } {
+    let lane = c.cables[i].lane
+    if !c.cables[i].up && c.cables[i].line.is_up() {
+        c.cables[i].up = true
+        c.engine.up(lane)
+    }
+    for object in move c.cables[i].line.take() { c.engine.receive(lane, move object, us(now_ns))? }
+    c.obey(now_ns)?
+}
+
+/// Everything there is to do every 10 ms.
+pub fn Client.tick(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { opus.Error } {
+    c.desk.tick(mut c.engine, us(now_ns))?
+    c.on_time(now_ns)?
+}
+
+pub fn Client.next_deadline(c: Client) -> u64 needs { quic.Native } {
+    let first = c.engine.next_deadline()
+    let at = if first == std.i64.MAX { std.u64.MAX } else { first.to_u64() * 1_000 }
+    for i in 0..c.cables.len() { at = std.num.min(at, c.cables[i].line.next_deadline() ?? std.u64.MAX) }
+    at
+}
+
+pub fn Client.on_time(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { opus.Error } {
+    let i: u64 = 0
+    while i < c.cables.len() {
+        c.cables[i].line.on_time(now_ns)
+        if c.cables[i].line.is_up() { c.listen(i, now_ns)? }
+        if i >= c.cables.len() { break }
+        let slow = !c.cables[i].up && now_ns > c.cables[i].opened + OPENS_WITHIN
+        if c.cables[i].line.is_broken() || slow {
+            let lane = c.cables[i].lane
+            c.unplug(lane, .None)
+            c.engine.down(lane, us(now_ns))
+        } else { i += 1 }
+    }
+    c.engine.on_time(us(now_ns))
+    c.obey(now_ns)?
+}
+
+/// Ends the connection for `lane`, with a last packet when `goodbye` says the time.
+priv fn Client.unplug(mut c: Client, lane: media.wire.Lane, goodbye: Option<u64>) needs { quic.Native } {
+    let .Some(i) = c.cable(lane) else { return }
+    if goodbye is .Some(now_ns) {
+        // What was sent just before has to leave first.
+        while c.cables[i].line.write_udp(now_ns) is .Some(b) { c.keep(lane, i, b) }
+        c.last.push((lane, c.cables[i].line.hang_up(now_ns)))
+    }
+    let .Ok(gone) = (try c.cables.swap_remove(i)) else { return }
+    let Cable { line, .. } = move gone
+    line.close()
+}
+
+/// Puts written packets aside, because their connection ends before anybody asks for them.
+priv fn Client.keep(mut c: Client, lane: media.wire.Lane, i: u64, b: media.line.Batch) {
+    let at: u64 = 0
+    for n in 0..b.packets {
+        let size = c.cables[i].line.lens(b)[n].to_u64()
+        let copy = std.bytes.Bytes.with_capacity(size)
+        copy.push_bytes(c.cables[i].line.packets(b)[at..at + size])
+        c.last.push((lane, move copy))
+        at += size
+    }
+}
+
+/// Does what the engine asks for.
+priv fn Client.obey(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { opus.Error } {
+    for d in move c.engine.take() {
+        match move d {
+            .Connect { lane } => {
+                let local = if lane is .Main { c.address.local_main } else { c.address.local_sound }
+                match move (try media.line.Line.open(c.tls, local, c.address.server, now_ns)) {
+                    .Ok(line) => c.cables.push_linear(Cable { lane, line: move line, up: false, opened: now_ns })
+                    .Err(_) => c.engine.down(lane, us(now_ns))
+                }
+            }
+            .Disconnect { lane } => c.unplug(lane, .Some(now_ns))
+            .Send { lane, sure, object } => if c.cable(lane) is .Some(i) { c.cables[i].line.send(sure, object.view_of()) }
+            .Forget { slot } => if c.cable(.Main) is .Some(i) { c.cables[i].line.forget(slot) }
+            .Code { slot, coding } => c.desk.code(slot, coding)
+            .Key { slot } => c.desk.key(slot)
+            .Stop { slot } => c.desk.stop(slot)
+            .Decode { seat, source, fresh, codec, time_us, show_at, object, .. } => {
+                let data = object.view_of()[media.wire.PICTURE_HEADER_LEN..object.len()]
+                if !c.desk.decode(seat, source, fresh, codec, time_us.to_i64(), show_at, data) { c.engine.broke(seat, source, us(now_ns)) }
+            }
+            .Blank { seat, source } => c.desk.blank(seat, source)
+            .Tell(event) => {
+                // The server ended what is not allowed any more; the devices have to go dark too.
+                if event is .Rights(r) {
+                    if !r.camera { c.desk.close_source(.Camera) }
+                    if !r.live { c.desk.close_source(.Live) }
+                }
+                if event is .Ended { .. } { c.desk.close() }
+                c.events.push(event)
+            }
+        }
+    }
+}
+
+/// The next packets of any connection, with the lane whose socket they leave through. Call it until
+/// it answers `.None`; `packets` and `lens` read them.
+pub fn Client.write_udp(mut c: Client, now_ns: u64) -> Option<(media.wire.Lane, Vec<std.bytes.Bytes>)> needs { quic.Native } {
+    if (try c.last.remove(0)) is .Ok(x) { return .Some((x.0, [x.1.clone()])) }
+    for i in 0..c.cables.len() {
+        let .Some(b) = c.cables[i].line.write_udp(now_ns) else { continue }
+        let all: Vec<std.bytes.Bytes> = []
+        let at: u64 = 0
+        for n in 0..b.packets {
+            let size = c.cables[i].line.lens(b)[n].to_u64()
+            let copy = std.bytes.Bytes.with_capacity(size)
+            copy.push_bytes(c.cables[i].line.packets(b)[at..at + size])
+            all.push(move copy)
+            at += size
+        }
+        return .Some((c.cables[i].lane, move all))
+    }
+    .None
+}

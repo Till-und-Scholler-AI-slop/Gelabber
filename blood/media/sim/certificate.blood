@@ -1,0 +1,13 @@
+/// A certificate for tests, so that every run sends the same bytes. It is valid until 2126.
+namespace media.sim
+
+priv const TEST_CERT: str = "-----BEGIN CERTIFICATE-----\nMIIBgjCCASmgAwIBAgIURlD/+nLMRQ+FIJNDf/Y/heMh1NswCgYIKoZIzj0EAwIw\nGTEXMBUGA1UEAwwObWVkaWEuZ2VsYWJiZXIwIBcNMjYxMjIzMTgwNTU2WhgPMjEy\nNjExMjkxODA1NTZaMBkxFzAVBgNVBAMMDm1lZGlhLmdlbGFiYmVyMFkwEwYHKoZI\nzj0CAQYIKoZIzj0DAQcDQgAE8v4pl9mBewiB1k4Thg/x0wvNEMhLab1ZlEdP8EwW\nVyCkYy1YNvKudZXvu8haYQew2WtuBlgrSr+P1c2l55QEF6NNMEswHQYDVR0OBBYE\nFFq2vumBdyXHB4ZzG3m0S8mdWKX0MA8GA1UdEwEB/wQFMAMBAf8wGQYDVR0RBBIw\nEIIObWVkaWEuZ2VsYWJiZXIwCgYIKoZIzj0EAwIDRwAwRAIgMuRLZcu7gVHYn9A1\n3zKH6b/7+X0QLr0oHMUz0Sf7lQkCICrQarqATHEejfw7tR8Y1w6nriXa+k4azgsr\n9b4+FtFH\n-----END CERTIFICATE-----\n"
+priv const TEST_KEY: str = "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIN1LdyaqGx7Rdrol6njxjb953c7FFVf6bUQBpo8+QIvroAoGCCqGSM49\nAwEHoUQDQgAE8v4pl9mBewiB1k4Thg/x0wvNEMhLab1ZlEdP8EwWVyCkYy1YNvKu\ndZXvu8haYQew2WtuBlgrSr+P1c2l55QEFw==\n-----END EC PRIVATE KEY-----\n"
+
+pub fn test_certificate() -> media.edge.Certificate {
+    let cert = std.bytes.Bytes.new()
+    cert.push_str(TEST_CERT)
+    let key = std.bytes.Bytes.new()
+    key.push_str(TEST_KEY)
+    media.edge.Certificate { cert_pem: move cert, key_pem: move key, hash: "" }
+}

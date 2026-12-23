@@ -1,0 +1,99 @@
+/// How many bits per second the pictures of a client may have.
+///
+/// The server reports every picture that arrived whole. So the age of the oldest one without a
+/// report is the queue in front of us, whatever carries the pictures.
+namespace call
+
+pub const RATE_LEAST: u64 = 100_000
+priv const RATE_FIRST: u64 = 800_000
+priv const LOOK_EVERY: i64 = 400 * MS
+/// Climbs fast until the first setback, then carefully. In thousandths.
+priv const CLIMB_FAST: u64 = 1_250
+priv const CLIMB_SLOW: u64 = 1_050
+
+const MS: i64 = 1_000
+
+@derive(Copy)
+priv struct Flying { slot: media.wire.Slot, seq: u32, at: i64, bytes: u64 }
+
+pub struct Uplink {
+    priv rate: u64 = RATE_FIRST
+    priv climb: u64 = CLIMB_FAST
+    /// The shortest time from sending to the report.
+    priv fastest: i64 = 250_000
+    priv flying: Vec<Flying> = []
+    priv next_look: i64 = 0
+    priv last_look: i64 = 0
+    /// Bytes since the last look.
+    priv sent: u64 = 0
+    priv arrived: u64 = 0
+}
+
+pub fn Uplink.new() -> Uplink { Uplink {} }
+
+pub fn Uplink.rate(u: Uplink) -> u64 { u.rate }
+
+/// How long the oldest picture without a report is on its way.
+priv fn Uplink.age(u: Uplink, now_us: i64) -> i64 { if u.flying.is_empty() { 0 } else { now_us - u.flying[0].at } }
+
+priv fn Uplink.limit(u: Uplink) -> i64 { 2 * std.num.min(u.fastest, 250 * MS) + 100 * MS }
+
+/// Whether a new picture would only wait.
+pub fn Uplink.is_behind(u: Uplink, now_us: i64) -> bool { u.age(now_us) > u.limit() * 3 / 2 }
+
+/// The slots with a picture that nobody will want any more when it arrives.
+pub fn Uplink.hopeless(u: Uplink, now_us: i64) -> Vec<media.wire.Slot> {
+    let slots: Vec<media.wire.Slot> = []
+    for f in u.flying { if now_us - f.at > 1_000 * MS && !slots.contains(f.slot) { slots.push(f.slot) } }
+    slots
+}
+
+pub fn Uplink.sends(mut u: Uplink, slot: media.wire.Slot, seq: u32, bytes: u64, now_us: i64) {
+    if u.flying.is_empty() && now_us > u.next_look + LOOK_EVERY {
+        // After a pause the bytes of the past say nothing.
+        u.last_look = now_us
+        u.next_look = now_us + LOOK_EVERY
+        u.sent = 0
+        u.arrived = 0
+    }
+    u.flying.push(Flying { slot, seq, at: now_us, bytes })
+    u.sent += bytes
+}
+
+pub fn Uplink.reported(mut u: Uplink, slot: media.wire.Slot, seq: u32, now_us: i64) {
+    for i in 0..u.flying.len() {
+        let f = u.flying[i]
+        if f.slot != slot || f.seq != seq { continue }
+        u.fastest = std.num.min(u.fastest, now_us - f.at)
+        u.arrived += f.bytes
+        let _ = try u.flying.remove(i)
+        return
+    }
+}
+
+/// Pictures of `slot` that wait are given up.
+pub fn Uplink.forget(mut u: Uplink, slot: media.wire.Slot) { u.flying.retain() { f => f.slot != slot } }
+
+/// Looks at the queue and corrects the rate. `most` is what the pictures could use.
+pub fn Uplink.look(mut u: Uplink, most: u64, now_us: i64) {
+    if now_us < u.next_look { return }
+    let span = std.num.max(now_us - u.last_look, 1).to_u64()
+    let sent = u.sent * 8_000_000 / span
+    let arrived = u.arrived * 8_000_000 / span
+    u.last_look = now_us
+    u.next_look = now_us + LOOK_EVERY
+    u.sent = 0
+    u.arrived = 0
+    if u.age(now_us) > u.limit() {
+        u.climb = CLIMB_SLOW
+        // While a queue stands, what arrives is what the line carries.
+        let carried = if arrived > 0 { std.num.min(u.rate, arrived) } else { u.rate * 4 / 5 }
+        u.rate = std.num.max(carried * 85 / 100, RATE_LEAST)
+    } else if sent * 10 >= u.rate * 6 && u.age(now_us) < u.limit() * 2 / 3 {
+        // Only a rate that was used, and left no queue, proves that there is room for more.
+        u.rate = u.rate * u.climb / 1_000
+    }
+    u.rate = std.num.clamp(u.rate, RATE_LEAST, std.num.max(most, RATE_LEAST))
+    // The way may have become longer.
+    u.fastest += u.fastest / 200
+}

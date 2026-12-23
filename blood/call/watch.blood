@@ -1,0 +1,153 @@
+/// The pictures of the others: put in order, and shown together with the voice.
+namespace call
+
+/// A missing picture is waited for this long before a key frame is asked for.
+priv const GAP_LASTS: i64 = 500 * MS
+/// Pictures are held back at most this long for the sound.
+priv const HOLD_MOST: i64 = 600 * MS
+
+/// One size of a picture source, whose streams may overtake each other.
+struct Track {
+    next: Option<u32> = .None
+    waiting: Map<u32, std.bytes.Bytes> = Map.new()
+    stuck_at: Option<i64> = .None
+}
+
+@derive(Copy)
+priv struct Lack { slot: media.wire.Slot, since: i64 }
+
+/// A picture source that this client shows.
+struct Tile {
+    seat: u16
+    source: media.wire.Source
+    size: media.wire.Size
+    small: Track
+    large: Track
+    /// The size on the screen, and the time of its newest picture.
+    shown: Option<media.wire.Slot>
+    newest: u64
+    /// The time of the key frame with which that size took over.
+    began: u64
+    /// Pictures of this size come since then, but their key frame is missing.
+    lacks: Option<Lack>
+    /// How long pictures take from the sender's clock to here: the most in this second and in the last.
+    slowest: i64
+    slowest_before: i64
+    second: i64
+    fastest: i64
+    asked_at: i64
+}
+
+fn Tile.new(seat: u16, source: media.wire.Source, size: media.wire.Size) -> Tile {
+    Tile {
+        seat, source, size, small: Track {}, large: Track {}, shown: .None, newest: 0, began: 0, lacks: .None
+        slowest: std.i64.MIN, slowest_before: std.i64.MIN, second: 0, fastest: std.i64.MAX, asked_at: 0
+    }
+}
+
+/// A new connection starts at a key frame, and what was on its way does not come any more.
+fn Tile.restart(mut t: Tile) {
+    t.small = Track {}
+    t.large = Track {}
+}
+
+/// From the sender's clock to the moment a picture can be shown.
+fn Tile.delay(t: Tile) -> Option<i64> {
+    let most = std.num.max(t.slowest, t.slowest_before)
+    if most == std.i64.MIN { .None } else { .Some(std.num.min(most, t.fastest + 250 * MS)) }
+}
+
+priv fn Tile.learn(mut t: Tile, late: i64, now_us: i64) {
+    let second = now_us / 1_000_000
+    if second != t.second {
+        t.slowest_before = if second == t.second + 1 { t.slowest } else { std.i64.MIN }
+        t.slowest = std.i64.MIN
+        t.second = second
+        t.fastest = if t.fastest == std.i64.MAX { late } else { t.fastest + 1 * MS }
+    }
+    t.slowest = std.num.max(t.slowest, late)
+    t.fastest = std.num.min(t.fastest, late)
+}
+
+/// A picture whose turn it is.
+priv struct Ready { header: media.wire.Header, object: std.bytes.Bytes }
+
+priv fn Track.put(mut t: Track, h: media.wire.Header, move object: std.bytes.Bytes, now_us: i64) -> Vec<Ready> {
+    let ready: Vec<Ready> = []
+    if t.next is .Some(n) && h.seq < n { return ready }
+    if h.has(media.wire.FLAG_KEY) {
+        t.next = .Some(h.seq)
+        t.waiting.retain() { seq, _ => seq > h.seq }
+    }
+    // Far more than a second of pictures: the sender is broken, or something is lost for good.
+    if t.waiting.len() > 256 { t.waiting.clear() }
+    t.waiting.insert(h.seq, move object)
+    while t.next is .Some(n) && t.waiting.remove(n) is .Some(b) {
+        t.next = .Some(n + 1)
+        if media.wire.Header.read(b.view_of()) is .Some(own) { ready.push(Ready { header: own, object: move b }) }
+    }
+    if t.waiting.is_empty() { t.stuck_at = .None } else if t.stuck_at is .None || !ready.is_empty() { t.stuck_at = .Some(now_us) }
+    ready
+}
+
+/// One picture from the network. `sound` is the way of the voice that belongs to it, from the
+/// sender's clock to the loudspeaker.
+fn Tile.put(mut t: Tile, h: media.wire.Header, move object: std.bytes.Bytes, sound: Option<i64>, now_us: i64, mut out: Vec<Do>) {
+    let small = h.track.slot.is_small()
+    let ready = if small { t.small.put(h, move object, now_us) } else { t.large.put(h, move object, now_us) }
+    for r in move ready {
+        let slot = r.header.track.slot
+        let key = r.header.has(media.wire.FLAG_KEY)
+        let fresh = t.shown != .Some(slot)
+        let time = r.header.time_us
+        if fresh && !(key && (t.shown is .None || time >= t.began)) {
+            if !(t.lacks is .Some(l) && l.slot == slot) { t.lacks = .Some(Lack { slot, since: now_us }) }
+            continue
+        }
+        let .Some(codec) = media.wire.picture_codec(r.object.view_of()) else { continue }
+        if fresh { t.began = time }
+        t.shown = .Some(slot)
+        t.lacks = .None
+        // The large picture of a moment is coded later than the small one, which may be on the
+        // screen already. It is needed for what builds on it, but the screen must not go back.
+        let show_at: Option<i64> = .None
+        if time > t.newest {
+            t.newest = time
+            let taken = time.to_i64()
+            t.learn(now_us - taken, now_us)
+            let way = std.num.max(t.delay() ?? 0, sound ?? std.i64.MIN)
+            show_at = .Some(std.num.clamp(taken + way, now_us, now_us + HOLD_MOST))
+        }
+        out.push(.Decode { seat: t.seat, source: t.source, slot, fresh, codec, key, time_us: time, show_at, object: r.object })
+    }
+}
+
+/// Asks for a key frame when a picture is missing for too long.
+fn Tile.look(mut t: Tile, now_us: i64) -> Option<media.wire.Header> {
+    if now_us < t.asked_at + GAP_LASTS { return .None }
+    for small in [true, false] {
+        let stuck = if small { t.small.stuck_at } else { t.large.stuck_at }
+        if stuck is .Some(at) && now_us > at + GAP_LASTS {
+            t.asked_at = now_us
+            return .Some(t.ask(t.source.slot(small)))
+        }
+    }
+    if t.lacks is .Some(l) && now_us > l.since + GAP_LASTS {
+        t.asked_at = now_us
+        return .Some(t.ask(l.slot))
+    }
+    .None
+}
+
+priv fn Tile.ask(t: Tile, slot: media.wire.Slot) -> media.wire.Header {
+    media.wire.Header { kind: .KeyWanted, track: media.wire.Track { seat: t.seat, slot } }
+}
+
+/// The decoder refused what it was given.
+fn Tile.broke(mut t: Tile, now_us: i64) -> Option<media.wire.Header> {
+    let .Some(slot) = t.shown else { return .None }
+    t.shown = .None
+    if slot.is_small() { t.small.next = .None } else { t.large.next = .None }
+    t.asked_at = now_us
+    .Some(t.ask(slot))
+}

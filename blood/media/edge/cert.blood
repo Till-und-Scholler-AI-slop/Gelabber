@@ -1,0 +1,66 @@
+/// The certificate that the server makes for itself. Clients get its hash with their ticket, so an
+/// operator configures nothing.
+namespace media.edge
+
+/// Browsers accept a certificate by its hash only if it is valid for less than 14 days.
+priv const VALID_S: i64 = 13 * 86_400
+/// A certificate serves this long; its hash was given out equally long before.
+priv const SERVES_S: i64 = 6 * 86_400
+/// Clocks of clients may be behind.
+priv const EARLIER_S: i64 = 3_600
+
+pub shareable extern service Crypto {
+    priv fn cert_new(
+        name: std.ffi.CStr, from_s: i64, until_s: i64, @ptr mut cert: [u8], cert_cap: u32, mut cert_len: u32, @ptr mut key: [u8], key_cap: u32
+        mut key_len: u32, @ptr mut sha256: [u8]
+    ) -> i32 = "gab_cert_new"
+}
+
+/// OpenSSL could not make a certificate.
+@derive(Copy, Eq, Show)
+pub struct NoCertificate { }
+
+/// A certificate with its key, and its SHA-256 in base64.
+pub struct Certificate { pub cert_pem: std.bytes.Bytes, pub key_pem: std.bytes.Bytes, pub hash: str }
+
+/// Makes a certificate that counts from `now_s`, in seconds since 1970.
+pub fn Certificate.new(now_s: i64) -> Certificate needs { Crypto } fails { NoCertificate } {
+    let cert = Vec.filled(4_096, 0u8)
+    let key = Vec.filled(4_096, 0u8)
+    let hash = Vec.filled(32, 0u8)
+    let cert_len: u32 = 0
+    let key_len: u32 = 0
+    if Crypto.cert_new(c"media.gelabber", now_s - EARLIER_S, now_s - EARLIER_S + VALID_S, mut cert, 4_096, mut cert_len, mut key, 4_096, mut key_len, mut hash) != 0 { fail NoCertificate {} }
+    let c = std.bytes.Bytes.new()
+    c.push_bytes(cert.view_of()[0..cert_len.to_u64()])
+    let k = std.bytes.Bytes.new()
+    k.push_bytes(key.view_of()[0..key_len.to_u64()])
+    Certificate { cert_pem: move c, key_pem: move k, hash: std.enc.base64_str(hash, std.enc.Base64.Standard) }
+}
+
+/// The certificate in use and the one after it, whose hash clients know already.
+pub struct Certificates { pub current: Certificate, pub next: Certificate, priv since_s: i64 }
+
+pub fn Certificates.new(now_s: i64) -> Certificates needs { Crypto } fails { NoCertificate } {
+    Certificates { current: Certificate.new(now_s)?, next: Certificate.new(now_s)?, since_s: now_s }
+}
+
+/// Puts the next certificate into use when it is time. Answers whether that happened.
+pub fn Certificates.renew(mut c: Certificates, now_s: i64) -> bool needs { Crypto } fails { NoCertificate } {
+    if now_s < c.since_s + SERVES_S { return false }
+    // After a long sleep of the machine the next one may be too old as well.
+    let next = if now_s < c.since_s + 2 * SERVES_S { std.mem.replace(mut c.next, Certificate.new(now_s)?) } else { Certificate.new(now_s)? }
+    if now_s >= c.since_s + 2 * SERVES_S { c.next = Certificate.new(now_s)? }
+    c.current = move next
+    c.since_s = now_s
+    true
+}
+
+pub fn Certificates.hashes(c: Certificates) -> Vec<str> { [c.current.hash.clone(), c.next.hash.clone()] }
+
+/// Both as PEM, for clients that bring their own TLS.
+pub fn Certificates.pem(c: Certificates) -> str {
+    let all = std.bytes.to_str(c.current.cert_pem.view_of()) ?? ""
+    all.push(std.bytes.to_str(c.next.cert_pem.view_of()) ?? "")
+    all
+}

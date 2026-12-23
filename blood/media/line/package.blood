@@ -1,0 +1,13 @@
+/// `media.line`: one QUIC connection that carries media, as our own client opens it, and the
+/// settings both ends share. Received UDP packets and the time in, packets to send out.
+Package {
+    name: "media.line"
+    caps: [.Net, .Clock]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "media.wire", caps: [.Clock] }
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "h3", allow_ffi: true, caps: [.Net, .Clock] }
+    ]
+}

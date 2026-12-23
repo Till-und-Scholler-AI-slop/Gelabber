@@ -1,0 +1,570 @@
+/// The media server as a state machine: received bytes and the time go in, bytes to send and the
+/// next deadline come out. It owns no socket, no clock and no thread, so the thread in
+/// `edge.blood` and a simulated network in a test drive the same code.
+namespace media.edge
+
+/// WebSocket links have numbers from here on, QUIC links below.
+priv const WS_FIRST: u64 = 1_000_000_000_000
+priv const MS: u64 = 1_000_000
+/// Connections of one address that have no seat yet, and of all together.
+priv const PENDING_PER_ADDRESS: u64 = 64
+priv const PENDING_MOST: u64 = 1_024
+/// How long the last words of a connection may take.
+priv const LAST_WORDS: u64 = 500 * MS
+/// Packets that queue for longer than this on their way delay the voices too much.
+priv const QUEUE_MOST: u64 = 100 * MS
+
+priv linear struct QuicLink {
+    id: u64
+    remote: std.sys.SocketAddr
+    conn: h3.Connection
+    cids: Vec<quic.ConnectionId>
+    first_dcid: Option<quic.ConnectionId>
+    session: Option<quic.StreamId>
+    opened: u64
+    /// When to end it, once it has to.
+    ends: Option<u64>
+    dirty: bool
+    dead: bool
+    pictures: Vec<OutPicture>
+    /// Since when packets take much longer than they could.
+    queues_since: Option<u64>
+    /// Bytes of unfinished objects that it sent.
+    held: u64
+}
+
+/// A picture on its way to one receiver.
+@derive(Copy)
+priv struct OutPicture { stream: quic.StreamId, track: media.wire.Track, since: u64 }
+
+@derive(Copy, Eq, Hash)
+priv struct InKey { link: u64, stream: u64 }
+
+/// An object that is arriving on a stream.
+priv struct InObject {
+    header: Option<media.wire.Header> = .None
+    /// Bytes before the header is complete; everything of an object that is not passed on at once.
+    held: std.bytes.Bytes = std.bytes.Bytes.new()
+    to_quic: Vec<OutRef> = []
+    to_ws: Vec<u64> = []
+}
+
+@derive(Copy)
+priv struct OutRef { link: u64, stream: quic.StreamId }
+
+priv struct WsPeer { link: WsLink, ends: Option<u64> }
+
+@derive(Copy, Eq, Show)
+pub struct Stats {
+    pub udp_in: u64 = 0
+    pub udp_out: u64 = 0
+    pub sounds_in: u64 = 0
+    pub sounds_out: u64 = 0
+    pub pictures_in: u64 = 0
+    pub pictures_out: u64 = 0
+    /// Pictures given up on their way, because the receiver was behind.
+    pub pictures_reset: u64 = 0
+    pub refused: u64 = 0
+}
+
+pub linear struct Node {
+    priv tls: quic.ServerTlsCtx
+    /// Of earlier certificates: connections that began with them still use them.
+    priv old_tls: Vec<quic.ServerTlsCtx>
+    priv http: h3.Config
+    priv local: std.sys.SocketAddr
+    priv links: Vec<QuicLink>
+    priv slot_of: Map<u64, u64>
+    priv link_of_cid: std.SecureMap<quic.ConnectionId, u64>
+    priv ws: Map<u64, WsPeer>
+    priv objects: Map<InKey, InObject>
+    priv rooms: sfu.Rooms
+    priv next_id: u64
+    priv next_ws: u64
+    priv to: Vec<sfu.Line>
+    priv todo: Vec<sfu.Out>
+    priv news: Vec<model.Call.News>
+    priv out: std.bytes.Bytes
+    priv lens: Vec<u32>
+    pub stats: Stats
+}
+
+priv fn server_tls(cert: Certificate) -> quic.ServerTlsCtx needs { quic.Native } fails { quic.Error } {
+    quic.ServerTlsCtx.new(quic.ServerConfig {
+        cert_pem: cert.cert_pem.clone(), key_pem: cert.key_pem.clone(), alpn: [h3.ALPN, media.line.RAW_ALPN], transport: media.line.transport()
+    })?
+}
+
+pub fn Node.new(cert: Certificate, move signer: media.wire.Signer, local: std.sys.SocketAddr) -> Node
+    needs { quic.Native, std.sys.Random } fails { quic.Error } {
+    let link_of_cid: std.SecureMap<quic.ConnectionId, u64> = std.SecureMap.new() catch { e => fail quic.Error.IoError { detail: "$e" } }
+    Node {
+        tls: server_tls(cert)?, old_tls: Vec.new_linear<quic.ServerTlsCtx>()
+        http: h3.Config {
+            settings: h3.Settings { enable_connect_protocol: true, enable_datagram: true, webtransport: true }, raw_alpn: media.line.RAW_ALPN
+        }
+        local, links: Vec.new_linear<QuicLink>(), slot_of: Map.new(), link_of_cid: move link_of_cid, ws: Map.new(), objects: Map.new()
+        rooms: sfu.Rooms.new(move signer), next_id: 1, next_ws: WS_FIRST, to: [], todo: [], news: []
+        out: std.bytes.Bytes.zeroed(media.line.PACKETS_PER_WRITE * media.line.PACKET_MOST), lens: Vec.filled(media.line.PACKETS_PER_WRITE, 0), stats: Stats {}
+    }
+}
+
+pub fn Node.close(move n: Node) needs { quic.Native } {
+    let Node { tls, old_tls, links, .. } = move n
+    links.drain_with { move link =>
+        let QuicLink { conn, .. } = move link
+        conn.destroy()
+    }
+    old_tls.drain_with { move t => t.close() }
+    tls.close()
+}
+
+/// New connections get this certificate from now on.
+pub fn Node.renew(mut n: Node, cert: Certificate) needs { quic.Native } fails { quic.Error } {
+    let old = std.mem.replace(mut n.tls, server_tls(cert)?)
+    n.old_tls.push_linear(move old)
+}
+
+// ---- the main server ----
+
+pub fn Node.ticket(n: Node, seat: model.Seat, rights: model.Call.Rights, now_ns: u64) -> str { n.rooms.ticket(seat, rights, now_ns) }
+
+pub fn Node.change(mut n: Node, seat: model.Id<model.Seat>, rights: model.Call.Rights, now_ns: u64) needs { quic.Native } {
+    n.rooms.change(seat, rights, now_ns, mut n.todo)
+    n.carry_out(now_ns)
+}
+
+pub fn Node.remove(mut n: Node, seat: model.Id<model.Seat>, why: model.Call.Why, now_ns: u64) needs { quic.Native } {
+    n.rooms.remove(seat, why, now_ns, mut n.todo)
+    n.carry_out(now_ns)
+}
+
+/// Ends all calls because the server stops. Their last words leave with the next `write_udp`.
+pub fn Node.close_all(mut n: Node, now_ns: u64) needs { quic.Native } {
+    n.rooms.close_all(now_ns, mut n.todo)
+    n.carry_out(now_ns)
+}
+
+/// What happened in the calls since the last call.
+pub fn Node.news(mut n: Node) -> Vec<model.Call.News> { std.mem.take(mut n.news) }
+
+pub fn Node.seats(n: Node) -> u64 { n.rooms.seats() }
+/// Pictures a viewer did not get because it was behind or waited for a key frame.
+pub fn Node.left_out(n: Node) -> u64 { n.rooms.left_out }
+pub fn Node.connections(n: Node) -> u64 { n.links.len() + n.ws.len() }
+
+// ---- UDP in ----
+
+/// Whether another connection from `from` may begin. Those without a seat are limited.
+priv fn Node.has_room(n: Node, from: std.sys.SocketAddr) -> bool {
+    let pending: u64 = 0
+    let same: u64 = 0
+    for i in 0..n.links.len() {
+        if n.rooms.at(sfu.Line { id: n.links[i].id }).is_some() { continue }
+        pending += 1
+        if n.links[i].remote.ip() == from.ip() { same += 1 }
+    }
+    pending < PENDING_MOST && same < PENDING_PER_ADDRESS
+}
+
+/// Takes one received UDP packet.
+pub fn Node.on_udp(mut n: Node, packet: [u8], from: std.sys.SocketAddr, now_ns: u64) needs { quic.Native } {
+    if packet.is_empty() { return }
+    n.stats.udp_in += 1
+    let .Ok(head) = (try quic.parse_packet_header(packet, 16)) else { return }
+    if n.link_of_cid.get_cloned(head.dcid) is .Some(id) {
+        let .Some(slot) = n.slot_of.get_cloned(id) else { return }
+        // A closed connection fails here; its events still say so below.
+        if (try n.links[slot].conn.read_packet(packet, n.local, from, now_ns)) is .Err(_) { n.links[slot].dead = true }
+        n.links[slot].dirty = true
+        n.drain(slot, now_ns)
+        return
+    }
+    if !(head.kind is .Initial) { return }
+    if packet.len() < quic.MIN_INITIAL_UDP_PAYLOAD || !n.has_room(from) {
+        n.stats.refused += 1
+        return
+    }
+    match move (try h3.Connection.server_with_tls(n.tls, packet, media.line.transport(), n.http, n.local, from, now_ns)) {
+        .Err(_) => n.stats.refused += 1
+        .Ok(conn) => {
+            let id = n.next_id
+            n.next_id += 1
+            n.slot_of.insert(id, n.links.len())
+            n.links.push_linear(QuicLink {
+                id, remote: from, conn: move conn, cids: [], first_dcid: .Some(head.dcid), session: .None, opened: now_ns, ends: .None
+                dirty: true, dead: false, pictures: [], queues_since: .None, held: 0
+            })
+            n.drain(n.links.len() - 1, now_ns)
+        }
+    }
+}
+
+priv fn Node.update_cids(mut n: Node, slot: u64) needs { quic.Native } {
+    let id = n.links[slot].id
+    let fresh = n.links[slot].conn.local_scids()
+    if n.links[slot].first_dcid is .Some(first) { fresh.push(first) }
+    for old in n.links[slot].cids { if !fresh.contains(old) { let _ = n.link_of_cid.remove(old) } }
+    for cid in fresh { n.link_of_cid.insert(cid, id) }
+    n.links[slot].cids = move fresh
+}
+
+priv fn Node.drain(mut n: Node, slot: u64, now_ns: u64) needs { quic.Native } {
+    if n.links[slot].conn.take_scids_changed() { n.update_cids(slot) }
+    let id = n.links[slot].id
+    let line = sfu.Line { id }
+    while n.links[slot].conn.next_event() is .Some(event) {
+        match move event {
+            .Headers { stream_id, headers, .. } => {
+                if h3.is_webtransport_connect(headers) && n.links[slot].session is .None {
+                    if (try n.links[slot].conn.accept_webtransport(stream_id)) is .Ok(_) {
+                        n.links[slot].session = .Some(stream_id)
+                        n.rooms.opened(line, now_ns)
+                    }
+                } else {
+                    let _ = try n.links[slot].conn.send_response(stream_id, h3.Response.new(404, std.bytes.Bytes.new()))
+                }
+            }
+            .RawReady => {
+                n.links[slot].session = .Some(h3.raw_session())
+                n.rooms.opened(line, now_ns)
+            }
+            .WebTransportStream { stream_id, .. } => n.objects.insert(InKey { link: id, stream: stream_id.raw() }, InObject {})
+            .WebTransportData { stream_id, data, fin } => {
+                n.on_stream(slot, stream_id.raw(), data.view_of(), fin, now_ns)
+                n.links[slot].conn.recycle_buf(move data)
+            }
+            .StreamReset { stream_id, .. } => {
+                if n.objects.remove(InKey { link: id, stream: stream_id.raw() }) is .Some(o) { n.abandon(slot, o) }
+                if n.links[slot].session == .Some(stream_id) { n.links[slot].dead = true }
+            }
+            .Datagram { data, .. } => {
+                n.on_small(line, data.view_of(), now_ns)
+                n.links[slot].conn.recycle_buf(move data)
+            }
+            .Finished { stream_id } => if n.links[slot].session == .Some(stream_id) { n.links[slot].dead = true }
+            .Closed { .. } => n.links[slot].dead = true
+            _ => ()
+        }
+    }
+}
+
+// ---- objects ----
+
+/// An object that is not a picture: sound, a control message, or a request for a key frame.
+priv fn Node.on_small(mut n: Node, from: sfu.Line, object: [u8], now_ns: u64) needs { quic.Native } {
+    let .Some(h) = media.wire.Header.read(object) else { return }
+    match h.kind {
+        .Sound => {
+            n.stats.sounds_in += 1
+            n.to.clear()
+            n.rooms.sound(from, h, now_ns, mut n.to, mut n.todo)
+            let to = std.mem.take(mut n.to)
+            for line in to { n.send(line, false, object) }
+            n.stats.sounds_out += to.len()
+            n.to = move to
+        }
+        .Control => n.rooms.control(from, object, now_ns, mut n.todo)
+        .KeyWanted => n.rooms.key_wanted(from, h, now_ns, mut n.todo)
+        .Picture | .Report => return
+    }
+    n.carry_out(now_ns)
+}
+
+/// Sends sound or a message to one client.
+priv fn Node.send(mut n: Node, line: sfu.Line, sure: bool, object: [u8]) needs { quic.Native } {
+    if line.id >= WS_FIRST {
+        let _ = n.ws.modify(line.id) { mut w => w.link.send(sure, object) }
+        return
+    }
+    let .Some(slot) = n.slot_of.get_cloned(line.id) else { return }
+    let .Some(session) = n.links[slot].session else { return }
+    n.links[slot].dirty = true
+    if !sure {
+        let _ = try n.links[slot].conn.send_webtransport_datagram(session, object)
+    } else if (try n.links[slot].conn.open_webtransport_uni(session)) is .Ok(stream) {
+        let _ = try n.links[slot].conn.write_webtransport(stream, object, true)
+    } else {
+        // Without streams it hears nothing any more, not even that. It has to connect anew.
+        n.links[slot].dead = true
+    }
+}
+
+/// Bytes of a stream. A picture is passed on as it arrives, not once it is complete.
+priv fn Node.on_stream(mut n: Node, slot: u64, stream: u64, data: [u8], fin: bool, now_ns: u64) needs { quic.Native } {
+    let line = sfu.Line { id: n.links[slot].id }
+    let key = InKey { link: line.id, stream }
+    let .Some(o) = n.objects.remove(key) else { return }
+    let is_picture = o.header is .Some(k) && k.kind == .Picture
+    if !is_picture || !o.to_ws.is_empty() {
+        let most = if is_picture { media.wire.OBJECT_MOST } else { media.wire.CONTROL_MOST + data.len() }
+        if o.held.len() + data.len() > most || n.links[slot].held + data.len() > media.line.HELD_MOST {
+            n.links[slot].dead = true
+            return
+        }
+        o.held.push_bytes(data)
+        n.links[slot].held += data.len()
+    }
+    if o.header is .Some(h) {
+        if h.kind == .Picture { for to in o.to_quic { n.write(to, data, fin) } }
+    } else if media.wire.Header.read(o.held.view_of()) is .Some(h) {
+        o.header = .Some(h)
+        if h.kind == .Picture {
+            n.start_picture(line, h, mut o, now_ns)
+            for to in o.to_quic { n.write(to, o.held.view_of(), fin) }
+        }
+    }
+    if !fin {
+        n.objects.insert(key, move o)
+        return
+    }
+    n.links[slot].held -= std.num.min(n.links[slot].held, o.held.len())
+    let .Some(h) = o.header else { return }
+    if h.kind == .Picture {
+        for id in o.to_ws { n.send_ws_picture(id, h, o.held.view_of(), now_ns) }
+        n.rooms.arrived(line, h, mut n.todo)
+        n.carry_out(now_ns)
+    } else {
+        n.on_small(line, o.held.view_of(), now_ns)
+    }
+}
+
+/// The sender gave up a picture, so its receivers get only a part of it.
+priv fn Node.abandon(mut n: Node, slot: u64, o: InObject) needs { quic.Native } {
+    n.links[slot].held -= std.num.min(n.links[slot].held, o.held.len())
+    let .Some(h) = o.header else { return }
+    for to in o.to_quic {
+        if n.slot_of.get_cloned(to.link) is .Some(s) {
+            n.links[s].conn.reset_webtransport(to.stream, 1)
+            n.links[s].dirty = true
+        }
+        n.rooms.lost(sfu.Line { id: to.link }, h.track, h.seq)
+    }
+    for id in o.to_ws { n.rooms.lost(sfu.Line { id }, h.track, h.seq) }
+}
+
+priv fn Node.send_ws_picture(mut n: Node, id: u64, h: media.wire.Header, object: [u8], now_ns: u64) {
+    let taken = false
+    let _ = n.ws.modify(id) { mut w => taken = w.link.send_picture(h.track, object, now_ns) }
+    if !taken { n.rooms.lost(sfu.Line { id }, h.track, h.seq) }
+    n.stats.pictures_out += 1
+}
+
+/// Decides who gets a picture and opens a stream to each of them.
+priv fn Node.start_picture(mut n: Node, from: sfu.Line, h: media.wire.Header, mut o: InObject, now_ns: u64) needs { quic.Native } {
+    n.stats.pictures_in += 1
+    n.to.clear()
+    n.rooms.picture(from, h, now_ns, mut n.to, mut n.todo)
+    // Before the new streams open: what is dropped here are older pictures.
+    n.carry_out(now_ns)
+    let to = std.mem.take(mut n.to)
+    for line in to {
+        if line.id >= WS_FIRST {
+            o.to_ws.push(line.id)
+            continue
+        }
+        let .Some(slot) = n.slot_of.get_cloned(line.id) else { continue }
+        let .Some(session) = n.links[slot].session else { continue }
+        if (try n.links[slot].conn.open_webtransport_uni(session)) is .Ok(stream) {
+            n.links[slot].pictures.push(OutPicture { stream, track: h.track, since: now_ns })
+            o.to_quic.push(OutRef { link: line.id, stream })
+            n.stats.pictures_out += 1
+        } else {
+            n.rooms.lost(line, h.track, h.seq)
+        }
+    }
+    n.to = move to
+}
+
+priv fn Node.write(mut n: Node, to: OutRef, data: [u8], fin: bool) needs { quic.Native } {
+    let .Some(slot) = n.slot_of.get_cloned(to.link) else { return }
+    // Fails when the picture was given up meanwhile; the rest of it is then not wanted either.
+    let _ = try n.links[slot].conn.write_webtransport(to.stream, data, fin)
+    n.links[slot].dirty = true
+}
+
+/// Does what the rooms decided.
+priv fn Node.carry_out(mut n: Node, now_ns: u64) needs { quic.Native } {
+    let todo = std.mem.take(mut n.todo)
+    for t in move todo {
+        match move t {
+            .Send { to, object } => n.send(to, true, object.view_of())
+            .News(news) => n.news.push(move news)
+            .Close { line } => if line.id >= WS_FIRST {
+                let _ = n.ws.modify(line.id) { mut w => w.ends = .Some(now_ns + LAST_WORDS) }
+            } else if n.slot_of.get_cloned(line.id) is .Some(slot) { n.links[slot].ends = .Some(now_ns + LAST_WORDS) }
+            .DropUnfinished { line, track } => if line.id >= WS_FIRST {
+                let _ = n.ws.modify(line.id) { mut w => w.link.forget(track) }
+            } else if n.slot_of.get_cloned(line.id) is .Some(slot) {
+                for p in n.links[slot].pictures.clone() {
+                    if p.track != track || n.links[slot].conn.send_progress(p.stream) is .Done { continue }
+                    n.links[slot].conn.reset_webtransport(p.stream, 1)
+                    n.stats.pictures_reset += 1
+                }
+                let left = std.mem.take(mut n.links[slot].pictures)
+                left.retain() { p => p.track != track }
+                n.links[slot].pictures = left
+                n.links[slot].dirty = true
+            }
+        }
+    }
+}
+
+// ---- time and UDP out ----
+
+/// When `on_time` has to run next.
+pub fn Node.next_deadline(n: Node) -> Option<u64> needs { quic.Native } {
+    let first = n.rooms.next_deadline() ?? std.u64.MAX
+    for i in 0..n.links.len() {
+        if n.links[i].dirty { return .Some(0) }
+        first = std.num.min(first, n.links[i].ends ?? std.u64.MAX)
+        first = std.num.min(first, n.links[i].conn.next_expiry_ns() ?? std.u64.MAX)
+    }
+    n.ws.for_each() { _, w => first = std.num.min(first, w.ends ?? std.u64.MAX) }
+    if first == std.u64.MAX { .None } else { .Some(first) }
+}
+
+/// Runs the timers that are due and removes connections that are over.
+pub fn Node.on_time(mut n: Node, now_ns: u64) needs { quic.Native } {
+    n.rooms.on_time(now_ns, mut n.todo)
+    n.carry_out(now_ns)
+    let slot: u64 = 0
+    while slot < n.links.len() {
+        if n.links[slot].conn.next_expiry_ns() is .Some(at) && at <= now_ns {
+            if (try n.links[slot].conn.handle_expiry(now_ns)) is .Err(_) { n.links[slot].dead = true }
+            n.links[slot].dirty = true
+            n.drain(slot, now_ns)
+        }
+        if n.links[slot].session is .None && now_ns > n.links[slot].opened + sfu.HELLO_WITHIN { n.links[slot].dead = true }
+        if n.links[slot].ends is .Some(at) && now_ns >= at { n.links[slot].dead = true }
+        if n.links[slot].dead { n.drop_link(slot, now_ns) } else { slot += 1 }
+    }
+    let over: Vec<u64> = []
+    n.ws.for_each() { id, w => if w.ends is .Some(at) && now_ns >= at { over.push(id) } }
+    for id in over { let _ = n.ws.modify(id) { mut w => w.link.close() } }
+}
+
+priv fn Node.drop_link(mut n: Node, slot: u64, now_ns: u64) needs { quic.Native } {
+    let id = n.links[slot].id
+    let .Ok(gone) = (try n.links.swap_remove(slot)) else { return }
+    if slot < n.links.len() { n.slot_of.insert(n.links[slot].id, slot) }
+    let _ = n.slot_of.remove(id)
+    let QuicLink { conn, cids, .. } = move gone
+    for cid in cids { let _ = n.link_of_cid.remove(cid) }
+    conn.destroy()
+    n.rooms.closed(sfu.Line { id }, now_ns)
+    // Pictures that this client had begun to send stay incomplete.
+    for key in n.objects.keys() {
+        if key.link != id { continue }
+        let .Some(o) = n.objects.remove(key) else { continue }
+        let .Some(h) = o.header else { continue }
+        for to in o.to_quic {
+            if n.slot_of.get_cloned(to.link) is .Some(s) {
+                n.links[s].conn.reset_webtransport(to.stream, 1)
+                n.links[s].dirty = true
+            }
+            n.rooms.lost(sfu.Line { id: to.link }, h.track, h.seq)
+        }
+        for w in o.to_ws { n.rooms.lost(sfu.Line { id: w }, h.track, h.seq) }
+    }
+}
+
+/// Fills `packets` with the next packets for one receiver. Call it until it answers `.None`.
+pub fn Node.write_udp(mut n: Node, now_ns: u64) -> Option<media.line.Batch> needs { quic.Native } {
+    for slot in 0..n.links.len() {
+        if !n.links[slot].dirty { continue }
+        let .Ok(b) = (try n.links[slot].conn.write_batch(mut n.out, mut n.lens, media.line.PACKETS_PER_WRITE, now_ns)) else {
+            n.links[slot].dirty = false
+            n.links[slot].dead = true
+            continue
+        }
+        if b.packet_count < media.line.PACKETS_PER_WRITE {
+            n.links[slot].dirty = false
+            n.measure(slot, now_ns)
+        }
+        if b.packet_count > 0 {
+            n.stats.udp_out += b.packet_count
+            return .Some(media.line.Batch { remote: n.links[slot].remote, packets: b.packet_count, bytes: b.total_bytes })
+        }
+    }
+    .None
+}
+
+/// The bytes and the lengths of the packets of the last `write_udp`.
+pub fn Node.packets(n: Node, b: media.line.Batch) -> [u8] { n.out.view_of()[0..b.bytes] }
+pub fn Node.lens(n: Node, b: media.line.Batch) -> [u32] { n.lens.view_of()[0..b.packets] }
+
+/// Tells the rooms since when the line to this client is behind.
+priv fn Node.measure(mut n: Node, slot: u64, now_ns: u64) needs { quic.Native } {
+    let oldest: Option<u64> = .None
+    let open: Vec<OutPicture> = []
+    for p in n.links[slot].pictures {
+        let progress = n.links[slot].conn.send_progress(p.stream)
+        if progress is .Waiting && oldest is .None { oldest = .Some(p.since) }
+        if !(progress is .Done) { open.push(p) }
+    }
+    n.links[slot].pictures = move open
+    let t = n.links[slot].conn.stats()
+    n.links[slot].queues_since = if t.smoothed_rtt_ns > QUEUE_MOST && t.smoothed_rtt_ns - QUEUE_MOST > t.min_rtt_ns { .Some(n.links[slot].queues_since ?? now_ns) } else { .None }
+    if n.links[slot].queues_since is .Some(q) { oldest = .Some(std.num.min(oldest ?? q, q)) }
+    n.rooms.waits(sfu.Line { id: n.links[slot].id }, oldest)
+}
+
+// ---- WebSocket ----
+
+/// A TCP connection for media is there. The answer is its number for the other `ws_` calls. Its
+/// first bytes are the HTTP request, with whatever the caller has already read of it.
+pub fn Node.ws_opened(mut n: Node) -> u64 {
+    let id = n.next_ws
+    n.next_ws += 1
+    n.ws.insert(id, WsPeer { link: WsLink.new(), ends: .None })
+    id
+}
+
+pub fn Node.ws_received(mut n: Node, id: u64, data: [u8], now_ns: u64) needs { quic.Native } {
+    let .Some(w) = n.ws.remove(id) else { return }
+    let opened = false
+    let objects = w.link.receive(data, mut opened)
+    n.ws.insert(id, move w)
+    let line = sfu.Line { id }
+    if opened { n.rooms.opened(line, now_ns) }
+    for object in objects {
+        let b = object.view_of()
+        let .Some(h) = media.wire.Header.read(b) else { continue }
+        if h.kind != .Picture {
+            n.on_small(line, b, now_ns)
+            continue
+        }
+        let o = InObject {}
+        n.start_picture(line, h, mut o, now_ns)
+        for to in o.to_quic { n.write(to, b, true) }
+        for w2 in o.to_ws { n.send_ws_picture(w2, h, b, now_ns) }
+        n.rooms.arrived(line, h, mut n.todo)
+        n.carry_out(now_ns)
+    }
+}
+
+pub fn Node.ws_closed(mut n: Node, id: u64, now_ns: u64) {
+    let _ = n.ws.remove(id)
+    n.rooms.closed(sfu.Line { id }, now_ns)
+}
+
+/// Bytes waiting for connection `id`.
+pub fn Node.ws_waiting(n: Node, id: u64) -> u64 { if n.ws.get_view(id) is .Some(w) { w.link.backlog() } else { 0 } }
+
+/// Moves what waits for connection `id` out through `send`, which gets the bytes and where to
+/// start, and answers how many it took.
+pub fn Node.ws_flush(mut n: Node, id: u64, send: |std.bytes.Bytes, u64| -> u64) {
+    let since: Option<u64> = .None
+    let _ = n.ws.modify(id) { mut w =>
+        while w.link.backlog() > 0 {
+            let took = send(w.link.outbox, w.link.sent)
+            if took == 0 { break }
+            w.link.left(took)
+        }
+        since = w.link.waits_since()
+    }
+    n.rooms.waits(sfu.Line { id }, since)
+}
+
+pub fn Node.ws_is_done(n: Node, id: u64) -> bool { if n.ws.get_view(id) is .Some(w) { w.link.is_closed() && w.link.backlog() == 0 } else { true } }

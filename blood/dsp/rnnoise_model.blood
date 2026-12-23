@@ -1,0 +1,267 @@
+/// RNNoise v0.2's network: two convolutions, three GRUs of 384 units, a gain per band and a voice
+/// probability. The matrices are 8 bit; the file is RNNoise's own "DNNw" container.
+namespace dsp
+
+priv const GRU: u64 = 384
+priv const FEATURES: u64 = 65
+priv const CONV1_IN: u64 = 195
+priv const CONV1_OUT: u64 = 128
+priv const HEAD: u64 = 64
+
+priv struct FloatLayer {
+    w: Vec<f32>
+    bias: Vec<f32>
+    rows: u64
+    cols: u64
+}
+
+/// Blocks of 8 rows by 4 columns. `at` holds, per 8 rows, the number of blocks and then each
+/// block's first column.
+priv struct ByteLayer {
+    w: Vec<u8>
+    at: Vec<u32>
+    scale: Vec<f32>
+    bias: Vec<f32>
+    diag: Vec<f32>
+    rows: u64
+    cols: u64
+}
+
+/// The weights, shared by every `Denoiser`.
+pub struct NoiseModel {
+    priv conv1: FloatLayer
+    priv conv2: ByteLayer
+    priv gru1_in: ByteLayer
+    priv gru1_re: ByteLayer
+    priv gru2_in: ByteLayer
+    priv gru2_re: ByteLayer
+    priv gru3_in: ByteLayer
+    priv gru3_re: ByteLayer
+    priv gains: FloatLayer
+    priv voice: FloatLayer
+}
+
+/// The network's memory for one stream.
+pub struct NoiseMemory {
+    priv conv1: Vec<f32>
+    priv conv2: Vec<f32>
+    priv gru1: Vec<f32>
+    priv gru2: Vec<f32>
+    priv gru3: Vec<f32>
+    priv a: Vec<f32>
+    priv b: Vec<f32>
+    priv zrh: Vec<f32>
+    priv rec: Vec<f32>
+    priv x4: Vec<u8>
+}
+
+pub fn NoiseMemory.new() -> NoiseMemory {
+    NoiseMemory {
+        conv1: Vec.filled(CONV1_IN - FEATURES, 0.0), conv2: Vec.filled(2 * CONV1_OUT, 0.0)
+        gru1: Vec.filled(GRU, 0.0), gru2: Vec.filled(GRU, 0.0), gru3: Vec.filled(GRU, 0.0)
+        a: Vec.filled(GRU, 0.0), b: Vec.filled(GRU, 0.0), zrh: Vec.filled(3 * GRU, 0.0), rec: Vec.filled(3 * GRU, 0.0)
+        x4: Vec.filled(4 * GRU, 0)
+    }
+}
+
+/// Where array `name` starts in the container.
+priv fn array(file: [u8], name: str, size: u64) -> u64 fails { std.Malformed } {
+    let at: u64 = 0
+    while at + HEAD <= file.len() {
+        if file[at..at + 4] != b"DNNw" { fail std.Malformed { at } }
+        let len = std.bytes.load_u32_le(file, at + 12).to_u64()
+        let block = std.bytes.load_u32_le(file, at + 16).to_u64()
+        if len > block || block > file.len() - at - HEAD { fail std.Malformed { at } }
+        let label = file[at + 20..at + HEAD]
+        let n = name.len()
+        if n < label.len() && label[n] == 0 && label[0..n] == std.bytes.of_str(name).view_of() {
+            if len != size { fail std.Malformed { at } }
+            return at + HEAD
+        }
+        at += HEAD + block
+    }
+    fail std.Malformed { at }
+}
+
+priv fn floats(file: [u8], name: str, n: u64) -> Vec<f32> fails { std.Malformed } {
+    let from = array(file, name, n * 4)?
+    [std.f32.from_bits(std.bytes.load_u32_le(file, from + i * 4)) for i in 0..n]
+}
+
+priv fn float_layer(file: [u8], name: str, cols: u64, rows: u64) -> FloatLayer fails { std.Malformed } {
+    FloatLayer { w: floats(file, "${name}_weights_float", cols * rows)?, bias: floats(file, "${name}_bias", rows)?, rows, cols }
+}
+
+priv fn byte_layer(file: [u8], name: str, cols: u64, rows: u64, sparse: bool, diag: bool) -> ByteLayer fails { std.Malformed } {
+    let bytes: u64 = 147456
+    let raw = array(file, "${name}_weights_int8", bytes)?
+    let at: Vec<u32> = []
+    if sparse {
+        let list = array(file, "${name}_weights_idx", 4752 * 4)?
+        for i in 0u64..4752 { at.push(std.bytes.load_u32_le(file, list + i * 4)) }
+    } else {
+        for _ in 0..rows / 8 {
+            at.push((cols / 4).to_u32())
+            for c in 0..cols / 4 { at.push((c * 4).to_u32()) }
+        }
+    }
+    check_blocks(at, rows, cols, bytes)?
+    ByteLayer {
+        w: file[raw..raw + bytes].to_vec(), at: move at, scale: floats(file, "${name}_scale", rows)?, bias: floats(file, "${name}_bias", rows)?
+        diag: if diag { floats(file, "${name}_weights_diag", rows)? } else { [] }
+        rows, cols
+    }
+}
+
+/// The kernel trusts the block list, so a damaged file must fail here.
+priv fn check_blocks(at: [u32], rows: u64, cols: u64, bytes: u64) fails { std.Malformed } {
+    let k: u64 = 0
+    let blocks: u64 = 0
+    for _ in 0..rows / 8 {
+        if k >= at.len() { fail std.Malformed { at: k } }
+        let n = at[k].to_u64()
+        if n > at.len() - k - 1 { fail std.Malformed { at: k } }
+        for j in 0..n {
+            let c = at[k + 1 + j].to_u64()
+            if c % 4 != 0 || c + 4 > cols { fail std.Malformed { at: k + 1 + j } }
+        }
+        k += n + 1
+        blocks += n
+    }
+    if blocks * 32 != bytes { fail std.Malformed { at: k } }
+}
+
+pub fn NoiseModel.parse(file: [u8]) -> NoiseModel fails { std.Malformed } {
+    NoiseModel {
+        conv1: float_layer(file, "conv1", CONV1_IN, CONV1_OUT)?
+        conv2: byte_layer(file, "conv2", GRU, GRU, false, false)?
+        gru1_in: byte_layer(file, "gru1_input", GRU, 3 * GRU, true, false)?
+        gru1_re: byte_layer(file, "gru1_recurrent", GRU, 3 * GRU, true, true)?
+        gru2_in: byte_layer(file, "gru2_input", GRU, 3 * GRU, true, false)?
+        gru2_re: byte_layer(file, "gru2_recurrent", GRU, 3 * GRU, true, true)?
+        gru3_in: byte_layer(file, "gru3_input", GRU, 3 * GRU, true, false)?
+        gru3_re: byte_layer(file, "gru3_recurrent", GRU, 3 * GRU, true, true)?
+        gains: float_layer(file, "dense_out", GRU, 32)?
+        voice: float_layer(file, "vad_dense", GRU, 1)?
+    }
+}
+
+/// `out = w * x + bias`, column by column.
+@overflow(wrap)
+priv fn float_mul(l: FloatLayer, x: [f32], mut out: [f32]) {
+    for i in 0..l.rows { out[i] = l.bias[i] }
+    if l.rows % 4 != 0 {
+        for j in 0..l.cols { for i in 0..l.rows { out[i] = out[i] + l.w[j * l.rows + i] * x[j] } }
+        return
+    }
+    for j in 0..l.cols {
+        let xj = std.simd.f32x4.splat(x[j])
+        let i: u64 = 0
+        while i < l.rows {
+            std.simd.f32x4.store_slice(madd(std.simd.f32x4.load_slice(l.w, j * l.rows + i), xj, std.simd.f32x4.load_slice(out, i)), mut out, i)
+            i += 4
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn byte_mul(l: ByteLayer, x: [f32], mut x4: [u8], mut out: [f32]) {
+    // Four inputs as one 32-bit word, repeated over a vector: the block kernel loads it as it is.
+    for g in 0..l.cols / 4 {
+        let word: u32 = 0
+        for k in 0u64..4 {
+            let q = std.f32.floor(0.5 + 127.0 * x[4 * g + k]).to_i32()
+            word = word | ((q.to_u32() & 255) << (8 * k.to_u32()))
+        }
+        for k in 0u64..4 { std.bytes.store_u32_le_slice(mut x4, 16 * g + 4 * k, word) }
+    }
+    let w: u64 = 0
+    let k: u64 = 0
+    for b in 0..l.rows / 8 {
+        let lo = std.simd.i32x4.splat(0)
+        let hi = std.simd.i32x4.splat(0)
+        let n = l.at[k].to_u64()
+        for j in 1..=n {
+            let v = std.simd.i8x16.load(x4, l.at[k + j].to_u64() * 4)
+            lo = std.simd.i8x16.sdot(lo, std.simd.i8x16.load(l.w, w), v)
+            hi = std.simd.i8x16.sdot(hi, std.simd.i8x16.load(l.w, w + 16), v)
+            w += 32
+        }
+        k += n + 1
+        let r = 8 * b
+        std.simd.f32x4.store_slice(madd(std.simd.i32x4.to_f32(lo), std.simd.f32x4.load_slice(l.scale, r), std.simd.f32x4.load_slice(l.bias, r)), mut out, r)
+        std.simd.f32x4.store_slice(madd(std.simd.i32x4.to_f32(hi), std.simd.f32x4.load_slice(l.scale, r + 4), std.simd.f32x4.load_slice(l.bias, r + 4)), mut out, r + 4)
+    }
+    if l.diag.len() > 0 {
+        for p in 0u64..3 {
+            let i: u64 = 0
+            while i < l.cols {
+                let r = p * l.cols + i
+                std.simd.f32x4.store_slice(madd(std.simd.f32x4.load_slice(l.diag, r), std.simd.f32x4.load_slice(x, i), std.simd.f32x4.load_slice(out, r)), mut out, r)
+                i += 4
+            }
+        }
+    }
+}
+
+@inline(always)
+priv fn tanh4(x: simd<f32, 4>) -> simd<f32, 4> {
+    let q = x * x
+    let num = madd(madd(std.simd.f32x4.splat(0.60863042), q, std.simd.f32x4.splat(96.39235687)), q, std.simd.f32x4.splat(952.52801514))
+    let den = madd(madd(std.simd.f32x4.splat(11.88600922), q, std.simd.f32x4.splat(413.36801147)), q, std.simd.f32x4.splat(952.72399902))
+    std.simd.f32x4.clamp(num * x / den, -1.0, 1.0)
+}
+
+priv fn tanh_all(mut x: [f32]) {
+    let i: u64 = 0
+    while i < x.len() {
+        std.simd.f32x4.store_slice(tanh4(std.simd.f32x4.load_slice(x, i)), mut x, i)
+        i += 4
+    }
+}
+
+priv fn sigmoid_all(mut x: [f32]) {
+    let half = std.simd.f32x4.splat(0.5)
+    let i: u64 = 0
+    while i < x.len() {
+        std.simd.f32x4.store_slice(madd(half, tanh4(half * std.simd.f32x4.load_slice(x, i)), half), mut x, i)
+        i += 4
+    }
+}
+
+priv fn gru(input: ByteLayer, recurrent: ByteLayer, x: [f32], mut state: [f32], mut zrh: [f32], mut rec: [f32], mut x4: [u8]) {
+    byte_mul(input, x, mut x4, mut zrh)
+    byte_mul(recurrent, state, mut x4, mut rec)
+    for i in 0..2 * GRU { zrh[i] = zrh[i] + rec[i] }
+    sigmoid_all(mut zrh[0..2 * GRU])
+    for i in 0..GRU { zrh[2 * GRU + i] = zrh[2 * GRU + i] + rec[2 * GRU + i] * zrh[GRU + i] }
+    tanh_all(mut zrh[2 * GRU..3 * GRU])
+    for i in 0..GRU { state[i] = zrh[i] * state[i] + (1.0 - zrh[i]) * zrh[2 * GRU + i] }
+}
+
+/// One step of 10 ms: 65 features in, 32 band gains out; answers the voice probability.
+@budget(max_heap_allocs: 0)
+pub fn NoiseModel.step(m: NoiseModel, mut s: NoiseMemory, features: [f32], mut gains: [f32]) -> f32 {
+    let old = CONV1_IN - FEATURES
+    // conv1 sees this step and the two before it.
+    for i in 0..old { s.a[i] = s.conv1[i] }
+    for i in 0..FEATURES { s.a[old + i] = features[i] }
+    for i in 0..old { s.conv1[i] = s.a[FEATURES + i] }
+    float_mul(m.conv1, s.a, mut s.b)
+    tanh_all(mut s.b.items.slice_mut(0, CONV1_OUT))
+    for i in 0..2 * CONV1_OUT { s.a[i] = s.conv2[i] }
+    for i in 0..CONV1_OUT { s.a[2 * CONV1_OUT + i] = s.b[i] }
+    for i in 0..2 * CONV1_OUT { s.conv2[i] = s.a[CONV1_OUT + i] }
+    byte_mul(m.conv2, s.a, mut s.x4, mut s.b)
+    tanh_all(mut s.b)
+    gru(m.gru1_in, m.gru1_re, s.b, mut s.gru1, mut s.zrh, mut s.rec, mut s.x4)
+    gru(m.gru2_in, m.gru2_re, s.gru1, mut s.gru2, mut s.zrh, mut s.rec, mut s.x4)
+    gru(m.gru3_in, m.gru3_re, s.gru2, mut s.gru3, mut s.zrh, mut s.rec, mut s.x4)
+    float_mul(m.gains, s.gru3, mut gains)
+    sigmoid_all(mut gains)
+    float_mul(m.voice, s.gru3, mut s.a)
+    let v = s.a[0]
+    let q = 0.25 * v * v
+    let t = 0.5 * v * ((0.60863042 * q + 96.39235687) * q + 952.52801514) / ((11.88600922 * q + 413.36801147) * q + 952.72399902)
+    0.5 + 0.5 * std.f32.max(-1.0, std.f32.min(1.0, t))
+}

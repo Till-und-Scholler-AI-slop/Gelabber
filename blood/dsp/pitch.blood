@@ -1,0 +1,218 @@
+/// The pitch search RNNoise takes from Opus: the period of a voice, looked for at a quarter of the
+/// rate, refined at half, then checked against its fractions.
+namespace dsp
+
+pub const PITCH_MIN: u64 = 60
+pub const PITCH_MAX: u64 = 768
+pub const PITCH_BUF: u64 = 1728
+priv const LP: u64 = 864
+priv const SPAN: u64 = 588
+priv const SECOND: [u64; 16] = [0, 0, 3, 2, 3, 2, 5, 2, 3, 2, 3, 2, 5, 2, 3, 2]
+
+pub struct PitchFinder {
+    priv lp: Vec<f32>
+    priv x4: Vec<f32>
+    priv y4: Vec<f32>
+    priv corr: Vec<f32>
+    priv energy: Vec<f32>
+    priv period: u64
+    priv gain: f32
+}
+
+pub fn PitchFinder.new() -> PitchFinder {
+    PitchFinder {
+        lp: Vec.filled(LP, 0.0), x4: Vec.filled(240, 0.0), y4: Vec.filled(432, 0.0), corr: Vec.filled(PITCH_MAX / 2, 0.0)
+        energy: Vec.filled(PITCH_MAX / 2 + 1, 0.0), period: 0, gain: 0.0
+    }
+}
+
+/// The sum of `x[a + i] * x[b + i]`, for `n` a multiple of four.
+@budget(max_heap_allocs: 0)
+pub fn dot(x: [f32], y: [f32], n: u64) -> f32 {
+    let s0 = std.simd.f32x4.splat(0.0)
+    let s1 = s0
+    let s2 = s0
+    let s3 = s0
+    let i: u64 = 0
+    while i + 16 <= n {
+        s0 = madd(std.simd.f32x4.load_slice(x, i), std.simd.f32x4.load_slice(y, i), s0)
+        s1 = madd(std.simd.f32x4.load_slice(x, i + 4), std.simd.f32x4.load_slice(y, i + 4), s1)
+        s2 = madd(std.simd.f32x4.load_slice(x, i + 8), std.simd.f32x4.load_slice(y, i + 8), s2)
+        s3 = madd(std.simd.f32x4.load_slice(x, i + 12), std.simd.f32x4.load_slice(y, i + 12), s3)
+        i += 16
+    }
+    let sum = std.simd.f32x4.reduce_add(s0 + s1 + s2 + s3)
+    while i < n {
+        sum = sum + x[i] * y[i]
+        i += 1
+    }
+    sum
+}
+
+@derive(Copy)
+priv struct Best {
+    first: u64
+    second: u64
+}
+
+/// The two lags whose correlation is largest against the energy they cover.
+priv fn best_two(corr: [f32], y: [f32], len: u64, lags: u64) -> Best {
+    let energy: f32 = 1.0
+    for j in 0..len { energy = energy + y[j] * y[j] }
+    let n0: f32 = -1.0
+    let n1: f32 = -1.0
+    let d0: f32 = 0.0
+    let d1: f32 = 0.0
+    let b = Best { first: 0, second: 1 }
+    for i in 0..lags {
+        if corr[i] > 0.0 {
+            let c = corr[i] * 1e-12
+            let num = c * c
+            if num * d1 > n1 * energy {
+                if num * d0 > n0 * energy {
+                    n1 = n0
+                    d1 = d0
+                    n0 = num
+                    d0 = energy
+                    b = Best { first: i, second: b.first }
+                } else {
+                    n1 = num
+                    d1 = energy
+                    b = Best { first: b.first, second: i }
+                }
+            }
+        }
+        energy = std.f32.max(1.0, energy + (y[i + len] * y[i + len] - y[i] * y[i]))
+    }
+    b
+}
+
+priv fn near(a: u64, b: u64, by: u64) -> bool { a <= b + by && b <= a + by }
+
+/// Half the rate, flattened by a short linear predictor.
+priv fn PitchFinder.lower(mut f: PitchFinder, x: [f32]) {
+    for i in 1..LP { f.lp[i] = 0.5 * (0.5 * (x[2 * i - 1] + x[2 * i + 1]) + x[2 * i]) }
+    f.lp[0] = 0.5 * (0.5 * x[1] + x[0])
+    let ac: [f32; 5] = [0.0; 5]
+    let fast = LP - 4
+    for k in 0u64..5 {
+        let d: f32 = 0.0
+        for i in k + fast..LP { d = d + f.lp[i] * f.lp[i - k] }
+        ac[k] = dot(f.lp, f.lp[k..LP], fast) + d
+    }
+    ac[0] = ac[0] * 1.0001
+    for i in 1u64..5 {
+        let w = 0.008 * i.to_f32()
+        ac[i] = ac[i] - ac[i] * w * w
+    }
+    let lpc: [f32; 4] = [0.0; 4]
+    let error = ac[0]
+    if ac[0] != 0.0 {
+        for i in 0u64..4 {
+            let rr = ac[i + 1]
+            for j in 0..i { rr = rr + lpc[j] * ac[i - j] }
+            let r = -rr / error
+            lpc[i] = r
+            for j in 0..(i + 1) / 2 {
+                let a = lpc[j]
+                let b = lpc[i - 1 - j]
+                lpc[j] = a + r * b
+                lpc[i - 1 - j] = b + r * a
+            }
+            error = error - r * r * error
+            if error < 0.001 * ac[0] { break }
+        }
+    }
+    let t: f32 = 1.0
+    for i in 0u64..4 {
+        t = 0.9 * t
+        lpc[i] = lpc[i] * t
+    }
+    let c: [f32; 5] = [lpc[0] + 0.8, lpc[1] + 0.8 * lpc[0], lpc[2] + 0.8 * lpc[1], lpc[3] + 0.8 * lpc[2], 0.8 * lpc[3]]
+    let m: [f32; 5] = [0.0; 5]
+    for i in 0..LP {
+        let v = f.lp[i]
+        f.lp[i] = v + c[0] * m[0] + c[1] * m[1] + c[2] * m[2] + c[3] * m[3] + c[4] * m[4]
+        m[4] = m[3]
+        m[3] = m[2]
+        m[2] = m[1]
+        m[1] = m[0]
+        m[0] = v
+    }
+}
+
+priv fn PitchFinder.search(mut f: PitchFinder) -> u64 {
+    let x = PITCH_MAX / 2
+    for j in 0u64..240 { f.x4[j] = f.lp[x + 2 * j] }
+    for j in 0..(960 + SPAN) / 4 { f.y4[j] = f.lp[2 * j] }
+    for i in 0..SPAN / 4 { f.corr[i] = dot(f.x4, f.y4[i..432], 240) }
+    let b = best_two(f.corr, f.y4, 240, SPAN / 4)
+    for i in 0..SPAN / 2 {
+        f.corr[i] = if near(i, 2 * b.first, 2) || near(i, 2 * b.second, 2) { std.f32.max(-1.0, dot(f.lp[x..LP], f.lp[i..LP], 480)) } else { 0.0 }
+    }
+    let p = best_two(f.corr, f.lp, 480, SPAN / 2).first
+    let twice = PITCH_MAX - 2 * p
+    if p > 0 && p < SPAN / 2 - 1 {
+        let l = f.corr[p - 1]
+        let m = f.corr[p]
+        let r = f.corr[p + 1]
+        if r - l > 0.7 * (m - l) { return twice + 1 }
+        if l - r > 0.7 * (m - r) { return twice - 1 }
+    }
+    twice
+}
+
+priv fn strength(xy: f32, xx: f32, yy: f32) -> f32 {
+    (xy.to_f64() / std.f64.sqrt((1.0 + xx * yy).to_f64())).to_f32()
+}
+
+/// The period in samples at 48 kHz for the newest 960 samples of `x` (1728 samples).
+@budget(max_heap_allocs: 0)
+pub fn PitchFinder.find(mut f: PitchFinder, x: [f32]) -> u64 {
+    f.lower(x)
+    let half = PITCH_MAX / 2
+    let t0 = std.num.min(f.search() / 2, half - 1)
+    let last = f.period / 2
+    let now = f.lp[half..LP]
+    let xx = dot(now, now, 480)
+    let xy = dot(now, f.lp[half - t0..LP], 480)
+    f.energy[0] = xx
+    let yy = xx
+    for i in 1..=half {
+        let a = f.lp[half - i]
+        let b = f.lp[half + 480 - i]
+        yy = yy + a * a - b * b
+        f.energy[i] = std.f32.max(0.0, yy)
+    }
+    let best_xy = xy
+    let best_yy = f.energy[t0]
+    let g0 = strength(xy, xx, best_yy)
+    let g = g0
+    let t = t0
+    for k in 2u64..=15 {
+        let t1 = (2 * t0 + k) / (2 * k)
+        if t1 < PITCH_MIN / 2 { break }
+        let t2 = if k != 2 { (2 * SECOND[k] * t0 + k) / (2 * k) } else if t1 + t0 > half { t0 } else { t0 + t1 }
+        let xy1 = 0.5 * (dot(now, f.lp[half - t1..LP], 480) + dot(now, f.lp[half - t2..LP], 480))
+        let yy1 = 0.5 * (f.energy[t1] + f.energy[t2])
+        let g1 = strength(xy1, xx, yy1)
+        let stay: f32 = if near(t1, last, 1) { f.gain } else if near(t1, last, 2) && 5 * k * k < t0 { 0.5 * f.gain } else { 0.0 }
+        let limit = if t1 < 3 * PITCH_MIN / 2 { std.f32.max(0.4, 0.85 * g0 - stay) } else { std.f32.max(0.3, 0.7 * g0 - stay) }
+        if g1 > limit {
+            best_xy = xy1
+            best_yy = yy1
+            t = t1
+            g = g1
+        }
+    }
+    best_xy = std.f32.max(0.0, best_xy)
+    let pg: f32 = if best_yy <= best_xy { 1.0 } else { best_xy / (best_yy + 1.0) }
+    let l = dot(now, f.lp[half - (t - 1)..LP], 480)
+    let m = dot(now, f.lp[half - t..LP], 480)
+    let r = dot(now, f.lp[half - (t + 1)..LP], 480)
+    let period = 2 * t
+    if r - l > 0.7 * (m - l) { period += 1 } else if l - r > 0.7 * (m - r) { period -= 1 }
+    f.gain = std.f32.min(pg, g)
+    f.period = std.num.max(period, PITCH_MIN)
+    f.period
+}

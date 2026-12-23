@@ -1,0 +1,239 @@
+/// `media.host.Devices` on macOS: the C host of `c/gab_host.h` behind Blood's service.
+namespace media.mac
+
+@derive(Copy) @repr(C)
+priv struct RawDevice { id: u32, kind: u32, preferred: u32, reserved: u32, name: [u8; 112], key: [u8; 128] }
+@derive(Copy) @repr(C)
+priv struct RawSoundConfig { mode: u32, microphone: u32, speaker: u32, out_channels: u32, callback_frames: u32, ring_frames: u32 }
+@derive(Copy) @repr(C)
+priv struct RawSoundStats {
+    callbacks: u64, played: u64, captured: u64, underrun: u64, overrun: u64, busiest_ns: u64
+    device_rate: u32, device_frames: u32, latency_frames: u32, realtime: u32
+}
+@derive(Copy) @repr(C)
+priv struct RawVideoConfig { codec: u32, width: u32, height: u32, fps: u32, bitrate: u32, low_latency: u32 }
+@derive(Copy) @repr(C)
+priv struct RawPacket { pts_us: i64, len: u32, key: u32, encode_us: u32, reserved: u32 }
+@derive(Copy) @repr(C)
+priv struct RawPicture { pts_us: i64, age_us: i64, frame: u32, decode_us: u32 }
+@derive(Copy) @repr(C)
+priv struct RawSource { id: u32, kind: u32, width: u32, height: u32, title: [u8; 112] }
+@derive(Copy) @repr(C)
+priv struct RawCaptureConfig { source: u32, from: u32, width: u32, height: u32, fps: u32, sound: u32 }
+@derive(Copy) @repr(C)
+priv struct RawCaptureStats { delivered: u64, idle: u64, replaced: u64, sound_samples: u64, stopped_with: i32, reserved: i32 }
+
+pub shareable extern service Native {
+    priv fn device_list(mut out: [RawDevice]) -> i32 = "gab_device_list"
+    priv fn sound_open(mut c: RawSoundConfig, mut error: i32, mut system_error: i32) -> u32 = "gab_sound_open"
+    priv fn sound_write(id: u32, pcm: [f32]) -> i32 = "gab_sound_write"
+    priv fn sound_read(id: u32, mut pcm: [f32]) -> i32 = "gab_sound_read"
+    priv fn sound_wait(id: u32, readable: u32, writable: u32, timeout_ms: u32) -> i32 = "gab_sound_wait"
+    priv fn sound_stats(id: u32, mut s: RawSoundStats) -> i32 = "gab_sound_get_stats"
+    priv fn sound_close(id: u32) -> i32 = "gab_sound_close"
+    priv fn frame_new(width: u32, height: u32, format: u32, mut error: i32) -> u32 = "gab_frame_new"
+    priv fn frame_pattern(id: u32, step: u32) -> i32 = "gab_frame_pattern"
+    priv fn frame_pixel(id: u32, x: u32, y: u32, mut out: u32) -> i32 = "gab_frame_pixel"
+    priv fn frame_size(id: u32, mut width: u32, mut height: u32, mut format: u32) -> i32 = "gab_frame_size"
+    priv fn frame_native(id: u32) -> u64 = "gab_frame_native"
+    priv fn frame_drop(id: u32) -> i32 = "gab_frame_drop"
+    priv fn frames_alive() -> u32 = "gab_frames_alive"
+    priv fn encoder_open(mut c: RawVideoConfig, mut error: i32, mut system_error: i32) -> u32 = "gab_encoder_open"
+    priv fn encoder_push(id: u32, frame: u32, pts_us: i64, key: u32) -> i32 = "gab_encoder_push"
+    priv fn encoder_next(id: u32, mut out: [u8], mut p: RawPacket, timeout_ms: u32) -> i32 = "gab_encoder_next"
+    priv fn encoder_bitrate(id: u32, bps: u32) -> i32 = "gab_encoder_bitrate"
+    priv fn encoder_close(id: u32) -> i32 = "gab_encoder_close"
+    priv fn decoder_open(codec: u32, format: u32, mut error: i32) -> u32 = "gab_decoder_open"
+    priv fn decoder_push(id: u32, data: [u8], pts_us: i64) -> i32 = "gab_decoder_push"
+    priv fn decoder_next(id: u32, mut p: RawPicture, timeout_ms: u32) -> i32 = "gab_decoder_next"
+    priv fn decoder_close(id: u32) -> i32 = "gab_decoder_close"
+    priv fn screen_allowed() -> i32 = "gab_screen_allowed"
+    priv fn screen_list(which: u32, mut out: [RawSource]) -> i32 = "gab_screen_list"
+    priv fn capture_open(mut c: RawCaptureConfig, mut error: i32, mut system_error: i32) -> u32 = "gab_capture_open"
+    priv fn capture_next(id: u32, mut p: RawPicture, timeout_ms: u32) -> i32 = "gab_capture_next"
+    priv fn capture_sound(id: u32, mut stereo: [f32]) -> i32 = "gab_capture_sound"
+    priv fn capture_stats(id: u32, mut s: RawCaptureStats) -> i32 = "gab_capture_get_stats"
+    priv fn capture_close(id: u32) -> i32 = "gab_capture_close"
+}
+
+priv const TIMEOUT: i32 = -7
+
+priv fn trouble(code: i32, system: i32) -> media.host.Trouble {
+    if system != 0 { return .System { code: system } }
+    match code {
+        -1 => .StaleHandle
+        -2 => .NoMemory
+        -3 => .Unsupported
+        -4 => .NoDevice
+        -5 => .Denied
+        -8 => .BadArgument
+        -9 => .NotResponding
+        _ => .System { code }
+    }
+}
+
+priv fn ok(rc: i32) fails { media.host.Trouble } {
+    if rc != 0 { fail trouble(rc, 0) }
+}
+
+priv fn count(rc: i32) -> u64 fails { media.host.Trouble } {
+    if rc < 0 { fail trouble(rc, 0) }
+    rc.to_u64()
+}
+
+priv fn opened(id: u32, code: i32, system: i32) -> u32 fails { media.host.Trouble } {
+    if id == 0 { fail trouble(code, system) }
+    id
+}
+
+priv fn codec_tag(c: media.host.VideoCodec) -> u32 {
+    match c { .H264 => 0, .Hevc => 1, .Av1 => 2 }
+}
+
+priv fn format_tag(f: media.host.PixelFormat) -> u32 {
+    match f { .Bgra => 0, .Nv12 => 1 }
+}
+
+priv fn flag(b: bool) -> u32 { if b { 1 } else { 0 } }
+
+priv fn picture(rc: i32, p: RawPicture) -> Option<media.host.Picture> fails { media.host.Trouble } {
+    if rc == TIMEOUT { return .None }
+    ok(rc)?
+    .Some(media.host.Picture { pts_us: p.pts_us, frame: p.frame, decode_us: p.decode_us, age_us: p.age_us })
+}
+
+priv fn title_of(t: [u8]) -> str {
+    let n: u64 = 0
+    while n < t.len() && t[n] != 0 { n += 1 }
+    std.text.from_utf8_lossy(t[0..n])
+}
+
+pub layer Mac: media.host.Devices needs { Native } {
+    fn list() -> Vec<media.host.Device> fails { media.host.Trouble } {
+        let raw = Vec.filled(128, RawDevice { id: 0, kind: 0, preferred: 0, reserved: 0, name: [0; 112], key: [0; 128] })
+        let n = count(Native.device_list(mut raw))?
+        [media.host.Device {
+            id: raw[i].id
+            kind: match raw[i].kind { 0 => .Microphone, 1 => .Speaker, _ => .Camera }
+            name: title_of(raw[i].name)
+            key: title_of(raw[i].key)
+            preferred: raw[i].preferred != 0
+        } for i in 0..n]
+    }
+    fn sound_open(c: media.host.SoundConfig) -> u32 fails { media.host.Trouble } {
+        let raw = RawSoundConfig {
+            mode: match c.mode { .Voice => 0, .Output => 1, .Loopback => 2 }
+            microphone: c.microphone, speaker: c.speaker
+            out_channels: c.out_channels
+            callback_frames: c.callback_frames
+            ring_frames: c.ring_frames
+        }
+        let code: i32 = 0
+        let system: i32 = 0
+        let id = Native.sound_open(mut raw, mut code, mut system)
+        opened(id, code, system)?
+    }
+    fn sound_write(sound: u32, pcm: [f32]) -> u64 fails { media.host.Trouble } { count(Native.sound_write(sound, pcm))? }
+    fn sound_read(sound: u32, mut pcm: [f32]) -> u64 fails { media.host.Trouble } { count(Native.sound_read(sound, mut pcm))? }
+    fn sound_wait(sound: u32, readable: u32, writable: u32, timeout_ms: u32) -> bool fails { media.host.Trouble } {
+        let rc = Native.sound_wait(sound, readable, writable, timeout_ms)
+        if rc == TIMEOUT { return false }
+        ok(rc)?
+        true
+    }
+    fn sound_stats(sound: u32) -> media.host.SoundStats fails { media.host.Trouble } {
+        let s = RawSoundStats { callbacks: 0, played: 0, captured: 0, underrun: 0, overrun: 0, busiest_ns: 0, device_rate: 0, device_frames: 0, latency_frames: 0, realtime: 0 }
+        ok(Native.sound_stats(sound, mut s))?
+        media.host.SoundStats {
+            callbacks: s.callbacks, played: s.played, captured: s.captured, underrun: s.underrun, overrun: s.overrun
+            busiest_ns: s.busiest_ns, device_rate: s.device_rate, device_frames: s.device_frames, latency_frames: s.latency_frames
+            realtime: s.realtime != 0
+        }
+    }
+    fn sound_close(sound: u32) { let _ = Native.sound_close(sound) }
+
+    fn frame_new(width: u32, height: u32, format: media.host.PixelFormat) -> u32 fails { media.host.Trouble } {
+        let code: i32 = 0
+        let id = Native.frame_new(width, height, format_tag(format), mut code)
+        opened(id, code, 0)?
+    }
+    fn frame_pattern(frame: u32, step: u32) fails { media.host.Trouble } { ok(Native.frame_pattern(frame, step))? }
+    fn frame_pixel(frame: u32, x: u32, y: u32) -> u32 fails { media.host.Trouble } {
+        let out: u32 = 0
+        ok(Native.frame_pixel(frame, x, y, mut out))?
+        out
+    }
+    fn frame_size(frame: u32) -> (u32, u32) fails { media.host.Trouble } {
+        let w: u32 = 0
+        let h: u32 = 0
+        let f: u32 = 0
+        ok(Native.frame_size(frame, mut w, mut h, mut f))?
+        (w, h)
+    }
+    fn frame_native(frame: u32) -> u64 { Native.frame_native(frame) }
+    fn frame_drop(frame: u32) { let _ = Native.frame_drop(frame) }
+    fn frames_alive() -> u32 { Native.frames_alive() }
+
+    fn encoder_open(c: media.host.VideoConfig) -> u32 fails { media.host.Trouble } {
+        let raw = RawVideoConfig { codec: codec_tag(c.codec), width: c.width, height: c.height, fps: c.fps, bitrate: c.bitrate, low_latency: flag(c.low_latency) }
+        let code: i32 = 0
+        let system: i32 = 0
+        let id = Native.encoder_open(mut raw, mut code, mut system)
+        opened(id, code, system)?
+    }
+    fn encoder_push(encoder: u32, frame: u32, pts_us: i64, key: bool) fails { media.host.Trouble } { ok(Native.encoder_push(encoder, frame, pts_us, flag(key)))? }
+    fn encoder_next(encoder: u32, mut out: [u8], timeout_ms: u32) -> Option<media.host.Packet> fails { media.host.Trouble } {
+        let p = RawPacket { pts_us: 0, len: 0, key: 0, encode_us: 0, reserved: 0 }
+        let rc = Native.encoder_next(encoder, mut out, mut p, timeout_ms)
+        if rc == TIMEOUT { return .None }
+        ok(rc)?
+        .Some(media.host.Packet { pts_us: p.pts_us, len: p.len.to_u64(), key: p.key != 0, encode_us: p.encode_us })
+    }
+    fn encoder_bitrate(encoder: u32, bits_per_second: u32) fails { media.host.Trouble } { ok(Native.encoder_bitrate(encoder, bits_per_second))? }
+    fn encoder_close(encoder: u32) { let _ = Native.encoder_close(encoder) }
+    fn decoder_open(codec: media.host.VideoCodec, format: media.host.PixelFormat) -> u32 fails { media.host.Trouble } {
+        let code: i32 = 0
+        let id = Native.decoder_open(codec_tag(codec), format_tag(format), mut code)
+        opened(id, code, 0)?
+    }
+    fn decoder_push(decoder: u32, data: [u8], pts_us: i64) fails { media.host.Trouble } { ok(Native.decoder_push(decoder, data, pts_us))? }
+    fn decoder_next(decoder: u32, timeout_ms: u32) -> Option<media.host.Picture> fails { media.host.Trouble } {
+        let p = RawPicture { pts_us: 0, age_us: 0, frame: 0, decode_us: 0 }
+        let rc = Native.decoder_next(decoder, mut p, timeout_ms)
+        picture(rc, p)?
+    }
+    fn decoder_close(decoder: u32) { let _ = Native.decoder_close(decoder) }
+
+    fn screen_allowed() -> bool { Native.screen_allowed() != 0 }
+    fn screen_sources(own: bool) -> Vec<media.host.Source> fails { media.host.Trouble } {
+        let raw = Vec.filled(64, RawSource { id: 0, kind: 0, width: 0, height: 0, title: [0; 112] })
+        let n = count(Native.screen_list(flag(own), mut raw))?
+        [media.host.Source {
+            id: raw[i].id
+            kind: if raw[i].kind == 0 { media.host.SourceKind.Display } else { media.host.SourceKind.Window }
+            width: raw[i].width
+            height: raw[i].height
+            title: title_of(raw[i].title)
+        } for i in 0..n]
+    }
+    fn capture_open(c: media.host.CaptureConfig) -> u32 fails { media.host.Trouble } {
+        let (from, source): (u32, u32) = match c.what { .Display(id) => (0, id), .Window(id) => (1, id), .OwnWindow(id) => (2, id), .Camera(id) => (3, id) }
+        let raw = RawCaptureConfig { source, from, width: c.width, height: c.height, fps: c.fps, sound: flag(c.sound) }
+        let code: i32 = 0
+        let system: i32 = 0
+        let id = Native.capture_open(mut raw, mut code, mut system)
+        opened(id, code, system)?
+    }
+    fn capture_next(screen: u32, timeout_ms: u32) -> Option<media.host.Picture> fails { media.host.Trouble } {
+        let p = RawPicture { pts_us: 0, age_us: 0, frame: 0, decode_us: 0 }
+        let rc = Native.capture_next(screen, mut p, timeout_ms)
+        picture(rc, p)?
+    }
+    fn capture_sound(screen: u32, mut stereo: [f32]) -> u64 fails { media.host.Trouble } { count(Native.capture_sound(screen, mut stereo))? }
+    fn capture_stats(screen: u32) -> media.host.CaptureStats fails { media.host.Trouble } {
+        let s = RawCaptureStats { delivered: 0, idle: 0, replaced: 0, sound_samples: 0, stopped_with: 0, reserved: 0 }
+        ok(Native.capture_stats(screen, mut s))?
+        media.host.CaptureStats { delivered: s.delivered, idle: s.idle, replaced: s.replaced, sound_samples: s.sound_samples, stopped_with: s.stopped_with }
+    }
+    fn capture_close(screen: u32) { let _ = Native.capture_close(screen) }
+}

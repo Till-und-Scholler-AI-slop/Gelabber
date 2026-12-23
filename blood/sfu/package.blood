@@ -1,0 +1,10 @@
+/// `sfu`: all calls of one server as a state machine. Received objects and the time go in; who gets
+/// them, control objects and news for the main server come out. No socket, no clock, no thread.
+Package {
+    name: "sfu"
+    caps: [.Clock]
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "media.wire", caps: [.Clock] }
+    ]
+}

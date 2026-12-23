@@ -1,0 +1,166 @@
+namespace media.line
+
+/// ALPN of our own client: the same streams and datagrams, without HTTP/3 around them.
+pub const RAW_ALPN: str = "gelabber-media/1"
+/// The name in the certificate that a server makes for itself. Clients trust the certificate that
+/// came with their ticket and not a name.
+pub const SERVER_NAME: str = "media.gelabber"
+/// Largest packet, and the distance of the packets in the buffers.
+pub const PACKET_MOST: u64 = 1_452
+pub const PACKETS_PER_WRITE: u64 = 32
+/// Bytes of unfinished objects that one connection may hold.
+pub const HELD_MOST: u64 = 8_388_608
+
+/// Packets that `write_udp` made.
+@derive(Copy, Eq, Show)
+pub struct Batch { pub remote: std.sys.SocketAddr, pub packets: u64, pub bytes: u64 }
+
+/// QUIC settings for media: datagrams on, small windows so that queues stay short.
+pub fn transport() -> quic.TransportConfig {
+    quic.TransportConfig {
+        enable_datagrams: true
+        max_datagram_frame_size: 1_400
+        max_udp_payload_size: PACKET_MOST
+        max_idle_timeout_ms: 10_000
+        keep_alive_ms: 4_000
+        initial_max_streams_uni: 1_024
+        initial_max_streams_bidi: 16
+        congestion_control: .Bbr
+        // Else a packet lost while joining costs a second.
+        initial_rtt_ms: 100
+    }
+}
+
+/// What a client trusts: the certificates that came with the ticket.
+pub fn trust(certificates: str) -> quic.ClientTlsCtx needs { quic.Native } fails { quic.Error } {
+    let pem = std.bytes.Bytes.new()
+    pem.push_str(certificates)
+    quic.ClientTlsCtx.new(quic.ClientConfig {
+        server_name: SERVER_NAME, alpn: [RAW_ALPN], ca_pem: .Some(move pem), verify: .VerifyPeer, transport: transport()
+    })?
+}
+
+/// A picture on its way.
+@derive(Copy)
+priv struct Leaving { stream: quic.StreamId, slot: media.wire.Slot }
+
+pub linear struct Line {
+    priv conn: h3.Connection
+    priv local: std.sys.SocketAddr
+    priv remote: std.sys.SocketAddr
+    priv streams: Map<u64, std.bytes.Bytes>
+    priv held: u64
+    priv inbox: Vec<std.bytes.Bytes>
+    priv leaving: Vec<Leaving>
+    priv out: std.bytes.Bytes
+    priv lens: Vec<u32>
+    priv up: bool
+    priv broken: bool
+}
+
+pub fn Line.open(tls: quic.ClientTlsCtx, local: std.sys.SocketAddr, remote: std.sys.SocketAddr, now_ns: u64) -> Line needs { quic.Native } fails { h3.Error } {
+    let conn = h3.Connection.client_with_tls(tls, SERVER_NAME, transport(), h3.Config { raw_alpn: RAW_ALPN }, local, remote, now_ns)?
+    Line {
+        conn: move conn, local, remote, streams: Map.new(), held: 0, inbox: [], leaving: [], out: std.bytes.Bytes.zeroed(PACKETS_PER_WRITE * PACKET_MOST)
+        lens: Vec.filled(PACKETS_PER_WRITE, 0), up: false, broken: false
+    }
+}
+
+/// Frees it. The server hears it from `hang_up` before.
+pub fn Line.close(move l: Line) needs { quic.Native } {
+    let Line { conn, .. } = move l
+    conn.destroy()
+}
+
+/// The last packet of this connection, which says that it ends.
+pub fn Line.hang_up(mut l: Line, now_ns: u64) -> std.bytes.Bytes needs { quic.Native } {
+    let last = std.bytes.Bytes.zeroed(PACKET_MOST)
+    let size = l.conn.close(0, "bye", mut last, now_ns) ?? 0
+    last.truncate(size)
+    l.broken = true
+    last
+}
+
+/// Whether objects can travel.
+pub fn Line.is_up(l: Line) -> bool { l.up && !l.broken }
+/// Whether it is over, for whatever reason.
+pub fn Line.is_broken(l: Line) -> bool { l.broken }
+
+pub fn Line.on_udp(mut l: Line, packet: [u8], now_ns: u64) needs { quic.Native } {
+    if (try l.conn.read_packet(packet, l.local, l.remote, now_ns)) is .Err(_) { l.broken = true }
+    l.drain()
+}
+
+pub fn Line.next_deadline(l: Line) -> Option<u64> needs { quic.Native } { if l.broken { .None } else { l.conn.next_expiry_ns() } }
+
+pub fn Line.on_time(mut l: Line, now_ns: u64) needs { quic.Native } {
+    if l.broken || !(l.conn.next_expiry_ns() is .Some(at) && at <= now_ns) { return }
+    if (try l.conn.handle_expiry(now_ns)) is .Err(_) { l.broken = true }
+    l.drain()
+}
+
+priv fn Line.drain(mut l: Line) needs { quic.Native } {
+    while l.conn.next_event() is .Some(event) {
+        match move event {
+            .RawReady => l.up = true
+            .WebTransportStream { stream_id, .. } => l.streams.insert(stream_id.raw(), std.bytes.Bytes.new())
+            .WebTransportData { stream_id, data, fin } => {
+                if l.streams.remove(stream_id.raw()) is .Some(object) {
+                    object.push_bytes(data.view_of())
+                    l.held += data.len()
+                    if fin {
+                        l.held -= object.len()
+                        l.inbox.push(move object)
+                    } else if object.len() > media.wire.OBJECT_MOST || l.held > HELD_MOST {
+                        l.broken = true
+                    } else {
+                        l.streams.insert(stream_id.raw(), move object)
+                    }
+                }
+                l.conn.recycle_buf(move data)
+            }
+            .StreamReset { stream_id, .. } => if l.streams.remove(stream_id.raw()) is .Some(object) { l.held -= object.len() }
+            .Datagram { data, .. } => l.inbox.push(move data)
+            .Closed { .. } => l.broken = true
+            _ => ()
+        }
+    }
+}
+
+/// Takes every whole object that arrived since the last call.
+pub fn Line.take(mut l: Line) -> Vec<std.bytes.Bytes> { std.mem.take(mut l.inbox) }
+
+/// Sends an object: on a stream of its own if it is `sure`, else as a datagram.
+pub fn Line.send(mut l: Line, sure: bool, object: [u8]) needs { quic.Native } {
+    if !l.is_up() { return }
+    if !sure {
+        let _ = try l.conn.send_webtransport_datagram(h3.raw_session(), object)
+        return
+    }
+    let .Ok(stream) = (try l.conn.open_webtransport_uni(h3.raw_session())) else { return }
+    let _ = try l.conn.write_webtransport(stream, object, true)
+    if media.wire.Header.read(object) is .Some(h) && h.kind == .Picture { l.leaving.push(Leaving { stream, slot: h.track.slot }) }
+}
+
+/// Gives up the pictures of `slot` that have not left yet.
+pub fn Line.forget(mut l: Line, slot: media.wire.Slot) needs { quic.Native } {
+    for f in l.leaving.clone() { if f.slot == slot && !(l.conn.send_progress(f.stream) is .Done) { l.conn.reset_webtransport(f.stream, 1) } }
+    l.leaving.retain() { f => f.slot != slot }
+}
+
+/// The next packets for the server; read them with `packets` and `lens`. Call it until it answers `.None`.
+pub fn Line.write_udp(mut l: Line, now_ns: u64) -> Option<Batch> needs { quic.Native } {
+    if l.broken { return .None }
+    let .Ok(b) = (try l.conn.write_batch(mut l.out, mut l.lens, PACKETS_PER_WRITE, now_ns)) else {
+        l.broken = true
+        return .None
+    }
+    if b.packet_count > 0 { return .Some(Batch { remote: l.remote, packets: b.packet_count, bytes: b.total_bytes }) }
+    let open: Vec<Leaving> = []
+    for f in l.leaving { if !(l.conn.send_progress(f.stream) is .Done) { open.push(f) } }
+    l.leaving = move open
+    .None
+}
+
+pub fn Line.packets(l: Line, b: Batch) -> [u8] { l.out.view_of()[0..b.bytes] }
+pub fn Line.lens(l: Line, b: Batch) -> [u32] { l.lens.view_of()[0..b.packets] }

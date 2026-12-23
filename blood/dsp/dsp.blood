@@ -1,0 +1,9 @@
+namespace dsp
+
+/// The rate of every sound in a call.
+pub const RATE: u64 = 48000
+
+/// `a * b + c`, rounded twice. `std.simd.f32x4.fma` rounds once, for which WebAssembly has no
+/// instruction: there it becomes four calls into a software routine.
+@inline(always)
+priv fn madd(a: simd<f32, 4>, b: simd<f32, 4>, c: simd<f32, 4>) -> simd<f32, 4> { a * b + c }

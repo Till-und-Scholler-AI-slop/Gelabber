@@ -1,0 +1,171 @@
+namespace media.sim
+
+/// A good line at home.
+const HOME: Pipe = Pipe { delay_ms: 10, jitter_ms: 2 }
+
+test "two people hear each other within 120 ms, and see each other in time with it" {
+    provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
+        let w = World.new(1)?
+        defer w.close()
+        for i in 0u64..2 {
+            let _ = w.joins(model.Call.Rights {}, HOME, HOME)?
+            w.talks(i)
+        }
+        w.run(START + SECOND)?
+        w.people[0].client.share(.Camera, media.host.CaptureConfig { what: .Camera(3), width: 1280, height: 720, fps: 30 })?
+        w.run(START + SECOND + 200 * MS)?
+        w.people[1].client.engine.show(w.seat_of(0), .Camera, .Large)
+        w.run(START + 5 * SECOND)?
+        w.people[1].measure.restart(w.now_ns)
+        w.run(START + 10 * SECOND)?
+        let way = w.voice_ms(1, 0)
+        assert way > 40 && way <= 120
+        assert w.made_up(1, 0) == 0
+        let seen = w.people[1].measure.seen(w.seat_of(0), .Camera) ?? Watched { seat: 0, source: .Camera }
+        assert seen.ways.len() > 140
+        assert seen.freezes == 0 && seen.backwards == 0
+        assert ms_at(seen.ways, 950) < 200
+        // People notice sound that is 45 ms early or 125 ms late.
+        let apart = median(seen.behind_sound) / 1_000
+        assert apart > -45 && apart < 45
+    }
+}
+
+/// The delay with which `i` hears `other`: the middle, in milliseconds.
+fn World.voice_ms(w: World, i: u64, other: u64) -> u32 {
+    let seat = w.seat_of(other)
+    for h in w.people[i].measure.heard { if h.seat == seat && h.slot is .Voice { return ms_at(h.ways, 500) } }
+    0
+}
+
+/// How much of the voice of `other` was made up for `i`, in thousandths; 1000 when nothing was heard.
+fn World.made_up(w: World, i: u64, other: u64) -> u64 {
+    let seat = w.seat_of(other)
+    for h in w.people[i].measure.heard { if h.seat == seat && h.slot is .Voice && h.stats is .Some(s) && s.played > 0 { return gaps(s) } }
+    1_000
+}
+
+/// How many pictures a second `i` sees of `other`, in a part that counted for `seconds`.
+fn World.fps(w: World, i: u64, other: u64, source: media.wire.Source, seconds: u64) -> u64 {
+    if w.people[i].measure.seen(w.seat_of(other), source) is .Some(s) { s.ways.len() / seconds } else { 0 }
+}
+
+/// What `i` hears of the others, and what is wrong with it.
+fn World.bad_voices(w: World, i: u64, others: Vec<u64>, most_ms: u32, most_gaps: u64) -> Vec<str> {
+    let bad: Vec<str> = []
+    for o in others {
+        if o == i { continue }
+        let way = w.voice_ms(i, o)
+        let made_up = w.made_up(i, o)
+        if way == 0 || way > most_ms || made_up > most_gaps { bad.push("$i hears $o after $way ms, $made_up of 1000 made up") }
+    }
+    bad
+}
+
+fn World.bad_pictures(w: World, i: u64, of: Vec<(u64, media.wire.Source)>, fps: u64, most_ms: u32) -> Vec<str> {
+    let bad: Vec<str> = []
+    for (o, source) in of {
+        if o == i { continue }
+        let s = w.people[i].measure.seen(w.seat_of(o), source) ?? Watched { seat: 0, source }
+        if w.fps(i, o, source, 4) < fps || ms_at(s.ways, 500) > most_ms || s.freezes > 0 { bad.push("$i sees $o $source ${s.ways.len()} times after ${ms_at(s.ways, 500)} ms, ${s.freezes} freezes") }
+    }
+    for s in w.people[i].measure.watched { if s.backwards > 0 { bad.push("$i sees ${s.seat} go back") } }
+    bad
+}
+
+/// 85 ms of the delay are the network, 40 the packets and devices, the rest is what hides a loss of 3 %.
+const VOICE_MOST_MS: u32 = 320
+const VOICE_GAPS: u64 = 40
+const PICTURE_MOST_MS: u32 = 600
+/// The line that is too narrow may queue, but the voices have to stay understandable.
+const NARROW_MOST_MS: u32 = 620
+const NARROW_GAPS: u64 = 160
+
+@timeout(secs: 120)
+test "five people on a bad network hear and see each other while they come, go and lose rights" (seed: u64) {
+    provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
+        let bad: Vec<str> = []
+        let w = five(seed) { part, w =>
+            let here: Vec<u64> = match part {
+                .Four => [ANNA, BEN, CARLA, DENIZ]
+                .Five => [ANNA, BEN, CARLA, DENIZ, EMIL]
+                _ => [ANNA, CARLA, DENIZ, EMIL]
+            }
+            let talk: Vec<u64> = if part is .AfterRights { [ANNA, DENIZ, EMIL] } else { here.clone() }
+            let show: Vec<(u64, media.wire.Source)> = [(ANNA, .Camera), (ANNA, .Live)]
+            if !(part is .AfterRights) { show.push((CARLA, .Live)) }
+            for i in here {
+                let found: Vec<str> = []
+                if i == DENIZ { found = w.bad_voices(i, talk, NARROW_MOST_MS, NARROW_GAPS) } else {
+                    found = w.bad_voices(i, talk, VOICE_MOST_MS, VOICE_GAPS)
+                    for b in w.bad_pictures(i, show, 20, PICTURE_MOST_MS) { found.push(b.clone()) }
+                    // The narrow line of Deniz may not pull the others down to what it can carry. Anna shows, and sees only Carla.
+                    let rate = w.people[i].measure.got_bytes * 8 / 4
+                    let least: u64 = if i == ANNA && part is .AfterRights { 0 } else { 700_000 }
+                    if rate < least || rate > 30_000_000 { found.push("$i gets $rate bit/s") }
+                }
+                for f in found { bad.push("$part: $f") }
+            }
+            if part is .AfterRights {
+                for i in here { if i != CARLA && w.fps(i, CARLA, .Live, 4) > 0 { bad.push("$i still sees the Live of $CARLA") } }
+            }
+        }?
+        defer w.close()
+        // The narrow line carries at most what it can.
+        let narrow = w.people[DENIZ].measure.got_bytes * 8 / 4
+        if narrow > 1_600_000 { bad.push("the narrow line got $narrow bit/s") }
+        assert std.text.join(bad, "; ") == ""
+    }
+}
+
+/// Which of these came last.
+fn World.last_of(w: World, choices: Vec<model.Call.News>) -> Option<u64> {
+    let last: Option<u64> = .None
+    for n in w.news { for i in 0..choices.len() { if n == choices[i] { last = .Some(i) } } }
+    last
+}
+
+test "the main server hears who joins, shows, leaves and speaks, and a right that is taken ends both" {
+    provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
+        let w = five(3) { _, _ => () }?
+        defer w.close()
+        for i in 0..w.people.len() { assert w.news.contains(.Joined(w.people[i].seat.clone())) }
+        assert w.news.contains(.Left { seat: w.people[BEN].seat.clone(), why: .Left })
+        let carla = w.people[CARLA].seat.clone()
+        assert w.last_of([.Changed { seat: carla.clone(), now: model.Call.State { live: true } }, .Changed { seat: carla.clone(), now: model.Call.State {} }]) == .Some(1)
+        assert w.last_of([.Speaks { seat: carla.clone(), on: true }, .Speaks { seat: carla.clone(), on: false }]) == .Some(1)
+        assert w.people[CARLA].client.engine.rights() == model.Call.Rights { speak: false, live: false }
+    }
+}
+
+test "the same seed gives the same call, packet by packet" {
+    let traces: Vec<u64> = []
+    for seed in [7u64, 7, 8] {
+        provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
+            let w = World.new(seed)?
+            defer w.close()
+            for i in 0u64..3 {
+                let _ = w.joins(model.Call.Rights {}, BAD, BAD)?
+                w.talks(i)
+            }
+            w.run(START + 2 * SECOND)?
+            traces.push(w.trace)
+        }
+    }
+    assert traces[0] == traces[1]
+    assert traces[0] != traces[2]
+}
+
+@timeout(secs: 120)
+test "25 people hear the three who talk" {
+    provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
+        let w = crowd(1, 25, 3, 5)?
+        defer w.close()
+        let bad: Vec<str> = []
+        for i in 0..w.people.len() {
+            for b in w.bad_voices(i, [0, 1, 2], VOICE_MOST_MS, VOICE_GAPS) { bad.push(b.clone()) }
+            if w.people[i].measure.heard.len() > 3 { bad.push("$i hears somebody who is silent") }
+        }
+        assert std.text.join(bad, "; ") == ""
+    }
+}

@@ -1,0 +1,52 @@
+namespace media.host
+
+test "the fake machine keeps the contract" {
+    provide { Fake } {
+        assert check_loopback()? == .None
+        assert check_handles()? == .None
+        assert check_video()? == .None
+        assert World.left_open() == 0
+    }
+}
+
+test "a system that does not answer costs an error and leaves nothing open" {
+    provide { Fake } {
+        World.hang()
+        assert (try Devices.sound_open(SoundConfig {})) is .Err(Trouble.NotResponding)
+        assert (try Devices.list()) is .Err(Trouble.NotResponding)
+        assert World.left_open() == 0
+        World.wake()
+        let s = Devices.sound_open(SoundConfig {})?
+        Devices.sound_close(s)
+        assert World.left_open() == 0
+    }
+}
+
+test "a camera and a screen give numbered pictures at their pace, and a screen its sound" {
+    provide { Fake } {
+        let camera = Devices.capture_open(CaptureConfig { what: .Camera(3), width: 640, height: 360, fps: 30 })?
+        let screen = Devices.capture_open(CaptureConfig { what: .Display(1), fps: 50 })?
+        let sound = Vec.filled(200_000, 0.0f32)
+        let steps: Vec<u32> = []
+        let shots: u64 = 0
+        for _ in 0u64..100 {
+            World.pass_blocks(1)
+            if Devices.capture_next(camera, 0)? is .Some(p) {
+                steps.push(World.frame_step(p.frame))
+                Devices.frame_drop(p.frame)
+            }
+            if Devices.capture_next(screen, 0)? is .Some(p) {
+                shots += 1
+                Devices.frame_drop(p.frame)
+            }
+        }
+        assert steps == [i for i in 1u32..=steps.len().to_u32()]
+        assert steps.len() >= 29 && steps.len() <= 31 && shots >= 49 && shots <= 51
+        assert Devices.capture_sound(camera, mut sound)? == 0
+        assert Devices.capture_sound(screen, mut sound)? == 96_000
+        assert sound[480 + 1] != 0.0
+        Devices.capture_close(camera)
+        Devices.capture_close(screen)
+        assert World.left_open() == 0
+    }
+}

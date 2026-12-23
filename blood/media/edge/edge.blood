@@ -1,0 +1,271 @@
+/// The media thread and what the main server uses of it. Both run in one process. The main server
+/// holds a `Calls`, the thread runs the `Worker`, and between them go orders and news.
+///
+///     let (calls, worker) = Calls.open(EdgeConfig { address }, waker)?
+///     scope { fork { run(worker)? } … calls.join(seat, rights)? … calls.stop() }
+namespace media.edge
+
+priv const UDP_TOKEN: u64 = 1
+priv const ORDERS_TOKEN: u64 = 2
+/// Longest sleep of the thread, in case a wake-up gets lost.
+priv const NAP: u64 = 500 * MS
+/// The thread stops this long after it was asked to, so that everybody hears why.
+priv const FAREWELL: u64 = 100 * MS
+
+pub struct EdgeConfig {
+    /// Where UDP comes in. Port 0 lets the system choose.
+    pub address: std.sys.SocketAddr
+}
+
+/// A TCP connection that asked for `/media` with an upgrade, and what was read of it so far, from
+/// the first byte of the request.
+priv linear struct Guest { fd: std.os.Fd, head: std.bytes.Bytes }
+
+priv enum Order {
+    Change { seat: model.Id<model.Seat>, rights: model.Call.Rights }
+    Remove { seat: model.Id<model.Seat>, why: model.Call.Why }
+    Renew(Certificate)
+    Stop
+}
+
+/// The side of the main server.
+pub linear struct Calls {
+    priv signer: media.wire.Signer
+    priv certificates: Certificates
+    priv port: u16
+    priv orders: std.sync.Sink<Order>
+    priv guests: std.sync.Sink<Guest>
+    priv news: std.sync.Channel<model.Call.News>
+    priv waker: std.sys.Waker
+}
+
+/// The side of the media thread.
+pub linear struct Worker {
+    priv udp: quic.UdpSocket
+    priv poller: std.sys.Poller
+    priv certificate: Certificate
+    priv signer: media.wire.Signer
+    priv orders: std.sync.Channel<Order>
+    priv guests: std.sync.Channel<Guest>
+    priv news: std.sync.Sink<model.Call.News>
+    priv heard: std.sys.Waker
+}
+
+priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Opens the UDP port. `heard` wakes the poller of the main server when there is news. The worker
+/// comes in a channel, because only that can be handed to a thread; `run` takes it out there.
+pub fn Calls.open(config: EdgeConfig, move heard: std.sys.Waker) -> (Calls, std.sync.Channel<Worker>)
+    needs { Crypto, quic.Native, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { quic.Error, std.sys.IoError, std.os.Errno, NoCertificate } {
+    errdefer heard.release()
+    let signer = media.wire.Signer.new()?
+    let certificates = Certificates.new(seconds())?
+    let udp = quic.UdpSocket.bind(config.address)?
+    errdefer udp.close()
+    let poller = std.sys.Poll.open()?
+    errdefer { let _ = try std.sys.Poll.close(mut poller) }
+    udp.register(mut poller, UDP_TOKEN)?
+    let waker = poller.waker(std.sys.Token { raw: ORDERS_TOKEN })?
+    let orders: std.sync.Channel<Order> = std.sync.Channel.unbounded()
+    let guests: std.sync.Channel<Guest> = std.sync.Channel.unbounded()
+    let news: std.sync.Channel<model.Call.News> = std.sync.Channel.unbounded()
+    let port = udp.local_addr().port()
+    let certificate = certificates.current.clone()
+    let tell = news.sink()
+    let calls = Calls { signer: signer.clone(), certificates: move certificates, port, orders: orders.sink(), guests: guests.sink(), news: move news, waker: move waker }
+    let post: std.sync.Channel<Worker> = std.sync.Channel.unbounded()
+    match move post.try_send(Worker { udp: move udp, poller: move poller, certificate: move certificate, signer: move signer, orders: move orders, guests: move guests, news: move tell, heard: move heard }) {
+        .Ok(_) => {}
+        .Err(.Full { item }) | .Err(.Closed { item }) => item.close()
+    }
+    (move calls, move post)
+}
+
+/// The UDP port, on every address of the server.
+pub fn Calls.port(c: Calls) -> u16 { c.port }
+
+/// Makes what a client needs to take `seat`. The ticket counts for 30 seconds. The seat exists for
+/// others from the news `Joined` on, and until the news `Left`.
+pub fn Calls.join(mut c: Calls, seat: model.Seat, rights: model.Call.Rights) -> model.Call.Join needs { Crypto, std.sys.Clock } fails { NoCertificate } {
+    if c.certificates.renew(seconds())? { c.order(.Renew(c.certificates.current.clone())) }
+    let ticket = c.signer.sign(media.wire.Ticket { seat: seat.clone(), rights, until_ns: std.sys.Clock.now() + model.CALL_TICKET_LASTS_MS * MS })
+    model.Call.Join { ticket, udp: c.port, hashes: c.certificates.hashes(), certificates: c.certificates.pem() }
+}
+
+/// Changes what a seat may do from now on, also when its ticket was not used yet.
+pub fn Calls.change(c: Calls, seat: model.Id<model.Seat>, rights: model.Call.Rights) { c.order(.Change { seat, rights }) }
+
+/// Takes a seat back. Its ticket does not open it any more.
+pub fn Calls.remove(c: Calls, seat: model.Id<model.Seat>, why: model.Call.Why) { c.order(.Remove { seat, why }) }
+
+/// Hands over a TCP connection whose client asked for `/media` with an upgrade to WebSocket.
+/// `head` is what was read of it, from the first byte of the request. The ticket inside decides who
+/// it is, so the main server checks nothing.
+pub fn Calls.adopt(c: Calls, move fd: std.os.Fd, move head: std.bytes.Bytes) needs { std.sys.Net } {
+    match move c.guests.try_send(Guest { fd: move fd, head: move head }) {
+        .Ok(_) => c.waker.wake()
+        .Err(.Full { item }) | .Err(.Closed { item }) => item.turn_away()
+    }
+}
+
+/// What happened in the calls since the last time.
+pub fn Calls.news(c: Calls) -> Vec<model.Call.News> {
+    let all: Vec<model.Call.News> = []
+    let _ = c.news.drain(mut all)
+    all
+}
+
+/// Ends all calls and the thread. `Worker.run` returns soon after.
+pub fn Calls.stop(c: Calls) { c.order(.Stop) }
+
+pub fn Calls.close(move c: Calls) {
+    let Calls { orders, guests, news, waker, .. } = move c
+    orders.release()
+    guests.release()
+    news.release()
+    waker.release()
+}
+
+priv fn Calls.order(c: Calls, move o: Order) {
+    // Fails only after the thread has ended, and then there is nothing left to change.
+    let _ = c.orders.try_send(move o)
+    c.waker.wake()
+}
+
+priv fn Guest.turn_away(move g: Guest) needs { std.sys.Net } {
+    let Guest { fd, .. } = move g
+    std.sys.Net.close_quiet(move fd)
+}
+
+// ---- the thread ----
+
+/// A TCP connection that carries media.
+priv linear struct Peer { fd: std.os.Fd, id: u64, wants_write: bool, gone: bool }
+
+/// The media thread could not go on. All calls have ended.
+@derive(Eq, Show)
+pub struct Broken { pub why: str }
+
+/// Serves until `Calls.stop`, or until the network of the machine fails.
+pub fn run(post: std.sync.Channel<Worker>) needs { quic.Native, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Broken } {
+    let .Ok(w) = post.try_recv() else { fail Broken { why: "it ran already" } }
+    let Worker { udp, poller, certificate, signer, orders, guests, news, heard } = move w
+    defer udp.close()
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    defer orders.release()
+    defer guests.close_drain() { move g => g.turn_away() }
+    defer news.release()
+    defer heard.release()
+    let node = Node.new(certificate, move signer, udp.local_addr()) catch { e => fail Broken { why: "$e" } }
+    defer node.close()
+    let peers = Vec.new_linear<Peer>()
+    defer peers.drain_with { move p => p.close() }
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(64)
+    let buf = std.bytes.Bytes.with_capacity(65_536)
+    let ends: Option<u64> = .None
+    while !(ends is .Some(t) && std.sys.Clock.now() >= t) {
+        let now = std.sys.Clock.now()
+        // A flood of packets may not keep the timers waiting.
+        for _ in 0..8 {
+            let got = udp.recv_batch() catch { e => fail Broken { why: "$e" } }
+            for i in 0..got { if udp.from(i) is .Some(from) { node.on_udp(udp.packet(i), from, now) } }
+            if got < 32 { break }
+        }
+        while orders.try_recv() is .Ok(o) {
+            match move o {
+                .Change { seat, rights } => node.change(seat, rights, now)
+                .Remove { seat, why } => node.remove(seat, why, now)
+                .Renew(c) => node.renew(c) catch { e => fail Broken { why: "$e" } }
+                .Stop => if ends is .None {
+                    node.close_all(now)
+                    ends = .Some(now + FAREWELL)
+                }
+            }
+        }
+        while guests.try_recv() is .Ok(g) { node.welcome(move g, mut peers, mut poller, now) }
+        node.on_time(now)
+        read_peers(mut node, mut peers, events, mut buf, now)
+        write_peers(mut node, mut peers, mut poller, now)
+        // A full socket buffer loses the packets, as a full router would; QUIC sends them again.
+        while node.write_udp(now) is .Some(b) { let _ = udp.send_batch(b.remote, node.packets(b), node.lens(b)) catch { e => fail Broken { why: "$e" } } }
+        let told = false
+        for n in move node.news() {
+            let _ = news.try_send(move n)
+            told = true
+        }
+        if told { heard.wake() }
+        let after = std.sys.Clock.now()
+        let at = std.num.min(node.next_deadline() ?? std.u64.MAX, ends ?? std.u64.MAX)
+        events.clear()
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(if at > after { std.num.min(at - after, NAP) } else { 0 })) catch { e => fail Broken { why: "$e" } }
+    }
+}
+
+/// Closes a worker that never ran.
+pub fn Worker.close(move w: Worker) needs { std.sys.Net, std.sys.Poll } {
+    let Worker { udp, poller, orders, guests, news, heard, .. } = move w
+    udp.close()
+    let _ = try std.sys.Poll.close(mut poller)
+    orders.release()
+    guests.close_drain() { move g => g.turn_away() }
+    news.release()
+    heard.release()
+}
+
+priv fn Peer.close(move p: Peer) needs { std.sys.Net } {
+    let Peer { fd, .. } = move p
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn Node.welcome(mut n: Node, move g: Guest, mut peers: Vec<Peer>, mut poller: std.sys.Poller, now_ns: u64) needs { quic.Native, std.sys.Net, std.sys.Poll } {
+    let Guest { fd, head } = move g
+    let id = n.ws_opened()
+    let ready = (try std.sys.Net.set_nonblocking(fd, true)).is_ok()
+        && (try std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: id }, std.sys.Interest.of(.Readable))).is_ok()
+    peers.push_linear(Peer { fd: move fd, id, wants_write: false, gone: !ready })
+    n.ws_received(id, head.view_of(), now_ns)
+}
+
+/// Reads every peer before any is written to: what one sent has to leave in the same round.
+priv fn read_peers(mut n: Node, mut peers: Vec<Peer>, events: Vec<std.sys.PollEvent>, mut buf: std.bytes.Bytes, now_ns: u64) needs { quic.Native, std.sys.Net } {
+    for e in events {
+        if e.token.raw < WS_FIRST || !(e.readable || e.hangup) { continue }
+        for k in 0..peers.len() {
+            if peers[k].id != e.token.raw { continue }
+            loop {
+                buf.clear()
+                match (try std.sys.Net.recv_upto(peers[k].fd, mut buf, 65_536)) {
+                    .Ok(got) => {
+                        if got == 0 { peers[k].gone = true } else { n.ws_received(peers[k].id, buf.view_of(), now_ns) }
+                        if got < 65_536 { break }
+                    }
+                    .Err(e) => {
+                        if !(e.kind is .WouldBlock) { peers[k].gone = true }
+                        break
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn write_peers(mut n: Node, mut peers: Vec<Peer>, mut poller: std.sys.Poller, now_ns: u64) needs { quic.Native, std.sys.Net, std.sys.Poll } {
+    let i: u64 = 0
+    while i < peers.len() {
+        let id = peers[i].id
+        n.ws_flush(id) { out, from => std.sys.Net.send_from(peers[i].fd, out, from) ?? 0 }
+        let more = n.ws_waiting(id) > 0
+        if more != peers[i].wants_write {
+            let readable = std.sys.Interest.of(.Readable)
+            let asked = try std.sys.Poll.modify_fd(mut poller, peers[i].fd.borrow(), std.sys.Token { raw: id }, if more { readable.with(.Writable) } else { readable })
+            if asked is .Err(_) { peers[i].gone = true }
+            peers[i].wants_write = more
+        }
+        if peers[i].gone || n.ws_is_done(id) {
+            n.ws_closed(id, now_ns)
+            let .Ok(p) = (try peers.swap_remove(i)) else { return }
+            let _ = try std.sys.Poll.deregister_fd(mut poller, p.fd.borrow())
+            p.close()
+        } else { i += 1 }
+    }
+}

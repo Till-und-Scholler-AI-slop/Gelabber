@@ -1,0 +1,161 @@
+/// The one seam between a call and the machine it runs on.
+///
+/// Every object is a `u32` handle the host checks, every call returns within its `timeout_ms`, and
+/// nothing calls back into Blood: system threads fill rings and queues inside the host.
+namespace media.host
+
+pub const RATE: u64 = 48000
+/// Samples per channel in the 10 ms block all processing works on.
+pub const BLOCK: u64 = 480
+/// A call that opens or closes something in the system never takes longer than this. A sound service
+/// that hangs costs the call and not the program.
+pub const ANSWERS_WITHIN_MS: u64 = 3_000
+
+@derive(Copy, Eq, Show)
+pub enum DeviceKind { Microphone, Speaker, Camera }
+
+/// Something that is plugged in. `id` counts as long as the program runs, `key` can be remembered.
+@derive(Eq, Show)
+pub struct Device { pub id: u32, pub kind: DeviceKind, pub name: str, pub key: str, pub preferred: bool }
+
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    StaleHandle
+    NoMemory
+    Unsupported
+    NoDevice
+    /// The person has not allowed the microphone or the screen: ask in the interface.
+    Denied
+    BadArgument
+    /// The system did not answer within `ANSWERS_WITHIN_MS`. What was asked is undone when it does.
+    NotResponding
+    System { code: i32 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum SoundMode {
+    /// Microphone and speaker through the system's echo cancellation.
+    Voice
+    Output
+    /// What is played comes back as captured; the speaker stays silent. For tests with a real clock.
+    Loopback
+}
+
+@derive(Copy)
+pub struct SoundConfig {
+    pub mode: SoundMode = SoundMode.Voice
+    /// `Device.id`, or 0 for the one the system prefers.
+    pub microphone: u32 = 0
+    pub speaker: u32 = 0
+    pub out_channels: u32 = 2
+    pub callback_frames: u32 = 480
+    pub ring_frames: u32 = 4800
+}
+
+/// Counted in frames, so that two channels do not count twice.
+@derive(Copy, Eq, Show)
+pub struct SoundStats {
+    pub callbacks: u64 = 0
+    pub played: u64 = 0
+    pub captured: u64 = 0
+    pub underrun: u64 = 0
+    pub overrun: u64 = 0
+    pub busiest_ns: u64 = 0
+    pub device_rate: u32 = 0
+    pub device_frames: u32 = 0
+    pub latency_frames: u32 = 0
+    pub realtime: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum PixelFormat { Bgra, Nv12 }
+
+@derive(Copy, Eq, Show)
+pub enum VideoCodec { H264, Hevc, Av1 }
+
+@derive(Copy)
+pub struct VideoConfig {
+    pub codec: VideoCodec = VideoCodec.H264
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+    pub fps: u32 = 60
+    pub bitrate: u32 = 8000000
+    pub low_latency: bool = true
+}
+
+/// `len` 0: the encoder left the frame out to keep the bitrate.
+@derive(Copy, Eq, Show)
+pub struct Packet { pub pts_us: i64, pub len: u64, pub key: bool, pub encode_us: u32 }
+
+/// `frame` is the taker's to drop. `age_us` says how long ago a camera or a screen saw it, because
+/// the clock behind `pts_us` is the host's own there.
+@derive(Copy, Eq, Show)
+pub struct Picture { pub pts_us: i64, pub frame: u32, pub decode_us: u32, pub age_us: i64 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum SourceKind { Display, Window }
+
+pub struct Source { pub id: u32, pub kind: SourceKind, pub width: u32, pub height: u32, pub title: str }
+
+/// What a capture shows. Pictures of windows of this program need no permission.
+@derive(Copy, Eq, Show)
+pub enum Subject { Display(u32), Window(u32), OwnWindow(u32), Camera(u32) }
+
+@derive(Copy)
+pub struct CaptureConfig {
+    pub what: Subject
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+    pub fps: u32 = 60
+    /// The sound of what is shown, without that of this program. A camera has none.
+    pub sound: bool = true
+}
+
+@derive(Copy, Eq, Show)
+pub struct CaptureStats { pub delivered: u64 = 0, pub idle: u64 = 0, pub replaced: u64 = 0, pub sound_samples: u64 = 0, pub stopped_with: i32 = 0 }
+
+pub shareable service Devices {
+    /// Everything that is plugged in now. Asking opens nothing and needs no permission.
+    fn list() -> Vec<Device> fails { Trouble }
+
+    fn sound_open(c: SoundConfig) -> u32 fails { Trouble }
+    /// Queues samples for the speaker, the channels in turn, and answers how many samples fitted.
+    fn sound_write(sound: u32, pcm: [f32]) -> u64 fails { Trouble }
+    /// Takes captured samples, always one channel, and answers how many there were.
+    fn sound_read(sound: u32, mut pcm: [f32]) -> u64 fails { Trouble }
+    /// Waits until `readable` captured frames are there and `writable` more fit; `false` on time-out.
+    fn sound_wait(sound: u32, readable: u32, writable: u32, timeout_ms: u32) -> bool fails { Trouble }
+    fn sound_stats(sound: u32) -> SoundStats fails { Trouble }
+    fn sound_close(sound: u32)
+
+    fn frame_new(width: u32, height: u32, format: PixelFormat) -> u32 fails { Trouble }
+    fn frame_pattern(frame: u32, step: u32) fails { Trouble }
+    fn frame_pixel(frame: u32, x: u32, y: u32) -> u32 fails { Trouble }
+    fn frame_size(frame: u32) -> (u32, u32) fails { Trouble }
+    /// The system object a renderer binds (`CVPixelBufferRef` on macOS); valid until the drop.
+    fn frame_native(frame: u32) -> u64
+    fn frame_drop(frame: u32)
+    fn frames_alive() -> u32
+
+    fn encoder_open(c: VideoConfig) -> u32 fails { Trouble }
+    fn encoder_push(encoder: u32, frame: u32, pts_us: i64, key: bool) fails { Trouble }
+    /// Annex B into `out`, or `.None` on time-out.
+    fn encoder_next(encoder: u32, mut out: [u8], timeout_ms: u32) -> Option<Packet> fails { Trouble }
+    fn encoder_bitrate(encoder: u32, bits_per_second: u32) fails { Trouble }
+    fn encoder_close(encoder: u32)
+    fn decoder_open(codec: VideoCodec, format: PixelFormat) -> u32 fails { Trouble }
+    fn decoder_push(decoder: u32, data: [u8], pts_us: i64) fails { Trouble }
+    fn decoder_next(decoder: u32, timeout_ms: u32) -> Option<Picture> fails { Trouble }
+    fn decoder_close(decoder: u32)
+
+    /// Whether the screen may be recorded. Asking raises no dialog.
+    fn screen_allowed() -> bool
+    fn screen_sources(own: bool) -> Vec<Source> fails { Trouble }
+    fn capture_open(c: CaptureConfig) -> u32 fails { Trouble }
+    /// The newest picture that was not taken yet; older ones are skipped.
+    fn capture_next(screen: u32, timeout_ms: u32) -> Option<Picture> fails { Trouble }
+    /// Takes what the shown program sounded like: left and right in turn.
+    fn capture_sound(screen: u32, mut stereo: [f32]) -> u64 fails { Trouble }
+    fn capture_stats(screen: u32) -> CaptureStats fails { Trouble }
+    fn capture_close(screen: u32)
+}

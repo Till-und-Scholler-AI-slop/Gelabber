@@ -1,0 +1,76 @@
+namespace dsp
+
+/// A tone of `hz` with peak `level`, or noise when `hz` is 0.
+priv fn block(n: u64, hz: f64, level: f64, mut rng: std.rand.Rng) -> Vec<f32> {
+    [(level * if hz == 0.0 { 2.0 * rng.unit() - 1.0 } else { std.f64.sin(2.0 * std.f64.PI * hz * (n * BLOCK + i).to_f64() / 48000.0) }).to_f32() for i in 0..BLOCK]
+}
+
+/// Runs `levels`, one per block, through a gate and answers which blocks came out with sound.
+priv fn comes_through(mode: Threshold, levels: [f64]) -> Vec<bool> {
+    let g = Gate.new(mode)
+    let rng = std.rand.seeded(1)
+    let out: Vec<bool> = []
+    for n in 0..levels.len() {
+        let pcm = block(n, 0.0, levels[n], mut rng)
+        let _ = g.process(mut pcm, .None)
+        out.push(rms(pcm) > 0.0)
+    }
+    out
+}
+
+priv fn level_db(db: f64) -> f64 { std.f64.exp(db / 20.0 * std.f64.ln(10.0)) * std.f64.sqrt(3.0) }
+
+test "a click of 20 ms does not open the gate, 30 ms do, and the first block is heard" {
+    let quiet = level_db(-70.0)
+    let loud = level_db(-20.0)
+    let click = comes_through(.Fixed(-50.0), [quiet, quiet, loud, loud, quiet, quiet, quiet])
+    assert !click.contains(true)
+    let word = comes_through(.Fixed(-50.0), [quiet, quiet, loud, loud, loud, loud, quiet])
+    // Two blocks late: what leaves as block 4 came in as block 2, the first loud one.
+    assert !word[3] && word[4]
+}
+
+test "the gate stays open for 250 ms and then closes" {
+    let levels: Vec<f64> = [if i < 5 { level_db(-20.0) } else { level_db(-70.0) } for i in 0u64..60]
+    let out = comes_through(.Fixed(-50.0), levels)
+    assert out[25] && out[30]
+    assert !out[40]
+}
+
+test "between threshold and 3 dB below, the gate neither opens nor closes" {
+    let between = level_db(-52.0)
+    let never = comes_through(.Fixed(-50.0), Vec.filled(40, between))
+    assert !never.contains(true)
+    let levels: Vec<f64> = [if i < 5 { level_db(-20.0) } else { between } for i in 0u64..80]
+    assert comes_through(.Fixed(-50.0), levels)[79]
+}
+
+test "the automatic threshold follows the noise of the room" (seed: u64) {
+    let noise = -62.0 + (seed % 8).to_f64() * 2.0
+    // Half a minute of noise alone: the floor finds it, and the gate stays closed.
+    let levels: Vec<f64> = [level_db(if i >= 3000 && i < 3050 { noise + 25.0 } else { noise }) for i in 0u64..3100]
+    let out = comes_through(.Automatic, levels)
+    for i in 100u64..3000 { assert !out[i] }
+    assert out[3010]
+}
+
+test "with a noise filter the automatic gate needs a likely voice" {
+    let rng = std.rand.seeded(3)
+    for (likely, expect) in [(0.3f32, false), (0.9, true)] {
+        let g = Gate.new(.Automatic)
+        let open = false
+        for n in 0u64..20 {
+            let pcm = block(n, 300.0, 0.2, mut rng)
+            open = g.process(mut pcm, .Some(likely))
+        }
+        assert open == expect
+    }
+}
+
+test "speaking lasts over pauses of 400 ms" {
+    let s = Speaking {}
+    assert !s.now(0.01)
+    assert s.now(0.03)
+    for _ in 0u64..39 { assert s.now(0.0) }
+    assert !s.now(0.0)
+}

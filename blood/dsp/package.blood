@@ -1,0 +1,7 @@
+/// `dsp`: sound processing in pure Blood. Jitter buffer, stretching, mixer, input gate and noise
+/// filter. No clock, no device and no codec: samples go in, samples come out.
+Package {
+    name: "dsp"
+    caps: []
+    test_caps: [.Fs]
+}

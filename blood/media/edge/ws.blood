@@ -1,0 +1,187 @@
+/// The server side of WebSocket (RFC 6455) for clients whose network blocks UDP: bytes in, whole
+/// objects out. One binary message carries one object.
+namespace media.edge
+
+priv const WS_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+/// A client that sends no request within so many bytes is none.
+priv const REQUEST_MOST: u64 = 16_384
+/// Sound that waits behind this much is dropped.
+priv const SOUND_BACKLOG: u64 = 65_536
+/// Pictures that wait for a client. More than this and it is not reading.
+priv const PICTURES_BACKLOG: u64 = 16_777_216
+
+@derive(Copy, Eq, Show)
+priv enum WsPhase { Upgrade, Open, Closed }
+
+priv struct WaitingPicture { track: media.wire.Track, since: u64, object: std.bytes.Bytes }
+
+struct WsLink {
+    phase: WsPhase = .Upgrade
+    inbox: std.bytes.Bytes = std.bytes.Bytes.new()
+    message: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Bytes that leave next. Pictures join only when it is empty, so that sound overtakes them.
+    outbox: std.bytes.Bytes = std.bytes.Bytes.new()
+    sent: u64 = 0
+    pictures: Vec<WaitingPicture> = []
+    waiting: u64 = 0
+    /// When the picture in `outbox` was given to this link.
+    leaving_since: Option<u64> = .None
+}
+
+fn WsLink.new() -> WsLink { WsLink {} }
+fn WsLink.is_closed(w: WsLink) -> bool { w.phase is .Closed }
+fn WsLink.close(mut w: WsLink) { w.phase = .Closed }
+fn WsLink.backlog(w: WsLink) -> u64 { w.outbox.len() - w.sent + w.waiting }
+
+/// Since when the oldest picture waits.
+fn WsLink.waits_since(w: WsLink) -> Option<u64> {
+    if w.leaving_since is .Some(t) { .Some(t) } else if w.pictures.is_empty() { .None } else { .Some(w.pictures[0].since) }
+}
+
+/// Value of request header `name` (lower case), or `""`.
+priv fn header_value(request: str, name: str) -> str {
+    for line in request.lines() {
+        let colon = line.find(":") ?? continue
+        if std.text.eq_ignore_ascii_case(line[0..colon], name) { return line[colon + 1..line.len()].trim() }
+    }
+    ""
+}
+
+/// Feeds received bytes, the request first, and answers the objects they completed. `opened` tells
+/// whether the link can carry objects since this call.
+fn WsLink.receive(mut w: WsLink, data: [u8], mut opened: bool) -> Vec<std.bytes.Bytes> {
+    let done: Vec<std.bytes.Bytes> = []
+    if w.phase is .Closed { return done }
+    w.inbox.push_bytes(data)
+    if w.phase is .Upgrade {
+        let end = head_end(w.inbox.view_of()) ?? {
+            if w.inbox.len() > REQUEST_MOST { w.phase = .Closed }
+            return done
+        }
+        let text = std.bytes.to_str(w.inbox.view_of()[0..end]) ?? ""
+        let key = header_value(text, "sec-websocket-key")
+        if key.is_empty() {
+            w.outbox.push_str("HTTP/1.1 426 Upgrade Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            w.phase = .Closed
+            return done
+        }
+        let digest = std.crypto.sha1("$key$WS_GUID")
+        w.outbox.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ")
+        w.outbox.push_str(std.enc.base64_str(digest, std.enc.Base64.Standard))
+        w.outbox.push_str("\r\n\r\n")
+        w.phase = .Open
+        opened = true
+        w.drop_front(end)
+    }
+    while w.phase is .Open && w.next_frame(mut done) {}
+    done
+}
+
+/// Where the head of a request ends.
+priv fn head_end(b: [u8]) -> Option<u64> {
+    for i in 3..std.num.max(b.len(), 3) { if b[i] == '\n' && b[i - 1] == '\r' && b[i - 2] == '\n' && b[i - 3] == '\r' { return .Some(i + 1) } }
+    .None
+}
+
+priv fn WsLink.drop_front(mut w: WsLink, count: u64) {
+    let left = w.inbox.len() - count
+    w.inbox.copy_within(0, count, left)
+    w.inbox.truncate(left)
+}
+
+/// Takes one frame off the inbox; `false` when more bytes are needed.
+priv fn WsLink.next_frame(mut w: WsLink, mut done: Vec<std.bytes.Bytes>) -> bool {
+    let b = w.inbox.view_of()
+    if b.len() < 2 { return false }
+    let fin = (b[0] & 0x80) != 0
+    let opcode = b[0] & 0x0f
+    let masked = (b[1] & 0x80) != 0
+    let short = (b[1] & 0x7f).to_u64()
+    let ext: u64 = if short == 126 { 2 } else if short == 127 { 8 } else { 0 }
+    let head = 2 + ext + 4
+    if b.len() < head { return false }
+    let len = if ext == 0 { short } else { media.wire.number(b, 2, ext) }
+    // RFC 6455 section 5.1: a client masks every frame.
+    if !masked || len > media.wire.OBJECT_MOST || w.message.len() + len > media.wire.OBJECT_MOST {
+        w.phase = .Closed
+        return false
+    }
+    if b.len() < head + len { return false }
+    let key: [u8; 4] = [b[head - 4], b[head - 3], b[head - 2], b[head - 1]]
+    let body = std.bytes.Bytes.with_capacity(len)
+    for i in 0..len { body.push_byte(b[head + i] ^ key[i & 3]) }
+    if opcode <= 2 {
+        w.message.push_bytes(body.view_of())
+        if fin { done.push(std.mem.take(mut w.message)) }
+    } else if opcode == 8 {
+        w.phase = .Closed
+    } else if opcode == 9 && len <= 125 {
+        w.push_frame(0xa, body.view_of())
+    }
+    w.drop_front(head + len)
+    true
+}
+
+/// Queues sound or control. Sound is dropped when too much waits already.
+fn WsLink.send(mut w: WsLink, sure: bool, object: [u8]) {
+    if !(w.phase is .Open) || (!sure && w.outbox.len() - w.sent > SOUND_BACKLOG) { return }
+    w.push_frame(2, object)
+}
+
+/// Queues a picture. `false` when the client does not read any more.
+fn WsLink.send_picture(mut w: WsLink, track: media.wire.Track, object: [u8], now_ns: u64) -> bool {
+    if !(w.phase is .Open) || w.waiting + object.len() > PICTURES_BACKLOG { return false }
+    let copy = std.bytes.Bytes.with_capacity(object.len())
+    copy.push_bytes(object)
+    w.waiting += object.len()
+    w.pictures.push(WaitingPicture { track, since: now_ns, object: move copy })
+    w.refill()
+    true
+}
+
+/// Gives up the pictures of `track` that have not begun to leave.
+fn WsLink.forget(mut w: WsLink, track: media.wire.Track) {
+    w.pictures.retain() { p => p.track != track }
+    w.waiting = 0
+    for p in w.pictures { w.waiting += p.object.len() }
+}
+
+/// `count` more bytes of `outbox` have left.
+fn WsLink.left(mut w: WsLink, count: u64) {
+    w.sent += count
+    w.refill()
+}
+
+priv fn WsLink.refill(mut w: WsLink) {
+    if w.sent < w.outbox.len() { return }
+    w.outbox.clear()
+    w.sent = 0
+    w.leaving_since = .None
+    let .Ok(p) = (try w.pictures.remove(0)) else { return }
+    w.waiting -= p.object.len()
+    w.push_frame(2, p.object.view_of())
+    w.leaving_since = .Some(p.since)
+}
+
+priv fn WsLink.push_frame(mut w: WsLink, opcode: u8, body: [u8]) {
+    if w.sent > 0 {
+        let left = w.outbox.len() - w.sent
+        if w.sent >= left {
+            w.outbox.copy_within(0, w.sent, left)
+            w.outbox.truncate(left)
+            w.sent = 0
+        }
+    }
+    let len = body.len()
+    w.outbox.push_byte(0x80 | opcode)
+    if len < 126 {
+        w.outbox.push_byte(len.to_u8())
+    } else if len < 65_536 {
+        w.outbox.push_byte(126)
+        w.outbox.push_u16_be(len.to_u16())
+    } else {
+        w.outbox.push_byte(127)
+        w.outbox.push_u64_be(len)
+    }
+    w.outbox.push_bytes(body)
+}

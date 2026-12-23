@@ -1,0 +1,218 @@
+/// RNNoise v0.2 in Blood: takes the noise out of 10 ms of one voice at a time, 10 ms late.
+///
+/// A port of the C program under its BSD licence (Mozilla, Jean-Marc Valin, Gregor Richards).
+namespace dsp
+
+/// Samples a `Denoiser` takes at once: 10 ms at 48 kHz.
+pub const NOISE_FRAME: u64 = 480
+priv const BANDS: u64 = 32
+priv const EDGE: [u64; 34] = [
+    0, 2, 4, 6, 8, 10, 12, 15, 18, 21, 24, 28, 32, 36, 41, 47, 53, 60, 68, 77, 87, 98, 110, 124, 140, 157, 176, 198, 223, 251, 282, 317, 356, 400
+]
+/// RNNoise was trained on 16-bit samples.
+priv const SCALE: f32 = 32768.0
+
+/// One 10 ms step in the frequency domain: the sound, the same sound one pitch period earlier, and
+/// their energy per band.
+priv struct Spectra {
+    xr: Vec<f32>
+    xi: Vec<f32>
+    pr: Vec<f32>
+    pi: Vec<f32>
+    ex: Vec<f32>
+    ep: Vec<f32>
+    exp: Vec<f32>
+}
+
+pub struct Denoiser {
+    priv fft: Rfft
+    priv pitch: PitchFinder
+    priv memory: NoiseMemory
+    priv now: Spectra
+    /// The step that leaves with the next call.
+    priv before: Spectra
+    priv window: Vec<f32>
+    priv dct: Vec<f32>
+    priv history: Vec<f32>
+    priv tail: Vec<f32>
+    priv hp: [f32; 2]
+    priv wave: Vec<f32>
+    priv features: Vec<f32>
+    priv gains: Vec<f32>
+    priv last: Vec<f32>
+    priv curve: Vec<f32>
+    priv band: Vec<f32>
+}
+
+priv fn Spectra.new() -> Spectra {
+    Spectra {
+        xr: Vec.filled(BINS, 0.0), xi: Vec.filled(BINS, 0.0), pr: Vec.filled(BINS, 0.0), pi: Vec.filled(BINS, 0.0)
+        ex: Vec.filled(BANDS, 0.0), ep: Vec.filled(BANDS, 0.0), exp: Vec.filled(BANDS, 0.0)
+    }
+}
+
+pub fn Denoiser.new() -> Denoiser {
+    let window: Vec<f32> = []
+    for i in 0..NOISE_FRAME {
+        let s = std.f64.sin(0.5 * std.f64.PI * (i.to_f64() + 0.5) / NOISE_FRAME.to_f64())
+        window.push(std.f64.sin(0.5 * std.f64.PI * s * s).to_f32())
+    }
+    let dct: Vec<f32> = []
+    for j in 0..BANDS {
+        for i in 0..BANDS {
+            let c = std.f64.cos((j.to_f64() + 0.5) * i.to_f64() * std.f64.PI / BANDS.to_f64())
+            dct.push(((if i == 0 { std.f64.sqrt(0.5) } else { 1.0 }) * c * std.f64.sqrt(2.0 / 22.0)).to_f32())
+        }
+    }
+    Denoiser {
+        fft: Rfft.new(), pitch: PitchFinder.new(), memory: NoiseMemory.new(), now: Spectra.new(), before: Spectra.new(), window, dct
+        history: Vec.filled(PITCH_BUF, 0.0), tail: Vec.filled(NOISE_FRAME, 0.0), hp: [0.0, 0.0]
+        wave: Vec.filled(FFT_SIZE, 0.0), features: Vec.filled(FEATURES, 0.0), gains: Vec.filled(BANDS, 0.0)
+        last: Vec.filled(BANDS, 0.0), curve: Vec.filled(BINS, 0.0), band: Vec.filled(BANDS, 0.0)
+    }
+}
+
+/// The energy the two spectra share, in overlapping triangles.
+priv fn energy(ar: [f32], ai: [f32], br: [f32], bi: [f32], mut out: [f32]) {
+    let sum: [f32; 34] = [0.0; 34]
+    for b in 0..=BANDS {
+        let size = EDGE[b + 1] - EDGE[b]
+        let up: f32 = 0.0
+        let all: f32 = 0.0
+        for j in 0..size {
+            let k = EDGE[b] + j
+            let e = ar[k] * br[k] + ai[k] * bi[k]
+            up = up + j.to_f32() / size.to_f32() * e
+            all = all + e
+        }
+        sum[b] = sum[b] + (all - up)
+        sum[b + 1] = sum[b + 1] + up
+    }
+    sum[1] = (sum[0] + sum[1]) * 2.0 / 3.0
+    sum[BANDS] = (sum[BANDS] + sum[BANDS + 1]) * 2.0 / 3.0
+    for b in 0..BANDS { out[b] = sum[b + 1] }
+}
+
+/// A value per band to a value per bin; the bins above 20 kHz get none.
+priv fn spread(band: [f32], mut curve: [f32]) {
+    for k in 0..EDGE[1] { curve[k] = band[0] }
+    for b in 1..BANDS {
+        let size = EDGE[b + 1] - EDGE[b]
+        for j in 0..size {
+            let t = j.to_f32() / size.to_f32()
+            curve[EDGE[b] + j] = (1.0 - t) * band[b - 1] + t * band[b]
+        }
+    }
+    for k in EDGE[BANDS]..EDGE[BANDS + 1] { curve[k] = band[BANDS - 1] }
+    for k in EDGE[BANDS + 1]..BINS { curve[k] = 0.0 }
+}
+
+priv fn scale(curve: [f32], mut re: [f32], mut im: [f32]) {
+    for k in 0..BINS {
+        re[k] = re[k] * curve[k]
+        im[k] = im[k] * curve[k]
+    }
+}
+
+priv fn Denoiser.shape(mut d: Denoiser) {
+    for i in 0..NOISE_FRAME {
+        d.wave[i] = d.wave[i] * d.window[i]
+        d.wave[FFT_SIZE - 1 - i] = d.wave[FFT_SIZE - 1 - i] * d.window[i]
+    }
+}
+
+/// Adds the sound one period earlier where the voice repeats itself, which fills in between its
+/// harmonics less than the noise does.
+priv fn Denoiser.comb(mut d: Denoiser) {
+    for b in 0..BANDS {
+        let e = d.before.exp[b]
+        let g = d.gains[b]
+        let r: f32 = if e > g { 1.0 } else {
+            std.f32.sqrt(std.f32.min(1.0, std.f32.max(0.0, e * e * (1.0 - g * g) / (0.001 + g * g * (1.0 - e * e)))))
+        }
+        d.band[b] = r * std.f32.sqrt(d.before.ex[b] / (1e-8 + d.before.ep[b]))
+    }
+    spread(d.band, mut d.curve)
+    for k in 0..BINS {
+        d.before.xr[k] = d.before.xr[k] + d.curve[k] * d.before.pr[k]
+        d.before.xi[k] = d.before.xi[k] + d.curve[k] * d.before.pi[k]
+    }
+    energy(d.before.xr, d.before.xi, d.before.xr, d.before.xi, mut d.band)
+    for b in 0..BANDS { d.band[b] = std.f32.sqrt(d.before.ex[b] / (1e-8 + d.band[b])) }
+    spread(d.band, mut d.curve)
+    scale(d.curve, mut d.before.xr, mut d.before.xi)
+}
+
+/// Fills `now` and the features; false where there is no sound at all.
+priv fn Denoiser.analyse(mut d: Denoiser) -> bool {
+    let newest = PITCH_BUF - FFT_SIZE
+    for i in 0..FFT_SIZE { d.wave[i] = d.history[newest + i] }
+    d.shape()
+    d.fft.forward(d.wave, mut d.now.xr, mut d.now.xi)
+    energy(d.now.xr, d.now.xi, d.now.xr, d.now.xi, mut d.now.ex)
+    let period = d.pitch.find(d.history)
+    for i in 0..FFT_SIZE { d.wave[i] = d.history[newest - period + i] }
+    d.shape()
+    d.fft.forward(d.wave, mut d.now.pr, mut d.now.pi)
+    energy(d.now.pr, d.now.pi, d.now.pr, d.now.pi, mut d.now.ep)
+    energy(d.now.xr, d.now.xi, d.now.pr, d.now.pi, mut d.now.exp)
+    let top: f32 = -2.0
+    let follow: f32 = -2.0
+    let sum: f32 = 0.0
+    for b in 0..BANDS {
+        let e = d.now.ex[b]
+        d.now.exp[b] = d.now.exp[b] / std.f32.sqrt(0.001 + e * d.now.ep[b])
+        let l = std.f32.max(top - 7.0, std.f32.max(follow - 1.5, std.f64.log10((0.01 + e).to_f64()).to_f32()))
+        top = std.f32.max(top, l)
+        follow = std.f32.max(follow - 1.5, l)
+        sum = sum + e
+        d.band[b] = l
+    }
+    if sum < 0.04 { return false }
+    for i in 0..2 * BANDS { d.features[i] = 0.0 }
+    for j in 0..BANDS {
+        for i in 0..BANDS {
+            let c = d.dct[j * BANDS + i]
+            d.features[i] = d.features[i] + d.band[j] * c
+            d.features[BANDS + i] = d.features[BANDS + i] + d.now.exp[j] * c
+        }
+    }
+    d.features[0] = d.features[0] - 12.0
+    d.features[1] = d.features[1] - 4.0
+    d.features[2 * BANDS] = 0.01 * (period.to_f32() - 300.0)
+    true
+}
+
+/// Cleans 480 samples between -1 and 1 in place; what comes out is 480 samples old. Answers how
+/// likely a voice is, from 0 to 1.
+@budget(max_heap_allocs: 0)
+pub fn Denoiser.process(mut d: Denoiser, model: NoiseModel, mut samples: [f32]) -> f32 requires samples.len() == NOISE_FRAME {
+    for i in 0..PITCH_BUF - NOISE_FRAME { d.history[i] = d.history[i + NOISE_FRAME] }
+    // A high-pass filter against rumble.
+    for i in 0..NOISE_FRAME {
+        let x = samples[i] * SCALE
+        let y = x + d.hp[0]
+        d.hp[0] = (d.hp[1].to_f64() + (-2.0 * x.to_f64() + 1.99599 * y.to_f64())).to_f32()
+        d.hp[1] = (x.to_f64() - 0.996 * y.to_f64()).to_f32()
+        d.history[PITCH_BUF - NOISE_FRAME + i] = y
+    }
+    let voice: f32 = 0.0
+    if d.analyse() {
+        voice = model.step(mut d.memory, d.features, mut d.gains)
+        d.comb()
+        for b in 0..BANDS {
+            d.gains[b] = std.f32.max(d.gains[b], 0.6 * d.last[b])
+            d.last[b] = d.gains[b]
+        }
+        spread(d.gains, mut d.curve)
+        scale(d.curve, mut d.before.xr, mut d.before.xi)
+    }
+    d.fft.inverse(d.before.xr, d.before.xi, mut d.wave)
+    d.shape()
+    for i in 0..NOISE_FRAME {
+        samples[i] = (d.wave[i] + d.tail[i]) / SCALE
+        d.tail[i] = d.wave[NOISE_FRAME + i]
+    }
+    std.mem.swap(mut d.now, mut d.before)
+    voice
+}

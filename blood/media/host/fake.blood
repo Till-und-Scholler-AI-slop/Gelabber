@@ -1,0 +1,415 @@
+/// A machine made of numbers: microphones, speakers, codecs, cameras and captures that move only when the
+/// test says so. `media.Fake` answers `media.Devices`; `media.World` is the test's side of it.
+namespace media.host
+
+/// What a test does to the fake machine.
+pub shareable service World {
+    fn now_us() -> i64
+    /// Lets time pass, in whole blocks of 10 ms: microphones record, speakers play.
+    fn pass_blocks(n: u64)
+    /// What the microphone of `sound` hears from now on.
+    fn speak(sound: u32, what: Utterance)
+    /// Takes what the speaker of `sound` played since the last call: left and right in turn.
+    fn heard(sound: u32) -> Vec<f32>
+    /// From now on every call about `sound` fails, as after pulling out a headset.
+    fn unplug(sound: u32)
+    /// The next `encoder_push` leaves its frame out.
+    fn starve_encoder(encoder: u32)
+    /// The number of the picture in `frame`, counted from 1 by the camera or screen that made it.
+    fn frame_step(frame: u32) -> u32
+    /// The system answers no call that opens or closes something, until `wake`.
+    fn hang()
+    fn wake()
+    /// Handles never closed.
+    fn left_open() -> u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum Utterance {
+    Silence
+    Tone { hz: f64, level: f64 }
+    /// Syllables of a voice this high, three a second, with a breath after every eighth.
+    Speech { hz: f64, level: f64 }
+}
+
+/// The sample of `u` at `t` seconds.
+pub fn Utterance.at(u: Utterance, t: f64) -> f32 {
+    match u {
+        .Silence => 0.0
+        .Tone { hz, level } => (level * std.f64.sin(2.0 * std.f64.PI * hz * t)).to_f32()
+        .Speech { hz, level } => {
+            let syllable = t * 3.0
+            let within = syllable - std.f64.floor(syllable)
+            if std.i64.rem_floor(std.f64.floor(syllable).to_i64(), 9) == 8 { return 0.0 }
+            let loud = std.f64.sqrt(std.f64.sin(std.f64.PI * within))
+            let sum: f64 = 0.0
+            for k in 1u64..=5 { sum = sum + std.f64.sin(2.0 * std.f64.PI * hz * k.to_f64() * t) / k.to_f64() }
+            (level * loud * sum / 1.6).to_f32()
+        }
+    }
+}
+
+priv struct FakeSound {
+    open: bool = true
+    gone: bool = false
+    loopback: bool
+    channels: u64
+    room: u64
+    hears: Utterance = Utterance.Silence
+    captured: Vec<f32> = []
+    queued: Vec<f32> = []
+    heard: Vec<f32> = []
+    stats: SoundStats = SoundStats {}
+}
+
+priv struct FakeFrame { open: bool = true, width: u32, height: u32, step: u32 }
+
+priv struct FakeEncoder {
+    open: bool = true
+    c: VideoConfig
+    count: u32 = 0
+    starve: bool = false
+    ready: Vec<Vec<u8>> = []
+}
+
+priv struct FakeDecoder {
+    open: bool = true
+    /// Number of the packet that fits next; before a key frame none does.
+    expects: Option<u32> = .None
+    ready: Vec<Picture> = []
+}
+
+priv struct FakeCapture { open: bool = true, c: CaptureConfig, next_us: i64, sound: Vec<f32> = [], stats: CaptureStats = CaptureStats {} }
+
+/// What a shown screen sounds like on each side, in Hz.
+pub const LIVE_LEFT: f64 = 1_000.0
+pub const LIVE_RIGHT: f64 = 1_500.0
+
+priv struct Machine {
+    hangs: bool = false
+    blocks: u64 = 0
+    sounds: Vec<FakeSound> = []
+    frames: Vec<FakeFrame> = []
+    encoders: Vec<FakeEncoder> = []
+    decoders: Vec<FakeDecoder> = []
+    captures: Vec<FakeCapture> = []
+}
+
+// A handle says what it stands for, so that one kind never passes for another.
+priv const SOUND: u32 = 0x1000000
+priv const FRAME: u32 = 0x2000000
+priv const ENCODER: u32 = 0x3000000
+priv const DECODER: u32 = 0x4000000
+priv const SCREEN: u32 = 0x5000000
+/// Bytes of a fake packet that mean something.
+priv const HEAD: u64 = 29
+
+priv fn place(handle: u32, kind: u32, len: u64) -> u64 fails { Trouble } {
+    if handle < kind || (handle - kind).to_u64() >= len { fail .StaleHandle }
+    (handle - kind).to_u64()
+}
+
+priv fn Machine.sound(m: Machine, id: u32) -> u64 fails { Trouble } {
+    let i = place(id, SOUND, m.sounds.len())?
+    if !m.sounds[i].open { fail .StaleHandle }
+    if m.sounds[i].gone { fail .NoDevice }
+    i
+}
+priv fn Machine.frame(m: Machine, id: u32) -> u64 fails { Trouble } {
+    let i = place(id, FRAME, m.frames.len())?
+    if m.frames[i].open { i } else { fail .StaleHandle }
+}
+priv fn Machine.encoder(m: Machine, id: u32) -> u64 fails { Trouble } {
+    let i = place(id, ENCODER, m.encoders.len())?
+    if m.encoders[i].open { i } else { fail .StaleHandle }
+}
+priv fn Machine.decoder(m: Machine, id: u32) -> u64 fails { Trouble } {
+    let i = place(id, DECODER, m.decoders.len())?
+    if m.decoders[i].open { i } else { fail .StaleHandle }
+}
+priv fn Machine.capture(m: Machine, id: u32) -> u64 fails { Trouble } {
+    let i = place(id, SCREEN, m.captures.len())?
+    if m.captures[i].open { i } else { fail .StaleHandle }
+}
+
+priv const CAMERA_ID: u32 = 3
+
+priv fn Machine.answers(m: Machine) fails { Trouble } { if m.hangs { fail .NotResponding } }
+
+priv fn Machine.now_us(m: Machine) -> i64 { (m.blocks * 10000).to_i64() }
+
+priv fn Machine.draw(mut m: Machine, width: u32, height: u32, step: u32) -> u32 {
+    m.frames.push(FakeFrame { width, height, step })
+    FRAME + (m.frames.len() - 1).to_u32()
+}
+
+priv fn Machine.pass(mut m: Machine) {
+    for k in 0..m.sounds.len() {
+        if !m.sounds[k].open || m.sounds[k].gone { continue }
+        let c = m.sounds[k].channels
+        let want = BLOCK * c
+        let have = std.num.min(want, m.sounds[k].queued.len())
+        for i in 0..if m.sounds[k].loopback { have / c } else { BLOCK } {
+            let t = (m.blocks * BLOCK + i).to_f64() / RATE.to_f64()
+            let x = if m.sounds[k].loopback { m.sounds[k].queued[i * c] } else { m.sounds[k].hears.at(t) }
+            if m.sounds[k].captured.len() < m.sounds[k].room {
+                m.sounds[k].captured.push(x)
+                m.sounds[k].stats.captured += 1
+            } else { m.sounds[k].stats.overrun += 1 }
+        }
+        for i in 0..want {
+            let x: f32 = if i < have { m.sounds[k].queued[i] } else { 0.0 }
+            m.sounds[k].heard.push(x)
+        }
+        m.sounds[k].queued = m.sounds[k].queued.slice(have, m.sounds[k].queued.len())
+        m.sounds[k].stats.callbacks += 1
+        m.sounds[k].stats.played += have / c
+        m.sounds[k].stats.underrun += (want - have) / c
+    }
+    for k in 0..m.captures.len() {
+        if !m.captures[k].open || !m.captures[k].c.sound || m.captures[k].c.what is .Camera(_) { continue }
+        // Nobody takes it: like a ring that is full.
+        if m.captures[k].sound.len() > 200 * BLOCK { m.captures[k].sound.clear() }
+        for i in 0..BLOCK {
+            let t = (m.blocks * BLOCK + i).to_f64() / RATE.to_f64()
+            m.captures[k].sound.push(Utterance.Tone { hz: LIVE_LEFT, level: 0.2 }.at(t))
+            m.captures[k].sound.push(Utterance.Tone { hz: LIVE_RIGHT, level: 0.2 }.at(t))
+        }
+        m.captures[k].stats.sound_samples += 2 * BLOCK
+    }
+    m.blocks += 1
+}
+
+/// A packet carries what the picture was, its place in the row, and as many bytes as the bitrate asks for.
+priv fn Machine.encode(mut m: Machine, encoder: u32, frame: u32, pts_us: i64, key: bool) fails { Trouble } {
+    let e = m.encoder(encoder)?
+    let f = m.frame(frame)?
+    if m.encoders[e].starve {
+        m.encoders[e].starve = false
+        m.encoders[e].ready.push([])
+        return
+    }
+    let c = m.encoders[e].c
+    let first = key || m.encoders[e].count == 0
+    let size = std.num.max(HEAD, (c.bitrate / 8 / c.fps).to_u64() * (if first { 4 } else { 1 }))
+    let b = std.bytes.Bytes.with_capacity(size)
+    b.push_byte(if first { 1 } else { 0 })
+    b.push_u32_le(m.encoders[e].count)
+    b.push_u64_le(pts_us.to_u64())
+    b.push_u32_le(m.frames[f].width)
+    b.push_u32_le(m.frames[f].height)
+    b.push_u32_le(m.frames[f].step)
+    b.push_u32_le(size.to_u32())
+    while b.len() < size { b.push_byte(0) }
+    m.encoders[e].count += 1
+    m.encoders[e].ready.push(std.bytes.Bytes.into_vec(move b))
+}
+
+/// Like a real decoder: a packet needs the one before it, and a key frame needs none.
+priv fn Machine.decode(mut m: Machine, decoder: u32, data: [u8], pts_us: i64) fails { Trouble } {
+    let d = m.decoder(decoder)?
+    if data.len() < HEAD || data.len() != std.bytes.load_u32_le(data, 25).to_u64() { fail .BadArgument }
+    let n = std.bytes.load_u32_le(data, 1)
+    let fits = data[0] == 1 || m.decoders[d].expects == .Some(n)
+    if !fits {
+        m.decoders[d].expects = .None
+        fail .System { code: -12909 }
+    }
+    m.decoders[d].expects = .Some(n + 1)
+    let frame = m.draw(std.bytes.load_u32_le(data, 13), std.bytes.load_u32_le(data, 17), std.bytes.load_u32_le(data, 21))
+    m.decoders[d].ready.push(Picture { pts_us, frame, decode_us: 0 })
+}
+
+priv fn Machine.next_packet(mut m: Machine, encoder: u32) -> Option<Vec<u8>> fails { Trouble } {
+    let e = m.encoder(encoder)?
+    (try m.encoders[e].ready.remove(0)).ok()
+}
+
+priv fn Machine.next_shot(mut m: Machine, screen: u32) -> Option<Picture> fails { Trouble } {
+    let s = m.capture(screen)?
+    let c = m.captures[s].c
+    let now = m.now_us()
+    if now < m.captures[s].next_us { return .None }
+    // Late pictures do not shift the ones after them, and nobody gets two at once.
+    m.captures[s].next_us = std.num.max(m.captures[s].next_us + 1000000 / c.fps.to_i64(), now - 1000000 / c.fps.to_i64())
+    m.captures[s].stats.delivered += 1
+    let step = (m.captures[s].stats.delivered % 1000000).to_u32()
+    .Some(Picture { pts_us: now, frame: m.draw(c.width, c.height, step), decode_us: 0 })
+}
+
+/// The machine behind both services. Every `provide` starts a new one.
+pub layer Fake: Devices, World {
+    let shop: std.sync.Shared<std.sync.Mutex<Machine>> = std.sync.Shared.new_mutex<Machine>(Machine {})
+
+    fn list() -> Vec<Device> fails { Trouble } {
+        shop.with_mutex { mut m => m.answers()? }
+        [
+            Device { id: 1, kind: .Microphone, name: "Fake microphone", key: "fake-microphone", preferred: true }
+            Device { id: 2, kind: .Speaker, name: "Fake speaker", key: "fake-speaker", preferred: true }
+            Device { id: CAMERA_ID, kind: .Camera, name: "Fake camera", key: "fake-camera", preferred: true }
+        ]
+    }
+    fn sound_open(c: SoundConfig) -> u32 fails { Trouble } {
+        if c.out_channels == 0 || c.out_channels > 2 { fail .BadArgument }
+        shop.with_mutex { mut m =>
+            m.answers()?
+            m.sounds.push(FakeSound {
+                loopback: c.mode is .Loopback, channels: c.out_channels.to_u64(), room: c.ring_frames.to_u64(), stats: SoundStats { device_rate: 48000, device_frames: 480 }
+            })
+            SOUND + (m.sounds.len() - 1).to_u32()
+        }
+    }
+    fn sound_write(sound: u32, pcm: [f32]) -> u64 fails { Trouble } {
+        shop.with_mutex { mut m =>
+            let s = m.sound(sound)?
+            let n = std.num.min(pcm.len(), m.sounds[s].room * m.sounds[s].channels - m.sounds[s].queued.len())
+            for i in 0..n { m.sounds[s].queued.push(pcm[i]) }
+            n
+        }
+    }
+    fn sound_read(sound: u32, mut pcm: [f32]) -> u64 fails { Trouble } {
+        let most = pcm.len()
+        let got = shop.with_mutex { mut m =>
+            let s = m.sound(sound)?
+            let n = std.num.min(most, m.sounds[s].captured.len())
+            let head = m.sounds[s].captured.slice(0, n)
+            m.sounds[s].captured = m.sounds[s].captured.slice(n, m.sounds[s].captured.len())
+            head
+        }
+        for i in 0..got.len() { pcm[i] = got[i] }
+        got.len()
+    }
+    /// Waiting is what lets time pass here, so the same loop runs on a real machine and on this one.
+    fn sound_wait(sound: u32, readable: u32, writable: u32, timeout_ms: u32) -> bool fails { Trouble } {
+        shop.with_mutex { mut m =>
+            let s = m.sound(sound)?
+            for left in 0..=timeout_ms / 10 {
+                let free = m.sounds[s].room - m.sounds[s].queued.len() / m.sounds[s].channels
+                if m.sounds[s].captured.len() >= readable.to_u64() && free >= writable.to_u64() { return true }
+                if left < timeout_ms / 10 { m.pass() }
+            }
+            false
+        }
+    }
+    fn sound_stats(sound: u32) -> SoundStats fails { Trouble } { shop.with_mutex { mut m => m.sounds[m.sound(sound)?].stats } }
+    fn sound_close(sound: u32) {
+        shop.with_mutex { mut m => if (try place(sound, SOUND, m.sounds.len())) is .Ok(i) { m.sounds[i].open = false } }
+    }
+
+    fn frame_new(width: u32, height: u32, _format: PixelFormat) -> u32 fails { Trouble } { shop.with_mutex { mut m => m.draw(width, height, 0) } }
+    fn frame_pattern(frame: u32, step: u32) fails { Trouble } { shop.with_mutex { mut m => m.frames[m.frame(frame)?].step = step } }
+    fn frame_pixel(frame: u32, x: u32, y: u32) -> u32 fails { Trouble } {
+        shop.with_mutex { mut m => (m.frames[m.frame(frame)?].step + x + y) % 256 }
+    }
+    fn frame_size(frame: u32) -> (u32, u32) fails { Trouble } {
+        shop.with_mutex { mut m =>
+            let f = m.frame(frame)?
+            (m.frames[f].width, m.frames[f].height)
+        }
+    }
+    fn frame_native(_frame: u32) -> u64 { 0 }
+    fn frame_drop(frame: u32) {
+        shop.with_mutex { mut m => if (try place(frame, FRAME, m.frames.len())) is .Ok(i) { m.frames[i].open = false } }
+    }
+    fn frames_alive() -> u32 {
+        shop.with_mutex { mut m =>
+            let n: u32 = 0
+            for f in m.frames { if f.open { n += 1 } }
+            n
+        }
+    }
+
+    fn encoder_open(c: VideoConfig) -> u32 fails { Trouble } {
+        if c.fps == 0 || c.width == 0 || c.height == 0 { fail .BadArgument }
+        shop.with_mutex { mut m =>
+            m.encoders.push(FakeEncoder { c })
+            ENCODER + (m.encoders.len() - 1).to_u32()
+        }
+    }
+    fn encoder_push(encoder: u32, frame: u32, pts_us: i64, key: bool) fails { Trouble } {
+        shop.with_mutex { mut m => m.encode(encoder, frame, pts_us, key)? }
+    }
+    fn encoder_next(encoder: u32, mut out: [u8], _timeout_ms: u32) -> Option<Packet> fails { Trouble } {
+        let .Some(p) = shop.with_mutex { mut m => m.next_packet(encoder)? } else { return .None }
+        if p.is_empty() { return .Some(Packet { pts_us: 0, len: 0, key: false, encode_us: 0 }) }
+        if out.len() < p.len() { fail .BadArgument }
+        for i in 0..p.len() { out[i] = p[i] }
+        .Some(Packet { pts_us: std.bytes.load_u64_le(p, 5).to_i64(), len: p.len(), key: p[0] == 1, encode_us: 0 })
+    }
+    fn encoder_bitrate(encoder: u32, bits_per_second: u32) fails { Trouble } {
+        shop.with_mutex { mut m => m.encoders[m.encoder(encoder)?].c.bitrate = bits_per_second }
+    }
+    fn encoder_close(encoder: u32) {
+        shop.with_mutex { mut m => if (try place(encoder, ENCODER, m.encoders.len())) is .Ok(i) { m.encoders[i].open = false } }
+    }
+    fn decoder_open(_codec: VideoCodec, _format: PixelFormat) -> u32 fails { Trouble } {
+        shop.with_mutex { mut m =>
+            m.decoders.push(FakeDecoder {})
+            DECODER + (m.decoders.len() - 1).to_u32()
+        }
+    }
+    fn decoder_push(decoder: u32, data: [u8], pts_us: i64) fails { Trouble } { shop.with_mutex { mut m => m.decode(decoder, data, pts_us)? } }
+    fn decoder_next(decoder: u32, _timeout_ms: u32) -> Option<Picture> fails { Trouble } {
+        shop.with_mutex { mut m =>
+            let d = m.decoder(decoder)?
+            if m.decoders[d].ready.is_empty() { .None } else { (try m.decoders[d].ready.remove(0)).ok() }
+        }
+    }
+    fn decoder_close(decoder: u32) {
+        shop.with_mutex { mut m => if (try place(decoder, DECODER, m.decoders.len())) is .Ok(i) { m.decoders[i].open = false } }
+    }
+
+    fn screen_allowed() -> bool { true }
+    fn screen_sources(_own: bool) -> Vec<Source> fails { Trouble } {
+        [Source { id: 1, kind: .Display, width: 1920, height: 1080, title: "Fake display" }]
+    }
+    fn capture_open(c: CaptureConfig) -> u32 fails { Trouble } {
+        if c.fps == 0 { fail .BadArgument }
+        if !(c.what is .Display(1) | .Camera(CAMERA_ID)) { fail .NoDevice }
+        shop.with_mutex { mut m =>
+            m.answers()?
+            m.captures.push(FakeCapture { c, next_us: m.now_us() })
+            SCREEN + (m.captures.len() - 1).to_u32()
+        }
+    }
+    fn capture_next(screen: u32, _timeout_ms: u32) -> Option<Picture> fails { Trouble } { shop.with_mutex { mut m => m.next_shot(screen)? } }
+    fn capture_sound(screen: u32, mut stereo: [f32]) -> u64 fails { Trouble } {
+        let most = stereo.len()
+        let got = shop.with_mutex { mut m =>
+            let s = m.capture(screen)?
+            let n = std.num.min(most, m.captures[s].sound.len()) / 2 * 2
+            let head = m.captures[s].sound.slice(0, n)
+            m.captures[s].sound = m.captures[s].sound.slice(n, m.captures[s].sound.len())
+            head
+        }
+        for i in 0..got.len() { stereo[i] = got[i] }
+        got.len()
+    }
+    fn capture_stats(screen: u32) -> CaptureStats fails { Trouble } { shop.with_mutex { mut m => m.captures[m.capture(screen)?].stats } }
+    fn capture_close(screen: u32) {
+        shop.with_mutex { mut m => if (try place(screen, SCREEN, m.captures.len())) is .Ok(i) { m.captures[i].open = false } }
+    }
+
+    fn now_us() -> i64 { shop.with_mutex { mut m => m.now_us() } }
+    fn pass_blocks(n: u64) { shop.with_mutex { mut m => for _ in 0..n { m.pass() } } }
+    fn speak(sound: u32, what: Utterance) { shop.with_mutex { mut m => if (try m.sound(sound)) is .Ok(s) { m.sounds[s].hears = what } } }
+    fn hang() { shop.with_mutex { mut m => m.hangs = true } }
+    fn wake() { shop.with_mutex { mut m => m.hangs = false } }
+    fn heard(sound: u32) -> Vec<f32> {
+        shop.with_mutex { mut m => if (try m.sound(sound)) is .Ok(s) { std.mem.take(mut m.sounds[s].heard) } else { [] } }
+    }
+    fn unplug(sound: u32) { shop.with_mutex { mut m => if (try m.sound(sound)) is .Ok(s) { m.sounds[s].gone = true } } }
+    fn starve_encoder(encoder: u32) { shop.with_mutex { mut m => if (try m.encoder(encoder)) is .Ok(e) { m.encoders[e].starve = true } } }
+    fn frame_step(frame: u32) -> u32 { shop.with_mutex { mut m => if (try m.frame(frame)) is .Ok(f) { m.frames[f].step } else { 0 } } }
+    fn left_open() -> u64 {
+        shop.with_mutex { mut m =>
+            let n: u64 = 0
+            for x in m.sounds { if x.open { n += 1 } }
+            for x in m.frames { if x.open { n += 1 } }
+            for x in m.encoders { if x.open { n += 1 } }
+            for x in m.decoders { if x.open { n += 1 } }
+            for x in m.captures { if x.open { n += 1 } }
+            n
+        }
+    }
+}

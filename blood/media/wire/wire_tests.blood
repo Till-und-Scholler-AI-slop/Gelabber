@@ -1,0 +1,104 @@
+namespace media.wire
+
+priv const SLOTS_ALL: [Slot; 6] = [.Voice, .Camera, .CameraSmall, .Live, .LiveSmall, .LiveSound]
+
+priv fn seat() -> model.Seat {
+    model.Seat { id: model.Id<model.Seat> { n: 7 }, room: model.Id<model.Room> { n: 8 }, user: model.Id<model.User> { n: 9 } }
+}
+
+test "a header reads back as it was written" {
+    for slot in SLOTS_ALL {
+        for kind in [Kind.Sound, .Picture, .Control, .Report, .KeyWanted] {
+            let h = Header { kind, flags: 5, track: Track { seat: 2047, slot }, seq: std.u32.MAX, time_us: 1_234_567_890_123 }
+            assert Header.read(h.alone().view_of()) == .Some(h)
+        }
+    }
+}
+
+test "tape: no bytes from outside upset the readers" (_seed: u64, mut t: std.Tape) {
+    let b = std.bytes.Bytes.new()
+    for _ in 0..t.uint_span(0, 60) { b.push_byte(t.uint_span(0, 255).to_u8()) }
+    // Mostly a kind and a slot that exist, so that the rest is read too.
+    if b.len() >= HEADER_LEN && t.uint_span(0, 9) > 0 {
+        b.set(0, 1)
+        b.set(3, b.view_of()[3] & 5)
+        b.set(8, 0)
+    }
+    let whole = b.view_of()
+    let parts: Vec<(u64, u64)> = []
+    if Header.read(whole) is .Some(h) {
+        if read_sound(h, whole) is .Some(s) {
+            if s.before is .Some(p) { parts.push(p) }
+            if s.now is .Some(p) { parts.push(p) }
+        }
+        let _ = picture_codec(whole)
+        let _ = read_control<ToServer>(whole)
+        let _ = read_control<ToClient>(whole)
+    }
+    assert parts.all { p => p.0 < p.1 && p.1 <= whole.len() }
+}
+
+test "sound carries the packet before it, or only the news that the voice ended" {
+    let h = Header { kind: .Sound, track: Track { seat: 3, slot: .Voice }, seq: 8, time_us: 160_000 }
+    let bare = write_sound(h, [], [1, 2, 3])
+    assert read_sound(Header.read(bare.view_of()) ?? h, bare.view_of()) == .Some(Sound { before: .None, now: .Some((16, 19)) })
+    let twice = write_sound(h, [9, 9], [1, 2, 3])
+    let head = Header.read(twice.view_of()) ?? h
+    assert read_sound(head, twice.view_of()) == .Some(Sound { before: .Some((18, 20)), now: .Some((20, 23)) })
+    let last = write_sound(Header { kind: .Sound, flags: FLAG_END, track: h.track, seq: 9, time_us: 180_000 }, [9, 9], [])
+    let end = Header.read(last.view_of()) ?? h
+    assert end.has(FLAG_END)
+    assert read_sound(end, last.view_of()) == .Some(Sound { before: .Some((18, 20)), now: .None })
+}
+
+test "a picture names its codec and how long it took to code" {
+    let h = Header { kind: .Picture, flags: FLAG_KEY, track: Track { seat: 3, slot: .LiveSmall }, seq: 1 }
+    let p = write_picture(h, .Vp8, 5_000, [7])
+    assert picture_codec(p.view_of()) == .Some(.Vp8)
+    assert number(p.view_of(), 18, 2) == 50
+    assert p.view_of()[20] == 7
+}
+
+test "control messages read back as they were written" {
+    let up: Vec<ToServer> = [
+        .Hello { version: VERSION, ticket: "a.b", lane: .Sound }, .Set { muted: true, deafened: false }
+        .Share { source: .Live, offer: .Some(Offer { width: 1920, height: 1080, sound: true }) }, .Want { seat: 4, source: .Camera, size: .Small }
+        .Missing { seat: 2, permille: 31 }, .Leave
+    ]
+    for m in up { assert read_control<ToServer>(write_control(1, m).view_of()) == .Some(m.clone()) }
+    let down: Vec<ToClient> = [
+        .Welcome { seat: 1, rights: model.Call.Rights {}, people: [Person { seat: 2, user: seat().user }] }
+        .Gone { seat: 2 }, .Speaks { seat: 2, on: true }, .Send { source: .Camera, small: true, large: false }, .Repeat { on: true }, .Bye { why: .Full }
+    ]
+    for m in down { assert read_control<ToClient>(write_control(1, m).view_of()) == .Some(m.clone()) }
+}
+
+test "control objects that overtake each other come out in order, each once" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let order: Vec<u32> = [i for i in 0u32..60]
+    for i in 0u64..52 { order.swap(i, i + rng.below(8)) }
+    let o = InOrder.new()
+    let out: Vec<u64> = []
+    for n in order {
+        for b in o.put(n, [n.to_u8()]) { out.push(b.view_of()[0].to_u64()) }
+        // The network may bring one twice.
+        for b in o.put(n, [n.to_u8()]) { out.push(b.view_of()[0].to_u64()) }
+    }
+    assert out == [i for i in 0u64..60]
+}
+
+test "only the process that signed a ticket reads it, and only unchanged" {
+    provide { std.sys.Random = std.sys.Random.Live } {
+        let t = Ticket { seat: seat(), rights: model.Call.Rights { camera: false }, until_ns: 12 }
+        let s = Signer.new()?
+        let text = s.sign(t)
+        assert s.read(text) == .Some(t)
+        assert Signer.new()?.read(text) is .None
+        for i in 0..text.len() {
+            let b = std.bytes.of_str(text)
+            b[i] = if b[i] == 'x' { 'y' } else { 'x' }
+            assert s.read(std.text.from_utf8(b)?) is .None
+        }
+        for bad in ["", ".", "a", "a.", text[0..text.len() - 1].clone()] { assert s.read(bad) is .None }
+    }
+}

@@ -1,0 +1,198 @@
+// A call in a page. The page draws; everything else happens in worker.js.
+//
+//   const call = await Call.join({ join, onEvent });
+//   await call.openSound({ microphone: {}, speaker: "" });
+//   await call.shareCamera({ width: 1280, height: 720, fps: 30 });
+//   call.show(seat, "Camera", "Large", canvas);
+//   await call.leave();
+//
+// `join` is `model.Call.Join`. `onEvent(name, fields)` gets what media/web/bridge.blood calls
+// `Act.Tell`, and Way, Detour, Trouble, Blank, Dark, State and Closed from the worker.
+import { Engine } from "./engine.js";
+import { Sound } from "./sound.js";
+
+let module;
+const compiled = () => (module ??= fetch(new URL("./calls.wasm", import.meta.url)).then((r) => r.arrayBuffer()).then(WebAssembly.compile));
+const RETRY_SOUND = 2000;
+
+export class Call {
+  // `detour` skips WebTransport, `synthetic` brings its own voice and pictures and opens no device.
+  static async join({ join, host = location.hostname, ws = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/media`, onEvent = () => {}, detour, synthetic }) {
+    const c = new Call();
+    const wasm = await compiled();
+    // Its own small instance, only to ask what to ask devices for.
+    c.asks = await Engine.load(wasm);
+    c.onEvent = onEvent;
+    c.sound = null;
+    c.shared = {};
+    c.settings = null;
+    c.waiting = [];
+    c.closed = new Promise((r) => (c.finished = r));
+    c.worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+    c.worker.onmessage = ({ data: [name, fields] }) => c.heard(name, fields);
+    c.worker.onerror = (e) => onEvent("Trouble", { what: "worker", why: e.message });
+    c.send("Start", { module: wasm, join, host, ws, detour, synthetic });
+    c.unload = () => c.send("Close");
+    addEventListener("pagehide", c.unload);
+    return c;
+  }
+
+  send(name, fields = {}, move = []) { this.worker?.postMessage([name, fields], move); }
+  wish(wish) { this.send("Wish", { wish }); }
+
+  heard(name, fields) {
+    if (name === "State") for (const answer of this.waiting.splice(0)) answer(fields);
+    if (name === "Dark") this.dark(fields.source);
+    if (name === "Ended") this.closeSound();
+    if (name === "Closed") this.end();
+    this.onEvent(name, fields);
+  }
+
+  // `null` when the call is over.
+  state() {
+    if (!this.worker) return Promise.resolve(null);
+    return new Promise((answer) => { this.waiting.push(answer); this.send("State"); });
+  }
+
+  // ---- sound ----
+
+  // Opens microphone and loudspeaker, or other ones. `microphone: null` only listens.
+  async openSound(settings = {}) {
+    clearTimeout(this.retry);
+    this.settings = settings;
+    await this.closeSound();
+    const { microphone = {}, speaker = "" } = settings;
+    const wanted = { device: "", echo_cancellation: true, noise_suppression: false, gain_control: true, ...microphone };
+    const constraints = microphone && this.asks.constraints("microphone", wanted);
+    const sound = (this.sound = new Sound((name, port) => this.send(name, { port }, [port]), (why) => this.lost(why)));
+    try {
+      const { heard } = await sound.open({ constraints, speaker });
+      if (heard) this.onEvent("Trouble", { what: "microphone", why: heard });
+      if (this.shared.Live && this.sound === sound) sound.live(this.shared.Live);
+      this.delays = setInterval(() => this.wish({ SpeakerDelay: { us: sound.delay() } }), 1000);
+    } catch (e) {
+      if (this.sound === sound) this.lost(e.message);
+    }
+  }
+
+  // The device that was chosen may be gone, so the one the system prefers comes next.
+  lost(why) {
+    this.onEvent("Trouble", { what: "sound", why });
+    if (!this.settings || !this.worker) return;
+    const { microphone } = this.settings;
+    const next = { microphone: microphone === null ? null : { ...microphone, device: "" }, speaker: "" };
+    clearTimeout(this.retry);
+    this.retry = setTimeout(() => { if (this.worker) this.openSound(next); }, RETRY_SOUND);
+  }
+
+  async closeSound() {
+    clearInterval(this.delays);
+    const sound = this.sound;
+    this.sound = null;
+    await sound?.close();
+  }
+
+  // ---- pictures ----
+
+  async shareCamera({ device = "", width = 1280, height = 720, fps = 30 } = {}) {
+    const stream = await navigator.mediaDevices.getUserMedia(this.asks.constraints("camera", { device, width, height, fps }));
+    this.share("Camera", stream, fps);
+  }
+
+  async shareScreen({ width = 1920, height = 1080, fps = 30, sound = true } = {}) {
+    const stream = await navigator.mediaDevices.getDisplayMedia(this.asks.constraints("screen", { width, height, fps, sound }));
+    this.share("Live", stream, fps);
+    this.sound?.live(stream);
+  }
+
+  share(source, stream, fps) {
+    if (!this.worker) return void stream.getTracks().forEach((t) => t.stop());
+    this.dark(source);
+    this.shared[source] = stream;
+    const track = stream.getVideoTracks()[0];
+    const { width, height } = track.getSettings();
+    // The person can also stop it in the browser's own bar.
+    track.onended = () => this.stopSharing(source);
+    if ("MediaStreamTrackProcessor" in window) {
+      const { readable } = new MediaStreamTrackProcessor({ track });
+      this.send("Pictures", { source, stream: readable }, [readable]);
+    } else {
+      try {
+        const copy = track.clone();
+        this.send("Pictures", { source, track: copy }, [copy]);
+      } catch {
+        this.send("Pictures", { source });
+        this.read(source, track);
+      }
+    }
+    this.wish({ Share: { source, width, height, fps, sound: source === "Live" && stream.getAudioTracks().length > 0 } });
+  }
+
+  // Firefox has no MediaStreamTrackProcessor: a video element shows the track, and each picture is copied.
+  async read(source, track) {
+    const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, srcObject: new MediaStream([track]) });
+    await video.play();
+    const next = () => {
+      if (track.readyState !== "live" || !this.worker) return void (video.srcObject = null);
+      const frame = new VideoFrame(video);
+      this.send("Frame", { source, frame }, [frame]);
+      video.requestVideoFrameCallback(next);
+    };
+    video.requestVideoFrameCallback(next);
+  }
+
+  // Pictures out of numbers instead of a device; only for a call with `synthetic`.
+  pretend(source, { width, height, fps }) {
+    this.send("Pictures", { source });
+    this.wish({ Share: { source, width, height, fps, sound: false } });
+  }
+
+  stopSharing(source) {
+    this.wish({ Share: { source, width: 0, height: 0, fps: 0, sound: false } });
+    this.dark(source);
+  }
+
+  dark(source) {
+    for (const t of this.shared[source]?.getTracks() ?? []) { t.onended = null; t.stop(); }
+    delete this.shared[source];
+  }
+
+  // Shows a picture of somebody in `canvas`, in the size "Small" or "Large"; "Off" ends it. A canvas
+  // belongs to one tile for good.
+  show(seat, source, size, canvas) {
+    this.wish({ Show: { seat, source, size } });
+    if (canvas) { const c = canvas.transferControlToOffscreen(); this.send("Canvas", { seat, source, canvas: c }, [c]); }
+  }
+
+  // ---- the rest ----
+
+  set({ muted, deafened }) { this.wish({ Set: { muted, deafened } }); }
+  volume(user, gain) { this.wish({ Volume: { user, gain } }); }
+  gate(mode) { this.wish({ Gate: { mode } }); }
+  async filter(on) {
+    if (on && !this.weighed) {
+      this.weighed = true;
+      const bytes = await fetch(new URL("./noise.weights", import.meta.url)).then((r) => r.arrayBuffer());
+      this.send("Weights", { bytes }, [bytes]);
+    }
+    this.wish({ Filter: { on } });
+  }
+
+  async leave() {
+    await this.closeSound();
+    this.send("Close");
+    await this.closed;
+  }
+
+  end() {
+    removeEventListener("pagehide", this.unload);
+    clearTimeout(this.retry);
+    this.closeSound();
+    this.dark("Camera");
+    this.dark("Live");
+    this.worker?.terminate();
+    this.worker = null;
+    for (const answer of this.waiting.splice(0)) answer(null);
+    this.finished();
+  }
+}

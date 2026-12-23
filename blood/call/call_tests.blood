@@ -1,0 +1,377 @@
+namespace call
+
+const SMS: i64 = 1_000
+
+/// Sends pictures at the rate of `u` over a line that carries `bits` a second, for `seconds`.
+/// Answers the rate at the end and the longest wait in the second half.
+fn drive(mut u: Uplink, bits: u64, seconds: i64, jitter: u64, mut rng: std.rand.Rng) -> (u64, i64) {
+    let seq: u32 = 1
+    let free: i64 = 0
+    let air: Vec<(i64, u32)> = []
+    let worst: i64 = 0
+    let now: i64 = 0
+    for tick in 0..seconds * 200 {
+        now = tick * 5 * SMS
+        while !air.is_empty() && air[0].0 <= now {
+            u.reported(.Camera, air[0].1, now)
+            let _ = try air.remove(0)
+        }
+        if tick % 6 == 0 && !u.is_behind(now) {
+            let bytes = u.rate() / 8 / 33
+            free = std.num.max(free, now) + (bytes * 8_000_000 / bits).to_i64()
+            air.push((free + 40 * SMS + rng.below(jitter * 1_000 + 1).to_i64(), seq))
+            u.sends(.Camera, seq, bytes, now)
+            if tick > seconds * 100 { worst = std.num.max(worst, free - now) }
+            seq += 1
+        }
+        u.look(4_000_000, now)
+    }
+    (u.rate(), worst)
+}
+
+test "the rate finds what a line carries, without a long queue" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let bits = 300_000 + rng.below(2_500_000)
+    let u = Uplink.new()
+    let (rate, wait) = drive(mut u, bits, 30, 10, mut rng)
+    assert rate * 100 >= bits * 55 && rate * 100 <= bits * 125
+    assert wait < 900 * SMS
+}
+
+test "a fast line gets the most within ten seconds" {
+    let u = Uplink.new()
+    let rng = std.rand.seeded(1)
+    let (rate, _) = drive(mut u, 50_000_000, 10, 0, mut rng)
+    assert rate == 4_000_000
+}
+
+priv const CAM: media.wire.Offer = media.wire.Offer { width: 1280, height: 720 }
+priv const SCREEN: media.wire.Offer = media.wire.Offer { width: 1920, height: 1080, sound: true }
+
+test "a small rate leaves the large size out for the small one, and it comes back only with a margin" {
+    let camera = Option.Some(Sharing { offer: CAM, fps: 30, large: true })
+    let plenty = divide(3_000_000, camera, .None, [])
+    assert plenty.len() == 1 && plenty[0].0 == .Camera && plenty[0].1.width == 1280 && plenty[0].1.bits > 2_500_000
+    let poor = divide(200_000, camera, .None, [.Camera])
+    assert poor.len() == 1 && poor[0].0 == .CameraSmall && poor[0].1.height == 270 && poor[0].1.bits == 200_000
+    assert divide(280_000, camera, .None, [.Camera])[0].0 == .Camera
+    assert divide(280_000, camera, .None, [.CameraSmall])[0].0 == .CameraSmall
+    assert divide(400_000, camera, .None, [.CameraSmall])[0].0 == .Camera
+}
+
+test "pictures that nobody looks at get nothing, and the parts never exceed the rate" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    assert divide(1_000_000, .Some(Sharing { offer: CAM, fps: 30 }), .None, []).is_empty()
+    for _ in 0u64..50 {
+        let rate = 150_000 + rng.below(20_000_000)
+        let camera = Option.Some(Sharing { offer: CAM, fps: 30, small: rng.below(2) == 0, large: rng.below(2) == 0 })
+        let live = Option.Some(Sharing { offer: SCREEN, fps: 60, small: rng.below(2) == 0, large: true })
+        let sum: u64 = 0
+        for p in divide(rate, camera, live, []) { sum += p.1.bits.to_u64() }
+        assert sum <= rate + 60_000
+        assert sum * 10 >= std.num.min(rate, 8_000_000) * 9
+    }
+}
+
+fn shot(slot: media.wire.Slot, seq: u32, key: bool, taken: i64) -> (media.wire.Header, std.bytes.Bytes) {
+    let h = media.wire.Header { kind: .Picture, flags: if key { media.wire.FLAG_KEY } else { 0 }, track: media.wire.Track { seat: 2, slot }, seq, time_us: taken.to_u64() }
+    (h, media.wire.write_picture(h, .H264, 0, [1]))
+}
+
+fn shown(out: Vec<Do>) -> Vec<(u64, bool, i64)> {
+    let all: Vec<(u64, bool, i64)> = []
+    for d in out { if d is .Decode { time_us, fresh, show_at: .Some(show_at), .. } { all.push((time_us, fresh, show_at)) } }
+    all
+}
+
+test "pictures that overtake each other are decoded in order, from a key frame on" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let t = Tile.new(2, .Camera, .Large)
+    let out: Vec<Do> = []
+    // Each up to three places late.
+    let order: Vec<(u64, u32)> = [((i.to_u64() + rng.below(4)) * 100 + i.to_u64(), i) for i in 1u32..=60]
+    order.sort()
+    for (_, n) in order {
+        let taken = n.to_i64() * 33 * SMS
+        let (h, b) = shot(.Camera, n, n == 1 || n == 30, taken)
+        t.put(h, move b, .None, taken + 50 * SMS, mut out)
+    }
+    let all = shown(out)
+    for i in 1..all.len() { assert all[i].0 > all[i - 1].0 }
+    assert all[all.len() - 1].0 == 60 * 33_000
+    // A key frame that arrives early takes the place of the few before it.
+    assert all.len() >= 54
+}
+
+test "the other size takes over at its key frame, and the old one never comes back over it" {
+    let t = Tile.new(2, .Camera, .Large)
+    let out: Vec<Do> = []
+    let steps: [(media.wire.Slot, u32, bool, i64); 6] = [(.Camera, 1, true, 10), (.CameraSmall, 4, false, 20), (.CameraSmall, 5, true, 30), (.Camera, 2, false, 20), (.Camera, 3, false, 40), (.CameraSmall, 6, false, 50)]
+    for s in steps {
+        let (h, b) = shot(s.0, s.1, s.2, s.3 * SMS)
+        t.put(h, move b, .None, 100 * SMS, mut out)
+    }
+    assert [(x.0, x.1) for x in shown(out)] == [(10_000, true), (30_000, true), (50_000, false)]
+}
+
+test "a size whose key frame is late takes over, and the screen does not go back" {
+    let t = Tile.new(2, .Camera, .Large)
+    let out: Vec<Do> = []
+    let steps: [(media.wire.Slot, u32, bool, i64); 5] = [(.CameraSmall, 1, true, 10), (.CameraSmall, 2, false, 43), (.Camera, 1, true, 43), (.Camera, 2, false, 76), (.Camera, 3, false, 109)]
+    for s in steps {
+        let (h, b) = shot(s.0, s.1, s.2, s.3 * SMS)
+        t.put(h, move b, .None, 120 * SMS, mut out)
+    }
+    assert out.len() == 5
+    assert out[2] is .Decode { fresh: true, key: true, show_at: .None, .. }
+    assert [(x.0, x.1) for x in shown(out)] == [(10_000, true), (43_000, false), (76_000, false), (109_000, false)]
+}
+
+test "pictures of a size whose key frame never came lead to a new key frame" {
+    let t = Tile.new(2, .Camera, .Large)
+    let out: Vec<Do> = []
+    // The small key frame is from before the large one, so it must not take over again.
+    let steps: [(media.wire.Slot, u32, bool, i64); 4] = [(.Camera, 1, true, 100), (.CameraSmall, 1, true, 50), (.CameraSmall, 2, false, 133), (.CameraSmall, 3, false, 166)]
+    for s in steps {
+        let (h, b) = shot(s.0, s.1, s.2, s.3 * SMS)
+        t.put(h, move b, .None, 1_000 * SMS, mut out)
+    }
+    assert shown(out).len() == 1
+    assert t.look(1_400 * SMS) is .None
+    assert t.look(1_600 * SMS) is .Some(ask) && ask.kind == .KeyWanted && ask.track.slot == .CameraSmall
+}
+
+test "a picture waits for the voice that belongs to it" {
+    let t = Tile.new(2, .Camera, .Large)
+    let out: Vec<Do> = []
+    let (h, b) = shot(.Camera, 1, true, 1_000 * SMS)
+    t.put(h, move b, .Some(120 * SMS), 1_050 * SMS, mut out)
+    let (h2, b2) = shot(.Camera, 2, false, 1_033 * SMS)
+    t.put(h2, move b2, .None, 1_083 * SMS, mut out)
+    assert shown(out) == [(1_000_000, true, 1_120 * SMS), (1_033_000, false, 1_083 * SMS)]
+}
+
+test "a picture that is missing for half a second is replaced by a key frame" {
+    let t = Tile.new(2, .Camera, .Large)
+    let out: Vec<Do> = []
+    for n in [1u32, 3] {
+        let (h, b) = shot(.Camera, n, n == 1, n.to_i64() * 33 * SMS)
+        t.put(h, move b, .None, 1_000 * SMS, mut out)
+    }
+    assert t.look(1_400 * SMS) is .None
+    assert t.look(1_600 * SMS) is .Some(ask) && ask.kind == .KeyWanted && ask.track == media.wire.Track { seat: 2, slot: .Camera }
+    assert t.look(1_700 * SMS) is .None
+}
+
+// ---- the whole engine against a server made of a few lines ----
+
+fn say(m: media.wire.ToClient, seq: u32) -> std.bytes.Bytes { media.wire.write_control(seq, m) }
+
+fn uttered(todo: Vec<Do>) -> Vec<media.wire.ToServer> {
+    let all: Vec<media.wire.ToServer> = []
+    for d in todo { if d is .Send { object, .. } && media.wire.read_control<media.wire.ToServer>(object.view_of()) is .Some(m) { all.push(m.clone()) } }
+    all
+}
+
+fn sounds(todo: Vec<Do>) -> Vec<media.wire.Header> {
+    let all: Vec<media.wire.Header> = []
+    for d in todo { if d is .Send { object, .. } && media.wire.Header.read(object.view_of()) is .Some(h) && h.kind == .Sound { all.push(h) } }
+    all
+}
+
+fn told(todo: Vec<Do>) -> Vec<Event> {
+    let all: Vec<Event> = []
+    for d in todo { if d is .Tell(e) { all.push(e) } }
+    all
+}
+
+fn person(seat: u16) -> media.wire.Person { media.wire.Person { seat, user: model.Id<model.User> { n: seat.to_i64() } } }
+
+/// An engine with seat 1, next to seat 2.
+fn joined(rights: model.Call.Rights) -> Engine needs { opus.Native } fails { opus.Error } {
+    let e = Engine.open("ticket", 0)?
+    errdefer e.close()
+    e.up(.Main)
+    e.up(.Sound)
+    e.receive(.Main, say(.Welcome { seat: 1, rights, people: [person(2)] }, 0), 0)?
+    e
+}
+
+/// 10 ms of a tone.
+fn tone(n: u64, level: f32) -> Vec<f32> { [level * std.f64.sin(2.0 * std.f64.PI * 300.0 * (n * 480 + i).to_f64() / 48_000.0).to_f32() for i in 0u64..480] }
+
+test "a client says who it is on both connections, and everything it wants after it has a seat" {
+    provide { opus.Native } {
+        let e = Engine.open("ticket", 0)?
+        defer e.close()
+        e.share(.Camera, .Some(CAM), 30)
+        e.set(true, false)
+        assert uttered(e.take()) == []
+        e.up(.Main)
+        e.up(.Sound)
+        let hello = media.wire.ToServer.Hello { version: media.wire.VERSION, ticket: "ticket", lane: .Main }
+        assert uttered(e.take()) == [hello, .Hello { version: media.wire.VERSION, ticket: "ticket", lane: .Sound }]
+        e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [person(2)] }, 0), 0)?
+        let todo = e.take()
+        assert uttered(todo) == [.Set { muted: true, deafened: false }, .Share { source: .Camera, offer: .Some(CAM) }]
+        assert told(todo) == [.Joined { seat: 1 }, .Changed { seat: 2 }]
+        assert e.people().len() == 1
+    }
+}
+
+test "a voice is sent with its level, ends with three marks, and is silent while muted or not allowed" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let _ = e.take()
+        let n: u64 = 0
+        for _ in 0u64..100 {
+            let pcm = tone(n, 0.3)
+            n += 1
+            e.mic(mut pcm, n.to_i64() * 10 * SMS)?
+        }
+        let talk = sounds(e.take())
+        assert talk.len() >= 45 && talk[talk.len() - 1].has(media.wire.FLAG_LOUD)
+        for i in 1..talk.len() { assert talk[i].time_us - talk[i - 1].time_us == 20_000 && talk[i].seq == talk[i - 1].seq + 1 }
+        e.set(true, false)
+        for _ in 0u64..100 {
+            let pcm = tone(n, 0.3)
+            n += 1
+            e.mic(mut pcm, n.to_i64() * 10 * SMS)?
+        }
+        let rest = sounds(e.take())
+        assert rest.len() == 3 && rest.all { h => h.has(media.wire.FLAG_END) && h.time_us == talk[talk.len() - 1].time_us + 20_000 }
+        e.set(false, false)
+        e.receive(.Main, say(.Rights(model.Call.Rights { speak: false }), 1), n.to_i64() * 10 * SMS)?
+        for _ in 0u64..50 {
+            let pcm = tone(n, 0.3)
+            n += 1
+            e.mic(mut pcm, n.to_i64() * 10 * SMS)?
+        }
+        assert sounds(e.take()) == []
+    }
+}
+
+test "after a standstill the voice goes on at its own time, without the sound that waited" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let stamps: Vec<u64> = []
+        for n in 0u64..500 {
+            // For two seconds nothing runs; then all the blocks come at once.
+            let wall = n.to_i64() * 10 * SMS + 10 * SMS
+            let now = if n >= 100 && n < 300 { 3_010 * SMS } else { wall }
+            let pcm = tone(n, 0.3)
+            e.mic(mut pcm, now)?
+            for h in sounds(e.take()) {
+                assert h.time_us.to_i64() <= now + 100 * SMS
+                stamps.push(h.time_us)
+            }
+        }
+        for i in 1..stamps.len() { assert stamps[i] >= stamps[i - 1] + 15_000 }
+        // One second before it, two after it, and a tenth of what waited.
+        assert stamps.len() > 145 && stamps.len() < 160
+    }
+}
+
+test "a standstill here does not make the voices of the others late afterwards" {
+    provide { opus.Native } {
+        let sender = Sender.open(1)?
+        defer sender.close()
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let out = Vec.filled(2 * dsp.BLOCK, 0.0f32)
+        let waiting: Vec<std.bytes.Bytes> = []
+        let track = media.wire.Track { seat: 2, slot: .Voice }
+        for n in 0u64..600 {
+            let now = n.to_i64() * 10 * SMS + 10 * SMS
+            if sender.take(tone(n, 0.3), true, track, true, false, now)? is .Some(o) { waiting.push(o.clone()) }
+            if n >= 200 && n < 300 { continue }
+            for o in std.mem.take(mut waiting) { e.receive(.Sound, o.clone(), now)? }
+            e.on_time(now)
+            e.play(mut out, now)
+            let _ = e.take()
+        }
+        assert (e.sound_way(2, .Voice) ?? 0) < 60 * SMS
+        assert (e.sound_way(2, .Voice) ?? 0) > 0
+    }
+}
+
+test "a broken connection is opened again, later each time, and the seat's wishes are said again" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.show(2, .Camera, .Small)
+        let _ = e.take()
+        e.down(.Main, 0)
+        assert told(e.take()) == [.Broken]
+        let opened: Vec<i64> = []
+        for t in 1i64..200 {
+            e.on_time(t * 50 * SMS)
+            for d in e.take() {
+                if d is .Connect { lane } && lane == .Main {
+                    opened.push(t * 50)
+                    e.down(.Main, t * 50 * SMS)
+                }
+            }
+        }
+        assert opened == [200, 600, 1_400, 3_000, 6_200]
+        e.up(.Main)
+        e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [media.wire.Person { seat: 2, user: person(2).user, camera: .Some(CAM) }] }, 0), 9_000 * SMS)?
+        assert uttered(e.take()).contains(.Want { seat: 2, source: .Camera, size: .Small })
+    }
+}
+
+test "an encoder runs only while somebody looks, starts with a key frame, and stops with the right" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.share(.Live, .Some(SCREEN), 60)
+        assert !e.wants_picture(.Live, 0)
+        let _ = e.take()
+        e.receive(.Main, say(.Send { source: .Live, small: false, large: true }, 1), 0)?
+        let started = e.take()
+        assert started.len() == 1 && started[0] is .Code { slot, coding } && slot == .Live && coding.bits == 800_000 && coding.fps == 60
+        e.picture(.Live, .H264, false, 0, [1], 0)
+        assert e.take()[0] is .Key { .. }
+        e.picture(.Live, .H264, true, 0, [1], 0)
+        assert e.take()[0] is .Send { sure, .. } && sure
+        e.receive(.Main, say(.Rights(model.Call.Rights { live: false }), 2), 0)?
+        assert e.take()[0] is .Stop { slot } && slot == .Live
+        assert !e.wants_picture(.Live, 0)
+    }
+}
+
+test "the end of a call stops everything, and says why" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let _ = e.take()
+        e.receive(.Main, say(.Bye { why: .Removed }, 1), 0)?
+        assert told(e.take()) == [.Ended { why: .Removed }]
+        let pcm = tone(0, 0.3)
+        e.mic(mut pcm, 20 * SMS)?
+        e.on_time(1_000 * SMS)
+        assert e.take().is_empty() && e.next_deadline() == std.i64.MAX
+    }
+}
+
+test "damaged objects from the network change nothing" (seed: u64) {
+    provide { opus.Native } {
+        let rng = std.rand.seeded(seed)
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.show(2, .Camera, .Large)
+        let out = Vec.filled(2 * dsp.BLOCK, 0.0f32)
+        for i in 0i64..300 {
+            let b = std.bytes.Bytes.new()
+            media.wire.Header { kind: if rng.below(2) == 0 { .Sound } else { .Picture }, flags: rng.below(8).to_u8(), track: media.wire.Track { seat: 2, slot: if rng.below(2) == 0 { .Voice } else { .Camera } }, seq: rng.below(40).to_u32(), time_us: rng.below(1_000_000_000) }.write(mut b)
+            for _ in 0..rng.below(60) { b.push_byte(rng.below(256).to_u8()) }
+            e.receive(.Main, move b, i * 10 * SMS)?
+            e.play(mut out, i * 10 * SMS)
+            e.on_time(i * 10 * SMS)
+        }
+        assert out.all { x => x >= -1.0 && x <= 1.0 }
+        assert e.seat() == 1
+    }
+}

@@ -1,0 +1,98 @@
+namespace dsp
+
+test "25 loud speakers never go above the ceiling" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let m = Mixer.new()
+    let was = Vec.filled(25, Volume {})
+    let pcm = Vec.filled(BLOCK, 0.0f32)
+    let out = Vec.filled(2 * BLOCK, 0.0f32)
+    let top: f32 = 0.0
+    for _ in 0u64..50 {
+        for s in 0u64..25 {
+            // Now and then someone is far louder than the rest.
+            let level: f32 = if rng.below(5) == 0 { 1.0 } else { 0.02 }
+            for i in 0..BLOCK { pcm[i] = level * (2.0 * rng.unit_f32() - 1.0) }
+            let now = Volume { left: 2.0 * rng.unit_f32(), right: 2.0 * rng.unit_f32() }
+            m.add(pcm, was[s], now)
+            was[s] = now
+        }
+        m.finish(mut out)
+        for x in out { top = std.f32.max(top, x.abs()) }
+    }
+    assert top <= CEILING + 1e-6
+    assert top > 0.5
+}
+
+test "what fits is the plain sum, 5 ms late, and each side has its own volume" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let m = Mixer.new()
+    let v = Volume { left: 1.0, right: 0.25 }
+    let out = Vec.filled(2 * BLOCK, 0.0f32)
+    let sent: Vec<f32> = Vec.filled(AHEAD, 0.0)
+    let got: Vec<f32> = []
+    for _ in 0u64..10 {
+        let sum = Vec.filled(BLOCK, 0.0f32)
+        for _ in 0u64..4 {
+            let pcm: Vec<f32> = [0.2 * (2.0 * rng.unit_f32() - 1.0) for _ in 0..BLOCK]
+            m.add(pcm, v, v)
+            for i in 0..BLOCK { sum[i] = sum[i] + pcm[i] }
+        }
+        m.finish(mut out)
+        for x in out { got.push(x) }
+        for x in sum { sent.push(x) }
+    }
+    for i in 0..got.len() / 2 {
+        assert (got[2 * i] - sent[i]).abs() < 1e-6
+        assert (got[2 * i + 1] - 0.25 * sent[i]).abs() < 1e-6
+    }
+}
+
+test "sound with two channels keeps its sides" {
+    let m = Mixer.new()
+    let pcm: Vec<f32> = [if i % 2 == 0 { 0.5 } else { -0.25 } for i in 0..2 * BLOCK]
+    let out = Vec.filled(2 * BLOCK, 0.0f32)
+    let v = Volume.even(0.5)
+    for _ in 0u64..2 {
+        m.add_stereo(pcm, v, v)
+        m.finish(mut out)
+    }
+    for i in 0..BLOCK { assert out[2 * i] == 0.25 && out[2 * i + 1] == -0.125 }
+}
+
+test "turning a speaker down makes no click" {
+    let m = Mixer.new()
+    let pcm = Vec.filled(BLOCK, 0.5f32)
+    let out = Vec.filled(2 * BLOCK, 0.0f32)
+    let last: f32 = 0.0
+    let step: f32 = 0.0
+    let was = Volume {}
+    for n in 0u64..8 {
+        let now = Volume.even(if n < 4 { 1.0 } else { 0.0 })
+        m.add(pcm, was, now)
+        was = now
+        m.finish(mut out)
+        for i in 0..BLOCK {
+            step = std.f32.max(step, (out[2 * i] - last).abs())
+            last = out[2 * i]
+        }
+    }
+    assert last == 0.0
+    assert step < 0.0011
+}
+
+test "the gain is down before a loud speaker sets in" {
+    let m = Mixer.new()
+    let one = Volume.even(1.0)
+    let out = Vec.filled(2 * BLOCK, 0.0f32)
+    let heard: Vec<f32> = []
+    for n in 0u64..6 {
+        m.add(Vec.filled(BLOCK, 0.4f32), if n == 0 { Volume {} } else { one }, one)
+        // From one sample to the next, at full volume all the time.
+        m.add(Vec.filled(BLOCK, if n < 4 { 0.0f32 } else { 1.6 }), one, one)
+        m.finish(mut out)
+        for i in 0..BLOCK { heard.push(out[2 * i]) }
+    }
+    let sets_in = 4 * BLOCK + AHEAD
+    assert heard[sets_in - 1] < 0.21 && heard[sets_in] > 0.9
+    for i in AHEAD + BLOCK..sets_in { assert (heard[i] - heard[i - 1]).abs() < 0.002 }
+}

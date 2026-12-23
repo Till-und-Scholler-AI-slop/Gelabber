@@ -1,0 +1,155 @@
+/// The functions that `media/web/js/engine.js` calls. A call is a handle; times are microseconds as
+/// `f64`, because scripts have no other number that is fast and large enough. After each function
+/// that answers `u32`, that many bytes of records wait for `call_records`.
+namespace media.wasm
+
+priv const LANES: [media.wire.Lane; 2] = [.Main, .Sound]
+priv const SLOTS: [media.wire.Slot; 6] = [.Voice, .Camera, .CameraSmall, .Live, .LiveSmall, .LiveSound]
+priv const CODECS: [media.wire.Codec; 5] = [.H264, .Vp8, .Vp9, .Av1, .Hevc]
+priv const SOURCES: [media.wire.Source; 2] = [.Camera, .Live]
+
+priv fn waiting(h: u64, move b: media.web.Bridge) -> u32 {
+    let n = b.records().len().to_u32()
+    std.hot.box_put<media.web.Bridge>(h, move b)
+    n
+}
+
+/// A new call, or 0.
+@export("call_open")
+pub fn open(ticket: [u8], now: f64) -> u64 {
+    provide { opus.Native } {
+        let .Ok(b) = (try media.web.Bridge.open(std.text.from_utf8_lossy(ticket), now.to_i64())) else { return 0 }
+        match move std.hot.try_box_new<media.web.Bridge>(move b) {
+            .Ok(h) => h
+            .Err(back) => {
+                back.close()
+                0
+            }
+        }
+    }
+}
+
+@export("call_close")
+pub fn close(h: u64) {
+    provide { opus.Native } { if std.hot.try_box_into_inner<media.web.Bridge>(h) is .Some(b) { b.close() } }
+}
+
+/// Copies the records and forgets them.
+@export("call_records")
+pub fn records(h: u64, mut out: [u8]) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    let n = copy(b.records(), mut out)
+    b.clear()
+    std.hot.box_put<media.web.Bridge>(h, move b)
+    n
+}
+
+@export("call_up")
+pub fn up(h: u64, lane: u32) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    b.up(LANES[lane.to_u64()])
+    waiting(h, move b)
+}
+
+@export("call_down")
+pub fn down(h: u64, lane: u32, now: f64) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    b.down(LANES[lane.to_u64()], now.to_i64())
+    waiting(h, move b)
+}
+
+@export("call_receive")
+pub fn receive(h: u64, lane: u32, object: [u8], now: f64) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    // Opus fails only without memory; the next packet tries again.
+    provide { opus.Native } { let _ = try b.receive(LANES[lane.to_u64()], object, now.to_i64()) }
+    waiting(h, move b)
+}
+
+@export("call_microphone")
+pub fn microphone(h: u64, mut pcm: [f32], now: f64) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    provide { opus.Native } { let _ = try b.microphone(mut pcm, now.to_i64()) }
+    waiting(h, move b)
+}
+
+@export("call_live_sound")
+pub fn live_sound(h: u64, pcm: [f32], now: f64) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    provide { opus.Native } { let _ = try b.live_sound(pcm, now.to_i64()) }
+    waiting(h, move b)
+}
+
+@export("call_play")
+pub fn play(h: u64, mut out: [f32], now: f64) {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return }
+    provide { opus.Native } { b.play(mut out, now.to_i64()) }
+    std.hot.box_put<media.web.Bridge>(h, move b)
+}
+
+@export("call_wants_picture")
+pub fn wants_picture(h: u64, slot: u32, now: f64) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    let yes = b.wants_picture(SLOTS[slot.to_u64()], now.to_i64())
+    std.hot.box_put<media.web.Bridge>(h, move b)
+    if yes { 1 } else { 0 }
+}
+
+@export("call_picture")
+pub fn picture(h: u64, slot: u32, codec: u32, key: u32, taken: f64, data: [u8], now: f64) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    b.picture(SLOTS[slot.to_u64()], CODECS[codec.to_u64()], key != 0, taken.to_i64(), data, now.to_i64())
+    waiting(h, move b)
+}
+
+@export("call_broke")
+pub fn broke(h: u64, seat: u32, source: u32, now: f64) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    b.broke(seat.to_u16(), SOURCES[source.to_u64()], now.to_i64())
+    waiting(h, move b)
+}
+
+@export("call_on_time")
+pub fn on_time(h: u64, now: f64) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    b.on_time(now.to_i64())
+    waiting(h, move b)
+}
+
+@export("call_weights")
+pub fn weights(h: u64, bytes: [u8]) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    let good = b.weights(bytes)
+    std.hot.box_put<media.web.Bridge>(h, move b)
+    if good { 1 } else { 0 }
+}
+
+@export("call_wish")
+pub fn wish(h: u64, json: [u8]) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    provide { opus.Native } { let _ = b.wish(std.text.from_utf8_lossy(json)) }
+    waiting(h, move b)
+}
+
+/// Copies `media.web.State` as JSON and answers its length, also when `out` is too small.
+@export("call_state")
+pub fn state(h: u64, mut out: [u8]) -> u32 {
+    let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    let s = b.state()
+    let _ = copy(std.bytes.of_str(s), mut out)
+    std.hot.box_put<media.web.Bridge>(h, move b)
+    s.len().to_u32()
+}
+
+/// What to ask a device for: `kind` 0 for a microphone, 1 for a camera, 2 for a screen. `wish` is
+/// the JSON of `media.web.Microphone`, `Camera` or `Screen`. Answers the length, 0 for nonsense.
+@export("call_constraints")
+pub fn constraints(kind: u32, wish: [u8], mut out: [u8]) -> u32 {
+    copy(std.bytes.of_str(media.web.constraints(kind, std.text.from_utf8_lossy(wish))), mut out)
+}
+
+priv fn copy(from: [u8], mut out: [u8]) -> u32 {
+    let n = std.num.min(from.len(), out.len())
+    let _ = std.slice.copy_bytes(mut out[0..n], from[0..n])
+    n.to_u32()
+}

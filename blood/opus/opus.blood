@@ -1,0 +1,156 @@
+/// Opus over the vendored libopus: 48 kHz float frames in, packets out, and back.
+///
+/// `Encoder` and `Decoder` are linear: `close` them exactly once.
+namespace opus
+
+pub const RATE: u32 = 48000
+/// Samples per channel in 20 ms.
+pub const FRAME: u64 = 960
+/// RFC 6716: no packet is longer.
+pub const MAX_PACKET: u64 = 1275
+
+priv const APPLICATION_VOIP: i32 = 2048
+priv const APPLICATION_AUDIO: i32 = 2049
+priv const SET_BITRATE: i32 = 4002
+priv const GET_BITRATE: i32 = 4003
+priv const SET_INBAND_FEC: i32 = 4012
+priv const SET_PACKET_LOSS_PERC: i32 = 4014
+priv const SET_DTX: i32 = 4016
+priv const SET_COMPLEXITY: i32 = 4010
+priv const GET_IN_DTX: i32 = 4049
+priv const RESET_STATE: i32 = 4028
+
+@derive(Copy, Eq, Show)
+pub enum Use {
+    Voice
+    Music
+}
+
+/// A libopus error code (`opus_defines.h`, always negative).
+@derive(Copy, Eq, Show)
+pub struct Error { pub code: i32 }
+
+@derive(Copy)
+pub struct Config {
+    pub channels: u32 = 1
+    pub application: Use = Use.Voice
+    pub bitrate: i32 = 32000
+    pub fec: bool = true
+    pub loss_percent: i32 = 10
+    pub dtx: bool = true
+    pub complexity: i32 = 9
+}
+
+pub shareable extern service Native {
+    priv fn encoder_create(rate: i32, channels: i32, application: i32, mut err: i32) -> Option<std.ffi.MutPtr<u8>> = "opus_encoder_create"
+    priv fn encoder_destroy(st: std.ffi.MutPtr<u8>) = "opus_encoder_destroy"
+    priv fn encoder_set(st: std.ffi.MutPtr<u8>, request: i32, ...value: i32) -> i32 = "opus_encoder_ctl"
+    priv fn encode_float(st: std.ffi.MutPtr<u8>, @ptr pcm: [f32], frame: i32, @ptr mut out: [u8], cap: i32) -> i32 = "opus_encode_float"
+    priv fn decoder_create(rate: i32, channels: i32, mut err: i32) -> Option<std.ffi.MutPtr<u8>> = "opus_decoder_create"
+    priv fn decoder_destroy(st: std.ffi.MutPtr<u8>) = "opus_decoder_destroy"
+    priv fn decode_float(st: std.ffi.MutPtr<u8>, @ptr data: Option<[u8]>, len: i32, @ptr mut pcm: [f32], frame: i32, fec: i32) -> i32 = "opus_decode_float"
+    priv fn packet_has_lbrr(@ptr data: [u8], len: i32) -> i32 = "opus_packet_has_lbrr"
+    priv fn packet_samples(@ptr data: [u8], len: i32, rate: i32) -> i32 = "opus_packet_get_nb_samples"
+    fn version() -> std.ffi.CStr = "opus_get_version_string"
+}
+
+pub linear struct Encoder {
+    priv ptr: std.ffi.MutPtr<u8>
+    priv channels: u64
+}
+
+pub linear struct Decoder {
+    priv ptr: std.ffi.MutPtr<u8>
+    priv channels: u64
+}
+
+priv fn checked(rc: i32) -> i32 fails { Error } {
+    if rc < 0 { fail Error { code: rc } }
+    rc
+}
+
+priv fn encoder_apply(ptr: std.ffi.MutPtr<u8>, c: Config) needs { Native } fails { Error } {
+    let _ = checked(Native.encoder_set(ptr, SET_BITRATE, c.bitrate))?
+    let _ = checked(Native.encoder_set(ptr, SET_COMPLEXITY, c.complexity))?
+    let _ = checked(Native.encoder_set(ptr, SET_INBAND_FEC, if c.fec { 1 } else { 0 }))?
+    let _ = checked(Native.encoder_set(ptr, SET_PACKET_LOSS_PERC, c.loss_percent))?
+    let _ = checked(Native.encoder_set(ptr, SET_DTX, if c.dtx { 1 } else { 0 }))?
+}
+
+pub fn Encoder.open(c: Config) -> Encoder needs { Native } fails { Error } {
+    let err: i32 = 0
+    let app = if c.application is .Voice { APPLICATION_VOIP } else { APPLICATION_AUDIO }
+    let made = Native.encoder_create(RATE.to_i32(), c.channels.to_i32(), app, mut err)
+    let .Some(ptr) = made else { fail Error { code: err } }
+    try { encoder_apply(ptr, c)? } catch {
+        Error { code } => {
+            Native.encoder_destroy(ptr)
+            fail Error { code }
+        }
+    }
+    Encoder { ptr, channels: c.channels.to_u64() }
+}
+
+pub fn Encoder.close(move e: Encoder) needs { Native } {
+    let Encoder { ptr, .. } = move e
+    Native.encoder_destroy(ptr)
+}
+
+/// Applies from the next frame on.
+pub fn Encoder.set_bitrate(mut e: Encoder, bits_per_second: i32) needs { Native } fails { Error } {
+    let _ = checked(Native.encoder_set(e.ptr, SET_BITRATE, bits_per_second))?
+}
+
+/// Expected loss in percent: how much of the bitrate goes into in-band FEC.
+pub fn Encoder.set_loss(mut e: Encoder, percent: i32) needs { Native } fails { Error } {
+    let _ = checked(Native.encoder_set(e.ptr, SET_PACKET_LOSS_PERC, percent))?
+}
+
+/// Encodes one interleaved frame into `out` and returns its length. A packet of 1 or 2 bytes means
+/// DTX: there is nothing to send.
+@budget(max_heap_allocs: 0)
+pub fn Encoder.encode(mut e: Encoder, pcm: [f32], mut out: [u8]) -> u64 needs { Native } fails { Error } {
+    let frame = pcm.len() / e.channels
+    let cap = std.num.min(out.len(), MAX_PACKET)
+    checked(Native.encode_float(e.ptr, pcm, frame.to_i32(), mut out, cap.to_i32()))?.to_u64()
+}
+
+pub fn Decoder.open(channels: u32) -> Decoder needs { Native } fails { Error } {
+    let err: i32 = 0
+    let .Some(ptr) = Native.decoder_create(RATE.to_i32(), channels.to_i32(), mut err) else { fail Error { code: err } }
+    Decoder { ptr, channels: channels.to_u64() }
+}
+
+pub fn Decoder.close(move d: Decoder) needs { Native } {
+    let Decoder { ptr, .. } = move d
+    Native.decoder_destroy(ptr)
+}
+
+/// Decodes `packet` into `pcm` (interleaved) and returns the samples per channel.
+@budget(max_heap_allocs: 0)
+pub fn Decoder.decode(mut d: Decoder, packet: [u8], mut pcm: [f32]) -> u64 needs { Native } fails { Error } {
+    let frame = pcm.len() / d.channels
+    checked(Native.decode_float(d.ptr, .Some(packet), packet.len().to_i32(), mut pcm, frame.to_i32(), 0))?.to_u64()
+}
+
+/// Rebuilds the frame before `next` from the low-rate copy inside `next`. Without such a copy
+/// libopus conceals.
+@budget(max_heap_allocs: 0)
+pub fn Decoder.recover(mut d: Decoder, next: [u8], mut pcm: [f32]) -> u64 needs { Native } fails { Error } {
+    let frame = pcm.len() / d.channels
+    checked(Native.decode_float(d.ptr, .Some(next), next.len().to_i32(), mut pcm, frame.to_i32(), 1))?.to_u64()
+}
+
+/// Fills `pcm` with concealment for a lost frame.
+@budget(max_heap_allocs: 0)
+pub fn Decoder.conceal(mut d: Decoder, mut pcm: [f32]) -> u64 needs { Native } fails { Error } {
+    let frame = pcm.len() / d.channels
+    checked(Native.decode_float(d.ptr, .None, 0, mut pcm, frame.to_i32(), 0))?.to_u64()
+}
+
+/// Whether `packet` carries the previous frame a second time.
+pub fn has_fec(packet: [u8]) -> bool needs { Native } {
+    Native.packet_has_lbrr(packet, packet.len().to_i32()) == 1
+}
+
+pub fn version() -> str needs { Native } { Native.version().to_str() ?? "" }

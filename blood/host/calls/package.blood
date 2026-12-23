@@ -1,0 +1,22 @@
+/// `calls`: the call engine as a program of its own, for measuring and for trying it in browsers
+/// before the main server has it.
+Package {
+    name: "calls"
+    entry: "calls.main"
+    caps: [.Net, .Clock, .Fs, .Env, .Stdio, .Random, .Scheduler]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "media.wire", caps: [.Clock] }
+        Dep { name: "media.host" }
+        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "media.edge", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler] }
+        Dep { name: "media.client", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "media.sim", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler] }
+        Dep { name: "call", allow_ffi: true, caps: [.Clock] }
+        Dep { name: "dsp" }
+        Dep { name: "opus", allow_ffi: true }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "h3", allow_ffi: true, caps: [.Net, .Clock] }
+    ]
+}

@@ -1,0 +1,110 @@
+/// What a person in a simulated call sees and hears, as numbers.
+namespace media.sim
+
+/// One picture source as a viewer got it.
+pub struct Watched {
+    pub seat: u16
+    pub source: media.wire.Source
+    /// From the camera to the screen, in microseconds.
+    pub ways: Vec<u32> = []
+    /// How much later the picture is than the sound that belongs to it.
+    pub behind_sound: Vec<i64> = []
+    pub last_step: u32 = 0
+    pub last_at: i64 = 0
+    /// Times without a new picture for more than half a second, and the longest.
+    pub freezes: u64 = 0
+    pub longest_us: i64 = 0
+    /// Pictures that came after a newer one. There may be none.
+    pub backwards: u64 = 0
+}
+
+/// One voice as a listener got it.
+pub struct Heard {
+    pub seat: u16
+    pub slot: media.wire.Slot
+    /// From the microphone to the loudspeaker, in microseconds.
+    pub ways: Vec<u32> = []
+    pub stats: Option<dsp.JitterStats> = .None
+}
+
+pub struct Measure {
+    pub sent_bytes: u64 = 0
+    pub got_bytes: u64 = 0
+    pub watched: Vec<Watched> = []
+    pub heard: Vec<Heard> = []
+    /// Nothing is counted before this time.
+    pub from_us: i64 = 0
+    priv ticks: u64 = 0
+}
+
+pub fn Measure.new() -> Measure { Measure {} }
+
+/// Starts to count anew.
+pub fn Measure.restart(mut m: Measure, now_ns: u64) {
+    m.sent_bytes = 0
+    m.got_bytes = 0
+    m.watched.clear()
+    m.heard.clear()
+    m.from_us = (now_ns / 1_000).to_i64()
+}
+
+/// What was seen of one source.
+pub fn Measure.seen(m: Measure, seat: u16, source: media.wire.Source) -> Option<Watched> {
+    for w in m.watched { if w.seat == seat && w.source == source { return .Some(w.clone()) } }
+    .None
+}
+
+/// Notes what `client` shows and hears now. Call it after every `tick`.
+pub fn Measure.take(mut m: Measure, client: media.client.Client, now_ns: u64) needs { media.host.World } {
+    let now = (now_ns / 1_000).to_i64()
+    for s in client.shown() {
+        if s.taken_us < m.from_us { continue }
+        let i = m.watched_at(s.seat, s.source)
+        let step = media.host.World.frame_step(s.frame)
+        if step < m.watched[i].last_step { m.watched[i].backwards += 1 }
+        m.watched[i].last_step = step
+        m.watched[i].ways.push((s.at_us - s.taken_us).to_u32())
+        let last = m.watched[i].last_at
+        if last > 0 {
+            if now - last > 500_000 { m.watched[i].freezes += 1 }
+            m.watched[i].longest_us = std.num.max(m.watched[i].longest_us, now - last)
+        }
+        m.watched[i].last_at = now
+        let slot: media.wire.Slot = if s.source is .Camera { .Voice } else { .LiveSound }
+        // The loudspeaker plays 20 ms after the engine mixes, and the mixer holds back another 5.
+        if client.engine.sound_way(s.seat, slot) is .Some(way) { m.watched[i].behind_sound.push(s.at_us - s.taken_us - way - 25_000) }
+    }
+    m.ticks += 1
+    if m.ticks % 10 != 0 { return }
+    for person in client.engine.people() {
+        for slot in [media.wire.Slot.Voice, .LiveSound] {
+            let .Some(stats) = client.engine.hearing(person.seat, slot) else { continue }
+            let i = m.heard_at(person.seat, slot)
+            m.heard[i].stats = .Some(stats)
+            if client.engine.sound_way(person.seat, slot) is .Some(way) { m.heard[i].ways.push(std.num.max(way + 25_000, 0).to_u32()) }
+        }
+    }
+}
+
+priv fn Measure.watched_at(mut m: Measure, seat: u16, source: media.wire.Source) -> u64 {
+    for i in 0..m.watched.len() { if m.watched[i].seat == seat && m.watched[i].source == source { return i } }
+    m.watched.push(Watched { seat, source })
+    m.watched.len() - 1
+}
+
+priv fn Measure.heard_at(mut m: Measure, seat: u16, slot: media.wire.Slot) -> u64 {
+    for i in 0..m.heard.len() { if m.heard[i].seat == seat && m.heard[i].slot == slot { return i } }
+    m.heard.push(Heard { seat, slot })
+    m.heard.len() - 1
+}
+
+/// The value below which `permille` of the samples lie, in milliseconds.
+pub fn ms_at(samples: [u32], permille: u64) -> u32 {
+    if samples.is_empty() { return 0 }
+    let s: Vec<u32> = [x for x in samples]
+    s.sort()
+    s[std.num.min(s.len() * permille / 1_000, s.len() - 1)] / 1_000
+}
+
+/// Samples of a voice that were made up, in thousandths.
+pub fn gaps(s: dsp.JitterStats) -> u64 { s.concealed * 1_000 / std.num.max(s.played + s.recovered + s.concealed, 1) }

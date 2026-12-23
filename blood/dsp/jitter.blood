@@ -1,0 +1,327 @@
+/// The adaptive delay between the network and the loudspeaker, for one speaker.
+///
+/// It holds no clock, no decoder and no thread: the caller hands packets to `put`, asks `poll` what
+/// to decode until the answer is `.Ready`, and takes 10 ms with `read`. A stamp is the time of a
+/// packet's first sample by the sender's clock, in samples. Lengths count frames: one sample of
+/// each channel.
+namespace dsp
+
+/// Samples of one packet: 20 ms.
+pub const PACKET: u64 = 960
+/// Samples `Jitter.read` hands out: 10 ms.
+pub const BLOCK: u64 = 480
+pub const MAX_BYTES: u64 = 1275
+priv const SLOTS: u64 = 64
+priv const BINS_MS: u64 = 5
+priv const BIN_COUNT: u64 = 80
+priv const MS: i64 = 48
+/// Seconds whose fastest packet still counts.
+priv const MEMORY: u64 = 10
+/// Packets in a row made up before the line counts as silent.
+priv const PATIENCE: u32 = 5
+/// Stamps follow the sender's clock and not its sample counter, so neighbours may be off by a
+/// little. Closer than half a packet is the same place.
+priv const NEAR: i64 = 480
+
+/// What the caller has to do next. Every step but `Ready` ends in one call of `Jitter.accept`.
+@derive(Copy, Eq, Show)
+pub enum Step {
+    /// `read` has its 10 ms.
+    Ready
+    /// Decode the packet in `slot`.
+    Decode(u64)
+    /// The packet before the one in `slot` is lost: decode its copy (Opus FEC).
+    Recover(u64)
+    /// Let the decoder make up 20 ms.
+    Conceal
+}
+
+@derive(Copy, Eq, Show)
+pub struct JitterStats {
+    pub played: u64
+    pub recovered: u64
+    pub concealed: u64
+    /// Packets that came after their time.
+    pub late: u64
+    pub doubled: u64
+    /// Samples taken out and put in to change the delay.
+    pub removed: u64
+    pub added: u64
+    /// Of the packet decoded last, against the fastest packet of the last seconds.
+    pub delay_ms: i64
+    pub target_ms: i64
+}
+
+@derive(Copy)
+priv struct Slot {
+    used: bool
+    seq: u64
+    stamp: i64
+    len: u64
+}
+
+@derive(Copy)
+priv enum Phase { Idle, Playing }
+
+pub struct Jitter {
+    priv slots: Vec<Slot>
+    priv bytes: Vec<u8>
+    priv phase: Phase
+    priv channels: u64
+    /// The stamp to play next.
+    priv next: i64
+    /// The sender said that its voice ends here.
+    priv ends: Option<i64>
+    priv missing: u32
+    /// The delay may not fall below this, so that the picture can keep up.
+    priv least_ms: i64
+    /// How often a packet came so many bins later than the fastest one; sums to about 1.
+    priv spread: Vec<f32>
+    priv seen: u64
+    priv trusts: bool
+    /// Arrival minus stamp of the fastest packet in each of the last seconds, in samples.
+    priv fastest: Vec<i64>
+    priv second: i64
+    priv loss: f32
+    priv queue: Vec<f32>
+    priv held: u64
+    priv work: Vec<f32>
+    priv adjust: bool
+    priv stats: JitterStats
+}
+
+pub fn Jitter.new(channels: u64) -> Jitter {
+    Jitter {
+        slots: Vec.filled(SLOTS, Slot { used: false, seq: 0, stamp: 0, len: 0 }), bytes: Vec.filled(SLOTS * MAX_BYTES, 0)
+        phase: .Idle, channels, next: 0, ends: .None, missing: 0, least_ms: 0
+        spread: Vec.filled(BIN_COUNT, 0.0), seen: 0, trusts: true, fastest: Vec.filled(MEMORY, std.i64.MAX), second: 0, loss: 0.0
+        queue: Vec.filled(4 * PACKET * channels, 0.0), held: 0, work: Vec.filled(2 * PACKET * channels, 0.0), adjust: false
+        stats: JitterStats { played: 0, recovered: 0, concealed: 0, late: 0, doubled: 0, removed: 0, added: 0, delay_ms: 0, target_ms: 40 }
+    }
+}
+
+pub fn Jitter.stats(j: Jitter) -> JitterStats { j.stats }
+
+/// The bytes of a packet that `poll` named.
+pub fn Jitter.packet(j: Jitter, slot: u64) -> [u8] from { j } { j.bytes[slot * MAX_BYTES..slot * MAX_BYTES + j.slots[slot].len] }
+
+priv fn samples(us: i64) -> i64 { us * MS / 1000 }
+
+priv fn Jitter.floor(j: Jitter) -> i64 {
+    let low = std.i64.MAX
+    for f in j.fastest { low = std.num.min(low, f) }
+    low
+}
+
+/// The delay stays at least `ms` from now on. 0 leaves it to the network.
+pub fn Jitter.wait_for_picture(mut j: Jitter, ms: i64) {
+    j.least_ms = ms
+    j.stats.target_ms = j.target()
+}
+
+/// The stamp of the first sample that the next `read` answers; `.None` in a pause.
+pub fn Jitter.sounding(j: Jitter) -> Option<i64> {
+    match j.phase { .Playing => .Some(j.next - j.held.to_i64()), .Idle => .None }
+}
+
+/// The sender's voice ends at `stamp`: nothing is missing after it.
+pub fn Jitter.put_end(mut j: Jitter, stamp: i64) { j.ends = .Some(stamp) }
+
+/// Whether the arrival of the next packets says anything about the network. It does not after this
+/// program stood still, when packets were here long before anybody looked.
+pub fn Jitter.trust(mut j: Jitter, on: bool) { j.trusts = on }
+
+/// A packet from the network: its number, its stamp, and the caller's clock.
+@budget(max_heap_allocs: 0)
+pub fn Jitter.put(mut j: Jitter, full: u64, time: i64, payload: [u8], now_us: i64) {
+    if payload.len() == 0 || payload.len() > MAX_BYTES { return }
+    if j.trusts || j.seen == 0 { j.learn(samples(now_us) - time, now_us / 1000000) }
+    let at = full % SLOTS
+    let s = j.slots[at]
+    if s.used && s.seq == full {
+        j.stats.doubled += 1
+        return
+    }
+    match j.phase {
+        .Playing => if time <= j.next - NEAR {
+            j.stats.late += 1
+            return
+        }
+        .Idle => {}
+    }
+    if s.used && s.seq > full { return }
+    for i in 0..payload.len() { j.bytes[at * MAX_BYTES + i] = payload[i] }
+    j.slots[at] = Slot { used: true, seq: full, stamp: time, len: payload.len() }
+}
+
+/// Takes one arrival into the picture of the network.
+priv fn Jitter.learn(mut j: Jitter, trip: i64, second: i64) {
+    if second != j.second || j.seen == 0 {
+        // Seconds without a packet leave their place empty.
+        let gone = if j.seen == 0 { MEMORY.to_i64() } else { std.num.clamp(second - j.second, 0, MEMORY.to_i64()) }
+        for k in 0..gone { j.fastest[std.i64.rem_floor(second - k, MEMORY.to_i64()).to_u64()] = std.i64.MAX }
+        j.second = second
+    }
+    let place = std.i64.rem_floor(second, MEMORY.to_i64()).to_u64()
+    j.fastest[place] = std.num.min(j.fastest[place], trip)
+    let bin = std.num.min(((trip - j.floor()) / MS).to_u64() / BINS_MS, BIN_COUNT - 1)
+    j.seen += 1
+    // The first packets count fully, later ones fade over about two seconds of talking.
+    let fresh = std.f32.max(0.01, 1.0 / j.seen.to_f32())
+    for b in 0..BIN_COUNT { j.spread[b] = j.spread[b] * (1.0 - fresh) }
+    j.spread[bin] = j.spread[bin] + fresh
+    j.stats.target_ms = j.target()
+}
+
+/// The delay that lets 98 of 100 packets arrive in time.
+priv fn Jitter.target(j: Jitter) -> i64 {
+    let sum: f32 = 0.0
+    let bin: u64 = 0
+    while bin < BIN_COUNT - 1 {
+        sum = sum + j.spread[bin]
+        if sum >= 0.98 { break }
+        bin += 1
+    }
+    // `read` takes half a packet, so a packet is decoded up to 10 ms before it sounds. On a line
+    // that loses packets, waiting for the next one is what makes its copy useful.
+    let base = ((bin + 1) * BINS_MS).to_i64() + 10
+    let copy: i64 = if j.loss > 0.02 { 20 } else { 0 }
+    std.num.max(std.num.max(if j.seen < 25 { 40 } else { 20 }, base + copy), j.least_ms)
+}
+
+/// Slot of the packet with this stamp.
+priv fn Jitter.slot_of(j: Jitter, stamp: i64) -> Option<u64> {
+    for i in 0..SLOTS {
+        let off = j.slots[i].stamp - stamp
+        if j.slots[i].used && off < NEAR && off > -NEAR { return .Some(i) }
+    }
+    .None
+}
+
+/// Slot of the oldest packet not yet played.
+priv fn Jitter.oldest(j: Jitter) -> Option<u64> {
+    let found: Option<u64> = .None
+    let low = std.i64.MAX
+    for i in 0..SLOTS {
+        if j.slots[i].used && j.slots[i].stamp < low {
+            low = j.slots[i].stamp
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+/// How much later than the fastest packet `stamp` would sound, in samples.
+priv fn Jitter.delay(j: Jitter, stamp: i64, now_us: i64) -> i64 { samples(now_us) - j.floor() - stamp + j.held.to_i64() }
+
+priv fn Jitter.take(mut j: Jitter, slot: u64) {
+    let s = j.slots[slot]
+    j.slots[slot].used = false
+    j.next = s.stamp + PACKET.to_i64()
+    j.missing = 0
+    j.adjust = true
+    j.stats.played += 1
+    j.loss = j.loss * 0.99
+}
+
+priv fn Jitter.lose(mut j: Jitter) {
+    j.next = j.next + PACKET.to_i64()
+    j.missing += 1
+    j.adjust = false
+    j.loss = j.loss * 0.99 + 0.01
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Jitter.poll(mut j: Jitter, now_us: i64) -> Step {
+    if j.held >= BLOCK { return .Ready }
+    let first = j.oldest()
+    let goal = j.stats.target_ms * MS
+    if j.phase is .Idle {
+        if first is .Some(slot) {
+            let s = j.slots[slot]
+            if j.delay(s.stamp, now_us) >= goal {
+                j.phase = .Playing
+                if j.ends is .Some(e) && e < s.stamp + NEAR { j.ends = .None }
+                j.stats.delay_ms = j.delay(s.stamp, now_us) / MS
+                j.take(slot)
+                return .Decode(slot)
+            }
+        }
+        j.hush()
+        return .Ready
+    }
+    let delay = j.delay(j.next, now_us)
+    j.stats.delay_ms = delay / MS
+    if j.slot_of(j.next) is .Some(slot) {
+        j.take(slot)
+        return .Decode(slot)
+    }
+    if j.ends is .Some(e) && e < j.next + NEAR {
+        // A pause is where the delay changes unheard.
+        j.phase = .Idle
+        return j.poll_idle()
+    }
+    if first is .Some(slot) {
+        let s = j.slots[slot]
+        if s.stamp < j.next + PACKET.to_i64() + NEAR {
+            j.lose()
+            j.missing = 0
+            j.stats.recovered += 1
+            return .Recover(slot)
+        }
+        if delay > goal + 500 * MS {
+            j.phase = .Idle
+            return j.poll_idle()
+        }
+        j.lose()
+        j.stats.concealed += 1
+        return .Conceal
+    }
+    if j.missing >= PATIENCE {
+        j.phase = .Idle
+        return j.poll_idle()
+    }
+    j.stats.concealed += 1
+    if delay >= goal { j.lose() } else {
+        // Too little delay: the packet may still come, and gets the time for it.
+        j.missing += 1
+        j.adjust = false
+    }
+    .Conceal
+}
+
+priv fn Jitter.poll_idle(mut j: Jitter) -> Step {
+    j.hush()
+    .Ready
+}
+
+/// 10 ms of silence.
+priv fn Jitter.hush(mut j: Jitter) {
+    for i in j.held * j.channels..BLOCK * j.channels { j.queue[i] = 0.0 }
+    j.held = std.num.max(j.held, BLOCK)
+}
+
+/// The 20 ms that belong to the step `poll` answered.
+@budget(max_heap_allocs: 0)
+pub fn Jitter.accept(mut j: Jitter, pcm: [f32]) requires pcm.len() == PACKET * j.channels {
+    let n = PACKET
+    let c = j.channels
+    let off = j.stats.delay_ms - j.stats.target_ms
+    if j.adjust && (off > 10 || off < -5) {
+        n = if off > 0 { shorten(pcm, c, off > 60, mut j.work) } else { lengthen(pcm, c, off < -40, mut j.work) }
+        if n < PACKET { j.stats.removed += PACKET - n } else { j.stats.added += n - PACKET }
+    } else {
+        for i in 0..PACKET * c { j.work[i] = pcm[i] }
+    }
+    for i in 0..n * c { j.queue[j.held * c + i] = j.work[i] }
+    j.held += n
+}
+
+/// The next 10 ms, after `poll` said `.Ready`.
+@budget(max_heap_allocs: 0)
+pub fn Jitter.read(mut j: Jitter, mut out: [f32]) requires out.len() == BLOCK * j.channels && j.held >= BLOCK {
+    let n = BLOCK * j.channels
+    for i in 0..n { out[i] = j.queue[i] }
+    j.held -= BLOCK
+    for i in 0..j.held * j.channels { j.queue[i] = j.queue[n + i] }
+}

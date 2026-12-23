@@ -1,0 +1,191 @@
+/// A call for a script: calls with numbers, bytes and JSON go in, and what the script has to do
+/// comes out as records in one block of bytes.
+namespace media.web
+
+/// What the script has to do, as JSON. The bytes of an object follow in the same record.
+@derive(Show, std.Json)
+pub enum Act {
+    Connect { lane: media.wire.Lane }
+    Disconnect { lane: media.wire.Lane }
+    Send { lane: media.wire.Lane, sure: bool, slot: media.wire.Slot, picture: bool }
+    Forget { slot: media.wire.Slot }
+    Code { slot: media.wire.Slot, width: u32, height: u32, fps: u32, bits: u32 }
+    Key { slot: media.wire.Slot }
+    Stop { slot: media.wire.Slot }
+    Decode { seat: u16, source: media.wire.Source, fresh: bool, codec: media.wire.Codec, key: bool, taken_us: u64, show_us: Option<i64> }
+    Blank { seat: u16, source: media.wire.Source }
+    Tell { event: call.Event }
+}
+
+/// What the person does, as JSON.
+@derive(std.Json)
+pub enum Wish {
+    Set { muted: bool, deafened: bool }
+    Volume { user: i64, gain: f32 }
+    Gate { mode: Gate }
+    Filter { on: bool }
+    /// No size ends it.
+    Share { source: media.wire.Source, width: u32, height: u32, fps: u32, sound: bool }
+    Show { seat: u16, source: media.wire.Source, size: media.wire.Size }
+    SpeakerDelay { us: i64 }
+    Leave
+}
+
+@derive(std.Json)
+pub enum Gate { Always, Automatic, Fixed { level: f32 } }
+
+/// How somebody's sound arrives, for people who look for a fault.
+@derive(std.Json)
+pub struct Hearing { pub seat: u16, pub slot: media.wire.Slot, pub level: f32, pub way_us: i64, pub played: u64, pub made_up: u64, pub copies: u64, pub waits_ms: i64 }
+
+@derive(std.Json)
+pub struct State {
+    pub seat: u16
+    pub rights: model.Call.Rights
+    pub people: Vec<media.wire.Person>
+    pub mic_level: f32
+    pub speaks: bool
+    pub bits: u64
+    pub hearing: Vec<Hearing>
+}
+
+pub linear struct Bridge { priv engine: call.Engine, priv out: std.bytes.Bytes }
+
+pub fn Bridge.open(ticket: str, now_us: i64) -> Bridge needs { opus.Native } fails { opus.Error } {
+    let b = Bridge { engine: call.Engine.open(ticket, now_us)?, out: std.bytes.Bytes.new() }
+    b.collect()
+    b
+}
+
+pub fn Bridge.close(move b: Bridge) needs { opus.Native } {
+    let Bridge { engine, .. } = move b
+    engine.close()
+}
+
+/// The records since the last `clear`: twice four bytes with the lengths of the JSON and of the
+/// data, then both. Numbers are little-endian, as in WebAssembly.
+pub fn Bridge.records(b: Bridge) -> [u8] { b.out.view_of() }
+pub fn Bridge.clear(mut b: Bridge) { b.out.clear() }
+
+priv fn Bridge.collect(mut b: Bridge) {
+    for d in move b.engine.take() {
+        match move d {
+            .Connect { lane } => b.put(.Connect { lane }, [])
+            .Disconnect { lane } => b.put(.Disconnect { lane }, [])
+            .Send { lane, sure, object } => {
+                let h = media.wire.Header.read(object.view_of())
+                let slot: media.wire.Slot = if h is .Some(x) { x.track.slot } else { .Voice }
+                b.put(.Send { lane, sure, slot, picture: h is .Some(x) && x.kind == .Picture }, object.view_of())
+            }
+            .Forget { slot } => b.put(.Forget { slot }, [])
+            .Code { slot, coding } => b.put(.Code { slot, width: coding.width, height: coding.height, fps: coding.fps, bits: coding.bits }, [])
+            .Key { slot } => b.put(.Key { slot }, [])
+            .Stop { slot } => b.put(.Stop { slot }, [])
+            .Decode { seat, source, fresh, codec, key, time_us, show_at, object, .. } => {
+                b.put(.Decode { seat, source, fresh, codec, key, taken_us: time_us, show_us: show_at }, object.view_of()[media.wire.PICTURE_HEADER_LEN..object.len()])
+            }
+            .Blank { seat, source } => b.put(.Blank { seat, source }, [])
+            .Tell(event) => b.put(.Tell { event }, [])
+        }
+    }
+}
+
+priv fn Bridge.put(mut b: Bridge, a: Act, data: [u8]) {
+    let json = std.json.encode(a)
+    b.out.push_u32_le(json.len().to_u32())
+    b.out.push_u32_le(data.len().to_u32())
+    b.out.push_str(json)
+    b.out.push_bytes(data)
+}
+
+pub fn Bridge.up(mut b: Bridge, lane: media.wire.Lane) {
+    b.engine.up(lane)
+    b.collect()
+}
+
+pub fn Bridge.down(mut b: Bridge, lane: media.wire.Lane, now_us: i64) {
+    b.engine.down(lane, now_us)
+    b.collect()
+}
+
+pub fn Bridge.receive(mut b: Bridge, lane: media.wire.Lane, object: [u8], now_us: i64) needs { opus.Native } fails { opus.Error } {
+    let copy = std.bytes.Bytes.with_capacity(object.len())
+    copy.push_bytes(object)
+    b.engine.receive(lane, move copy, now_us)?
+    b.collect()
+}
+
+pub fn Bridge.microphone(mut b: Bridge, mut pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } {
+    if pcm.len() != dsp.BLOCK { return }
+    b.engine.mic(mut pcm, now_us)?
+    b.collect()
+}
+
+pub fn Bridge.live_sound(mut b: Bridge, pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } {
+    if pcm.len() != 2 * dsp.BLOCK { return }
+    b.engine.live_sound(pcm, now_us)?
+    b.collect()
+}
+
+/// The next 10 ms for the loudspeaker, left and right in turn.
+pub fn Bridge.play(mut b: Bridge, mut out: [f32], now_us: i64) needs { opus.Native } {
+    if out.len() == 2 * dsp.BLOCK { b.engine.play(mut out, now_us) }
+}
+
+pub fn Bridge.wants_picture(b: Bridge, slot: media.wire.Slot, now_us: i64) -> bool { b.engine.wants_picture(slot, now_us) }
+
+pub fn Bridge.picture(mut b: Bridge, slot: media.wire.Slot, codec: media.wire.Codec, key: bool, taken_us: i64, data: [u8], now_us: i64) {
+    b.engine.picture(slot, codec, key, taken_us, data, now_us)
+    b.collect()
+}
+
+pub fn Bridge.broke(mut b: Bridge, seat: u16, source: media.wire.Source, now_us: i64) {
+    b.engine.broke(seat, source, now_us)
+    b.collect()
+}
+
+pub fn Bridge.on_time(mut b: Bridge, now_us: i64) {
+    if now_us < b.engine.next_deadline() { return }
+    b.engine.on_time(now_us)
+    b.collect()
+}
+
+/// Hands the weights of the noise filter over. `false` when they are damaged.
+pub fn Bridge.weights(mut b: Bridge, bytes: [u8]) -> bool {
+    let copy: Vec<u8> = [x for x in bytes]
+    try { b.engine.filter(true, .Some(copy))? } catch { std.Malformed { .. } => return false }
+    true
+}
+
+/// Does what the person wants. `false` when `json` says nothing we know.
+pub fn Bridge.wish(mut b: Bridge, json: str) -> bool needs { opus.Native } {
+    let .Ok(w) = (try std.json.decode<Wish>(json)) else { return false }
+    match w {
+        .Set { muted, deafened } => b.engine.set(muted, deafened)
+        .Volume { user, gain } => b.engine.volume(model.Id<model.User> { n: user }, gain)
+        .Gate { mode } => b.engine.gate(match mode { .Always => .Always, .Automatic => .Automatic, .Fixed { level } => .Fixed(level) })
+        .Filter { on } => { let _ = try b.engine.filter(on, .None) }
+        .Share { source, width, height, fps, sound } => {
+            let offer: Option<media.wire.Offer> = if width == 0 { .None } else { .Some(media.wire.Offer { width, height, sound }) }
+            b.engine.share(source, offer, fps)
+        }
+        .Show { seat, source, size } => b.engine.show(seat, source, size)
+        .SpeakerDelay { us } => b.engine.speaker_delay(us)
+        .Leave => b.engine.leave()
+    }
+    b.collect()
+    true
+}
+
+pub fn Bridge.state(b: Bridge) -> str {
+    let hearing: Vec<Hearing> = []
+    for p in b.engine.people() {
+        for slot in [media.wire.Slot.Voice, .LiveSound] {
+            let .Some(s) = b.engine.hearing(p.seat, slot) else { continue }
+            let level: f32 = if slot is .Voice { b.engine.level(p.seat) } else { 0.0 }
+            hearing.push(Hearing { seat: p.seat, slot, level, way_us: b.engine.sound_way(p.seat, slot) ?? 0, played: s.played, made_up: s.concealed, copies: s.recovered, waits_ms: s.target_ms })
+        }
+    }
+    let people: Vec<media.wire.Person> = [p.clone() for p in b.engine.people()]
+    std.json.encode(State { seat: b.engine.seat(), rights: b.engine.rights(), people, mic_level: b.engine.mic_level(), speaks: b.engine.speaks(), bits: b.engine.bits(), hearing })
+}

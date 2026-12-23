@@ -1,0 +1,15 @@
+/// `call`: one person's side of a call as a state machine. Microphone blocks, coded pictures and
+/// received objects go in with the time; objects to send, pictures to show and the mixed sound come
+/// out. No device, no connection, no clock: the same code runs in the browser and on the desktop.
+Package {
+    name: "call"
+    caps: [.Clock]
+    // Its tests wire the real Opus, which needs the capability but no symbol of its own.
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "media.wire", caps: [.Clock] }
+        Dep { name: "dsp" }
+        Dep { name: "opus", allow_ffi: true }
+    ]
+}

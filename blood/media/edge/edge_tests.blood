@@ -1,0 +1,280 @@
+namespace media.edge
+
+const NOW: u64 = 1_000_000_000
+
+fn local(port: u16) -> std.sys.SocketAddr { std.sys.SocketAddr.localhost(port) }
+
+fn unix_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+fn a_seat(n: i64) -> model.Seat { model.Seat { id: model.Id<model.Seat> { n }, room: model.Id<model.Room> { n: 1 }, user: model.Id<model.User> { n: 100 + n } } }
+
+/// Lets `line` and `node` talk for 100 ms.
+fn settle(mut node: Node, mut line: media.line.Line, at: std.sys.SocketAddr, mut now_ns: u64) needs { quic.Native } {
+    for _ in 0..50 {
+        now_ns += 2 * MS
+        line.on_time(now_ns)
+        while line.write_udp(now_ns) is .Some(b) {
+            let from: u64 = 0
+            for i in 0..b.packets {
+                let size = line.lens(b)[i].to_u64()
+                node.on_udp(line.packets(b)[from..from + size], at, now_ns)
+                from += size
+            }
+        }
+        node.on_time(now_ns)
+        while node.write_udp(now_ns) is .Some(b) {
+            let from: u64 = 0
+            for i in 0..b.packets {
+                let size = node.lens(b)[i].to_u64()
+                if b.remote == at { line.on_udp(node.packets(b)[from..from + size], now_ns) }
+                from += size
+            }
+        }
+    }
+}
+
+fn hello(ticket: str, lane: media.wire.Lane) -> std.bytes.Bytes {
+    media.wire.write_control(0, media.wire.ToServer.Hello { version: media.wire.VERSION, ticket: ticket.clone(), lane })
+}
+
+/// Whether a client that trusts `pem` gets a connection to `node`.
+fn connects(mut node: Node, pem: str, port: u16, mut now_ns: u64) -> bool needs { quic.Native } fails { quic.Error, h3.Error } {
+    let tls = media.line.trust(pem)?
+    defer tls.close()
+    let line = media.line.Line.open(tls, local(port), local(443), now_ns)?
+    defer line.close()
+    settle(mut node, mut line, local(port), mut now_ns)
+    line.is_up()
+}
+
+test "the server's own certificate counts for less than 14 days, and its hash is that of the certificate" {
+    provide { Crypto } {
+        let c = Certificate.new(1_800_000_000)?
+        let pem = std.bytes.to_str(c.cert_pem.view_of())?
+        let body = ""
+        for line in pem.lines() { if !line.starts_with("-") { body.push(line) } }
+        let der = std.enc.base64_decode_vec(body, std.enc.Base64.Standard)?
+        assert std.enc.base64_str(std.crypto.sha256(der), std.enc.Base64.Standard) == c.hash
+        // The two times stand in the certificate as text; 1800000000 is 2027-01-15 08:00:00 UTC.
+        assert find(der, "270115070000Z")
+        assert find(der, "270128070000Z")
+    }
+}
+
+fn find(all: [u8], text: str) -> bool {
+    let b = std.bytes.of_str(text)
+    for i in 0..all.len() - b.len() { if all[i..i + b.len()] == b.view_of() { return true } }
+    false
+}
+
+test "clients that joined before a new certificate still connect after it, and strangers' certificates do not count" {
+    provide { quic.Native, Crypto, std.sys.Clock.Live, std.sys.Random.Fixed } {
+        let day: i64 = 86_400
+        let s = unix_now()
+        let c = Certificates.new(s)?
+        let told = c.pem()
+        let node = Node.new(c.current, media.wire.Signer.with_key([1]), local(443))?
+        defer node.close()
+        let now = NOW
+        assert connects(mut node, told, 1, mut now)?
+        assert !c.renew(s + 5 * day)?
+        let hashes = c.hashes()
+        assert c.renew(s + 6 * day)?
+        assert c.hashes()[0] == hashes[1]
+        assert c.hashes()[1] != hashes[1]
+        node.renew(c.current)?
+        assert connects(mut node, told, 2, mut now)?
+        assert !connects(mut node, Certificates.new(s)?.pem(), 3, mut now)?
+        assert c.renew(s + 40 * day)?
+        assert !hashes.contains(c.hashes()[0])
+    }
+}
+
+test "connections without a seat are limited, for one address and for all" {
+    provide { quic.Native, Crypto, std.sys.Clock.Live, std.sys.Random.Fixed } {
+        let c = Certificate.new(unix_now())?
+        let node = Node.new(c, media.wire.Signer.with_key([1]), local(443))?
+        defer node.close()
+        let now = NOW
+        let tls = media.line.trust(std.bytes.to_str(c.cert_pem.view_of())?)?
+        defer tls.close()
+        for port in 1u16..=70 {
+            let line = media.line.Line.open(tls, local(port), local(443), now)?
+            defer line.close()
+            settle(mut node, mut line, local(port), mut now)
+        }
+        assert node.connections() == PENDING_PER_ADDRESS
+        assert node.stats.refused > 0
+        // They have ten seconds to show a ticket; then others get their place.
+        for _ in 0..12 {
+            now += 1_000 * MS
+            node.on_time(now)
+            while node.write_udp(now) is .Some(_) {}
+        }
+        assert node.connections() == 0
+        assert connects(mut node, std.bytes.to_str(c.cert_pem.view_of())?, 80, mut now)?
+    }
+}
+
+// ---- WebSocket ----
+
+const REQUEST: str = "GET /media HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+/// One frame as a browser sends it.
+fn frame(opcode: u8, fin: bool, body: [u8]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_byte((if fin { 0x80u8 } else { 0 }) | opcode)
+    if body.len() < 126 { b.push_byte(0x80 | body.len().to_u8()) } else if body.len() < 65_536 {
+        b.push_byte(0x80 | 126)
+        b.push_u16_be(body.len().to_u16())
+    } else {
+        b.push_byte(0x80 | 127)
+        b.push_u64_be(body.len())
+    }
+    let key: [u8; 4] = [7, 99, 200, 31]
+    for k in key { b.push_byte(k) }
+    for i in 0..body.len() { b.push_byte(body[i] ^ key[i & 3]) }
+    b
+}
+
+/// Everything that connection `id` was sent since the last time, as objects.
+fn Node.objects_for(mut n: Node, id: u64) -> Vec<std.bytes.Bytes> {
+    let all = std.bytes.Bytes.new()
+    n.ws_flush(id) { out, from =>
+        all.push_bytes(out.view_of()[from..out.len()])
+        out.len() - from
+    }
+    let b = all.view_of()
+    let at = if b.len() > 4 && b[0] == 'H' { head_end(b) ?? 0 } else { 0 }
+    let objects: Vec<std.bytes.Bytes> = []
+    while at + 2 <= b.len() {
+        let short = b[at + 1].to_u64()
+        let ext: u64 = if short == 126 { 2 } else if short == 127 { 8 } else { 0 }
+        let size = if ext == 0 { short } else { media.wire.number(b, at + 2, ext) }
+        let body = std.bytes.Bytes.new()
+        body.push_bytes(b[at + 2 + ext..at + 2 + ext + size])
+        objects.push(move body)
+        at += 2 + ext + size
+    }
+    objects
+}
+
+/// A client over WebSocket that has shown its ticket, and the number it got.
+fn Node.joins_by_ws(mut n: Node, person: i64) -> (u64, u16) needs { quic.Native } {
+    let ticket = n.ticket(a_seat(person), model.Call.Rights {}, NOW)
+    let id = n.ws_opened()
+    n.ws_received(id, std.bytes.of_str(REQUEST), NOW)
+    n.ws_received(id, frame(2, true, hello(ticket, .Main).view_of()).view_of(), NOW)
+    for o in n.objects_for(id) { if media.wire.read_control<media.wire.ToClient>(o.view_of()) is .Some(.Welcome { seat, .. }) { return (id, seat) } }
+    (id, 0)
+}
+
+test "a client whose network blocks UDP joins over WebSocket, and both ways hear each other" {
+    provide { quic.Native, Crypto, std.sys.Clock.Live, std.sys.Random.Fixed } {
+        let c = Certificate.new(unix_now())?
+        let node = Node.new(c, media.wire.Signer.with_key([1]), local(443))?
+        defer node.close()
+        let now = NOW
+        let (ws, by_ws) = node.joins_by_ws(1)
+        assert by_ws != 0
+        let tls = media.line.trust(std.bytes.to_str(c.cert_pem.view_of())?)?
+        defer tls.close()
+        let line = media.line.Line.open(tls, local(1), local(443), NOW)?
+        defer line.close()
+        settle(mut node, mut line, local(1), mut now)
+        line.send(true, hello(node.ticket(a_seat(2), model.Call.Rights {}, NOW), .Main).view_of())
+        settle(mut node, mut line, local(1), mut now)
+        let by_quic: u16 = 0
+        for o in line.take() { if media.wire.read_control<media.wire.ToClient>(o.view_of()) is .Some(.Welcome { seat, .. }) { by_quic = seat } }
+        assert by_quic != 0
+        let _ = node.objects_for(ws)
+
+        let one = media.wire.write_sound(media.wire.Header { kind: .Sound, flags: media.wire.FLAG_LOUD, track: media.wire.Track { seat: by_ws, slot: .Voice }, seq: 5 }, [], [1, 2, 3])
+        node.ws_received(ws, frame(2, true, one.view_of()).view_of(), NOW)
+        let two = media.wire.write_sound(media.wire.Header { kind: .Sound, flags: media.wire.FLAG_LOUD, track: media.wire.Track { seat: by_quic, slot: .Voice }, seq: 6 }, [], [4, 5, 6])
+        line.send(false, two.view_of())
+        settle(mut node, mut line, local(1), mut now)
+        let got_by_quic = line.take().any { o => o.view_of() == one.view_of() }
+        let got_by_ws = node.objects_for(ws).any { o => o.view_of() == two.view_of() }
+        assert got_by_quic
+        assert got_by_ws
+    }
+}
+
+test "WebSocket frames are read however the network cuts them, in fragments too" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let wire = std.bytes.Bytes.new()
+    wire.push_str(REQUEST)
+    let sent: Vec<Vec<u8>> = []
+    for _ in 0..12 {
+        let body: Vec<u8> = []
+        for _ in 0..rng.below(if rng.below(4) == 0 { 70_000 } else { 300 }) { body.push(rng.below(256).to_u8()) }
+        let cut = rng.below(body.len() + 1)
+        if rng.below(2) == 0 { wire.push_bytes(frame(2, true, body).view_of()) } else {
+            wire.push_bytes(frame(2, false, body.view_of()[0..cut]).view_of())
+            // A ping may stand between the parts.
+            wire.push_bytes(frame(9, true, [1, 2]).view_of())
+            wire.push_bytes(frame(0, true, body.view_of()[cut..body.len()]).view_of())
+        }
+        sent.push(move body)
+    }
+    let w = WsLink.new()
+    let got: Vec<std.bytes.Bytes> = []
+    let at: u64 = 0
+    let opened: u64 = 0
+    while at < wire.len() {
+        let end = std.num.min(at + 1 + rng.below(if rng.below(3) == 0 { 60_000 } else { 40 }), wire.len())
+        let now = false
+        for o in w.receive(wire.view_of()[at..end], mut now) { got.push(o.clone()) }
+        if now { opened += 1 }
+        at = end
+    }
+    assert opened == 1
+    assert got.len() == sent.len()
+    let same: u64 = 0
+    for i in 0..got.len() { if got[i].view_of() == sent[i].view_of() { same += 1 } }
+    assert same == sent.len()
+}
+
+test "over WebSocket a voice overtakes waiting pictures, and is dropped when nobody reads" {
+    let w = WsLink.new()
+    let opened = false
+    let _ = w.receive(std.bytes.of_str(REQUEST), mut opened)
+    w.left(w.outbox.len())
+    let camera = media.wire.Track { seat: 1, slot: .Camera }
+    let picture = Vec.filled(50_000, 9u8)
+    assert w.send_picture(camera, picture, NOW)
+    assert w.send_picture(camera, picture, NOW + 1)
+    w.send(false, [1, 2, 3])
+    // The first picture was leaving already, the voice is next, then the second picture.
+    assert w.waits_since() == .Some(NOW)
+    let end = w.outbox.len()
+    assert w.outbox.view_of()[end - 3..end] == [1u8, 2, 3]
+    w.left(end)
+    assert w.waits_since() == .Some(NOW + 1)
+    for _ in 0..1_000 { w.send(false, Vec.filled(200, 1u8)) }
+    assert w.backlog() < 50_000 + SOUND_BACKLOG
+    w.forget(camera)
+    w.left(w.outbox.len() - w.sent)
+    assert w.backlog() == 0
+}
+
+test "what is no WebSocket is turned away" {
+    let opened = false
+    let plain = WsLink.new()
+    let _ = plain.receive(std.bytes.of_str("GET /media HTTP/1.1\r\nHost: a\r\n\r\n"), mut opened)
+    assert plain.is_closed() && plain.backlog() > 0
+    let endless = WsLink.new()
+    let _ = endless.receive(Vec.filled(REQUEST_MOST + 1, 97u8), mut opened)
+    assert endless.is_closed()
+    assert !opened
+    // A frame without a mask, and one that is larger than any object.
+    let bare: Vec<u8> = [0x82, 0x01, 0x00, 0, 0, 0, 0]
+    let huge: Vec<u8> = [0x82, 0xff, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 1, 1, 1, 1]
+    for bad in [bare, huge] {
+        let w = WsLink.new()
+        let _ = w.receive(std.bytes.of_str(REQUEST), mut opened)
+        let _ = w.receive(bad, mut opened)
+        assert w.is_closed()
+    }
+}

@@ -1,0 +1,8 @@
+/// `media.wire`: what travels between a call engine and the server. One header for sound, pictures
+/// and control, the control messages, and the signed ticket. Bytes only: nothing here knows a socket.
+Package {
+    name: "media.wire"
+    caps: [.Clock]
+    test_caps: [.Random]
+    deps: [Dep { name: "model", caps: [.Clock] }]
+}

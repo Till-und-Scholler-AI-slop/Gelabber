@@ -1,0 +1,183 @@
+/// One object is one QUIC datagram, one unidirectional stream or one binary WebSocket message.
+///
+/// ```text
+///  0      1       2         4            8                      16            20
+///  kind | flags | track   | sequence   | capture time in µs   | picture only | payload
+///  u8   | u8    | u16     | u32        | u64                  | 4 bytes      |
+/// ```
+///
+/// All numbers are big endian. The server gives out the number of a seat and checks it on every
+/// object, so the same header serves every receiver and forwarding changes no byte.
+namespace media.wire
+
+pub const HEADER_LEN: u64 = 16
+pub const PICTURE_HEADER_LEN: u64 = 20
+/// Largest object on a stream or in a WebSocket message.
+pub const OBJECT_MOST: u64 = 4_194_304
+/// Largest control object.
+pub const CONTROL_MOST: u64 = 65_536
+/// Every browser sends datagrams of this size; Firefox and WebKit stop at 1024.
+pub const DATAGRAM_MOST: u64 = 1_000
+/// Times above this are nonsense, and arithmetic with smaller ones never overflows.
+priv const TIME_MOST: u64 = 0x0020_0000_0000_0000
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// 20 ms of Opus, a datagram.
+    Sound
+    /// One coded picture, a stream of its own.
+    Picture
+    /// A `ToServer` or `ToClient` as JSON. Counted from 0 on each line, because streams overtake each other.
+    Control
+    /// The server has picture `seq` of `track` whole. `time_us` is the one its sender gave it.
+    Report
+    /// Whoever sends `track` has to start over with a key frame.
+    KeyWanted
+}
+
+/// A key frame, for pictures. A voice loud enough to count as speaking, for sound.
+pub const FLAG_KEY: u8 = 1
+pub const FLAG_LOUD: u8 = 1
+/// Sound only: `u16` length and the packet before this one come first.
+pub const FLAG_REPEAT: u8 = 2
+/// Sound only: the voice ended at `time_us`. There is no packet of its own.
+pub const FLAG_END: u8 = 4
+
+/// What a seat sends. Pictures come in two sizes, each a track of its own.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Slot { Voice, Camera, CameraSmall, Live, LiveSmall, LiveSound }
+
+pub fn Slot.is_picture(s: Slot) -> bool { !(s is .Voice | .LiveSound) }
+pub fn Slot.is_small(s: Slot) -> bool { s is .CameraSmall | .LiveSmall }
+
+/// Where a seat's picture comes from.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Source { Camera, Live }
+
+pub fn Source.slot(s: Source, small: bool) -> Slot {
+    match s {
+        .Camera => if small { .CameraSmall } else { .Camera }
+        .Live => if small { .LiveSmall } else { .Live }
+    }
+}
+
+/// `.None` for a slot that holds sound.
+pub fn Slot.source(s: Slot) -> Option<Source> {
+    match s {
+        .Camera | .CameraSmall => .Some(.Camera)
+        .Live | .LiveSmall => .Some(.Live)
+        .Voice | .LiveSound => .None
+    }
+}
+
+/// One slot of one seat.
+@derive(Copy, Eq, Hash, Show)
+pub struct Track { pub seat: u16, pub slot: Slot }
+
+priv const SLOTS: [Slot; 6] = [.Voice, .Camera, .CameraSmall, .Live, .LiveSmall, .LiveSound]
+priv const SEAT_MOST: u16 = 2047
+
+priv fn Slot.number(s: Slot) -> u16 {
+    match s { .Voice => 0, .Camera => 1, .CameraSmall => 2, .Live => 3, .LiveSmall => 4, .LiveSound => 5 }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Header {
+    pub kind: Kind
+    pub flags: u8 = 0
+    pub track: Track = Track { seat: 0, slot: .Voice }
+    pub seq: u32 = 0
+    pub time_us: u64 = 0
+}
+
+pub fn Header.has(h: Header, flag: u8) -> bool { (h.flags & flag) != 0 }
+
+pub fn Header.write(h: Header, mut out: std.bytes.Bytes) {
+    out.push_byte(match h.kind { .Sound => 1, .Picture => 2, .Control => 16, .Report => 19, .KeyWanted => 18 })
+    out.push_byte(h.flags)
+    out.push_u16_be((h.track.seat << 5) | h.track.slot.number())
+    out.push_u32_be(h.seq)
+    out.push_u64_be(h.time_us)
+}
+
+/// The object that is only a header.
+pub fn Header.alone(h: Header) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(HEADER_LEN)
+    h.write(mut b)
+    b
+}
+
+/// Big endian number of `count` bytes.
+pub fn number(b: [u8], from: u64, count: u64) -> u64 {
+    let v: u64 = 0
+    for i in from..from + count { v = (v << 8) | b[i].to_u64() }
+    v
+}
+
+/// `.None` for bytes that are no header of ours, or too few.
+pub fn Header.read(b: [u8]) -> Option<Header> {
+    if b.len() < HEADER_LEN { return .None }
+    let kind: Kind = match b[0] { 1 => .Sound, 2 => .Picture, 16 => .Control, 19 => .Report, 18 => .KeyWanted, _ => return .None }
+    let track = number(b, 2, 2)
+    let slot = track & 31
+    let time_us = number(b, 8, 8)
+    if slot >= SLOTS.len() || time_us > TIME_MOST { return .None }
+    .Some(Header { kind, flags: b[1], track: Track { seat: (track >> 5).to_u16(), slot: SLOTS[slot] }, seq: number(b, 4, 4).to_u32(), time_us })
+}
+
+/// How a picture is coded. A stream names its codec, so people with different ones share a room.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Codec { H264, Vp8, Vp9, Av1, Hevc }
+
+priv const CODECS: [Codec; 5] = [.H264, .Vp8, .Vp9, .Av1, .Hevc]
+
+/// Writes one picture. `encode_us` is how long it took to code, for people who look for delay.
+pub fn write_picture(h: Header, codec: Codec, encode_us: u64, data: [u8]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(PICTURE_HEADER_LEN + data.len())
+    h.write(mut b)
+    b.push_byte(match codec { .H264 => 0, .Vp8 => 1, .Vp9 => 2, .Av1 => 3, .Hevc => 4 })
+    b.push_byte(0)
+    b.push_u16_be(std.num.min(encode_us / 100, 65535).to_u16())
+    b.push_bytes(data)
+    b
+}
+
+/// The codec of a picture object, or `.None` when it is cut or names none of ours.
+pub fn picture_codec(object: [u8]) -> Option<Codec> {
+    if object.len() <= PICTURE_HEADER_LEN || object[16].to_u64() >= CODECS.len() { return .None }
+    .Some(CODECS[object[16]])
+}
+
+/// The parts of a sound object.
+@derive(Copy, Eq, Show)
+pub struct Sound { pub before: Option<(u64, u64)>, pub now: Option<(u64, u64)> }
+
+/// Writes one packet of sound, with the one before it when `before` is not empty.
+pub fn write_sound(h: Header, before: [u8], now: [u8]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(HEADER_LEN + 2 + before.len() + now.len())
+    let head = h
+    if !before.is_empty() { head.flags = head.flags | FLAG_REPEAT }
+    head.write(mut b)
+    if !before.is_empty() {
+        b.push_u16_be(before.len().to_u16())
+        b.push_bytes(before)
+    }
+    b.push_bytes(now)
+    b
+}
+
+/// Where the packets of a sound object lie, as from and to. `.None` when it is damaged.
+pub fn read_sound(h: Header, object: [u8]) -> Option<Sound> {
+    let at = HEADER_LEN
+    let before: Option<(u64, u64)> = .None
+    if h.has(FLAG_REPEAT) {
+        if object.len() < at + 2 { return .None }
+        let n = number(object, at, 2)
+        if n == 0 || object.len() < at + 2 + n { return .None }
+        before = .Some((at + 2, at + 2 + n))
+        at += 2 + n
+    }
+    if h.has(FLAG_END) { return .Some(Sound { before, now: .None }) }
+    if object.len() == at { return .None }
+    .Some(Sound { before, now: .Some((at, object.len())) })
+}

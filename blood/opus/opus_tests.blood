@@ -1,0 +1,168 @@
+namespace opus
+
+/// A 200 Hz pulse train through a rough vowel: SILK takes it as voice.
+priv fn voice(mut out: [f32], start: u64) {
+    for i in 0..out.len() {
+        let t = (start + i).to_f64() / 48000.0
+        let syllable = 0.55 + 0.45 * std.f64.sin(2.0 * std.f64.PI * 3.0 * t)
+        let x = 0.0f64
+        for h in 1..=18 {
+            let f = 200.0 * h.to_f64()
+            let near = (f - 700.0) / 500.0
+            x = x + std.f64.sin(2.0 * std.f64.PI * f * t) / (1.0 + near * near)
+        }
+        out[i] = (0.08 * syllable * x).to_f32()
+    }
+}
+
+priv fn energy(x: [f32]) -> f64 {
+    let e = 0.0f64
+    for s in x { e = e + s.to_f64() * s.to_f64() }
+    e / x.len().to_f64()
+}
+
+/// Best signal-to-difference ratio in dB over decoder delays up to 20 ms.
+priv fn sdr(clean: [f32], got: [f32]) -> f64 {
+    let best = -100.0f64
+    for lag in 0..960 {
+        let n = clean.len() - 960
+        let sig = 0.0f64
+        let err = 0.0f64
+        for i in 0..n {
+            let a = clean[i].to_f64()
+            let b = got[i + lag].to_f64()
+            sig = sig + a * a
+            err = err + (a - b) * (a - b)
+        }
+        let db = 10.0 * std.f64.log10(sig / (err + 1.0e-12))
+        if db > best { best = db }
+    }
+    best
+}
+
+test "voice survives an encode and decode at 32 kbit/s" {
+    provide { Native } {
+        assert version() == "libopus 1.6.1"
+        let enc = Encoder.open(Config { bitrate: 32000, dtx: false })?
+        defer Encoder.close(move enc)
+        let dec = Decoder.open(1)?
+        defer Decoder.close(move dec)
+        let clean: Vec<f32> = []
+        let got: Vec<f32> = []
+        let frame = Vec.filled(FRAME, 0.0f32)
+        let packet = Vec.filled(MAX_PACKET, 0u8)
+        let bytes: u64 = 0
+        for f in 0..50 {
+            voice(mut frame, f * FRAME)
+            clean.append_copy(frame)
+            let n = enc.encode(frame, mut packet)?
+            bytes += n
+            assert dec.decode(packet.view_of()[0..n], mut frame)? == FRAME
+            got.append_copy(frame)
+        }
+        let kbit = bytes * 8 / 1000
+        let quality = sdr(clean.view_of()[9600..24000], got.view_of()[9600..24000])
+        dbg((kbit, quality))
+        assert kbit > 20 && kbit < 45
+        assert quality > 8.0
+    }
+}
+
+test "a lost frame comes back from in-band FEC better than from concealment" {
+    provide { Native } {
+        let enc = Encoder.open(Config { bitrate: 24000, dtx: false, loss_percent: 25 })?
+        defer Encoder.close(move enc)
+        let whole = Decoder.open(1)?
+        defer Decoder.close(move whole)
+        let fec = Decoder.open(1)?
+        defer Decoder.close(move fec)
+        let plc = Decoder.open(1)?
+        defer Decoder.close(move plc)
+        let frame = Vec.filled(FRAME, 0.0f32)
+        let truth = Vec.filled(FRAME, 0.0f32)
+        let from_fec = Vec.filled(FRAME, 0.0f32)
+        let from_plc = Vec.filled(FRAME, 0.0f32)
+        let packets: Vec<Vec<u8>> = []
+        for f in 0..40 {
+            voice(mut frame, f * FRAME)
+            let packet = Vec.filled(MAX_PACKET, 0u8)
+            let n = enc.encode(frame, mut packet)?
+            packet.truncate(n)
+            packets.push(move packet)
+        }
+        let fec_err = 0.0f64
+        let plc_err = 0.0f64
+        let carried: u64 = 0
+        for f in 0..39 {
+            let _ = whole.decode(packets[f], mut truth)?
+            if f % 7 == 5 {
+                if has_fec(packets[f + 1]) { carried += 1 }
+                let _ = fec.recover(packets[f + 1], mut from_fec)?
+                let _ = plc.conceal(mut from_plc)?
+                for i in 0..FRAME {
+                    let a = (truth[i] - from_fec[i]).to_f64()
+                    let b = (truth[i] - from_plc[i]).to_f64()
+                    fec_err = fec_err + a * a
+                    plc_err = plc_err + b * b
+                }
+            } else {
+                let _ = fec.decode(packets[f], mut from_fec)?
+                let _ = plc.decode(packets[f], mut from_plc)?
+            }
+        }
+        dbg((carried, fec_err, plc_err))
+        assert carried >= 3
+        assert fec_err < plc_err
+        assert energy(from_plc) > 0.0
+    }
+}
+
+test "silence turns into DTX packets" {
+    provide { Native } {
+        let enc = Encoder.open(Config {})?
+        defer Encoder.close(move enc)
+        let frame = Vec.filled(FRAME, 0.0f32)
+        let packet = Vec.filled(MAX_PACKET, 0u8)
+        let empty: u64 = 0
+        for _ in 0..100 {
+            if enc.encode(frame, mut packet)? <= 2 { empty += 1 }
+        }
+        dbg(empty)
+        assert empty > 80
+    }
+}
+
+test "the bitrate changes while the stream runs" {
+    provide { Native } {
+        let enc = Encoder.open(Config { application: .Music, bitrate: 128000, dtx: false, fec: false, channels: 2 })?
+        defer Encoder.close(move enc)
+        let mono = Vec.filled(FRAME, 0.0f32)
+        let frame = Vec.filled(FRAME * 2, 0.0f32)
+        let packet = Vec.filled(MAX_PACKET, 0u8)
+        let high: u64 = 0
+        let low: u64 = 0
+        for f in 0..100 {
+            if f == 50 { enc.set_bitrate(24000)? }
+            voice(mut mono, f * FRAME)
+            for i in 0..FRAME {
+                frame[2 * i] = mono[i]
+                frame[2 * i + 1] = mono[(i + 7) % FRAME]
+            }
+            let n = enc.encode(frame, mut packet)?
+            if f < 50 { high += n } else { low += n }
+        }
+        dbg((high * 8 / 1000, low * 8 / 1000))
+        assert high > 3 * low
+    }
+}
+
+test "a broken packet is an error, not a crash" {
+    provide { Native } {
+        let dec = Decoder.open(1)?
+        defer Decoder.close(move dec)
+        let pcm = Vec.filled(FRAME, 0.0f32)
+        let junk: [u8; 3] = [255, 255, 255]
+        let r = try dec.decode(junk, mut pcm)
+        assert r is .Err(Error { code: -4 })
+    }
+}
