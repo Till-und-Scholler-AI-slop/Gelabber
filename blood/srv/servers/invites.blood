@@ -17,12 +17,13 @@ pub fn invite_tables() -> store.Tables {
             CREATE INDEX invites_maker ON invites(maker);
             CREATE INDEX invites_end ON invites(ends_ms);
             """
+            "ALTER TABLE invites ADD COLUMN roles TEXT NOT NULL DEFAULT '[]'"
         ]
     }
 }
 
 @derive(sql.Row)
-priv struct InviteRow { code: str, server: model.Id<model.Server>, maker: model.Id<model.User>, made_ms: i64, hours: Option<i64>, ends_ms: Option<i64>, uses_most: Option<i64>, uses: i64 }
+priv struct InviteRow { code: str, server: model.Id<model.Server>, maker: model.Id<model.User>, made_ms: i64, hours: Option<i64>, ends_ms: Option<i64>, uses_most: Option<i64>, uses: i64, roles: str }
 
 @derive(sql.Row)
 priv struct CodeRow { code: str }
@@ -33,13 +34,18 @@ priv fn InviteRow.works(r: InviteRow, now: i64) -> bool {
     true
 }
 
+priv fn InviteRow.role_ids(r: InviteRow) -> Vec<model.Id<model.Role>> fails { sql.Error } {
+    std.json.decode<Vec<model.Id<model.Role>>>(r.roles) catch { std.json.Bad { .. } => fail .Decode }
+}
+
 pub fn handle_invite(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Invite.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     match cmd {
         .Make { key, server, terms, another } => .Yes(.Invite(make_invite(mut w, who, key, server, terms, another)?))
         .List { server } => {
-            srv.live.need(w, who, .Manage, .Server(server))?
+            let me = srv.live.need_server(w, who, server, .Invite)?
+            let all = me.held.has(.ManageServer)
             let out: Vec<model.Invite> = []
-            for r in working(server)? { out.push(invite_of(w, r)) }
+            for r in working(server)? { if all || r.maker == who.user { out.push(invite_of(w, r)?) } }
             .Yes(.Invite(.List(out)))
         }
         .Revoke { code } => {
@@ -47,7 +53,7 @@ pub fn handle_invite(mut w: srv.live.World, who: srv.live.Actor, move cmd: model
             .Yes(.Done)
         }
         .RevokeAll { server } => {
-            srv.live.need(w, who, .Manage, .Server(server))?
+            let _ = srv.live.need_server(w, who, server, .Manage)?
             let rows = working(server)?
             for r in rows { drop_invite(r.code)? }
             .Yes(.Invite(.Revoked { count: rows.len().to_i64() }))
@@ -69,22 +75,24 @@ pub fn tick() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
 }
 
 priv fn make_invite(mut w: srv.live.World, who: srv.live.Actor, key: str, server: model.Id<model.Server>, terms: model.Invite.Terms, another: bool) -> model.Invite.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
-    srv.live.need(w, who, .See, .Server(server))?
+    let me = srv.live.need_server(w, who, server, .Invite)?
     terms.check()?
+    if !terms.roles.is_empty() { check_given(w, me, server, terms.roles)? }
+    let roles = std.json.encode(terms.roles)
     // Sent twice, the second one finds the link of the first, which has the same terms.
     let twice = store.made_before(who.user, key)?.is_some()
     let rows = working(server)?
     if !another || twice {
-        for r in rows { if r.maker == who.user && r.hours == terms.hours && r.uses_most == terms.uses { return .Made { invite: invite_of(w, r), fresh: twice } } }
+        for r in rows { if r.maker == who.user && r.hours == terms.hours && r.uses_most == terms.uses && r.roles == roles { return .Made { invite: invite_of(w, r)?, fresh: twice } } }
     }
     if rows.len().to_i64() >= model.INVITES_MOST { fail .Denied(.TooMany) }
     let now = srv.live.now_ms()
     let ends: Option<i64> = match terms.hours { .Some(h) => .Some(now + h * 3_600_000), .None => .None }
     let code = new_code()
-    let _ = sql"INSERT INTO invites(code, server, maker, made_ms, hours, ends_ms, uses_most) VALUES($code, $server, ${who.user}, $now, ${terms.hours}, $ends, ${terms.uses})".exec()?
+    let _ = sql"INSERT INTO invites(code, server, maker, made_ms, hours, ends_ms, uses_most, roles) VALUES($code, $server, ${who.user}, $now, ${terms.hours}, $ends, ${terms.uses}, $roles)".exec()?
     store.remember(who.user, key, 0, now)?
     let .Some(made) = find_invite(code)? else { fail .Broken }
-    .Made { invite: invite_of(w, made), fresh: true }
+    .Made { invite: invite_of(w, made)?, fresh: true }
 }
 
 /// Every letter as likely as the others.
@@ -101,10 +109,9 @@ priv fn new_code() -> str needs { std.sys.Random } {
     out
 }
 
-priv fn revoke(w: srv.live.World, who: srv.live.Actor, code: str) needs { sql.Db } fails { sql.Error, model.Refusal } {
+priv fn revoke(w: srv.live.World, who: srv.live.Actor, code: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let .Some(r) = find_invite(code)? else { fail .Missing }
-    srv.live.need(w, who, .See, .Server(r.server))?
-    if r.maker != who.user { srv.live.need(w, who, .Manage, .Server(r.server))? }
+    let _ = srv.live.need_server(w, who, r.server, .RevokeInvite { yours: r.maker == who.user })?
     drop_invite(r.code)?
 }
 
@@ -123,16 +130,42 @@ priv fn look(w: srv.live.World, who: Option<srv.live.Actor>, code: str) -> model
 priv fn take(mut w: srv.live.World, who: srv.live.Actor, code: str) -> model.Invite.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let card = look(w, .Some(who.clone()), code)?
     if card.inside { return .In(card.server) }
+    let .Some(r) = find_invite(code)? else { fail .Missing }
+    check_door(w, card.server)?
     let _ = sql"UPDATE invites SET uses = uses + 1 WHERE code = ${card.code}".exec()?
     // Used up is over, and is forgotten like it.
     let _ = sql"UPDATE invites SET ends_ms = ${srv.live.now_ms()} WHERE code = ${card.code} AND uses >= uses_most".exec()?
-    admit(mut w, who.user, card.server)?
+    w.put_member(card.server, who.user, srv.live.now_ms())?
+    let roles = given_now(w, r)?
+    if !roles.is_empty() && w.member(card.server, who.user) is .Some(m) { w.change_member(card.server, model.Member { roles, ..m })? }
     .In(card.server)
+}
+
+/// Whether the server takes in new people at all right now.
+priv fn check_door(w: srv.live.World, server: model.Id<model.Server>) needs { std.sys.Clock } fails { model.Refusal } {
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    if c.board.safety.closed { fail .Denied(.ServerClosed) }
+    let _ = rights.Gate { joins_paused: c.board.safety.paused_until_ms > srv.live.now_ms() }.check()?
+}
+
+/// Refuses roles that this member may not hand out through a link.
+priv fn check_given(w: srv.live.World, me: rights.Member, server: model.Id<model.Server>, roles: Vec<model.Id<model.Role>>) needs { std.sys.Clock } fails { model.Refusal } {
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    for id in roles { if !c.board.roles.any({ r => r.id == id }) { fail .Missing } }
+    c.law.check_roles(me, .PutOnInvite { roles: c.law.set_of(roles) }, srv.live.now_ms())?
+}
+
+/// The roles of a link that its maker may still give away. The others are left out.
+priv fn given_now(w: srv.live.World, r: InviteRow) -> Vec<model.Id<model.Role>> needs { std.sys.Clock } fails { sql.Error } {
+    let out: Vec<model.Id<model.Role>> = []
+    let maker = srv.live.seat_of(w, r.maker, r.server) catch { _ => return out }
+    for id in r.role_ids()? { if (try check_given(w, maker, r.server, [id])).is_ok() { out.push(id) } }
+    out
 }
 
 /// The links of a server that work now, the newest first.
 priv fn working(server: model.Id<model.Server>) -> Vec<InviteRow> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let rows = sql"SELECT code, server, maker, made_ms, hours, ends_ms, uses_most, uses FROM invites WHERE server = $server ORDER BY made_ms DESC".query_as<InviteRow>()?
+    let rows = sql"SELECT code, server, maker, made_ms, hours, ends_ms, uses_most, uses, roles FROM invites WHERE server = $server ORDER BY made_ms DESC".query_as<InviteRow>()?
     let now = srv.live.now_ms()
     rows.retain { r => r.works(now) }
     rows
@@ -140,14 +173,14 @@ priv fn working(server: model.Id<model.Server>) -> Vec<InviteRow> needs { sql.Db
 
 priv fn find_invite(code: str) -> Option<InviteRow> needs { sql.Db } fails { sql.Error } {
     let .Some(clean) = model.Invite.clean_code(code) else { return .None }
-    sql"SELECT code, server, maker, made_ms, hours, ends_ms, uses_most, uses FROM invites WHERE code = $clean".query_opt<InviteRow>()?
+    sql"SELECT code, server, maker, made_ms, hours, ends_ms, uses_most, uses, roles FROM invites WHERE code = $clean".query_opt<InviteRow>()?
 }
 
 priv fn drop_invite(code: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM invites WHERE code = $code".exec()?
 }
 
-priv fn invite_of(w: srv.live.World, r: InviteRow) -> model.Invite {
+priv fn invite_of(w: srv.live.World, r: InviteRow) -> model.Invite fails { sql.Error } {
     let maker = w.people.get_cloned(r.maker) ?? model.User { id: r.maker, name: "", username: "" }
-    model.Invite { code: r.code.clone(), server: r.server, maker, made_ms: r.made_ms, terms: model.Invite.Terms { hours: r.hours, uses: r.uses_most }, ends_ms: r.ends_ms, uses: r.uses }
+    model.Invite { code: r.code.clone(), server: r.server, maker, made_ms: r.made_ms, terms: model.Invite.Terms { hours: r.hours, uses: r.uses_most, roles: r.role_ids()? }, ends_ms: r.ends_ms, uses: r.uses }
 }

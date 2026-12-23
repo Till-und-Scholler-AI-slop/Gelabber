@@ -17,6 +17,10 @@ priv struct Session {
     /// The events it was sent, as numbers of `World.texts`.
     events: Tail<u64>
     left_ms: i64
+    /// The servers and the channels its client was told of, each channel with its server.
+    servers: Set<model.Id<model.Server>>
+    rooms: Map<model.Id<model.Room>, model.Id<model.Server>>
+    holds: Map<model.Id<model.Server>, Vec<model.Hold>>
 }
 
 /// What a connection has to do. `conn` is the number that the caller of `connect` gave it.
@@ -37,7 +41,15 @@ pub fn World.close(mut w: World, conn: u64) { w.out.push(.Close { conn }) }
 /// world has to be made before the next command runs.
 pub fn World.enter(mut w: World, conn: u64, move who: Actor) -> str needs { std.sys.Random } {
     let name = secret()
-    w.sessions.push(Session { name: name.clone(), who, conn: .Some(conn), events: Tail.new(EVENTS_KEPT), left_ms: 0 })
+    let servers: Set<model.Id<model.Server>> = Set.new()
+    let rooms: Map<model.Id<model.Room>, model.Id<model.Server>> = Map.new()
+    let holds: Map<model.Id<model.Server>, Vec<model.Hold>> = Map.new()
+    for s in w.servers_of(who.user) {
+        let _ = servers.insert(s.id)
+        for r in w.rooms_seen(who.user, s.id) { rooms.insert(r.id, s.id) }
+        holds.insert(s.id, w.holds_seen(who.user, s.id))
+    }
+    w.sessions.push(Session { name: name.clone(), who, conn: .Some(conn), events: Tail.new(EVENTS_KEPT), left_ms: 0, servers, rooms, holds })
     name
 }
 
@@ -93,17 +105,28 @@ pub fn World.connected(w: World) -> Vec<model.Id<model.Account.SignIn>> {
 /// number is put around it for each session.
 priv fn deliver(mut w: World) {
     for t in move std.mem.replace(mut w.told, []) {
-        let event = std.json.encode(t.event)
-        let at = w.texts.end()
-        let heard = false
+        let at: Option<u64> = .None
         for i in 0..w.sessions.len() {
             if !hears(w, w.sessions[i].who.user, t.audience) { continue }
-            heard = true
-            w.sessions[i].events.push(at)
-            if w.sessions[i].conn is .Some(conn) { w.out.push(.Text { conn, text: event_text(w.sessions[i].events.end(), event) }) }
+            if at is .None { at = .Some(keep_event(mut w, t.event)) }
+            hand(mut w, i, at ?? 0)
         }
-        if heard { w.texts.push(move event) }
     }
+}
+
+/// Makes the text of an event and gives its number in `texts`.
+priv fn keep_event(mut w: World, event: model.Event) -> u64 {
+    let at = w.texts.end()
+    w.texts.push(std.json.encode(event))
+    at
+}
+
+/// Gives a session the event with this number.
+priv fn hand(mut w: World, i: u64, at: u64) {
+    w.sessions[i].events.push(at)
+    let .Some(conn) = w.sessions[i].conn else { return }
+    let .Some(event) = w.texts.get(at) else { return }
+    w.out.push(.Text { conn, text: event_text(w.sessions[i].events.end(), event) })
 }
 
 /// The same text as `std.json.encode(model.FromServer.Event { seq, event })`.
