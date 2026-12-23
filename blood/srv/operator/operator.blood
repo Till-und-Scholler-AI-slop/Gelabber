@@ -1,0 +1,105 @@
+/// The operator area. Everybody else gets `Missing`, as for something that was never built.
+namespace srv.operator
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "operator"
+        steps: [
+            """
+            CREATE TABLE audit(
+                id INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, operator INTEGER, address TEXT NOT NULL, act TEXT NOT NULL, target INTEGER NOT NULL, detail TEXT NOT NULL
+            );
+            CREATE TABLE choices(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, report_mail INTEGER NOT NULL, badge INTEGER NOT NULL);
+            """
+        ]
+    }
+}
+
+/// An operator, with the address that made them one.
+priv struct Operator { user: model.Id<model.User>, email: str }
+
+priv fn operator(w: srv.live.World, who: srv.live.Actor) -> Option<Operator> needs { sql.Db } fails { sql.Error } {
+    if w.settings.operators.is_empty() || !srv.accounts.operators(w)?.contains(who.user) { return .None }
+    .Some(Operator { user: who.user, email: srv.accounts.email_of(who.user)? ?? "" })
+}
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operator.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(me) = operator(w, who)? else { fail .Missing }
+    match cmd {
+        .Overview => {
+            record(mut w, me, "usage.read", 0, "")?
+            .Yes(.Operator(.Overview(overview(w)?)))
+        }
+        .Settings => .Yes(.Operator(settings(w)))
+        .Set { values } => {
+            set(mut w, me, values)?
+            .Yes(.Operator(settings(w)))
+        }
+        .Choose(c) => {
+            let _ = sql"INSERT INTO choices(user, report_mail, badge) VALUES(${me.user}, ${c.report_mail}, ${c.badge}) ON CONFLICT(user) DO UPDATE SET report_mail = excluded.report_mail, badge = excluded.badge".exec()?
+            w.tell(.User(me.user), .Operator(.Choices(c)))
+            .Yes(.Done)
+        }
+        .PutNotice(n) => {
+            let id = srv.contact.put_notice(mut w, n)?
+            record(mut w, me, "notice.publish", id.n, if n.kind is .Outage { "outage" } else { "maintenance" })?
+            .Yes(.Done)
+        }
+        .DropNotice => {
+            let old = srv.contact.drop_notice(mut w)?
+            record(mut w, me, "notice.remove", if old is .Some(x) { x.n } else { 0 }, "")?
+            .Yes(.Done)
+        }
+        .Write { to, text } => {
+            srv.contact.write(mut w, to, text, .Some(me.email.clone()))?
+            record(mut w, me, "accounts.message", to.n, "")?
+            .Yes(.Done)
+        }
+        .Written { to } => {
+            let all = srv.contact.written(w, to)?
+            record(mut w, me, "accounts.messages", to.n, "")?
+            .Yes(.Operator(.Written(all)))
+        }
+    }
+}
+
+/// None for everybody who is no operator.
+pub fn start(w: srv.live.World, who: srv.live.Actor) -> Option<model.Operator.Start> needs { sql.Db } fails { sql.Error } {
+    if operator(w, who)? is .None { return .None }
+    .Some(model.Operator.Start { waiting: model.Operator.Waiting {}, choices: choices(who.user)?, mail: w.sends_mail() })
+}
+
+@derive(sql.Row)
+priv struct Chosen { report_mail: bool, badge: bool }
+
+priv fn choices(user: model.Id<model.User>) -> model.Operator.Choices needs { sql.Db } fails { sql.Error } {
+    let .Some(c) = sql"SELECT report_mail, badge FROM choices WHERE user = $user".query_opt<Chosen>()? else { return model.Operator.Choices {} }
+    model.Operator.Choices { report_mail: c.report_mail, badge: c.badge }
+}
+
+/// Writes down what an operator did, for good. The database and the log keep it; nobody can change it in
+/// the app. `target` is the id of what it was done to, 0 for nothing in particular.
+priv fn record(mut w: srv.live.World, by: Operator, act: str, target: i64, detail: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id: model.Id<Operator> = w.new_id()
+    let _ = sql"INSERT INTO audit(id, at_ms, operator, address, act, target, detail) VALUES($id, ${srv.live.now_ms()}, ${by.user}, ${by.email}, $act, $target, $detail)".exec()?
+    w.note(.Info, "an operator acted", [("act", act.clone()), ("operator", "${by.user.n}"), ("target", "$target")].to_vec())
+}
+
+priv fn settings(w: srv.live.World) -> model.Operator.Reply {
+    let values: Vec<model.Setting.Value> = []
+    for s in model.SETTINGS { values.push(model.Setting.Value { of: s, value: w.line(s) }) }
+    .Settings { values, fixed: w.settings.fixed.clone() }
+}
+
+/// All of them or none.
+priv fn set(mut w: srv.live.World, me: Operator, values: Vec<model.Setting.Value>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    for v in values {
+        let s = v.of
+        let value = if v.value.trim().is_empty() { s.usual() } else { s.clean(v.value)? }
+        let old = w.line(s)
+        if value == old { continue }
+        w.set(s, value)?
+        record(mut w, me, "settings.change", 0, "${std.json.encode(s)}: ${std.json.encode(old)} -> ${std.json.encode(value)}")?
+        if s is .Contact { w.tell(.Everyone, .Contact(.Reach(value))) }
+    }
+}

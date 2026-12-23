@@ -1,0 +1,142 @@
+/// The tray of Linux desktops: an icon that a panel fetches from us over the bus (StatusNotifierItem),
+/// with a menu that it fetches too (dbusmenu).
+namespace host.outside
+
+const ITEM: str = "org.kde.StatusNotifierItem"
+const ITEM_AT: str = "/StatusNotifierItem"
+const MENU: str = "com.canonical.dbusmenu"
+const MENU_AT: str = "/MenuBar"
+const WATCHER: str = "org.kde.StatusNotifierWatcher"
+const PROPERTIES: str = "org.freedesktop.DBus.Properties"
+
+/// What the panel gets when it asks.
+struct Panel {
+    icon: host.system.Icon
+    tip: str
+    items: Vec<app.base.TrayItem>
+    /// Grows with each change of the menu.
+    turn: u32 = 0
+    /// The menu is there to be shown.
+    here: bool = false
+}
+
+/// The pixels as the panels want them: alpha first, then red, green, blue.
+fn pixels(i: host.system.Icon) -> host.dbus.Value {
+    let out: Vec<u8> = Vec.with_capacity(i.rgba.len())
+    let at: u64 = 0
+    while at + 3 < i.rgba.len() {
+        out.push(i.rgba[at + 3])
+        out.push(i.rgba[at])
+        out.push(i.rgba[at + 1])
+        out.push(i.rgba[at + 2])
+        at += 4
+    }
+    let side = i.size.cast_signed()
+    .List { of: "(iiay)", items: if i.size == 0 { [] } else { [.Struct([.I32(side), .I32(side), .Bytes(move out)])] } }
+}
+
+fn text(s: str) -> host.dbus.Value { host.dbus.Value.text(s) }
+
+fn Panel.properties(p: Panel) -> Vec<(str, host.dbus.Value)> {
+    let nothing: host.dbus.Value = .List { of: "(iiay)", items: [] }
+    // The first line is the title of the tip, the others stand below it.
+    let end = p.tip.find("\n") ?? p.tip.len()
+    let head = p.tip[..end].clone()
+    let rest = if end < p.tip.len() { p.tip[end + 1..].clone() } else { "" }
+    [
+        ("Category", text("Communications")), ("Id", text("gelabber")), ("Title", text("Gelabber")), ("Status", text("Active"))
+        ("WindowId", .U32(0)), ("IconName", text("")), ("IconPixmap", pixels(p.icon)), ("OverlayIconName", text("")), ("OverlayIconPixmap", nothing.clone())
+        ("AttentionIconName", text("")), ("AttentionIconPixmap", nothing.clone()), ("AttentionMovieName", text(""))
+        ("ToolTip", .Struct([text(""), nothing.clone(), text(head), text(rest)])), ("ItemIsMenu", .Bool(false)), ("Menu", .Path(MENU_AT.clone()))
+    ]
+}
+
+const MENU_PROPERTIES: [(str, str); 2] = [("Status", "normal"), ("TextDirection", "ltr")]
+
+fn menu_properties() -> Vec<(str, host.dbus.Value)> {
+    let all: Vec<(str, host.dbus.Value)> = [("Version", .U32(3)), ("IconThemePath", .List { of: "s", items: [] })]
+    for p in MENU_PROPERTIES { all.push((p.0.clone(), text(p.1))) }
+    all
+}
+
+/// The lines have the numbers 1, 2, …; 0 is the menu itself.
+fn line_of(p: Panel, id: i64) -> Vec<(str, host.dbus.Value)> {
+    if id < 1 || id.to_u64() > p.items.len() { return [("children-display", text("submenu"))] }
+    let i = p.items[id.to_u64() - 1]
+    // An underscore marks the key of a line, so a real one is written twice.
+    let all: Vec<(str, host.dbus.Value)> = [("label", text(i.label.replace("_", "__"))), ("enabled", .Bool(i.can && i.act.is_some())), ("visible", .Bool(true))]
+    if i.act is .Some(.Mute) || i.act is .Some(.Deafen) {
+        all.push(("toggle-type", text("checkmark")))
+        all.push(("toggle-state", .I32(if i.on { 1 } else { 0 })))
+    }
+    all
+}
+
+fn node(p: Panel, id: i64, deep: bool) -> host.dbus.Value {
+    let children: Vec<host.dbus.Value> = []
+    if id == 0 && deep { for i in 0..p.items.len() { children.push(host.dbus.Value.any(node(p, i.to_i64() + 1, false))) } }
+    .Struct([.I32(id.to_i32()), host.dbus.options(line_of(p, id)), .List { of: "v", items: children }])
+}
+
+/// Answers what a panel asks. The sign is what the person did.
+fn Panel.hear(p: Panel, m: host.dbus.Message) -> (Option<host.dbus.Message>, Option<host.system.Sign>) {
+    let sign: Option<host.system.Sign> = .None
+    let answer: Option<Vec<host.dbus.Value>> = .None
+    if m.interface == PROPERTIES {
+        let all = if m.path == ITEM_AT { p.properties() } else if m.path == MENU_AT { menu_properties() } else { [] }
+        if m.member == "GetAll" { answer = .Some([host.dbus.options(move all)]) } else if m.member == "Get" && m.body.len() == 2 {
+            let want = m.body[1].str() ?? ""
+            for a in all { if a.0 == want { answer = .Some([host.dbus.Value.any(a.1.clone())]) } }
+        }
+    } else if m.path == ITEM_AT {
+        match m.member {
+            "Activate" => {
+                sign = .Some(.Tray { line: -1 })
+                answer = .Some([])
+            }
+            "SecondaryActivate" | "ContextMenu" | "Scroll" => answer = .Some([])
+            _ => {}
+        }
+    } else if m.path == MENU_AT {
+        match m.member {
+            "GetLayout" => if m.body.len() == 3 { answer = .Some([.U32(p.turn), node(p, m.body[0].number() ?? 0, m.body[1].number() != .Some(0))]) }
+            "GetGroupProperties" => if m.body.len() == 2 {
+                let ids: Vec<i64> = []
+                for i in m.body[0].items() { ids.push(i.number() ?? 0) }
+                if ids.is_empty() { for i in 0..p.items.len() + 1 { ids.push(i.to_i64()) } }
+                let lines: Vec<host.dbus.Value> = []
+                for i in ids { lines.push(.Struct([.I32(i.to_i32()), host.dbus.options(line_of(p, i))])) }
+                answer = .Some([.List { of: "(ia{sv})", items: lines }])
+            }
+            "GetProperty" => if m.body.len() == 2 {
+                let want = m.body[1].str() ?? ""
+                for a in line_of(p, m.body[0].number() ?? 0) { if a.0 == want { answer = .Some([host.dbus.Value.any(a.1.clone())]) } }
+            }
+            "AboutToShow" => answer = .Some([.Bool(false)])
+            "AboutToShowGroup" => answer = .Some([.List { of: "i", items: [] }, .List { of: "i", items: [] }])
+            "Event" => {
+                if m.body.len() == 4 { sign = clicked(m.body[0], m.body[1]) }
+                answer = .Some([])
+            }
+            "EventGroup" => {
+                if m.body.len() == 1 { for e in m.body[0].items() { let of = e.items(); if of.len() == 4 && clicked(of[0], of[1]) is .Some(s) { sign = .Some(s.clone()) } } }
+                answer = .Some([.List { of: "i", items: [] }])
+            }
+            _ => {}
+        }
+    }
+    let back = if move answer is .Some(body) { m.reply(move body) } else { m.refuse("org.freedesktop.DBus.Error.UnknownMethod", "${m.interface}.${m.member}") }
+    (if m.quiet { .None } else { .Some(move back) }, move sign)
+}
+
+fn clicked(id: host.dbus.Value, what: host.dbus.Value) -> Option<host.system.Sign> { if what.str() == .Some("clicked") { .Some(.Tray { line: (id.number() ?? 0) - 1 }) } else { .None } }
+
+/// What the panel is told after a change.
+fn Panel.changed(p: Panel) -> Vec<host.dbus.Message> {
+    [host.dbus.signal(ITEM_AT, ITEM, "NewIcon", []), host.dbus.signal(ITEM_AT, ITEM, "NewToolTip", []), host.dbus.signal(MENU_AT, MENU, "LayoutUpdated", [.U32(p.turn), .I32(0)])]
+}
+
+/// The number on the entry of the taskbar, for the desktops that read it.
+fn launcher(count: i64, urgent: bool) -> host.dbus.Message {
+    host.dbus.signal("/com/canonical/unity/launcherentry/1", "com.canonical.Unity.LauncherEntry", "Update", [text("application://gelabber.desktop"), host.dbus.options([("count", .I64(count)), ("count-visible", .Bool(count > 0)), ("urgent", .Bool(urgent))])])
+}
