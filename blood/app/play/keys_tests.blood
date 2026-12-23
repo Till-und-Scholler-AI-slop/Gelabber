@@ -1,0 +1,248 @@
+/// The quick switcher, the shortcuts of the frame and the panes that can be pulled and folded.
+namespace app.play
+
+fn wide(path: str) -> Play {
+    let s = sample()
+    Play.start(move s.fake, app.base.Begin { path: path.clone(), ..begin_wide() })
+}
+
+fn ctrl(key: str) -> app.base.Key { app.base.Key { key: key.clone(), ctrl: true } }
+fn both(key: str) -> app.base.Key { app.base.Key { key: key.clone(), ctrl: true, alt: true } }
+
+/// The rows of the switcher from top to bottom.
+fn Play.found(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    rows(p.app.screen.root, false, mut out)
+    out
+}
+
+fn rows(n: view.Node, inside: bool, mut out: Vec<str>) {
+    if inside && n.kind is .Button { out.push(n.words()) }
+    for k in n.kids { rows(k, inside || n.look == "finder-list", mut out) }
+}
+
+test "the quick switcher finds places by the start, a word, the inside or single letters of a name" {
+    let p = wide("/")
+    assert p.key(ctrl("k"))
+    assert p.says("Tippe den Namen eines Kanals")
+    p.type_into("Wohin?", "PLANE")
+    assert p.found().len() == 1 && p.found()[0].contains("pläne")
+    p.type_into("Wohin?", "ausflug")
+    assert p.found()[0].contains("fotos-vom-letzten")
+    p.type_into("Wohin?", "wzr")
+    assert p.found()[0].contains("Wohnzimmer")
+    p.type_into("Wohin?", "mira")
+    assert p.found()[0].contains("Mira Lang")
+    p.type_into("Wohin?", "themes")
+    assert p.found()[0].contains("Einstellungen")
+    p.type_into("Wohin?", "gibt es nicht")
+    assert p.says("Nichts gefunden")
+}
+
+test "the first character narrows the quick switcher, and Enter opens the marked row" {
+    let p = wide("/")
+    let _ = p.key(ctrl("k"))
+    p.type_into("Wohin?", "!")
+    assert p.found().len() == 2 && p.found()[0].contains("Wohnzimmer")
+    p.type_into("Wohin?", "@")
+    assert p.found().len() == 4
+    p.type_into("Wohin?", "*")
+    assert p.found().len() == 2
+    p.type_into("Wohin?", "#")
+    assert p.found().len() == 4
+    let field = p.control("Wohin?")
+    p.at(field, .Walk, "1")
+    p.at(field, .Take, "")
+    assert p.has("Nachricht an #pläne") && !p.has("Wohin?")
+}
+
+test "the quick switcher starts with the places that were open last" {
+    let p = wide("/")
+    p.press("pläne")
+    p.press("fotos-vom-letzten-ausflug-ans-meer")
+    let _ = p.key(ctrl("k"))
+    assert p.found().len() == 2 && p.found()[0].contains("pläne") && p.found()[1].contains("allgemein")
+}
+
+test "an invite in the quick switcher opens here, or outside when it is another server's" {
+    let w = sample()
+    let sofa = w.sofa
+    let mira = w.mira
+    let code = w.fake.add_invite(sofa, mira, model.Invite.Terms {}).code
+    let p = Play.start(move w.fake, begin_wide())
+    let _ = p.key(ctrl("k"))
+    p.type_into("Wohin?", "https://anderswo.example/invite/$code")
+    assert p.says("Einladung einer anderen Instanz dort öffnen")
+    p.at(p.control("Wohin?"), .Take, "")
+    assert !p.has("Wohin?")
+    let out = false
+    for x in p.fake.done { if x is .Visit { href } && href == "https://anderswo.example/invite/$code" { out = true } }
+    assert out
+    for typed in [code.clone(), "https://chat.example/invite/$code"] {
+        let _ = p.key(ctrl("k"))
+        p.type_into("Wohin?", typed)
+        p.at(p.control("Wohin?"), .Take, "")
+        assert p.says("Mira Lang lädt dich ein.")
+        p.press("Abbrechen")
+    }
+}
+
+test "the address of an invite asks over the start page, for a new person right after they made an account" {
+    let w = sample()
+    let sofa = w.sofa
+    let mira = w.mira
+    let code = w.fake.add_invite(sofa, mira, model.Invite.Terms {}).code
+    w.fake.me = .None
+    let p = Play.start(move w.fake, app.base.Begin { path: "/invite/$code", ..begin_wide() })
+    assert p.says("Noch kein Konto?")
+    p.press("Konto erstellen")
+    p.type_into("E-Mail-Adresse", "neu@example.test")
+    p.type_into("Anzeigename", "Neu Hier")
+    p.type_into("Benutzername", "neu")
+    p.type_into("Passwort", "lang genug")
+    p.press("Konto erstellen")
+    assert p.says("Mira Lang lädt dich ein.")
+    p.press("Beitreten")
+    assert p.says("Wer kommt am Samstag")
+}
+
+test "APP-101 the list of fixed keys opens from the keyboard and from the account menu, by groups" {
+    for k in [ctrl("/"), app.base.Key { shift: true, ..ctrl("7") }] {
+        let p = wide("/")
+        assert p.key(k) && p.address() == "/settings/keys"
+        for x in ["Allgemein", "Schreiben", "Listen", "Strg+K", "Strg+Alt+S", "Umschalt+Eingabe"] { assert p.says(x) }
+    }
+    let p = wide("/")
+    p.press("Dein Konto")
+    p.press("Tastenkürzel")
+    assert p.says("Voriger Server")
+    // No key can be pressed on glass.
+    let s = sample()
+    let glass = Play.start(move s.fake, app.base.Begin { width: 390, coarse: true, ..begin_wide() })
+    glass.press("Dein Konto")
+    assert glass.has("Abmelden") && !glass.has("Tastenkürzel")
+    glass.press("Schnellsuche")
+    assert glass.has("Wohin?")
+}
+
+test "ACC-126 the advanced settings show the account ID and copy it" {
+    let s = sample()
+    let id = "${s.rafi.n}"
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/advanced", ..begin_wide() })
+    assert p.says(id)
+    p.press("Kontonummer kopieren")
+    assert copied(p) == [id] && p.says("Kopiert")
+}
+
+/// The groups of settings that something can be set in.
+fn settable(n: view.Node, mut out: Vec<view.Node>) {
+    if n.look == "set-group" && n.count(.Radio) + n.count(.Switch) + n.count(.Slider) + n.count(.Check) > 0 { out.push(n.clone()) }
+    for k in n.kids { settable(k, mut out) }
+}
+
+test "APP-132 every setting of the person says whether it holds for the account or for this device" {
+    for key in ["appearance", "themes", "language"] {
+        let p = wide("/settings/$key")
+        let all: Vec<view.Node> = []
+        settable(p.app.screen.root, mut all)
+        assert !all.is_empty()
+        for g in all { assert g.words().contains("Nur dieses Gerät") != g.words().contains("Auf allen Geräten") }
+    }
+}
+
+test "every shortcut that works stands in the sheet" {
+    let w = sample()
+    let p = Play.start(move w.fake, app.base.Begin { browser: true, ..begin_wide() })
+    let all = p.app.keys()
+    let names: Vec<str> = []
+    for k in all { if !(k.key == "7" || k.key == "/" && k.shift) { names.push(p.app.s.core.key_name(k)) } }
+    let _ = p.key(ctrl("/"))
+    assert names.len() > 8
+    for n in names { assert p.says(n) }
+}
+
+test "APP-099 shortcuts rest under a dialog and while a key is held down" {
+    let p = wide("/")
+    p.press("Server hinzufügen")
+    assert !p.key(ctrl("k")) && !p.key(both("s"))
+    p.press("Abbrechen")
+    assert !p.key(app.base.Key { repeat: true, ..ctrl("k") }) && !p.has("Wohin?")
+    assert p.key(ctrl("k"))
+    // On a Mac it is the other key.
+    let s = sample()
+    let mac = Play.start(move s.fake, app.base.Begin { system: "mac", ..begin_wide() })
+    assert !mac.key(ctrl("k")) && mac.key(app.base.Key { key: "k", meta: true })
+}
+
+test "Alt and an arrow go through the channels and stop at the ends" {
+    let p = wide("/")
+    let down = app.base.Key { key: "ArrowDown", alt: true }
+    let up = app.base.Key { key: "ArrowUp", alt: true }
+    let _ = p.key(up)
+    assert p.has("Nachricht an #allgemein")
+    let _ = p.key(down)
+    assert p.has("Nachricht an #pläne")
+    let _ = p.key(down)
+    let _ = p.key(down)
+    assert p.has("Nachricht an #fotos-vom-letzten-ausflug-ans-meer")
+}
+
+test "APP-109 Ctrl, Alt and an arrow go to the next and the previous server" {
+    let p = wide("/")
+    let first = p.app.s.core.server
+    assert p.key(both("ArrowDown")) && p.app.s.core.server != first
+    let _ = p.key(both("ArrowDown"))
+    assert p.key(both("ArrowUp")) && p.app.s.core.server == first
+}
+
+test "Ctrl and a comma open the settings where they were left" {
+    let p = wide("/")
+    assert p.key(ctrl(","))
+    assert p.says("Farbschema")
+    p.press("Themes")
+    p.press("Zurück")
+    let _ = p.key(ctrl(","))
+    assert p.address() == "/settings/themes"
+}
+
+test "APP-035 the edges of the panes are pulled, reset and remembered, and the page keeps its room" {
+    let p = wide("/")
+    let rooms = p.control("Breite der Kanalliste")
+    let side = p.control("Breite der rechten Leiste")
+    p.at(rooms, .Input, "300")
+    p.at(side, .Input, "900")
+    assert p.app.s.core.rooms_width() == 300 && p.app.s.core.side_width() == 360
+    let s = sample()
+    let again = Play.start(move s.fake, app.base.Begin { saved: p.app.s.core.saved.clone(), ..begin_wide() })
+    assert again.app.s.core.rooms_width() == 300 && again.app.s.core.side_width() == 360
+    // The pane on the right gives way first.
+    p.tell(.Sized { width: 1130, coarse: false, dark: true })
+    assert p.app.s.core.rooms_width() == 300 && p.app.s.core.side_width() == 326
+    p.at(p.control("Breite der Kanalliste"), .Twice, "")
+    assert p.app.s.core.rooms_width() == 240
+    p.tell(.Sized { width: 1280, coarse: true, dark: true })
+    assert !p.has("Breite der Kanalliste")
+}
+
+test "APP-036 the list of channels folds away by key, button and edge, and the servers stay" {
+    let p = wide("/")
+    assert p.key(both("s"))
+    assert !p.has("pläne") && p.has("Sofa")
+    let s = sample()
+    let again = Play.start(move s.fake, app.base.Begin { saved: p.app.s.core.saved.clone(), ..begin_wide() })
+    assert !again.has("pläne")
+    p.press("Kanalliste ausklappen")
+    assert p.has("pläne")
+    let edge = p.control("Breite der Kanalliste")
+    p.at(edge, .Input, "150")
+    assert p.has("pläne") && p.app.s.core.rooms_width() == 200
+    p.at(edge, .Input, "139")
+    assert !p.has("pläne")
+    p.at(edge, .Press, "")
+    assert p.has("pläne")
+    // Where the list is a page of its own nothing folds.
+    let _ = p.key(both("s"))
+    p.tell(.Sized { width: 390, coarse: true, dark: true })
+    p.press("Zurück")
+    assert p.has("pläne")
+}

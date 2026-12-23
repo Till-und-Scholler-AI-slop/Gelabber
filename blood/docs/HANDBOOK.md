@@ -393,3 +393,12 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
 - **Calls in tests** never open a device. A page needs `globalThis.gelabberSynthetic` before it loads (`host/web/test/site.mjs` and
   `live.mjs` set it), the desktop program `GELABBER_SYNTHETIC=1`: a voice out of numbers speaks then. In `app/play` the fake is the
   engine: `fake.sit`, `fake.speaks`, `fake.hold_calls`.
+
+**Colours, sizes and motion.** `app.settings` decides them (`State.put_on`), `Core.dress` holds them, and the hosts draw
+them. A look with `apart: true` and everything in it takes the colours that a theme can give the sidebars, and one with
+`dense: true` follows the density of lists. `Core.points()` is the width in points as they are drawn; compare with that and
+never with `Core.width`. Never write a colour, a radius or a duration of your own. For a colour that somebody chose there is
+`view.More.Tint` (bring text through `kit.ensure` first) and `kit.color_field`, a field with sliders whose steps
+`kit.turned` works out. A shortcut with `anywhere: true` also works over an open dialog.
+
+**Small files.** `Fx.Keep` offers a text as a file, `Fx.Read` brings the text of a file that somebody picked.

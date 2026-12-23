@@ -78,6 +78,7 @@ pub fn App.hear(mut a: App, conn: u64, text: str) -> u64 needs { sql.Db, jobs.Jo
     match move got {
         .Ok(.Hello { version, after }) if !greeted => a.greet(conn, who, version, after)
         .Ok(.Ask { id, command }) if greeted => a.command(conn, who, id, command.clone(), .None)
+        .Ok(.Beat) if greeted => a.world.send(conn, .Beat)
         _ => a.world.close(conn)
     }
     0

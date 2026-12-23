@@ -30,7 +30,19 @@ pub const TRY_AGAIN: Text = Text { de: "Erneut versuchen", en: "Try again" }
 pub const SOMEBODY: Text = Text { de: "Unbekannt", en: "Unknown" }
 pub const RECONNECTING: Text = Text { de: "Keine Verbindung. Gelabber versucht es weiter.", en: "No connection. Gelabber keeps trying." }
 pub const CONNECT_NOW: Text = Text { de: "Erneut verbinden", en: "Reconnect" }
-pub const OUTDATED: Text = Text { de: "Es gibt eine neue Version. Lade Gelabber neu.", en: "There is a new version. Reload Gelabber." }
+pub const RESTORED: Text = Text { de: "Die Verbindung steht wieder.", en: "Connected again." }
+pub const CONNECTING: Text = Text { de: "Verbindung wird aufgebaut …", en: "Connecting…" }
+pub const NO_NETWORK: Text = Text { de: "Dieses Gerät ist offline.", en: "This device is offline." }
+pub const NO_ANSWER: Text = Text { de: "Der Server antwortet nicht.", en: "The server does not answer." }
+pub const NO_ANSWER_TEXT: Text = Text { de: "Du bleibst angemeldet. Gelabber versucht es von selbst weiter.", en: "You stay signed in. Gelabber keeps trying by itself." }
+pub const NEW_VERSION: Text = Text { de: "Der Server hat eine neue Version.", en: "The server has a new version." }
+pub const OUTDATED: Text = Text { de: "Diese Version ist zu alt für den Server", en: "This version is too old for the server" }
+pub const OUTDATED_WEB: Text = Text { de: "Lade Gelabber neu, dann hast du die neue.", en: "Reload Gelabber to get the new one." }
+pub const OUTDATED_DESK: Text = Text { de: "Lade die neue Version herunter und installiere sie.", en: "Download the new version and install it." }
+pub const OPEN_DOWNLOADS: Text = Text { de: "Zur neuen Version", en: "Get the new version" }
+
+/// Until the next attempt to connect.
+pub fn next_try(l: model.Language, seconds: i64) -> str { match l { .German => "Nächster Versuch in $seconds s", .English => "Next try in $seconds s" } }
 pub const RELOAD: Text = Text { de: "Neu laden", en: "Reload" }
 
 pub fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }

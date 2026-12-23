@@ -117,7 +117,7 @@ pub fn status_of(r: model.Refusal) -> u16 {
         .SignedOut | .Bad { field: .Password, why: .Wrong } => 401
         .Disabled { .. } | .Forbidden | .Denied(_) => 403
         .Missing => 404
-        .Bad { why: .Taken, .. } => 409
+        .Bad { why: .Taken, .. } | .Stale => 409
         .Bad { .. } => 422
         .TooOften { .. } | .File(.UsedUp { .. }) => 429
         .File(_) => 422

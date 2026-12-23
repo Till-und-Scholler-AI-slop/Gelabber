@@ -1,0 +1,76 @@
+/// Choosing a colour: by its number, or by turning its hue, strength and lightness.
+namespace kit
+
+/// Hue in degrees, strength and lightness in percent.
+@derive(Copy, Eq, Show)
+pub struct Shade { h: i32, s: i32, l: i32 }
+
+pub fn shade_of(c: u32) -> Shade {
+    let (r, g, b) = (channel(c, 16) / 255.0, channel(c, 8) / 255.0, channel(c, 0) / 255.0)
+    let most = std.num.max<f64>(r, std.num.max<f64>(g, b))
+    let least = std.num.min<f64>(r, std.num.min<f64>(g, b))
+    let l = (most + least) / 2.0
+    let d = most - least
+    if d == 0.0 { return Shade { h: 0, s: 0, l: std.f64.round(l * 100.0).to_i32() } }
+    let s = d / (1.0 - std.f64.abs(2.0 * l - 1.0))
+    let h = if most == r { (g - b) / d } else if most == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 }
+    if h < 0.0 { h += 6.0 }
+    Shade { h: std.f64.round(h * 60.0).to_i32() % 360, s: std.f64.round(s * 100.0).to_i32(), l: std.f64.round(l * 100.0).to_i32() }
+}
+
+pub fn Shade.rgb(t: Shade) -> u32 { hsl(t.h.to_f64(), t.s.to_f64() / 100.0, t.l.to_f64() / 100.0) }
+
+/// `c` after the slider `axis` of a `color_field` went to `value`: 0 hue, 1 strength, 2 lightness.
+pub fn turned(c: u32, axis: u64, value: str) -> u32 {
+    let to = ((try std.num.parse_i64(value)).ok() ?? 0).to_i32()
+    let t = shade_of(c)
+    if axis == 2 { return Shade { l: std.num.clamp<i32>(to, 0, 100), ..t }.rgb() }
+    // Grey, black and white have no hue: turning it would change nothing that anybody sees.
+    t.l = std.num.clamp<i32>(t.l, 4, 96)
+    if axis == 1 { return Shade { s: std.num.clamp<i32>(to, 0, 100), ..t }.rgb() }
+    Shade { h: std.num.clamp<i32>(to, 0, 359), s: std.num.max<i32>(t.s, 12), ..t }.rgb()
+}
+
+/// The colour in `#1a2b3c`, `1a2b3c` or `#fff`.
+pub fn color_of(text: str) -> Option<u32> {
+    let s = text.trim()
+    let from: u64 = if s.starts_with("#") { 1 } else { 0 }
+    let long = s.len() - from
+    if long != 6 && long != 3 { return .None }
+    let out: u32 = 0
+    let twice: u64 = if long == 3 { 2 } else { 1 }
+    for i in from..s.len() {
+        let c = s.byte(i)
+        let d = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        for _ in 0..twice { out = out << 4 | d.to_u32() }
+    }
+    .Some(out)
+}
+
+/// A colour with its number, a swatch that opens three sliders, and a dropper where the host has one.
+/// `typed` is what stands in the field while it is no colour yet.
+pub struct ColorField { label: str, value: u32, typed: str = "", key: u64, dropper: bool = false, error: str = "" }
+
+/// `wrote` hears the text of the field, `turn` makes the message of a slider for `turned`, and `drop` asks
+/// for the dropper.
+pub fn color_field<Msg: std.Storable>(mut b: view.Build<Msg>, p: ColorField, move wrote: Msg, turn: (u64) -> Msg, move drop: Msg) {
+    let open = b.opens(.Press, p.key)
+    let on = b.on(.Input, move wrote)
+    b.enter(view.Node { kind: .Row, look: "color-row", key: p.key })
+    let tip = "${p.label}: ${say(b, lang.kit.TURN)}"
+    b.leaf(view.Node { kind: .Button, look: "swatch", label: tip, flags: if b.is_open(p.key) { view.EXPANDED } else { 0 }, more: [.Tint { fill: .Some(p.value) }], on: [open] })
+    b.words(.Para, "grow-label", p.label)
+    let bad: u32 = if p.error.is_empty() { 0 } else { view.INVALID }
+    b.leaf(view.Node { kind: .Field, look: "color-hex", label: p.label.clone(), text: if p.typed.is_empty() { hex(p.value) } else { p.typed.clone() }, hint: p.error.clone(), flags: bad, on: [on] })
+    if p.dropper { button(mut b, Button { label: say(b, lang.kit.DROPPER), tone: .Bare, icon: "eyedropper", words: false, small: true }, move drop) }
+    b.leave()
+    let t = shade_of(p.value)
+    let sliders: Vec<(lang.Text, i32, i32, str)> = [(lang.kit.HUE, 359, t.h, "${t.h}°"), (lang.kit.STRENGTH, 100, t.s, "${t.s} %"), (lang.kit.LIGHTNESS, 100, t.l, "${t.l} %")]
+    b.layer(p.key, view.Node { kind: .Popover, look: "popover", label: p.label.clone() }) { mut b =>
+        b.words(.Heading, "set-title", p.label)
+        for i in 0..sliders.len() {
+            let (name, most, value, shown) = sliders[i].clone()
+            slider(mut b, Slider { label: say(b, name), most, value, shown, key: i + 1 }, turn(i), turn(i))
+        }
+    }
+}
