@@ -48,6 +48,9 @@ pub enum Operator.Event {
 @derive(Eq, Show, std.Json)
 pub struct Operator.Start { waiting: Operator.Waiting, choices: Operator.Choices, mail: bool, invited_only: bool = false }
 
+/// What waits is counted up to here; the client says "99+".
+pub const WAITING_MOST: i64 = 100
+
 /// What nobody has dealt with yet.
 @derive(Copy, Eq, Show, std.Json)
 pub struct Operator.Waiting { reports: i64 = 0, feedback: i64 = 0 }

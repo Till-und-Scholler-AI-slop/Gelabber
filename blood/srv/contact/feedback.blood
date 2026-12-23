@@ -16,8 +16,8 @@ priv fn feedback_tables() -> str {
         id INTEGER PRIMARY KEY, state INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, user INTEGER REFERENCES people(id) ON DELETE CASCADE,
         visitor TEXT NOT NULL, about TEXT NOT NULL, picture INTEGER, details INTEGER, token TEXT, made_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL, fresh INTEGER NOT NULL
     );
+    CREATE INDEX feedback_kind ON feedback(kind, state, active_ms);
     CREATE INDEX feedback_state ON feedback(state, active_ms);
-    CREATE INDEX feedback_kind ON feedback(state, kind, active_ms);
     CREATE INDEX feedback_user ON feedback(user, active_ms);
     CREATE INDEX feedback_token ON feedback(token);
     CREATE TABLE answers(
@@ -77,7 +77,7 @@ priv fn handle_feedback(mut w: srv.live.World, who: srv.live.Actor, move cmd: mo
         }
         .Mine { skip } => {
             let entries: Vec<model.Feedback> = []
-            for e in sql"SELECT ${entry_columns()} FROM feedback WHERE user = ${who.user} ORDER BY active_ms DESC, id DESC LIMIT ${model.FEEDBACK_PAGE} OFFSET ${std.num.max(skip, 0)}".query_as<Entry>()? { entries.push(shown(w, e, true, false)?) }
+            for e in sql"SELECT ${entry_columns()} FROM feedback WHERE user = ${who.user} ORDER BY active_ms DESC LIMIT ${model.FEEDBACK_PAGE} OFFSET ${std.num.max(skip, 0)}".query_as<Entry>()? { entries.push(shown(w, e, true, false)?) }
             .Contact(.Feedback(model.Feedback.Page { entries, all: sql"SELECT COUNT(*) FROM feedback WHERE user = ${who.user}".scalar<i64>()? }))
         }
         .Answer { id, text } => {

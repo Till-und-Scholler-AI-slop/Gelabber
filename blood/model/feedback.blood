@@ -82,7 +82,12 @@ pub enum Feedback.Command {
 }
 
 @derive(Eq, Show, std.Json)
-pub struct Feedback.Page { entries: Vec<Feedback>, all: i64 }
+pub struct Feedback.Page {
+    entries: Vec<Feedback>
+    all: i64
+    /// There are more than `all`: nobody counted them.
+    more: bool = false
+}
 
 /// For operators, about all entries.
 @derive(Eq, Show, std.Json)

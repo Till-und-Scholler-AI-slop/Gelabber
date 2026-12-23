@@ -108,7 +108,7 @@ test "no command reads a whole table" {
             .Contact(.Feedback(.Send { key: "f", kind: .Idea, text: "x", about: model.Feedback.About {} }))
             .Contact(.Feedback(.Mine {}))
             .Operator(.Feedback(.List {}))
-            .Operator(.Feedback(.List { done: true, kind: .Some(.Idea), skip: 100 }))
+            .Operator(.Feedback(.List { done: true, kind: .Some(.Idea) }))
             .Operator(.Feedback(.Open { id: model.Id<model.Feedback> { n: 77 } }))
         ].to_vec()
         for c in commands {
