@@ -56,6 +56,9 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO kinds(user, program, system, first_ms, seen_ms) VALUES($n, 'Other', 'Other', 0, 0)")?
             let _ = tx.exec(sql"INSERT INTO homes(user, network, seen_ms) VALUES($n, $long, 0)")?
             let _ = tx.exec(sql"INSERT INTO invitations(id, code, email, note, made_ms) VALUES($n, ${"$long$n"}, '', '', 0)")?
+            let _ = tx.exec(sql"INSERT INTO asks(id, kind, mine, theirs, user, data, until_ms) VALUES($n, 'passkey', ${"$long$n"}, ${"$long$n"}, $n, $long, 9000000000000)")?
+            let _ = tx.exec(sql"INSERT INTO passkeys(id, user, key, public, count, name, made_ms) VALUES($n, $n, ${"$long$n"}, $long, 1, $long, 0)")?
+            let _ = tx.exec(sql"INSERT INTO identities(id, user, provider, subject, email, made_ms) VALUES($n, $n, 'test', ${"$long$n"}, $long, 0)")?
             let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, server, place) VALUES($n, 'text', $long, $server, $n)")?
         }
         for i in 1..=20_000 {
@@ -92,11 +95,18 @@ test "no command reads a whole table" {
         sql.sqlite.Sqlite.pragma_exec("cache_size = 4")?
         let _ = Meter.guilty()
 
+        let _ = sql"INSERT INTO identities(id, user, provider, subject, email, made_ms) VALUES(9996, ${who.user}, 'test', 'x', '', 0)".exec()?
+        let _ = sql"INSERT INTO passkeys(id, user, key, public, count, name, made_ms) VALUES(9996, ${who.user}, 'x', '', 1, 'x', 0)".exec()?
+
         let id = model.Id<model.Message> { n: 9_999 }
         let commands: Vec<model.Command> = [
             model.Command.Account(.Rename { name: "Anna B" })
             .Account(.Speak { language: .English })
             .Account(.Look)
+            .Account(.PasskeyProof)
+            .Account(.PasskeyStart { proof: model.Account.Proof { password: "right horse" } })
+            .Account(.PasskeyDrop { proof: model.Account.Proof { password: "right horse" }, id: model.Id<model.Passkey> { n: 9_996 } })
+            .Account(.Disconnect { provider: "test" })
             .Account(.ChangePassword { proof: model.Account.Proof { password: "right horse" }, new: "right horse 2" })
             .Account(.ChangeEmail { proof: model.Account.Proof { password: "right horse 2" }, email: "anna2@example.org" })
             .Account(.SignOutOthers { proof: model.Account.Proof { password: "right horse 2" } })
@@ -132,8 +142,8 @@ test "no command reads a whole table" {
         let _ = register(mut a, "bert")
         assert post(mut a, "/api/sign-in", "", std.json.encode(model.Account.SignIn { email: "bert@example.org", password: "right horse" })).0 == 200
         a.world.settings.mail = move mail
-        for ask in [model.Door.Ask.Look, .NewDevice { app: false }, .Forgot { email: "bert@example.org" }, .Again { email: "bert@example.org" }] { assert post(mut a, "/api/door", token, std.json.encode(ask)).0 == 200 }
-        for ask in [model.Door.Ask.Confirm { link: "x", password: "x", username: .None }, .Reset { link: "x", password: "right horse" }, .Move { link: "x" }, .Code { step: "x", code: "1" }, .Wait { wait: "x" }] { assert post(mut a, "/api/door", token, std.json.encode(ask)).0 == 410 }
+        for ask in [model.Door.Ask.Look, .NewDevice { app: false }, .PasskeyAsk { step: "" }, .Forgot { email: "bert@example.org" }, .Again { email: "bert@example.org" }] { assert post(mut a, "/api/door", token, std.json.encode(ask)).0 == 200 }
+        for ask in [model.Door.Ask.Confirm { link: "x", password: "x", username: .None }, .Reset { link: "x", password: "right horse" }, .Move { link: "x" }, .Code { step: "x", code: "1" }, .Wait { wait: "x" }, .App { code: "x" }, .Back { wait: "x", theirs: "x" }] { assert post(mut a, "/api/door", token, std.json.encode(ask)).0 == 410 }
         assert post(mut a, "/api/sign-out", token, "").0 == 200
         a.clear_up()
         assert std.text.join(Meter.guilty(), "\n") == ""

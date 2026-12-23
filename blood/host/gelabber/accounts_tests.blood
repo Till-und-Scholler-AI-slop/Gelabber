@@ -33,3 +33,12 @@ test "a server makes its own key once and keeps it" {
         assert first.len() == 64 && own_secret("/data")? == first
     }
 }
+
+test "Google signs people in once both of its values are there" {
+    assert from([])?.live.accounts.providers.is_empty()
+    assert blamed("GELABBER_GOOGLE_CLIENT=x") == "GELABBER_GOOGLE_SECRET" && blamed("GELABBER_GOOGLE_SECRET=x") == "GELABBER_GOOGLE_CLIENT"
+    let set = from(["GELABBER_GOOGLE_CLIENT=id", "GELABBER_GOOGLE_SECRET=s", "GELABBER_GOOGLE_ISSUER=https://id.example/"])?.live.accounts.providers
+    assert set == [srv.live.Provider { id: "google", name: "Google", issuer: "https://id.example", client: "id", secret: "s" }].to_vec()
+    let open = try from(["GELABBER_GOOGLE_CLIENT=id", "GELABBER_GOOGLE_SECRET=s", "GELABBER_GOOGLE_ISSUER=http://id.example"])
+    assert open is .Err(w) && w.name == "GELABBER_GOOGLE_ISSUER"
+}

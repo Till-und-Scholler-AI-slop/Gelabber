@@ -15,13 +15,28 @@ priv fn rules(vars: Map<str, str>) -> srv.live.Rules fails { Wrong } {
     let secret = of(vars, "GELABBER_SECRET") ?? ""
     if !secret.is_empty() && secret.len() < 32 { fail Wrong { name: "GELABBER_SECRET", advice: "write at least 32 random characters, such as the output of: openssl rand -hex 32" } }
     srv.live.Rules {
-        invited_only, contact, key: std.bytes.of_str(secret), plain_http: may_be_plain(vars)?
+        invited_only, contact, providers: providers(vars)?, key: std.bytes.of_str(secret), plain_http: may_be_plain(vars)?
         least_age: number(vars, "GELABBER_LEAST_AGE", 0, 1, 99)?
         wrong_here: number(vars, "GELABBER_WRONG_PASSWORDS", 10, 1, 10_000)?.to_u64()
         wrong_everywhere: number(vars, "GELABBER_WRONG_PASSWORDS_ALL", 100, 1, 1_000_000)?.to_u64()
         fixed_ms: number(vars, "GELABBER_SIGN_IN_ENDS_HOURS", 0, 1, 87_600)? * srv.live.HOUR_MS
         grace_days: number(vars, "GELABBER_DELETE_DAYS", 14, 0, 365)?
     }
+}
+
+/// Google, or any other provider that follows OpenID Connect under its button.
+priv fn providers(vars: Map<str, str>) -> Vec<srv.live.Provider> fails { Wrong } {
+    let client = of(vars, "GELABBER_GOOGLE_CLIENT") ?? ""
+    let secret = of(vars, "GELABBER_GOOGLE_SECRET") ?? ""
+    if client.is_empty() && secret.is_empty() { return [] }
+    if client.is_empty() { fail Wrong { name: "GELABBER_GOOGLE_CLIENT", advice: "write the client ID that belongs to GELABBER_GOOGLE_SECRET" } }
+    if secret.is_empty() { fail Wrong { name: "GELABBER_GOOGLE_SECRET", advice: "write the client secret that belongs to GELABBER_GOOGLE_CLIENT" } }
+    let issuer = of(vars, "GELABBER_GOOGLE_ISSUER") ?? "https://accounts.google.com"
+    while issuer.ends_with("/") { issuer = issuer[..issuer.len() - 1].clone() }
+    if !issuer.starts_with("https://") && !issuer.starts_with("http://127.0.0.1:") && !issuer.starts_with("http://localhost:") {
+        fail Wrong { name: "GELABBER_GOOGLE_ISSUER", advice: "write an address with https" }
+    }
+    [srv.live.Provider { id: "google", name: "Google", issuer, client, secret }].to_vec()
 }
 
 /// After how long without use a sign-in ends. It cannot outlast the end that every sign-in has.

@@ -284,7 +284,7 @@ test "a link that somebody else sent signs nobody in, and nobody in for them" {
         with_provider(mut s)
         let .Go { address, wait } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
         let theirs = visit(mut s, address, anna_there())?
-        for (mine, other) in [("".clone(), theirs.clone()), (wait.clone(), "".clone()), (wait.clone(), "guess".clone()), (theirs.clone(), wait.clone())] { assert ask_door(mut s, "", .Back { wait: mine.clone(), theirs: other.clone() }).no() == .Some(.Account(.Old)) }
+        for (mine, other) in [("", theirs.clone()), (wait.clone(), ""), (wait.clone(), "guess"), (theirs.clone(), wait.clone())] { assert ask_door(mut s, "", .Back { wait: mine.clone(), theirs: other.clone() }).no() == .Some(.Account(.Old)) }
         assert ask_door(mut s, "", .Back { wait, theirs }).reply()? is .Newcomer { .. }
         // A token for another program is not one for this server.
         assert through(mut s, "", Person { client: "other", ..anna_there() })?.no() == .Some(.Account(.Provider))
@@ -384,7 +384,7 @@ test "half ACC-073 a reset cuts off providers that belong to another address" {
             let _ = ask_door(mut s, "", .Forgot { email: "anna@example.org" })
             let link = mails(mut s)?[0].2.clone()
             let got = ask_door(mut s, "", .Reset { link, password: "a new horse" }).reply()?
-            assert if !lost { got is .In { .. } } else { got is .InWithout { providers, .. } && providers == ["Test".clone()].to_vec() }
+            assert if !lost { got is .In { .. } } else { got is .InWithout { providers, .. } && providers == ["Test"].to_vec() }
         }
     }
 }

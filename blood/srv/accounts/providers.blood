@@ -121,7 +121,7 @@ priv fn exchange(w: srv.live.World, p: srv.live.Provider, f: Flow, code: str) ->
     add(mut body, "client_id", p.client)
     add(mut body, "client_secret", p.secret)
     add(mut body, "code_verifier", f.verifier)
-    jobs.Fetch { post: true, url: f.tokens.clone(), headers: [("Content-Type".clone(), "application/x-www-form-urlencoded".clone()), ("Accept".clone(), "application/json".clone())].to_vec(), body: std.bytes.of_str(body), private: true }
+    jobs.Fetch { post: true, url: f.tokens.clone(), headers: [("Content-Type", "application/x-www-form-urlencoded"), ("Accept", "application/json")].to_vec(), body: std.bytes.of_str(body), private: true }
 }
 
 /// What the ID token says about the person. Its signature is not looked at: it came straight from the
