@@ -1,0 +1,40 @@
+/// Which version of Gelabber this is. The server says its own when a client comes, so each side knows
+/// how far the other one is.
+namespace model
+
+pub const RELEASE: str = "0.34.0"
+
+/// A version with three numbers.
+@derive(Copy, Eq, Show)
+pub struct Release { major: u32, minor: u32, patch: u32 }
+
+pub fn Release.read(text: str) -> Option<Release> {
+    let parts = text.split(".")
+    if parts.len() != 3 { return .None }
+    let n: [u32; 3] = [0; 3]
+    for i in 0..3 {
+        let part = if i == 0 && parts[0].starts_with("v") { parts[0][1..].clone() } else { parts[i].clone() }
+        let x: Option<u64> = try std.num.parse_u64(part)
+        let .Some(x) = x else { return .None }
+        if x > 1_000_000 { return .None }
+        n[i] = x.to_u32()
+    }
+    .Some(Release { major: n[0], minor: n[1], patch: n[2] })
+}
+
+pub fn Release.is_newer(a: Release, b: Release) -> bool {
+    if a.major != b.major { return a.major > b.major }
+    if a.minor != b.minor { return a.minor > b.minor }
+    a.patch > b.patch
+}
+
+/// How two versions get along. Neighbours of one minor version work together.
+@derive(Copy, Eq, Show)
+pub enum Fit { Good, AppOld, ServerOld }
+
+pub fn fit(app: Release, server: Release) -> Fit {
+    if app.major != server.major { return if app.major < server.major { .AppOld } else { .ServerOld } }
+    if app.minor + 1 < server.minor { return .AppOld }
+    if server.minor + 1 < app.minor { return .ServerOld }
+    .Good
+}

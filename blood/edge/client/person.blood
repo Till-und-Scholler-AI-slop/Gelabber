@@ -97,7 +97,7 @@ priv fn take_in(mut p: Person) {
 
 priv fn hear(mut p: Person, message: model.FromServer) {
     match message {
-        .Welcome { session, seq, start } => {
+        .Welcome { session, seq, start, .. } => {
             p.seen = .Some(model.Seen { session: session.clone(), seq })
             p.start = .Some(start.clone())
             p.events.clear()

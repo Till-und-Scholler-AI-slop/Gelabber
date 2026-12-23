@@ -1,0 +1,160 @@
+/// What a client has in a program of its own and not in a browser: a tray, an update, a place in the
+/// system's start. The program tells with `DeskNews` and is asked with `DeskOrder`. It decides
+/// nothing: what the tray says or when a new version is offered stands in `app.desktop`.
+namespace app.base
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum System { Mac, Windows, Linux }
+
+/// How the program came onto this computer. That decides how it gets a new version.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Setup {
+    /// The Windows installer, or the app from the disk image on a Mac.
+    Installer
+    /// An archive that somebody unpacked.
+    Archive
+    /// Arch's package manager.
+    Pacman
+    Flatpak
+}
+
+/// Whether the system starts the program by itself.
+@derive(Copy, Eq, Show, std.Json)
+pub enum AutoStart {
+    Off
+    On
+    /// The person switched it off in the system's own list, and only there it can be switched on.
+    Blocked
+    /// The system does not let the program into that list.
+    Refused
+}
+
+/// Who puts the picture together.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Drawing {
+    Card
+    /// The processor, because the person chose it.
+    Chosen
+    /// The processor, because the program was started with `--software-render`.
+    Asked
+    /// The processor, because the graphics card failed at the start.
+    Failed
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Desk {
+    system: System
+    setup: Setup
+    version: str
+    /// The server, as people type it: `https://chat.example.org`.
+    address: str
+    /// A tray is on the screen.
+    tray: bool = false
+    /// The system can hide the window and bring it back. Wayland cannot.
+    can_hide: bool = false
+    auto_start: AutoStart = .Off
+    drawing: Drawing = .Card
+    /// A program for the processor is there to draw with.
+    can_draw_alone: bool = true
+    /// `GELABBER_LOG` decides what the log holds, so the setting has no say.
+    log_fixed: bool = false
+    log_verbose: bool = false
+}
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum TrayAct { Open, Mute, Deafen, Leave, Quit }
+
+/// A line of the tray's menu. Without `act` it is a heading; without `can` it is grey.
+@derive(Eq, Show, std.Json)
+pub struct TrayItem { act: Option<TrayAct>, label: str, can: bool = true, on: bool = false }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TrayCall { None, On, Silent }
+
+/// What waits to be read.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Mark {
+    None
+    /// Something new that is not meant for this person in particular.
+    Some
+    /// This many mentions and direct messages.
+    Count { n: i64 }
+}
+
+/// All that the tray and the taskbar show. The program shows exactly this, whatever it showed before.
+@derive(Eq, Show, std.Json)
+pub struct Tray { call: TrayCall = .None, mark: Mark = .None, tip: str = "", items: Vec<TrayItem> = [] }
+
+/// Why there is no new version, or why it does not get in.
+@derive(Copy, Eq, Show, std.Json)
+pub enum NoUpdate { Offline, Refused, Unreadable, TooLarge, Forged, NotStored }
+
+@derive(Eq, Show, std.Json)
+pub enum UpdateNews {
+    /// The newest version there is, also when it is the one that runs. `page` is where to get it by hand;
+    /// `installs` says that the program can do it by itself.
+    Newest { version: str, page: str, installs: bool }
+    Loaded { percent: i64 }
+    /// The new version is on the disk and checked. The program ends now and starts again as the new one.
+    Restarting
+    Failed { why: NoUpdate, detail: str }
+}
+
+/// A key or a combination that works while another program is in front. `act` is whatever the client
+/// calls it; the host only gives it back.
+@derive(Eq, Show, std.Json)
+pub struct Hotkey { act: str, keys: str, label: str }
+
+/// What became of a hotkey: `shown` is how the system calls it, `wrong` why it does not work.
+@derive(Eq, Show, std.Json)
+pub struct Bound { act: str, shown: str = "", wrong: Option<Unbound> = .None }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Unbound {
+    /// Another program has it, or the system keeps it for itself.
+    Taken
+    /// The desktop has nothing for such keys.
+    Unsupported
+    /// The person said no.
+    Refused
+}
+
+@derive(Eq, Show, std.Json)
+pub enum DeskNews {
+    /// Comes first, and again whenever something of it changes.
+    Is(Desk)
+    /// Somebody opened a `gelabber://` address.
+    Link { href: str }
+    Tray(TrayAct)
+    Update(UpdateNews)
+    Bound(Vec<Bound>)
+    Hotkey { act: str, down: bool }
+    /// A file lies there now.
+    Saved { path: str }
+    NotSaved
+    /// No program took the address. It is on the clipboard now.
+    NotOpened { href: str }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum DeskOrder {
+    /// Shows the window and brings it to the front.
+    Raise
+    Quit
+    Tray(Tray)
+    /// Asks for attention without coming to the front.
+    Flash
+    AutoStart { on: bool }
+    CheckUpdate
+    InstallUpdate
+    /// Exactly these work from now on. None at all gives them back to the system.
+    Hotkeys(Vec<Hotkey>)
+    /// Goes to another server, with its own session, and opens `path` there.
+    Switch { address: str, path: str }
+    OpenLogs
+    VerboseLog { on: bool }
+    /// Opens a file of the server in the program that the system has for it.
+    OpenFile { href: str, name: str }
+    /// Shows a file in its folder.
+    Reveal { path: str }
+}

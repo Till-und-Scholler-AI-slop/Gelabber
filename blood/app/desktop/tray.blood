@@ -1,0 +1,44 @@
+/// What stands in the tray and on the taskbar button.
+namespace app.desktop
+
+/// The call as far as the tray is concerned. `mute_locked` and `deafen_locked` say why somebody cannot
+/// change it now.
+@derive(Eq, Show)
+pub struct Talk { room: str, muted: bool = false, deafened: bool = false, mute_locked: str = "", deafen_locked: str = "" }
+
+pub fn tray(l: model.Language, mark: app.base.Mark, talk: Option<Talk>) -> app.base.Tray {
+    let t = app.base.Tray { mark }
+    let news = match mark {
+        .None => ""
+        .Some => lang.desktop.UNREAD.to(l)
+        .Count { n } => lang.desktop.new_messages(l, n)
+    }
+    t.items.push(app.base.TrayItem { act: .Some(.Open), label: lang.desktop.OPEN.to(l) })
+    if talk is .Some(k) {
+        t.call = if k.muted || k.deafened { .Silent } else { .On }
+        let how = if k.deafened { lang.desktop.DEAF } else if k.muted { lang.desktop.MUTED } else { lang.desktop.IN_CALL }
+        t.tip = "${k.room} · ${how.to(l)}"
+        t.items.push(app.base.TrayItem { act: .None, label: k.room.clone(), can: false })
+        t.items.push(control(l, .Mute, lang.desktop.MUTE, k.muted, k.mute_locked))
+        t.items.push(control(l, .Deafen, lang.desktop.DEAFEN, k.deafened, k.deafen_locked))
+        t.items.push(app.base.TrayItem { act: .Some(.Leave), label: lang.desktop.LEAVE.to(l) })
+    }
+    if t.tip.is_empty() { t.tip = if news.is_empty() { lang.APP.clone() } else { move news } } else if !news.is_empty() { t.tip.push("\n$news") }
+    t.items.push(app.base.TrayItem { act: .Some(.Quit), label: lang.desktop.QUIT.to(l) })
+    t
+}
+
+fn control(l: model.Language, act: app.base.TrayAct, label: lang.Text, on: bool, locked: str) -> app.base.TrayItem {
+    let text = label.to(l)
+    if !locked.is_empty() { text.push(" ($locked)") }
+    app.base.TrayItem { act: .Some(act), label: move text, can: locked.is_empty(), on }
+}
+
+/// What a badge on the taskbar or the dock says: a number up to nine, `9+`, or a dot.
+pub fn badge(mark: app.base.Mark) -> str {
+    match mark {
+        .None => ""
+        .Some => "•"
+        .Count { n } => if n > 9 { "9+" } else { "$n" }
+    }
+}
