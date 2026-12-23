@@ -4,8 +4,9 @@ namespace sim
 pub struct Ledger {
     /// The id each key was answered with.
     made: Map<str, i64> = Map.new()
-    /// Messages that the server confirmed.
-    confirmed: Set<model.Id<model.Message>> = Set.new()
+    /// Messages that the server confirmed, with their room.
+    confirmed: Map<model.Id<model.Message>, model.Id<model.Room>> = Map.new()
+    felled: Set<model.Id<model.Room>> = Set.new()
     /// The latest commands, by who asked and what for.
     loot: Map<str, Vec<Loot>> = Map.new()
     /// Somebody asked to delete them.
@@ -35,7 +36,7 @@ fn listen(mut t: Town, i: u64, now: i64) {
             .Asked { id, command } => {
                 // What a twin asks for on its own holds nothing new, and the rest is stolen.
                 if i < DEVICES {
-                    put_marks(mut t, i, freight(t, command), spot_of(t, i, command))
+                    put_marks(mut t, i, freight(t, i, command), spot_of(t, i, command))
                     t.ledger.remember(t.devices[i].owner, command)
                 }
                 t.devices[i].open.insert(id, command.clone())
@@ -49,7 +50,7 @@ fn listen(mut t: Town, i: u64, now: i64) {
                 if refusal is .Broken { t.report.bad.push("the server broke at a command of ${who(t, i)}") }
             }
             .Heard(.Yes { id, reply }) => {
-                if reply is .Message(.Sent(m)) { let _ = t.ledger.confirmed.insert(m.id) }
+                if reply is .Message(.Sent { message, .. }) { t.ledger.confirmed.insert(message.id, message.room) }
                 let .Some(command) = t.devices[i].open.remove(id) else { continue }
                 if reply is .Server(.Created(made)) { put_marks(mut t, i, std.json.encode(command), .Some(.Server(made))) }
                 t.devices[i].granted.push(move command)

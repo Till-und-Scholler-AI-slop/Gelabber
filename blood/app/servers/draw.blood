@@ -41,25 +41,25 @@ fn letters(name: str) -> str {
 pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.server else { return }
     let .Some(here) = c.server_at(id) else { return }
-    let owner = here.owner == c.me
+    let builds = c.can(id, .ManageRooms)
     b.el(.Row, "head") { mut b =>
         b.words(.Heading, "head-title", here.name)
         kit.button(mut b, kit.Button { label: c.t(lang.servers.SERVER_MENU), tone: .Bare, icon: "chevron", words: false, small: true, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
     }
     b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
-    group(c, id, .Text, owner, mut b)
-    group(c, id, .Voice, owner, mut b)
+    group(c, id, .Text, builds, mut b)
+    group(c, id, .Voice, builds, mut b)
     b.leave()
 }
 
-fn group(c: app.base.Core, id: model.Id<model.Server>, kind: model.RoomKind, owner: bool, mut b: view.Build<Msg>) {
+fn group(c: app.base.Core, id: model.Id<model.Server>, kind: model.RoomKind, builds: bool, mut b: view.Build<Msg>) {
     let rooms = c.rooms_of(id, kind)
-    if rooms.is_empty() && !owner { return }
+    if rooms.is_empty() && !builds { return }
     let voice = kind is .Voice
     b.enter(view.Node { kind: .Row, look: "group", key: if voice { 2 } else { 1 } })
     b.words(.Heading, "group-title", c.t(if voice { lang.servers.VOICE_ROOMS } else { lang.servers.TEXT_ROOMS }))
-    if owner {
+    if builds {
         kit.button(mut b, kit.Button { label: c.t(if voice { lang.servers.NEW_VOICE_ROOM } else { lang.servers.NEW_TEXT_ROOM }), tone: .Bare, icon: "plus", words: false, small: true }, Msg.New(.NewRoom { kind }))
     }
     b.leave()
@@ -189,10 +189,10 @@ fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str
 }
 
 fn draw_menu(c: app.base.Core, mut b: view.Build<Msg>) {
-    let owner = match c.server { .Some(id) => match c.server_at(id) { .Some(x) => x.owner == c.me, .None => false }, .None => false }
+    let .Some(id) = c.server else { return }
     kit.menu(mut b, c.t(lang.servers.SERVER_MENU), Msg.Shut) { mut b =>
-        if owner { kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text })) }
-        if c.server is .Some(id) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(id))) }
-        if !owner { kit.menu_item(mut b, "sign-out", c.t(lang.invites.LEAVE), true, Msg.New(.Leave)) }
+        if c.can(id, .ManageRooms) { kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text })) }
+        if c.can(id, .Invite) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(id))) }
+        if c.can(id, .Leave) { kit.menu_item(mut b, "sign-out", c.t(lang.invites.LEAVE), true, Msg.New(.Leave)) }
     }
 }

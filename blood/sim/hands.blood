@@ -18,6 +18,8 @@ pub enum Deed {
     /// The network of everybody: 0 is good.
     Weather { kind: u64 }
     Wait { ms: u64 }
+    /// Whoever runs a server changes something about it.
+    Rule { which: u64 }
     /// Everybody stops, and what must hold is checked.
     Look
     /// The server stops and starts in good order.
@@ -34,7 +36,7 @@ pub fn plan(seed: u64, length: u64, devices: u64) -> Vec<Deed> {
     let out: Vec<Deed> = []
     for _ in 0..length {
         let device = r.below(devices)
-        let k = r.below(200)
+        let k = r.below(212)
         out.push(
             if k < 60 { .Write { device, how: r.below(1_000_000) } }
             else if k < 150 { .Use { device, which: r.below(1_000_000), how: r.below(1_000_000) } }
@@ -48,7 +50,8 @@ pub fn plan(seed: u64, length: u64, devices: u64) -> Vec<Deed> {
             else if k < 197 { .Look }
             else if k < 198 { .Restart }
             else if k < 199 { .PowerCut }
-            else { .Wait { ms: 90_000_000 } }
+            else if k < 200 { .Wait { ms: 90_000_000 } }
+            else { .Rule { which: r.below(1_000_000) } }
         )
     }
     out

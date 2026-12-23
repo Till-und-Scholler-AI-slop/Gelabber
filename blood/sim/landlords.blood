@@ -1,0 +1,90 @@
+/// Whoever runs a server changes roles, lists, timeouts and rooms while people write. It goes past the
+/// screen and straight to the server, so that rights change often and in every order.
+namespace sim
+
+const ROLES_MOST: u64 = 5
+
+/// Changes one rule of one server, and says in words what it was.
+fn rule(mut t: Town, mut e: edge.Edge, which: u64) -> str needs { Works } fails { sql.Error } {
+    let r = std.rand.seeded(which)
+    let all = e.app.world.servers.keys_view().to_vec()
+    if all.is_empty() { return "nobody runs a server" }
+    let server = all[r.below(all.len())]
+    let .Some(c) = e.app.world.servers.get_view(server) else { return "" }
+    let board = c.board.clone()
+    let members = c.members.keys_view().to_vec()
+    let rooms = e.app.world.rooms_of(server)
+    let flag = model.FLAGS[r.below(model.FLAGS.len())]
+    let at = r.below(std.num.max(board.roles.len(), 1))
+    let who = members[r.below(members.len())]
+    let now = srv.live.now_ms()
+    count(mut t.report.seen, "rules changed")
+    match r.below(14) {
+        0 | 1 => {
+            board.base = flipped(board.base, flag)
+            put_board(mut e, board)?
+            return "every member of ${server.n}: $flag is ${board.base.has(flag)}"
+        }
+        2 | 3 => {
+            if board.roles.len() >= ROLES_MOST { board.roles = board.roles.slice(1, board.roles.len()) }
+            let role = model.Role { id: e.app.world.new_id(), server, name: "Role ${which % 100}", flags: model.Flags.of([flag]), self_assignable: r.below(3) == 0 }
+            board.roles.insert(r.below(board.roles.len() + 1), role.clone()) ?? {}
+            put_board(mut e, board)?
+            return "a new role ${role.name} of ${server.n} with $flag"
+        }
+        4 if !board.roles.is_empty() => {
+            board.roles[at].flags = flipped(board.roles[at].flags, flag)
+            put_board(mut e, board)?
+            return "${board.roles[at].name} of ${server.n}: $flag is ${board.roles[at].flags.has(flag)}"
+        }
+        5 | 6 | 7 if !board.roles.is_empty() => {
+            let .Some(m) = e.app.world.member(server, who) else { return "" }
+            let id = board.roles[at].id
+            let roles = m.roles.clone()
+            if roles.contains(id) { roles.retain { x => x != id } } else { roles.push(id) }
+            e.app.world.act<()>(.None) { mut w => w.change_member(server, model.Member { roles: roles.clone(), ..m.clone() })? }?
+            return "${who.n} has the roles $roles on ${server.n}"
+        }
+        8 | 9 | 10 if !rooms.is_empty() => {
+            let room = rooms[r.below(rooms.len())]
+            let list: Option<model.Admits> = .None
+            if r.below(3) > 0 {
+                let a = model.Admits {}
+                if r.below(2) == 0 { a.people.push(who) }
+                if !board.roles.is_empty() && r.below(2) == 0 { a.roles.push(board.roles[at].id) }
+                list = .Some(a)
+            }
+            let to_see = r.below(3) > 0
+            let next = if to_see { model.Room { seen_by: list.clone(), ..room.clone() } } else { model.Room { used_by: list.clone(), ..room.clone() } }
+            e.app.world.act<()>(.None) { mut w => w.put_room(next)? }?
+            return "${room.name} is for $list to ${if to_see { "see" } else { "use" }}"
+        }
+        11 => {
+            let until = if r.below(2) == 0 { 0 } else { now + 60_000 }
+            e.app.world.act<()>(.None) { mut w => w.put_timeout(server, who, until)? }?
+            return "${who.n} is kept quiet on ${server.n} until $until"
+        }
+        12 => {
+            match r.below(3) {
+                0 => board.safety.closed = !board.safety.closed
+                1 => board.safety.has_rules = !board.safety.has_rules
+                _ => board.safety.wait_ms = if board.safety.wait_ms == 0 { 600_000 } else { 0 }
+            }
+            put_board(mut e, board)?
+            return "${server.n} is run with ${board.safety}"
+        }
+        _ => {
+            // Without a text room there is nothing left to do in a server.
+            let some = rooms.filter({ x => x.kind is .Text })
+            if some.len() < 3 { return "nothing" }
+            let gone = some[r.below(some.len())].id
+            let _ = t.ledger.felled.insert(gone)
+            e.app.world.act<()>(.None) { mut w => w.drop_room(gone)? }?
+            return "room ${gone.n} is deleted"
+        }
+    }
+}
+
+fn put_board(mut e: edge.Edge, b: model.Board) needs { sql.Db } fails { sql.Error } { e.app.world.act<()>(.None) { mut w => w.put_board(b)? }? }
+
+fn flipped(f: model.Flags, flag: model.Flag) -> model.Flags { f.changed(model.Flags.of([flag])) }

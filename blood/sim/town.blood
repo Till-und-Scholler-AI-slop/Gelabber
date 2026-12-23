@@ -314,6 +314,7 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
             std.sim.Env.advance_ns(asleep * MS)
             pass(mut t, mut e, (ms - asleep).to_i64())?
         }
+        .Rule { which } => line = rule(mut t, mut e, which)?
         .Look => look(mut t, mut e)?
         .Restart | .PowerCut => {}
     }

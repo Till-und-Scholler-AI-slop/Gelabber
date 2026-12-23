@@ -53,7 +53,8 @@ fn row_stamp(s: State, c: app.base.Core, h: app.base.History, waiting: Vec<Outgo
     let n = h.rows.len()
     if i == 0 { return view.mix(c.rev, if h.older { 1 } else { 2 }) }
     if i <= n { return stamp(s, c, h, i - 1) }
-    view.mix(view.mix(c.rev, if waiting[i - n - 1].failed.is_some() { 1 } else { 2 }), if joined(c, h, waiting, i - 1) { 1 } else { 2 })
+    let o = waiting[i - n - 1]
+    view.mix(view.mix(c.rev, if o.failed.is_none() { 2 } else if sends_again(c, o) { 1 } else { 3 }), if joined(c, h, waiting, i - 1) { 1 } else { 2 })
 }
 
 fn top(c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Build<Msg>) {
@@ -69,6 +70,8 @@ fn top(c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Buil
 fn stamp(s: State, c: app.base.Core, h: app.base.History, i: u64) -> u64 {
     let id = h.rows[i].message.id
     let x = view.mix(view.mix(c.rev, h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
+    // A timeout ends without any news.
+    if h.rows[i].message.author == c.me && edits(c, h.rows[i].message) { x = view.mix(x, 7) }
     if s.menu == .Some(id) { x = view.mix(x, 3) }
     if s.editing is .Some(e) && e.id == id {
         x = view.mix(view.mix(x, view.key_of(e.text)), if e.busy { 4 } else { 5 })
@@ -99,7 +102,6 @@ fn joined(c: app.base.Core, h: app.base.History, waiting: Vec<Outgoing>, i: u64)
 
 fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Build<Msg>) {
     let m = h.rows[i].message.clone()
-    let mine = m.author == c.me
     b.enter(view.Node { kind: .Col, look: "row" })
     if i == 0 && !h.older || i > 0 && day(c, h.rows[i - 1].message.made_ms) != day(c, m.made_ms) { day_line(c, m.made_ms, mut b) }
     let joins = follows(c, h, i)
@@ -108,14 +110,14 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
     side(c, m.author, m.made_ms, joins, mut b)
     b.el(.Col, "message-body") { mut b =>
         if !joins { who(c, m.author, m.made_ms, mut b) }
-        if s.editing is .Some(e) && e.id == m.id { editor(c, e, mut b) } else {
+        if s.editing is .Some(e) && e.id == m.id { editor(c, e, edits(c, m), mut b) } else {
             if !m.text.is_empty() { markdown(mut b, m.text) }
             if m.edited_ms.is_some() { b.words(.Para, "message-mark", c.t(lang.messages.EDITED)) }
         }
         for n in 0..m.files.len() { file(c, m, n, mut b) }
     }
     b.el(.Row, "message-tools") { mut b =>
-        if mine { kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), tone: .Bare, icon: "edit", words: false, small: true }, Msg.Edit(m.id)) }
+        if edits(c, m) { kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), tone: .Bare, icon: "edit", words: false, small: true }, Msg.Edit(m.id)) }
         kit.button(mut b, kit.Button { label: c.t(lang.messages.MORE), tone: .Bare, icon: "more", words: false, small: true, flags: if s.menu == .Some(m.id) { view.EXPANDED } else { 0 } }, Msg.Menu(m.id))
     }
     b.leave()
@@ -204,7 +206,7 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
         if o.failed is .Some(r) {
             b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_SENT)}. ${lang.refusal(c.language, r)}")
             b.el(.Row, "message-again") { mut b =>
-                kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry" }, Msg.Again { key: o.key.clone() })
+                kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry", flags: if sends_again(c, o) { 0 } else { view.DISABLED } }, Msg.Again { key: o.key.clone() })
                 kit.button(mut b, kit.Button { label: c.t(lang.messages.DISCARD), tone: .Bare, small: true }, Msg.Discard { key: o.key.clone() })
             }
         }
@@ -213,7 +215,7 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
     b.leave()
 }
 
-fn editor(c: app.base.Core, e: Editing, mut b: view.Build<Msg>) {
+fn editor(c: app.base.Core, e: Editing, may: bool, mut b: view.Build<Msg>) {
     let submit = b.on(.Submit, Msg.Save)
     let cancel = b.on(.Cancel, Msg.StopEdit)
     b.enter(view.Node { kind: .Form, look: "editor", label: c.t(lang.messages.EDITING), on: [submit, cancel] })
@@ -222,7 +224,7 @@ fn editor(c: app.base.Core, e: Editing, mut b: view.Build<Msg>) {
     if e.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
     b.el(.Row, "message-again") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), small: true }, Msg.StopEdit)
-        kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: view.SENDS | (if e.busy { view.BUSY } else { 0 }) }, Msg.Save)
+        kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: view.SENDS | (if e.busy { view.BUSY } else if !may { view.DISABLED } else { 0 }) }, Msg.Save)
     }
     b.leave()
 }
@@ -230,25 +232,32 @@ fn editor(c: app.base.Core, e: Editing, mut b: view.Build<Msg>) {
 fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
     let d = s.drafts.lookup(room.id) ?? Draft {}
     let label = lang.messages.write_to(c.language, room.name)
-    let submit = b.on(.Submit, Msg.Send)
-    let files = b.on(.Files, Msg.Files { json: "" })
-    b.enter(view.Node { kind: .Form, look: "composer", key: view.mix(room.id.n.to_u64(), 9) | 1, label: label.clone(), on: [submit, files] })
+    let no = c.why_not(room.id, .Write(rights.Letter { files: !d.files.is_empty() }))
+    let takes_files = c.may(room.id, .Write(rights.Letter { files: true }))
+    let on: Vec<view.On> = [b.on(.Submit, Msg.Send)]
+    if takes_files { on.push(b.on(.Files, Msg.Files { json: "" })) }
+    b.enter(view.Node { kind: .Form, look: "composer", key: view.mix(room.id.n.to_u64(), 9) | 1, label: label.clone(), on: move on })
     if !d.files.is_empty() {
         b.el(.List, "composer-files") { mut b => for f in d.files { attached(c, f, mut b) } }
         b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
     }
     b.el(.Row, "composer-row") { mut b =>
         let pick = b.on(.Files, Msg.Files { json: "" })
-        b.enter(view.Node { kind: .FilePick, look: "icon-button", label: c.t(lang.messages.ATTACH), on: [pick] })
+        b.enter(view.Node { kind: .FilePick, look: "icon-button", label: c.t(lang.messages.ATTACH), flags: if takes_files { 0 } else { view.DISABLED }, on: [pick] })
         kit.icon(mut b, "attach", 20)
         b.leave()
         let input = b.on(.Input, Msg.Write { text: "" })
         b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.clone(), label: label.clone(), hint: label.clone(), on: [input] })
-        kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND), tone: if ready(d) { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if ready(d) { 0 } else { view.DISABLED }) }, Msg.Send)
+        kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND), tone: if ready(d) { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if ready(d) && no.is_none() { 0 } else { view.DISABLED }) }, Msg.Send)
     }
-    if d.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
+    if d.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) } else if no is .Some(r) { b.words(.Para, "field-hint", lang.refusal(c.language, r)) }
     b.leave()
 }
+
+fn sends_again(c: app.base.Core, o: Outgoing) -> bool { c.may(o.room, .Write(rights.Letter { files: !o.files.is_empty() })) }
+
+/// Whether to offer editing a message to this person.
+fn edits(c: app.base.Core, m: model.Message) -> bool { c.may(m.room, .Edit { yours: m.author == c.me, fixed: false }) }
 
 fn attached(c: app.base.Core, f: Attached, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: "attached", key: view.key_of(f.from.file) })
@@ -268,11 +277,10 @@ fn attached(c: app.base.Core, f: Attached, mut b: view.Build<Msg>) {
 
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.menu is .Some(id) && message(c, id) is .Some(m) {
-        let mine = m.author == c.me
         kit.menu(mut b, c.t(lang.messages.MORE), Msg.CloseMenu) { mut b =>
-            if mine { kit.menu_item(mut b, "edit", c.t(lang.messages.EDIT), false, Msg.Edit(id)) }
+            if edits(c, m) { kit.menu_item(mut b, "edit", c.t(lang.messages.EDIT), false, Msg.Edit(id)) }
             if !m.text.is_empty() { kit.menu_item(mut b, "copy", c.t(lang.messages.COPY_TEXT), false, Msg.CopyText(id)) }
-            if mine { kit.menu_item(mut b, "delete", c.t(lang.DELETE), true, Msg.AskDelete(id)) }
+            if c.may(m.room, .Delete { yours: m.author == c.me }) { kit.menu_item(mut b, "delete", c.t(lang.DELETE), true, Msg.AskDelete(id)) }
         }
     }
     if s.deleting is .Some(id) && message(c, id) is .Some(m) {

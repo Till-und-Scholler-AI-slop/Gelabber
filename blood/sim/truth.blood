@@ -40,10 +40,10 @@ fn try_out(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fails { 
 }
 
 @derive(sql.Row)
-struct Kept { id: model.Id<model.Message>, text: str }
+struct Kept { id: model.Id<model.Message>, text: str, made_ms: i64 }
 
 fn kept(room: model.Id<model.Room>) -> Vec<Kept> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, text FROM messages WHERE room = $room ORDER BY room, pos".query_as<Kept>()?
+    sql"SELECT id, text, made_ms FROM messages WHERE room = $room ORDER BY room, pos".query_as<Kept>()?
 }
 
 fn check_store(mut t: Town) needs { sql.Db, sql.sqlite.Sqlite } fails { sql.Error } {
@@ -51,8 +51,9 @@ fn check_store(mut t: Town) needs { sql.Db, sql.sqlite.Sqlite } fails { sql.Erro
     if sound != "ok" { t.report.bad.push("the database is damaged: $sound") }
     let there: Set<model.Id<model.Message>> = Set.new()
     for id in sql"SELECT id FROM messages".query_as<Only>()? { let _ = there.insert(id.id) }
-    for id in t.ledger.confirmed.items_view() {
-        if !there.contains(id) && !t.ledger.doomed.contains(id) { t.report.bad.push("message ${id.n} was confirmed and is lost") }
+    for id in t.ledger.confirmed.keys_view() {
+        let felled = t.ledger.confirmed.lookup(id) is .Some(room) && t.ledger.felled.contains(room)
+        if !there.contains(id) && !t.ledger.doomed.contains(id) && !felled { t.report.bad.push("message ${id.n} was confirmed and is lost") }
     }
 }
 
@@ -68,7 +69,9 @@ fn check_memory(mut t: Town, e: edge.Edge) needs { sql.Db, std.sys.Random } fail
     if live.servers.len() != fresh.servers.len() { t.report.bad.push("the server remembers other servers than its database") }
     for c in fresh.servers.values_view() {
         let .Some(l) = live.servers.get_view(c.server.id) else { continue }
-        let same = l.server == c.server && l.members.len() == c.members.len() && c.members.keys_view().all({ u => l.members.lookup(u) == c.members.lookup(u) })
+        let same = l.server == c.server && l.board == c.board && l.law == c.law && l.members.len() == c.members.len() && c.members.keys_view().all({ u =>
+            l.members.get_view(u) is .Some(a) && c.members.get_view(u) is .Some(b) && a.member == b.member && a.accepted_rules == b.accepted_rules && a.is == b.is
+        })
         if !same { t.report.bad.push("the server remembers ${c.server.name} otherwise than its database") }
     }
 }
@@ -98,7 +101,7 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
         t.devices[i].calm(srv.live.now_ms())
         for d in [i, at] { t.devices[d].to_newest(srv.live.now_ms()) }
         if !rest(mut t, mut e)? { break }
-        compare_history(mut t, i, r)?
+        compare_history(mut t, e, i, r)?
         compare_screens(mut t, i, at, r.name)
     }
     for o in t.devices[i].app.s.messages.outgoing {
@@ -122,19 +125,28 @@ fn compare_core(mut t: Town, i: u64, at: u64) {
     if std.text.show(mine) != std.text.show(fresh) { bad.push("$me has the rooms $mine and would have $fresh") }
     for u in b.people.values_view() { if a.people.lookup(u.id) != .Some(u.clone()) { bad.push("$me knows ${a.people.lookup(u.id)} and would know $u") } }
     for s in b.servers {
-        let (mine, fresh) = (sorted(a.members.lookup(s.id) ?? [], { u => u.n }), sorted(b.members.lookup(s.id) ?? [], { u => u.n }))
-        if mine != fresh { bad.push("$me sees the members $mine of ${s.name} and would see $fresh") }
+        let (mine, fresh) = (realm_words(a, s.id), realm_words(b, s.id))
+        if mine != fresh { bad.push("$me knows of ${s.name}\n    $mine\n  and would know\n    $fresh") }
     }
     for b in bad { t.report.bad.push(b.clone()) }
 }
 
+/// Everything a client knows about who may do what on a server.
+fn realm_words(c: app.base.Core, server: model.Id<model.Server>) -> str {
+    let .Some(r) = c.realms.get_view(server) else { return "nothing" }
+    let members: Vec<model.Member> = []
+    for u in r.members.keys_view() { if c.member(server, u) is .Some(m) { members.push(m) } }
+    "${r.board} ${sorted(move members, { m => m.user.n })} ${sorted(r.holds.clone(), { h => h.user.n })}"
+}
+
 /// The messages a device has of a room are a piece of what the server keeps, without a hole.
-fn compare_history(mut t: Town, i: u64, r: model.Room) needs { sql.Db } fails { sql.Error } {
+fn compare_history(mut t: Town, e: edge.Edge, i: u64, r: model.Room) needs { sql.Db } fails { sql.Error } {
     let .Some(h) = t.devices[i].app.s.core.histories.get_view(r.id) else {
         t.report.bad.push("${who(t, i)} has nothing of ${r.name}")
         return
     }
-    let truth = kept(r.id)?
+    let from = reads_from(e, t.devices[i].app.s.core.me, .Room(r.id)) ?? 0
+    let truth = kept(r.id)?.filter({ k => k.made_ms >= from })
     let mine: Vec<str> = []
     for e in h.rows { mine.push("${e.message.id.n} ${e.message.text}") }
     let all: Vec<str> = []
