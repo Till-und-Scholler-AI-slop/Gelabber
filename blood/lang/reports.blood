@@ -1,0 +1,10 @@
+/// Reports, flags and the word that they were handled.
+namespace lang.reports
+
+pub fn handled_mail(instance: str) -> lang.Letter {
+    lang.Letter.named(
+        "Deine Meldung wurde bearbeitet", "Your report was handled",
+        "der Betreiber von $instance hat sich deine Meldung angesehen und sie bearbeitet. Danke, dass du Bescheid gegeben hast."
+        "the operator of $instance has looked at your report and handled it. Thank you for letting us know."
+    )
+}

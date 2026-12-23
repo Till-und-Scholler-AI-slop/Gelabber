@@ -1,0 +1,141 @@
+/// Reports to the operator of the installation, and what became of them.
+namespace srv.reports
+
+/// `target` names what a report is about, so that one person has one open report for it.
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "reports"
+        steps: [
+            """
+            CREATE TABLE flags(
+                id INTEGER PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+                message INTEGER NOT NULL, author INTEGER NOT NULL, by INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                reason TEXT NOT NULL, details TEXT NOT NULL, seen TEXT NOT NULL
+            );
+            CREATE INDEX flags_server ON flags(server, id);
+            CREATE UNIQUE INDEX flags_message ON flags(message, by);
+            CREATE INDEX flags_room ON flags(room);
+            CREATE INDEX flags_by ON flags(by);
+            CREATE TABLE reports(
+                id INTEGER PRIMARY KEY, by INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, kind TEXT NOT NULL, target INTEGER NOT NULL, server INTEGER,
+                about TEXT NOT NULL, reason TEXT NOT NULL, details TEXT NOT NULL, seen TEXT NOT NULL, name TEXT NOT NULL,
+                done_ms INTEGER, done_by INTEGER, acted INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT ''
+            );
+            CREATE UNIQUE INDEX reports_open ON reports(by, kind, target) WHERE done_ms IS NULL;
+            CREATE INDEX reports_done ON reports(done_ms, id);
+            CREATE INDEX reports_server ON reports(server, id);
+            CREATE TABLE report_notices(
+                id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, kind TEXT NOT NULL, name TEXT NOT NULL,
+                by_operator INTEGER NOT NULL, at_ms INTEGER NOT NULL
+            );
+            CREATE INDEX report_notices_user ON report_notices(user, id);
+            """
+        ]
+    }
+}
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Report.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Send { about, reason, details } => send(mut w, who, about, reason, details)?
+        .Flag { message, reason, details } => flag(mut w, who, message, reason, details)?
+        .Flags { server } => return .Yes(.Report(flags(w, who, server)?))
+        .Handled { flag, remove } => handled(mut w, who, flag, remove)?
+        .Mine => return .Yes(.Report(.Mine { open: open_for(w, who.user)?, notices: notices_of(who.user)? }))
+        .Dismiss { notice } => dismiss(mut w, who, notice)?
+    }
+    .Yes(.Done)
+}
+
+/// Reports and flags share one limit.
+priv fn count(mut w: srv.live.World, who: srv.live.Actor) needs { std.sys.Clock } fails { model.Refusal } {
+    w.limit("report", "${who.user.n}", srv.live.Rate { most: model.REPORTS_AN_HOUR, per_ms: srv.live.HOUR_MS })?
+}
+
+/// Copies what the person sees, because it may be gone or different when somebody looks into it.
+priv fn send(mut w: srv.live.World, who: srv.live.Actor, about: model.Report.About, reason: model.Report.Reason, details: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let why = model.Report.clean(reason, details)?
+    let (kind, target, server, name, seen) = look(w, who, about)?
+    if sql"SELECT id FROM reports WHERE by = ${who.user} AND kind = $kind AND target = $target AND done_ms IS NULL".scalar_opt<i64>()? is .Some(_) { return }
+    count(mut w, who)?
+    let id: model.Id<model.Report> = w.new_id()
+    let _ = sql"INSERT INTO reports(id, by, kind, target, server, about, reason, details, seen, name) VALUES($id, ${who.user}, $kind, $target, $server, ${std.json.encode(about)}, ${std.json.encode(reason)}, $why, ${std.json.encode(seen)}, $name)".exec()?
+}
+
+priv fn look(w: srv.live.World, who: srv.live.Actor, about: model.Report.About) -> (model.Report.Kind, i64, Option<model.Id<model.Server>>, str, model.Report.Seen) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    match about {
+        .Server(id) => {
+            let me = srv.live.seat_of(w, who.user, id)?
+            if me.owner { fail .Denied(.Yours) }
+            let .Some(c) = w.servers.get_view(id) else { fail .Missing }
+            (.Server, id.n, .Some(id), c.server.name.clone(), .Server { server: c.server.clone(), members: c.members.len() })
+        }
+        .Message(id) => {
+            let m = srv.post.seen(w, who.user, id)?
+            if m.author == who.user { fail .Denied(.Yours) }
+            let server: Option<model.Id<model.Server>> = .None
+            if w.rooms.get_view(m.room) is .Some(r) { server = r.server }
+            let seen = seen_message(w, m)?
+            (.Message, id.n, server, person_name(w, m.author), seen)
+        }
+        .Person { user, on } => {
+            if user == who.user { fail .Denied(.Oneself) }
+            let .Some(u) = w.people.get_cloned(user) else { fail .Missing }
+            if u.bot { fail .Denied(.Bot) }
+            let member: Option<model.Member> = .None
+            if on is .Some(s) {
+                let _ = srv.live.seat_of(w, who.user, s)?
+                member = w.member(s, user)
+            }
+            (.Person, user.n, on, u.name.clone(), .Person { user: u, member })
+        }
+    }
+}
+
+priv fn seen_message(w: srv.live.World, m: model.Message) -> model.Report.Seen fails { model.Refusal } {
+    let .Some(author) = w.people.get_cloned(m.author) else { fail .Missing }
+    let room = ""
+    let server = ""
+    if w.rooms.get_view(m.room) is .Some(r) {
+        room = r.name.clone()
+        if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) { server = c.server.name.clone() }
+    }
+    .Message { message: m.clone(), author, room, server }
+}
+
+priv fn person_name(w: srv.live.World, id: model.Id<model.User>) -> str { match w.people.get_view(id) { .Some(u) => u.name.clone(), .None => "" } }
+
+@derive(sql.Row)
+priv struct Row { by: model.Id<model.User>, kind: model.Report.Kind, name: str, done_ms: Option<i64> }
+
+/// The operator closes a report, `acted` if something was done about it. Its reporter hears that it
+/// was handled, and nothing else.
+pub fn close(mut w: srv.live.World, id: model.Id<model.Report>, by: model.Id<model.User>, acted: bool, note: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(r) = sql"SELECT by, kind, name, done_ms FROM reports WHERE id = $id".query_opt<Row>()? else { fail .Missing }
+    if r.done_ms.is_some() { fail .Denied(.Fixed) }
+    let now = srv.live.now_ms()
+    let _ = sql"UPDATE reports SET done_ms = $now, done_by = $by, acted = $acted, note = $note WHERE id = $id".exec()?
+    give_notice(mut w, r.by, r.kind, r.name, true)?
+    w.mail(.Person(r.by), lang.reports.handled_mail(w.settings.instance()))?
+}
+
+/// Tells the reporter that somebody looked at it.
+priv fn give_notice(mut w: srv.live.World, user: model.Id<model.User>, kind: model.Report.Kind, name: str, by_operator: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id: model.Id<model.Report> = w.new_id()
+    let at_ms = srv.live.now_ms()
+    let _ = sql"INSERT INTO report_notices(id, user, kind, name, by_operator, at_ms) VALUES($id, $user, $kind, $name, $by_operator, $at_ms)".exec()?
+    let old = store.ids<model.Report>(sql"SELECT id FROM report_notices WHERE user = $user ORDER BY id DESC LIMIT 100 OFFSET ${model.REPORTS_PAGE}")?
+    for x in old { let _ = sql"DELETE FROM report_notices WHERE id = $x".exec()? }
+    w.tell(.User(user), .Report(.Notice(model.Report.Notice { id, kind, name: name.clone(), by_operator, at_ms })))
+}
+
+/// The newest first.
+priv fn notices_of(user: model.Id<model.User>) -> Vec<model.Report.Notice> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, kind, name, by_operator, at_ms FROM report_notices WHERE user = $user ORDER BY id DESC LIMIT ${model.REPORTS_PAGE}".query_as<model.Report.Notice>()?
+}
+
+priv fn dismiss(mut w: srv.live.World, who: srv.live.Actor, notice: model.Id<model.Report>) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let mine = sql"SELECT id FROM report_notices WHERE id = $notice AND user = ${who.user}".scalar_opt<i64>()?
+    if mine is .None { fail .Missing }
+    let _ = sql"DELETE FROM report_notices WHERE id = $notice".exec()?
+    w.tell(.User(who.user), .Report(.Dismissed(notice)))
+}

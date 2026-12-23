@@ -35,7 +35,7 @@ priv fn turned_away(s: srv.live.Stage, who: srv.live.Actor) -> Option<model.Refu
 
 /// Till owns the server, Rafi moderates it, Eva is a member.
 priv fn staffed() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, std.json.Bad } {
-    let s = srv.live.Stage.open([])?
+    let s = srv.live.Stage.open([srv.post.tables()])?
     let (rafi, eva, server) = (s.rafi.clone(), s.eva.clone(), s.server)
     let _ = s.role("Mods", [.ModerateMembers], [rafi.clone()])?
     s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
@@ -133,7 +133,7 @@ test "SRV-177 SRV-179 SRV-181 a ban keeps somebody out, member or not, until a m
         // The ban of a member also ends the membership.
         s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
         let _ = ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 3_600_000 })?
-        assert !srv.live.is_member(s.world, eva.user, server) && srv.live.wipes()?.len() == 1
+        assert !srv.live.is_member(s.world, eva.user, server)
         assert (try ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 5 })) == .Err(.Bad { field: .Choice, why: .Wrong })
     }
 }
@@ -277,5 +277,40 @@ test "SRV-173 SRV-174 SRV-175 a pause closes every way in until its end or until
         assert guard(mut s, rafi, .Resume { server })? == .Done && turned_away(s, eva) == .None
         let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, till, .Read { server, by: .None, kind: .Some(.Server), before: .None })? else { assert false }
         assert entries[0].action == .JoinsResumed && entries[1].action == .JoinsPaused && entries.len() == 3
+    }
+}
+
+test "MSG-029 a ban deletes what the person wrote on this server since then, however much, and nothing else" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        let s = srv.live.Stage.open([srv.post.tables()])?
+        let (till, rafi, server, text) = (s.till.clone(), s.rafi.clone(), s.server, s.text)
+        let far = model.Id<model.Server> { n: 5 }
+        let room = model.Id<model.Room> { n: 6 }
+        let post = model.Id<model.Room> { n: 7 }
+        s.world.act<()>(.None) { mut w =>
+            w.put_server(model.Server { id: far, name: "Far", owner: rafi.user })?
+            w.put_room(model.Room { id: room, kind: .Text, name: "far", server: .Some(far) })?
+            w.put_room(model.Room { id: post, kind: .Post, name: "post", server: .Some(server), parent: .Some(text) })?
+        }?
+        let put: i64 = 0
+        let write: Vec<(srv.live.Actor, model.Id<model.Room>)> = [(rafi.clone(), text), (till.clone(), text)]
+        for (who, r) in write { s.world.act<()>(.None) { mut w => let _ = srv.post.send(mut w, who.user, r, srv.post.Letter { text: "old" }, "")? }? }
+        std.sys.Clock.Test.advance(std.time.nanos(3_600_001 * 1_000_000))
+        for i in 0..1_100 {
+            let id: model.Id<model.Message> = s.world.new_id()
+            put += 1
+            let r = if i % 100 == 0 { room } else if i == 1 { post } else { text }
+            let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $r, ${rafi.user}, 'new', 0, $id)".exec()?
+        }
+        s.world.act<()>(.None) { mut w => let _ = srv.post.send(mut w, till.user, text, srv.post.Letter { text: "new" }, "")? }?
+        let _ = ask(mut s, till, .Ban { server, users: [rafi.user], reason: "", wipe_ms: 3_600_000 })?
+        let left = sql"SELECT count(*) FROM messages WHERE author = ${rafi.user}".scalar<i64>()?
+        assert left > 12 && left < put
+        s.world.act<()>(.None) { mut w => srv.post.wipe(mut w)? }?
+        // The old one here and the eleven elsewhere stay, Till's do too.
+        assert sql"SELECT count(*) FROM messages WHERE author = ${rafi.user}".scalar<i64>()? == 12
+        assert sql"SELECT count(*) FROM messages WHERE author = ${till.user}".scalar<i64>()? == 2
+        assert s.world.rooms.get_view(post) is .None && s.world.rooms.get_view(room).is_some() && srv.live.next_wipe()? is .None
     }
 }

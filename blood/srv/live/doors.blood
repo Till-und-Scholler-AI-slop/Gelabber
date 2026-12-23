@@ -41,16 +41,22 @@ pub fn put_came(server: model.Id<model.Server>, user: model.Id<model.User>, came
     let _ = sql"UPDATE members SET came = ${std.json.encode(came)} WHERE server = $server AND user = $user".exec()?
 }
 
-/// Deletes what somebody wrote on the server since then. `srv.messages` works it off, so that a
-/// long list holds up nobody.
+/// Deletes what somebody wrote on the server since then. `srv.post` works it off in
+/// parts, so that a long list holds up nobody.
 pub fn World.wipe(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>, since_ms: i64) needs { sql.Db } fails { sql.Error } {
     let first = model.first_id<model.Message>(since_ms)
     let _ = sql"INSERT INTO wipes(server, user, first) VALUES($server, $user, $first) ON CONFLICT(server, user) DO UPDATE SET first = min(first, excluded.first)".exec()?
 }
 
-@derive(sql.Row)
+@derive(Eq, Show, sql.Row)
 pub struct Wipe { server: model.Id<model.Server>, user: model.Id<model.User>, first: model.Id<model.Message> }
 
-pub fn wipes() -> Vec<Wipe> needs { sql.Db } fails { sql.Error } { sql"SELECT server, user, first FROM wipes LIMIT 10".query_as<Wipe>()? }
+pub fn next_wipe() -> Option<Wipe> needs { sql.Db } fails { sql.Error } { sql"SELECT server, user, first FROM wipes LIMIT 1".query_opt<Wipe>()? }
 
-pub fn wiped(x: Wipe) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM wipes WHERE server = ${x.server} AND user = ${x.user}".exec()? }
+/// What is left of it begins there. None is nothing.
+pub fn wiped(x: Wipe, rest: Option<model.Id<model.Message>>) needs { sql.Db } fails { sql.Error } {
+    match rest {
+        .Some(first) => { let _ = sql"UPDATE wipes SET first = $first WHERE server = ${x.server} AND user = ${x.user}".exec()? }
+        .None => { let _ = sql"DELETE FROM wipes WHERE server = ${x.server} AND user = ${x.user}".exec()? }
+    }
+}

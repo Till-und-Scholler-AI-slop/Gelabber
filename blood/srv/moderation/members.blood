@@ -95,6 +95,7 @@ priv fn ban(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.S
         if srv.live.is_member(w, user, server) { w.drop_member(server, user)? }
         w.audit(who, server, .MemberBanned, srv.live.Entry { user: .Some(user), reason: why.clone() })?
     }
+    srv.post.wipe(mut w)?
     spared
 }
 

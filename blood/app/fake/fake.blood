@@ -441,6 +441,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Audit(_) => fail .Broken
         .Member(_) => fail .Broken
         .Safety(_) => fail .Broken
+        .Report(_) => fail .Broken
         .Message(.Forward { key, id, room }) => {
             let .Some(m) = f.message(id) else { fail .Missing }
             if m.line.is_some() { fail .Denied(.Fixed) }

@@ -327,6 +327,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.put_seat(server, member)
         }
         .Message(m) => c.apply_message(m)
+        .Report(_) => {}
     }
 }
 

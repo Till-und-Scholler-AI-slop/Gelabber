@@ -1,0 +1,28 @@
+/// Deleting what a banned person wrote on a server.
+namespace srv.post
+
+priv const WIPE_PAGE: i64 = 200
+/// Pages at one time. The rest follows with the next minute.
+priv const WIPE_PAGES: u64 = 5
+
+@derive(sql.Row)
+priv struct Place { id: model.Id<model.Message>, room: model.Id<model.Room> }
+
+/// Works off a part of what is asked for with `World.wipe`.
+pub fn wipe(mut w: srv.live.World) needs { sql.Db } fails { sql.Error } {
+    for _ in 0..WIPE_PAGES {
+        let .Some(x) = srv.live.next_wipe()? else { return }
+        let page = sql"SELECT id, room FROM messages WHERE author = ${x.user} AND id >= ${x.first} ORDER BY id LIMIT $WIPE_PAGE".query_as<Place>()?
+        for p in page {
+            let .Some(r) = w.rooms.get_cloned(p.room) else { continue }
+            if r.server != .Some(x.server) { continue }
+            let .Some(m) = find(p.id)? else { continue }
+            remove(mut w, m)?
+            // A post in a forum is nothing without its messages.
+            if r.kind == .Post && sql"SELECT id FROM messages WHERE room = ${r.id} LIMIT 1".scalar_opt<i64>()? is .None { w.drop_room(r.id)? }
+        }
+        let rest: Option<model.Id<model.Message>> = .None
+        if page.len().to_i64() == WIPE_PAGE { rest = .Some(model.Id<model.Message> { n: page[page.len() - 1].id.n + 1 }) }
+        srv.live.wiped(x, rest)?
+    }
+}
