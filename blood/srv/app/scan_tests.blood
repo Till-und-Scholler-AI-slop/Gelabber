@@ -53,6 +53,7 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO people(id, name, username) VALUES($n, $long, ${"other$n"})")?
             let _ = tx.exec(sql"INSERT INTO accounts(user, email, password, language) VALUES($n, ${"other$n@example.org"}, 'x', 'German')")?
             let _ = tx.exec(sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms) VALUES($n, $n, ${"$long$n"}, 0, 9000000000000)")?
+            if i <= 500 { let _ = tx.exec(sql"INSERT INTO servers(id, name, owner) VALUES($n, 'Other', $user)")? }
             let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, server, place) VALUES($n, 'text', $long, $server, $n)")?
         }
         for i in 101..=2_000 {
@@ -80,10 +81,12 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO chairs(room, user, added_ms, closed) VALUES($talk, $two, 0, 0)")?
             if i > 2 { let _ = tx.exec(sql"INSERT INTO knocks(room, asker, sent, declined) VALUES($talk, $one, 1, 0)")? }
         }
+        let _ = tx.exec(sql"INSERT INTO invites(code, server, maker, made_ms) VALUES('aaaaaaaaaaaa', $server, $user, 0)")?
         for i in 1..=20_000 {
             let n = i.to_i64()
             let where = if i % 3 == 0 { room } else { 1 + n % 2000 }
             let _ = tx.exec(sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($n, $where, $user, $long, 0, $n)")?
+            if i % 20 == 0 { let _ = tx.exec(sql"INSERT INTO invites(code, server, maker, made_ms, ends_ms) VALUES(${"old$n"}, ${if i == 20 { server } else { 1 + n % 500 }}, $user, 0, 9000000000000)")? }
             let _ = tx.exec(sql"INSERT INTO keys(user, key, made, at_ms) VALUES($user, ${"old$n"}, $n, 9000000000000)")?
             let _ = tx.exec(sql"INSERT INTO reactions(room, message, emoji, user, at_ms) VALUES($where, $n, '👍', $user, $n)")?
             let _ = tx.exec(sql"INSERT INTO tallies(room, message, emoji, count) VALUES($where, $n, '👍', 1)")?
@@ -131,7 +134,11 @@ test "no command reads a whole table" {
             model.Command.Account(.Rename { name: "Anna B" })
             .Account(.ChangePassword { old: "right horse", new: "right horse 2" })
             .Server(.Create { key: "s2", name: "Two" })
-            .Server(.Join { server })
+            .Invite(.Make { key: "i", server, terms: model.Invite.Terms {} })
+            .Invite(.List { server })
+            .Invite(.Look { code: "aaaaaaaaaaaa" })
+            .Invite(.Take { code: "aaaaaaaaaaaa" })
+            .Invite(.Revoke { code: "aaaaaaaaaaaa" })
             .Server(.AddRoom { key: "r", server, kind: .Text, name: "x", parent: .None })
             .People(.Code { fresh: true })
             .People(.Ask(.Name("other7")))

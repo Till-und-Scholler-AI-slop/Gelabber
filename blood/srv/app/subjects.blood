@@ -14,6 +14,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.post.tables())
     all.push(srv.people.tables())
     all.push(srv.later.tables())
+    all.push(srv.servers.invite_tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
     all
@@ -28,6 +29,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
     match move cmd {
         .Account(c) => srv.accounts.handle(mut w, who, move c)?
         .Server(c) => srv.servers.handle(mut w, who, move c)?
+        .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
         .People(c) => srv.people.handle(mut w, who, move c)?
         .Talk(c) => srv.talks.handle(mut w, who, move c)?
@@ -45,6 +47,7 @@ priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) |
 /// What a client needs for its first screen.
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     model.Start {
+        public: w.settings.public.clone()
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)
         social: srv.people.start(w, who)?
@@ -72,6 +75,7 @@ priv fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Req
 priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     if srv.accounts.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     if srv.files.request(mut w, who, r)? is .Some(a) { return .Some(a) }
+    if srv.servers.request(w, who, r)? is .Some(a) { return .Some(a) }
     .None
 }
 
@@ -88,5 +92,6 @@ priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys
     srv.people.beat(mut w, now_ms)?
     srv.polls.beat(mut w, now_ms)?
     srv.later.beat(mut w, now_ms)?
+    srv.servers.tick()?
     srv.contact.tick(mut w)?
 }

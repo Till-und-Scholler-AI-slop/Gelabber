@@ -12,7 +12,7 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Message.Comma
 
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
     let s = srv.live.Stage.open([srv.post.tables()])?
-    s.world.settings.messages_per_minute = 1000
+    s.world.set(.MessagesPerMinute, "1000")?
     s
 }
 

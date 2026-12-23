@@ -178,7 +178,7 @@ priv fn World.hand_member(mut w: World, i: u64, id: model.Id<model.Server>, user
             let .Some(u) = w.people.get_cloned(user) else { return }
             model.Server.Event.Arrived { server: id, member, user: u }
         }
-        .None if was => model.Server.Event.Departed { server: id, user }
+        .None if was => model.Server.Event.Gone { server: id, user }
         .None => return
     }
     let at = keep_event(mut w, .Server(event))
