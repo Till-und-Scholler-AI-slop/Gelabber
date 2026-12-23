@@ -607,6 +607,8 @@ fn gateway_frames() {
     }
     let locale: ServerFrame = serde_json::from_str(r#"{"op":"lc","l":"en"}"#).unwrap();
     assert_eq!(locale, ServerFrame::Locale { l: "en".into() });
+    let display: ServerFrame = serde_json::from_str(r#"{"op":"ds"}"#).unwrap();
+    assert_eq!(display, ServerFrame::DisplaySettings);
 }
 
 #[test]

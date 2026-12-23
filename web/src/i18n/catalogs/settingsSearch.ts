@@ -25,6 +25,8 @@ export const settingsSearch = defineCatalog(
       "Theme, Design, Hell, Dunkel, Heller Modus, Dunkler Modus",
     "appearance.view":
       "Textgröße, Schriftgröße, Zoom, Kompakt, Animationen, Weniger Bewegung, App-Symbol, Logo, Datensparen, Bilder verkleinern",
+    "appearance.messages":
+      "GIFs, Automatisch abspielen, Link-Vorschau, Reaktionen ausblenden",
     chat: "Nachrichten schreiben, Smileys, Emoticons, Tippanzeige, Spoiler",
     themes: "Farben, Farbpaletten, Design",
     audio: "Ton, Lautstärke, Headset, Kopfhörer",
@@ -73,6 +75,7 @@ export const settingsSearch = defineCatalog(
       "Theme, light, dark, light mode, dark mode, color scheme",
     "appearance.view":
       "Text size, font size, zoom, compact, animations, reduced motion, app icon, logo, data saver, smaller images",
+    "appearance.messages": "GIFs, autoplay, link previews, hide reactions",
     chat: "Writing messages, smileys, emoticons, typing indicator, spoilers",
     themes: "Colours, colors, palettes",
     audio: "Sound, volume, headset, headphones",

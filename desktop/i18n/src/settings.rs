@@ -147,6 +147,15 @@ crate::strings! {
         | "Animations stay still, even if your device allows them.";
     appearance_motion_full_hint = "Animationen laufen, auch wenn dein Gerät sie reduziert."
         | "Animations play, even if your device reduces them.";
+    appearance_messages = "Nachrichten" | "Messages";
+    appearance_autoplay_gifs = "GIFs automatisch abspielen" | "Play GIFs automatically";
+    appearance_autoplay_gifs_hint = "Wenn aus, spielen GIFs und animierte Bilder erst, wenn du auf sie zeigst oder sie startest."
+        | "When off, GIFs and animated images play only when you point at them or start them.";
+    appearance_link_previews = "Link-Vorschauen anzeigen" | "Show link previews";
+    appearance_link_previews_hint = "Wenn aus, siehst du nur den Link." | "When off, you see only the link.";
+    appearance_show_reactions = "Reaktionen anzeigen" | "Show reactions";
+    appearance_show_reactions_hint = "Wenn aus, siehst du unter Nachrichten keine Reaktionen, auch deine eigenen nicht. Reagieren kannst du weiterhin."
+        | "When off, you see no reactions under messages, not even your own. You can still react.";
     appearance_app_icon = "App-Symbol" | "App icon";
     appearance_app_icon_amber = "Bernstein" | "Amber";
     appearance_app_icon_light = "Hell" | "Light";

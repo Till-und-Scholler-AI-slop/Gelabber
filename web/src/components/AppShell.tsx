@@ -8,6 +8,7 @@ import {
 
 import { useReadBridge } from "../messages/readState.ts";
 import { useUnreadIndicators } from "../messages/unreadIndicators.ts";
+import { useDisplaySettingsBridge } from "../messages/displaySettings.ts";
 import { useNotificationSettingsBridge } from "../messages/notificationSettings.ts";
 import { useSession } from "../auth/session.ts";
 import { useAccountLocaleBridge } from "../i18n/account.ts";
@@ -128,6 +129,7 @@ export function AppShell() {
   // Sends that wait for the connection go once it is back (GEL-306).
   useOutbox(user?.id ?? null);
   usePresenceModeBridge(user?.id ?? null);
+  useDisplaySettingsBridge(user?.id ?? null);
   usePushSubscription(user?.id ?? null);
   useMessageToastsBridge();
   useLiveNotices();

@@ -33,6 +33,11 @@ import {
   type MessageScale,
   type UiScale,
 } from "../interface/preferences.ts";
+import {
+  changeDisplaySettings,
+  useDisplaySettings,
+  type DisplaySettings,
+} from "../messages/displaySettings.ts";
 import { retryThemes, syncThemes, useAccountThemes } from "../theme/account.ts";
 import { chooseTheme, ownThemeId, useDeviceTheme } from "../theme/device.ts";
 import type { ThemeDefinition } from "../theme/model.ts";
@@ -130,9 +135,51 @@ function LanguageSettings() {
   );
 }
 
+const MESSAGE_SWITCHES = [
+  ["autoplay_gifs", "appearance.autoplayGifs"],
+  ["link_previews", "appearance.linkPreviews"],
+  ["reactions", "appearance.showReactions"],
+] as const satisfies readonly (readonly [keyof DisplaySettings, string])[];
+
+/** What messages show, for the account on every device (GEL-244). A v0.31
+ * server keeps none of it (remove in v0.33). */
+function MessageSettings() {
+  const t = useT(settings);
+  const shown = useDisplaySettings();
+  const status = useInlineStatus();
+  if (!shown.supported) return null;
+  return (
+    <SettingsGroup
+      section="messages"
+      title={t("appearance.messages")}
+      scope="account"
+    >
+      {MESSAGE_SWITCHES.map(([key, label]) => (
+        <Switch
+          key={key}
+          className="settings-row"
+          label={t(label)}
+          description={t(`${label}Hint`)}
+          checked={shown[key]}
+          onChange={async (event) => {
+            const saved = await changeDisplaySettings({
+              [key]: event.target.checked,
+            });
+            status.show({
+              tone: saved ? "success" : "error",
+              message: translate(common, saved ? "saved" : "notSaved"),
+            });
+          }}
+        />
+      ))}
+      <InlineStatus status={status.status} />
+    </SettingsGroup>
+  );
+}
+
 /** Settings area "Darstellung": light or dark, text size, how messages are
  * laid out and their own text size, density, the DM list's message
- * preview, smaller uploads. */
+ * preview, smaller uploads, and what messages show. */
 export function AppearanceSettings() {
   const t = useT(settings);
   const tc = useT(common);
@@ -404,6 +451,8 @@ export function AppearanceSettings() {
           </div>
         </div>
       </SettingsGroup>
+
+      <MessageSettings />
     </>
   );
 }

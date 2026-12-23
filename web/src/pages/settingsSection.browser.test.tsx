@@ -14,6 +14,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useSession } from "../auth/store.ts";
+import { useDisplaySettings } from "../messages/displaySettings.ts";
 import { useLastSettingsArea } from "./lastSettingsArea.ts";
 import { SettingsAreaPart } from "./settingsAreaPart.ts";
 import { settingsFound } from "./settingsSearch.ts";
@@ -76,6 +77,8 @@ beforeEach(async () => {
     user: { id: "u1", email: "ada@example.com", name: "Ada" } as never,
   });
   useLastSettingsArea.setState({ byUser: {} });
+  // As once the server answered: a v0.31 one has no such section.
+  useDisplaySettings.setState({ supported: true });
   await SettingsAreaPart.preload();
 });
 
@@ -172,6 +175,17 @@ describe("a settings section by its address", () => {
     grow();
     await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
     expect(inView(heading.element())).toBe(false);
+  });
+
+  it("opens what messages show once the server answered (GEL-244)", async () => {
+    useDisplaySettings.setState({ supported: false });
+    await open("/settings/appearance#messages");
+    await expect
+      .element(page.getByRole("heading", { name: "Darstellung", level: 2 }))
+      .toHaveFocus();
+    useDisplaySettings.setState({ supported: true });
+    await expect.poll(() => document.activeElement?.id).toBe("messages");
+    expect(inView(document.activeElement!)).toBe(true);
   });
 
   it("opens the sign-in rows once they are there", async () => {

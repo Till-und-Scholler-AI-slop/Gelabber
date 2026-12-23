@@ -796,6 +796,7 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     width.to_bits().hash(&mut h);
     cx.pad_x.to_bits().hash(&mut h);
     cx.display.hash(&mut h);
+    crate::screens::settings::messages::shown(ctx).hash(&mut h);
     cx.text_scale.to_bits().hash(&mut h);
     item.continued.hash(&mut h);
     item.day.hash(&mut h);

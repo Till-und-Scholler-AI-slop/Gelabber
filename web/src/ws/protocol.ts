@@ -207,6 +207,11 @@ export type AccountFrame =
       op: "ns";
     }
   | {
+      /** How the account's clients show messages changed on some device
+       * (GEL-244): fetch it again. */
+      op: "ds";
+    }
+  | {
       /** Read positions moved on some device (#244). */
       op: "rd";
       d: ReadSync[];
@@ -487,6 +492,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "dm" ||
     op === "group" ||
     op === "ns" ||
+    op === "ds" ||
     op === "rd" ||
     op === "lc" ||
     op === "pm" ||

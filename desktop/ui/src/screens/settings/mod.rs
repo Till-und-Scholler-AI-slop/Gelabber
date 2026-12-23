@@ -18,6 +18,7 @@ mod device_approval;
 mod email;
 pub mod feedback;
 pub mod media;
+pub mod messages;
 pub mod notifications;
 mod passkeys;
 pub mod prefs;
@@ -393,6 +394,7 @@ pub fn forget_account(ctx: &egui::Context) {
 pub fn apply_preferences(ctx: &egui::Context, client: &gelabber_client::Client) {
     themes::apply_theme(ctx, client);
     prefs::apply(ctx, &prefs::get(ctx));
+    messages::follow(ctx, client);
 }
 
 // -------------------------------------------------------------- sidebar

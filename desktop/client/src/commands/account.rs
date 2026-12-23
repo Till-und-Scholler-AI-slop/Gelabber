@@ -2,9 +2,9 @@ use super::{SettingTarget, record_locale};
 use crate::Client;
 use crate::http::{ApiError, Download};
 use crate::models::{
-    AccountClosing, DeleteConfirmation, Deletion, EXPORT_DOWNLOAD_PATH, ExportOptions, Gif,
-    ModeDuration, ModeState, NotificationLevel, NotificationPrivacy, NotificationSettingBody,
-    PresenceMode, ProfilePatch, ThemeDocument, TypingStyle, base_slug,
+    AccountClosing, DeleteConfirmation, Deletion, DisplayChange, EXPORT_DOWNLOAD_PATH,
+    ExportOptions, Gif, ModeDuration, ModeState, NotificationLevel, NotificationPrivacy,
+    NotificationSettingBody, PresenceMode, ProfilePatch, ThemeDocument, TypingStyle, base_slug,
 };
 use crate::store::{AccountClosed, Notice, OpState, Session, State};
 use std::sync::atomic::Ordering;
@@ -331,6 +331,68 @@ impl Client {
             async move { http.set_notification_privacy(privacy).await },
             |s, p| s.notification_privacy = Some(p),
         );
+    }
+
+    pub(super) fn next_display_change(&self) -> u64 {
+        self.inner.display_change.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub(super) fn newest_display_change(&self, change: u64) -> bool {
+        self.inner.display_change.load(Ordering::Relaxed) == change
+    }
+
+    /// How messages are shown, as the server has it now; without an answer
+    /// the last one stays.
+    pub(super) async fn reload_display_settings(&self) {
+        let http = self.http().clone();
+        let epoch = self.epoch();
+        let change = self.next_display_change();
+        if let Ok(shown) = http.display_settings().await {
+            self.write_in(epoch, |s| {
+                if self.newest_display_change(change) {
+                    s.display_settings = shown;
+                }
+            });
+        }
+    }
+
+    /// Changes how messages are shown (GEL-244): at once, then for the
+    /// account. On failure it goes back to what the server has. Op key
+    /// `set_display_settings`, the newest change's.
+    pub fn set_display_settings(&self, change: DisplayChange) {
+        let http = self.http().clone();
+        let epoch = self.epoch();
+        let this = self.clone();
+        let number = self.next_display_change();
+        let save = self.inner.display_save.fetch_add(1, Ordering::Relaxed) + 1;
+        let before = self.write(|s| {
+            s.ops
+                .insert("set_display_settings".into(), OpState::Pending);
+            let before = s.display_settings;
+            s.display_settings = Some(change.applied_to(before.unwrap_or_default()));
+            before
+        });
+        self.spawn(async move {
+            let result = http.set_display_settings(change).await;
+            let failed = result.is_err();
+            this.write_in(epoch, |s| {
+                let (shown, op) = match result {
+                    Ok(saved) => (Some(saved), OpState::Done),
+                    Err(error) => (before, OpState::Failed(error)),
+                };
+                // The server's `ds` about this change comes before its
+                // answer, and what was read for it is at least as new.
+                if this.newest_display_change(number) {
+                    s.display_settings = shown;
+                }
+                if this.inner.display_save.load(Ordering::Relaxed) == save {
+                    s.ops.insert("set_display_settings".into(), op);
+                }
+            });
+            if failed {
+                this.reload_display_settings().await;
+            }
+        });
     }
 
     /// How the account's typing looks to others (GEL-81). Op key

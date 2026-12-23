@@ -29,6 +29,7 @@ mod conversation_calls;
 mod device_sign_in;
 mod devices;
 mod directory;
+mod display_settings;
 mod dms;
 mod events;
 mod feedback;

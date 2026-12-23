@@ -37,7 +37,6 @@ import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { SmallAttachments } from "../components/Attachments.tsx";
 import { GifMessageButton } from "../components/GifPicker.tsx";
-import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { personName } from "../components/personName.ts";
@@ -150,7 +149,6 @@ export function MessageSearch({
     () => pages?.flatMap((page) => page.matched) ?? [],
     [pages],
   );
-  const reduced = useReducedMotion();
   const total = pages?.[0]?.total;
   if (selected)
     return (
@@ -316,9 +314,7 @@ export function MessageSearch({
               {message.attachments.length > 0 || gif ? (
                 <div className="lr-search-files">
                   <SmallAttachments attachments={message.attachments} />
-                  {gif ? (
-                    <GifMessageButton gif={gif} reduced={reduced} />
-                  ) : null}
+                  {gif ? <GifMessageButton gif={gif} /> : null}
                 </div>
               ) : null}
             </article>

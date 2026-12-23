@@ -51,6 +51,7 @@ import type {
   Message,
   Reply,
 } from "../messages/types.ts";
+import { useDisplaySettings } from "../messages/displaySettings.ts";
 import { asForward, asGif, asPreviewList, asReply } from "../messages/types.ts";
 import { conversationPath, shareLink } from "../messages/appLinks.ts";
 import { useOpenInApp } from "../messages/useOpenInApp.ts";
@@ -63,7 +64,6 @@ import {
 } from "../messages/voiceMessage.ts";
 import { hidesLinkText } from "../messages/previews.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
-import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton, GifStar } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarFrame } from "./AvatarFrame.tsx";
@@ -467,10 +467,10 @@ function MessageRowContent({
   const gif = asGif(message.gif);
   // A message that is only a picture link shows the picture alone, as an
   // image upload does (GEL-159); the edit form still has the address.
-  const linkOnly = hidesLinkText(
-    message.content,
-    asPreviewList(message.previews),
-  );
+  const previews = useDisplaySettings((state) => state.link_previews)
+    ? message.previews
+    : undefined;
+  const linkOnly = hidesLinkText(message.content, asPreviewList(previews));
   const description = (!editing && !linkOnly && excerpt) || undefined;
   const showEdit = mine && canSend && !pending && !editing && hasText(message);
   const offerReactions = canReact && !pending && !editing;
@@ -996,7 +996,7 @@ function MessageRowContent({
           />
           <LinkPreviews
             messageId={message.id}
-            previews={message.previews}
+            previews={previews}
             canRemove={canDelete && !pending}
           />
           {pending || poll ? null : <InviteCards content={message.content} />}
@@ -1196,7 +1196,7 @@ function MessageRowContent({
         {!editing ? (
           <LinkPreviews
             messageId={message.id}
-            previews={message.previews}
+            previews={previews}
             canRemove={canDelete && !pending}
           />
         ) : null}
@@ -1503,7 +1503,7 @@ function ForwardHeader({ forward }: { forward: Forward }) {
 function GifMessage({ gif, canStar }: { gif: Gif; canStar: boolean }) {
   return (
     <div className="lr-gif-cell lr-message-gif-cell">
-      <GifMessageButton gif={gif} reduced={useReducedMotion()} />
+      <GifMessageButton gif={gif} />
       {canStar ? (
         <GifStar
           gif={gif}

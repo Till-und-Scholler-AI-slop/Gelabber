@@ -32,6 +32,8 @@ crate::strings! {
         | "Theme, light, dark, light mode, dark mode, color scheme";
     appearance_view = "Textgröße, Schriftgröße, Zoom, Kompakt, Animationen, Weniger Bewegung, App-Symbol, Logo"
         | "Text size, font size, zoom, compact, animations, reduced motion, app icon, logo";
+    appearance_messages = "GIFs, Automatisch abspielen, Link-Vorschau, Reaktionen ausblenden"
+        | "GIFs, autoplay, link previews, hide reactions";
     chat = "Nachrichten schreiben, Smileys, Emoticons, Tippanzeige, Spoiler"
         | "Writing messages, smileys, emoticons, typing indicator, spoilers";
     themes = "Farben, Farbpaletten, Design"

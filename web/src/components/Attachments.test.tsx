@@ -1,6 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Whether animations start on their own: the switch and reduced motion
+// (usePlayback.browser.test.tsx has the real ones).
+const starts = vi.hoisted(() => ({ autoplay: true }));
+vi.mock("../messages/displaySettings.ts", async (original) => ({
+  ...(await original<typeof import("../messages/displaySettings.ts")>()),
+  useAutoplay: () => starts.autoplay,
+}));
 
 import type { Attachment } from "../messages/types.ts";
 import {
@@ -187,6 +195,49 @@ describe("picture box", () => {
     );
     expect(large).toContain('src="/api/attachments/g2?size=400"');
     expect(large).toContain('<span class="lr-attachment-badge">GIF</span>');
+  });
+
+  describe("an animation that waits to be started (GEL-244)", () => {
+    const gif = (id: string, of: Partial<Attachment> = {}): Attachment => ({
+      ...file(id, `${id}.gif`, "image/gif"),
+      width: 100,
+      height: 100,
+      animated: true,
+      thumbnail: true,
+      ...of,
+    });
+    const drawn = (...attachments: Attachment[]) => {
+      starts.autoplay = false;
+      return renderToStaticMarkup(<AttachmentList attachments={attachments} />);
+    };
+    afterEach(() => {
+      starts.autoplay = true;
+    });
+
+    it("shows its thumbnail and a button that plays it", () => {
+      const html = drawn(gif("w1"));
+      expect(html).toContain('src="/api/attachments/w1?size=400"');
+      expect(html).not.toContain('src="/api/attachments/w1"');
+      expect(html).toMatch(
+        /<button[^>]*aria-label="w1.gif, Animation" aria-pressed="false"/,
+      );
+    });
+
+    it("keeps its box empty until the server has a thumbnail", () => {
+      const html = drawn(gif("w2", { thumbnail: false }));
+      expect(html).not.toContain("<img");
+      expect(html).toContain("aspect-ratio:100 / 100");
+      expect(html).toContain("lr-attachment-play");
+    });
+
+    it("has no button on a tile that stands for more pictures", () => {
+      const html = drawn(
+        ...Array.from({ length: 7 }, (_, i) => gif(`w3-${i}`)),
+      );
+      expect(html).toContain('aria-hidden="true">+1</span>');
+      expect(html.match(/lr-attachment-play/g)).toHaveLength(5);
+      expect(html).not.toMatch(/src="\/api\/attachments\/w3-\d"/);
+    });
   });
 
   it("lays out several pictures as a mosaic by count", () => {
