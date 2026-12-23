@@ -1,0 +1,9 @@
+/// The C maths names libopus calls, answered by Blood's own `std.f64` on wasm32.
+namespace media.wasm
+
+@export("cos") pub fn c_cos(x: f64) -> f64 { std.f64.cos(x) }
+@export("acos") pub fn c_acos(x: f64) -> f64 { std.f64.acos(x) }
+@export("exp") pub fn c_exp(x: f64) -> f64 { std.f64.exp(x) }
+@export("exp2") pub fn c_exp2(x: f64) -> f64 { std.f64.exp2(x) }
+@export("log") pub fn c_log(x: f64) -> f64 { std.f64.ln(x) }
+@export("log10") pub fn c_log10(x: f64) -> f64 { std.f64.log10(x) }

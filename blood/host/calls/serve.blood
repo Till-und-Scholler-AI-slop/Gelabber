@@ -80,6 +80,8 @@ priv fn reception(mut calls: media.edge.Calls, listener: std.os.Fd, mut poller: 
             let out = std.bytes.Bytes.new()
             out.push_str("HTTP/1.1 ${if kind.is_empty() { "404 Not Found" } else { "200 OK" }}\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
             out.push_bytes(body)
+            // The answers are small and the readers near, so everybody else may wait for them.
+            let _ = try std.sys.Net.set_nonblocking(v.fd, false)
             let _ = try std.sys.Net.send(v.fd, out.view_of())
             v.leave()
         }

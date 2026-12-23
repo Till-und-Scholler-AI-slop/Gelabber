@@ -143,7 +143,7 @@ fn Desk.stop(mut d: Desk, slot: media.wire.Slot) needs { media.host.Devices } {
 }
 
 /// Decodes a picture. `false` when the decoder refuses it.
-fn Desk.decode(mut d: Desk, seat: u16, source: media.wire.Source, fresh: bool, codec: media.wire.Codec, time: i64, show_at: i64, data: [u8]) -> bool needs { media.host.Devices } {
+fn Desk.decode(mut d: Desk, seat: u16, source: media.wire.Source, fresh: bool, codec: media.wire.Codec, time: i64, show_at: Option<i64>, data: [u8]) -> bool needs { media.host.Devices } {
     let at = d.screen(seat, source)
     if fresh || d.screens[at].decoder is .None {
         if d.screens[at].decoder is .Some(old) {
@@ -158,7 +158,7 @@ fn Desk.decode(mut d: Desk, seat: u16, source: media.wire.Source, fresh: bool, c
     }
     let .Some(id) = d.screens[at].decoder else { return false }
     if (try media.host.Devices.decoder_push(id, data, time)) is .Err(_) { return false }
-    d.screens[at].due.insert(time, show_at)
+    if show_at is .Some(t) { d.screens[at].due.insert(time, t) }
     true
 }
 
@@ -183,8 +183,10 @@ fn Desk.picture(d: Desk, seat: u16, source: media.wire.Source) -> Option<u32> {
 priv fn Desk.collect(mut d: Desk, i: u64) needs { media.host.Devices } {
     let .Some(id) = d.screens[i].decoder else { return }
     while (try media.host.Devices.decoder_next(id, 0)) is .Ok(next) && next is .Some(p) {
-        let at = d.screens[i].due.remove(p.pts_us) ?? 0
-        d.screens[i].waiting.push(Waiting { frame: p.frame, time: p.pts_us, at })
+        match d.screens[i].due.remove(p.pts_us) {
+            .Some(at) => d.screens[i].waiting.push(Waiting { frame: p.frame, time: p.pts_us, at })
+            .None => media.host.Devices.frame_drop(p.frame)
+        }
     }
 }
 

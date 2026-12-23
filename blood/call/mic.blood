@@ -10,12 +10,16 @@ priv const VOICE_BITS: i32 = 40_000
 @derive(Copy)
 struct Steady { next: Option<i64> = .None }
 
-/// The time of the first sample of a block of 10 ms that was handed over at `now_us`.
-fn Steady.at(mut s: Steady, now_us: i64) -> i64 {
+/// The time of the first sample of a block of 10 ms that was handed over at `now_us`. `.None` for a
+/// block that waited while the program stood still: sent now, it would only make the voice late.
+fn Steady.at(mut s: Steady, now_us: i64) -> Option<i64> {
     let heard = std.num.max(now_us - 10 * MS, 0)
-    let at = if s.next is .Some(n) && heard - n < 100 * MS && n - heard < 100 * MS { n + (heard - n) / 64 } else { heard }
+    let ahead = (s.next ?? heard) - heard
+    // Further ahead than blocks can run, the clock itself was set back.
+    if ahead > 100 * MS && ahead < 500 * MS { return .None }
+    let at = if s.next is .Some(n) && ahead < 500 * MS && ahead > -100 * MS { n - ahead / 64 } else { heard }
     s.next = .Some(at + 10 * MS)
-    at
+    .Some(at)
 }
 
 /// Turns blocks of 10 ms into the objects of one sound track.
@@ -52,7 +56,7 @@ fn Sender.close(move s: Sender) needs { opus.Native } {
 /// Takes 10 ms and answers the object that is due, at most one every 20 ms.
 fn Sender.take(mut s: Sender, pcm: [f32], audible: bool, track: media.wire.Track, loud: bool, repeat: bool, now_us: i64)
     -> Option<std.bytes.Bytes> needs { opus.Native } fails { opus.Error } {
-    let at = s.steady.at(now_us)
+    let .Some(at) = s.steady.at(now_us) else { return .None }
     if s.filled == 0 {
         s.stamp = at
         s.audible = false

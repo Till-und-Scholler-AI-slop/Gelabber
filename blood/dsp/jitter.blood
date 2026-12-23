@@ -78,6 +78,7 @@ pub struct Jitter {
     /// How often a packet came so many bins later than the fastest one; sums to about 1.
     priv spread: Vec<f32>
     priv seen: u64
+    priv trusts: bool
     /// Arrival minus stamp of the fastest packet in each of the last seconds, in samples.
     priv fastest: Vec<i64>
     priv second: i64
@@ -93,7 +94,7 @@ pub fn Jitter.new(channels: u64) -> Jitter {
     Jitter {
         slots: Vec.filled(SLOTS, Slot { used: false, seq: 0, stamp: 0, len: 0 }), bytes: Vec.filled(SLOTS * MAX_BYTES, 0)
         phase: .Idle, channels, next: 0, ends: .None, missing: 0, least_ms: 0
-        spread: Vec.filled(BIN_COUNT, 0.0), seen: 0, fastest: Vec.filled(MEMORY, std.i64.MAX), second: 0, loss: 0.0
+        spread: Vec.filled(BIN_COUNT, 0.0), seen: 0, trusts: true, fastest: Vec.filled(MEMORY, std.i64.MAX), second: 0, loss: 0.0
         queue: Vec.filled(4 * PACKET * channels, 0.0), held: 0, work: Vec.filled(2 * PACKET * channels, 0.0), adjust: false
         stats: JitterStats { played: 0, recovered: 0, concealed: 0, late: 0, doubled: 0, removed: 0, added: 0, delay_ms: 0, target_ms: 40 }
     }
@@ -126,11 +127,15 @@ pub fn Jitter.sounding(j: Jitter) -> Option<i64> {
 /// The sender's voice ends at `stamp`: nothing is missing after it.
 pub fn Jitter.put_end(mut j: Jitter, stamp: i64) { j.ends = .Some(stamp) }
 
+/// Whether the arrival of the next packets says anything about the network. It does not after this
+/// program stood still, when packets were here long before anybody looked.
+pub fn Jitter.trust(mut j: Jitter, on: bool) { j.trusts = on }
+
 /// A packet from the network: its number, its stamp, and the caller's clock.
 @budget(max_heap_allocs: 0)
 pub fn Jitter.put(mut j: Jitter, full: u64, time: i64, payload: [u8], now_us: i64) {
     if payload.len() == 0 || payload.len() > MAX_BYTES { return }
-    j.learn(samples(now_us) - time, now_us / 1000000)
+    if j.trusts || j.seen == 0 { j.learn(samples(now_us) - time, now_us / 1000000) }
     let at = full % SLOTS
     let s = j.slots[at]
     if s.used && s.seq == full {

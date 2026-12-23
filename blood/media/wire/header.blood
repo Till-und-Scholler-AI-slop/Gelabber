@@ -44,7 +44,7 @@ pub const FLAG_REPEAT: u8 = 2
 pub const FLAG_END: u8 = 4
 
 /// What a seat sends. Pictures come in two sizes, each a track of its own.
-@derive(Copy, Eq, Hash, Show)
+@derive(Copy, Eq, Hash, Show, std.Json)
 pub enum Slot { Voice, Camera, CameraSmall, Live, LiveSmall, LiveSound }
 
 pub fn Slot.is_picture(s: Slot) -> bool { !(s is .Voice | .LiveSound) }

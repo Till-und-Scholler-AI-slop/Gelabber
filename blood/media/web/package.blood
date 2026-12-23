@@ -1,0 +1,15 @@
+/// `media.web`: the engine of a call for a browser. `bridge` turns what the engine asks for into
+/// bytes that a script can carry out, `capture` says what we ask a browser's devices for. The
+/// scripts are in `js/`, the WebAssembly exports in `media/wasm`.
+Package {
+    name: "media.web"
+    // Its tests wire the real Opus, which needs the capability but no symbol of its own.
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "media.wire", caps: [.Clock] }
+        Dep { name: "call", allow_ffi: true, caps: [.Clock] }
+        Dep { name: "dsp" }
+        Dep { name: "opus", allow_ffi: true }
+    ]
+}

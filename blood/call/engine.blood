@@ -20,9 +20,10 @@ pub enum Do {
     Key { slot: media.wire.Slot }
     Stop { slot: media.wire.Slot }
     /// Decode the picture in `object`, after `media.wire.PICTURE_HEADER_LEN` bytes, and show it at
-    /// `show_at`. `fresh`: with a new decoder, because size or codec may have changed.
+    /// `show_at`; without one it is only there for the next ones to build on. `fresh`: with a new
+    /// decoder, because size or codec may have changed.
     Decode {
-        seat: u16, source: media.wire.Source, slot: media.wire.Slot, fresh: bool, codec: media.wire.Codec, key: bool, time_us: u64, show_at: i64, object: std.bytes.Bytes
+        seat: u16, source: media.wire.Source, slot: media.wire.Slot, fresh: bool, codec: media.wire.Codec, key: bool, time_us: u64, show_at: Option<i64>, object: std.bytes.Bytes
     }
     /// No more pictures come from there.
     Blank { seat: u16, source: media.wire.Source }
@@ -30,7 +31,7 @@ pub enum Do {
 }
 
 /// What the person at the screen should notice.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Event {
     Joined { seat: u16 }
     /// Somebody came or changed; see `Engine.people`.
@@ -45,6 +46,8 @@ pub enum Event {
 }
 
 priv const TICK: i64 = 50 * MS
+/// Without a tick for this long, the program stood still.
+priv const STANDSTILL: i64 = 100 * MS
 @derive(Copy, Eq)
 priv enum Link { Off, Opening, Up, Waits(i64) }
 
@@ -74,6 +77,8 @@ pub linear struct Engine {
     priv layers: Vec<Layer>
     priv uplink: Uplink
     priv next_tick: i64
+    /// What arrives before this may have waited here and not on the way.
+    priv stood_until: i64
     priv todo: Vec<Do>
 }
 
@@ -86,7 +91,7 @@ pub fn Engine.open(ticket: str, now_us: i64) -> Engine needs { opus.Native } fai
         ticket: ticket.clone(), main: Path { link: .Opening, ordered: media.wire.InOrder.new() }, sound: Path { link: .Opening, ordered: media.wire.InOrder.new() }
         seat: 0, rights: model.Call.Rights { hear: false, speak: false, camera: false, live: false }, ended: false, people: [], mic: move mic
         live_sound: move live_sound, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), mixer: dsp.Mixer.new()
-        out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), uplink: Uplink.new(), next_tick: now_us + TICK
+        out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), uplink: Uplink.new(), next_tick: now_us + TICK, stood_until: 0
         todo: [.Connect { lane: .Main }, .Connect { lane: .Sound }]
     }
 }
@@ -244,6 +249,7 @@ fn Engine.sound_lane(e: Engine) -> Option<media.wire.Lane> {
 
 /// One object from the server.
 pub fn Engine.receive(mut e: Engine, lane: media.wire.Lane, move object: std.bytes.Bytes, now_us: i64) needs { opus.Native } fails { opus.Error } {
+    if now_us > e.next_tick + STANDSTILL { e.stood_until = now_us + STANDSTILL }
     let .Some(h) = media.wire.Header.read(object.view_of()) else { return }
     if e.ended { return }
     match h.kind {

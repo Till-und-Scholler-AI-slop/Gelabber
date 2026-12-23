@@ -1,0 +1,55 @@
+/// What we ask the browser's devices for, as the argument of `getUserMedia` and `getDisplayMedia`.
+///
+/// Echo cancellation is on or off and nothing else. The third value that browsers know, "all", makes
+/// them record the sound of the whole system; on macOS its unanswered question has stopped every
+/// program's sound. A `bool` cannot say it.
+namespace media.web
+
+@derive(std.Json)
+pub struct Microphone {
+    /// `deviceId` of the browser, or empty for the one it prefers.
+    pub device: str = ""
+    pub echo_cancellation: bool = true
+    /// Our own filter does better, so the browser's is off unless somebody asks.
+    pub noise_suppression: bool = false
+    pub gain_control: bool = true
+}
+
+@derive(std.Json)
+pub struct Camera { pub device: str = "", pub width: u32 = 1280, pub height: u32 = 720, pub fps: u32 = 30 }
+
+@derive(std.Json)
+pub struct Screen { pub width: u32 = 1920, pub height: u32 = 1080, pub fps: u32 = 30, pub sound: bool = true }
+
+/// Text as a JSON string.
+priv fn quoted(s: str) -> str { std.json.encode(s) }
+
+priv fn device(id: str) -> str { if id.is_empty() { "" } else { "\"deviceId\":{\"exact\":${quoted(id)}}," } }
+
+/// The argument of `getUserMedia` for a microphone. One channel is all a voice needs.
+pub fn Microphone.constraints(m: Microphone) -> str {
+    "{\"audio\":{${device(m.device)}\"channelCount\":1,\"echoCancellation\":${m.echo_cancellation},\"noiseSuppression\":${m.noise_suppression},\"autoGainControl\":${m.gain_control}},\"video\":false}"
+}
+
+/// The argument of `getUserMedia` for a camera. It never includes sound.
+pub fn Camera.constraints(c: Camera) -> str {
+    "{\"audio\":false,\"video\":{${device(c.device)}\"width\":{\"ideal\":${c.width}},\"height\":{\"ideal\":${c.height}},\"frameRate\":{\"ideal\":${c.fps},\"max\":${c.fps}}}}"
+}
+
+/// The argument of `getDisplayMedia`. The sound of a screen is taken as it is, without that of the
+/// call itself.
+pub fn Screen.constraints(s: Screen) -> str {
+    let sound = if s.sound { "{\"echoCancellation\":false,\"noiseSuppression\":false,\"autoGainControl\":false,\"restrictOwnAudio\":true,\"suppressLocalAudioPlayback\":false}" } else { "false" }
+    "{\"video\":{\"width\":{\"max\":${s.width}},\"height\":{\"max\":${s.height}},\"frameRate\":{\"max\":${s.fps}}},\"audio\":$sound}"
+}
+
+/// The same for a script: `kind` 0 is a microphone, 1 a camera, 2 a screen, and `wish` the JSON of
+/// what is wanted. Empty when `wish` makes no sense.
+pub fn constraints(kind: u32, wish: str) -> str {
+    match kind {
+        0 => if (try std.json.decode<Microphone>(wish)) is .Ok(m) { m.constraints() } else { "" }
+        1 => if (try std.json.decode<Camera>(wish)) is .Ok(c) { c.constraints() } else { "" }
+        2 => if (try std.json.decode<Screen>(wish)) is .Ok(s) { s.constraints() } else { "" }
+        _ => ""
+    }
+}

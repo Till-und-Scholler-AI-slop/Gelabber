@@ -28,6 +28,7 @@ fn Engine.hears(mut e: Engine, h: media.wire.Header, object: [u8], now_us: i64) 
     if h.track.slot is .LiveSound && e.tile(h.track.seat, .Live) is .None { return }
     if e.ear(h.track.seat, h.track.slot) is .None { e.ears.push_linear(Ear.open(h.track.seat, h.track.slot, h.seq, now_us)?) }
     let .Some(i) = e.ear(h.track.seat, h.track.slot) else { return }
+    e.ears[i].buffer.trust(now_us >= e.stood_until)
     e.ears[i].put(h, object, now_us)
 }
 

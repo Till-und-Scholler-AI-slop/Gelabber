@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>calls</title>
+<style>
+  body { font: 15px system-ui; margin: 24px; background: #17181c; color: #eee }
+  button { font: inherit; padding: 8px 14px; margin-right: 6px }
+  canvas { width: 480px; background: #000; margin: 12px 12px 0 0 }
+  pre { white-space: pre-wrap; color: #aaa }
+</style>
+<p><button id="join">Join</button><button id="mute">Mute</button><button id="camera">Camera</button><button id="screen">Go Live</button><button id="filter">Noise filter</button><button id="leave">Leave</button></p>
+<div id="tiles"></div>
+<pre id="log"></pre>
+<script type="module">
+  // A bare page for trying a call with real devices against `calls serve`.
+  import { Call } from "./calls.js";
+  const $ = (id) => document.getElementById(id);
+  const log = (...x) => { $("log").textContent = x.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join(" ") + "\n" + $("log").textContent.slice(0, 4000); };
+  let call, muted = false, filtering = false;
+  const tiles = new Map();
+  async function look() {
+    const s = await call.state();
+    for (const p of s.people) for (const source of ["Camera", "Live"]) {
+      const key = `${p.seat} ${source}`, has = p[source.toLowerCase()];
+      if (has && !tiles.has(key)) { const c = document.createElement("canvas"); $("tiles").append(c); tiles.set(key, c); call.show(p.seat, source, "Large", c); }
+      if (!has && tiles.has(key)) { tiles.get(key).remove(); tiles.delete(key); call.show(p.seat, source, "Off"); }
+    }
+  }
+  $("join").onclick = async () => {
+    const { join } = await fetch("/join?room=1").then((r) => r.json());
+    call = await Call.join({ join, onEvent: (name, f) => { if (name !== "State") log(name, f); if (["Joined", "Changed", "Gone"].includes(name)) look(); } });
+    window.call = call;
+    await call.openSound({ microphone: {} });
+  };
+  $("mute").onclick = () => call.set({ muted: (muted = !muted), deafened: false });
+  $("camera").onclick = () => call.shareCamera().catch((e) => log(String(e)));
+  $("screen").onclick = () => call.shareScreen().catch((e) => log(String(e)));
+  $("filter").onclick = () => call.filter((filtering = !filtering));
+  $("leave").onclick = () => call.leave();
+</script>

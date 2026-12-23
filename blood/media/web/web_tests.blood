@@ -1,0 +1,67 @@
+namespace media.web
+
+test "a microphone is asked for with echo cancellation on or off, and never \"all\"" {
+    for echo in [true, false] {
+        for device in ["", "all", "a\"b"] {
+            let c = Microphone { device: device.clone(), echo_cancellation: echo }.constraints()
+            let audio = std.json.Cursor.new(c).field("audio")?
+            assert audio.field("echoCancellation")?.as_bool()? == echo
+            assert !std.json.Cursor.new(c).field("video")?.as_bool()?
+        }
+    }
+    assert Microphone {}.constraints() == "{\"audio\":{\"channelCount\":1,\"echoCancellation\":true,\"noiseSuppression\":false,\"autoGainControl\":true},\"video\":false}"
+    assert Microphone { device: "x\"y" }.constraints().contains("\"deviceId\":{\"exact\":\"x\\\"y\"},")
+    // A script cannot say it either.
+    assert constraints(0, "{\"device\":\"\",\"echo_cancellation\":\"all\",\"noise_suppression\":false,\"gain_control\":true}") == ""
+}
+
+test "a camera is asked for without sound, and a screen with its sound as it is" {
+    let camera = Camera { width: 640, height: 360 }.constraints()
+    assert !std.json.Cursor.new(camera).field("audio")?.as_bool()?
+    assert std.json.Cursor.new(camera).field("video")?.field("width")?.field("ideal")?.as_u64()? == 640
+    let screen = Screen {}.constraints()
+    assert !std.json.Cursor.new(screen).field("audio")?.field("echoCancellation")?.as_bool()?
+    assert std.json.Cursor.new(screen).field("audio")?.field("restrictOwnAudio")?.as_bool()?
+    assert !std.json.Cursor.new(Screen { sound: false }.constraints()).field("audio")?.as_bool()?
+}
+
+/// The records in `b`: their JSON, and how many bytes follow.
+fn split(b: [u8]) -> Vec<(str, u64)> {
+    let all: Vec<(str, u64)> = []
+    let at: u64 = 0
+    while at < b.len() {
+        let size: u64 = 0
+        let data: u64 = 0
+        for i in 0u64..4 {
+            size += b[at + i].to_u64() << (8 * i)
+            data += b[at + 4 + i].to_u64() << (8 * i)
+        }
+        all.push((std.bytes.to_str(b[at + 8..at + 8 + size]) ?? "", data))
+        at += 8 + size + data
+    }
+    all
+}
+
+test "a script gets what it has to do as records, and can say what the person wants" {
+    provide { opus.Native } {
+        let b = Bridge.open("t", 0)?
+        defer b.close()
+        let first = split(b.records())
+        assert first.len() == 2
+        assert first[0].0 == "{\"Connect\":{\"lane\":\"Main\"}}"
+        b.clear()
+        b.up(.Main)
+        let hello = split(b.records())
+        assert hello[0].0.starts_with("{\"Send\":{\"lane\":\"Main\",\"sure\":true")
+        assert hello[0].1 > media.wire.HEADER_LEN
+        b.clear()
+        let welcome = media.wire.write_control(0, media.wire.ToClient.Welcome { seat: 7, rights: model.Call.Rights {}, people: [] })
+        b.receive(.Main, welcome.view_of(), 1_000)?
+        assert split(b.records()).any { r => r.0 == "{\"Tell\":{\"event\":{\"Joined\":{\"seat\":7}}}}" }
+        assert std.json.decode<State>(b.state())?.seat == 7
+        assert b.wish("{\"Set\":{\"muted\":true,\"deafened\":false}}")
+        assert b.wish("{\"Gate\":{\"mode\":{\"Fixed\":{\"level\":0.02}}}}")
+        assert b.wish("{\"Leave\":{}}")
+        assert !b.wish("{\"Dance\":{}}")
+    }
+}

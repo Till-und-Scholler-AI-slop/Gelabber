@@ -13,6 +13,9 @@ struct Track {
     stuck_at: Option<i64> = .None
 }
 
+@derive(Copy)
+priv struct Lack { slot: media.wire.Slot, since: i64 }
+
 /// A picture source that this client shows.
 struct Tile {
     seat: u16
@@ -23,6 +26,10 @@ struct Tile {
     /// The size on the screen, and the time of its newest picture.
     shown: Option<media.wire.Slot>
     newest: u64
+    /// The time of the key frame with which that size took over.
+    began: u64
+    /// Pictures of this size come since then, but their key frame is missing.
+    lacks: Option<Lack>
     /// How long pictures take from the sender's clock to here: the most in this second and in the last.
     slowest: i64
     slowest_before: i64
@@ -33,7 +40,7 @@ struct Tile {
 
 fn Tile.new(seat: u16, source: media.wire.Source, size: media.wire.Size) -> Tile {
     Tile {
-        seat, source, size, small: Track {}, large: Track {}, shown: .None, newest: 0
+        seat, source, size, small: Track {}, large: Track {}, shown: .None, newest: 0, began: 0, lacks: .None
         slowest: std.i64.MIN, slowest_before: std.i64.MIN, second: 0, fastest: std.i64.MAX, asked_at: 0
     }
 }
@@ -92,16 +99,26 @@ fn Tile.put(mut t: Tile, h: media.wire.Header, move object: std.bytes.Bytes, sou
         let slot = r.header.track.slot
         let key = r.header.has(media.wire.FLAG_KEY)
         let fresh = t.shown != .Some(slot)
-        // The other size takes over with a key frame that is newer than what is on the screen.
-        if (fresh && !key) || (t.shown.is_some() && r.header.time_us <= t.newest) { continue }
+        let time = r.header.time_us
+        if fresh && !(key && (t.shown is .None || time >= t.began)) {
+            if !(t.lacks is .Some(l) && l.slot == slot) { t.lacks = .Some(Lack { slot, since: now_us }) }
+            continue
+        }
         let .Some(codec) = media.wire.picture_codec(r.object.view_of()) else { continue }
+        if fresh { t.began = time }
         t.shown = .Some(slot)
-        t.newest = r.header.time_us
-        let taken = r.header.time_us.to_i64()
-        t.learn(now_us - taken, now_us)
-        let way = std.num.max(t.delay() ?? 0, sound ?? std.i64.MIN)
-        let show_at = std.num.clamp(taken + way, now_us, now_us + HOLD_MOST)
-        out.push(.Decode { seat: t.seat, source: t.source, slot, fresh, codec, key, time_us: r.header.time_us, show_at, object: r.object })
+        t.lacks = .None
+        // The large picture of a moment is coded later than the small one, which may be on the
+        // screen already. It is needed for what builds on it, but the screen must not go back.
+        let show_at: Option<i64> = .None
+        if time > t.newest {
+            t.newest = time
+            let taken = time.to_i64()
+            t.learn(now_us - taken, now_us)
+            let way = std.num.max(t.delay() ?? 0, sound ?? std.i64.MIN)
+            show_at = .Some(std.num.clamp(taken + way, now_us, now_us + HOLD_MOST))
+        }
+        out.push(.Decode { seat: t.seat, source: t.source, slot, fresh, codec, key, time_us: time, show_at, object: r.object })
     }
 }
 
@@ -114,6 +131,10 @@ fn Tile.look(mut t: Tile, now_us: i64) -> Option<media.wire.Header> {
             t.asked_at = now_us
             return .Some(t.ask(t.source.slot(small)))
         }
+    }
+    if t.lacks is .Some(l) && now_us > l.since + GAP_LASTS {
+        t.asked_at = now_us
+        return .Some(t.ask(l.slot))
     }
     .None
 }

@@ -80,7 +80,7 @@ fn shot(slot: media.wire.Slot, seq: u32, key: bool, taken: i64) -> (media.wire.H
 
 fn shown(out: Vec<Do>) -> Vec<(u64, bool, i64)> {
     let all: Vec<(u64, bool, i64)> = []
-    for d in out { if d is .Decode { time_us, fresh, show_at, .. } { all.push((time_us, fresh, show_at)) } }
+    for d in out { if d is .Decode { time_us, fresh, show_at: .Some(show_at), .. } { all.push((time_us, fresh, show_at)) } }
     all
 }
 
@@ -112,6 +112,33 @@ test "the other size takes over at its key frame, and the old one never comes ba
         t.put(h, move b, .None, 100 * SMS, mut out)
     }
     assert [(x.0, x.1) for x in shown(out)] == [(10_000, true), (30_000, true), (50_000, false)]
+}
+
+test "a size whose key frame is late takes over, and the screen does not go back" {
+    let t = Tile.new(2, .Camera, .Large)
+    let out: Vec<Do> = []
+    let steps: [(media.wire.Slot, u32, bool, i64); 5] = [(.CameraSmall, 1, true, 10), (.CameraSmall, 2, false, 43), (.Camera, 1, true, 43), (.Camera, 2, false, 76), (.Camera, 3, false, 109)]
+    for s in steps {
+        let (h, b) = shot(s.0, s.1, s.2, s.3 * SMS)
+        t.put(h, move b, .None, 120 * SMS, mut out)
+    }
+    assert out.len() == 5
+    assert out[2] is .Decode { fresh: true, key: true, show_at: .None, .. }
+    assert [(x.0, x.1) for x in shown(out)] == [(10_000, true), (43_000, false), (76_000, false), (109_000, false)]
+}
+
+test "pictures of a size whose key frame never came lead to a new key frame" {
+    let t = Tile.new(2, .Camera, .Large)
+    let out: Vec<Do> = []
+    // The small key frame is from before the large one, so it must not take over again.
+    let steps: [(media.wire.Slot, u32, bool, i64); 4] = [(.Camera, 1, true, 100), (.CameraSmall, 1, true, 50), (.CameraSmall, 2, false, 133), (.CameraSmall, 3, false, 166)]
+    for s in steps {
+        let (h, b) = shot(s.0, s.1, s.2, s.3 * SMS)
+        t.put(h, move b, .None, 1_000 * SMS, mut out)
+    }
+    assert shown(out).len() == 1
+    assert t.look(1_400 * SMS) is .None
+    assert t.look(1_600 * SMS) is .Some(ask) && ask.kind == .KeyWanted && ask.track.slot == .CameraSmall
 }
 
 test "a picture waits for the voice that belongs to it" {
@@ -222,6 +249,51 @@ test "a voice is sent with its level, ends with three marks, and is silent while
             e.mic(mut pcm, n.to_i64() * 10 * SMS)?
         }
         assert sounds(e.take()) == []
+    }
+}
+
+test "after a standstill the voice goes on at its own time, without the sound that waited" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let stamps: Vec<u64> = []
+        for n in 0u64..500 {
+            // For two seconds nothing runs; then all the blocks come at once.
+            let wall = n.to_i64() * 10 * SMS + 10 * SMS
+            let now = if n >= 100 && n < 300 { 3_010 * SMS } else { wall }
+            let pcm = tone(n, 0.3)
+            e.mic(mut pcm, now)?
+            for h in sounds(e.take()) {
+                assert h.time_us.to_i64() <= now + 100 * SMS
+                stamps.push(h.time_us)
+            }
+        }
+        for i in 1..stamps.len() { assert stamps[i] >= stamps[i - 1] + 15_000 }
+        // One second before it, two after it, and a tenth of what waited.
+        assert stamps.len() > 145 && stamps.len() < 160
+    }
+}
+
+test "a standstill here does not make the voices of the others late afterwards" {
+    provide { opus.Native } {
+        let sender = Sender.open(1)?
+        defer sender.close()
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let out = Vec.filled(2 * dsp.BLOCK, 0.0f32)
+        let waiting: Vec<std.bytes.Bytes> = []
+        let track = media.wire.Track { seat: 2, slot: .Voice }
+        for n in 0u64..600 {
+            let now = n.to_i64() * 10 * SMS + 10 * SMS
+            if sender.take(tone(n, 0.3), true, track, true, false, now)? is .Some(o) { waiting.push(o.clone()) }
+            if n >= 200 && n < 300 { continue }
+            for o in std.mem.take(mut waiting) { e.receive(.Sound, o.clone(), now)? }
+            e.on_time(now)
+            e.play(mut out, now)
+            let _ = e.take()
+        }
+        assert (e.sound_way(2, .Voice) ?? 0) < 60 * SMS
+        assert (e.sound_way(2, .Voice) ?? 0) > 0
     }
 }
 
