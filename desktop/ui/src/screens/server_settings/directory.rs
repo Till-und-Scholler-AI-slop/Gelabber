@@ -64,8 +64,7 @@ impl Form {
     /// does (GEL-153).
     pub fn of(settings: &ListingSettings, server: &Server) -> Self {
         Self {
-            // An 18+ server is never listed (GEL-264).
-            listed: settings.listed && server.adult != Some(true),
+            listed: settings.listed,
             description: server.description.clone(),
             language: settings.language.clone().unwrap_or_default(),
             topic: settings.topic.clone().unwrap_or_default(),
@@ -123,6 +122,9 @@ pub(super) fn validate_language(
 pub(super) struct Directory {
     settings: Option<Result<ListingSettings, ApiError>>,
     settings_load: Load<ListingSettings>,
+    /// The server's 18+ mark when the settings were read (GEL-264), and
+    /// which read of the server it is from.
+    read_at: Option<(Option<bool>, u64)>,
     /// The draft; `None` follows what the server holds.
     form: Option<Form>,
     /// The saved description last shown.
@@ -170,10 +172,21 @@ pub(super) fn poll_loads(
     if !shown {
         return false;
     }
-    if owner && d.settings.is_none() && d.settings_load.is_none() {
+    // The mark takes the server out of the directory (GEL-264); one set and
+    // gone again meanwhile leaves only another read of the server behind.
+    let read = app.client.with_state(|s| s.detail_read(server));
+    let read_at = Some((detail.server.adult, read));
+    if owner && d.read_at != read_at {
+        d.read_at = read_at;
         reload_settings(app, d, server);
     }
     if let Some(result) = poll(&mut d.settings_load) {
+        // A draft that left the switch alone follows.
+        if let (Some(form), Some(Ok(before)), Ok(now)) = (&mut d.form, &d.settings, &result)
+            && form.listed == before.listed
+        {
+            form.listed = now.listed;
+        }
         d.settings = Some(result);
     }
     if let Some(result) = poll(&mut d.save) {
@@ -186,6 +199,16 @@ pub(super) fn poll_loads(
                 crate::screens::discover::listing_saved(ui.ctx());
             }
             Err(e) => description::refused(&mut d.errors, &Failure::from_api(&e), &FIELDS),
+        }
+    }
+    // It stays out when the mark goes: neither what was read before nor an
+    // unsaved draft lists it again.
+    if detail.server.adult == Some(true) {
+        if let Some(Ok(settings)) = &mut d.settings {
+            settings.listed = false;
+        }
+        if let Some(form) = &mut d.form {
+            form.listed = false;
         }
     }
     if d.settings_load.is_some() || d.save.is_some() {
@@ -711,7 +734,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use egui::accesskit::Role;
+    use egui::accesskit::{Role, Toggled};
     use egui_kittest::kittest::{NodeT, Queryable};
     use parking_lot::Mutex;
     use serde_json::{Value, json};
@@ -889,6 +912,110 @@ mod tests {
         harness.get_by_label(note);
         let listed = harness.get_by_role_and_label(Role::Switch, "Im Verzeichnis zeigen");
         assert!(listed.accesskit_node().is_disabled());
+    }
+
+    /// A listed server marked 18+ leaves the directory, and unmarked again
+    /// it stays out (GEL-264): the next save does not list it again, with
+    /// or without something unsaved from before the mark, also when someone
+    /// else did both and the page hears of them at once.
+    #[test]
+    fn a_server_marked_18_and_unmarked_stays_unlisted() {
+        fn toggled(h: &egui_kittest::Harness<'_, crate::Launcher>, label: &str) -> Option<bool> {
+            let switch = h.query_all_by_role_and_label(Role::Switch, label).last()?;
+            Some(switch.accesskit_node().toggled() == Some(Toggled::True))
+        }
+        const LISTED: &str = "Im Verzeichnis zeigen";
+        for (unsaved, elsewhere) in [(false, false), (true, false), (false, true), (true, true)] {
+            let _config = TempConfig::new("directory-remark");
+            let sent = Sent::default();
+            let log = Arc::clone(&sent);
+            // Whether it is 18+, and whether it is listed.
+            let held = Arc::new(Mutex::new((false, true)));
+            let server = Arc::clone(&held);
+            let api = FakeApi::start(true, move |method, path, body| {
+                let base = format!("/servers/{HOME}");
+                let mut held = server.lock();
+                match (method, path) {
+                    ("GET", "/directory") => {
+                        let languages = json!([{"code": "de", "name": "Deutsch", "listings": 1}]);
+                        Some(Reply::json(
+                            json!({"enabled": true, "languages": languages, "topics": []}),
+                        ))
+                    }
+                    ("GET", p) if p == format!("{base}/join-requests") => {
+                        Some(Reply::json(json!([])))
+                    }
+                    ("GET", p) if p == format!("{base}/listing") => {
+                        let answer = settings(held.1, "Gemütlich.", json!("de"), false);
+                        Some(Reply::json(answer))
+                    }
+                    ("PUT", p) if p == format!("{base}/listing") => {
+                        log.lock().push((format!("{method} {path}"), body.into()));
+                        let sent: serde_json::Map<String, Value> =
+                            serde_json::from_str(body).ok()?;
+                        let mut saved = settings(held.1, "Gemütlich.", json!("de"), false);
+                        saved.as_object_mut()?.extend(sent);
+                        Some(Reply::json(saved))
+                    }
+                    ("PATCH", p) if p == base => {
+                        let adult = serde_json::from_str::<Value>(body).ok()?["adult"] == true;
+                        *held = (adult, held.1 && !adult);
+                        let mut server = workspace("GET", "/servers")?.body[0].clone();
+                        server["adult"] = json!(adult);
+                        Some(Reply::json(server))
+                    }
+                    _ => {
+                        let mut reply = workspace(method, path)?;
+                        if path == "/servers" {
+                            reply.body[0]["adult"] = json!(held.0);
+                        } else if path == base {
+                            reply.body["adult"] = json!(held.0);
+                        }
+                        Some(reply)
+                    }
+                }
+            });
+            let mut harness = launcher(&api, &route());
+            harness.set_size(egui::vec2(1280.0, 6500.0));
+            let pick_open = |h: &mut Harness| {
+                // The listing's, before the queue's "Offen".
+                let open = h.query_all_by_role_and_label(Role::RadioButton, "Offen");
+                open.into_iter().next().expect("Offen").click();
+                wait_until_idle(h);
+            };
+            wait_for(&mut harness, "the listing", |h| {
+                toggled(h, LISTED) == Some(true)
+            });
+            if unsaved {
+                pick_open(&mut harness);
+            }
+            if elsewhere {
+                *held.lock() = (false, false);
+                let app = harness.state_mut().app().expect("the app");
+                app.client().refresh_server(HOME.parse().unwrap());
+                wait_for(&mut harness, "the listing read again", |h| {
+                    toggled(h, LISTED) == Some(false)
+                });
+            }
+            let marks: &[bool] = if elsewhere { &[] } else { &[true, false] };
+            for &adult in marks {
+                click_last(&mut harness, Role::Switch, "18+-Server");
+                wait_for(&mut harness, "the mark", |h| {
+                    toggled(h, "18+-Server") == Some(adult)
+                });
+                wait_until_idle(&mut harness);
+                assert_eq!(toggled(&harness, LISTED), Some(false), "18+: {adult}");
+            }
+            if !unsaved {
+                pick_open(&mut harness);
+            }
+            save(&mut harness);
+            let put = format!("PUT /servers/{HOME}/listing");
+            wait_for(&mut harness, "the save", |_| api.saw(&put));
+            let body: Value = serde_json::from_str(&sent_to(&sent, &put).unwrap()).unwrap();
+            assert_eq!(body["listed"], false, "unsaved before: {unsaved}");
+            assert_eq!(body["join_mode"], "open");
+        }
     }
 
     /// The owner lists the server: the switch, then Speichern sends all

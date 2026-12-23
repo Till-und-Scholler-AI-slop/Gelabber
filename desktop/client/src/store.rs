@@ -841,6 +841,15 @@ impl State {
         self.server_details.get(&id)
     }
 
+    /// Which read of the server's detail was written last: another number
+    /// means that it was read again, whether or not it differs.
+    pub fn detail_read(&self, id: Uuid) -> u64 {
+        self.server_read_written
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// The notice the user still has to confirm before what is in `server`,
     /// or in `channel` of it (GEL-264); the server's own comes first. Their
     /// own, whatever a preview shows.
