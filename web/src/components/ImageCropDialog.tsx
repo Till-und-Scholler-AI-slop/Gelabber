@@ -1,6 +1,7 @@
 // "Bild zuschneiden" (GEL-328): where a picked picture is cut before it is
 // uploaded. Drag, pinch, the wheel, the arrow keys, + and - and the slider
-// move and zoom it under a mask the shape of where it is shown.
+// move and zoom it under a mask the shape of where it is shown. PictureEditor
+// uses the same stage for a picture in a message (GEL-345).
 
 import {
   useEffect,
@@ -25,14 +26,20 @@ import {
 } from "../auth/avatarImage.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { pageZoom } from "../interface/zoom.ts";
+import {
+  drawTurned,
+  moveEdges,
+  turnedSize,
+  type Edges,
+  type Turns,
+} from "../messages/pictureCrop.ts";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 import "./imageCrop.css";
 
-/** The stage the mask sizes were drawn for; a narrower one scales them. */
-const STAGE_WIDTH = 400;
-/** The box the mask fits the target's aspect ratio into on that stage. */
-const MASK_BOX = { width: 360, height: 240 };
+/** The share of the stage the mask fits the target's aspect ratio into. */
+const MASK_BOX = { width: 0.9, height: 0.8 };
 /** An arrow key moves the image as a drag of this share of the mask. */
 const ARROW_STEP = 0.05;
 const ZOOM_KEY_STEP = 1.25;
@@ -41,7 +48,8 @@ const WHEEL_STEP = 100;
 const WHEEL_LINE = 100 / 3;
 
 type Size = { width: number; height: number };
-type Change = (view: CropView, rect: CropRect) => CropView;
+type Placed = { scale: number; x: number; y: number };
+export type Change = (view: CropView, rect: CropRect) => CropView;
 
 export function ImageCropDialog({
   image,
@@ -94,7 +102,6 @@ export function ImageCropDialog({
       );
     });
   const apply = () => onApply(rect);
-  const zoomId = useId();
   const hintId = useId();
 
   return (
@@ -134,41 +141,56 @@ export function ImageCropDialog({
           <p id={hintId} className="sr-only">
             {t("crop.stageHint")}
           </p>
-          <div className="image-crop__zoom">
-            <label htmlFor={zoomId} className="ui-label">
-              {t("crop.zoom")}
-            </label>
-            <input
-              id={zoomId}
-              type="range"
-              className="lr-range"
-              min={ZOOM_MIN}
-              max={ZOOM_MAX}
-              step="any"
-              value={current.zoom}
-              style={
-                {
-                  "--lr-range-value": `${((current.zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) * 100}%`,
-                } as CSSProperties
-              }
-              onChange={(event) => {
-                const zoom = Number(event.target.value);
-                change((from) => ({ ...from, zoom }));
-              }}
-            />
-          </div>
+          <CropZoom zoom={current.zoom} max={ZOOM_MAX} change={change} />
         </div>
       ) : null}
     </Modal>
   );
 }
 
+export function CropZoom({
+  zoom,
+  max,
+  change,
+}: {
+  zoom: number;
+  max: number;
+  change: (next: Change) => void;
+}) {
+  const t = useT(common);
+  const id = useId();
+  return (
+    <div className="image-crop__zoom">
+      <label htmlFor={id} className="ui-label">
+        {t("crop.zoom")}
+      </label>
+      <input
+        id={id}
+        type="range"
+        className="lr-range"
+        min={ZOOM_MIN}
+        max={max}
+        step="any"
+        value={zoom}
+        style={
+          {
+            "--lr-range-value": `${((zoom - ZOOM_MIN) / (max - ZOOM_MIN)) * 100}%`,
+          } as CSSProperties
+        }
+        onChange={(event) => {
+          const zoom = Number(event.target.value);
+          change((from) => ({ ...from, zoom }));
+        }}
+      />
+    </div>
+  );
+}
+
 /** Where the mask sits on a stage of `stage`, in CSS pixels. */
-function maskOf(stage: Size, target: CropTarget) {
-  const scale = stage.width / STAGE_WIDTH;
+function maskOf(stage: Size, target: Size) {
   const fit = Math.min(
-    (MASK_BOX.width * scale) / target.width,
-    (MASK_BOX.height * scale) / target.height,
+    (MASK_BOX.width * stage.width) / target.width,
+    (MASK_BOX.height * stage.height) / target.height,
   );
   const width = target.width * fit;
   const height = target.height * fit;
@@ -180,27 +202,50 @@ function maskOf(stage: Size, target: CropTarget) {
   };
 }
 
-function CropStage({
+export function CropStage({
   image,
+  turns = 0,
   target,
   rect,
   zoom,
   change,
+  onCrop,
   label,
   describedBy,
 }: {
   image: ImageBitmap;
-  target: CropTarget;
+  turns?: Turns;
+  target: Pick<CropTarget, "width" | "height" | "shape">;
+  /** The crop, in pixels of the turned picture. */
   rect: CropRect;
   zoom: number;
   change: (next: Change) => void;
+  /** Lets each edge of the crop be moved; without it the crop keeps the
+   *  target's aspect ratio. */
+  onCrop?: (rect: CropRect) => void;
   label: string;
   describedBy: string;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
-  const mask = maskOf(size, target);
+  // How the picture lies on the stage: `scale` CSS pixels to one of its own,
+  // its corner at (x, y). While an edge is dragged it stays where it was, so
+  // the edge follows the finger; then the mask fills its box again.
+  const [held, setHeld] = useState<Placed | null>(null);
+  const fit = maskOf(size, target);
+  const fitScale = fit.width / rect.width;
+  const placed = held ?? {
+    scale: fitScale,
+    x: fit.x - rect.x * fitScale,
+    y: fit.y - rect.y * fitScale,
+  };
+  const mask = {
+    x: placed.x + rect.x * placed.scale,
+    y: placed.y + rect.y * placed.scale,
+    width: rect.width * placed.scale,
+    height: rect.height * placed.scale,
+  };
   // Pointers on the stage and, with two, where the pinch started.
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ distance: number; zoom: number } | null>(null);
@@ -214,12 +259,17 @@ function CropStage({
     if (!stage) return;
     // `showModal()` focuses it, so the keys work at once.
     stage.setAttribute("autofocus", "");
+    // It is open already where the picture had to load first.
+    if (stage.closest("dialog")?.open) stage.focus({ preventScroll: true });
     const measure = () => {
       const box = stage.getBoundingClientRect();
+      const factor = pageZoom(stage);
+      const width = box.width / factor;
+      const height = box.height / factor;
       setSize((previous) =>
-        previous.width === box.width && previous.height === box.height
+        previous.width === width && previous.height === height
           ? previous
-          : { width: box.width, height: box.height },
+          : { width, height },
       );
     };
     measure();
@@ -235,21 +285,13 @@ function CropStage({
     const context = canvas?.getContext("2d");
     // A closed bitmap (the dialog leaving) has no pixels left to draw.
     if (!canvas || !context || size.width === 0 || image.width === 0) return;
-    const density = window.devicePixelRatio || 1;
+    const density = (window.devicePixelRatio || 1) * pageZoom(canvas);
     canvas.width = Math.round(size.width * density);
     canvas.height = Math.round(size.height * density);
     context.setTransform(density, 0, 0, density, 0, 0);
     context.clearRect(0, 0, size.width, size.height);
-    const scale = mask.width / rect.width;
-    context.imageSmoothingQuality = "high";
-    context.drawImage(
-      image,
-      mask.x - rect.x * scale,
-      mask.y - rect.y * scale,
-      image.width * scale,
-      image.height * scale,
-    );
-  }, [image, rect.x, rect.y, rect.width, mask.x, mask.y, mask.width, size]);
+    drawTurned(context, image, turns, placed.x, placed.y, placed.scale);
+  }, [image, turns, placed.x, placed.y, placed.scale, size]);
 
   // React's wheel listener is passive; this one keeps the page still.
   useEffect(() => {
@@ -286,7 +328,7 @@ function CropStage({
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (held || (event.pointerType === "mouse" && event.button !== 0)) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     pointers.current.set(event.pointerId, {
       x: event.clientX,
@@ -306,7 +348,9 @@ function CropStage({
       change((view) => ({ ...view, zoom: started.zoom * ratio }));
       return;
     }
-    if (pointers.current.size === 1) pan(now.x - last.x, now.y - last.y);
+    if (pointers.current.size !== 1) return;
+    const factor = pageZoom(event.currentTarget);
+    pan((now.x - last.x) / factor, (now.y - last.y) / factor);
   };
   const onPointerEnd = (event: PointerEvent<HTMLDivElement>) => {
     pointers.current.delete(event.pointerId);
@@ -368,7 +412,135 @@ function CropStage({
             "--image-crop-scale": mask.width / 64,
           } as CSSProperties
         }
-      />
+      >
+        {onCrop ? (
+          <CropEdges
+            source={turnedSize(image, turns)}
+            rect={rect}
+            placed={placed}
+            onCrop={onCrop}
+            onHold={(on) => setHeld(on ? placed : null)}
+          />
+        ) : null}
+      </div>
     </div>
+  );
+}
+
+/** What moves the edges of a free crop. The corners move two at once, for a
+ *  pointer only: the keyboard has each edge. */
+const EDGES = [
+  { x: -1, y: 0, label: "crop.left" },
+  { x: 1, y: 0, label: "crop.right" },
+  { x: 0, y: -1, label: "crop.top" },
+  { x: 0, y: 1, label: "crop.bottom" },
+] as const;
+const CORNERS = [
+  { x: -1, y: -1 },
+  { x: 1, y: -1 },
+  { x: -1, y: 1 },
+  { x: 1, y: 1 },
+] as const;
+
+function CropEdges({
+  source,
+  rect,
+  placed,
+  onCrop,
+  onHold,
+}: {
+  source: Size;
+  rect: CropRect;
+  placed: Placed;
+  onCrop: (rect: CropRect) => void;
+  onHold: (held: boolean) => void;
+}) {
+  const t = useT(common);
+  const start = useRef<{ x: number; y: number; rect: CropRect } | null>(null);
+  const drag = (edges: Edges) => ({
+    onPointerDown: (event: PointerEvent<HTMLElement>) => {
+      // Not the picture under it.
+      event.stopPropagation();
+      if (
+        start.current ||
+        (event.pointerType === "mouse" && event.button !== 0)
+      )
+        return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      start.current = { x: event.clientX, y: event.clientY, rect };
+      onHold(true);
+    },
+    onPointerMove: (event: PointerEvent<HTMLElement>) => {
+      const from = start.current;
+      if (!from || !event.currentTarget.hasPointerCapture(event.pointerId))
+        return;
+      const scale = placed.scale * pageZoom(event.currentTarget);
+      onCrop(
+        moveEdges(
+          source,
+          from.rect,
+          edges,
+          (event.clientX - from.x) / scale,
+          (event.clientY - from.y) / scale,
+        ),
+      );
+    },
+    // However it ends: up, cancelled, or the handle gone.
+    onLostPointerCapture: () => {
+      start.current = null;
+      onHold(false);
+    },
+  });
+  const step = (edges: Edges) => (event: KeyboardEvent) => {
+    const x =
+      Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
+    const y =
+      Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
+    if (x === 0 && y === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onCrop(
+      moveEdges(
+        source,
+        rect,
+        edges,
+        x * ARROW_STEP * rect.width,
+        y * ARROW_STEP * rect.height,
+      ),
+    );
+  };
+  return (
+    <>
+      {EDGES.map(({ label, ...edges }) => {
+        const at = edges.x
+          ? (rect.x + (edges.x > 0 ? rect.width : 0)) / source.width
+          : (rect.y + (edges.y > 0 ? rect.height : 0)) / source.height;
+        return (
+          <div
+            key={label}
+            role="slider"
+            tabIndex={0}
+            aria-label={t(label)}
+            aria-orientation={edges.x ? "horizontal" : "vertical"}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(at * 100)}
+            className="image-crop__edge"
+            data-edge={label.slice("crop.".length)}
+            onKeyDown={step(edges)}
+            {...drag(edges)}
+          />
+        );
+      })}
+      {CORNERS.map((edges) => (
+        <div
+          key={`${edges.x} ${edges.y}`}
+          className="image-crop__corner"
+          data-x={edges.x}
+          data-y={edges.y}
+          {...drag(edges)}
+        />
+      ))}
+    </>
   );
 }

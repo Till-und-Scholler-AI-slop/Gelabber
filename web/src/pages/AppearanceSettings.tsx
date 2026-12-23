@@ -135,7 +135,7 @@ function LanguageSettings() {
 
 /** Settings area "Darstellung": light or dark, text size, how messages are
  * laid out and their own text size, room density, the DM list's message
- * preview. */
+ * preview, smaller uploads. */
 export function AppearanceSettings() {
   const t = useT(settings);
   const tc = useT(common);
@@ -328,6 +328,15 @@ export function AppearanceSettings() {
           checked={preferences.dmPreview}
           onChange={(event) =>
             preferences.patch({ dmPreview: event.target.checked })
+          }
+        />
+        <Switch
+          className="settings-row"
+          label={t("appearance.uploadSaver")}
+          description={t("appearance.uploadSaverHint")}
+          checked={preferences.uploadSaver}
+          onChange={(event) =>
+            preferences.patch({ uploadSaver: event.target.checked })
           }
         />
         <div className="settings-row settings-row--stacked">

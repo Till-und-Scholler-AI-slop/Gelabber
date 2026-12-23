@@ -108,6 +108,9 @@ type Preferences = {
   participantNames: boolean;
   spoilers: SpoilerChoice;
   uiScale: UiScale;
+  /** Pictures from the photo picker and the camera are made smaller before
+   *  they are sent (GEL-345). */
+  uploadSaver: boolean;
 };
 const defaults: Preferences = {
   appIcon: "amber",
@@ -121,6 +124,7 @@ const defaults: Preferences = {
   participantNames: false,
   spoilers: "click",
   uiScale: "compact",
+  uploadSaver: false,
 };
 
 export function isUiScale(value: unknown): value is UiScale {
@@ -188,6 +192,7 @@ export function parsePreferences(saved: unknown): Preferences {
       "uiScale" in saved && isUiScale(saved.uiScale)
         ? saved.uiScale
         : defaults.uiScale,
+    uploadSaver: "uploadSaver" in saved && saved.uploadSaver === true,
   };
 }
 
@@ -219,6 +224,7 @@ export const useInterfacePreferences = create<
         participantNames: next.participantNames ?? current.participantNames,
         spoilers: next.spoilers ?? current.spoilers,
         uiScale: next.uiScale ?? current.uiScale,
+        uploadSaver: next.uploadSaver ?? current.uploadSaver,
       };
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(value));

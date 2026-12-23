@@ -42,6 +42,13 @@ describe("interface preferences", () => {
     expect(parsePreferences({ emoticons: true }).emoticons).toBe(true);
   });
 
+  it("sends pictures as they are until saving data is switched on (GEL-345)", () => {
+    expect(parsePreferences(null).uploadSaver).toBe(false);
+    expect(parsePreferences({ emoticons: true }).uploadSaver).toBe(false);
+    expect(parsePreferences({ uploadSaver: "yes" }).uploadSaver).toBe(false);
+    expect(parsePreferences({ uploadSaver: true }).uploadSaver).toBe(true);
+  });
+
   it("shows spoilers on a click unless another choice was made (GEL-112)", () => {
     expect(parsePreferences({ emoticons: true }).spoilers).toBe("click");
     expect(parsePreferences({ spoilers: "never" }).spoilers).toBe("click");
