@@ -514,11 +514,11 @@ fn Fake.page(f: Fake, room: model.Id<model.Room>, part: model.Message.Part) -> m
     for m in f.messages { if m.room == room { all.push(m.clone()) } }
     let n = model.MESSAGE_PAGE.to_u64()
     let at = all.len()
-    match part { .Before(id) | .After(id) | .Around(id) => { for i in 0..all.len() { if all[i].id == id { at = i } } }, .Newest => {} }
+    match part { .Before(id) | .After(id) | .Around(id) => { for i in 0..all.len() { if all[i].id == id { at = i } } }, .At(id) => at = all.filter({ m => m.id.n < id.n }).len(), .Newest => {} }
     let (first, end) = match part {
         .Newest | .Before(_) => (if at > n { at - n } else { 0 }, at)
         .After(_) => (std.num.min(at + 1, all.len()), std.num.min(at + 1 + n, all.len()))
-        .Around(_) => (if at > n / 2 { at - n / 2 } else { 0 }, std.num.min(at + n / 2, all.len()))
+        .Around(_) | .At(_) => (if at > n / 2 { at - n / 2 } else { 0 }, std.num.min(at + n / 2, all.len()))
     }
     let page: Vec<model.Message> = []
     for m in all.slice(first, end) { page.push(f.dressed(m)) }

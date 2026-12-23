@@ -2,6 +2,7 @@
 namespace lang.notify
 
 pub const MARK_READ: lang.Text = lang.Text { de: "Als gelesen markieren", en: "Mark as read" }
+pub const READ_SERVER: lang.Text = lang.Text { de: "Server als gelesen markieren", en: "Mark the server as read" }
 pub const MARK_ALL: lang.Text = lang.Text { de: "Alle als gelesen markieren", en: "Mark all as read" }
 pub const MARK_UNREAD: lang.Text = lang.Text { de: "Ab hier als ungelesen markieren", en: "Mark unread from here" }
 pub const NEW: lang.Text = lang.Text { de: "Neu", en: "New" }
@@ -35,3 +36,87 @@ pub fn marked(l: model.Language, rooms: u64) -> str {
         .English => if rooms == 1 { "Marked as read." } else { "Marked $rooms conversations as read." }
     }
 }
+
+pub const TITLE: lang.Text = lang.Text { de: "Benachrichtigungen", en: "Notifications" }
+pub const MORE: lang.Text = lang.Text { de: "Benachrichtigungen…", en: "Notifications…" }
+pub const MUTE: lang.Text = lang.Text { de: "Stummschalten", en: "Mute" }
+pub const UNMUTE: lang.Text = lang.Text { de: "Stummschaltung aufheben", en: "Unmute" }
+pub const MUTED: lang.Text = lang.Text { de: "Stumm, bis du es aufhebst", en: "Muted until you turn it on again" }
+pub const SERVER_MUTED: lang.Text = lang.Text { de: "Der ganze Server ist gerade stumm.", en: "The whole server is muted right now." }
+pub const CATEGORY_MUTED: lang.Text = lang.Text { de: "Die ganze Kategorie ist gerade stumm.", en: "The whole category is muted right now." }
+pub const MUTE_DIRECT: lang.Text = lang.Text { de: "Stumm: kein Zähler, keine Benachrichtigung und kein Ton.", en: "Muted: no count, no notification and no sound." }
+pub const MUTE_ROOM: lang.Text = lang.Text { de: "Stumm: kein Punkt, keine Benachrichtigung und kein Ton. @Erwähnungen zählen weiter.", en: "Muted: no dot, no notification and no sound. @Mentions still count." }
+
+/// How long a mute can last, in minutes. Zero is without an end.
+pub const MUTES: [i64; 7] = [15, 60, 180, 480, 1440, 4320, 0]
+
+pub fn mute_time(minutes: i64) -> lang.Text {
+    match minutes {
+        15 => lang.Text { de: "15 Minuten", en: "15 minutes" }
+        60 => lang.Text { de: "1 Stunde", en: "1 hour" }
+        180 => lang.Text { de: "3 Stunden", en: "3 hours" }
+        480 => lang.Text { de: "8 Stunden", en: "8 hours" }
+        1440 => lang.Text { de: "24 Stunden", en: "24 hours" }
+        4320 => lang.Text { de: "3 Tage", en: "3 days" }
+        _ => lang.Text { de: "Bis ich es wieder einschalte", en: "Until I turn it on again" }
+    }
+}
+
+pub fn muted_until(l: model.Language, until: str) -> str { match l { .German => "Stumm bis $until", .English => "Muted until $until" } }
+pub fn now_muted(l: model.Language, name: str, until: str) -> str {
+    if until.is_empty() { return match l { .German => "$name stummgeschaltet, bis du es aufhebst.", .English => "$name muted until you turn it on again." } }
+    match l { .German => "$name bis $until stummgeschaltet.", .English => "$name muted until $until." }
+}
+pub fn now_loud(l: model.Language, name: str) -> str { match l { .German => "Stummschaltung für $name aufgehoben.", .English => "$name is no longer muted." } }
+pub fn follows_again(l: model.Language, name: str) -> str { match l { .German => "Einstellung für $name zurückgesetzt.", .English => "Setting of $name reset." } }
+pub fn title_for(l: model.Language, name: str) -> str { "${TITLE.to(l)}: $name" }
+
+pub const LEVEL: lang.Text = lang.Text { de: "Benachrichtigen bei", en: "Notify me about" }
+pub fn level(of: model.Notify.Level) -> lang.Text {
+    match of {
+        .All => lang.Text { de: "Alle Nachrichten", en: "All messages" }
+        .Mentions => lang.Text { de: "Nur @Erwähnungen", en: "Only @mentions" }
+        .Nothing => lang.Text { de: "Nichts", en: "Nothing" }
+    }
+}
+pub fn level_hint(of: model.Notify.Level) -> lang.Text {
+    match of {
+        .All => lang.Text { de: "Jede neue Nachricht", en: "Every new message" }
+        .Mentions => lang.Text { de: "Wenn dich jemand erwähnt oder @everyone oder @here schreibt", en: "When somebody mentions you or writes @everyone or @here" }
+        .Nothing => lang.Text { de: "Keine Benachrichtigungen, kein Zähler", en: "No notifications, no count" }
+    }
+}
+pub fn like_server(l: model.Language, of: str) -> str { match l { .German => "Wie der Server ($of)", .English => "Same as the server ($of)" } }
+pub fn like_category(l: model.Language, of: str) -> str { match l { .German => "Wie die Kategorie ($of)", .English => "Same as the category ($of)" } }
+pub fn usual(l: model.Language, of: str) -> str { match l { .German => "Standard des Servers ($of)", .English => "Server default ($of)" } }
+
+pub const MENTIONS: lang.Text = lang.Text { de: "Erwähnungen", en: "Mentions" }
+pub const NO_EVERYONE: lang.Text = lang.Text { de: "@everyone und @here ignorieren", en: "Ignore @everyone and @here" }
+pub const NO_EVERYONE_HINT: lang.Text = lang.Text { de: "Solche Nachrichten benachrichtigen dich nicht und zählen nicht als Erwähnung. Mit @Name oder über eine deiner Rollen erreicht man dich weiter.", en: "Such messages do not notify you and do not count as mentions. People still reach you with @name or through one of your roles." }
+pub const VOICE: lang.Text = lang.Text { de: "Sprachkanäle", en: "Voice channels" }
+pub const CALLS: lang.Text = lang.Text { de: "Push, wenn ein Anruf beginnt", en: "Push when a call begins" }
+pub const CALLS_HINT: lang.Text = lang.Text { de: "Wenn jemand einen leeren Sprachkanal betritt. Kommt auf Geräten an, auf denen Gelabber geschlossen ist.", en: "When somebody enters an empty voice channel. It reaches devices on which Gelabber is closed." }
+pub const LIVES: lang.Text = lang.Text { de: "Hinweise auf Live", en: "Notices of people going live" }
+pub const LIVES_HERE: lang.Text = lang.Text { de: "Wenn hier jemand live geht, unabhängig von der Auswahl oben.", en: "When somebody goes live here, whatever you chose above." }
+pub const LIVES_USUAL: lang.Text = lang.Text { de: "Für Server, bei denen du nichts gewählt hast.", en: "For servers where you chose nothing." }
+pub const OWN: lang.Text = lang.Text { de: "Kategorien und Kanäle mit eigener Einstellung", en: "Categories and channels with a setting of their own" }
+pub const OWN_NONE: lang.Text = lang.Text { de: "Alle Kategorien und Kanäle folgen dem Server.", en: "All categories and channels follow the server." }
+pub const ALL_SETTINGS: lang.Text = lang.Text { de: "Alle Einstellungen für Benachrichtigungen", en: "All notification settings" }
+
+pub fn reset_of(l: model.Language, name: str) -> str { match l { .German => "$name zurücksetzen", .English => "Reset $name" } }
+pub fn change_of(l: model.Language, name: str) -> str { match l { .German => "Benachrichtigungen von $name ändern", .English => "Change notifications of $name" } }
+
+pub const PLACES: lang.Text = lang.Text { de: "Eigene Einstellungen", en: "Settings of their own" }
+pub const PLACES_NONE: lang.Text = lang.Text { de: "Noch kein Server und keine Unterhaltung hat eine eigene Einstellung. Du legst sie im Menü des Servers oder der Unterhaltung fest.", en: "No server and no conversation has a setting of its own yet. You make one in the menu of the server or conversation." }
+pub const SCREEN: lang.Text = lang.Text { de: "Sperrbildschirm", en: "Lock screen" }
+pub const HIDE: lang.Text = lang.Text { de: "Inhalt in Benachrichtigungen verbergen", en: "Hide the content of notifications" }
+pub const HIDE_HINT: lang.Text = lang.Text { de: "Benachrichtigungen zeigen nur „Neue Nachricht von …“, ohne Text und ohne Ort. Gilt für alle Geräte deines Kontos.", en: "Notifications only say “New message from …”, without the text and the place. This holds for all devices of your account." }
+pub const REACTIONS: lang.Text = lang.Text { de: "Reaktionen auf meine Nachrichten", en: "Reactions to my messages" }
+pub const REACTIONS_HINT: lang.Text = lang.Text { de: "Pro Nachricht höchstens alle 10 Minuten; weitere Reaktionen werden mitgezählt.", en: "At most every 10 minutes for each message; further reactions are counted in." }
+pub const OFF: lang.Text = lang.Text { de: "Aus", en: "Off" }
+pub const IN_DIRECT: lang.Text = lang.Text { de: "In Direktnachrichten", en: "In direct messages" }
+pub const EVERYWHERE: lang.Text = lang.Text { de: "Überall", en: "Everywhere" }
+pub const DOT: lang.Text = lang.Text { de: "Punkt für ungelesene Nachrichten anzeigen", en: "Show a dot for unread messages" }
+pub const DOT_HINT: lang.Text = lang.Text { de: "Im Titel und auf dem Symbol. Erwähnungen und Direktnachrichten zählen weiter.", en: "In the title and on the icon. Mentions and direct messages still count." }
+pub const COUNTS: lang.Text = lang.Text { de: "Ungelesenes", en: "Unread" }
+pub const ON: lang.Text = lang.Text { de: "An", en: "On" }

@@ -266,12 +266,14 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.begin_edit(a.screen.root, d.want)
             d.reach(a, node, false)
         }
-        .Sight { node } => {
+        .Sight { node: named, still, list, row } => {
+            let node = if d.mount(mut a, list, row) { app.shell.row_of(a.screen.root, list, row) } else { named }
             // Heights of rows that were never drawn are guesses until they are.
             for _ in 0..3 {
                 d.reach(a, node, true)
                 d.settle(mut a)
             }
+            if still { return true }
             d.seen = node
             d.asks.push(.After { tag: SEEN.clone(), ms: 1500 })
         }

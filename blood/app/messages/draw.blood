@@ -36,17 +36,20 @@ fn feed(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b
     let n = h.rows.len()
     let older = b.on(.Older, Msg.Older)
     let newer = b.on(.Newer, Msg.Newer)
-    let node = view.Node { kind: .Feed, look: "feed", key: view.mix(room.id.n.to_u64(), 3) | 1, flags: view.STICKY, label: c.t(lang.messages.MESSAGES), on: [older, newer] }
+    let node = view.Node { kind: .Feed, look: "feed", key: list_key(room.id), flags: view.STICKY, label: c.t(lang.messages.MESSAGES), on: [older, newer] }
     b.feed(move node, n + 1 + waiting.len(), { i => row_key(h, waiting, i) }, { i => row_stamp(s, c, h, waiting, i) }) { i, mut b =>
         if i == 0 { top(c, room, h, mut b) } else if i <= n { row(s, c, h, i - 1, mut b) } else { outgoing(c, waiting[i - n - 1], joined(c, h, waiting, i - 1), mut b) }
     }
 }
 
+fn list_key(room: model.Id<model.Room>) -> u64 { view.mix(room.n.to_u64(), 3) | 1 }
+fn message_key(id: model.Id<model.Message>) -> u64 { view.mix(id.n.to_u64(), 5) | 1 }
+
 /// Row 0 says where the room begins, or that older messages are coming. Then come the messages, and
 /// last the ones that wait.
 fn row_key(h: app.base.History, waiting: Vec<Outgoing>, i: u64) -> u64 {
     let n = h.rows.len()
-    if i == 0 { 1 } else if i <= n { view.mix(h.rows[i - 1].message.id.n.to_u64(), 5) | 1 } else { view.key_of(waiting[i - n - 1].key) }
+    if i == 0 { 1 } else if i <= n { message_key(h.rows[i - 1].message.id) } else { view.key_of(waiting[i - n - 1].key) }
 }
 
 fn row_stamp(s: State, c: app.base.Core, h: app.base.History, waiting: Vec<Outgoing>, i: u64) -> u64 {
