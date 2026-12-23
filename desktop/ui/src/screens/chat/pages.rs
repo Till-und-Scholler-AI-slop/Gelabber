@@ -53,8 +53,7 @@ fn server_conversation(
     forum::before_opening(ui.ctx(), app.client, channel);
     app.client.open_server_channel(server, channel);
     let now = app.client.http().server_now();
-    // None: the server is not loaded yet; Some(None): no such channel of
-    // that kind, and no post known here.
+    // None: the server is not loaded yet.
     let ctx = ui.ctx().clone();
     let conversation = app.client.with_state(|s| {
         let detail = s.detail(server)?;
@@ -69,7 +68,10 @@ fn server_conversation(
             Some(_) => c.kind == ChannelKind::Voice,
             None => matches!(c.kind, ChannelKind::Text | ChannelKind::Forum),
         });
-        Some(ch.map(|ch| server_channel(&ctx, s, detail, ch, post, voice_chat, now)))
+        Some(match ch {
+            Some(ch) => Ok(server_channel(&ctx, s, detail, ch, post, voice_chat, now)),
+            None => Err(missing(s, detail, channel)),
+        })
     });
     match conversation {
         // Not loaded yet: the page background, like MainSkeleton's, or the
@@ -86,33 +88,25 @@ fn server_conversation(
                 }
             }
         }
-        // The channel is gone (or is a voice channel, which the voice page
-        // draws): the server's first text channel, else its overview. A
-        // deleted one says so in a toast (`Client::on_gateway`).
-        Some(None) => {
-            let gone = app.client.with_state(|s| {
-                let detail = s
-                    .detail(server)
-                    .filter(|d| !d.channels.iter().any(|c| c.id == channel))?;
-                Some(crate::screens::shell::channel_sidebar::first_text_channel(
-                    detail,
-                ))
-            });
-            match gone {
-                // Not in the list: it may be a post (GEL-272), which goes
-                // to its forum once it is deleted.
-                Some(_) if await_post(ui, app, server, channel) => {}
-                // A message link to a channel this account does not see (one
-                // limited to roles) says so, without its name (GEL-310).
-                Some(_) if denied(&mut chat.lock(), channel, ui.ctx().cumulative_frame_nr()) => {
-                    notice::no_access(ui);
-                }
-                Some(Some(first)) => app.nav.replace(&format!("/s/{server}/c/{first}")),
-                Some(None) => app.nav.replace(&format!("/s/{server}")),
-                None => {}
-            }
+        Some(Err(Missing::OtherKind)) => {}
+        Some(Err(Missing::Awaited { failed })) => awaited_post(ui, app, channel, failed),
+        Some(Err(Missing::Deleted { forum })) => {
+            app.nav.replace(&format!("/s/{server}/c/{forum}"));
         }
-        Some(Some(c)) => return show_conversation(ui, app, c),
+        // A message link to a channel this account does not see (one limited
+        // to roles) says so, without its name (GEL-310).
+        Some(Err(Missing::Unknown { .. }))
+            if denied(&mut chat.lock(), channel, ui.ctx().cumulative_frame_nr()) =>
+        {
+            notice::no_access(ui);
+        }
+        // The channel is gone: the server's first text channel, else its
+        // overview. A deleted one says so in a toast (`Client::on_gateway`).
+        Some(Err(Missing::Unknown { first })) => match first {
+            Some(first) => app.nav.replace(&format!("/s/{server}/c/{first}")),
+            None => app.nav.replace(&format!("/s/{server}")),
+        },
+        Some(Ok(c)) => return show_conversation(ui, app, c),
     }
     false
 }
@@ -190,45 +184,61 @@ fn server_channel(
     }
 }
 
-/// `channel`, which the server does not list, while it may be a post: the
-/// page waits for the answer, or says that it could not be loaded. A post
-/// that is gone leads to its forum. False for what is no post.
-fn await_post(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) -> bool {
-    let op = gelabber_client::post_op(channel);
-    let (forums, forum, asked, failed_before) = app.client.with_state(|s| {
-        let forum = s
-            .gone_posts
-            .get(&channel)
-            .copied()
-            .filter(|id| s.forum(*id).is_some());
-        // A v0.31 server has no posts (remove in v0.33).
-        let forums = s.detail(server).is_some_and(|d| d.forums);
-        (forums, forum, s.op(&op).cloned(), s.failures(&op) > 0)
-    });
-    if let Some(forum) = forum {
-        app.nav.replace(&format!("/s/{server}/c/{forum}"));
-        return true;
+/// What an id is that is no channel of the page's kind and no post held.
+enum Missing {
+    /// A voice channel, which the voice page draws.
+    OtherKind,
+    /// It may be a post (GEL-272) that is being read; `failed` once that did
+    /// not work, with whether it is tried again.
+    Awaited { failed: Option<bool> },
+    /// A post that is gone, of this forum.
+    Deleted { forum: Uuid },
+    /// Nothing this account sees; `first` is the server's first text channel.
+    Unknown { first: Option<Uuid> },
+}
+
+/// Read in one go with the posts held: were the post's answer taken in
+/// between, it would look like a post of another server.
+fn missing(s: &State, detail: &ServerDetail, channel: Uuid) -> Missing {
+    if detail.channels.iter().any(|c| c.id == channel) {
+        return Missing::OtherKind;
     }
-    let pending = match asked {
-        _ if !forums => return false,
-        Some(OpState::Failed(error)) if error.is_gone() => return false,
+    let gone = s.gone_posts.get(&channel).copied();
+    if let Some(forum) = gone.filter(|id| s.forum(*id).is_some()) {
+        return Missing::Deleted { forum };
+    }
+    let unknown = || Missing::Unknown {
+        first: crate::screens::shell::channel_sidebar::first_text_channel(detail),
+    };
+    let op = gelabber_client::post_op(channel);
+    match s.op(&op) {
+        // A v0.31 server has no posts (remove in v0.33).
+        _ if !detail.forums => unknown(),
+        Some(OpState::Failed(error)) if error.is_gone() => unknown(),
         // It is a post of another server, or of a forum that is gone or no
         // longer visible.
-        Some(OpState::Done) => return false,
-        Some(OpState::Failed(_)) => Some(false),
-        _ => failed_before.then_some(true),
-    };
+        Some(OpState::Done) => unknown(),
+        Some(OpState::Failed(_)) => Missing::Awaited {
+            failed: Some(false),
+        },
+        _ => Missing::Awaited {
+            failed: (s.failures(&op) > 0).then_some(true),
+        },
+    }
+}
+
+/// The page while a post is read, or that it could not be loaded.
+fn awaited_post(ui: &mut Ui, app: &AppCtx, post: Uuid, failed: Option<bool>) {
     let page = ui.max_rect();
     ui.painter()
         .rect_filled(page, 0.0, Theme::of(ui.ctx()).c.bg);
-    if let Some(pending) = pending {
+    if let Some(pending) = failed {
         let at = page.min + egui::vec2(24.0, 24.0);
         let message = gelabber_i18n::forums::post_failed();
         if notice::load_error(ui, at, page.width() - 48.0, message, pending) {
-            app.client.load_post(channel);
+            app.client.load_post(post);
         }
     }
-    true
 }
 
 /// A group of friends (GEL-311): as a DM, with every member to mention and
