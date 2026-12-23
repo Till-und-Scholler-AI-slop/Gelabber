@@ -70,6 +70,7 @@ const server = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
 };
 const channel = (cid, name, kind) => ({
   id: cid,
@@ -82,6 +83,7 @@ const channel = (cid, name, kind) => ({
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 });
 const person = (uid, name) => ({ id: uid, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */

@@ -16,7 +16,6 @@ import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import {
   categoryShowing,
-  keepsOrder,
   standing,
   stepped,
   type ListMove,
@@ -83,7 +82,7 @@ export function useChannelMoves({
 }) {
   const t = useT(shell);
   const moveInList = useMoveInList(server.id);
-  const ordersServer = can(server, "manage_channels") && keepsOrder(server);
+  const ordersServer = can(server, "manage_channels");
   const pins = rows
     .slice(0, pinnedEnd(rows))
     .flatMap((row) => (row.kind === "channel" ? [row.channel.id] : []));

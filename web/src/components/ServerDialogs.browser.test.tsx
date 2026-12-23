@@ -100,6 +100,7 @@ const channel = (
   role_ids: access ?? [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
   send_limited: send !== null,
   send_role_ids: send ?? [],
 });
@@ -115,6 +116,7 @@ const server = (channels: Channel[]): ServerDetail => ({
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -145,6 +147,9 @@ const channels = [
 ];
 
 async function open(node: ReactNode) {
+  // Room for the whole channel dialog: its styles, which let it scroll, are
+  // not loaded here.
+  await page.viewport(1000, 1600);
   const screen = await render(
     <QueryClientProvider client={new QueryClient()}>
       {node}
@@ -726,7 +731,6 @@ describe("the topic (GEL-186)", () => {
   });
 
   it("takes at most 1024 characters", async () => {
-    await page.viewport(1000, 1200);
     const { screen, onClose } = await edit(null);
     await userEvent.fill(field(screen), "x".repeat(1025));
     await expect
@@ -755,19 +759,6 @@ describe("the topic (GEL-186)", () => {
         expect.objectContaining({ name: "neu", topic: "Worum es geht" }),
       ),
     );
-  });
-
-  // remove in v0.32
-  it("is not offered on a v0.30 server, which knows none", async () => {
-    const { screen } = await open(
-      <ChannelDialog
-        server={server(channels)}
-        state={{ mode: "create", categoryId: null }}
-        onClose={() => {}}
-      />,
-    );
-    await expect.element(screen.getByLabelText("Name")).toBeVisible();
-    expect(field(screen).query()).toBeNull();
   });
 });
 

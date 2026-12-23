@@ -45,6 +45,7 @@ const server = (id: string, extra: Partial<Server> = {}): Server => ({
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   ...extra,
 });
 

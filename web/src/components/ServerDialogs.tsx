@@ -53,7 +53,7 @@ import {
   type AccessSelection,
 } from "../servers/roles.ts";
 import { knowsWarnings } from "../servers/contentWarning.ts";
-import { knowsTopics, TOPIC_MAX } from "../servers/topic.ts";
+import { TOPIC_MAX } from "../servers/topic.ts";
 import type {
   Category,
   Channel,
@@ -854,22 +854,20 @@ function ChannelForm({
           error={errors.fields.name}
           hint={nameHint || undefined}
         />
-        {knowsTopics(server.channels) ? (
-          <div className="channel-topic-field">
-            <MessageTextField
-              text={topic}
-              label={t(posts ? "channel.guidelineLabel" : "channel.topicLabel")}
-              hint={t(posts ? "channel.guidelineHint" : "channel.topicHint")}
-              error={
-                topic.code
-                  ? fieldMessage("topic", topic.code)
-                  : errors.fields.topic
-              }
-              rows={2}
-              onChange={topicChanged}
-            />
-          </div>
-        ) : null}
+        <div className="channel-topic-field">
+          <MessageTextField
+            text={topic}
+            label={t(posts ? "channel.guidelineLabel" : "channel.topicLabel")}
+            hint={t(posts ? "channel.guidelineHint" : "channel.topicHint")}
+            error={
+              topic.code
+                ? fieldMessage("topic", topic.code)
+                : errors.fields.topic
+            }
+            rows={2}
+            onChange={topicChanged}
+          />
+        </div>
         {posts ? <ForumTagsField fields={forum} checked={checked} /> : null}
         <FormField id="channel-category" label={t("channel.categoryLabel")}>
           <Select

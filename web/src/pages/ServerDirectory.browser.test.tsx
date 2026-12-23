@@ -189,6 +189,7 @@ describe("a listed server marked 18+ and unmarked again", () => {
       join_request_prompt: null,
       join_message_required: false,
       needs_rules: false,
+      rail_folder: null,
       welcome: null,
       directory_join_mode: null,
       rules: null,
