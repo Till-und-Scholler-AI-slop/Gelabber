@@ -317,7 +317,9 @@ function CreateForm({
       pending={create.isPending}
       onClose={onClose}
       onSubmit={(name, onError) =>
-        create.mutate(name, { onSuccess: onCreated, onError })
+        // Not with the callbacks of `mutate`, which end with this form: the
+        // address shows only once, also when the dialog was closed meanwhile.
+        void create.mutateAsync(name).then(onCreated, onError)
       }
     >
       {channels.length > 1 ? (
