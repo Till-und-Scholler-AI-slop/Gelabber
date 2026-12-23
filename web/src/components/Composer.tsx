@@ -56,6 +56,7 @@ import {
 import {
   CONTENT_MAX,
   formatSize,
+  validateAttachment,
   validateAttachmentSet,
   validateContent,
 } from "../messages/rules.ts";
