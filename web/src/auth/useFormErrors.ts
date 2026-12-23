@@ -1,4 +1,10 @@
-import { useCallback, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { ApiError } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
@@ -31,9 +37,12 @@ export function fieldSummary(fields: Record<string, string>): string | null {
     : null;
 }
 
-/** Moves focus to the first invalid control, in document order. */
-export function focusFirstInvalid(root: ParentNode | null | undefined): void {
-  root?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+/** Moves focus to the first invalid control, in document order. False while
+ *  there is none, or while it takes no focus because it is still disabled. */
+function focusFirstInvalid(root: ParentNode | null | undefined): boolean {
+  const field = root?.querySelector<HTMLElement>('[aria-invalid="true"]');
+  field?.focus();
+  return field != null && document.activeElement === field;
 }
 
 /** How long to wait, from two minutes on in minutes: five wrong two-factor
@@ -49,7 +58,8 @@ function waitMessage(seconds: number): string {
 /**
  * Inline error state for a form: per-field messages plus one form-level
  * message. `fromError` maps an `ApiError` (or anything thrown) onto it.
- * With `form`, focus moves to the first invalid field once errors render.
+ * With `form`, focus moves to the first invalid field once it is marked and
+ * enabled, however many renders that takes (GEL-745).
  * The limit on username changes is an error of that field.
  * A rate limit with a known wait starts `cooldown`, the seconds until the
  * form may be sent again.
@@ -58,14 +68,21 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
   const [errors, setErrors] = useState<FormErrors>(EMPTY);
   const { seconds: cooldown, start: startCooldown } = useCooldown();
 
-  const focusInvalid = useCallback(() => {
-    if (!form || typeof requestAnimationFrame === "undefined") return;
-    requestAnimationFrame(() => focusFirstInvalid(form.current));
-  }, [form]);
+  const focusDue = useRef(false);
+  useEffect(() => {
+    if (focusDue.current && focusFirstInvalid(form?.current)) {
+      focusDue.current = false;
+    }
+  });
+  const show = useCallback((next: FormErrors) => {
+    focusDue.current = Object.keys(next.fields).length > 0;
+    setErrors(next);
+  }, []);
 
-  const clear = useCallback(() => setErrors(EMPTY), []);
+  const clear = useCallback(() => show(EMPTY), [show]);
 
   const clearField = useCallback((field: string) => {
+    focusDue.current = false;
     setErrors((current) => {
       if (!(field in current.fields) && current.form === null) return current;
       const fields = { ...current.fields };
@@ -75,11 +92,9 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
   }, []);
 
   const setFields = useCallback(
-    (fields: Record<string, string>) => {
-      setErrors({ form: fieldSummary(fields), fields, reference: null });
-      focusInvalid();
-    },
-    [focusInvalid],
+    (fields: Record<string, string>) =>
+      show({ form: fieldSummary(fields), fields, reference: null }),
+    [show],
   );
 
   const fromError = useCallback(
@@ -88,11 +103,7 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
         if (error.code === "rate_limited" && error.retryAfter) {
           const seconds = Math.ceil(error.retryAfter);
           startCooldown(seconds);
-          setErrors({
-            form: waitMessage(seconds),
-            fields: {},
-            reference: null,
-          });
+          show({ form: waitMessage(seconds), fields: {}, reference: null });
           return;
         }
         const fields =
@@ -100,32 +111,26 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
             ? { username: apiErrorMessage(error) }
             : fieldMessages(error.fields);
         const hasFieldErrors = Object.keys(fields).length > 0;
-        setErrors({
+        show({
           form: hasFieldErrors ? fieldSummary(fields) : apiErrorMessage(error),
           fields,
           reference: hasFieldErrors ? null : shownReference(error),
         });
-        if (hasFieldErrors) focusInvalid();
         return;
       }
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
       }
-      setErrors({
-        form: errorMessage("internal"),
-        fields: {},
-        reference: null,
-      });
+      show({ form: errorMessage("internal"), fields: {}, reference: null });
     },
-    [focusInvalid, startCooldown],
+    [show, startCooldown],
   );
 
   /** A form-level message of the form's own, such as a closed passkey
    * prompt (GEL-262). */
   const setForm = useCallback(
-    (message: string) =>
-      setErrors({ form: message, fields: {}, reference: null }),
-    [],
+    (message: string) => show({ form: message, fields: {}, reference: null }),
+    [show],
   );
 
   return { errors, clear, clearField, setFields, setForm, fromError, cooldown };
