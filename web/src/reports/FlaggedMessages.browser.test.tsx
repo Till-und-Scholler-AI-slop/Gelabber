@@ -142,6 +142,26 @@ describe("Gemeldete Nachrichten (GEL-136)", () => {
       .not.toBeInTheDocument();
   });
 
+  // GEL-755; a picture's post has no title (GEL-276).
+  it("names the forum and the post a message is from", async () => {
+    const from = (id: string, name: string, forum_name: string) =>
+      flag(id, {
+        snapshot: {
+          ...flag(id).snapshot,
+          channel: { id: "p1", name, forum_name },
+        },
+      });
+    open = {
+      total: 2,
+      flags: [from("f1", "Wer kommt?", "hilfe"), from("f2", "", "fotos")],
+    };
+    await show(["moderate_members"]);
+    const places = page.getByRole("figure").getByText(/^Bea/);
+    await expect
+      .poll(() => places.elements().map((place) => place.textContent))
+      .toEqual(["Bea · hilfe › Wer kommt?", "Bea · fotos"]);
+  });
+
   it("Erledigt marks the flag done and takes it off the list", async () => {
     await show(["moderate_members"]);
     await userEvent.click(

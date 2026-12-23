@@ -14,6 +14,7 @@ import { isPlainClick } from "../components/plainClick.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
+import { postName } from "../forums/postName.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -94,6 +95,7 @@ export function FlaggedMessages({ server }: { server: ServerDetail }) {
         {data.flags.map((flag) => {
           const labelId = `${listId}-${flag.id}`;
           const { snapshot } = flag;
+          const { channel } = snapshot;
           return (
             <li key={flag.id} className="flag-row">
               <p id={labelId} className="flag-row__meta">
@@ -116,7 +118,11 @@ export function FlaggedMessages({ server }: { server: ServerDetail }) {
               <figure className="report-quote">
                 <figcaption>
                   {snapshot.author.name}
-                  {snapshot.channel.name ? ` · #${snapshot.channel.name}` : ""}
+                  {channel.forum_name !== undefined
+                    ? ` · ${postName(channel.forum_name, channel.name ?? "")}`
+                    : channel.name
+                      ? ` · #${channel.name}`
+                      : ""}
                 </figcaption>
                 {snapshot.content ? (
                   <blockquote>
