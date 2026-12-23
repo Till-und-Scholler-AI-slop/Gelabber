@@ -161,7 +161,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.menu = false
             s.adding = false
             c.save(ACCOUNT, "${c.me.n}")
-            if entered && c.place is .Door(_) { leave_door(mut c) } else { come_to_rest(mut s, mut c) }
+            if entered && c.place is .Door(w) && !(w is .Device) { leave_door(mut c) } else { come_to_rest(mut s, mut c) }
             if !(c.place is .Door(_)) { c.save(TARGET, "") }
             s.safe.went(mut c)
         }

@@ -325,3 +325,14 @@ pub fn Town.second(mut t: Town, d: u64) -> (str, Vec<str>) needs { sql.Db, jobs.
     t.press(d, "Fertig")
     (key, codes)
 }
+
+/// Makes the server "Sofa" with the channel "ideen" and opens it.
+pub fn Town.found(mut t: Town, d: u64) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    t.press(d, "Server erstellen")
+    t.type_into(d, "Name des Servers", "Sofa")
+    t.press(d, "Erstellen")
+    t.press(d, "Textkanal erstellen")
+    t.type_into(d, "Name des Kanals", "ideen")
+    t.press(d, "Erstellen")
+    t.press(d, "ideen")
+}

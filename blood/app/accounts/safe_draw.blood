@@ -211,7 +211,7 @@ fn stale(s: Safe, c: app.base.Core, phone: bool, mut b: view.Build<SafeMsg>) {
 /// What the dialog is about, apart from the proof.
 fn body(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
     match d {
-        .Password => kit.field(mut b, kit.Field { label: c.t(lang.accounts.NEW_PASSWORD), value: s.new.clone(), fill: "new-password", hint: c.t(lang.accounts.PASSWORD_HINT), error: none_if(s.password.is_empty() && s.has_password(), at_field(s, c, .Password)), flags: view.SECRET, key: 11 }, SafeMsg.New { text: "" })
+        .Password => kit.field(mut b, kit.Field { label: c.t(lang.accounts.NEW_PASSWORD), value: s.new.clone(), fill: "new-password", hint: c.t(lang.accounts.PASSWORD_HINT), error: none_if(s.old_is_wrong(), at_field(s, c, .Password)), flags: view.SECRET, key: 11 }, SafeMsg.New { text: "" })
         .Email => kit.field(mut b, kit.Field { label: c.t(lang.security.EMAIL_NEW), value: s.email.clone(), fill: "email", error: at_field(s, c, .Email), flags: view.AUTOFOCUS, key: 12 }, SafeMsg.Email { text: "" })
         .CodesScan { key, address } => {
             b.el(.Col, "enter-code") { mut b => kit.qr(mut b, c.t(lang.security.SCAN_LABEL), address) }
@@ -234,14 +234,14 @@ fn body(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
         .Code => if c.scans { kit.button(mut b, kit.Button { label: c.t(lang.security.LET_IN_SCAN), icon: "camera", wide: true }, SafeMsg.Scan) }
         .Delete => {
             kit.radios(mut b, kit.Radios { label: c.t(lang.security.MESSAGES), of: [kit.Choice { label: c.t(lang.security.KEEP) }, kit.Choice { label: c.t(lang.security.DROP) }], at: .Some(if s.keep { 0 } else { 1 }), key: 14 }) { i => SafeMsg.Keep(i == 0) }
-            kit.field(mut b, kit.Field { label: c.t(lang.security.TYPE_EMAIL), value: s.email.clone(), error: at_field(s, c, .Email), key: 15 }, SafeMsg.Email { text: "" })
+            if !s.has_password() { kit.field(mut b, kit.Field { label: c.t(lang.security.TYPE_EMAIL), value: s.email.clone(), error: at_field(s, c, .Email), key: 15 }, SafeMsg.Email { text: "" }) }
         }
         _ => {}
     }
 }
 
 fn proof_fields(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
-    if s.asks_password(d) { kit.field(mut b, kit.Field { label: c.t(lang.security.PASSWORD_NOW), value: s.password.clone(), fill: "current-password", error: if d is .Password { none_if(!s.password.is_empty(), at_field(s, c, .Password)) } else { at_field(s, c, .Password) }, flags: view.SECRET | (if d is .Email | .PasskeyAdd { 0 } else { view.AUTOFOCUS }), key: 21 }, SafeMsg.Password { text: "" }) }
+    if s.asks_password(d) { kit.field(mut b, kit.Field { label: c.t(lang.security.PASSWORD_NOW), value: s.password.clone(), fill: "current-password", error: none_if(d is .Password && !s.old_is_wrong(), at_field(s, c, .Password)), flags: view.SECRET | (if d is .Email | .PasskeyAdd { 0 } else { view.AUTOFOCUS }), key: 21 }, SafeMsg.Password { text: "" }) }
     if !s.asks_code(d) { return }
     let (label, hint) = match d { .Code => (c.t(lang.security.LET_IN_CODE), ""), .CodesScan { .. } => (c.t(lang.security.CODE), ""), _ => (c.t(lang.security.CODE), c.t(lang.security.CODE_HINT)) }
     kit.field(mut b, kit.Field { label, value: s.code.clone(), fill: if d is .Code { "" } else { "one-time-code" }, hint, error: at_field(s, c, .Code), flags: if s.asks_password(d) { 0 } else { view.AUTOFOCUS }, key: 22, mark: "safe.code" }, SafeMsg.Code { text: "" })
@@ -249,6 +249,9 @@ fn proof_fields(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) 
         kit.button(mut b, kit.Button { label: c.t(lang.accounts.TAKE_PASSKEY), icon: "key", tone: .Bare, small: true }, SafeMsg.Passkey)
     }
 }
+
+/// Of the two passwords in the dialog for a new one: the refusal is about the current one.
+fn Safe.old_is_wrong(s: Safe) -> bool { s.has_password() && (s.password.is_empty() || s.wrong is .Some(.Bad { field: .Password, why: .Wrong })) }
 
 fn none_if(no: bool, x: Option<str>) -> Option<str> { if no { .None } else { x.clone() } }
 

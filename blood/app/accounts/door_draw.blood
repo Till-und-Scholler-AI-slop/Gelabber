@@ -133,9 +133,10 @@ fn sign_in(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     } else { invited_note(c, mut b) }
     if s.sight is .Some(x) && !(way(c) is .App) {
         for u in x.here {
-            b.enter(view.Node { kind: .Button, look: "quiet-wide", key: u.id.n.to_u64(), flags: resting(s), on: [b.on(.Press, DoorMsg.As(u.id))] })
+            let name = lang.accounts.also_here(c.language, u.name)
+            b.enter(view.Node { kind: .Button, look: "quiet-wide", key: u.id.n.to_u64(), label: name.clone(), flags: resting(s), on: [b.on(.Press, DoorMsg.As(u.id))] })
             kit.avatar(mut b, u.name, u.id.n, 24)
-            b.run(lang.accounts.also_here(c.language, u.name))
+            b.run(name)
             b.leave()
         }
     }
