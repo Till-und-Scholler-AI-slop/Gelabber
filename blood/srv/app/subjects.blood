@@ -28,11 +28,11 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 }
 
 /// What a client needs for its first screen.
-priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start {
+priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db } fails { sql.Error } {
     model.Start {
         public: w.settings.public.clone()
         accounts: srv.accounts.start(w, who)
-        servers: srv.servers.start(w, who)
+        servers: srv.servers.start(w, who)?
     }
 }
 
@@ -55,4 +55,5 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.accounts.tick(mut w)?
     srv.files.tick(mut w)?
     srv.servers.tick()?
+    srv.messages.clear_graves()?
 }

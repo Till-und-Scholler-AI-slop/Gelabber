@@ -69,7 +69,7 @@ pub fn App.hear(mut a: App, conn: u64, text: str) needs { sql.Db, jobs.Jobs, std
     }
 }
 
-priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, after: Option<model.Seen>) needs { std.sys.Random } {
+priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, after: Option<model.Seen>) needs { sql.Db, std.sys.Random } {
     if version != model.VERSION {
         a.world.send(conn, .Outdated { version: model.VERSION })
         a.world.close(conn)
@@ -78,7 +78,12 @@ priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, afte
     a.conns.insert(conn, Conn { who: who.clone(), greeted: true })
     if after is .Some(seen) && a.world.come_back(conn, who, seen) { return }
     let session = a.world.enter(conn, who.clone())
-    a.world.send(conn, .Welcome { session, seq: 0, release: model.RELEASE.clone(), start: start(mut a.world, who) })
+    let .Ok(first) = try start(mut a.world, who) else {
+        // The client comes back a little later.
+        a.world.close(conn)
+        return
+    }
+    a.world.send(conn, .Welcome { session, seq: 0, release: model.RELEASE.clone(), start: first })
 }
 
 priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move command: model.Command, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {

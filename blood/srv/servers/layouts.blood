@@ -1,0 +1,55 @@
+/// Fills a new server from a layout.
+namespace srv.servers
+
+/// Everything of the layout is checked before the first row is written.
+priv fn check_layout(l: model.Layout) fails { model.Refusal } {
+    let wrong = model.Refusal.Bad { field: .Room, why: .Wrong }
+    if l.rooms.len() > model.LAYOUT_ROOMS_MOST || l.roles.len() > model.ROLES_MOST { fail .Denied(.TooMany) }
+    if l.base.has(.Administrator) { fail .Denied(.AdministratorOnlyByOwner) }
+    for r in l.roles {
+        model.check_line(.Name, r.name, model.ROLE_NAME_MOST)?
+        if model.length(r.about) > model.ROLE_ABOUT_MOST || model.length(r.icon) > 16 { fail .Bad { field: .Text, why: .Long } }
+        if r.colour > model.ROLE_COLOURS || r.second > model.ROLE_COLOURS { fail wrong }
+        if r.self_assignable && r.flags.has(.Administrator) { fail wrong }
+    }
+    for i in 0..l.rooms.len() {
+        let r = l.rooms[i]
+        if !(r.kind is .Text | .Voice | .Forum | .Category) || r.gallery && r.kind != .Forum { fail wrong }
+        if r.parent is .Some(p) && (p >= i || l.rooms[p].kind != .Category || r.kind == .Category) { fail wrong }
+        for list in [r.seen_by, r.used_by] { if list is .Some(at) { for n in at { if n >= l.roles.len() { fail wrong } } } }
+    }
+}
+
+priv fn furnish(mut w: srv.live.World, server: model.Id<model.Server>, l: model.Layout) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    check_layout(l)?
+    let roles: Vec<model.Role> = []
+    for r in l.roles {
+        roles.push(model.Role {
+            id: w.new_id(), server, name: r.name.trim().clone(), flags: r.flags, about: r.about.clone(), colour: r.colour, second: r.second, icon: r.icon.clone()
+            apart: r.apart, self_assignable: r.self_assignable, mentionable: r.mentionable
+        })
+    }
+    if l.base != model.Flags.usual() || !roles.is_empty() { w.put_board(model.Board { server, base: l.base, roles: roles.clone() })? }
+    let made: Vec<model.Id<model.Room>> = []
+    let greet: Option<model.Id<model.Room>> = .None
+    for i in 0..l.rooms.len() {
+        let r = l.rooms[i]
+        let id: model.Id<model.Room> = w.new_id()
+        made.push(id)
+        let topic = if r.kind is .Text | .Forum { model.clean_text(r.topic, model.TOPIC_MOST)? } else { "" }
+        w.put_room(model.Room {
+            id, kind: r.kind, name: model.Room.clean_name(r.kind, r.name)?, server: .Some(server), place: i.to_i64() + 1
+            parent: match r.parent { .Some(p) => .Some(made[p]), .None => .None }
+            seen_by: admits(r.seen_by, roles), used_by: admits(r.used_by, roles), topic, warning: if r.kind == .Category { .None } else { r.warning }, starter: r.starter, gallery: r.gallery
+        })?
+        if greet is .None && r.kind == .Text && r.seen_by is .None && r.used_by is .None { greet = .Some(id) }
+    }
+    if greet is .Some(_) && w.servers.get_view(server) is .Some(c) { w.put_server(model.Server { greet, ..c.server.clone() })? }
+}
+
+priv fn admits(places: Option<Vec<u64>>, roles: Vec<model.Role>) -> Option<model.Admits> {
+    let .Some(at) = places else { return .None }
+    let ids: Vec<model.Id<model.Role>> = []
+    for n in at { ids.push(roles[n].id) }
+    .Some(model.Admits { roles: ids })
+}
