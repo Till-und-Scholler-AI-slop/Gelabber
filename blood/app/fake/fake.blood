@@ -15,6 +15,11 @@ pub struct Fake {
     invites: Vec<model.Invite> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
+    contact: model.Contact.Start = model.Contact.Start { instance: "chat.example.test" }
+    operator: Option<model.Operator.Start> = .None
+    officials: Vec<model.Official> = []
+    feedback: Vec<model.Feedback> = []
+    setup: Map<model.Setting, str> = Map.new()
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
@@ -289,6 +294,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
         public: PUBLIC.clone()
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members }
+        contact: f.contact.clone(), operator: f.operator.clone()
     } })
 }
 
@@ -298,6 +304,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
         .Server(.Create { key, .. } | .AddRoom { key, .. }) => key.clone()
         .Invite(.Make { key, .. }) => key.clone()
         .Message(.Send { key, .. }) => key.clone()
+        .Contact(.Feedback(.Send { key, .. })) => key.clone()
         _ => ""
     }
     if f.refuse is .Some(r) && !(c is .Message(.Read { .. })) { fail r.clone() }
@@ -359,7 +366,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             .Done
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
-        .Contact(_) | .Operator(_) => fail .Missing
+        .Contact(x) => f.contact_act(me, x)?
+        .Operator(x) => f.operate(x)?
         .File(c) => .File(f.file_act(c)?)
     }
 }

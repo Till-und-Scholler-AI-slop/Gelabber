@@ -54,6 +54,13 @@ pub fn Moment.date(m: Moment, l: model.Language) -> str {
     match l { .German => "${m.day}. ${MONTHS_DE[mo]} ${m.year}", .English => "${m.day} ${MONTHS_EN[mo]} ${m.year}" }
 }
 
+/// The day, with its year only when it is not this one.
+pub fn Moment.short_date(m: Moment, l: model.Language, today: Moment) -> str {
+    if m.year != today.year { return m.date(l) }
+    let mo = (m.month - 1).to_u64()
+    match l { .German => "${m.day}. ${MONTHS_DE[mo]}", .English => "${m.day} ${MONTHS_EN[mo]}" }
+}
+
 /// Day and time in full, for a tooltip and for screen readers.
 pub fn Moment.full(m: Moment, l: model.Language) -> str {
     match l { .German => "${m.date(l)}, ${m.clock()} Uhr", .English => "${m.date(l)}, ${m.clock()}" }
