@@ -163,7 +163,7 @@ pub(crate) fn permission_labels(permissions: &[Permission]) -> Vec<&'static str>
 }
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 14] = [
+const SECTIONS: [(&str, Text); 15] = [
     ("allgemein", texts::section_general),
     ("regeln", servers::rules_label),
     ("emojis", texts::section_emoji),
