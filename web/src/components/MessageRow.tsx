@@ -501,6 +501,7 @@ function MessageRowContent({
     banAuthor !== null &&
     canReport &&
     !message.author.deleted &&
+    !message.author.webhook &&
     !members.some((member) => member.id === message.author.id);
   const reply = asReply(message.reply);
   const forward = asForward(message.forward);

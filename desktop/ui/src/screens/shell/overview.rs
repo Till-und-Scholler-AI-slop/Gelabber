@@ -2072,7 +2072,7 @@ fn missed_line(
         paint_mid(ui.painter(), &words, x, cy);
     }
     let last = messages.and_then(<[Message]>::last);
-    let bot = last.and_then(|last| BotLabel::of(ui, last.author.bot));
+    let bot = last.and_then(|last| BotLabel::of(ui, last.author.kind()));
     let bot_w = bot_label::width(bot.as_ref());
     if let Some(last) = last
         && preview_w > 40.0 + bot_w
@@ -2134,7 +2134,7 @@ fn message_row(
     );
     let when = time::format_when(m.created_at, Utc::now());
     let stamp = Block::single(ui, &when, TextStyle::new(12.0, 400.0, 1.3), c.muted);
-    let bot = BotLabel::of(ui, m.author.bot);
+    let bot = BotLabel::of(ui, m.author.kind());
     let bot_w = bot_label::width(bot.as_ref());
     let room = col_w - stamp.width() - 8.0 - bot_w;
     let name = line(ui, &author, NAME, c.text, room);
@@ -2666,7 +2666,7 @@ fn shared_column(
         let style = TextStyle::new(12.0, 400.0, 1.0);
         let when = format!("· {}", time::format_when(f.created_at, now));
         let stamp = Block::single(ui, &when, style, c.muted);
-        let bot = BotLabel::of(ui, f.author.bot);
+        let bot = BotLabel::of(ui, f.author.kind());
         let bot_w = bot_label::width(bot.as_ref());
         let name = line(
             ui,

@@ -20,6 +20,8 @@
 //                                                  the server's own emoji; reset.mjs undoes it)
 //   node scripts/parity/say.mjs bot <user> <server-key> <name> <text>   (a bot with a fixed date that
 //                                                  says the text in #musik; reset.mjs undoes it)
+//   node scripts/parity/say.mjs webhook <user> <channel-key> <name> <text>   (a webhook with a
+//                                                  fixed date that says the text; reset.mjs undoes it)
 //   node scripts/parity/say.mjs profile <user> <JSON>   (PATCH /me, e.g. a frame and an accent
 //                                                  colour; reset.mjs undoes the card's look)
 //   node scripts/parity/say.mjs folder <user> <server-key,…> <colour> <name>   (a folder on the
@@ -214,6 +216,7 @@ const COMMANDS = [
   "invite-code",
   "emoji",
   "bot",
+  "webhook",
   "folder",
   "event",
 ];
@@ -393,6 +396,26 @@ if (command === "post") {
     input: `
 update users set created_at = '2026-11-01 12:00:00+00' where id = '${bot.user_id}';
 update bot_tokens set last_used_at = '2026-11-02 12:00:00+00' where bot_id = '${bot.user_id}';
+`,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+} else if (command === "webhook") {
+  const channel = fixture.servers.home.channels[target];
+  if (!channel) throw new Error(`unknown channel ${target}`);
+  const [name, ...text] = words;
+  const webhook = await call("POST", `/channels/${channel}/webhooks`, { name });
+  const said = await fetch(`${fixture.base}/api/webhooks/${webhook.id}/${webhook.token}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: text.join(" ") }),
+  });
+  if (!said.ok) throw new Error(`the webhook's message → ${said.status} ${await said.text()}`);
+  if (!/^[0-9a-f-]{36}$/.test(webhook.id)) throw new Error(`not a uuid: ${webhook.id}`);
+  const psql = (process.env.GELABBER_PARITY_PSQL ??
+    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
+  execFileSync(psql[0], psql.slice(1), {
+    input: `
+update webhooks set created_at = '2026-11-01 12:00:00+00', token_end = 'Ab12' where id = '${webhook.id}';
 `,
     stdio: ["pipe", "inherit", "inherit"],
   });

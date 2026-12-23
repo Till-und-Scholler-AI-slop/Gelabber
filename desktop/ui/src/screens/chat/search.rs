@@ -818,7 +818,7 @@ pub fn show(
                 c.muted,
             )
             .layout(ui);
-        let bot = BotLabel::of(ui, m.author.bot);
+        let bot = BotLabel::of(ui, m.author.kind());
         let bot_w = bot_label::width(bot.as_ref());
         let room = width - when.width() - 8.0 - bot_w;
         let name = line(
@@ -873,7 +873,7 @@ pub fn show(
             } else {
                 text
             };
-            let author = &bot_label::spoken(m.author.shown_name(), m.author.bot);
+            let author = &bot_label::spoken(m.author.shown_name(), m.author.kind());
             let label = match &conversation {
                 Some(place) => texts::search_hit_label_in(author, place, &text),
                 None => texts::search_hit_label(author, &text),

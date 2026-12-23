@@ -248,6 +248,25 @@ export type Bot = {
   last_used_at: string | null;
 };
 
+/** An address another service posts to (GEL-337), as the settings list it. */
+export type Webhook = {
+  /** Also the author id of its messages. */
+  id: string;
+  channel_id: string;
+  name: string;
+  avatar_url: string | null;
+  /** Its `@everyone`, `@here` and roles mention people. */
+  allow_mentions: boolean;
+  /** The last characters of its address. */
+  token_end: string;
+  /** `null` once the account of whoever created it is deleted. */
+  created_by: { id: string; name: string } | null;
+  created_at: string;
+};
+
+/** A webhook just made, or given a new address: the one answer with it. */
+export type NewWebhook = Webhook & { token: string };
+
 /** What a member shows in one server in place of their account's values
  * (GEL-91, GEL-94); null for the account's. */
 export type ServerProfile = {
@@ -345,6 +364,9 @@ export type ServerDetail = Server & {
   /** The server has forum channels (GEL-272). Absent from a v0.31 server:
    * nothing offers one (remove in v0.33). */
   forums?: boolean;
+  /** The server has webhooks (GEL-337). Absent from a v0.31 server (remove in
+   * v0.33). */
+  webhooks?: boolean;
 };
 
 export type Rules = {

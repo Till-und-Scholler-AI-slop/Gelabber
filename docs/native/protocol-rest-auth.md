@@ -42,6 +42,7 @@ Conventions in this file
 | `limits::gate` | `/api/*`, non-safe methods only | rate limits (§1.6), runs **before** CSRF |
 | `csrf::require` | `/api/*`, non-safe methods only | CSRF check (§1.4) |
 | `bots::authenticate` (v0.32, GEL-292) | everything, first of all | `Authorization: Bot <token>` opens the routes of `bot-api.md` to a bot and answers `403 forbidden` on every other; no CSRF token. Requests without such a header pass unchanged |
+| `webhooks` (v0.32, GEL-337) | `POST /api/webhooks/{id}/{token}` only | outside `limits::gate` and `csrf::require`: the token in the path is the sign-in, no cookie is read, and the route counts its own limits (§1.6). The request log leaves the token out |
 | handlers | `/api/*` | — |
 | outside `/api` | `/health`, `/ready`, `/metrics`, `/ws` | no CSRF, no rate gate. `/ws` = GET upgrade with session cookie (`gateway/mod.rs:43-73`) |
 
@@ -188,6 +189,8 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
 | `permission_not_held` | 403 | You can only grant permissions you hold. | v0.19 (GEL-317, §4.2a): `auth` `error.permissionNotHeld` |
 | `bots_full` | 409 | This server already has 10 bots. Delete one first. | v0.32 (GEL-292, §4.11): `auth` `error.botsFull` |
+| `webhooks_full` | 409 | A channel can have 10 webhooks and a server 50. Delete one first. | v0.32 (GEL-337, §4.12): `auth` `error.webhooksFull` |
+| `too_large` | 413 | says what is too long | v0.32 (GEL-337): only `POST /api/webhooks/{id}/{token}`, never to a client |
 | `own_manage_server` | 403 | You cannot take manage_server away from yourself. | v0.19 (GEL-317, §4.2a): `auth` `error.ownManageServer` |
 | `timed_out` | 403 | You have a timeout in this server. (also `until`: when it ends, RFC 3339) | v0.20 (GEL-113, §4.3): sending, editing, uploading, reacting and the media ticket in a server where the caller has a timeout. Clients show "Du hast eine Auszeit bis {Zeit}." |
 | `waiting_period` | 403 | You can write in this server soon. (also `until`: when it ends, RFC 3339) | v0.20 (GEL-157, §4.3): sending, editing, uploading, reacting and the media ticket in a server where the caller waits as a new member. `timed_out` wins while a timeout runs too |
@@ -242,6 +245,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `msg` | same | 60 / min (plus `api`) | `POST …/messages`; a scheduled message as it goes out (§6.3a) |
 | `board` (v0.32) | same | 600 / min, instead of `api` | writing one element of a whiteboard (§4.10) |
 | `bot_api`, `bot_msg` (v0.32, GEL-292) | bot | the numbers of `api` and `msg` | every mutation with a bot's token, and its `POST …/messages` |
+| `webhook_ip`, `webhook` (v0.32, GEL-337) | IP; webhook | 60 / min; 30 / min | every `POST /api/webhooks/{id}/{token}`, before anything is looked up; each valid one of them. Counted in Redis, for all API processes together |
 | `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10), `PUT /api/servers/{id}/members/me/avatar` and `…/banner` (v0.29), `PUT /api/servers/{id}/banner` (v0.30) |
 | upload bytes | user, Postgres | 1 GiB / day → `429 quota_exceeded` | presign, avatar, banner, icon, feedback images (v0.10), a server profile's avatar and banner (v0.29), a server's banner (v0.30) |
 | `read_bulk` | user | 20 / min | `PUT /api/servers/{id}/read`, `PUT /api/categories/{id}/read` (v0.31), `PUT /api/messages/read-all` (`messages/workflows.rs:363-378`) |
@@ -615,9 +619,12 @@ account.json                                { id, email, name, username (v0.22),
                                                           content_warning: "spoiler" | "adult" | null, created_at} ],
                                                                  v0.32 (GEL-264), §4.3a: the confirmed notices, oldest first;
                                                                  of a channel with its warning, or of an 18+ server
-                                              bots: [ {id, name, server_id, created_at, token_last_used_at} ] }
+                                              bots: [ {id, name, server_id, created_at, token_last_used_at} ],
                                                                  v0.32 (GEL-292): the bots the person created that still exist;
                                                                  token_last_used_at to about 5 minutes, or null
+                                              webhooks: [ {id, name, server_id, channel_id, created_at} ] }
+                                                                 v0.32 (GEL-337): the webhooks the person created that still
+                                                                 exist, without their addresses
 profile/avatar.<ext>, profile/banner.<ext>  uploaded images only; ext png | jpg | webp | gif | bin from the stored type
 profile/avatar-animated.<ext>               v0.29 (GEL-330): the animation of an animated avatar, next to its still
 profile/recent-avatars/<file>.<ext>         v0.29 (GEL-332): the recent avatars, an animated one also as <file>-animated.<ext>; account.json lists them as recent_avatars: [ {file, replaced_at, animated} ]
@@ -809,6 +816,7 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 | `adult`, `adult_notice` | bool (v0.32, GEL-264, §4.3a): the server is marked "18+", and the caller still has to confirm its notice. A v0.31 server omits both; clients then offer neither the switch nor a channel's content warning (remove in v0.33) |
 | `rail_folder` | `null` or `{id: uuid, name: string\|null, color: string\|null}` (v0.31, GEL-192): the folder the caller keeps the server in on their own rail. `name` has up to 32 characters, without one the clients list the servers' names; `color` is a name of the role palette. `GET /api/servers` answers in the rail's order, a folder's servers next to each other, so a v0.30 client shows the order and no folders. A v0.30 server omits the key and keeps no arrangement, and the clients then offer none (remove in v0.32) |
 | `stats_since` | ts (v0.32, GEL-288): since when the server's statistics count (§4.4b). A v0.31 server omits it and has none, and the clients then hide "Statistik" (remove in v0.33) |
+| `webhooks` | `true` (v0.32, GEL-337): the server has webhooks (§4.12). A v0.31 server omits it, and the clients then hide "Integrationen" (remove in v0.33) |
 
 `Category` (`servers/channel.rs`): `{id, server_id, name, starter_key?: string, created_at, limited: bool, role_ids: uuid[], send_limited: bool, send_role_ids: uuid[]}`. The two lists (v0.19, GEL-95) work as on a channel, without single members: `limited`/`role_ids` say who sees the category, `send_limited`/`send_role_ids` who writes or speaks in channels created in it; `limited: true` with `role_ids: []` is "Nur Inhaber". A new channel in the category starts with each list its create body gives none of the fields of; channels already in it keep their own lists until `apply-access`, and moving a channel in or deleting the category changes no channel's lists. The server detail lists a category that holds a channel the caller sees (single members of a channel included), or that holds no hidden channel and is open to the caller by its own list; a member without `view_channels` gets no category and no channel at all (GEL-103). A category without these fields (a server before v0.19) is open.
 `starter_key` (v0.30, GEL-115) marks the categories and channels a new server starts with, until they are renamed: `text_channels`, `voice_channels` on a category, `general`, `living_room` on a channel. `name` is what the server stores, in the language of whoever created it; a client shows its own reader's word for a key it knows and `name` for any other. A rename clears the key: `name` in a `PATCH` clears it when it differs from the stored name, and `starter_key: ""` clears it in any case. A client that shows the translated name sends `name` only when the user changed it, together with `starter_key: ""`. Servers created before v0.30 have no keys. The first channels have the `created_at` of their server (to the microsecond, the second one 1 µs later; a few milliseconds later on v0.29), so a channel made more than a second after the server is one somebody added. Push notifications name these channels in the recipient's language; the audit log and the data export keep the stored name.
@@ -1213,6 +1221,23 @@ A bot is a member with a token instead of a sign-in (`bot-api.md`). `Member` has
 | `DELETE /api/servers/{id}/bots/{bot_id}` | — | `204`; the token and its sockets end, the messages stay under the bot's name | — |
 
 All need `manage_server`, and a bot that holds roles only answers to who outranks it (`403 role_hierarchy`). Roles are set as a member's (§4.2a). A bot cannot be kicked or banned; delete it. A timeout, a nickname and a block work as on a member. A DM, a friend request and a report to or about a bot are refused, and nobody transfers a server to one. Members and people counts elsewhere (directory, invite, operator area) and the statistics (§4.4b) leave bots out. Audit: `server.bot_create`, `server.bot_update` (changes `name` or `picture`), `server.bot_token`, `server.bot_delete`; the target is the bot.
+
+### 4.12 Webhooks (v0.32, GEL-337, `servers/webhooks.rs`, `webhooks.rs`)
+
+A webhook is an address another service posts to (`webhook-api.md`). It writes as an account of its own that is no member of the server and that nobody signs in to. `Author` and a reply's `author` have `webhook: true` for it, and `bot: true` as well; `name` is the one the message was sent under. A v0.31 client reads neither and shows the name without a label. Clients open no profile for such an author, and start a new group where the name changes between two messages.
+
+`Webhook`: `{id, channel_id, name, avatar_url: nullable, allow_mentions: bool, token_end: string, created_by: {id, name}|null, created_at: ts}`. `id` is the `author.id` of its messages. `token_end` is the last 4 characters of the address.
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/servers/{id}/webhooks` | — | `200 Webhook[]` of all channels, oldest first | — |
+| `POST /api/channels/{id}/webhooks` | `{name}` | `201 Webhook` with `token`, sent this once. The address is `/api/webhooks/{id}/{token}` | `409 webhooks_full`; `422 name` as an account's; `403 forbidden`: the caller cannot write in the channel or not embed links; `403 timed_out`, `rules_not_accepted` or `waiting_period` as for a message (§4.3) |
+| `PATCH /api/channels/{id}/webhooks/{webhook_id}` | `{name?, allow_mentions?}` | `200 Webhook` | `422 name`; `403 permission_not_held`: turning mentions on needs `mention_everyone` |
+| `POST /api/channels/{id}/webhooks/{webhook_id}/token` | — | `200 Webhook` with the new `token`; the old address ends | the `403`s as above; `403 permission_not_held`: the webhook may mention everyone and the caller may not |
+| `PUT`, `DELETE /api/channels/{id}/webhooks/{webhook_id}/avatar` | raw image as `PUT /api/me/avatar` | `200 Webhook` | as `PUT /api/me/avatar` |
+| `DELETE /api/channels/{id}/webhooks/{webhook_id}` | — | `204`; the address ends, the messages stay under the webhook's name | — |
+
+All need `manage_server`. Only text channels have webhooks. Deleting the channel deletes them. Audit: `server.webhook_create`, `server.webhook_update` (changes `name`, `avatar` or `allow_mentions`), `server.webhook_token`, `server.webhook_delete`; the target is the webhook.
 
 ---
 

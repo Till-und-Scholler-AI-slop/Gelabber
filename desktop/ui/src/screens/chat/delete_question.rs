@@ -127,7 +127,7 @@ pub(super) fn message_box(ui: &mut Ui, message: &Message, text: &str, now: DateT
                 BODY.weight(600.0),
                 c.text,
             );
-            let who = crate::bot_label::push(ui, who, message.author.bot)
+            let who = crate::bot_label::push(ui, who, message.author.kind())
                 .push(
                     &format!("  {}", time::format_when(message.created_at, now)),
                     SMALL,

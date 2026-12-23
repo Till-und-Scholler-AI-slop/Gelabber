@@ -49,6 +49,8 @@ gelabber.example.com {
 
 If the proxy in front instead writes a port into `Host` that the browser does not use, `/ws` answers 403 since v0.6 ("Cross-origin WebSocket is not allowed."). That happens with `proxy_set_header Host $host:$proxy_port;` (the upstream's port, 8088 above) and with `$host:$server_port` behind a port translation (443 outside, Nginx on 8443). Under 0.5.x such a configuration worked because the port was cut off. With the v0.6 Caddyfile, login and the REST API keep working, but chat no longer updates and voice does not connect. The remedy is the `Host` line on the proxy in front, not the Caddyfile.
 
+**Access logs.** The path of a webhook's address (`/api/webhooks/…`) holds its token. The bundled Caddy leaves the token out of its log, but a proxy in front with access logs writes the whole address to them: whoever reads those logs can post in the channel.
+
 **Client addresses.** Sign-in, registration, email verification and password reset share 20 requests per minute and client address. Other changes count per account when signed in (all sessions of one account share the windows) and per client address otherwise, also with a session cookie that matches no live session. Behind your proxy the bundled Caddy sees only that proxy, and without help every user would share its one window. Since v0.7.1 the bundled Caddy therefore believes `X-Forwarded-For` from the peers in `GELABBER_TRUSTED_PROXIES` (`.env`; unset means `private_ranges`, the loopback and private IPv4/IPv6 ranges). It reads the header right to left, skips trusted hops and hands the API the one address it resolved.
 
 - The default covers a proxy on the same host (it reaches the bundled Caddy through the Docker gateway) or on the LAN. The proxy in front must set or append `X-Forwarded-For`: Caddy does so by itself, Nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
@@ -88,8 +90,9 @@ Important: the Compose `.env` does **not** automatically export variables to an 
 3. With a changed `MINIO_API_PORT`, adjust the upstream; in the Docker network `gelabber` the upstream is `minio:9000` (no host port needed). App upstreams likewise: `web:80`, `api:8080`, `media:8081`.
 4. MinIO block: `header_up Host {hostport}` (keep the port, for example `:8443`), URI unchanged; presigns sign host and path.
 5. Behind a CDN or tunnel, add the global `servers { trusted_proxies … }` snippet from the top of `Caddyfile.homelab` to your Caddy, with the CDN's ranges; otherwise every client counts as the CDN (see "Client addresses"). Keep `GELABBER_API_BIND` and `GELABBER_MEDIA_BIND` on loopback: the API and media believe `X-Forwarded-For` from whoever reaches their ports.
-6. Validate the configuration (`caddy validate` / `caddy adapt`) and reload Caddy.
-7. With `.home.arpa`: make the browser clients trust the local CA ([Local HTTPS](https://caddyserver.com/docs/automatic-https#local-https)).
+6. Add the global `log` snippet from the same place, so that Caddy's log leaves out the addresses of webhooks.
+7. Validate the configuration (`caddy validate` / `caddy adapt`) and reload Caddy.
+8. With `.home.arpa`: make the browser clients trust the local CA ([Local HTTPS](https://caddyserver.com/docs/automatic-https#local-https)).
 
 Environment variables in Caddy: [Caddyfile environment variables](https://caddyserver.com/docs/caddyfile/concepts#environment-variables).
 

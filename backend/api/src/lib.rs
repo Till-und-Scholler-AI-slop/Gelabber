@@ -49,6 +49,7 @@ pub mod telemetry;
 pub mod themes;
 pub mod token;
 pub mod typing_style;
+pub mod webhooks;
 
 use axum::Router;
 use axum::extract::State;
@@ -146,6 +147,9 @@ pub fn app(state: AppState) -> Router {
         // The public feedback form is a plain HTML form, which cannot pass
         // the CSRF check; it makes its own checks (`feedback::public`).
         .merge(feedback::public::router())
+        // A service posts to a webhook without cookies, so there is nothing
+        // to forge; the token in the path is checked instead (`webhooks`).
+        .merge(webhooks::router())
         .merge(clients)
         // Around every route, so that none is open to a bot unless
         // `bots::ROUTES` names it.
@@ -164,7 +168,7 @@ pub fn app(state: AppState) -> Router {
                     info_span!(
                         "http_request",
                         method = %request.method(),
-                        path = %request.uri().path(),
+                        path = %webhooks::logged_path(request.uri().path()),
                         version = ?request.version(),
                         request_id = id.map(|id| id.0.as_str()),
                     )

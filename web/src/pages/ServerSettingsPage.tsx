@@ -145,6 +145,7 @@ import { ListingSettingsPanel } from "./ServerDirectory.tsx";
 import { MemberSelectionBar } from "./MemberSelection.tsx";
 import { PruneMembersButton } from "./PruneMembers.tsx";
 import { BotList } from "./ServerBots.tsx";
+import { WebhookList } from "./ServerWebhooks.tsx";
 import { ServerEmojiList } from "./ServerEmoji.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { StatsPanel } from "./ServerStats.tsx";
@@ -188,6 +189,7 @@ const SECTION_LABEL = {
   emojis: "section.emoji",
   rollen: "section.roles",
   bots: "section.bots",
+  integrationen: "section.integrations",
   einladungen: "section.invites",
   sicherheit: "section.safety",
   vorlagen: "section.template",
@@ -454,6 +456,11 @@ function Settings({ server }: { server: ServerDetail }) {
             {shows("bots") ? (
               <Section id="bots" hint={t("bots.hint")}>
                 <BotList server={server} onManageRoles={() => jump("rollen")} />
+              </Section>
+            ) : null}
+            {shows("integrationen") ? (
+              <Section id="integrationen" hint={t("webhooks.hint")}>
+                <WebhookList server={server} />
               </Section>
             ) : null}
             {shows("einladungen") ? <InvitesSection server={server} /> : null}

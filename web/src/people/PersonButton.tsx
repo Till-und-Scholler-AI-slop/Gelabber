@@ -20,7 +20,8 @@ function selecting(): boolean {
  * or Enter opens their profile, the menu opens as `usePersonMenu` says.
  * The name is a button inside the message, reached from it with the keys
  * of the list; the picture is no stop of its own (`picture`). Outside a
- * message pane, and for a deleted account, it is the plain text.
+ * message pane, for a deleted account and for a webhook, it is the plain
+ * text.
  */
 export function PersonButton({
   person,
@@ -38,7 +39,7 @@ export function PersonButton({
 }) {
   const openProfile = useContext(OpenProfile);
   const place = useContext(PanePersonPlace);
-  if (!openProfile || !place || person.deleted)
+  if (!openProfile || !place || person.deleted || person.webhook)
     return <span className={className}>{children}</span>;
   return (
     <LivePersonButton

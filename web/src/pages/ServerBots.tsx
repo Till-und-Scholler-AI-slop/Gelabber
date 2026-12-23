@@ -2,29 +2,25 @@
 // picture and roles, a new token, and deleting it. A token shows once, in
 // the dialog of the call that made it.
 
-import { useRef, useState, type FormEvent } from "react";
+import { useState } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { AVATAR_TARGET } from "../auth/avatarImage.ts";
 import { useUserId } from "../auth/scope.ts";
-import { errorMessage, fieldMessage, validateName } from "../auth/rules.ts";
-import { useFormErrors } from "../auth/useFormErrors.ts";
+import { errorMessage } from "../auth/rules.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { BotLabel } from "../components/BotLabel.tsx";
 import { confirmAction } from "../components/confirm.ts";
-import { Field } from "../components/Field.tsx";
-import { FormError } from "../components/FormError.tsx";
 import { KeyIcon, PencilIcon, TrashIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { MemberRolePicker, RoleChips } from "../components/MemberRoles.tsx";
 import { Modal } from "../components/Modal.tsx";
+import { NameForm } from "../components/NameForm.tsx";
 import { PictureActions } from "../components/PictureActions.tsx";
-import { SubmitButton } from "../components/SubmitButton.tsx";
+import { SecretDialog } from "../components/SecretDialog.tsx";
 import { notify, notifyError } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
-import { CopyButton } from "../components/ui/CopyButton.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
-import { Input } from "../components/ui/Input.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
@@ -36,13 +32,11 @@ import {
   renameBot,
   setBotPicture,
 } from "../servers/api.ts";
-import { copyText } from "../servers/clipboard.ts";
 import { useBotChange, useBots } from "../servers/queries.ts";
 import { mayChangeBot } from "../servers/roles.ts";
 import { BOTS_MAX } from "../servers/rules.ts";
 import type { Bot, ServerDetail } from "../servers/types.ts";
 import { REPOSITORY_URL } from "./about.ts";
-import "../components/invite.css";
 
 const DOCS_URL = `${REPOSITORY_URL}/blob/main/docs/native/bot-api.md`;
 
@@ -142,7 +136,15 @@ export function BotList({
           />
         ) : null}
       </Modal>
-      <SecretDialog secret={secret} onClose={() => setSecret(null)} />
+      <SecretDialog
+        value={secret?.token ?? null}
+        title={secret ? t("bots.secretTitle", { name: secret.name }) : ""}
+        lead={t("bots.secretLead")}
+        field={t("bots.secretField")}
+        copy={t("bots.secretCopy")}
+        copyFailed={t("bots.secretCopyFailed")}
+        onClose={() => setSecret(null)}
+      />
     </>
   );
 }
@@ -282,6 +284,7 @@ function CreateForm({
   );
   return (
     <NameForm
+      id="server-bot-name"
       initial=""
       submit={t("bots.create")}
       pendingLabel={t("bots.creating")}
@@ -331,6 +334,7 @@ function EditForm({
         </div>
       </div>
       <NameForm
+        id="server-bot-name"
         initial={bot.name}
         submit={tc("save")}
         pendingLabel={t("general.saving")}
@@ -341,117 +345,5 @@ function EditForm({
         }
       />
     </div>
-  );
-}
-
-function NameForm({
-  initial,
-  submit,
-  pendingLabel,
-  pending,
-  onClose,
-  onSubmit,
-}: {
-  initial: string;
-  submit: string;
-  pendingLabel: string;
-  pending: boolean;
-  onClose: () => void;
-  onSubmit: (name: string, onError: (error: unknown) => void) => void;
-}) {
-  const t = useT(serverSettings);
-  const tc = useT(common);
-  const form = useRef<HTMLFormElement>(null);
-  const [name, setName] = useState(initial);
-  const { errors, clearField, setFields, fromError } = useFormErrors(form);
-  const send = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (pending) return;
-    const code = validateName(name);
-    if (code) setFields({ name: fieldMessage("name", code) });
-    else onSubmit(name.trim(), fromError);
-  };
-  return (
-    <form ref={form} onSubmit={send} noValidate className="flex flex-col gap-5">
-      <Field
-        id="server-bot-name"
-        label={t("bots.nameLabel")}
-        type="text"
-        autoFocus
-        autoComplete="off"
-        value={name}
-        onChange={(event) => {
-          setName(event.target.value);
-          clearField("name");
-        }}
-        error={errors.fields.name}
-      />
-      <FormError message={errors.form} reference={errors.reference} />
-      <div className="settings-actions">
-        <SubmitButton pending={pending} pendingLabel={pendingLabel}>
-          {submit}
-        </SubmitButton>
-        <Button variant="ghost" onClick={onClose}>
-          {tc("cancel")}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-/** The one time a token shows. Closing it uncopied asks first. */
-function SecretDialog({
-  secret,
-  onClose,
-}: {
-  secret: Secret | null;
-  onClose: () => void;
-}) {
-  const t = useT(serverSettings);
-  const [copied, setCopied] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const close = () => {
-    setFailed(false);
-    onClose();
-  };
-  return (
-    <Modal
-      open={secret !== null}
-      onClose={close}
-      title={secret ? t("bots.secretTitle", { name: secret.name }) : ""}
-      dirty={secret !== null && copied !== secret.token}
-    >
-      {secret ? (
-        <div className="flex flex-col gap-5">
-          <p>{t("bots.secretLead")}</p>
-          <div className="invite-panel__link">
-            <Input
-              readOnly
-              value={secret.token}
-              aria-label={t("bots.secretField")}
-              onFocus={(event) => event.currentTarget.select()}
-              onCopy={() => setCopied(secret.token)}
-              className="invite-panel__url"
-            />
-            <CopyButton
-              onCopy={async () => {
-                const done = await copyText(secret.token);
-                setFailed(!done);
-                if (done) setCopied(secret.token);
-                return done;
-              }}
-            >
-              {t("bots.secretCopy")}
-            </CopyButton>
-          </div>
-          <FormError message={failed ? t("bots.secretCopyFailed") : null} />
-          <div className="settings-actions">
-            <Button variant="primary" onClick={close}>
-              {t("bots.secretDone")}
-            </Button>
-          </div>
-        </div>
-      ) : null}
-    </Modal>
   );
 }

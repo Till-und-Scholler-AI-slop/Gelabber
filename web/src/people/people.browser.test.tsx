@@ -157,6 +157,18 @@ const row = (
 );
 
 describe("a person in a message", () => {
+  it("opens nothing for a webhook, which is labelled as one (GEL-337)", async () => {
+    const build = { ...bea, name: "Build", bot: true, webhook: true };
+    const screen = await render(
+      <Pane openProfile={vi.fn()}>
+        <MessageRow {...row.props} message={{ ...message, author: build }} />
+      </Pane>,
+    );
+    await expect.element(screen.getByText("Webhook")).toBeVisible();
+    expect(screen.getByText("Bot", { exact: true }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Build" }).query()).toBeNull();
+  });
+
   it("opens the profile from the author and from an @mention", async () => {
     const openProfile = vi.fn();
     const screen = await render(<Pane openProfile={openProfile}>{row}</Pane>);

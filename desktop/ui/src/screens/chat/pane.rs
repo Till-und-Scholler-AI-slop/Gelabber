@@ -568,6 +568,10 @@ pub fn is_continued(previous: Option<&Message>, message: &Message) -> bool {
     if previous.author.id != message.author.id {
         return false;
     }
+    // A webhook's message can go by a name of its own (GEL-337).
+    if message.author.webhook && previous.author.name != message.author.name {
+        return false;
+    }
     let delta = message.created_at - previous.created_at;
     delta >= chrono::Duration::zero() && delta < chrono::Duration::minutes(5)
 }
@@ -650,6 +654,7 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
             avatar_url: me.and_then(|u| u.avatar_url.clone()),
             deleted: false,
             bot: false,
+            webhook: false,
         },
         content: p.content.clone(),
         created_at: p.created_at,
@@ -2398,6 +2403,20 @@ mod tests {
         });
         assert!(!is_continued(Some(&a), &copy));
         assert!(is_continued(Some(&copy), &message(1, 2)));
+    }
+
+    /// A webhook can give each message a name of its own (GEL-337).
+    #[test]
+    fn a_webhooks_other_name_starts_anew() {
+        let from = |name: &str, minute| {
+            let mut m = message(1, minute);
+            m.author.webhook = true;
+            m.author.name = name.into();
+            m
+        };
+        let first = from("Build", 0);
+        assert!(is_continued(Some(&first), &from("Build", 1)));
+        assert!(!is_continued(Some(&first), &from("Deploy", 1)));
     }
 
     fn pressed(key: egui::Key) -> egui::InputState {

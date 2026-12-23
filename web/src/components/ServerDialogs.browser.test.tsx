@@ -24,6 +24,7 @@ const fixture = vi.hoisted(() => ({
   createTag: vi.fn(),
   updateTag: vi.fn(),
   deleteTag: vi.fn(),
+  listWebhooks: vi.fn(),
   navigate: vi.fn(),
 }));
 
@@ -37,6 +38,7 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
   applyCategoryAccess: fixture.applyCategoryAccess,
   createChannel: fixture.createChannel,
   updateChannel: fixture.updateChannel,
+  listWebhooks: fixture.listWebhooks,
 }));
 vi.mock("../forums/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../forums/api.ts")>()),
@@ -977,5 +979,62 @@ describe("a forum (GEL-272)", () => {
       .toBeVisible();
     expect(onClose).not.toHaveBeenCalled();
     expect(fixture.updateChannel).not.toHaveBeenCalled();
+  });
+});
+
+describe("Integrationen in the channel dialog (GEL-337)", () => {
+  const webhook = (id: string, channel_id: string, name: string) => ({
+    id,
+    channel_id,
+    name,
+    avatar_url: null,
+    allow_mentions: false,
+    token_end: "x9Kd",
+    created_by: null,
+    created_at,
+  });
+  const edit = (channel: Channel, webhooks?: boolean) =>
+    open(
+      <ChannelDialog
+        server={{
+          ...server([channel]),
+          permissions: ["manage_channels", "manage_server"],
+          webhooks,
+        }}
+        state={{ mode: "edit", channel }}
+        onClose={() => {}}
+      />,
+    );
+  const lager = channel("lager", null, null);
+
+  it("lists the webhooks of this channel", async () => {
+    useSession.setState({ user: { id: "lena" } as never });
+    onTestFinished(() => useSession.setState({ user: null }));
+    fixture.listWebhooks.mockResolvedValue([
+      webhook("w1", "lager", "Build"),
+      webhook("w2", "laut", "Wetter"),
+    ]);
+    const { screen } = await edit(lager, true);
+    const section = screen.getByRole("region", { name: "Integrationen" });
+    await expect.element(section.getByText("1 von 10")).toBeVisible();
+    await expect
+      .element(section.getByRole("button", { name: "Build bearbeiten" }))
+      .toBeVisible();
+    expect(section.getByText("Wetter").query()).toBeNull();
+  });
+
+  it("offers none for a voice channel or on a v0.31 server", async () => {
+    for (const [one, webhooks] of [
+      [{ ...lager, kind: "voice" as const }, true],
+      [lager, undefined],
+    ] as const) {
+      const { screen } = await edit(one, webhooks);
+      await expect
+        .element(screen.getByRole("button", { name: "Speichern" }))
+        .toBeVisible();
+      expect(screen.getByText("Integrationen").query()).toBeNull();
+      await screen.unmount();
+    }
+    expect(fixture.listWebhooks).not.toHaveBeenCalled();
   });
 });

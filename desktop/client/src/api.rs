@@ -181,6 +181,10 @@ fn themes_v1(answer: Result<ThemeDocument>) -> Result<ThemeDocument> {
     answer.map(|doc| ThemeDocument { version: 2, ..doc })
 }
 
+fn webhook_path(channel: Uuid, webhook: Uuid) -> String {
+    format!("/channels/{channel}/webhooks/{webhook}")
+}
+
 impl Http {
     // ------------------------------------------------------------- auth
 
@@ -968,6 +972,59 @@ impl Http {
 
     pub async fn delete_bot(&self, server: Uuid, bot: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/servers/{server}/bots/{bot}"))
+            .await
+    }
+
+    /// The webhooks of the server's text channels the caller sees (GEL-337);
+    /// this and the next calls need `manage_server`.
+    pub async fn webhooks(&self, server: Uuid) -> Result<Vec<Webhook>> {
+        self.get(&format!("/servers/{server}/webhooks")).await
+    }
+
+    pub async fn create_webhook(&self, channel: Uuid, name: &str) -> Result<NewWebhook> {
+        self.send(
+            Method::POST,
+            &format!("/channels/{channel}/webhooks"),
+            &json!({"name": name}),
+        )
+        .await
+    }
+
+    pub async fn update_webhook(
+        &self,
+        channel: Uuid,
+        webhook: Uuid,
+        patch: &WebhookPatch,
+    ) -> Result<Webhook> {
+        self.send(Method::PATCH, &webhook_path(channel, webhook), patch)
+            .await
+    }
+
+    /// Ends the webhook's address and answers its new one.
+    pub async fn new_webhook_token(&self, channel: Uuid, webhook: Uuid) -> Result<NewWebhook> {
+        let path = format!("{}/token", webhook_path(channel, webhook));
+        self.send_empty(Method::POST, &path).await
+    }
+
+    pub async fn upload_webhook_picture(
+        &self,
+        channel: Uuid,
+        webhook: Uuid,
+        content_type: &str,
+        data: Vec<u8>,
+    ) -> Result<Webhook> {
+        let path = format!("{}/avatar", webhook_path(channel, webhook));
+        self.send_bytes(Method::PUT, &path, content_type, data)
+            .await
+    }
+
+    pub async fn remove_webhook_picture(&self, channel: Uuid, webhook: Uuid) -> Result<Webhook> {
+        let path = format!("{}/avatar", webhook_path(channel, webhook));
+        self.send_empty(Method::DELETE, &path).await
+    }
+
+    pub async fn delete_webhook(&self, channel: Uuid, webhook: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &webhook_path(channel, webhook))
             .await
     }
 

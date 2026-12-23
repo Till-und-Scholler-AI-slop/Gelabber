@@ -136,6 +136,8 @@ impl CardRow {
                 avatar_url: self.author_avatar_url,
                 deleted: self.author_deleted,
                 bot: self.author_bot,
+                // A webhook opens no post.
+                webhook: false,
             },
             created_at: self.created_at,
             last_activity_at: self.last_activity_at,

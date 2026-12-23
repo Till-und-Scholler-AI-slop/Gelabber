@@ -28,7 +28,11 @@ import {
   statusPatch,
   type StatusDraft,
 } from "../profile/status.ts";
-import { BOTS_MAX } from "../servers/rules.ts";
+import {
+  BOTS_MAX,
+  WEBHOOKS_PER_CHANNEL,
+  WEBHOOKS_PER_SERVER,
+} from "../servers/rules.ts";
 import { holdSentence } from "../servers/timeout.ts";
 import { PasskeyPromptError } from "./passkeys.ts";
 import { normaliseUsername, validateUsername } from "./username.ts";
@@ -901,6 +905,11 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.permissionNotHeld");
     case "bots_full":
       return translate(auth, "error.botsFull", { max: BOTS_MAX });
+    case "webhooks_full":
+      return translate(auth, "error.webhooksFull", {
+        channel: WEBHOOKS_PER_CHANNEL,
+        server: WEBHOOKS_PER_SERVER,
+      });
     case "own_manage_server":
       return translate(auth, "error.ownManageServer");
     case "administrator_owner_only":

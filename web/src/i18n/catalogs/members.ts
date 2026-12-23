@@ -82,6 +82,7 @@ export const members = defineCatalog(
     "profile.messages": "Nachrichten von {name}",
 
     "bot.label": "Bot",
+    "webhook.label": "Webhook",
     "bot.group": "Bots",
     "moderation.title": "Moderation",
     "moderation.kick": "Vom Server entfernen",
@@ -195,6 +196,7 @@ export const members = defineCatalog(
     "profile.messages": "Messages by {name}",
 
     "bot.label": "Bot",
+    "webhook.label": "Webhook",
     "bot.group": "Bots",
     "moderation.title": "Moderation",
     "moderation.kick": "Remove from server",

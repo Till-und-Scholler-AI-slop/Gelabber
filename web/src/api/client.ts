@@ -155,6 +155,8 @@ export type ApiErrorCode =
   | "permission_not_held"
   /** The server has as many bots as it may (GEL-292). */
   | "bots_full"
+  /** The channel or its server has as many webhooks as it may (GEL-337). */
+  | "webhooks_full"
   | "own_manage_server"
   | "administrator_owner_only"
   /** More distinct mentions than the server allows; the body's `limit`
@@ -641,6 +643,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "role_hierarchy",
   "permission_not_held",
   "bots_full",
+  "webhooks_full",
   "own_manage_server",
   "administrator_owner_only",
   "too_many_mentions",

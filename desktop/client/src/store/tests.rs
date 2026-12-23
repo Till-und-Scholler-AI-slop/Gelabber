@@ -14,6 +14,7 @@ pub(super) fn message(n: u128, secs: i64, revision: i64) -> Message {
             avatar_url: None,
             deleted: false,
             bot: false,
+            webhook: false,
         },
         content: format!("m{n}"),
         created_at: chrono::DateTime::from_timestamp(secs, 0).unwrap(),
@@ -74,6 +75,7 @@ fn nonce_confirms_pending_and_delete_marks_replies() {
             name: "Jonas".into(),
             deleted: false,
             bot: false,
+            webhook: false,
         }),
         excerpt: Some("m1".into()),
         has_attachment: false,
@@ -580,6 +582,7 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
         name: "Jonas".into(),
         deleted: false,
         bot: false,
+        webhook: false,
     };
     let row = |n: u128, status: SendStatus| PendingMessage {
         nonce: id(n),
@@ -876,6 +879,7 @@ fn frames_queue_only_new_lives_of_others() {
         avatar_url: None,
         deleted: false,
         bot: false,
+        webhook: false,
     };
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
@@ -2237,6 +2241,7 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
         name: "Jonas".into(),
         deleted: false,
         bot: false,
+        webhook: false,
     });
     let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
         serde_json::from_value(serde_json::json!({
@@ -2679,6 +2684,7 @@ fn a_ring_stays_until_it_is_over_or_the_account_is_there() {
             avatar_url: None,
             deleted: false,
             bot: false,
+            webhook: false,
         },
         q: false,
     };
@@ -2733,6 +2739,7 @@ fn a_conversations_call_rings_for_thirty_seconds() {
             avatar_url: None,
             deleted: false,
             bot: false,
+            webhook: false,
         },
         q: false,
     };

@@ -187,7 +187,7 @@ fn row(ui: &mut Ui, message: &Message, input: &PinsInput) -> Option<PinsAction> 
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
             let who = Rich::new(HEAD).push(message.author.shown_name(), HEAD.weight(700.0), c.text);
-            let who = crate::bot_label::push(ui, who, message.author.bot)
+            let who = crate::bot_label::push(ui, who, message.author.kind())
                 .push(
                     &format!("  {}", time::format_when(message.created_at, input.now)),
                     TextStyle::new(11.0, 400.0, 1.5),

@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
-use gelabber_client::{ChannelKind, InboxMention, ReadTarget, State, Timestamp};
+use gelabber_client::{AuthorKind, ChannelKind, InboxMention, ReadTarget, State, Timestamp};
 use gelabber_i18n::{common as common_texts, forums, notifications, shell};
 use uuid::Uuid;
 
@@ -201,7 +201,7 @@ pub(crate) fn mention_path(m: &InboxMention) -> String {
 struct Writer {
     id: Uuid,
     name: String,
-    bot: bool,
+    kind: AuthorKind,
     avatar: Option<String>,
 }
 
@@ -282,7 +282,7 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
                 author: Some(Writer {
                     id: message.author.id,
                     name: message.author.name.clone(),
-                    bot: message.author.bot,
+                    kind: message.author.kind(),
                     avatar: message.author.avatar_url.clone(),
                 }),
                 place,
@@ -465,7 +465,7 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
     let inner = width - left - 12.0;
     let head = writer.map_or(&row.place, |writer| &writer.name);
     let author = common::line(ui, head, text::UI.weight(700.0), c.text, inner * 0.6);
-    let bot = BotLabel::of(ui, writer.is_some_and(|writer| writer.bot));
+    let bot = writer.and_then(|writer| BotLabel::of(ui, writer.kind));
     let author_w = author.width() + bot_label::width(bot.as_ref());
     let when = common::line(ui, &row.when, META_STYLE, c.muted, inner - author_w - 8.0);
     let place = writer.map(|_| common::line(ui, &row.place, META_STYLE, c.muted, inner));
@@ -477,7 +477,7 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
     let (rect, response) = ui.allocate_exact_size(vec2(width, h), Sense::click());
     let label = match writer {
         Some(writer) => {
-            let who = bot_label::spoken(&writer.name, writer.bot);
+            let who = bot_label::spoken(&writer.name, writer.kind);
             format!("{who}, {}, {}: {}", row.when, row.place, row.text)
         }
         None => format!("{}, {}: {}", row.place, row.when, row.text),

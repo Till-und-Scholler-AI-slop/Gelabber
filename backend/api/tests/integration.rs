@@ -112,6 +112,7 @@ mod voice_chat;
 mod voice_moderation;
 mod voice_ring;
 mod voice_seats;
+mod webhooks;
 mod whiteboard;
 mod workers;
 

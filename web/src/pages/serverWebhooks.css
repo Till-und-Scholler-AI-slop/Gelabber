@@ -1,0 +1,10 @@
+/* "Integrationen" under the form of "Kanal bearbeiten" (GEL-337): its changes
+   apply at once, so a line keeps it apart from what "Speichern" saves. */
+.channel-webhooks {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--lr-border);
+}

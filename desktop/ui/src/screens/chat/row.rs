@@ -634,7 +634,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 });
                 let author_block =
                     Block::single(ui, &author, REPLY.weight(600.0), mix(c.muted, c.text, 0.85));
-                let bot = BotLabel::of(ui, r.author.as_ref().is_some_and(|a| a.bot));
+                let bot = r.author.as_ref().and_then(|a| BotLabel::of(ui, a.kind()));
                 let bot_w = bot_label::width(bot.as_ref());
                 let room = (column - 13.0 - 6.0 - author_block.width() - bot_w - 6.0).max(10.0);
                 let mut job = crate::text::job(&summary, REPLY, c.muted, Some(room));
@@ -666,7 +666,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         out.head = Some(Head {
             name: styled.single(ui, cx.author_shown(), c.text),
             styled,
-            bot: BotLabel::of(ui, msg.author.bot),
+            bot: BotLabel::of(ui, msg.author.kind()),
             tag: cx
                 .author_style
                 .and_then(|style| style.tag.as_ref())
@@ -1803,7 +1803,13 @@ fn author_links(
     name: Rect,
 ) -> Option<RowAction> {
     let theme = Theme::of(ui.ctx());
-    let label = bot_label::spoken(cx.author_shown(), cx.msg.author.bot);
+    let label = bot_label::spoken(cx.author_shown(), cx.msg.author.kind());
+    // A webhook is nobody's account (GEL-337): there is nothing to open.
+    if cx.msg.author.webhook {
+        let name = ui.interact(name, id.with("author"), Sense::hover());
+        crate::widgets::announce(&name, egui::Role::Label, &label);
+        return None;
+    }
     let avatar = avatar.map(|at| ui.interact(at, id.with("author-avatar"), Sense::CLICK));
     let name = ui.interact(name.expand(2.0), id.with("author"), Sense::click());
     name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &*label));
