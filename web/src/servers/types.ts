@@ -3,6 +3,7 @@
 import type { ProfileCard } from "../auth/types.ts";
 import type { Measure } from "../components/measure.ts";
 import type { JoinMode, Listing } from "../discover/types.ts";
+import type { ForumTag } from "../forums/types.ts";
 
 export type Permission =
   | "administrator"
@@ -27,7 +28,7 @@ export type Permission =
 
 export type Role = "owner" | "member";
 
-export type ChannelKind = "text" | "voice";
+export type ChannelKind = "text" | "voice" | "forum";
 
 /** The microphone bitrate people in a voice channel send with (GEL-158). */
 export type ChannelAudioQuality = "standard" | "high" | "music";
@@ -174,6 +175,10 @@ export type Channel = {
   /** What the channel is for (GEL-186), in a message's wire form; `null` for
    * none. Absent from a v0.30 server, which knows none (remove in v0.32). */
   topic?: string | null;
+  /** A forum's tags, in order (GEL-272); only a forum has them. */
+  tags?: ForumTag[];
+  /** New posts of the forum need a tag; absent: they do not. */
+  require_tag?: true;
 };
 
 export type Member = Pick<
@@ -298,6 +303,9 @@ export type ServerDetail = Server & {
   /** Client-only: this is what the device kept (saved/sync.ts), with only a
    * few of `members`; the server has not answered yet. */
   saved?: true;
+  /** The server has forum channels (GEL-272). Absent from a v0.31 server:
+   * nothing offers one (remove in v0.33). */
+  forums?: boolean;
 };
 
 export type Rules = {
@@ -439,6 +447,8 @@ export type UpdateChannelInput = {
   audio_quality?: ChannelAudioQuality;
   /** Empty for none. */
   topic?: string;
+  /** Forums only (GEL-272). */
+  require_tag?: boolean;
 };
 
 export type UpdateServerInput = {
@@ -634,6 +644,8 @@ export type Layout = {
     name: string;
     starter_key?: string;
     kind: ChannelKind;
+    /** A forum's (GEL-272). */
+    tags?: Pick<ForumTag, "name" | "emoji">[];
     /** Its place in `categories`. */
     category: number | null;
   })[];

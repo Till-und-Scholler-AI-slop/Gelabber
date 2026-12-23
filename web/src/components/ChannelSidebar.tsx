@@ -116,7 +116,6 @@ import {
   FileIcon,
   FlagIcon,
   GearIcon,
-  HashIcon,
   HeadsetOffIcon,
   LiveIcon,
   LockIcon,
@@ -128,7 +127,6 @@ import {
   PhoneIcon,
   PlusIcon,
   SearchIcon,
-  SpeakerIcon,
   UserPlusIcon,
   UsersIcon,
 } from "./Icons.tsx";
@@ -175,6 +173,8 @@ import {
   type SidebarRow,
 } from "./voiceRows.ts";
 import { memberPicture } from "../people/displayName.ts";
+import { channelTag } from "../servers/overview.ts";
+import { ChannelIcon } from "./ChannelIcon.tsx";
 
 // Touch screens get finger-sized channel and category rows; index.css sizes
 // their content to match under the same media query.
@@ -1370,9 +1370,10 @@ function SidebarRowMenu({
         scope: "channel",
         id: channel.id,
         // A voice channel's notifications are those of its chat.
-        name: channel.kind === "text" ? `#${channel.name}` : channel.name,
+        name: channelTag(channel),
         serverId: channel.server_id,
         voiceChat: channel.kind === "voice",
+        forum: channel.kind === "forum",
       }}
       anchor={anchor}
       onClose={onClose}
@@ -1747,16 +1748,15 @@ export function ChannelRow({
   const pending = isPendingId(channel.id);
   const mute = useChannelMute(channel.id);
   const ownLevel = useOwnLevel(channel.id);
-  const text = channel.kind === "text";
+  const voice = channel.kind === "voice";
   // A voice channel's mute and level are its chat's (GEL-211): neither
   // marks the room.
-  const bell = useRowBell(text ? rowBell(mute, ownLevel) : null);
+  const bell = useRowBell(voice ? null : rowBell(mute, ownLevel));
   // A voice channel's row shows what is unread in its chat (GEL-211).
   const badge = useBadge({ channelId: channel.id });
   const unread = badge.count > 0 || badge.dot;
   // The open conversation shows its draft in the composer already.
   const draft = useHasDraft(useUserId(), channel.id) && !active;
-  const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
   // At most two marks after the name, so a long one keeps its room
   // (design review F25): the others are only read out.
   const marks = trailingMarks({
@@ -1769,7 +1769,7 @@ export function ChannelRow({
   });
   const body = (
     <>
-      <Icon size={25} className="channel-row-icon" />
+      <ChannelIcon kind={channel.kind} size={25} className="channel-row-icon" />
       <span className="channel-row-name">{channel.name}</span>
       {draft ? (
         marks.draft ? (
@@ -1806,7 +1806,12 @@ export function ChannelRow({
           </span>
         </span>
       ) : null}
-      <UnreadBadge channelId={channel.id} showDot={false} mention />
+      <UnreadBadge
+        channelId={channel.id}
+        showDot={false}
+        // A forum's number counts replies.
+        mention={channel.kind !== "forum"}
+      />
       {live.length > 0 ? (
         <span className="channel-row-live" title={liveSentence(live, false)}>
           <span aria-hidden="true">Live{/* i18n-ok */}</span>
@@ -1822,7 +1827,7 @@ export function ChannelRow({
     pending ? "opacity-50" : "",
     // A voice channel's mute is its chat's (GEL-211): the room is as
     // reachable as before, so it is not dimmed.
-    mute && text ? "is-muted" : "",
+    mute && !voice ? "is-muted" : "",
     inVoice ? "is-in-voice" : "",
     menuOpen ? "is-menu-open" : "",
     shown ? "is-shown" : "",
@@ -1834,7 +1839,7 @@ export function ChannelRow({
   // who manage channels.
   const actions = !pending;
   const roving = useRovingRow(actions, stop, true);
-  const label = text ? `#${channel.name}` : channel.name;
+  const label = channelTag(channel);
   const hold = useHoldMenu(actions ? onMenu : undefined);
   const link = useRef<HTMLAnchorElement>(null);
   // A double click joins. Its first click opened the page as every click
@@ -1844,7 +1849,7 @@ export function ChannelRow({
     !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
   // A voice row that is bold for its chat leads to the message: its chat
   // opens with the page, as from a toast (GEL-211).
-  const opensChat = !text && unread;
+  const opensChat = voice && unread;
   const doubleClick = onJoin
     ? {
         onDoubleClick: (event: MouseEvent) => {

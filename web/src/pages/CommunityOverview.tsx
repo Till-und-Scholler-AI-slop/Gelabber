@@ -211,7 +211,7 @@ export function Greeting({
   const name = useSession((s) => s.user?.name ?? "");
   // The hour as the page was drawn; a new visit greets anew.
   const [hour] = useState(() => new Date().getHours());
-  const allRead = missed.loaded && missed.cards.length === 0;
+  const allRead = missed.loaded && missed.cards.length === 0 && !missed.forums;
   const { steps, hidden } = useFirstSteps(server);
   return (
     <div className="overview-hello">
@@ -634,6 +634,8 @@ type MissedState = {
   /** Messages the cards show: "Geteilt" leaves their files out. */
   shownMessages: ReadonlySet<string>;
   loaded: boolean;
+  /** Forums with unread replies: the sidebar counts them, no card does. */
+  forums: boolean;
 };
 
 /** The unread channels and their newest unread messages. A new message
@@ -691,6 +693,10 @@ function useMissed(server: ServerDetail): MissedState {
     messages,
     shownMessages,
     loaded: data !== undefined,
+    forums: server.channels.some(
+      (channel) =>
+        channel.kind === "forum" && (badges.get(channel.id)?.count ?? 0) > 0,
+    ),
   };
 }
 

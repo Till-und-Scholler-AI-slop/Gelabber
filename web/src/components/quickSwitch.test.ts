@@ -105,6 +105,56 @@ describe("quick switcher entries", () => {
     expect(entries[3]?.badge).toEqual({ count: 2, dot: true });
   });
 
+  // GEL-272
+  it("offers the forums and the posts the user follows, the last active first", () => {
+    const forum = channel("hilfe", "forum");
+    const row = (channel_id: string, latest_order: number) => ({
+      channel_id,
+      server_id: "s1",
+      read_message_id: null,
+      read_at: null,
+      read_order: null,
+      membership_at: created_at,
+      latest_order,
+      unread_count: 0,
+      mention_count: 0,
+      level: "all" as const,
+      muted: false,
+      muted_until: null,
+      suppress_everyone: false,
+      forum_id: "hilfe",
+      title: `Frage ${channel_id}`,
+      following: true,
+    });
+    const entries = switchEntries({
+      servers: [server],
+      details: [{ ...server, channels: [forum] }],
+      dms: [],
+      badges: new Map([["neu", { count: 1, dot: true }]]),
+      current: "offen",
+      unread: false,
+      viewer: "me",
+      reads: [row("alt", 1), row("neu", 9), row("offen", 5)],
+    });
+    expect(
+      entries.map(({ kind, label, detail }) => [kind, label, detail]),
+    ).toEqual([
+      ["post", "Frage neu", "hilfe"],
+      ["post", "Frage alt", "hilfe"],
+      ["forum", "hilfe", "Spieleabend"],
+      ["server", "Spieleabend", "Server"],
+    ]);
+    expect(entries[0]).toMatchObject({
+      target: { kind: "channel", serverId: "s1", channelId: "neu" },
+      badge: { count: 1, dot: true },
+    });
+    expect(
+      switcherResults(entries, "#", [], "https://chat.test").map(
+        ({ kind }) => kind,
+      ),
+    ).toEqual(expect.arrayContaining(["forum", "post"]));
+  });
+
   it("knows whose presence a direct message shows", () => {
     const entries = switchEntries({
       servers: [server],

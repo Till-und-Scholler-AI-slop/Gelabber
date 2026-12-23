@@ -140,6 +140,9 @@ const FIELDS: Record<string, Field> = {
   roles: { label: "audit.field.roles", show: "set" },
   send_roles: { label: "audit.field.sendRoles", show: "set" },
   members: { label: "audit.field.members", show: "set" },
+  // A forum's (GEL-272).
+  tags: { label: "audit.field.tags", show: "set" },
+  require_tag: { label: "audit.field.requireTag" },
   category: { label: "audit.field.category" },
   user_limit: { label: "audit.field.userLimit" },
   audio_quality: { label: "audit.field.audioQuality", name: audioQualityName },
@@ -227,6 +230,7 @@ const ACTIONS: Record<string, Action> = {
   },
   "channel.move": { sentence: "audit.action.channel.move" },
   "channel.delete": { sentence: "audit.action.channel.delete" },
+  "channel.post_delete": { sentence: "audit.action.channel.postDelete" },
   "invite.create": {
     sentence: "audit.action.invite.create",
     // The roles the link gives (GEL-127).

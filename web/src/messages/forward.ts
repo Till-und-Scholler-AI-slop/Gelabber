@@ -72,7 +72,11 @@ export function forwardConversations({
     )
       continue;
     for (const channel of server.channels)
-      if (channel.kind === "voice" || talksIn(server, userId, channel).talks)
+      if (
+        channel.kind === "voice" ||
+        // A forum takes posts, no messages.
+        (channel.kind === "text" && talksIn(server, userId, channel).talks)
+      )
         writable.add(channel.id);
   }
   const order = (entry: Conversation) =>

@@ -21,6 +21,9 @@ const fixture = vi.hoisted(() => ({
   applyCategoryAccess: vi.fn(),
   createChannel: vi.fn(),
   updateChannel: vi.fn(),
+  createTag: vi.fn(),
+  updateTag: vi.fn(),
+  deleteTag: vi.fn(),
   navigate: vi.fn(),
 }));
 
@@ -34,6 +37,12 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
   applyCategoryAccess: fixture.applyCategoryAccess,
   createChannel: fixture.createChannel,
   updateChannel: fixture.updateChannel,
+}));
+vi.mock("../forums/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../forums/api.ts")>()),
+  createTag: fixture.createTag,
+  updateTag: fixture.updateTag,
+  deleteTag: fixture.deleteTag,
 }));
 
 import { useSession } from "../auth/store.ts";
@@ -718,5 +727,129 @@ describe("the topic (GEL-186)", () => {
     );
     await expect.element(screen.getByLabelText("Name")).toBeVisible();
     expect(field(screen).query()).toBeNull();
+  });
+});
+
+describe("a forum (GEL-272)", () => {
+  const hilfe: Channel = {
+    ...channel("hilfe", null, null),
+    kind: "forum",
+    topic: "Eine Frage je Beitrag",
+    tags: [
+      { id: "t1", name: "Technik", emoji: "🎧" },
+      { id: "t2", name: "Regeln", emoji: null },
+    ],
+  };
+  const create = (forums: boolean) =>
+    open(
+      <ChannelDialog
+        server={{ ...server([]), forums }}
+        state={{ mode: "create", categoryId: null }}
+        onClose={() => {}}
+      />,
+    );
+  const kind = (screen: Screen) =>
+    screen.getByRole("radio", { name: /^Forum/ });
+  const tagNames = (screen: Screen) =>
+    screen.getByRole("textbox", { name: "Name des Tags" });
+
+  // remove in v0.33
+  it("is offered only by a server that has them", async () => {
+    const { screen } = await create(false);
+    await expect
+      .element(screen.getByRole("radio", { name: /^Text/ }))
+      .toBeVisible();
+    expect(kind(screen).query()).toBeNull();
+    const { screen: newer } = await create(true);
+    await expect.element(kind(newer).last()).toBeVisible();
+  });
+
+  it("is created with its guideline, then gets its tags and the switch", async () => {
+    fixture.createChannel.mockResolvedValue({ ...hilfe, tags: [] });
+    fixture.updateChannel.mockResolvedValue(hilfe);
+    fixture.createTag.mockResolvedValue(hilfe.tags![0]);
+    const { screen } = await create(true);
+    await userEvent.click(kind(screen));
+    await userEvent.fill(
+      screen.getByLabelText("Name", { exact: true }),
+      "hilfe",
+    );
+    await userEvent.fill(
+      screen.getByRole("combobox", { name: "Leitfaden" }),
+      "Eine Frage je Beitrag",
+    );
+    const add = screen.getByRole("button", { name: "Tag hinzufügen" });
+    await userEvent.click(add);
+    await userEvent.keyboard("Technik");
+    await userEvent.click(add);
+    await userEvent.click(
+      screen.getByRole("switch", { name: "Neue Beiträge brauchen einen Tag" }),
+    );
+    await save(screen, "Erstellen");
+    await vi.waitFor(() =>
+      expect(fixture.createTag).toHaveBeenCalledExactlyOnceWith("hilfe", {
+        name: "Technik",
+        emoji: null,
+      }),
+    );
+    expect(fixture.createChannel).toHaveBeenCalledExactlyOnceWith(
+      "s1",
+      expect.objectContaining({
+        kind: "forum",
+        name: "hilfe",
+        topic: "Eine Frage je Beitrag",
+      }),
+    );
+    expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("hilfe", {
+      require_tag: true,
+    });
+  });
+
+  it("changes, removes and adds tags when it is saved", async () => {
+    fixture.updateChannel.mockResolvedValue(hilfe);
+    fixture.updateTag.mockResolvedValue(hilfe.tags![0]);
+    fixture.deleteTag.mockResolvedValue(null);
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([hilfe])}
+        state={{ mode: "edit", channel: hilfe }}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.fill(tagNames(screen).first(), "Ton");
+    await userEvent.click(
+      screen.getByRole("button", { name: "„Regeln“ entfernen" }),
+    );
+    expect(fixture.deleteTag).not.toHaveBeenCalled();
+    await save(screen, "Speichern");
+    await vi.waitFor(() =>
+      expect(fixture.updateTag).toHaveBeenCalledExactlyOnceWith("t1", {
+        name: "Ton",
+      }),
+    );
+    expect(fixture.deleteTag).toHaveBeenCalledExactlyOnceWith("t2");
+    expect(fixture.createTag).not.toHaveBeenCalled();
+  });
+
+  it("is not saved with a tag that has no name or one twice", async () => {
+    const onClose = vi.fn();
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([hilfe])}
+        state={{ mode: "edit", channel: hilfe }}
+        onClose={onClose}
+      />,
+    );
+    await userEvent.fill(tagNames(screen).last(), "technik");
+    await save(screen, "Speichern");
+    await expect
+      .element(screen.getByText("Diesen Tag gibt es schon."))
+      .toBeVisible();
+    await userEvent.fill(tagNames(screen).last(), "");
+    await expect
+      .element(screen.getByText("Gib dem Tag einen Namen."))
+      .toBeVisible();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(fixture.updateChannel).not.toHaveBeenCalled();
   });
 });

@@ -38,6 +38,7 @@ import {
   type BookmarkChange,
 } from "./queries.ts";
 import "./bookmarks.css";
+import { postName } from "../forums/postName.ts";
 
 export function SavedList() {
   const t = useT(chat);
@@ -223,7 +224,11 @@ function placeName(saved: Saved, groupName: (saved: Saved) => string): string {
   if (saved.channel_kind === "group") return groupName(saved);
   if (saved.channel_kind === "dm")
     return saved.peer ? `@${personName(saved.peer)}` : "";
-  return `#${starterName(saved.channel_name ?? "", saved.channel_starter_key)} · ${saved.server_name}`;
+  const name = saved.channel_name ?? "";
+  const channel = saved.forum_name
+    ? postName(saved.forum_name, name)
+    : `#${starterName(name, saved.channel_starter_key)}`;
+  return `${channel} · ${saved.server_name}`;
 }
 
 /** Who wrote it and when, and the message in short. */

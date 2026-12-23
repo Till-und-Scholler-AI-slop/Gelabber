@@ -158,6 +158,7 @@ import { translate, useT } from "../i18n/catalog.ts";
 import { blocks } from "../i18n/catalogs/blocks.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { postName } from "../forums/postName.ts";
 
 /** What a double tap leaves alone: it has a meaning of its own there. */
 const TAPPED =
@@ -1456,6 +1457,15 @@ function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
   );
 }
 
+/** "#allgemein" or "hilfe › Titel"; null for a direct message. */
+function originName(origin: NonNullable<Forward["origin"]>): string | null {
+  if (!origin.server_id) return null;
+  const name = origin.channel_name ?? "";
+  return origin.forum_name
+    ? postName(origin.forum_name, name)
+    : `#${starterName(name, origin.channel_starter_key)}`;
+}
+
 /** "Weitergeleitet", where from and when it was written. The place only for
  *  a reader who sees it there, as the server decides. */
 function ForwardHeader({ forward }: { forward: Forward }) {
@@ -1467,9 +1477,7 @@ function ForwardHeader({ forward }: { forward: Forward }) {
       <ForwardIcon size={13} />
       <span className="lr-reply-excerpt">
         {t("forward.label")}
-        {origin
-          ? ` · ${origin.server_id ? `#${starterName(origin.channel_name ?? "", origin.channel_starter_key)}` : t("forward.dm")}`
-          : null}
+        {origin ? ` · ${originName(origin) ?? t("forward.dm")}` : null}
         {" · "}
         <MessageTime at={created_at}>{formatWhen(created_at)}</MessageTime>
       </span>

@@ -40,6 +40,7 @@ import type {
   ProfilePatch,
   User,
 } from "./types.ts";
+import { forums } from "../i18n/catalogs/forums.ts";
 
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
@@ -406,6 +407,7 @@ export function validateCardForm(
 }
 
 type FieldName =
+  | "tag_ids"
   | "email"
   | "password"
   | "current_password"
@@ -506,6 +508,7 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   reason: "fieldLabel.reason",
   description: "fieldLabel.description",
   topic: "fieldLabel.topic",
+  tag_ids: "fieldLabel.tagIds",
   welcome_text: "fieldLabel.welcomeText",
   rules_text: "fieldLabel.rulesText",
   tag: "fieldLabel.tag",
@@ -879,6 +882,10 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(chat, "error.scheduledFull");
     case "pins_full":
       return translate(chat, "error.pinsFull");
+    case "post_closed":
+      return translate(forums, "error.postClosed");
+    case "forum_tags_full":
+      return translate(forums, "error.tagsFull");
     case "bookmarks_full":
       return translate(chat, "error.bookmarksFull");
     case "events_full":

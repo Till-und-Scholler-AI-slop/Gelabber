@@ -70,6 +70,7 @@ import { VoiceSessionControls } from "./VoiceSessionControls.tsx";
 import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { useForumBridge } from "../forums/queries.ts";
 import { useOutbox } from "../messages/queries.ts";
 import { ForwardHost } from "./ForwardDialog.tsx";
 import { ReportHost } from "../reports/ReportDialog.tsx";
@@ -101,6 +102,7 @@ function AuthenticatedRealtime() {
   useOperatorInboxBridge();
   useReactionNoticeBridge();
   useReportBridge();
+  useForumBridge();
   return null;
 }
 

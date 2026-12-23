@@ -137,6 +137,44 @@
       "actions": [{ "link": "allgemein" }, { "wait": 1500 }]
     },
     {
+      "name": "forum-list",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "before": "posts-unread lena",
+      "actions": [{ "link": "/^hilfe/" }, { "wait": 1000 }]
+    },
+    {
+      "name": "forum-post",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "before": "posts-unread lena",
+      "actions": [
+        { "link": "/^hilfe/" },
+        { "wait": 1000 },
+        { "link": "/^Mein Mikrofon knackt/" },
+        { "wait": 1500 }
+      ]
+    },
+    {
+      "name": "forum-new-post",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [
+        { "link": "/^hilfe/" },
+        { "wait": 1000 },
+        { "click": "Neuer Beitrag" },
+        { "wait": 500 }
+      ]
+    },
+    {
+      "name": "forum-list-en",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "locale": "en",
+      "before": "posts-unread lena",
+      "actions": [{ "link": "/^hilfe/" }, { "wait": 1000 }]
+    },
+    {
       "name": "dm-list",
       "path": "/d",
       "user": "lena"

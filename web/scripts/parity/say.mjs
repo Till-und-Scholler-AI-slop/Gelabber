@@ -22,6 +22,8 @@
 //                                                  user's rail; reset.mjs undoes it)
 //   node scripts/parity/say.mjs event <user> <server-key> <user,…> <title>   (an event in Sofa in
 //                                                  eight days, with who is going; reset.mjs undoes it)
+//   node scripts/parity/say.mjs posts-unread <user>   (the replies after the user's own in the
+//                                                  forum's posts; reset.mjs undoes it)
 // <channel-key> is "dm" or a channel name of fixture.json; "{lena}" (any
 // user key) in the text becomes that user's mention token, and ":party:" (any
 // of Wohnzimmer's own emoji) its emoji token.
@@ -37,10 +39,15 @@ const [command, who, target, ...words] = process.argv.slice(2);
 // Sign-in with Google, written straight into the database: the parity stack
 // has a client id but never talks to Google.
 if (command === "oidc-pending" || command === "oidc-link") {
-  const psql = (process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
+  const psql = (
+    process.env.GELABBER_PARITY_PSQL ??
+    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
+  ).split(" ");
   const run = (sql) =>
-    execFileSync(psql[0], psql.slice(1), { input: sql, stdio: ["pipe", "inherit", "inherit"] });
+    execFileSync(psql[0], psql.slice(1), {
+      input: sql,
+      stdio: ["pipe", "inherit", "inherit"],
+    });
   if (command === "oidc-pending") {
     // A new person's verified answer waiting for its name (/sign-in/name#token=…).
     const token = "0123456789abcdef".repeat(4);
@@ -57,7 +64,8 @@ values (${hash}, 'google', 'parity-neu', 'neu@example.test', true, 'Nora Neu',
     const linked = fixture.users[who];
     if (!linked || (target !== undefined && target !== "nopassword"))
       throw new Error("usage: say.mjs oidc-link <user> [nopassword]");
-    if (!/^[0-9a-f-]{36}$/.test(linked.id)) throw new Error(`not a uuid: ${linked.id}`);
+    if (!/^[0-9a-f-]{36}$/.test(linked.id))
+      throw new Error(`not a uuid: ${linked.id}`);
     run(`
 insert into user_identities (provider, subject, user_id, email)
 values ('google', 'parity-${who}', '${linked.id}', '${linked.email}')
@@ -86,10 +94,14 @@ when (new.user_id = '${linked.id}') execute function parity_drop_password();
 // the row offers a new one and names no time of day.
 if (command === "export") {
   const owner = fixture.users[who];
-  if (!owner || target !== "ready" || words.length) throw new Error("usage: say.mjs export <user> ready");
-  if (!/^[0-9a-f-]{36}$/.test(owner.id)) throw new Error(`not a uuid: ${owner.id}`);
-  const psql = (process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
+  if (!owner || target !== "ready" || words.length)
+    throw new Error("usage: say.mjs export <user> ready");
+  if (!/^[0-9a-f-]{36}$/.test(owner.id))
+    throw new Error(`not a uuid: ${owner.id}`);
+  const psql = (
+    process.env.GELABBER_PARITY_PSQL ??
+    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
+  ).split(" ");
   execFileSync(psql[0], psql.slice(1), {
     input: `
 delete from account_exports where user_id = '${owner.id}';
@@ -108,7 +120,12 @@ values ('${owner.id}', 'ready', now() - interval '2 days', 1, now() - interval '
 if (command === "friends") {
   const one = fixture.users[who];
   const others = (target ?? "").split(",").map((name) => fixture.users[name]);
-  if (!one || others.length === 0 || others.some((other) => !other) || words.length)
+  if (
+    !one ||
+    others.length === 0 ||
+    others.some((other) => !other) ||
+    words.length
+  )
     throw new Error("usage: say.mjs friends <user> <user,…>");
   const rows = others.map((other) => {
     const [low, high] = [one.id, other.id].sort();
@@ -116,8 +133,10 @@ if (command === "friends") {
       if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error(`not a uuid: ${id}`);
     return `('${low}', '${high}', '2026-11-01 12:00:00+00')`;
   });
-  const psql = (process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
+  const psql = (
+    process.env.GELABBER_PARITY_PSQL ??
+    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
+  ).split(" ");
   execFileSync(psql[0], psql.slice(1), {
     input: `insert into friendships (user_low, user_high, created_at) values ${rows.join(", ")}
 on conflict do nothing;`,
@@ -130,15 +149,49 @@ on conflict do nothing;`,
 // for the operator lena, the operator badge is on.
 if (command === "badges") {
   const owner = fixture.users[who];
-  if (!owner || target !== undefined) throw new Error("usage: say.mjs badges <user>");
-  if (!/^[0-9a-f-]{36}$/.test(owner.id)) throw new Error(`not a uuid: ${owner.id}`);
-  const psql = (process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
+  if (!owner || target !== undefined)
+    throw new Error("usage: say.mjs badges <user>");
+  if (!/^[0-9a-f-]{36}$/.test(owner.id))
+    throw new Error(`not a uuid: ${owner.id}`);
+  const psql = (
+    process.env.GELABBER_PARITY_PSQL ??
+    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
+  ).split(" ");
   execFileSync(psql[0], psql.slice(1), {
     input: `
 update users set created_at = '2020-03-04 12:00:00+00' where id = '${owner.id}';
 insert into operator_preferences (user_id, profile_badge) values ('${owner.id}', true)
 on conflict (user_id) do update set profile_badge = true;
+`,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+  process.exit(0);
+}
+
+// Unread replies in the forum: the read position goes back to the user's own
+// newest message.
+if (command === "posts-unread") {
+  const reader = fixture.users[who];
+  if (!reader || target !== undefined)
+    throw new Error("usage: say.mjs posts-unread <user>");
+  const quoted = (id) => {
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error(`not a uuid: ${id}`);
+    return `'${id}'`;
+  };
+  const posts = Object.values(fixture.servers.evening.posts)
+    .map(quoted)
+    .join(", ");
+  const psql = (
+    process.env.GELABBER_PARITY_PSQL ??
+    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
+  ).split(" ");
+  execFileSync(psql[0], psql.slice(1), {
+    input: `
+update channel_read_state r set message_id = m.id, message_at = m.created_at, created_order = m.created_order
+from (select distinct on (channel_id) channel_id, id, created_at, created_order from messages
+      where author_id = ${quoted(reader.id)} and channel_id in (${posts})
+      order by channel_id, created_order desc) m
+where r.user_id = ${quoted(reader.id)} and r.channel_id = m.channel_id;
 `,
     stdio: ["pipe", "inherit", "inherit"],
   });
@@ -165,9 +218,11 @@ const cookies = new Map();
 let csrf = null;
 async function call(method, path, body) {
   const headers = { Accept: "application/json" };
-  if (cookies.size) headers.Cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+  if (cookies.size)
+    headers.Cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join("; ");
   const raw = body instanceof Uint8Array;
-  if (body !== undefined) headers["Content-Type"] = raw ? "image/png" : "application/json";
+  if (body !== undefined)
+    headers["Content-Type"] = raw ? "image/png" : "application/json";
   if (method !== "GET" && csrf) headers["X-CSRF-Token"] = csrf;
   const res = await fetch(`${fixture.base}/api${path}`, {
     method,
@@ -194,7 +249,8 @@ async function signIn({ email }) {
 await signIn(user);
 
 if (command === "post") {
-  const channel = target === "dm" ? fixture.dm : fixture.servers.home.channels[target];
+  const channel =
+    target === "dm" ? fixture.dm : fixture.servers.home.channels[target];
   if (!channel) throw new Error(`unknown channel ${target}`);
   // A leading "image=<file>" attaches web/public/images/living-room/<file>,
   // "file=<file>" the text file scripts/parity/files/<file>, and "spoiler="
@@ -252,21 +308,33 @@ if (command === "post") {
     if (!put.ok) throw new Error(`upload → ${put.status} ${await put.text()}`);
     attachment_ids.push(presigned.id);
   }
-  const content = text.replace(/\{(\w+)\}/g, (_, key) => `<@${fixture.users[key].id}>`);
+  const content = text.replace(
+    /\{(\w+)\}/g,
+    (_, key) => `<@${fixture.users[key].id}>`,
+  );
   const message = await call("POST", `/channels/${channel}/messages`, {
     content,
     ...(attachment_ids.length ? { attachment_ids } : {}),
     ...(spoiler ? { attachment_spoilers: { [attachment_ids[0]]: true } } : {}),
   });
   if (reaction)
-    await call("PUT", `/messages/${message.id}/reactions/${encodeURIComponent(reaction)}`);
+    await call(
+      "PUT",
+      `/messages/${message.id}/reactions/${encodeURIComponent(reaction)}`,
+    );
   if (ghost) {
-    await call("PUT", `/messages/${message.id}/reactions/${encodeURIComponent(ghost)}`);
+    await call(
+      "PUT",
+      `/messages/${message.id}/reactions/${encodeURIComponent(ghost)}`,
+    );
     // Time for the open clients to show the reaction first.
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    if (!/^[0-9a-f-]{36}$/.test(message.id)) throw new Error(`not a uuid: ${message.id}`);
-    const psql = (process.env.GELABBER_PARITY_PSQL ??
-      "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
+    if (!/^[0-9a-f-]{36}$/.test(message.id))
+      throw new Error(`not a uuid: ${message.id}`);
+    const psql = (
+      process.env.GELABBER_PARITY_PSQL ??
+      "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
+    ).split(" ");
     execFileSync(psql[0], psql.slice(1), {
       input: `delete from messages where id = '${message.id}';`,
       stdio: ["pipe", "inherit", "inherit"],
@@ -293,7 +361,11 @@ if (command === "post") {
   if (!server) throw new Error(`unknown server ${target}`);
   const [name] = words;
   const picture = await readFile(join(here, "files", `${name}.png`));
-  await call("POST", `/servers/${server}/emoji?name=${name}`, new Uint8Array(picture));
+  await call(
+    "POST",
+    `/servers/${server}/emoji?name=${name}`,
+    new Uint8Array(picture),
+  );
 } else if (command === "theme") {
   // A built-in id, or a whole custom theme (theme/model.ts ThemeDefinition)
   // that becomes the active one.
@@ -301,7 +373,10 @@ if (command === "post") {
   const spec = [target, ...words].join(" ");
   if (spec.startsWith("{")) {
     const theme = JSON.parse(spec);
-    doc.customThemes = [...doc.customThemes.filter((t) => t.id !== theme.id), theme];
+    doc.customThemes = [
+      ...doc.customThemes.filter((t) => t.id !== theme.id),
+      theme,
+    ];
     doc.active = theme.id;
   } else {
     doc.active = spec;
@@ -324,12 +399,19 @@ if (command === "post") {
   const server = fixture.servers[target];
   const [names, ...title] = words;
   const going = (names ?? "").split(",").map((name) => fixture.users[name]);
-  if (!server?.channels?.Sofa || going.some((person) => !person) || !title.length)
-    throw new Error("usage: say.mjs event <user> <server-key> <user,…> <title>");
+  if (
+    !server?.channels?.Sofa ||
+    going.some((person) => !person) ||
+    !title.length
+  )
+    throw new Error(
+      "usage: say.mjs event <user> <server-key> <user,…> <title>",
+    );
   const day = new Date(Date.now() + 8 * 86_400_000).toISOString().slice(0, 10);
   const event = await call("POST", `/servers/${server.id}/events`, {
     title: title.join(" "),
-    description: "Wir schauen den Film zusammen, danach stimmen wir über den nächsten ab.",
+    description:
+      "Wir schauen den Film zusammen, danach stimmen wir über den nächsten ab.",
     channel_id: server.channels.Sofa,
     starts_at: `${day}T18:00:00Z`,
     ends_at: `${day}T20:30:00Z`,
@@ -341,10 +423,15 @@ if (command === "post") {
 } else if (command === "unmute") {
   // Back to inheriting: no level of its own, not muted.
   const server = fixture.servers[target]?.id;
-  const channel = target === "dm" ? fixture.dm : fixture.servers.home.channels[target];
-  if (!server && !channel) throw new Error(`unknown channel or server ${target}`);
+  const channel =
+    target === "dm" ? fixture.dm : fixture.servers.home.channels[target];
+  if (!server && !channel)
+    throw new Error(`unknown channel or server ${target}`);
   const scope = server ? `/servers/${server}` : `/channels/${channel}`;
-  await call("PUT", `${scope}/notification-settings`, { level: null, muted: false });
+  await call("PUT", `${scope}/notification-settings`, {
+    level: null,
+    muted: false,
+  });
 } else {
   // A ghost (post ghost=…) is gone already.
   try {

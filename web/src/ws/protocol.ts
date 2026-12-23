@@ -193,6 +193,17 @@ export type PinFrame = {
   on: boolean;
 };
 
+/** Post `p` of forum `c` is new or changed, or with `x` was deleted
+ * (GEL-272). To the subscribers of the forum and of the post; it is not
+ * replayed after a gap. */
+export type PostFrame = {
+  op: "po";
+  s: string;
+  c: string;
+  p: string;
+  x?: true;
+};
+
 /** Frames for every socket of the account, whatever it subscribed to. */
 export type AccountFrame =
   | {
@@ -404,6 +415,20 @@ export type AccountFrame =
       c: string;
       to?: string;
       r?: string;
+    }
+  | {
+      /** The forum posts the account follows changed (GEL-272): fetch the
+       * unread rows again. */
+      op: "fp";
+    }
+  | {
+      /** Message `d` mentions the account in post `t` of forum `c`, which it
+       * may not follow (GEL-272). Checked where it is applied. */
+      op: "mp";
+      s: string;
+      c: string;
+      t: string;
+      d: unknown;
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */
@@ -442,6 +467,7 @@ export type ServerFrame =
   | PresenceFrame
   | TypingFrame
   | PinFrame
+  | PostFrame
   | VoiceStatusFrame
   | LivePreviewFrame
   | AccountFrame;
@@ -509,7 +535,10 @@ export function decode(raw: string): ServerFrame | null {
     op === "cs" ||
     op === "ev" ||
     op === "vm" ||
-    op === "vr"
+    op === "vr" ||
+    op === "po" ||
+    op === "fp" ||
+    op === "mp"
   ) {
     if (op === "p") return presenceFrame(value as PresenceFrame);
     return value as ServerFrame;

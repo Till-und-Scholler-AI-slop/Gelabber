@@ -14,7 +14,9 @@ const NOTICE = {
 const known = (kind: string): kind is keyof typeof NOTICE =>
   Object.hasOwn(NOTICE, kind);
 
-export function notifyDroppedMentions(message: Message): void {
+export function notifyDroppedMentions(
+  message: Pick<Message, "dropped_mentions">,
+): void {
   const notices = (message.dropped_mentions ?? [])
     .filter(known)
     .map((kind) => translate(chat, NOTICE[kind]));

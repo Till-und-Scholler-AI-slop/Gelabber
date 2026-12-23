@@ -72,7 +72,7 @@ export function slugifyChannelName(raw: string): string {
 
 /** A channel's name as the server stores what was typed. */
 export const storedName = (raw: string, kind: ChannelKind): string =>
-  kind === "text" ? slugifyChannelName(raw) : raw.trim();
+  kind === "voice" ? raw.trim() : slugifyChannelName(raw);
 
 export function validateChannelName(
   raw: string,
@@ -80,7 +80,8 @@ export function validateChannelName(
 ): FieldCode | null {
   const base = validateName(raw);
   if (base) return base;
-  if (kind === "text" && slugifyChannelName(raw).length === 0) return "invalid";
+  if (kind !== "voice" && slugifyChannelName(raw).length === 0)
+    return "invalid";
   return null;
 }
 

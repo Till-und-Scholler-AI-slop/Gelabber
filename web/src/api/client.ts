@@ -140,6 +140,10 @@ export type ApiErrorCode =
   | "scheduled_full"
   /** The conversation pins as many messages as it may (GEL-116). */
   | "pins_full"
+  /** A closed forum post takes no new replies (GEL-272). */
+  | "post_closed"
+  /** The forum has as many tags as it may (GEL-272). */
+  | "forum_tags_full"
   /** As many saved messages as an account may have (GEL-120). */
   | "bookmarks_full"
   /** As many planned events as a server may have (GEL-280). */
@@ -624,6 +628,8 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "gif_favourites_full",
   "scheduled_full",
   "pins_full",
+  "post_closed",
+  "forum_tags_full",
   "bookmarks_full",
   "events_full",
   "accounts_full",
@@ -985,7 +991,11 @@ function rememberServerClock(response: Response): void {
 
 async function send(path: string, options: RequestOptions): Promise<Response> {
   const method = options.method ?? "GET";
-  const headers = new Headers({ Accept: "application/json" });
+  const headers = new Headers({
+    Accept: "application/json",
+    // Without it the server leaves forums out (GEL-272; remove in v0.33).
+    "X-Gelabber-Knows": "forums",
+  });
   // A Blob (avatar upload) goes out as is, typed by the browser.
   const raw = options.body instanceof Blob ? options.body : null;
   if (raw) {

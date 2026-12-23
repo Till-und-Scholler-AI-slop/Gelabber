@@ -28,14 +28,7 @@ import { useMediaSettings } from "../voice/settings.ts";
 import { callSheetKeys } from "../voice/shortcuts.ts";
 import { usePresenceStore } from "../ws/live.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
-import {
-  CheckCheckIcon,
-  ExternalIcon,
-  GearIcon,
-  HashIcon,
-  LinkIcon,
-  SpeakerIcon,
-} from "./Icons.tsx";
+import { CheckCheckIcon, ExternalIcon, GearIcon, LinkIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { Picker, type PickerOption } from "./Picker.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
@@ -58,6 +51,8 @@ import { notifyError } from "./toasts.ts";
 import "./shell.css";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { ChannelIcon } from "./ChannelIcon.tsx";
+import { useReadState } from "../messages/readState.ts";
 
 export function QuickSwitcher({
   open,
@@ -94,6 +89,7 @@ function SwitcherBody({
   const details = useServerDetails((servers ?? []).map((server) => server.id));
   const { data: dms } = useDms();
   const badges = useBadges();
+  const { data: reads } = useReadState();
   const everything = useMarkEverythingRead();
   const byUser = useLastChannel((s) => s.byUser);
   const recent = useRecentPlaces((s) => s.byUser[userId] ?? NO_RECENT_PLACES);
@@ -125,6 +121,7 @@ function SwitcherBody({
         viewer: userId,
         nicknames,
         people,
+        reads,
       }),
     [
       servers,
@@ -136,6 +133,7 @@ function SwitcherBody({
       userId,
       nicknames,
       people,
+      reads,
     ],
   );
   const persons = useMemo(
@@ -285,10 +283,17 @@ export function SwitchIcon({
         />
       </span>
     );
-  return entry.kind === "voice" ? (
-    <SpeakerIcon size={18} />
-  ) : (
-    <HashIcon size={18} />
+  return (
+    <ChannelIcon
+      kind={
+        entry.kind === "voice"
+          ? "voice"
+          : entry.kind === "forum" || entry.kind === "post"
+            ? "forum"
+            : "text"
+      }
+      size={18}
+    />
   );
 }
 

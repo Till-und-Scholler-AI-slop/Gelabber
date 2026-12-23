@@ -259,8 +259,8 @@ export function useNotificationActions(target: NotificationTarget) {
           : target.scope === "server"
             ? row.server_id === target.id
             : target.scope === "category"
-              ? inside.has(row.channel_id)
-              : row.channel_id === target.id),
+              ? inside.has(row.forum_id ?? row.channel_id)
+              : (target.forum ? row.forum_id : row.channel_id) === target.id),
     ),
     mutedAbove,
     unmuteAbove: () =>
@@ -329,7 +329,9 @@ export function useNotificationActions(target: NotificationTarget) {
             ? { server: target.id }
             : target.scope === "category"
               ? { category: target.id }
-              : { channel: target.id },
+              : target.forum
+                ? { forum: target.id }
+                : { channel: target.id },
       ),
     openSettings: () => openNotificationSettings(target),
   };
