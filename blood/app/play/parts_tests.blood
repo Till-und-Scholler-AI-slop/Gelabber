@@ -1,0 +1,95 @@
+/// The parts of `kit`, played on the page that shows them all.
+namespace app.play
+
+fn parts() -> Play { scene("parts", begin_wide()).0 }
+
+fn node(p: Play, name: str) -> view view.Node { p.app.screen.root.at(p.control(name)) ?? p.app.screen.root }
+
+test "a switch, a tick and a choice say what they are and change when pressed" {
+    let p = parts()
+    assert node(p, "Ton bei Nachrichten").kind is .Switch && node(p, "Ton bei Nachrichten").has(view.CHECKED)
+    p.press("Ton bei Nachrichten")
+    assert !node(p, "Ton bei Nachrichten").has(view.CHECKED)
+    assert node(p, "Alles auswählen").kind is .Check && node(p, "Alles auswählen").has(view.MIXED)
+    assert node(p, "Bernstein").has(view.CHECKED)
+    p.press("Moos")
+    assert node(p, "Moos").has(view.CHECKED) && !node(p, "Bernstein").has(view.CHECKED)
+}
+
+test "a menu opens without any state of its subject, and closes after what it did" {
+    let p = parts()
+    assert !p.has("Farbe")
+    p.press("Mehr")
+    assert node(p, "Mehr").has(view.EXPANDED)
+    // The menu of colours takes the place of the first one.
+    p.press("Farbe")
+    assert !p.has("Alles löschen")
+    p.press("Schiefer")
+    assert p.app.s.parts.colour == 2
+    assert p.app.screen.root.unnamed() == []
+    for k in p.app.screen.root.kids { assert !k.kind.is_layer() }
+}
+
+test "what cannot be undone is asked first, and only yes does it" {
+    let p = parts()
+    p.press("Löschen")
+    assert p.says("Das lässt sich nicht rückgängig machen.")
+    p.press("Abbrechen")
+    assert !p.says("Das lässt sich nicht rückgängig machen.") && p.app.s.parts.gone == 0
+    p.press("Mehr")
+    p.press("Alles löschen")
+    p.press("Löschen")
+    assert !p.says("Das lässt sich nicht rückgängig machen.") && p.app.s.parts.gone == 1
+}
+
+test "a long list of choices is searched by typing" {
+    let p = parts()
+    p.press("Land: Auswählen")
+    assert p.has("Belgien") && p.has("Schweiz")
+    p.type_into("Suchen", "schw")
+    assert !p.has("Belgien") && p.has("Schweden") && p.has("Schweiz")
+    p.type_into("Suchen", "xyz")
+    assert p.says("Keine Treffer")
+    p.type_into("Suchen", "ei")
+    p.press("Schweiz")
+    assert p.has("Land: Schweiz") && !p.has("Belgien")
+}
+
+test "a slider tells each step, and once more when the hand lets go" {
+    let p = parts()
+    p.at(p.control("Lautstärke"), .Input, "120")
+    assert node(p, "Lautstärke").range() == .Some((0, 200, 120, 5)) && node(p, "Lautstärke").text == "120 %"
+    assert p.app.s.parts.kept == 80
+    p.at(p.control("Lautstärke"), .Settle, "120")
+    assert p.app.s.parts.kept == 120
+}
+
+test "a password shows on request, and a field near its limit counts" {
+    let p = parts()
+    assert node(p, "Passwort").has(view.SECRET)
+    p.press("Passwort zeigen")
+    assert !node(p, "Passwort").has(view.SECRET)
+    p.press("Passwort verbergen")
+    assert node(p, "Passwort").has(view.SECRET)
+    p.type_into("Über dich", "kurz")
+    assert !p.says("/ 40")
+    p.type_into("Über dich", "Dieser Satz hat fast vierzig Zeichen.")
+    assert p.says("37 / 40")
+}
+
+test "a row is dragged beside another one, or moved with the keys" {
+    let p = parts()
+    let row = p.control("Bausteine 1")
+    p.at(p.control("Bausteine 3"), .Drop, "part:1 after")
+    assert p.app.s.parts.order == [2, 3, 1, 4]
+    p.at(row, .Nudge, "-1")
+    assert p.app.s.parts.order == [2, 1, 3, 4]
+    p.at(p.control("Bausteine 2"), .Nudge, "-1")
+    assert p.app.s.parts.order == [2, 1, 3, 4]
+}
+
+test "a control that is off says why, and can still be reached" {
+    let p = parts()
+    assert node(p, "Alle benachrichtigen").tip() == .Some(("Du brauchst das Recht dazu.", ""))
+    p.press_disabled("Alle benachrichtigen")
+}

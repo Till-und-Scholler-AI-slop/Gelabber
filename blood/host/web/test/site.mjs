@@ -1,7 +1,9 @@
 // Opens the built client in a real browser without a server or a port: every request is answered
 // from `.out`. Build first with `tools/web.sh demo`.
+import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
+import { after, before, describe, test } from 'node:test'
 import { chromium, firefox, webkit } from 'playwright-core'
 
 export const engines = { chromium, firefox, webkit }
@@ -27,7 +29,7 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
   await page.route('**/*', async route => {
     const { pathname } = new URL(route.request().url())
     if (pathname.startsWith('/api/files/')) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
-    const file = pathname === '/' ? 'web/index.html' : pathname === '/demo.html' || pathname === '/demo.js' ? null : pathname === '/demo.wasm' ? 'demo.wasm' : `web${pathname}`
+    const file = !extname(pathname) ? 'web/index.html' : pathname === '/demo.html' || pathname === '/demo.js' ? null : pathname === '/demo.wasm' ? 'demo.wasm' : `web${pathname}`
     try {
       const body = await readFile(file ? new URL(file, OUT) : new URL(`.${pathname}`, HERE))
       await route.fulfill({ body, headers: { 'content-type': TYPES[extname(pathname)] ?? 'text/html', 'content-security-policy': CSP } })
@@ -80,6 +82,22 @@ export async function scene(page, name, coarse = false) {
     if (kind === 'Menu') await page.locator('article', { hasText: s.on }).last().click({ button: 'right', position: { x: 200, y: 12 } })
   }
 }
+
+/** Runs `body` once per engine. Its `it` gives each test a page, and fails it with whatever the browser complains about. */
+export function everywhere(body) {
+  for (const name of process.env.BROWSERS?.split(',') ?? Object.keys(engines)) describe(name, { concurrency: name === 'webkit' ? 1 : 4 }, () => { // WebKit paints one page at a time
+    let browser
+    before(async () => { browser = await launch(name) })
+    after(() => browser.close())
+    body((title, options, run) => test(title, { timeout: 30_000 }, async () => {
+      const page = await open(browser, options)
+      try { await run(page); assert.deepEqual(page.problems, []) } finally { await page.context().close() }
+    }), name)
+  })
+}
+
+/** What has the focus, by its name. */
+export const focused = page => page.evaluate(() => { const e = document.activeElement; return e.getAttribute('aria-label') ?? (e.textContent.trim() || e.tagName) })
 
 /** The topmost control with this name. */
 export const control = (page, name) => page.locator('button,a,input,textarea').and(page.getByRole('button', { name, exact: true })

@@ -1,0 +1,20 @@
+namespace app.settings
+
+pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+    if key == "language" { language(c, mut b) } else { appearance(c, mut b) }
+}
+
+fn appearance(c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.settings.SCHEME), here: true, saved: c.is_done(SCHEME) }) { mut b =>
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.settings.SYSTEM) }, kit.Choice { label: c.t(lang.settings.DARK) }, kit.Choice { label: c.t(lang.settings.LIGHT) }]
+        let at: u64 = match c.dark { .None => 0, .Some(true) => 1, .Some(false) => 2 }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.settings.SCHEME), of: move of, at: .Some(at), shown: false }) { i => Msg.Scheme(i) }
+    }
+}
+
+fn language(c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.settings.TONGUE), here: true, saved: c.is_done(LANGUAGE) }) { mut b =>
+        let of: Vec<kit.Choice> = [kit.Choice { label: "Deutsch" }, kit.Choice { label: "English" }]
+        kit.radios(mut b, kit.Radios { label: c.t(lang.settings.TONGUE), of: move of, at: .Some(if c.language is .German { 0 } else { 1 }), shown: false }) { i => Msg.Language(if i == 0 { .German } else { .English }) }
+    }
+}

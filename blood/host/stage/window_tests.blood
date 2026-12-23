@@ -202,8 +202,8 @@ test "somebody who reads further up stays there, and a button leads back" {
     let name = t.in_sight("Nachricht ")[3].clone()
     let mira = t.s.play.fake.people[1].user.id
     let _ = t.s.play.fake.write(mira, t.s.play.app.s.core.room ?? model.Id<model.Room> { n: 0 }, "Neu von Mira")
-    t.tell(.Out)
-    t.tell(.Pages { n: 0 })
+    t.tell(.Out { id: t.s.list() })
+    t.tell(.Pages { id: t.s.list(), n: 0 })
     assert t.find("text", name) == before
     t.click("button", "Zu den neuesten Nachrichten")
     assert t.in_sight("Neu von Mira") == ["Neu von Mira"]

@@ -1,0 +1,35 @@
+/// The keyboard's shortcuts. Each subject says which it has now and what they do; the browser and the
+/// window ask, and the page that lists them reads the same table.
+namespace app.base
+
+pub struct Short<M> { key: Key, what: str, msg: M }
+
+/// With ⌘ on a Mac and Ctrl elsewhere.
+pub fn Core.combo(c: Core, key: str, shift: bool) -> Key { Key { key: key.clone(), meta: c.mac(), ctrl: !c.mac(), shift } }
+
+pub fn Core.mac(c: Core) -> bool { c.system == "mac" }
+
+/// Whether `pressed` is this shortcut. A letter alone is only one while nobody writes, and a key that is
+/// held down is pressed once.
+pub fn Key.hit(k: Key, pressed: Key) -> bool {
+    if pressed.repeat || k.key != pressed.key || k.ctrl != pressed.ctrl || k.meta != pressed.meta || k.alt != pressed.alt { return false }
+    if k.key.len() == 1 && !(k.ctrl || k.meta || k.alt) { return !pressed.typing }
+    k.shift == pressed.shift
+}
+
+/// The shortcut as people write it: "Strg+Umschalt+K", or "⇧⌘K" on a Mac.
+pub fn Core.key_name(c: Core, k: Key) -> str {
+    let de = c.language is .German
+    let last = match k.key {
+        "ArrowUp" => "↑", "ArrowDown" => "↓", "ArrowLeft" => "←", "ArrowRight" => "→"
+        "Enter" => if de { "Eingabe" } else { "Enter" }
+        "Delete" => if de { "Entf" } else { "Delete" }
+        "PageUp" => if de { "Bild ↑" } else { "Page up" }
+        "PageDown" => if de { "Bild ↓" } else { "Page down" }
+        "Escape" => "Esc"
+        " " => if de { "Leertaste" } else { "Space" }
+        _ => std.text.upper(k.key)
+    }
+    if c.mac() { return "${if k.ctrl { "⌃" } else { "" }}${if k.alt { "⌥" } else { "" }}${if k.shift { "⇧" } else { "" }}${if k.meta { "⌘" } else { "" }}$last" }
+    "${if k.ctrl { if de { "Strg+" } else { "Ctrl+" } } else { "" }}${if k.alt { "Alt+" } else { "" }}${if k.shift { if de { "Umschalt+" } else { "Shift+" } } else { "" }}${if k.meta { "Meta+" } else { "" }}$last"
+}

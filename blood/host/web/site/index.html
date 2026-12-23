@@ -9,8 +9,11 @@
 <link rel="stylesheet" href="/base.css">
 <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="modulepreload" href="/dom.js">
+<link rel="modulepreload" href="/hands.js">
 <link rel="preload" href="/app.wasm" as="fetch" crossorigin>
 <svg hidden><!--icons--></svg>
 <div id="app"></div>
+<div id="say" class="unseen" role="status"></div>
+<div id="say-now" class="unseen" aria-live="assertive"></div>
 <script type="module" src="/main.js"></script>
 </html>
