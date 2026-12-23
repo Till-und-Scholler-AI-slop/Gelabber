@@ -317,7 +317,9 @@ test "VOX-167 lost packets come back from the next one, a pause costs nothing, a
             let before = if e.hearing(2, .Voice) is .Some(h) { h.concealed } else { 0 }
             for k in 0u64..1_000 {
                 let now = o.n.to_i64() * 10 * SMS + 10 * SMS
-                if o.sender.take(tone(o.n, 0.3), true, media.wire.Track { seat: 2, slot: .Voice }, true, repeat, now)? is .Some(b) && k / 2 % 10 != 5 { e.receive(.Sound, b.clone(), now)? }
+                if o.sender.take(tone(o.n, 0.3), true, media.wire.Track { seat: 2, slot: .Voice }, true, repeat, now)? is .Some(b) {
+                    if k / 2 % 10 != 5 { e.receive(.Sound, b.clone(), now)? }
+                }
                 e.play(mut out, now)
                 o.n += 1
             }
@@ -335,5 +337,82 @@ test "VOX-167 lost packets come back from the next one, a pause costs nothing, a
         let silence = Vec.filled(2 * dsp.BLOCK, 0.0f32)
         for n in 0i64..100 { e.live_sound(silence, 12_000 * SMS + n * 10 * SMS)? }
         assert words(sounds(e.take())) == 50
+    }
+}
+
+/// Raw samples on a 16-bit scale.
+fn recorded(path: str) -> Vec<f32> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read(path)?
+    [std.f32.from_bits(std.bytes.load_u32_le(raw, i * 4)) / 32768.0 for i in 0..raw.len() / 4]
+}
+
+/// How loud a click every half second between the words comes out, with the filter that is chosen.
+fn Engine.clicks(mut e: Engine) -> f32 needs { opus.Native } fails { opus.Error } {
+    let rng = std.rand.seeded(5)
+    let worst: f32 = 0.0
+    for n in 0u64..300 {
+        let pcm: Vec<f32> = []
+        for i in 0u64..480 {
+            let loud: f64 = if n % 50 == 25 && i < 200 { 0.5 } else { 0.0002 }
+            pcm.push((loud * (2.0 * rng.unit() - 1.0)).to_f32())
+        }
+        e.mic(pcm, n.to_i64() * 10 * SMS)?
+        if n > 100 { worst = std.f32.max(worst, dsp.rms(e.mic.mono)) }
+    }
+    worst
+}
+
+@timeout(secs: 120)
+test "VOX-040 the strong filter keeps a voice and takes clicks away" {
+    provide { std.sys.Host, opus.Native } {
+        let left: Vec<f32> = []
+        for filter in [model.Voice.Filter.System, .Strong] {
+            let e = joined(model.Call.Rights {})?
+            defer e.close()
+            e.tune(model.Voice.Settings { filter, gate: .Always, even_out: false })
+            e.loaded(.Strong, .Some(std.sys.Fs.read("dsp/strong.weights")?), 0)
+            left.push(e.clicks()?)
+        }
+        // 34 dB below what they were.
+        assert left[0] > 0.1 && left[1] < left[0] / 50.0
+        let voice = recorded("dsp/fixtures/noisy.f32")?
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.tune(model.Voice.Settings { filter: .Strong, even_out: false })
+        e.loaded(.Strong, .Some(std.sys.Fs.read("dsp/strong.weights")?), 0)
+        assert e.cleaning().runs == .Some(.Strong) && e.cleaning().why is .None
+        let _ = e.take()
+        for n in 0..voice.len() / dsp.BLOCK { e.mic(voice.view_of()[n * dsp.BLOCK..(n + 1) * dsp.BLOCK], n.to_i64() * 10 * SMS)? }
+        assert words(sounds(e.take())) > 50
+    }
+}
+
+test "VOX-041 the standard filter runs while the strong one loads, is broken or too slow, and the person can try again" {
+    provide { std.sys.Host, opus.Native } {
+        let standard = std.sys.Fs.read("dsp/rnnoise.weights")?
+        let strong = std.sys.Fs.read("dsp/strong.weights")?
+        let e = Engine.open("ticket", 0)?
+        defer e.close()
+        e.tune(model.Voice.Settings { filter: .Strong })
+        e.on_time(100 * SMS)
+        assert e.take().count { d => d is .Load { .. } } == 2
+        e.loaded(.Standard, .Some(standard.clone()), 200 * SMS)
+        assert e.cleaning() == Cleaning { runs: .Some(.Standard), why: .Some(.Loading) }
+        e.loaded(.Strong, .None, 300 * SMS)
+        assert e.cleaning() == Cleaning { runs: .Some(.Standard), why: .Some(.NotLoaded) }
+        e.loaded(.Strong, .Some(standard.clone()), 400 * SMS)
+        assert e.cleaning() == Cleaning { runs: .Some(.Standard), why: .Some(.Damaged) }
+        e.loaded(.Strong, .Some(strong.clone()), 500 * SMS)
+        assert e.cleaning() == Cleaning { runs: .Some(.Strong) }
+        // A slow start and single slow blocks are no reason; more than half of the time over a second is.
+        for _ in 0u64..3 { e.took(90_000) }
+        for n in 0u64..100 { e.took(if n % 20 == 0 { 40_000 } else { 2_000 }) }
+        assert e.cleaning() == Cleaning { runs: .Some(.Strong) }
+        let _ = e.take()
+        for _ in 0u64..100 { e.took(5_100) }
+        assert told(e.take()) == [.Cleaning(Cleaning { runs: .Some(.Standard), why: .Some(.Slow) })]
+        e.retry_filter()
+        e.took(1_000)
+        assert e.cleaning() == Cleaning { runs: .Some(.Strong) }
     }
 }

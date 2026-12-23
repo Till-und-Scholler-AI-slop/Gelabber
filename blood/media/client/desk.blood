@@ -229,7 +229,9 @@ priv fn Desk.move_sound(mut d: Desk, mut e: call.Engine, now_us: i64) needs { me
             .Ok(n) => {
                 // Fewer than a block only when nothing is left: hosts hand over whole blocks.
                 if n < dsp.BLOCK { break }
+                let began = media.host.Devices.clock_us()
                 e.mic(d.mic, now_us)?
+                e.took(media.host.Devices.clock_us() - began)
             }
             .Err(t) => {
                 d.lost_sound(t, now_us)

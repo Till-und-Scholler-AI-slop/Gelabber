@@ -23,7 +23,7 @@ pub struct Cleaning {
 priv fn Model.sum(m: Model) -> str {
     match m {
         .Standard => "47edcad7baeffb6442d9bfe8ea3b3ae728b50055c3abca1d69b4e31a806da27d"
-        .Strong => ""
+        .Strong => "a9026bc9699df40ffcacf579c51b47c13f7ac4a1403dc7a1706a2c3cf925fd7b"
     }
 }
 

@@ -125,6 +125,10 @@ linear struct Mic {
     gate: dsp.Gate
     filter: Option<dsp.NoiseModel>
     standard: Shelf
+    strong: Option<dsp.StrongModel>
+    strong_shelf: Shelf
+    cleaner: dsp.Strong
+    pace: Pace
     denoiser: dsp.Denoiser
     evener: dsp.Evener
     speaking: dsp.Speaking
@@ -141,7 +145,7 @@ linear struct Mic {
 
 fn Mic.open() -> Mic needs { opus.Native } fails { opus.Error } {
     Mic {
-        sender: Sender.open(Sort {}, VOICE_BITS)?, sort: Sort {}, gate: dsp.Gate.new(.Automatic), filter: .None, standard: Shelf {}, denoiser: dsp.Denoiser.new(), evener: dsp.Evener.new()
+        sender: Sender.open(Sort {}, VOICE_BITS)?, sort: Sort {}, gate: dsp.Gate.new(.Automatic), filter: .None, standard: Shelf {}, strong: .None, strong_shelf: Shelf {}, cleaner: dsp.Strong.new(), pace: Pace {}, denoiser: dsp.Denoiser.new(), evener: dsp.Evener.new()
         speaking: dsp.Speaking.new(), loud: false, level: 0.0, settings: model.Voice.Settings {}, most: VOICE_BITS, held: false, open_until: 0, mono: Vec.filled(dsp.BLOCK, 0.0)
     }
 }
@@ -189,7 +193,12 @@ fn Mic.take(mut m: Mic, pcm: [f32], open: bool, track: media.wire.Track, repeat:
         for i in 0..dsp.BLOCK { m.mono[i] = (pcm[2 * i] + pcm[2 * i + 1]) * 0.5 }
     }
     let voice: Option<f32> = .None
-    if m.settings.filter is .Standard && m.filter is .Some(f) { voice = .Some(m.denoiser.process(f, mut m.mono)) }
+    match m.runs() {
+        .None => ()
+        .Some(.Standard) => if m.filter is .Some(f) { voice = .Some(m.denoiser.process(f, mut m.mono)) }
+        // It says how far a voice is above the noise; where that is nothing, there is none.
+        .Some(.Strong) => if m.strong is .Some(f) { voice = .Some(if m.cleaner.process(f, mut m.mono) > 0.0 { 1.0 } else { 0.0 }) }
+    }
     let audible = m.gate.process(mut m.mono, voice)
     let word = audible && (if voice is .Some(p) { p > 0.5 } else { dsp.rms(m.mono) > 0.003 })
     m.evener.process(mut m.mono, m.settings.even_out, word, m.settings.microphone.to_f32() / 100.0)
@@ -198,26 +207,45 @@ fn Mic.take(mut m: Mic, pcm: [f32], open: bool, track: media.wire.Track, repeat:
     m.sender.take(m.mono, audible && may, track, m.loud, repeat, now_us)?
 }
 
+/// The filter for the next block. The standard one stands in for the strong one as long as it has to.
+priv fn Mic.runs(m: Mic) -> Option<Model> {
+    if m.settings.filter is .System | .Original { return .None }
+    if m.settings.filter is .Strong && m.strong.is_some() && !m.pace.slow { return .Some(.Strong) }
+    if m.filter.is_some() { .Some(.Standard) } else { .None }
+}
+
 /// The models that the chosen filter needs and nobody fetched yet.
 fn Mic.wants(mut m: Mic, now_us: i64) -> Vec<Model> {
     let all: Vec<Model> = []
-    // The strong filter needs the standard one for the time in which it does not run.
     if m.settings.filter is .Standard | .Strong && m.standard.look(now_us) { all.push(.Standard) }
+    if m.settings.filter is .Strong && m.strong_shelf.look(now_us) { all.push(.Strong) }
     all
 }
 
 /// A model that the host fetched, or `.None` when it could not.
-fn Mic.loaded(mut m: Mic, model: Model, bytes: Option<Vec<u8>>, now_us: i64) {
-    let .Some(b) = bytes else {
-        m.standard.missing(now_us)
-        return
+fn Mic.loaded(mut m: Mic, model: Model, move bytes: Option<Vec<u8>>, now_us: i64) {
+    match move bytes {
+        .None => if model is .Strong { m.strong_shelf.missing(now_us) } else { m.standard.missing(now_us) }
+        .Some(b) => if model is .Strong {
+            if m.strong_shelf.take(model, b) { m.strong = (try dsp.StrongModel.parse(move b)).ok() }
+        } else if m.standard.take(model, b) { m.filter = (try dsp.NoiseModel.parse(b)).ok() }
     }
-    if model is .Standard && m.standard.take(.Standard, b) { m.filter = (try dsp.NoiseModel.parse(b)).ok() }
 }
 
-fn Mic.again(mut m: Mic) { m.standard.again() }
+/// How long the work on a block took. Only the strong filter can be too much for a device.
+fn Mic.took(mut m: Mic, us: u64) { if m.runs() == .Some(.Strong) { m.pace.took(us) } }
+
+fn Mic.again(mut m: Mic) {
+    m.standard.again()
+    m.strong_shelf.again()
+    m.pace = Pace {}
+}
 
 fn Mic.cleaning(m: Mic) -> Cleaning {
-    if m.settings.filter is .System | .Original { return Cleaning {} }
-    Cleaning { runs: if m.filter.is_some() { .Some(.Standard) } else { .None }, why: m.standard.why() }
+    let why: Option<Without> = match m.settings.filter {
+        .System | .Original => .None
+        .Standard => m.standard.why()
+        .Strong => if m.pace.slow { .Some(.Slow) } else { m.strong_shelf.why() }
+    }
+    Cleaning { runs: m.runs(), why }
 }

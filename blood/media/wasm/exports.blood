@@ -66,9 +66,11 @@ pub fn receive(h: u64, lane: u32, object: [u8], now: f64) -> u32 {
     waiting(h, move b)
 }
 
+/// `took` is how many microseconds the block before this one needed.
 @export("call_microphone")
-pub fn microphone(h: u64, pcm: [f32], now: f64) -> u32 {
+pub fn microphone(h: u64, pcm: [f32], now: f64, took: f64) -> u32 {
     let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
+    b.took(std.f64.max(took, 0.0).to_u64())
     provide { opus.Native } { let _ = try b.microphone(pcm, now.to_i64()) }
     waiting(h, move b)
 }

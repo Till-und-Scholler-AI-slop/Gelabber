@@ -128,6 +128,9 @@ pub fn Bridge.microphone(mut b: Bridge, pcm: [f32], now_us: i64) needs { opus.Na
     b.collect()
 }
 
+/// How long the last block of the microphone took.
+pub fn Bridge.took(mut b: Bridge, us: u64) { b.engine.took(us) }
+
 pub fn Bridge.live_sound(mut b: Bridge, pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } {
     if pcm.len() != 2 * dsp.BLOCK { return }
     b.engine.live_sound(pcm, now_us)?

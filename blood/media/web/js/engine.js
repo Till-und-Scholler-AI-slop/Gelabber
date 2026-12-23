@@ -78,7 +78,12 @@ export class Engine {
   up(lane) { return this.acts(this.wasm.call_up(this.call, LANES.indexOf(lane))); }
   down(lane) { return this.acts(this.wasm.call_down(this.call, LANES.indexOf(lane), now())); }
   receive(lane, object) { return this.acts(this.wasm.call_receive(this.call, LANES.indexOf(lane), this.bytes(object), object.length, now())); }
-  microphone(pcm) { return this.acts(this.wasm.call_microphone(this.call, this.samples(pcm), pcm.length, now())); }
+  microphone(pcm) {
+    const began = performance.now();
+    const length = this.wasm.call_microphone(this.call, this.samples(pcm), pcm.length, now(), this.took ?? 0);
+    this.took = (performance.now() - began) * 1000;
+    return this.acts(length);
+  }
   liveSound(pcm) { return this.acts(this.wasm.call_live_sound(this.call, this.samples(pcm), pcm.length, now())); }
   wantsPicture(slot) { return this.wasm.call_wants_picture(this.call, SLOTS.indexOf(slot), now()) !== 0; }
   picture(slot, codec, key, taken, data) {

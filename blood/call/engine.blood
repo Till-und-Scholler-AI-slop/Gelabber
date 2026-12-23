@@ -173,8 +173,15 @@ pub fn Engine.talk(mut e: Engine, down: bool, now_us: i64) { e.mic.talk(down, no
 pub fn Engine.voice_most(mut e: Engine, bits: u32) { e.mic.most = std.num.clamp(bits, 16_000, 510_000).to_i32() }
 
 /// The host fetched a model it was asked for with `Do.Load`, or could not.
-pub fn Engine.loaded(mut e: Engine, model: Model, bytes: Option<Vec<u8>>, now_us: i64) {
-    e.mic.loaded(model, bytes, now_us)
+pub fn Engine.loaded(mut e: Engine, model: Model, move bytes: Option<Vec<u8>>, now_us: i64) {
+    e.mic.loaded(model, move bytes, now_us)
+    e.say_cleaning()
+}
+
+/// How long the last 10 ms of the microphone kept this device busy. The strong filter gives way when
+/// that is too much for a second.
+pub fn Engine.took(mut e: Engine, us: u64) {
+    e.mic.took(us)
     e.say_cleaning()
 }
 
