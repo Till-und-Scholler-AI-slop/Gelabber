@@ -6,6 +6,10 @@ pub struct Settings {
     public: str = "http://localhost:8080"
     /// The folder of the uploads.
     files: str = "files"
+    /// The folder of the operator's own legal texts.
+    legal: str = "legal"
+    /// The files of the web client contain the demo of the first page.
+    demo: bool = false
     upload_most: u64 = 26_214_400
     /// A sign-in ends after this long without use.
     idle_ms: i64 = 1_209_600_000
@@ -59,6 +63,8 @@ pub struct World {
     priv setup: Map<model.Setting, str>
     /// Requests come through a proxy that does not say from whom.
     proxy_silent: bool
+    /// The operator's legal texts by the name of their file.
+    legal: Map<str, str>
     priv notes: Vec<str>
     priv sessions: Vec<Session>
     priv texts: Tail<str>
@@ -84,7 +90,7 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), meters: Meters.new(), setup: Map.new(), proxy_silent: false, notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), meters: Meters.new(), setup: Map.new(), proxy_silent: false, legal: Map.new(), notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
         limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?

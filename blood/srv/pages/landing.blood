@@ -1,0 +1,97 @@
+/// What a visitor without an account sees first: what the app does, a client to try, and how to get it.
+namespace srv.pages
+
+/// The demo is a page of its own in a frame.
+const LANDING_POLICY: str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+const SOURCE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber"
+const GUIDE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/blob/experimental/blood-rewrite/blood/docs/HOSTING.md"
+
+fn source(w: srv.live.World) -> str { chosen(w, .SourceLink, SOURCE) }
+fn chosen(w: srv.live.World, s: model.Setting, usual: str) -> str { if w.line(s).is_empty() { usual.clone() } else { w.line(s) } }
+
+fn landing(w: srv.live.World, l: model.Language, agent: str) -> srv.live.Page {
+    let guide = chosen(w, .GuideLink, GUIDE)
+    let body = "<a class=\"skip\" href=\"#main\">${t(lang.landing.SKIP, l)}</a>\n${landing_bar(l)}<main id=\"main\">\n${opening(w, l, agent)}${trying(l)}${compare(l)}${open_source(w, l)}${hosting(w, l, guide)}${notes(l)}</main>\n${landing_foot(w, l, guide)}"
+    let f = Frame { place: .Landing, title: lang.public.META_LANDING_TITLE.to(l), about: lang.public.META_LANDING_DESCRIPTION.to(l), body, script: true }
+    srv.live.Page { policy: LANDING_POLICY, ..f.page(w, l) }
+}
+
+fn t(text: lang.Text, l: model.Language) -> str { plain(text.to(l)) }
+
+fn landing_bar(l: model.Language) -> str {
+    "<header class=\"top\"><div class=\"wide bar\">${brand()}<nav aria-label=\"${t(lang.landing.NAV_LABEL, l)}\"><a class=\"far\" href=\"#try\">${t(lang.landing.NAV_FEATURES, l)}</a><a class=\"far\" href=\"#host\">${t(lang.landing.NAV_HOST, l)}</a>${to_other_language(.Landing, l)}<button type=\"button\" class=\"scheme needs-script\" aria-label=\"${t(lang.landing.NAV_SCHEME, l)}\"><svg viewBox=\"0 0 20 20\" width=\"20\" height=\"20\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M10 2a8 8 0 1 0 0 16V2Z\"/><circle cx=\"10\" cy=\"10\" r=\"7.25\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.500\"/></svg></button><a href=\"/login\">${t(lang.landing.NAV_SIGN_IN, l)}</a></nav></div></header>\n"
+}
+
+/// The visitor's system, as far as there is a program for it.
+fn download_text(agent: str) -> lang.Text {
+    if agent.contains("Android") || agent.contains("iPhone") { return lang.landing.HERO_DOWNLOAD }
+    if agent.contains("Windows") { lang.landing.HERO_DOWNLOAD_WINDOWS } else if agent.contains("Linux") { lang.landing.HERO_DOWNLOAD_LINUX } else { lang.landing.HERO_DOWNLOAD }
+}
+
+fn opening(w: srv.live.World, l: model.Language, agent: str) -> str {
+    let out = "<section class=\"wide opening\">\n<h1>${t(lang.landing.HERO_TITLE, l)}</h1>\n<p class=\"lead\">${t(lang.landing.HERO_LEAD, l)}</p>\n"
+    out.push("<p class=\"choices\"><a class=\"button\" href=\"${plain(source(w))}/releases\">${t(download_text(agent), l)}</a> <a class=\"button quiet\" href=\"/register\">${t(lang.landing.HERO_BROWSER, l)}</a></p>\n")
+    if w.settings.demo {
+        out.push("<figure class=\"demo needs-script\"><iframe src=\"/demo/index.html?language=${code(l)}\" title=\"${t(lang.landing.DEMO_LABEL, l)}\" loading=\"lazy\"></iframe><figcaption>${t(lang.landing.DEMO_HINT, l)}</figcaption></figure>\n")
+    }
+    "$out</section>\n"
+}
+
+struct Row { what: lang.Text, us: lang.Text, them: lang.Text, note: u64 = 0 }
+
+fn mark(note: u64) -> str { if note == 0 { "" } else { "<sup><a href=\"#note-$note\">$note</a></sup>" } }
+
+fn compare(l: model.Language) -> str {
+    let rows = [
+        Row { what: lang.landing.COMPARE_STREAM, us: lang.landing.COMPARE_STREAM_US, them: lang.landing.COMPARE_STREAM_THEM, note: 1 }
+        Row { what: lang.landing.COMPARE_FILES, us: lang.landing.COMPARE_FILES_US, them: lang.landing.COMPARE_FILES_THEM, note: 2 }
+        Row { what: lang.landing.COMPARE_THEMES, us: lang.landing.COMPARE_THEMES_US, them: lang.landing.COMPARE_THEMES_THEM, note: 3 }
+        Row { what: lang.landing.COMPARE_CODE, us: lang.landing.COMPARE_CODE_US, them: lang.landing.COMPARE_CODE_THEM }
+        Row { what: lang.landing.COMPARE_HOST, us: lang.landing.COMPARE_HOST_US, them: lang.landing.COMPARE_HOST_THEM }
+        Row { what: lang.landing.COMPARE_PHONE, us: lang.landing.COMPARE_PHONE_US, them: lang.landing.COMPARE_PHONE_THEM }
+    ]
+    let out = "<section class=\"wide\" id=\"compare\">\n<h2>${t(lang.landing.COMPARE_TITLE, l)}</h2>\n<table class=\"compare\"><thead><tr><th scope=\"col\"><span class=\"unseen\">${t(lang.landing.COMPARE_WHAT, l)}</span></th><th scope=\"col\">${lang.APP}</th><th scope=\"col\">${t(lang.landing.COMPARE_DISCORD, l)}</th></tr></thead><tbody>\n"
+    for r in rows { out.push("<tr><th scope=\"row\">${t(r.what, l)}${mark(r.note)}</th><td>${t(r.us, l)}</td><td>${t(r.them, l)}</td></tr>\n") }
+    "$out</tbody></table>\n</section>\n"
+}
+
+fn open_source(w: srv.live.World, l: model.Language) -> str {
+    let out = "<section class=\"wide\">\n<h2>${t(lang.landing.OPEN_TITLE, l)}</h2>\n<dl class=\"facts\">"
+    for (name, body) in [
+        (lang.landing.OPEN_BLOOD, lang.landing.OPEN_BLOOD_BODY), (lang.landing.OPEN_NATIVE, lang.landing.OPEN_NATIVE_BODY), (lang.landing.OPEN_MEDIA, lang.landing.OPEN_MEDIA_BODY)
+        (lang.landing.OPEN_LICENCE, lang.landing.OPEN_LICENCE_BODY)
+    ] { out.push("<div><dt>${t(name, l)}</dt><dd>${t(body, l)}</dd></div>") }
+    "$out</dl>\n<p class=\"choices\"><a class=\"button quiet\" href=\"${plain(source(w))}\">${t(lang.landing.OPEN_LINK, l)}</a></p>\n</section>\n"
+}
+
+fn commands(w: srv.live.World) -> str { "git clone ${source(w)}\ncd Gelabber/blood/deploy && cp env.example .env\ndocker compose up -d" }
+
+fn hosting(w: srv.live.World, l: model.Language, guide: str) -> str {
+    let lines = plain(commands(w)).split("\n")
+    let shown = ""
+    for line in lines { shown.push("<span>$line</span>\n") }
+    "<section class=\"wide\" id=\"host\">\n<h2>${t(lang.landing.HOST_TITLE, l)}</h2>\n<p class=\"lead\">${t(lang.landing.HOST_BODY, l)}</p>\n<div class=\"terminal\"><button type=\"button\" class=\"button quiet copy needs-script\" data-done=\"${t(lang.landing.HOST_COPIED, l)}\">${t(lang.landing.HOST_COPY, l)}</button><pre><code>$shown</code></pre></div>\n<p class=\"choices\"><a class=\"button quiet\" href=\"${plain(guide)}\">${t(lang.landing.HOST_DOCS, l)}</a></p>\n</section>\n"
+}
+
+const STREAMING: str = "https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share"
+const FILES: str = "https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ"
+const THEMES: str = "https://support.discord.com/hc/en-us/articles/115000435108-What-are-Nitro-Nitro-Basic"
+
+fn notes(l: model.Language) -> str {
+    let out = "<section class=\"wide notes\" aria-label=\"${t(lang.landing.NOTE_LABEL, l)}\"><ol>"
+    let n: u64 = 0
+    for (text, to) in [(lang.landing.NOTE_STREAMING, STREAMING), (lang.landing.NOTE_FILES, FILES), (lang.landing.NOTE_THEMES, THEMES)] {
+        n += 1
+        out.push("<li id=\"note-$n\">${linked(text.to(l), to)}</li>")
+    }
+    "$out</ol><p>${t(lang.landing.NOTE_MARKS, l)}</p></section>\n"
+}
+
+fn landing_foot(w: srv.live.World, l: model.Language, guide: str) -> str {
+    let out = "<footer class=\"foot\"><div class=\"wide\"><p>${t(lang.landing.FOOTER_LICENCE, l)}</p><nav aria-label=\"${t(lang.landing.FOOTER_LABEL, l)}\">"
+    let entries: Vec<Entry> = [Entry { place: .Help(.Index), name: lang.public.HELP_INDEX }]
+    for e in legal_entries(w) { entries.push(e.clone()) }
+    for e in entries { out.push("<a href=\"${e.place.path(l)}\">${t(e.name, l)}</a>") }
+    "$out<a href=\"${plain(guide)}\">${t(lang.landing.HOST_DOCS, l)}</a></nav></div></footer>"
+}

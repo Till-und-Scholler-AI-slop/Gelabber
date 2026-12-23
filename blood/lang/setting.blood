@@ -9,6 +9,50 @@ pub fn setting(s: model.Setting) -> SettingText {
             name: Text { de: "Kontakt", en: "Contact" }
             about: Text { de: "Eine E-Mail-Adresse oder ein Link. Steht in offiziellen Nachrichten und dort, wo ein Konto oder Server gesperrt ist. Ohne Angabe verweist Gelabber auf das Impressum.", en: "An email address or a link. It appears in official messages and wherever an account or a server is blocked. Without it Gelabber points to the imprint." }
         }
+        .PublicPages => SettingText {
+            name: Text { de: "Öffentliche Seiten", en: "Public pages" }
+            about: Text { de: "Wer nicht angemeldet ist, sieht zuerst eine Seite über Gelabber. Dazu kommen Impressum, Datenschutz, Nutzungsbedingungen und das Feedback-Formular.", en: "Visitors who are not signed in first see a page about Gelabber. The imprint, privacy policy, terms and feedback form appear as well." }
+        }
+        .OperatorName => SettingText {
+            name: Text { de: "Name", en: "Name" }
+            about: Text { de: "Steht im Impressum. Das Impressum erscheint erst mit Name, Straße, Ort und E-Mail.", en: "Stands in the imprint. The imprint appears only with a name, street, town and email address." }
+        }
+        .OperatorStreet => SettingText {
+            name: Text { de: "Straße und Hausnummer", en: "Street and number" }
+            about: Text { de: "Steht im Impressum.", en: "Stands in the imprint." }
+        }
+        .OperatorCity => SettingText {
+            name: Text { de: "Postleitzahl und Ort", en: "Postcode and town" }
+            about: Text { de: "Steht im Impressum.", en: "Stands in the imprint." }
+        }
+        .OperatorEmail => SettingText {
+            name: Text { de: "E-Mail im Impressum", en: "Email in the imprint" }
+            about: Text { de: "Steht im Impressum.", en: "Stands in the imprint." }
+        }
+        .OperatorPhone => SettingText {
+            name: Text { de: "Telefon", en: "Phone" }
+            about: Text { de: "Steht im Impressum. Leer lassen, wenn dort keine Nummer stehen soll.", en: "Stands in the imprint. Leave it empty to show no number." }
+        }
+        .Responsible => SettingText {
+            name: Text { de: "Verantwortlich für den Inhalt", en: "Responsible for the content" }
+            about: Text { de: "Name und Anschrift. Leer: dieselben wie oben.", en: "Name and address. Empty: the same as above." }
+        }
+        .ReportEmail => SettingText {
+            name: Text { de: "E-Mail für Meldungen", en: "Email for reports" }
+            about: Text { de: "Dorthin melden Leute rechtswidrige Inhalte. Leer: die E-Mail im Impressum.", en: "Where people report unlawful content. Empty: the email address in the imprint." }
+        }
+        .SourceLink => SettingText {
+            name: Text { de: "Link zum Quellcode", en: "Link to the source code" }
+            about: Text { de: "Leer: das Repository von Gelabber.", en: "Empty: the repository of Gelabber." }
+        }
+        .GuideLink => SettingText {
+            name: Text { de: "Link zur Dokumentation", en: "Link to the documentation" }
+            about: Text { de: "Leer: die Anleitung von Gelabber.", en: "Empty: the guide of Gelabber." }
+        }
+        .StatusLink => SettingText {
+            name: Text { de: "Link zur Statusseite", en: "Link to the status page" }
+            about: Text { de: "Steht dort, wo der Server nicht antwortet.", en: "Shown where the server does not answer." }
+        }
         .ChangesPerMinute => SettingText {
             name: Text { de: "Änderungen pro Minute", en: "Changes per minute" }
             about: Text { de: "So viel kann ein Konto in einer Minute ändern, auf allen Geräten zusammen. Lesen zählt nicht.", en: "How much one account can change in a minute, on all its devices together. Reading does not count." }
@@ -27,6 +71,7 @@ pub fn setting(s: model.Setting) -> SettingText {
 pub fn setting_group(g: model.Setting.Group) -> Text {
     match g {
         .People => Text { de: "Kontakt", en: "Contact" }
+        .Pages => Text { de: "Öffentliche Seiten", en: "Public pages" }
         .Limits => Text { de: "Grenzen", en: "Limits" }
     }
 }

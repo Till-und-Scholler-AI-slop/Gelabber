@@ -27,6 +27,7 @@ priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs, std
             e.peers[i].mode = next_mode(e.peers[i])
         }
         .File(f) => file(mut e, i, f)
+        .Page(p) => text_page(mut e, i, p)
         // `srv.app` waits for jobs itself.
         .Later(_) => refuse(mut e, i, .Broken)
     }
@@ -55,7 +56,11 @@ priv fn page(mut e: Edge, i: u64, r: srv.live.Request) needs { std.sys.Fs, std.s
     // Whatever keeps its address asks each time and gets a short 304. The other addresses change with every release.
     field(mut e.peers[i].tx, "Cache-Control", if forever { "public, max-age=31536000, immutable" } else { "no-cache" })
     field(mut e.peers[i].tx, "Vary", "Accept-Encoding")
-    if e.web.all[at].mime.starts_with("text/html") { field(mut e.peers[i].tx, "Content-Security-Policy", e.policy) }
+    if e.web.all[at].mime.starts_with("text/html") {
+        field(mut e.peers[i].tx, "Content-Security-Policy", if r.path.starts_with("/demo/") { e.policy.replace("frame-ancestors 'none'", "frame-ancestors 'self'") } else { e.policy.clone() })
+    }
+    // Whoever has such a link may give it to everybody, but a search engine must not.
+    if r.path.starts_with("/invite/") || r.path.starts_with("/template/") { field(mut e.peers[i].tx, "X-Robots-Tag", "noindex") }
     if known { e.peers[i].tx.push_str("\r\n") } else {
         field(mut e.peers[i].tx, "Content-Type", e.web.all[at].mime)
         if packed { field(mut e.peers[i].tx, "Content-Encoding", "gzip") }
@@ -63,6 +68,25 @@ priv fn page(mut e: Edge, i: u64, r: srv.live.Request) needs { std.sys.Fs, std.s
         if !e.peers[i].head_only { e.peers[i].tx.push_bytes(if packed { e.web.all[at].packed } else { e.web.all[at].bytes }) }
     }
     e.peers[i].until = e.now.ms + IDLE_MS
+    e.peers[i].mode = next_mode(e.peers[i])
+}
+
+/// A page without the client. It is short, so it goes out as it is; a proxy in front may pack it.
+priv fn text_page(mut e: Edge, i: u64, p: srv.live.Page) needs { std.sys.Clock } {
+    let etag = "\"${std.enc.base64_str(std.crypto.sha256(p.body), .UrlNoPad)}\""
+    let known = p.status == 200 && e.peers[i].if_none_match == etag
+    start(mut e, i, if known { 304 } else { p.status })
+    if p.status == 200 { field(mut e.peers[i].tx, "ETag", etag) }
+    field(mut e.peers[i].tx, "Cache-Control", "no-cache")
+    field(mut e.peers[i].tx, "Vary", "Accept-Language, Cookie, User-Agent")
+    if !p.location.is_empty() { field(mut e.peers[i].tx, "Location", p.location) }
+    if !p.policy.is_empty() { field(mut e.peers[i].tx, "Content-Security-Policy", p.policy) }
+    if p.hidden { field(mut e.peers[i].tx, "X-Robots-Tag", "noindex") }
+    if known { e.peers[i].tx.push_str("\r\n") } else {
+        field(mut e.peers[i].tx, "Content-Type", p.mime)
+        finish(mut e, i, p.body.len())
+        if !e.peers[i].head_only { e.peers[i].tx.push_str(p.body) }
+    }
     e.peers[i].mode = next_mode(e.peers[i])
 }
 
@@ -123,6 +147,8 @@ priv fn start(mut e: Edge, i: u64, status: u16) needs { std.sys.Clock } {
     e.peers[i].tx.push_str("HTTP/1.1 $status \r\n")
     e.peers[i].tx.push_bytes(e.now.date)
     e.peers[i].tx.push_str(e.common)
+    // No other site may show us in a frame and have people click into it. Our first page shows the demo.
+    e.peers[i].tx.push_str(if e.peers[i].asked.path.starts_with("/demo/") { "X-Frame-Options: SAMEORIGIN\r\n" } else { "X-Frame-Options: DENY\r\n" })
     note_answer(mut e, i, status)
     if !e.peers[i].asked.id.is_empty() { field(mut e.peers[i].tx, "X-Request-Id", e.peers[i].asked.id) }
     if !e.peers[i].keep { e.peers[i].tx.push_str("Connection: close\r\n") }

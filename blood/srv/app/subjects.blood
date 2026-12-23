@@ -18,6 +18,7 @@ priv fn tables() -> Vec<store.Tables> {
 /// Once, before the first client.
 priv fn prepare(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     srv.files.sweep(w)?
+    srv.pages.load(mut w)
 }
 
 priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
@@ -61,4 +62,5 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.accounts.tick(mut w)?
     srv.files.tick(mut w)?
     srv.contact.tick(mut w)?
+    srv.pages.load(mut w)
 }

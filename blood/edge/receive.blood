@@ -225,7 +225,7 @@ priv fn request_of(rx: [u8], head: http.RequestHead) -> Incoming {
     }
     let method: srv.live.Method = match head.method { .Get | .Head => .Get, .Post => .Post, .Put => .Put, .Delete => .Delete, _ => .Other }
     Incoming {
-        request: srv.live.Request { method, path: http.path(rx, head), query: http.query_text(rx, head), token, kind: text_of(rx, head, "content-type"), length: head.content_length, agent: text_of(rx, head, "user-agent") }
+        request: srv.live.Request { method, path: http.path(rx, head), query: http.query_text(rx, head), token, kind: text_of(rx, head, "content-type"), length: head.content_length, agent: text_of(rx, head, "user-agent"), languages: text_of(rx, head, "accept-language") }
         host: text_of(rx, head, "host"), forwarded: all_of(rx, head, "x-forwarded-for"), gzip: text_of(rx, head, "accept-encoding").contains("gzip")
         origin: text_of(rx, head, "origin"), range: text_of(rx, head, "range"), if_none_match: text_of(rx, head, "if-none-match"), socket_key: text_of(rx, head, "sec-websocket-key")
     }
@@ -245,6 +245,11 @@ priv fn begin(mut e: Edge, i: u64, head: http.RequestHead, move r: Incoming) nee
         return
     }
     if watch(mut e, i, r) { return }
+    if srv.pages.answer(e.app.world, r.request) is .Some(p) {
+        e.peers[i].keep = e.peers[i].keep && r.request.length == 0
+        reply(mut e, i, .Page(p))
+        return
+    }
     if !r.request.path.starts_with("/api/") {
         page(mut e, i, r.request)
         return
