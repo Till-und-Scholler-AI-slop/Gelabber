@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -47,6 +47,7 @@ vi.mock("./account.ts", () => ({
   }),
 }));
 
+import { dismissContrastHint, useContrastHintReset } from "./contrast.ts";
 import { setDeviceTheme, useDeviceTheme } from "./device.ts";
 import { setLocale, setTimeFormat } from "../i18n/locale.ts";
 import { ThemesPanel } from "./ThemesPanel.tsx";
@@ -180,5 +181,102 @@ describe("themes panel", () => {
         },
       }),
     );
+  });
+});
+
+// GEL-248: the system asks for more contrast.
+describe("the high-contrast hint", () => {
+  /** The system's setting. Chromium's own emulation tells a page of a change
+   * only with its next frame, which a page beside others may not get soon. */
+  class SystemContrast extends EventTarget {
+    matches = true;
+    set(more: boolean) {
+      this.matches = more;
+      this.dispatchEvent(new Event("change"));
+    }
+  }
+  let system: SystemContrast;
+  beforeEach(() => {
+    system = new SystemContrast();
+    const { matchMedia } = window;
+    vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+      query === "(prefers-contrast: more)"
+        ? (system as unknown as MediaQueryList)
+        : matchMedia.call(window, query),
+    );
+  });
+  afterEach(() => {
+    dismissContrastHint(false);
+    vi.restoreAllMocks();
+  });
+  function App({ themes = true }: { themes?: boolean }) {
+    useContrastHintReset();
+    return themes ? <ThemesPanel /> : null;
+  }
+  const hint = page.getByText("Dein Gerät ist auf mehr Kontrast eingestellt.");
+  const use = (name: string) =>
+    page.getByRole("button", { name: `„${name}“ verwenden` });
+
+  it.each([
+    ["dark", "Hoher Kontrast dunkel", "high-contrast-dark"],
+    ["rose-pine", "Hoher Kontrast hell", "high-contrast-light"],
+  ])(
+    "offers %s the preset of its mode, and switches only then",
+    async (...row) => {
+      const [active, name, id] = row;
+      account.active = active;
+      await render(<App />);
+      await expect.element(hint).toBeVisible();
+      expect(account.change).not.toHaveBeenCalled();
+      await use(name).click();
+      expect(account.change).toHaveBeenCalledExactlyOnceWith({
+        kind: "apply",
+        id,
+      });
+    },
+  );
+
+  it("switches this device alone while it has a theme of its own", async () => {
+    setDeviceTheme("nord");
+    await render(<App />);
+    await use("Hoher Kontrast dunkel").click();
+    await expect.element(hint).not.toBeInTheDocument();
+    expect(useDeviceTheme.getState().id).toBe("high-contrast-dark");
+    expect(account.change).not.toHaveBeenCalled();
+  });
+
+  it("says nothing with a high-contrast theme or without the system's request", async () => {
+    account.active = "high-contrast-light";
+    const screen = await render(<App />);
+    await expect
+      .element(page.getByRole("heading", { name: "Hoher Kontrast hell" }))
+      .toBeVisible();
+    await expect.element(hint).not.toBeInTheDocument();
+    account.active = "dark";
+    system.set(false);
+    await screen.rerender(<App />);
+    await expect
+      .element(page.getByRole("heading", { name: "Gelabber Dunkel" }))
+      .toBeVisible();
+    await expect.element(hint).not.toBeInTheDocument();
+  });
+
+  it("stays away after Not now until the system asks anew", async () => {
+    const screen = await render(<App />);
+    await page.getByRole("button", { name: "Nicht jetzt" }).click();
+    await expect.element(hint).not.toBeInTheDocument();
+    // Also when the area opens again.
+    await screen.rerender(<App themes={false} />);
+    await screen.rerender(<App />);
+    await expect
+      .element(page.getByRole("heading", { name: "Gelabber Dunkel" }))
+      .toBeVisible();
+    await expect.element(hint).not.toBeInTheDocument();
+    // Off and on again while the area is closed.
+    await screen.rerender(<App themes={false} />);
+    system.set(false);
+    system.set(true);
+    await screen.rerender(<App />);
+    await expect.element(hint).toBeVisible();
   });
 });

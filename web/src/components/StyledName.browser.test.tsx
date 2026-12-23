@@ -11,6 +11,7 @@ import { PALETTE_COLORS } from "../servers/roles.ts";
 import type { PaletteColor } from "../servers/types.ts";
 import {
   contrast,
+  contrastFloors,
   derivedColors,
   ROLE_HEX,
   type ThemeDefinition,
@@ -35,7 +36,7 @@ const PAIRS = PALETTE_COLORS.flatMap((a) =>
 function reads(theme: ThemeDefinition, color: PaletteColor): boolean {
   const c = theme.colors;
   return [c.background, c.panel, c.surface, derivedColors(theme).hover].every(
-    (bg) => contrast(ROLE_HEX[color], bg) >= 4.5,
+    (bg) => contrast(ROLE_HEX[color], bg) >= contrastFloors(theme).text,
   );
 }
 

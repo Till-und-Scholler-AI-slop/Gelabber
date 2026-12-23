@@ -9,7 +9,7 @@ import {
   ROLE_HEX,
   type ThemeDefinition,
 } from "../theme/model.ts";
-import { BUILTIN_THEMES } from "../theme/presets.ts";
+import { BUILTIN_THEMES, builtinTheme } from "../theme/presets.ts";
 import type { PaletteColor } from "../servers/types.ts";
 import { cardFrame, profileEffect, tintedCard } from "./cardStyle.ts";
 
@@ -64,6 +64,12 @@ describe("a card in the accent colour", () => {
   ])("has the desktop app's colours: %s, %s", (id, accent, background, border) => {
     const theme = BUILTIN_THEMES.find((preset) => preset.id === id)!;
     expect(tintedCard(theme, accent, PLAIN)).toEqual({ background, border });
+  });
+
+  it("leaves a high-contrast theme its own colours", () => {
+    for (const id of ["high-contrast-light", "high-contrast-dark"])
+      for (const accent of ACCENTS)
+        expect(tintedCard(builtinTheme(id), accent, PLAIN)).toBeNull();
   });
 
   it("leaves a theme its own colours whose text barely reads, and a card without an accent colour", () => {

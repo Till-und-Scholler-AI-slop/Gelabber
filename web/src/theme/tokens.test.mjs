@@ -12,7 +12,12 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { themesCss } from "../public/themes.ts";
-import { sidebarPalette, themeVariables } from "./model.ts";
+import {
+  fadeTheme,
+  SATURATIONS,
+  sidebarPalette,
+  themeVariables,
+} from "./model.ts";
 import { BUILTIN_THEMES } from "./presets.ts";
 
 const FIXTURE = fileURLToPath(
@@ -20,9 +25,9 @@ const FIXTURE = fileURLToPath(
 );
 
 /** The tokens both clients compute: hex colours and px radii. */
-function picked(theme) {
+function picked(theme, saturation) {
   return Object.fromEntries(
-    Object.entries(themeVariables(theme))
+    Object.entries(themeVariables(theme, saturation))
       .filter(
         ([name, value]) =>
           name.startsWith("--lr-") &&
@@ -33,24 +38,42 @@ function picked(theme) {
   );
 }
 
+/** What a device draws of `theme` at one step of "Colour saturation". */
+function drawn(theme, saturation) {
+  const faded = fadeTheme(theme, saturation);
+  const sidebars = sidebarPalette(faded);
+  return {
+    tokens: picked(faded, saturation),
+    // Drawn in the sidebars, by a theme with its own colours there.
+    ...(sidebars && {
+      sidebars: { mode: sidebars.mode, tokens: picked(sidebars, saturation) },
+    }),
+  };
+}
+
+/** The theme whose faded tokens the fixture holds too: its page and its
+ * sidebars are the light and the dark palette. */
+const FADED = "light-dark-sidebars";
+
 function tokens() {
   return Object.fromEntries(
-    BUILTIN_THEMES.map((theme) => {
-      const sidebars = sidebarPalette(theme);
-      return [
-        theme.id,
-        {
-          mode: theme.mode,
-          style: theme.style,
-          colors: theme.colors,
-          tokens: picked(theme),
-          // Drawn in the sidebars, by a theme with its own colours there.
-          ...(sidebars && {
-            sidebars: { mode: sidebars.mode, tokens: picked(sidebars) },
-          }),
-        },
-      ];
-    }),
+    BUILTIN_THEMES.map((theme) => [
+      theme.id,
+      {
+        mode: theme.mode,
+        style: theme.style,
+        colors: theme.colors,
+        ...drawn(theme, "100"),
+        ...(theme.id === FADED && {
+          faded: Object.fromEntries(
+            SATURATIONS.filter(({ key }) => key !== "100").map(({ key }) => [
+              key,
+              drawn(theme, key),
+            ]),
+          ),
+        }),
+      },
+    ]),
   );
 }
 

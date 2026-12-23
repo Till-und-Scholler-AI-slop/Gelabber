@@ -139,9 +139,9 @@ export function ProfileCardView({
       </AvatarFrame>
     );
 
-  const theme = useShownTheme((state) => state.theme);
+  const { theme, saturation } = useShownTheme();
   const tint = person.card_tinted
-    ? tintedCard(theme, person.accent_color, style.paint)
+    ? tintedCard(theme, person.accent_color, style.paint, saturation)
     : null;
   const frame = cardFrame(person.card_frame);
   const effect = profileEffect(person.profile_effect);

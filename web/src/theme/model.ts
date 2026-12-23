@@ -197,6 +197,35 @@ export function ensureContrast(
   }
   return target;
 }
+/** How much of the themes' colour this device shows (GEL-248), as stored. */
+export const SATURATIONS = [
+  { key: "100", factor: 1 },
+  { key: "75", factor: 0.75 },
+  { key: "50", factor: 0.5 },
+  { key: "0", factor: 0 },
+] as const;
+export type Saturation = (typeof SATURATIONS)[number]["key"];
+export function isSaturation(value: unknown): value is Saturation {
+  return SATURATIONS.some((step) => step.key === value);
+}
+/** `hex` with that share of its HSL saturation: hue and lightness stay. */
+export function fade(hex: string, saturation: Saturation): string {
+  const factor =
+    SATURATIONS.find((step) => step.key === saturation)?.factor ?? 1;
+  if (factor === 1) return hex;
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const grey = (Math.max(...rgb) + Math.min(...rgb)) / 2;
+  return (
+    "#" +
+    rgb
+      .map((n) =>
+        Math.round(grey + (n - grey) * factor)
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")
+  );
+}
 /** A colour on the HSL wheel, as `#rrggbb`. */
 export function hsl(
   hue: number,
@@ -248,6 +277,8 @@ export function liveApartFrom(coral: string, accent: string): string {
   if (a.s < 0.3 || Math.abs(apart) >= 15) return coral;
   return hsl(Math.round(a.h + (apart > 0 ? -22 : 22) + 360) % 360, k.s, k.l);
 }
+/** Text and icons on `dangerBg`. */
+const ON_DANGER = "#ffffff";
 // Server tiles without artwork: muted hues that sit quietly next to the
 // accent. Dark themes use deep tints, light themes pale ones.
 const TILE_HUES = [18, 42, 88, 145, 188, 214, 258, 322];
@@ -258,7 +289,7 @@ const TILE_HUES = [18, 42, 88, 145, 188, 214, 258, 322];
  * it reads on every surface.
  */
 /** The twelve role colours (index.css `--lr-role-*`), the same in every
- * theme. A role without a colour ("none") has no entry. */
+ * theme at full saturation. A role without a colour ("none") has no entry. */
 export const ROLE_HEX: Readonly<Record<PaletteColor, string>> = {
   amber: "#e0a04a",
   blue: "#6fb3d9",
@@ -342,33 +373,84 @@ export function sidebarPalette(theme: ThemeDefinition): ThemeDefinition | null {
     },
   };
 }
-export function derivedColors(given: ThemeDefinition) {
+type Floors = {
+  /** Text on what it stands on. */
+  text: number;
+  /** Borders, dots and fills against what surrounds them. */
+  edge: number;
+};
+const NORMAL: Floors = { text: 4.5, edge: 3 };
+const HIGH: Floors = { text: 7, edge: 4.5 };
+/**
+ * Whether a theme is a high-contrast one (GEL-248), told by its colours, so a
+ * copy of such a preset is one too: text at 7:1 and borders at 4.5:1 on every
+ * area. Sidebars with their own text have a faint border, so a theme with
+ * them is none.
+ */
+export function isHighContrast(theme: ThemeDefinition): boolean {
+  const { background, panel, surface, rail, ...c } = theme.colors;
+  return (
+    !c.sidebarText &&
+    [background, panel, surface, rail].every(
+      (area) =>
+        contrast(c.text, area) >= HIGH.text &&
+        contrast(c.muted, area) >= HIGH.text &&
+        contrast(c.border, area) >= HIGH.edge,
+    )
+  );
+}
+/** The contrast `theme` keeps at least. */
+export function contrastFloors(theme: ThemeDefinition): Floors {
+  return isHighContrast(theme) ? HIGH : NORMAL;
+}
+/** `fill`, moved away from its ink until that reads on it at `ratio`. */
+function readableFill(fill: string, ratio: number): string {
+  if (contrast(readableInk(fill), fill) >= ratio) return fill;
+  const away = readableInk(fill) === "#ffffff" ? "#000000" : "#ffffff";
+  for (let step = 1; step < 100; step++) {
+    const next = mix(fill, away, step / 100);
+    if (contrast(readableInk(next), next) >= ratio) return next;
+  }
+  return away;
+}
+/** `given` is what `fadeTheme` made of the theme at the same `saturation`. */
+export function derivedColors(
+  given: ThemeDefinition,
+  saturation: Saturation = "100",
+) {
   const theme = chatPalette(given);
   const c = theme.colors,
     dark = theme.mode === "dark";
+  const floor = contrastFloors(theme);
+  const own = (hex: string) => fade(hex, saturation);
   const elevated = dark
     ? mix(c.panel, c.text, 0.04)
     : mix(c.background, "#ffffff", 0.6);
   const selected = mix(c.panel, c.accent, 0.18);
   const hover = mix(c.panel, c.text, 0.08);
   const online = ensureContrast(
-    dark ? "#85d69b" : "#287a45",
+    own(dark ? "#85d69b" : "#287a45"),
     [c.background, c.panel, c.surface],
-    3,
+    floor.edge,
   );
-  const accentText = ensureContrast(c.accent, [
-    c.background,
-    c.panel,
-    c.surface,
-    selected,
-  ]);
-  const muted = ensureContrast(c.muted, [c.panel, c.surface, hover]);
+  const accentText = ensureContrast(
+    c.accent,
+    [c.background, c.panel, c.surface, selected],
+    floor.text,
+  );
+  const muted = ensureContrast(
+    c.muted,
+    [c.panel, c.surface, hover],
+    floor.text,
+  );
   // On air: a warm coral, apart from the danger red and the accent. The
   // fill stands out from the surfaces it sits on (3:1) unless that costs
   // its ink 4.5:1; `liveText` is the coral for text and icons.
-  const coral = liveApartFrom(dark ? "#ff7b5c" : "#db5b24", c.accent);
-  const raised = ensureContrast(coral, [c.background, c.panel, c.surface], 3);
-  const live = contrast(readableInk(raised), raised) >= 4.5 ? raised : coral;
+  const coral = own(liveApartFrom(dark ? "#ff7b5c" : "#db5b24", c.accent));
+  const live = readableFill(
+    ensureContrast(coral, [c.background, c.panel, c.surface], floor.edge),
+    floor.text,
+  );
   return {
     elevated,
     selected,
@@ -376,32 +458,47 @@ export function derivedColors(given: ThemeDefinition) {
     muted,
     // Hints, timestamps and disabled labels sit on every surface: fields on
     // the page colour, lists and disabled buttons on `surface`, rows on hover.
-    subtle: ensureContrast(mix(muted, c.background, 0.25), [
-      c.background,
-      c.panel,
-      c.surface,
-      elevated,
-      hover,
-    ]),
+    subtle: ensureContrast(
+      mix(muted, c.background, 0.25),
+      [c.background, c.panel, c.surface, elevated, hover],
+      floor.text,
+    ),
     borderStrong: ensureContrast(
       mix(c.border, c.text, 0.35),
       [c.background, c.panel, c.surface, elevated],
-      3,
+      floor.edge,
     ),
     accentInk: readableInk(c.accent),
     accentText,
     online,
-    onlineText: ensureContrast(online, [c.panel, c.surface]),
-    warning: ensureContrast("#d8a657", [c.background, c.panel, c.surface], 3),
-    danger: ensureContrast(dark ? "#f39b98" : "#a12b29", [
-      c.background,
-      c.panel,
-      c.surface,
-    ]),
-    dangerBg: dark ? "#8f302d" : "#b33b38",
+    onlineText: ensureContrast(online, [c.panel, c.surface], floor.text),
+    // Short texts take it too: a high-contrast theme keeps it at its floor
+    // for text.
+    warning: ensureContrast(
+      own("#d8a657"),
+      [c.background, c.panel, c.surface],
+      floor === HIGH ? floor.text : floor.edge,
+    ),
+    danger: ensureContrast(
+      own(dark ? "#f39b98" : "#a12b29"),
+      [c.background, c.panel, c.surface],
+      floor.text,
+    ),
+    dangerBg: ensureContrast(
+      own(dark ? "#8f302d" : "#b33b38"),
+      [ON_DANGER],
+      floor.text,
+    ),
     live,
     onLive: readableInk(live),
-    liveText: ensureContrast(live, [c.background, c.panel, c.surface]),
+    liveText: ensureContrast(
+      live,
+      [c.background, c.panel, c.surface],
+      floor.text,
+    ),
+    roles: Object.fromEntries(
+      Object.entries(ROLE_HEX).map(([color, hex]) => [color, own(hex)]),
+    ) as Record<PaletteColor, string>,
     // A name takes its role's colour (GEL-321) only where that reads at
     // 4.5:1 on every surface names sit on, rows on hover included; else it
     // keeps the text colour (`null`) and the role shows as a dot.
@@ -409,20 +506,21 @@ export function derivedColors(given: ThemeDefinition) {
       Object.entries(ROLE_HEX).map(([color, hex]) => [
         color,
         [c.background, c.panel, c.surface, hover].every(
-          (bg) => contrast(hex, bg) >= 4.5,
+          (bg) => contrast(own(hex), bg) >= floor.text,
         )
-          ? hex
+          ? own(hex)
           : null,
       ]),
     ) as Record<PaletteColor, string | null>,
     code: Object.entries(CODE_HEX[theme.mode]).map(
-      ([kind, hex]) => [kind, ensureContrast(hex, [c.panel])] as const,
+      ([kind, hex]) =>
+        [kind, ensureContrast(own(hex), [c.panel], floor.text)] as const,
     ),
     tiles: TILE_HUES.map((hue) => {
-      const tile = dark ? hsl(hue, 0.3, 0.3) : hsl(hue, 0.45, 0.85);
+      const tile = own(dark ? hsl(hue, 0.3, 0.3) : hsl(hue, 0.45, 0.85));
       for (let step = 0; step <= 100; step += 5) {
         const next = mix(tile, c.background, step / 100);
-        if (contrast(c.text, next) >= 4.5) return next;
+        if (contrast(c.text, next) >= floor.text) return next;
       }
       return c.background;
     }),
@@ -469,29 +567,52 @@ export function contrastIssues(theme: ThemeDefinition): string[] {
   return issues;
 }
 /**
- * Raises text and secondary text to 4.5:1. The accent is left alone unless
- * neither dark nor light ink is readable on it: it is a fill, and accent
- * text gets its own derived colour.
+ * Raises text and secondary text to `floor`, and in a high-contrast theme the
+ * borders. The accent is left alone unless neither dark nor light ink is
+ * readable on it: it is a fill, and accent text gets its own derived colour.
  */
-export function fixContrast(theme: ThemeDefinition): ThemeDefinition {
+export function fixContrast(
+  theme: ThemeDefinition,
+  floor = contrastFloors(theme),
+): ThemeDefinition {
   const colors = { ...theme.colors };
   const areas = textAreas(theme);
-  colors.text = ensureContrast(colors.text, areas.chat);
-  colors.muted = ensureContrast(colors.muted, areas.chat);
+  colors.text = ensureContrast(colors.text, areas.chat, floor.text);
+  colors.muted = ensureContrast(colors.muted, areas.chat, floor.text);
   if (areas.sidebars && colors.sidebarText && colors.sidebarMuted) {
-    colors.sidebarText = ensureContrast(colors.sidebarText, areas.sidebars);
-    colors.sidebarMuted = ensureContrast(colors.sidebarMuted, areas.sidebars);
+    colors.sidebarText = ensureContrast(
+      colors.sidebarText,
+      areas.sidebars,
+      floor.text,
+    );
+    colors.sidebarMuted = ensureContrast(
+      colors.sidebarMuted,
+      areas.sidebars,
+      floor.text,
+    );
   }
-  const ink = readableInk(colors.accent);
-  if (contrast(ink, colors.accent) < 4.5) {
-    const away = ink === "#ffffff" ? "#000000" : "#ffffff";
-    const accent = colors.accent;
-    for (let step = 1; step <= 100; step++) {
-      colors.accent = mix(accent, away, step / 100);
-      if (contrast(readableInk(colors.accent), colors.accent) >= 4.5) break;
-    }
-  }
+  if (floor === HIGH)
+    colors.border = ensureContrast(colors.border, areas.chat, floor.edge);
+  colors.accent = readableFill(colors.accent, floor.text);
   return { ...theme, colors };
+}
+/**
+ * `theme` as this device shows it (GEL-248): its colours with less
+ * saturation, then readable again, a high-contrast theme as much as before.
+ * The colours the interface derives from them fade in `derivedColors`.
+ */
+export function fadeTheme(
+  theme: ThemeDefinition,
+  saturation: Saturation,
+): ThemeDefinition {
+  if (saturation === "100") return theme;
+  const colors = Object.fromEntries(
+    Object.entries(theme.colors).map(([key, hex]) => [
+      key,
+      fade(hex, saturation),
+    ]),
+  ) as ThemeColors;
+  return fixContrast({ ...theme, colors }, contrastFloors(theme));
 }
 /** `theme` with its own sidebar text, starting from its text, or without. */
 export function withSidebarColors(
@@ -517,12 +638,23 @@ const RADII: Record<ThemeStyle, number[]> = {
   terminal: [1, 2, 2, 2, 3],
 };
 /** The page's variables; the sidebars of a theme with their own text take
- * those of `sidebarPalette`. */
-export function themeVariables(given: ThemeDefinition): Record<string, string> {
+ * those of `sidebarPalette`. `given` is what `fadeTheme` made of the theme at
+ * the same `saturation`. */
+export function themeVariables(
+  given: ThemeDefinition,
+  saturation: Saturation = "100",
+): Record<string, string> {
   const theme = chatPalette(given);
   const c = theme.colors,
-    d = derivedColors(theme),
+    d = derivedColors(theme, saturation),
     dark = theme.mode === "dark";
+  /** `hex` faded, as `rgb(r g b / alpha)`. */
+  const veil = (hex: string, alpha: number) => {
+    const rgb = [1, 3, 5].map((i) =>
+      parseInt(fade(hex, saturation).slice(i, i + 2), 16),
+    );
+    return `rgb(${rgb.join(" ")} / ${alpha})`;
+  };
   const neutral =
     theme.mode === "dark"
       ? [
@@ -561,6 +693,12 @@ export function themeVariables(given: ThemeDefinition): Record<string, string> {
     ),
     ...Object.fromEntries(
       d.tiles.map((tile, i) => [`--lr-tile-${i + 1}`, tile]),
+    ),
+    ...Object.fromEntries(
+      Object.entries(d.roles).map(([color, hex]) => [
+        `--lr-role-${color}`,
+        hex,
+      ]),
     ),
     // A coloured name (GEL-321, GEL-82): `-name` is the colour where it
     // reads, `-dot` the dot's display where it does not. Each is `initial`
@@ -605,11 +743,11 @@ export function themeVariables(given: ThemeDefinition): Record<string, string> {
     "--lr-warning": d.warning,
     "--lr-danger": d.danger,
     "--lr-danger-bg": d.dangerBg,
-    "--lr-on-danger": "#ffffff",
+    "--lr-on-danger": ON_DANGER,
     "--lr-live": d.live,
     "--lr-on-live": d.onLive,
     "--lr-live-text": d.liveText,
-    "--lr-backdrop": dark ? "rgb(9 12 13 / 0.72)" : "rgb(37 40 41 / 0.45)",
+    "--lr-backdrop": dark ? veil("#090c0d", 0.72) : veil("#252829", 0.45),
     "--lr-font":
       theme.style === "terminal"
         ? 'ui-monospace, "Cascadia Code", monospace'
@@ -630,10 +768,10 @@ export function themeVariables(given: ThemeDefinition): Record<string, string> {
     "--lr-field-radius": md,
     "--lr-shadow-1": dark
       ? "0 8px 24px rgb(0 0 0 / 0.32)"
-      : "0 8px 24px rgb(60 45 20 / 0.12)",
+      : `0 8px 24px ${veil("#3c2d14", 0.12)}`,
     "--lr-shadow-2": dark
       ? "0 18px 48px rgb(0 0 0 / 0.5)"
-      : "0 18px 48px rgb(60 45 20 / 0.18)",
+      : `0 18px 48px ${veil("#3c2d14", 0.18)}`,
     "--lr-shadow-card":
       theme.style === "soft" ? "0 6px 22px #00000012" : "none",
   };

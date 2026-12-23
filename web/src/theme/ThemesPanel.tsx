@@ -24,6 +24,7 @@ import {
 import {
   COLOR_KEYS,
   contrastIssues,
+  fadeTheme,
   fixContrast,
   importTheme,
   MAX_IMPORT_BYTES,
@@ -52,6 +53,8 @@ import {
   galleryPreview,
   previewTheme,
 } from "./preview.ts";
+import { dismissContrastHint, useContrastOffer } from "./contrast.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { ThemePreview } from "./ThemePreview.tsx";
 import "./themes.css";
 
@@ -152,6 +155,8 @@ export function ThemesPanel() {
       : themeName(all.find((theme) => theme.id === id) ?? builtinTheme("dark"));
   const chosen = themeShown(selected, state.doc, systemDark());
   const shown = draft ?? chosen;
+  const saturation = useInterfacePreferences((s) => s.saturation);
+  const offer = useContrastOffer(themeShown(active, state.doc, systemDark()));
   const dirty = draft !== null && JSON.stringify(draft) !== baseline;
   const preview = galleryPreview(picked, active, draft !== null);
   const previewing = preview !== null;
@@ -216,9 +221,9 @@ export function ThemesPanel() {
     setPicked(id === active ? null : id);
     setNotice(null);
   };
-  const keep = async () => {
-    const name = nameOf(selected);
-    if (await chooseTheme(selected, state.doc)) {
+  const keep = async (id: string) => {
+    const name = nameOf(id);
+    if (await chooseTheme(id, state.doc)) {
       setPicked(null);
       setNotice({
         tone: "success",
@@ -337,6 +342,31 @@ export function ThemesPanel() {
           )}
         </div>
       )}
+      {offer && (
+        <div className="themes-sync" role="status">
+          <span>{t("contrastHint.text")}</span>
+          <div className="themes-actions">
+            <Button
+              size="sm"
+              disabled={blocked}
+              onClick={async () => {
+                if (!(await abandon())) return;
+                setDraft(null);
+                await keep(offer.id);
+              }}
+            >
+              {t("contrastHint.use", { name: themeName(offer) })}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => dismissContrastHint()}
+            >
+              {t("contrastHint.dismiss")}
+            </Button>
+          </div>
+        </div>
+      )}
       <Switch
         className="themes-device"
         label={t("device.label")}
@@ -370,71 +400,75 @@ export function ThemesPanel() {
             role="radiogroup"
             aria-label={t("gallery.label")}
           >
-            {options.map(({ id, theme }, index) => (
-              <button
-                key={id}
-                ref={(element) => {
-                  cards.current[index] = element;
-                }}
-                type="button"
-                role="radio"
-                aria-checked={selected === id}
-                tabIndex={
-                  index === (checkedIndex >= 0 ? checkedIndex : 0) ? 0 : -1
-                }
-                className={theme ? "theme-card" : "theme-card theme-system"}
-                onClick={() => void choose(id)}
-                onKeyDown={(event) => {
-                  const next = nextChipIndex(
-                    event.key,
-                    index,
-                    options.map(() => false),
-                  );
-                  if (next === null) return;
-                  event.preventDefault();
-                  cards.current[next]?.focus();
-                  void choose(options[next].id);
-                }}
-              >
-                {theme ? (
-                  <>
-                    <ThemePreview theme={theme} small />
-                    <span className="theme-card-description">
-                      <strong>{themeName(theme)}</strong>
-                      <span>
-                        {t(`mode.${theme.mode}`)} · {t(`style.${theme.style}`)}
+            {options.map(({ id, theme }, index) => {
+              const colors = theme && fadeTheme(theme, saturation).colors;
+              return (
+                <button
+                  key={id}
+                  ref={(element) => {
+                    cards.current[index] = element;
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected === id}
+                  tabIndex={
+                    index === (checkedIndex >= 0 ? checkedIndex : 0) ? 0 : -1
+                  }
+                  className={theme ? "theme-card" : "theme-card theme-system"}
+                  onClick={() => void choose(id)}
+                  onKeyDown={(event) => {
+                    const next = nextChipIndex(
+                      event.key,
+                      index,
+                      options.map(() => false),
+                    );
+                    if (next === null) return;
+                    event.preventDefault();
+                    cards.current[next]?.focus();
+                    void choose(options[next].id);
+                  }}
+                >
+                  {theme && colors ? (
+                    <>
+                      <ThemePreview theme={theme} small />
+                      <span className="theme-card-description">
+                        <strong>{themeName(theme)}</strong>
+                        <span>
+                          {t(`mode.${theme.mode}`)} ·{" "}
+                          {t(`style.${theme.style}`)}
+                        </span>
+                        <span className="theme-swatches" aria-hidden="true">
+                          {[
+                            colors.background,
+                            colors.surface,
+                            colors.text,
+                            colors.accent,
+                          ].map((color, i) => (
+                            <i key={i} style={{ background: color }} />
+                          ))}
+                        </span>
                       </span>
-                      <span className="theme-swatches" aria-hidden="true">
-                        {[
-                          theme.colors.background,
-                          theme.colors.surface,
-                          theme.colors.text,
-                          theme.colors.accent,
-                        ].map((color, i) => (
-                          <i key={i} style={{ background: color }} />
-                        ))}
+                    </>
+                  ) : (
+                    <>
+                      <span className="theme-system-symbol">
+                        <ScreenIcon size={32} />
                       </span>
+                      <strong>{t("system.name")}</strong>
+                      <span>{t("system.hint")}</span>
+                    </>
+                  )}
+                  {active === id && (
+                    <b className="theme-active">{t("gallery.active")}</b>
+                  )}
+                  {selected === id && (
+                    <span className="theme-check" aria-hidden="true">
+                      <CheckIcon size={14} />
                     </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="theme-system-symbol">
-                      <ScreenIcon size={32} />
-                    </span>
-                    <strong>{t("system.name")}</strong>
-                    <span>{t("system.hint")}</span>
-                  </>
-                )}
-                {active === id && (
-                  <b className="theme-active">{t("gallery.active")}</b>
-                )}
-                {selected === id && (
-                  <span className="theme-check" aria-hidden="true">
-                    <CheckIcon size={14} />
-                  </span>
-                )}
-              </button>
-            ))}
+                  )}
+                </button>
+              );
+            })}
           </div>
           {filter === "own" && state.doc.customThemes.length === 0 && (
             <p className="themes-empty">{t("gallery.empty")}</p>
@@ -663,7 +697,11 @@ export function ThemesPanel() {
             />
           </span>
           <div className="themes-actions">
-            <Button variant="primary" disabled={blocked} onClick={keep}>
+            <Button
+              variant="primary"
+              disabled={blocked}
+              onClick={() => keep(selected)}
+            >
               {t("action.keep")}
             </Button>
             <Button variant="ghost" onClick={revert}>

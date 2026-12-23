@@ -39,6 +39,8 @@ export const themes = defineCatalog(
     "preset.dark": "Gelabber Dunkel",
     "preset.light": "Gelabber Hell",
     "preset.lightDarkSidebars": "Gelabber Hell mit dunklen Seitenleisten",
+    "preset.highContrastLight": "Hoher Kontrast hell",
+    "preset.highContrastDark": "Hoher Kontrast dunkel",
     "system.title": "Wie dein Gerät",
     "system.pickHint":
       "Welches Theme erscheint, wenn dein Gerät hell oder dunkel ist.",
@@ -47,6 +49,10 @@ export const themes = defineCatalog(
     "device.off": "Dieses Gerät zeigt das Theme deines Kontos.",
     "device.on":
       "Was du hier wählst, gilt nur auf diesem Gerät. Dein Konto behält „{name}“.",
+
+    "contrastHint.text": "Dein Gerät ist auf mehr Kontrast eingestellt.",
+    "contrastHint.use": "„{name}“ verwenden",
+    "contrastHint.dismiss": "Nicht jetzt",
 
     "action.copy": "Als eigenes Theme kopieren",
     "action.import": "Importieren",
@@ -163,6 +169,8 @@ export const themes = defineCatalog(
     "preset.dark": "Gelabber Dark",
     "preset.light": "Gelabber Light",
     "preset.lightDarkSidebars": "Gelabber Light with dark sidebars",
+    "preset.highContrastLight": "High contrast light",
+    "preset.highContrastDark": "High contrast dark",
     "system.title": "Same as your device",
     "system.pickHint":
       "Which theme shows while your device is light and while it is dark.",
@@ -171,6 +179,10 @@ export const themes = defineCatalog(
     "device.off": "This device shows your account’s theme.",
     "device.on":
       "What you pick here applies to this device only. Your account keeps “{name}”.",
+
+    "contrastHint.text": "Your device is set to more contrast.",
+    "contrastHint.use": "Use “{name}”",
+    "contrastHint.dismiss": "Not now",
 
     "action.copy": "Copy as custom theme",
     "action.import": "Import",
