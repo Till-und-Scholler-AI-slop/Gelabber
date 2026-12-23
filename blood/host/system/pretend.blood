@@ -1,0 +1,78 @@
+/// A desktop that is only pretended, for tests and for programs that nobody watches.
+namespace host.system
+
+/// What the program did to the desktop so far.
+@derive(Eq, Show)
+pub struct Seen {
+    pub tip: str = ""
+    pub items: Vec<app.base.TrayItem> = []
+    pub badge: str = ""
+    pub flashes: u64 = 0
+    pub raised: u64 = 0
+    pub moved: Option<Place> = .None
+    pub secrets: Vec<(str, str)> = []
+    pub keys: Vec<app.base.Hotkey> = []
+}
+
+pub struct Pretended {
+    /// The system has a tray, and a password store that is open.
+    pub tray: bool = true
+    pub store: bool = true
+    pub place: Option<Place> = .None
+    pub signs: Vec<Sign> = []
+    pub seen: Seen = Seen {}
+}
+
+/// The other side of `Outside.Pretend`.
+pub service Stage {
+    fn feed(s: Sign);
+    fn set(tray: bool, store: bool);
+    fn stand(p: Place);
+    fn seen() -> Seen;
+}
+
+pub layer Outside.Pretend: Outside, Stage {
+    let all: std.sync.Shared<std.sync.Mutex<Pretended>> = std.sync.Shared.new_mutex<Pretended>(Pretended {})
+
+    fn feed(s: Sign) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.signs.push(s.clone()) }) }
+    fn set(tray: bool, store: bool) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.tray = tray; p.store = store }) }
+    fn stand(at: Place) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.place = .Some(at) }) }
+    fn seen() -> Seen { std.sync.Shared.with_mutex<Pretended, Seen>(all, |mut p: Pretended| { p.seen.clone() }) }
+
+    fn next() -> Option<Sign> { std.sync.Shared.with_mutex<Pretended, Option<Sign>>(all, |mut p: Pretended| { if p.signs.is_empty() { .None } else { p.signs.try_remove(0) } }) }
+    fn attach(window: u64) {}
+    fn tray(icon: Icon, tip: str, items: Vec<app.base.TrayItem>) -> bool {
+        std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
+            p.seen.tip = tip.clone()
+            p.seen.items = items.clone()
+            p.tray
+        })
+    }
+    fn badge(text: str) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.badge = text.clone() }) }
+    fn flash() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.flashes += 1 }) }
+    fn raise() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.raised += 1 }) }
+    fn place() -> Option<Place> { std.sync.Shared.with_mutex<Pretended, Option<Place>>(all, |mut p: Pretended| { p.place }) }
+    fn move_to(at: Place) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.moved = .Some(at) }) }
+    fn screens() -> Vec<Rect> { [Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 }] }
+    fn secret(name: str) -> Secret {
+        std.sync.Shared.with_mutex<Pretended, Secret>(all, |mut p: Pretended| {
+            if !p.store { return .Closed }
+            for s in p.seen.secrets { if s.0 == name { return .Has { text: s.1.clone() } } }
+            .Empty
+        })
+    }
+    fn keep_secret(name: str, text: str) -> bool {
+        std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
+            if !p.store { return false }
+            p.seen.secrets.retain { s => s.0 != name }
+            if !text.is_empty() { p.seen.secrets.push((name.clone(), text.clone())) }
+            true
+        })
+    }
+    fn hotkeys(keys: Vec<app.base.Hotkey>) -> Vec<app.base.Bound> {
+        std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.keys = keys.clone() })
+        let out: Vec<app.base.Bound> = []
+        for k in keys { out.push(app.base.Bound { act: k.act.clone(), shown: k.keys.clone(), wrong: if Key.read(k.keys) is .Some(_) { .None } else { .Some(.Unsupported) } }) }
+        out
+    }
+}

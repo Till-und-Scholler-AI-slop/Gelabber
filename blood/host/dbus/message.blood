@@ -1,0 +1,113 @@
+/// One message: a header that says who wants what, and the values.
+namespace host.dbus
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Call, Reply, Error, Signal }
+
+@derive(Eq, Show)
+pub struct Message {
+    pub kind: Kind = .Call
+    pub serial: u32 = 0
+    /// The number of the call that this answers.
+    pub answers: u32 = 0
+    pub path: str = ""
+    pub interface: str = ""
+    pub member: str = ""
+    pub error: str = ""
+    pub to: str = ""
+    pub from: str = ""
+    pub body: Vec<Value> = []
+    /// The caller does not wait for an answer.
+    pub quiet: bool = false
+}
+
+pub fn call(to: str, path: str, interface: str, member: str, move body: Vec<Value>) -> Message {
+    Message { to: to.clone(), path: path.clone(), interface: interface.clone(), member: member.clone(), body: move body }
+}
+
+pub fn signal(path: str, interface: str, member: str, move body: Vec<Value>) -> Message {
+    Message { kind: .Signal, path: path.clone(), interface: interface.clone(), member: member.clone(), body: move body, quiet: true }
+}
+
+pub fn Message.reply(m: Message, move body: Vec<Value>) -> Message { Message { kind: .Reply, answers: m.serial, to: m.from.clone(), body: move body, quiet: true } }
+
+pub fn Message.refuse(m: Message, error: str, why: str) -> Message { Message { kind: .Error, answers: m.serial, to: m.from.clone(), error: error.clone(), body: [Value.text(why)], quiet: true } }
+
+pub fn Message.write(m: Message) -> std.bytes.Bytes {
+    let body = Writer { out: std.bytes.Bytes.new() }
+    for v in m.body { body.put(v) }
+    let fields: Vec<Value> = []
+    if !m.path.is_empty() { fields.push(field(1, .Path(m.path.clone()))) }
+    if !m.interface.is_empty() { fields.push(field(2, Value.text(m.interface))) }
+    if !m.member.is_empty() { fields.push(field(3, Value.text(m.member))) }
+    if !m.error.is_empty() { fields.push(field(4, Value.text(m.error))) }
+    if m.answers != 0 { fields.push(field(5, .U32(m.answers))) }
+    if !m.to.is_empty() { fields.push(field(6, Value.text(m.to))) }
+    if !m.body.is_empty() { fields.push(field(8, .Signature(types_of(m.body)))) }
+    let w = Writer { out: std.bytes.Bytes.new() }
+    w.out.push_byte('l')
+    w.out.push_byte(match m.kind { .Call => 1, .Reply => 2, .Error => 3, .Signal => 4 })
+    w.out.push_byte(if m.quiet { 1 } else { 0 })
+    w.out.push_byte(1)
+    w.out.push_u32_le(body.out.len().to_u32())
+    w.out.push_u32_le(m.serial)
+    w.put(.List { of: "(yv)", items: fields })
+    w.align(8)
+    w.out.push_bytes(body.out.view_of())
+    move w.out
+}
+
+fn field(code: u8, move v: Value) -> Value { .Struct([.Byte(code), Value.any(move v)]) }
+
+/// No message of ours or for us is larger.
+const LARGEST: u64 = 32 * 1024 * 1024
+const HEAD: u64 = 16
+
+fn copy_of(data: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = []
+    v.push_bytes(data)
+    v
+}
+
+/// How many bytes the message at the start of `data` has, once enough of it is there to say so.
+pub fn size_of(data: [u8]) -> Option<u64> fails { std.Malformed } {
+    if data.len() < HEAD { return .None }
+    // Every program on a desktop writes the low byte first.
+    if data[0] != 'l' || data[3] != 1 { fail bad(0) }
+    let r = Reader { data: copy_of(data[..HEAD]), at: 4 }
+    let body = r.u32()?.to_u64()
+    let _ = r.u32()?
+    let fields = r.u32()?.to_u64()
+    let all = (HEAD + fields + 7) / 8 * 8 + body
+    if all > LARGEST { fail bad(0) }
+    .Some(all)
+}
+
+/// Reads one whole message.
+pub fn Message.read(data: [u8]) -> Message fails { std.Malformed } {
+    let r = Reader { data: copy_of(data), at: 1 }
+    if data.len() < HEAD { fail bad(0) }
+    let m = Message { kind: match data[1] { 1 => .Call, 2 => .Reply, 3 => .Error, 4 => .Signal, _ => fail bad(0) }, quiet: data[2] & 1 == 1 }
+    r.at = 8
+    m.serial = r.u32()?
+    let types = ""
+    for f in r.get("a(yv)", 0)?.items() {
+        let kv = f.items()
+        let v = kv[1]
+        match kv[0] {
+            .Byte(1) => m.path = v.str() ?? ""
+            .Byte(2) => m.interface = v.str() ?? ""
+            .Byte(3) => m.member = v.str() ?? ""
+            .Byte(4) => m.error = v.str() ?? ""
+            .Byte(5) => m.answers = (v.number() ?? 0).to_u32()
+            .Byte(6) => m.to = v.str() ?? ""
+            .Byte(7) => m.from = v.str() ?? ""
+            .Byte(8) => if v is .Any(inner) && inner.view() is .Signature(s) { types = s.clone() }
+            _ => {}
+        }
+    }
+    r.align(8)
+    m.body = r.all(types, 0)?
+    if r.at > data.len() { fail bad(0) }
+    m
+}
