@@ -37,6 +37,7 @@ form > div > textarea:focus-visible { outline: none }
 /* Text of a message */
 a { color: var(--lr-accent-text); text-underline-offset: 2px }
 a:not([class]) { overflow-wrap: anywhere }
+/* Weaker than any look, so that a link that looks like a button has its colour. */
 a:where([class]) { text-decoration: none; color: inherit }
 strong { font-weight: 600 }
 code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .9em }

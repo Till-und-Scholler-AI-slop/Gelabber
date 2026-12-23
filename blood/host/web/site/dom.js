@@ -642,7 +642,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
 
   // ---- keys --------------------------------------------------------------------------------
   const mac = /Mac|iPhone|iPad/.test(navigator.platform)
-  const system = mac ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : /Android/.test(navigator.userAgent) ? 'android' : 'linux'
+  const system = mac ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : /Android/.test(navigator.userAgent) ? 'android' : /CrOS|aarch64|armv/.test(navigator.userAgent) ? 'other' : 'linux'
   const step = (list, from, by) => list[Math.max(0, Math.min(list.length - 1, from + by))]?.focus()
   const writes = el => el.matches?.('textarea,input:not([type=range],[type=file],[type=checkbox])')
   /** The app's own shortcuts come first. It answers whether it used the key. */

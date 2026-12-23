@@ -190,6 +190,8 @@ pub enum Msg {
     Stay
     Trust
     Picture(model.Id<model.Message>, u64)
+    /// Only in the desktop program: the file opens in the program that the system has for it.
+    OpenFile(model.Id<model.Message>, u64)
     ClosePicture
     Retry
     More(Side)

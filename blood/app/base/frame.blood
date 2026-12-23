@@ -27,6 +27,9 @@ pub fn Core.turn(mut c: Core, move to: Place) { c.travel(c.whole(to), .Turn) }
 /// back are the same.
 pub fn Core.back_to(mut c: Core, move to: Place) { c.travel(c.whole(to), .Back) }
 
+/// Goes to an address that came as text, such as that of a link.
+pub fn Core.visit(mut c: Core, path: str) { c.travel(Address.of(path), .Step) }
+
 /// Opens a pane beside the page. On a wide screen it stays open for this kind of place.
 pub fn Core.open_side(mut c: Core, move side: Side) {
     c.keep_side(side.name())

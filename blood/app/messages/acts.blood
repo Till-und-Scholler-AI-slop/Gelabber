@@ -72,7 +72,7 @@ fn tools(s: State, c: app.base.Core, m: model.Message, menu: u64, mut b: view.Bu
         if can.write { kit.button(mut b, kit.Button { label: c.t(lang.messages.REPLY), tone: .Bare, icon: "reply", words: false, small: true, keys: "R", key: 3 }, Msg.Reply { id: m.id, call: true }) }
         if can.edit { kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), tone: .Bare, icon: "edit", words: false, small: true, keys: "E", key: 4 }, Msg.Edit(m.id)) }
         else if can.forward { kit.button(mut b, kit.Button { label: c.t(lang.messages.FORWARD), tone: .Bare, icon: "forward", words: false, small: true, key: 5 }, Msg.Forward(m.id)) }
-        kit.menu_button(mut b, kit.Button { label: c.t(lang.messages.MORE), tone: .Bare, icon: "more", words: false, small: true, key: 6 }, menu) { mut b => message_menu(s, c, m, can, mut b) }
+        kit.wide_menu_button(mut b, kit.Button { label: c.t(lang.messages.MORE), tone: .Bare, icon: "more", words: false, small: true, key: 6 }, menu) { mut b => message_menu(s, c, m, can, mut b) }
     }
     // Beside the menu and not in it, because a key asks as well.
     if can.delete { ask_deletion(c, m, mut b) }

@@ -82,6 +82,8 @@ pub struct Core {
 
     /// The person looks at the window.
     front: bool = true
+    /// The version of the program that waits to be installed, empty when there is none. `app.desktop` sets it.
+    newer: str = ""
     /// The program and system around the client. In a browser there is none.
     desk: Option<Desk> = .None
 
@@ -117,7 +119,7 @@ pub struct Core {
     /// all the same.
     guard: bool = false
     leaving: Option<str> = .None
-    /// `mac`, `windows`, `linux` or `android`, and whether this is a browser.
+    /// As in `Begin`, and whether this is a browser.
     system: str = "linux"
     browser: bool = false
     toasts: Vec<Toast> = []
@@ -267,7 +269,11 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.news.push(.Front)
         }
         .Desk(n) => {
-            if n is .Is(d) { c.desk = .Some(d.clone()) }
+            if n is .Is(d) {
+                // Rows that stand already show a file differently inside the program.
+                if c.desk.is_none() { c.rev += 1 }
+                c.desk = .Some(d.clone())
+            }
             c.news.push(.Desk(move n))
         }
     }

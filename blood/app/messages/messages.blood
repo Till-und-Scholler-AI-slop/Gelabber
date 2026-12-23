@@ -129,6 +129,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Stay => s.leaving = .None
         .Trust => { if s.leaving is .Some(l) { s.leaving = .Some((l.0.clone(), !l.1)) } }
+        .OpenFile(id, n) => { if message(c, id) is .Some(m) && n < m.files.len() { c.fx.push(.Desk(.OpenFile { href: address(m.files[n]), name: m.files[n].name.clone() })) } }
         .Picture(id, n) => { if message(c, id) is .Some(m) && n < m.files.len() { s.picture = .Some(m.files[n].clone()) } }
         .ClosePicture => s.picture = .None
         .Retry => {
