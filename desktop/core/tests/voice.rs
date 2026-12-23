@@ -16,7 +16,8 @@ mod common;
 
 use common::{Server, blocking, run_host_test, wait_for};
 use gelabber_media_core::{
-    Audio, Consumer, Device, Direction, Engine, OutputSound, Producer, Source, Transport,
+    Audio, Consumer, Device, Direction, Engine, OutputSound, Producer, ProgramStream,
+    ProgramVolumes, Source, Transport,
 };
 use mediasoup::prelude::Transport as _;
 use mediasoup::prelude::*;
@@ -1260,6 +1261,119 @@ async fn voices_with_places(server: &Server, mic_id: &str, speakers_id: &str) {
     one.set_pan(0.0).unwrap();
     two.set_pan(0.0).unwrap();
     balance_when("back in the centre", 1.0).await;
+}
+
+/// The stream of the application called `name`, once `ready` accepts it.
+async fn program_when(
+    programs: &ProgramVolumes,
+    name: &str,
+    ready: impl Fn(&ProgramStream) -> bool,
+) -> ProgramStream {
+    let start = Instant::now();
+    loop {
+        let listed = programs.list().expect("PipeWire answers");
+        let found = listed
+            .iter()
+            .find(|s| s.apps.iter().any(|app| app == name) && ready(s));
+        if let Some(stream) = found {
+            return stream.clone();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{listed:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// GEL-263: another program's volume goes where it is set, exactly, and the
+/// session keeps it for the program's next stream, which is what
+/// "Andere Programme leiser stellen" undoes after a program was closed. What
+/// this process started is not among the programs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_programs_volume_is_set_and_kept_for_its_next_stream() {
+    let _session = SESSION.lock().await;
+    if std::env::var_os("GELABBER_TEST_AUDIO").is_none() {
+        eprintln!("skipped: set GELABBER_TEST_AUDIO=1 inside fake-desktop-session.sh");
+        return;
+    }
+    let own = Player(
+        std::process::Command::new("sh")
+            .args(["-c", &format!("exec {NOISE_PLAYER}"), "gelabber-own"])
+            .spawn()
+            .expect("paplay"),
+    );
+    sink_input_of("gelabber-own").await;
+    let pid = start_player("gelabber-game");
+    let programs = ProgramVolumes::open().expect("PipeWire");
+    let game = program_when(&programs, "gelabber-game", |_| true).await;
+    assert_eq!(game.apps[0], binary_of("paplay"), "{game:?}");
+    let listed = programs.list().unwrap();
+    assert!(
+        !listed
+            .iter()
+            .any(|s| s.apps.contains(&"gelabber-own".into())),
+        "{listed:?}"
+    );
+    drop(own);
+
+    let lowered: Vec<f32> = game.volumes.iter().map(|v| v * 0.25).collect();
+    assert!(programs.set(&game.id, &lowered));
+    let near = |volumes: &[f32]| {
+        volumes.len() == lowered.len()
+            && volumes
+                .iter()
+                .zip(&lowered)
+                .all(|(a, b)| (a - b).abs() <= b * 5e-4)
+    };
+    program_when(&programs, "gelabber-game", |s| near(&s.volumes)).await;
+    stop_player(&pid);
+    let start = Instant::now();
+    while programs.volumes(&game.id).is_some() {
+        assert!(start.elapsed() < Duration::from_secs(10), "still playing");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!programs.set(&game.id, &game.volumes), "it is gone");
+
+    let pid = start_player("gelabber-game");
+    let again = program_when(&programs, "gelabber-game", |s| near(&s.volumes)).await;
+    assert_ne!(again.id, game.id);
+    assert!(programs.set(&again.id, &game.volumes));
+    program_when(&programs, "gelabber-game", |s| s.volumes == game.volumes).await;
+    stop_player(&pid);
+}
+
+/// GEL-263: a game on the speakers reaches the others while the echo
+/// canceller knows the call's playout only, and hardly with "Echo-
+/// Unterdrückung für den ganzen Systemton". The call's own voices leave as
+/// little either way, also with a sound card whose clock is off. Generated
+/// signals through the engine's echo canceller; no sound card.
+#[test]
+fn another_programs_echo_goes_only_with_the_system_sound_as_reference() {
+    let reduction = |options: Value| {
+        let levels = gelabber_media_core::measure_echo(&options).unwrap();
+        let reduction = level(&levels, "heardDb") - level(&levels, "sentDb");
+        eprintln!("echo reduced by {reduction:.1} dB: {options} {levels}");
+        reduction
+    };
+    let game = |system_echo: bool| {
+        reduction(json!({"systemEcho": system_echo, "voices": false, "driftPpm": 100}))
+    };
+    let (playout, system) = (game(false), game(true));
+    assert!(playout < 3.0, "the playout says nothing about a game");
+    assert!(system > 12.0, "the system's sound does");
+    let voices = |system_echo: bool| {
+        reduction(json!({"systemEcho": system_echo, "program": false, "driftPpm": 100}))
+    };
+    let (playout, system) = (voices(false), voices(true));
+    assert!(playout > 30.0 && system > playout - 5.0);
+}
+
+/// The echo canceller's reference (GEL-263) on a made-up output device:
+/// desktop/native/tests/system_echo_test.cc holds which sound it is as the
+/// switch, echo cancellation, the microphone and the output change, and that
+/// it goes on through pauses, late packets and a clock that is off, on every
+/// platform.
+#[test]
+fn the_echo_reference_follows_the_output_and_falls_back_to_the_playout() {
+    run_host_test("system_echo_test", "the echo canceller's reference");
 }
 
 /// Source audio against sound cards whose clocks are off the system clock,

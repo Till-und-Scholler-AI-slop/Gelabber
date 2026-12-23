@@ -160,7 +160,7 @@ target_include_directories(rnnoise
 target_compile_options(rnnoise PRIVATE -w)
 
 add_library(gelabber_media SHARED src/gelabber_media.cc src/capture_dsp.cc src/camera_source.cc
-  src/video_codec_factory.cc src/file_video_decoder.cc)
+  src/video_codec_factory.cc src/file_video_decoder.cc src/echo_measurement.cc)
 target_include_directories(gelabber_media
   PUBLIC include
   PRIVATE ${mediasoupclient_SOURCE_DIR}/include)
@@ -206,10 +206,13 @@ if(WIN32)
   # C++/WinRT, Direct3D 11 for the frames (src/screen_source_win.cc).
   # Application sound: WASAPI process loopback (src/app_audio_win.cc), which
   # needs a Windows SDK of 10.0.20348 or later to build.
+  # The echo canceller's system sound and the raw microphone: WASAPI
+  # (src/sound_capture_win.cc).
   # H264 and AV1 on the GPU: Media Foundation's encoder and decoder MFTs
   # (src/mf_video.cc), which come with Windows and the GPU drivers. libwebrtc
   # is built with rtc_use_h264=false and WEBRTC_USE_H264 stays undefined.
-  target_sources(gelabber_media PRIVATE src/screen_source_win.cc src/app_audio_win.cc src/mf_video.cc)
+  target_sources(gelabber_media PRIVATE src/screen_source_win.cc src/app_audio_win.cc
+    src/sound_capture_win.cc src/mf_video.cc)
   # WEBRTC_WIN, NOMINMAX and WIN32_LEAN_AND_MEAN come from libmediasoupclient;
   # these are the other Windows defines libwebrtc is built with. The screen
   # source does not use libwebrtc's DesktopCapturer, so RTC_ENABLE_WIN_WGC
