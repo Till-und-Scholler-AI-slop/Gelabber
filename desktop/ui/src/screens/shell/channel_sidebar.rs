@@ -663,8 +663,14 @@ pub fn show(
                 let Some(link) = ui.ctx().read_response(link) else {
                     continue;
                 };
-                // The link keeps its click and focus, and can be dragged too.
-                let link = link.interact(egui::Sense::DRAG);
+                // The link keeps its click and can be dragged too. It keeps the
+                // focus an action of the row gave it in this frame: egui takes
+                // that from a widget that senses none.
+                let sense = match link.has_focus() {
+                    true => egui::Sense::DRAG | egui::Sense::FOCUSABLE,
+                    false => egui::Sense::DRAG,
+                };
+                let link = link.interact(sense);
                 if let Some(drop) = channel_moves::drag(ui, &link, row, &view, list, area.top()) {
                     moved = Some(drop.made);
                 }
