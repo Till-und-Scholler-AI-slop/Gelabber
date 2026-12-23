@@ -1,0 +1,109 @@
+/// Additions of the media-transport spike: a batched UDP socket for event loops that own their
+/// connections, a packet writer into a reused buffer, and seeded randomness for simulations.
+namespace quic
+
+/// One UDP socket with batched receive and send.
+pub linear struct UdpSocket {
+    priv sock: std.os.Fd,
+    priv local: std.sys.SocketAddr,
+    priv buf: std.bytes.Bytes,
+    priv lens: Vec<u32>,
+    priv addrs: Vec<RawAddr>,
+}
+
+/// Binds a non-blocking UDP socket with 4 MiB kernel buffers.
+pub fn UdpSocket.bind(local: std.sys.SocketAddr) -> UdpSocket needs { Native, std.sys.Net } fails { Error } {
+    let sock = std.sys.bind_udp(local) catch { e => fail io_err(e) }
+    errdefer std.sys.Net.close_quiet(move sock)
+    std.sys.Net.set_nonblocking(sock, true) catch { e => fail io_err(e) }
+    tune_udp_socket(sock)
+    let port = std.sys.Net.local_port(sock) catch { e => fail io_err(e) }
+    let lens: Vec<u32> = Vec.with_capacity(RX_BATCH_PACKETS)
+    let addrs: Vec<RawAddr> = Vec.with_capacity(RX_BATCH_PACKETS)
+    for _ in 0..RX_BATCH_PACKETS {
+        lens.push(0u32)
+        addrs.push(raw_addr_zero())
+    }
+    UdpSocket {
+        sock: move sock,
+        local: local.with_port(port),
+        buf: std.bytes.Bytes.zeroed(RX_BATCH_PACKETS * RX_BATCH_STRIDE),
+        lens: move lens,
+        addrs: move addrs,
+    }
+}
+
+pub fn UdpSocket.local_addr(s: UdpSocket) -> std.sys.SocketAddr { s.local }
+
+/// Registers the socket for readability with `poller` under `token`.
+pub fn UdpSocket.register(s: UdpSocket, mut poller: std.sys.Poller, token: u64) needs { std.sys.Poll } fails { Error } {
+    std.sys.Poll.register_fd(mut poller, s.sock.borrow(), std.sys.Token { raw: token }, std.sys.Interest.of(.Readable)) catch { e => fail io_err(e) }
+}
+
+/// Receives up to 32 datagrams, then read them with `packet` and `from`.
+pub fn UdpSocket.recv_batch(mut s: UdpSocket) -> u64 needs { Native, std.sys.Net } fails { Error } {
+    let got = std.ffi.CSize.from_u64(0)
+    let rc = Native.udp_recv_batch(
+        s.sock.borrow().raw_fd(),
+        mut s.buf.slice_mut(0, RX_BATCH_PACKETS * RX_BATCH_STRIDE),
+        std.ffi.CSize.from_u64(RX_BATCH_STRIDE),
+        mut s.lens.slice_mut(0, RX_BATCH_PACKETS),
+        mut s.addrs.slice_mut(0, RX_BATCH_PACKETS),
+        std.ffi.CSize.from_u64(RX_BATCH_PACKETS),
+        mut got,
+    )
+    if rc != BQ_OK { fail Error.IoError { detail: "UDP batch recv failed" } }
+    got.to_u64()
+}
+
+/// Bytes of datagram `i` of the last batch.
+pub fn UdpSocket.packet(s: UdpSocket, i: u64) -> [u8] {
+    let base = i * RX_BATCH_STRIDE
+    s.buf.view_of()[base..base + s.lens[i].to_u64()]
+}
+
+/// Sender of datagram `i` of the last batch.
+pub fn UdpSocket.from(s: UdpSocket, i: u64) -> Option<std.sys.SocketAddr> {
+    socket_addr_of_raw(s.addrs[i])
+}
+
+/// Sends the datagrams packed back to back in `buf`. `false` means the kernel buffer was full.
+pub fn UdpSocket.send_batch(
+    s: UdpSocket,
+    remote: std.sys.SocketAddr,
+    buf: [u8],
+    lens: [u32],
+) -> bool needs { Native, std.sys.Net } fails { Error } {
+    send_batch_udp(s.sock, true, false, remote, buf, lens)?
+}
+
+pub fn UdpSocket.close(move s: UdpSocket) needs { std.sys.Net } {
+    let UdpSocket { sock, .. } = move s
+    std.sys.Net.close_quiet(move sock)
+}
+
+/// Writes up to `max` packets into the reused buffers `out` (`max * 1500` bytes) and `lens`.
+pub fn Connection.write_into(
+    mut c: Connection,
+    mut out: std.bytes.Bytes,
+    mut lens: Vec<u32>,
+    max: u64,
+    now_ns: u64,
+) -> PacketBatch needs { Native } fails { Error } {
+    conn_write_batch_into(mut c, mut out, mut lens, max, now_ns)?
+}
+
+/// Datagrams dropped from the send queue because newer ones needed the room.
+pub fn Connection.datagrams_dropped(c: Connection) -> u64 needs { Native } {
+    Native.dgram_dropped(conn_raw_ptr(c))
+}
+
+/// Seeds every random number of this thread's QUIC and TLS state. Only for simulations.
+pub fn seed_randomness(seed: u32) needs { Native } fails { Error } {
+    if Native.test_seed(seed) != BQ_OK {
+        fail Error.InvalidState { detail: "OpenSSL refused the seeded generator" }
+    }
+}
+
+/// Stream 0, the placeholder session of a native client.
+pub fn StreamId.zero() -> StreamId { stream_id_unchecked(0u64) }

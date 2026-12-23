@@ -1,0 +1,181 @@
+/// WebTransport over HTTP/3 (draft-ietf-webtrans-http3) on the sans-I/O `Connection`.
+///
+/// A client opens a session with an extended CONNECT (`:protocol: webtransport`), which arrives as
+/// `Event.Headers`; `accept_webtransport` answers it. Its streams then arrive as
+/// `Event.WebTransportStream` and `Event.WebTransportData`, its datagrams as `Event.Datagram`.
+/// A native client with `Config.raw_alpn` gets the same events without the HTTP/3 layer.
+namespace http.h3
+
+/// First HTTP/3 error code that carries a WebTransport application error (section 4.4).
+priv const WT_ERROR_FIRST: u64 = 0x52e4a40fa8dbu64
+
+/// Maps a 32-bit WebTransport error to its HTTP/3 code, stepping over the reserved ones.
+pub fn webtransport_error(code: u32) -> u64 {
+    let n = code.to_u64()
+    WT_ERROR_FIRST + n + n / 0x1eu64
+}
+
+/// `true` when `headers` open a WebTransport session.
+pub fn is_webtransport_connect(headers: Vec<Header>) -> bool {
+    let method = find_header(headers, ":method") ?? ""
+    let protocol = find_header(headers, ":protocol") ?? ""
+    method == "CONNECT" && (protocol == "webtransport" || protocol == "webtransport-h3")
+}
+
+/// Accepts the session of CONNECT stream `session`.
+pub fn Connection.accept_webtransport(mut c: Connection, session: quic.StreamId) needs { quic.Native } fails { Error } {
+    c.send_response_headers(
+        session,
+        [Header.new(":status", "200"), Header.new("sec-webtransport-http3-draft", "draft02")],
+        false,
+    )?
+}
+
+/// `true` for a native client without HTTP/3 framing.
+pub fn Connection.is_raw(c: Connection) -> bool { c.alpn is .Raw }
+
+/// Opens a unidirectional stream in `session`; its prefix is already written.
+pub fn Connection.open_webtransport_uni(
+    mut c: Connection,
+    session: quic.StreamId,
+) -> quic.StreamId needs { quic.Native } fails { Error } {
+    let sid = c.qconn.open_uni_stream() catch { e => fail map_quic_err(e) }
+    if !(c.alpn is .Raw) {
+        c.state.frame_scratch.clear()
+        let _ = varint_enc(STREAM_WEBTRANSPORT_UNI, mut c.state.frame_scratch)?
+        let _ = varint_enc(session.raw(), mut c.state.frame_scratch)?
+        let _ = c.qconn.stream_write(sid, c.state.frame_scratch.view_of(), false) catch { e => fail map_quic_err(e) }
+    }
+    sid
+}
+
+/// Queues `data` on a WebTransport stream. What QUIC does not take now waits inside `c`.
+pub fn Connection.write_webtransport(
+    mut c: Connection,
+    stream_id: quic.StreamId,
+    data: [u8],
+    fin: bool,
+) needs { quic.Native } fails { Error } {
+    write_stream_qconn(mut c.qconn, mut c.state, stream_id, data, fin)?
+}
+
+/// Gives up on a stream: the peer gets RESET_STREAM and drops what it has.
+pub fn Connection.reset_webtransport(mut c: Connection, stream_id: quic.StreamId, code: u32) needs { quic.Native } {
+    let _ = c.state.pending_tx.remove(stream_id.raw())
+    match (try c.qconn.stream_reset(stream_id, webtransport_error(code))) { .Ok(()) => (), .Err(_) => () }
+}
+
+/// Asks the peer to stop sending on a stream.
+pub fn Connection.refuse_webtransport(mut c: Connection, stream_id: quic.StreamId, code: u32) needs { quic.Native } {
+    match (try c.qconn.stream_stop_sending(stream_id, webtransport_error(code))) { .Ok(()) => (), .Err(_) => () }
+}
+
+/// Sends an unreliable datagram in `session`. Fails when it is larger than the path allows.
+pub fn Connection.send_webtransport_datagram(
+    mut c: Connection,
+    session: quic.StreamId,
+    data: [u8],
+) needs { quic.Native } fails { Error } {
+    if c.alpn is .Raw {
+        c.qconn.send_datagram(data) catch { e => fail map_quic_err(e) }
+    } else {
+        c.send_datagram(session, data)?
+    }
+}
+
+/// How far an outgoing stream is.
+@derive(Copy, Eq, Show)
+pub enum SendProgress {
+    /// Complete here, but some of it has never been sent: congestion or flow control holds it back.
+    Waiting,
+    /// Still being written, or sent and not yet acknowledged.
+    Underway,
+    /// Acknowledged, reset, or not wanted by the peer.
+    Done,
+}
+
+pub fn Connection.send_progress(c: Connection, stream_id: quic.StreamId) -> SendProgress needs { quic.Native } {
+    let held = c.state.pending_tx.get_view(stream_id.raw()) is .Some(_)
+    match (try c.qconn.stream_state(stream_id)) {
+        .Ok(st) => {
+            if st.closed || st.peer_stop_sending is .Some(_) { return .Done }
+            if held || (st.tx_fin_queued && !st.tx_fin_sent) { return .Waiting }
+            if st.tx_fin_sent && st.tx_queued_bytes == 0u64 { return .Done }
+            .Underway
+        }
+        .Err(_) => .Done,
+    }
+}
+
+/// Datagrams dropped before they left because newer ones needed the room.
+pub fn Connection.datagrams_dropped(c: Connection) -> u64 needs { quic.Native } { c.qconn.datagrams_dropped() }
+
+/// Active connection IDs, for routing incoming packets.
+pub fn Connection.local_scids(c: Connection) -> Vec<quic.ConnectionId> needs { quic.Native } { c.qconn.local_scids() }
+
+/// `true` once after the set of connection IDs changed.
+pub fn Connection.take_scids_changed(mut c: Connection) -> bool { std.mem.replace(mut c.scids_dirty, false) }
+
+/// Writes up to `max` packets back to back into the reused buffers `out` and `lens`.
+pub fn Connection.write_batch(
+    mut c: Connection,
+    mut out: std.bytes.Bytes,
+    mut lens: Vec<u32>,
+    max: u64,
+    now_ns: u64,
+) -> quic.PacketBatch needs { quic.Native } fails { Error } {
+    if c.state.closed_err is .Some((code, reason)) && !c.qconn.is_closed() {
+        let last = std.bytes.Bytes.new()
+        let n = c.qconn.close(code, reason, mut last, now_ns) catch { e => fail map_quic_err(e) }
+        out.copy_from_slice(0u64, last.view_of(), 0u64, n)
+        lens[0] = n.to_u32()
+        return quic.PacketBatch { packet_count: if n > 0u64 { 1u64 } else { 0u64 }, total_bytes: n }
+    }
+    c.qconn.write_into(mut out, mut lens, max, now_ns) catch { e => fail map_quic_err(e) }
+}
+
+/// Event pump of a native client: streams and datagrams without HTTP/3 framing.
+priv fn connection_poll_raw(mut c: Connection) needs { quic.Native } {
+    while c.qconn.next_event() is .Some(ev) {
+        match ev {
+            .StreamOpened { id } =>
+                c.state.events.push(.WebTransportStream { stream_id: id, session_id: 0u64, bidi: id.is_bidirectional() })
+            .StreamReadable { id, .. } => {
+                loop {
+                    c.rx_buf.clear()
+                    match (try c.qconn.stream_read(id, mut c.rx_buf, RX_CHUNK_BYTES)) {
+                        .Err(_) => break
+                        .Ok(r) => {
+                            state_push_webtransport_data(mut c.state, id, c.rx_buf.view_of(), r.fin)
+                            if r.fin || r.bytes_read < RX_CHUNK_BYTES { break }
+                        }
+                    }
+                }
+            }
+            .StreamWritable { id } => flush_one_pending_qconn(mut c.qconn, mut c.state, id)
+            .StreamReset { id, error_code } => c.state.events.push(.StreamReset { stream_id: id, error_code })
+            .StreamStopSending { id, .. } | .StreamClosed { id, .. } => {
+                let _ = c.state.pending_tx.remove(id.raw())
+            }
+            .DatagramReceived => {
+                loop {
+                    let buf = state_take_buf(mut c.state, 1500u64)
+                    if (try c.qconn.recv_datagram(mut buf)) is .Ok(.Some(_)) {
+                        c.state.events.push(.Datagram { stream_id: raw_session(), data: move buf })
+                    } else {
+                        c.state.recycle_buf(move buf)
+                        break
+                    }
+                }
+            }
+            .ConnectionClosed { is_application, code } => c.state.events.push(.Closed { is_application, code })
+            .ScidsChanged => c.scids_dirty = true
+            _ => ()
+        }
+    }
+}
+
+/// Session of a native client: it has exactly one, so the ID is only a placeholder.
+pub fn raw_session() -> quic.StreamId {
+    quic.StreamId.zero()
+}

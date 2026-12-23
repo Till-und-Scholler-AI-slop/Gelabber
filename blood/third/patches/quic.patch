@@ -1,0 +1,352 @@
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/quic/conn.blood spikes/media-transport/vendor/quic/conn.blood
+--- ref/blood-0.0.20/pkg/quic/conn.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/quic/conn.blood	2026-12-23 17:06:20
+@@ -738,7 +738,9 @@
+     mut c: Connection,
+     mut out: std.bytes.Bytes,
+ ) -> Option<u64> needs { Native } fails { Error } {
+-    let cap: u64 = 65_536
++    // media-transport patch: a datagram never exceeds one packet, and zeroing 64 KiB for each
++    // 100-byte audio frame was the most expensive part of receiving it.
++    let cap: u64 = 2_048
+     let start = out.len()
+     out.resize(start + cap, 0u8)
+     let len_out = std.ffi.CSize.from_u64(0)
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/quic/ffi.blood spikes/media-transport/vendor/quic/ffi.blood
+--- ref/blood-0.0.20/pkg/quic/ffi.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/quic/ffi.blood	2026-12-23 17:04:50
+@@ -311,6 +311,10 @@
+         mut len_out: std.ffi.CSize,
+     ) -> i32 = "blood_quic_dgram_recv"
+ 
++    priv fn test_seed(seed: u32) -> i32 = "blood_quic_test_seed"
++
++    priv fn dgram_dropped(conn: std.ffi.MutPtr<u8>) -> u64 = "blood_quic_dgram_dropped"
++
+     priv fn write_version_neg(
+         dcid: [u8],
+         scid: [u8],
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/quic/media_ext.blood spikes/media-transport/vendor/quic/media_ext.blood
+--- ref/blood-0.0.20/pkg/quic/media_ext.blood	1970-01-01 01:00:00
++++ spikes/media-transport/vendor/quic/media_ext.blood	2026-12-23 17:06:10
+@@ -0,0 +1,109 @@
++/// Additions of the media-transport spike: a batched UDP socket for event loops that own their
++/// connections, a packet writer into a reused buffer, and seeded randomness for simulations.
++namespace quic
++
++/// One UDP socket with batched receive and send.
++pub linear struct UdpSocket {
++    priv sock: std.os.Fd,
++    priv local: std.sys.SocketAddr,
++    priv buf: std.bytes.Bytes,
++    priv lens: Vec<u32>,
++    priv addrs: Vec<RawAddr>,
++}
++
++/// Binds a non-blocking UDP socket with 4 MiB kernel buffers.
++pub fn UdpSocket.bind(local: std.sys.SocketAddr) -> UdpSocket needs { Native, std.sys.Net } fails { Error } {
++    let sock = std.sys.bind_udp(local) catch { e => fail io_err(e) }
++    errdefer std.sys.Net.close_quiet(move sock)
++    std.sys.Net.set_nonblocking(sock, true) catch { e => fail io_err(e) }
++    tune_udp_socket(sock)
++    let port = std.sys.Net.local_port(sock) catch { e => fail io_err(e) }
++    let lens: Vec<u32> = Vec.with_capacity(RX_BATCH_PACKETS)
++    let addrs: Vec<RawAddr> = Vec.with_capacity(RX_BATCH_PACKETS)
++    for _ in 0..RX_BATCH_PACKETS {
++        lens.push(0u32)
++        addrs.push(raw_addr_zero())
++    }
++    UdpSocket {
++        sock: move sock,
++        local: local.with_port(port),
++        buf: std.bytes.Bytes.zeroed(RX_BATCH_PACKETS * RX_BATCH_STRIDE),
++        lens: move lens,
++        addrs: move addrs,
++    }
++}
++
++pub fn UdpSocket.local_addr(s: UdpSocket) -> std.sys.SocketAddr { s.local }
++
++/// Registers the socket for readability with `poller` under `token`.
++pub fn UdpSocket.register(s: UdpSocket, mut poller: std.sys.Poller, token: u64) needs { std.sys.Poll } fails { Error } {
++    std.sys.Poll.register_fd(mut poller, s.sock.borrow(), std.sys.Token { raw: token }, std.sys.Interest.of(.Readable)) catch { e => fail io_err(e) }
++}
++
++/// Receives up to 32 datagrams, then read them with `packet` and `from`.
++pub fn UdpSocket.recv_batch(mut s: UdpSocket) -> u64 needs { Native, std.sys.Net } fails { Error } {
++    let got = std.ffi.CSize.from_u64(0)
++    let rc = Native.udp_recv_batch(
++        s.sock.borrow().raw_fd(),
++        mut s.buf.slice_mut(0, RX_BATCH_PACKETS * RX_BATCH_STRIDE),
++        std.ffi.CSize.from_u64(RX_BATCH_STRIDE),
++        mut s.lens.slice_mut(0, RX_BATCH_PACKETS),
++        mut s.addrs.slice_mut(0, RX_BATCH_PACKETS),
++        std.ffi.CSize.from_u64(RX_BATCH_PACKETS),
++        mut got,
++    )
++    if rc != BQ_OK { fail Error.IoError { detail: "UDP batch recv failed" } }
++    got.to_u64()
++}
++
++/// Bytes of datagram `i` of the last batch.
++pub fn UdpSocket.packet(s: UdpSocket, i: u64) -> [u8] {
++    let base = i * RX_BATCH_STRIDE
++    s.buf.view_of()[base..base + s.lens[i].to_u64()]
++}
++
++/// Sender of datagram `i` of the last batch.
++pub fn UdpSocket.from(s: UdpSocket, i: u64) -> Option<std.sys.SocketAddr> {
++    socket_addr_of_raw(s.addrs[i])
++}
++
++/// Sends the datagrams packed back to back in `buf`. `false` means the kernel buffer was full.
++pub fn UdpSocket.send_batch(
++    s: UdpSocket,
++    remote: std.sys.SocketAddr,
++    buf: [u8],
++    lens: [u32],
++) -> bool needs { Native, std.sys.Net } fails { Error } {
++    send_batch_udp(s.sock, true, false, remote, buf, lens)?
++}
++
++pub fn UdpSocket.close(move s: UdpSocket) needs { std.sys.Net } {
++    let UdpSocket { sock, .. } = move s
++    std.sys.Net.close_quiet(move sock)
++}
++
++/// Writes up to `max` packets into the reused buffers `out` (`max * 1500` bytes) and `lens`.
++pub fn Connection.write_into(
++    mut c: Connection,
++    mut out: std.bytes.Bytes,
++    mut lens: Vec<u32>,
++    max: u64,
++    now_ns: u64,
++) -> PacketBatch needs { Native } fails { Error } {
++    conn_write_batch_into(mut c, mut out, mut lens, max, now_ns)?
++}
++
++/// Datagrams dropped from the send queue because newer ones needed the room.
++pub fn Connection.datagrams_dropped(c: Connection) -> u64 needs { Native } {
++    Native.dgram_dropped(conn_raw_ptr(c))
++}
++
++/// Seeds every random number of this thread's QUIC and TLS state. Only for simulations.
++pub fn seed_randomness(seed: u32) needs { Native } fails { Error } {
++    if Native.test_seed(seed) != BQ_OK {
++        fail Error.InvalidState { detail: "OpenSSL refused the seeded generator" }
++    }
++}
++
++/// Stream 0, the placeholder session of a native client.
++pub fn StreamId.zero() -> StreamId { stream_id_unchecked(0u64) }
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/quic/package.blood spikes/media-transport/vendor/quic/package.blood
+--- ref/blood-0.0.20/pkg/quic/package.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/quic/package.blood	2026-12-23 17:04:27
+@@ -56,12 +56,16 @@
+             "blood_quic_udp_send_batch",
+             "blood_quic_udp_recv_batch",
+             "blood_quic_conn_recv_udp_batch",
++            "blood_quic_test_seed",
++            "blood_quic_dgram_dropped",
+         ]
+         macos: Link {
+             c_sources: ["quic_shim.c"]
+-            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2", "-I/opt/homebrew/include", "-I/usr/local/include"]
+-            libs: ["ngtcp2", "ngtcp2_crypto_ossl", "ssl", "crypto"]
+-            ld_flags: ["-L/opt/homebrew/lib", "-L/usr/local/lib", "-Wl,-rpath,/opt/homebrew/lib"]
++            include_dirs: ["native/include"]
++            lib_dirs: ["native/lib"]
++            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2", "-I/opt/homebrew/include"]
++            libs: ["ngtcp2_crypto_ossl", "ngtcp2", "ssl", "crypto"]
++            ld_flags: ["-L/opt/homebrew/lib", "-Wl,-rpath,/opt/homebrew/lib"]
+         }
+         linux: Link {
+             c_sources: ["quic_shim.c"]
+@@ -71,7 +75,7 @@
+         }
+     }
+     batches: [
+-        Batch { name: "quic", include: ["pkg/quic/*.blood"], exclude: ["pkg/quic/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/quic/*_tests.blood"] }
++        Batch { name: "quic", include: ["vendor/quic/*.blood"], exclude: ["vendor/quic/*_tests.blood"] }
++        Batch { name: "tests", marks: [.Test, .Leaf], include: ["vendor/quic/*_tests.blood"] }
+     ]
+ }
+\ No newline at end of file
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/quic/quic_shim.c spikes/media-transport/vendor/quic/quic_shim.c
+--- ref/blood-0.0.20/pkg/quic/quic_shim.c	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/quic/quic_shim.c	2026-12-23 17:08:35
+@@ -91,6 +91,7 @@
+ #define BQ_MAX_EVENTS             65536u
+ #define BQ_MAX_TX_BUF_PER_STREAM  (8u * 1024u * 1024u)
+ #define BQ_MAX_DGRAM_QUEUE        256u
++#define BQ_MAX_DGRAM_TX_QUEUE     64u
+ 
+ /* -------------------------------------------------------------------------- */
+ /* Flat C-ABI data structs                                                    */
+@@ -727,6 +728,7 @@
+     bq_dgram_node *dgram_tx_head;
+     bq_dgram_node *dgram_tx_tail;
+     uint32_t dgram_tx_count;
++    uint64_t dgram_tx_dropped;
+     bq_dgram_node *dgram_rx_head;
+     bq_dgram_node *dgram_rx_tail;
+     uint32_t dgram_rx_count;
+@@ -908,7 +910,14 @@
+     s->in_writable = 0;
+ }
+ 
++/* media-transport patch: streams leave in the order they were queued. Round robin would finish
++ * every waiting video frame late instead of the oldest one early. */
+ static void bq_writable_rotate(bq_conn *c, bq_stream *s) {
++    (void)c;
++    (void)s;
++}
++
++__attribute__((unused)) static void bq_writable_rotate_upstream(bq_conn *c, bq_stream *s) {
+     if (!s->in_writable || c->writable_head == c->writable_tail) return;
+     bq_writable_remove(c, s);
+     bq_writable_add(c, s);
+@@ -1871,8 +1880,10 @@
+     ngtcp2_pkt_info pi;
+     memset(&pi, 0, sizeof(pi));
+ 
+-    /* Emit queued unreliable datagrams first once handshake is complete */
+-    if (c->handshake_completed && c->dgram_tx_head) {
++    /* media-transport patch: fill one packet with as many queued datagrams as fit, then let
++     * stream data share the rest of it. */
++    int coalescing = 0;
++    while (c->handshake_completed && c->dgram_tx_head) {
+         bq_dgram_node *dn = c->dgram_tx_head;
+         int accepted = 0;
+         ngtcp2_ssize nwrite = ngtcp2_conn_write_datagram(
+@@ -1882,19 +1893,25 @@
+             out,
+             pkt_cap,
+             &accepted,
+-            NGTCP2_WRITE_DATAGRAM_FLAG_NONE,
++            NGTCP2_WRITE_DATAGRAM_FLAG_MORE,
+             c->next_dgram_id,
+             dn->data,
+             dn->len,
+             now_ns
+         );
+-        if (accepted) {
+-            c->next_dgram_id++;
++        int unsendable = nwrite == NGTCP2_ERR_INVALID_ARGUMENT;
++        if (accepted || unsendable) {
++            if (accepted) c->next_dgram_id++; else c->dgram_tx_dropped++;
+             c->dgram_tx_head = dn->next;
+             if (!c->dgram_tx_head) c->dgram_tx_tail = NULL;
+             free(dn);
+             c->dgram_tx_count--;
+         }
++        if (nwrite == NGTCP2_ERR_WRITE_MORE) {
++            coalescing = 1;
++            continue;
++        }
++        if (unsendable) continue;
+         if (nwrite > 0) {
+             *written_out = (size_t)nwrite;
+             bq_copy_path_remote(&ps.path, remote_out);
+@@ -1903,10 +1920,9 @@
+         if (nwrite < 0) {
+             return bq_map_ngtcp2_err((int)nwrite);
+         }
+-        /* nwrite == 0: congestion limited or waiting, fall through */
++        break; /* congestion or pacing limited */
+     }
+ 
+-    int coalescing = 0;
+     for (;;) {
+         bq_stream *s = c->handshake_completed ? c->writable_head : NULL;
+         if (!s) {
+@@ -2610,11 +2626,20 @@
+     if (!rp || rp->max_datagram_frame_size == 0) {
+         return BQ_ERR_INVALID_STATE;
+     }
+-    if (len > rp->max_datagram_frame_size || len > c->max_tx_udp_payload_size) {
++    /* media-transport patch: a datagram that no packet on the current path can hold would sit at
++     * the head of the queue for ever. 1 flag byte + 20 DCID + 4 packet number + 16 tag + 3 frame. */
++    size_t path_max = ngtcp2_conn_get_path_max_tx_udp_payload_size2(c->conn);
++    if (len > rp->max_datagram_frame_size || len + 44u > path_max) {
+         return BQ_ERR_INVALID_ARG;
+     }
+-    if (c->dgram_tx_count >= BQ_MAX_DGRAM_QUEUE) {
+-        return BQ_ERR_WOULD_BLOCK;
++    if (c->dgram_tx_count >= BQ_MAX_DGRAM_TX_QUEUE) {
++        /* media-transport patch: old audio is worthless, so the oldest datagram makes room. */
++        bq_dgram_node *old = c->dgram_tx_head;
++        c->dgram_tx_head = old->next;
++        if (!c->dgram_tx_head) c->dgram_tx_tail = NULL;
++        free(old);
++        c->dgram_tx_count--;
++        c->dgram_tx_dropped++;
+     }
+     bq_dgram_node *node = (bq_dgram_node *)malloc(sizeof(*node) + len);
+     if (!node) return BQ_ERR_NOMEM;
+@@ -2962,4 +2987,48 @@
+         bq_wake_blocked_streams(c);
+     }
+     return BQ_OK;
+-}
+\ No newline at end of file
++}
++
++/* -------------------------------------------------------------------------- */
++/* media-transport patch: deterministic randomness for simulation tests       */
++/* -------------------------------------------------------------------------- */
++#include <openssl/evp.h>
++#include <openssl/core_names.h>
++#include <openssl/params.h>
++
++static EVP_RAND_CTX *bq_seeded_rand(uint32_t seed) {
++    EVP_RAND *alg = EVP_RAND_fetch(NULL, "TEST-RAND", NULL);
++    if (!alg) return NULL;
++    EVP_RAND_CTX *ctx = EVP_RAND_CTX_new(alg, NULL);
++    EVP_RAND_free(alg);
++    if (!ctx) return NULL;
++    unsigned int strength = 256, generate = 1;
++    uint8_t entropy[64];
++    for (size_t i = 0; i < sizeof(entropy); i++) {
++        entropy[i] = (uint8_t)((seed >> ((i % 4) * 8)) ^ (i * 31u));
++    }
++    OSSL_PARAM params[4];
++    params[0] = OSSL_PARAM_construct_uint(OSSL_RAND_PARAM_STRENGTH, &strength);
++    params[1] = OSSL_PARAM_construct_uint(OSSL_RAND_PARAM_GENERATE, &generate);
++    params[2] = OSSL_PARAM_construct_octet_string(OSSL_RAND_PARAM_TEST_ENTROPY, entropy, sizeof(entropy));
++    params[3] = OSSL_PARAM_construct_end();
++    if (!EVP_RAND_instantiate(ctx, strength, 0, NULL, 0, params)) {
++        EVP_RAND_CTX_free(ctx);
++        return NULL;
++    }
++    return ctx;
++}
++
++/* Replaces this thread's OpenSSL generators with seeded ones. Tests only. */
++int32_t blood_quic_test_seed(uint32_t seed) {
++    EVP_RAND_CTX *pub = bq_seeded_rand(seed | 1u);
++    EVP_RAND_CTX *priv = bq_seeded_rand((seed * 2654435761u) | 1u);
++    if (!pub || !priv) return BQ_ERR_TLS;
++    if (!RAND_set0_public(NULL, pub) || !RAND_set0_private(NULL, priv)) return BQ_ERR_TLS;
++    return BQ_OK;
++}
++
++uint64_t blood_quic_dgram_dropped(void *ptr) {
++    bq_conn *c = (bq_conn *)ptr;
++    return c ? c->dgram_tx_dropped : 0u;
++}
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/quic/types.blood spikes/media-transport/vendor/quic/types.blood
+--- ref/blood-0.0.20/pkg/quic/types.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/quic/types.blood	2026-12-23 17:10:32
+@@ -387,4 +387,8 @@
+     if cfg.max_connections == 0u64 {
+         fail Error.InvalidConfig { detail: "max_connections must be at least 1" }
+     }
+-}
+\ No newline at end of file
++}
++/// Peers choose connection IDs, so maps keyed by them hash with a secret key (`std.SecureMap`).
++impl std.SipHash for ConnectionId {
++    @inline fn sip_hash(x: Self, key: std.crypto.SipKey) -> u64 { key.hash13(x.bytes[0u64..x.len.to_u64()]) }
++}

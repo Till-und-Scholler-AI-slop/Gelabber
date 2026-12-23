@@ -7,3 +7,4 @@
 *.o
 *.obj
 .out/
+third/quic/native/

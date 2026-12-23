@@ -1,0 +1,22 @@
+diff -ru a/pkg/ui/view.blood b/pkg/ui/view.blood
+--- a/pkg/ui/view.blood	2026-12-23 17:48:11
++++ b/pkg/ui/view.blood	2026-12-23 17:48:11
+@@ -2757,6 +2757,18 @@
+     push_describe_mark(mut v, node, flags, at, value.len().to_u32())
+ }
+ 
++/// Tells a screen reader that the node declared last is a text field the app draws itself: its name
++/// and the text in it.
++pub fn View.describe_field<Msg>(mut v: ui.View<Msg>, label: str, value: str) {
++    let .Some(node) = last_scoped_node(v) else { return }
++    let at = v.decl.bytes.len().to_u32()
++    std.buf.push_str(mut v.decl.bytes.items, label)
++    let value_at = v.decl.bytes.len().to_u32()
++    std.buf.push_str(mut v.decl.bytes.items, value)
++    v.decl.marks.push(ui.engine.Mark { node, field_label: .Some((at, label.len().to_u32())), multiline_field: true, flags: 0u8, value_at, value_len: value.len().to_u32() })
++    v.edit_gen = v.edit_gen.wrapping_add(1u64)
++}
++
+ /// Like `View.describe`, copying a UTF-8 byte slice directly into `Decl.bytes` in bulk.
+ pub fn View.describe_bytes<Msg>(mut v: ui.View<Msg>, flags: u8, value: [u8]) {
+     let .Some(node) = last_scoped_node(v) else { return }

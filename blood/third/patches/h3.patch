@@ -1,0 +1,619 @@
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/conn.blood spikes/media-transport/vendor/h3/conn.blood
+--- ref/blood-0.0.20/pkg/http/h3/conn.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/h3/conn.blood	2026-12-23 17:07:52
+@@ -17,8 +17,14 @@
+     priv qconn: quic.Connection,
+     priv state: State,
+     priv rx_buf: std.bytes.Bytes,
++    priv alpn: AlpnMode,
++    priv scids_dirty: bool = true,
+ }
+ 
++/// What the TLS handshake negotiated: HTTP/3, or `Config.raw_alpn` of a native client.
++@derive(Copy, Eq)
++priv enum AlpnMode { Unknown, H3, Raw, Refused }
++
+ /// Opens a sans-I/O HTTP/3 client connection over `quic.ClientTlsCtx`.
+ pub fn Connection.client_with_tls(
+     tls: quic.ClientTlsCtx,
+@@ -34,6 +40,7 @@
+         qconn: move qconn,
+         state: State.new(.Client, h3_config),
+         rx_buf: std.bytes.Bytes.with_capacity(RX_CHUNK_BYTES),
++        alpn: .Unknown,
+     }
+ }
+ 
+@@ -52,6 +59,7 @@
+         qconn: move qconn,
+         state: State.new(.Server, h3_config),
+         rx_buf: std.bytes.Bytes.with_capacity(RX_CHUNK_BYTES),
++        alpn: .Unknown,
+     }
+ }
+ 
+@@ -244,11 +252,12 @@
+ 
+ priv fn Connection.ensure_local_streams(mut c: Connection) needs { quic.Native } fails { Error } {
+     if c.state.is_protocol_closed() || c.qconn.is_closed() || c.state.local_streams_ready() || !c.qconn.is_handshake_completed() { return }
+-    if !(c.qconn.negotiated_alpn() == .Some(ALPN)) {
++    if !c.alpn_ok() {
+         c.fail_alpn_h3()
+         c.apply_actions()
+         return
+     }
++    if c.alpn is .Raw { return }
+     if c.qconn.streams_uni_left() < 3u64 { return }
+     let ctrl = c.qconn.open_uni_stream() catch { e => fail map_quic_err(e) }
+     let qenc = c.qconn.open_uni_stream() catch { e => fail map_quic_err(e) }
+@@ -282,6 +291,21 @@
+     }
+ }
+ 
++/// Checks the negotiated protocol once and remembers it: this runs for every packet.
++priv fn Connection.alpn_ok(mut c: Connection) -> bool needs { quic.Native } {
++    if c.alpn is .Unknown {
++        let got = c.qconn.negotiated_alpn() ?? ""
++        c.alpn = if got == ALPN {
++            .H3
++        } else if got.len() > 0u64 && got == c.state.config.raw_alpn {
++            .Raw
++        } else {
++            .Refused
++        }
++    }
++    !(c.alpn is .Refused)
++}
++
+ priv fn peer_connect_protocol_enabled(state: State) -> bool {
+     match state.peer_settings() {
+         .Some(ps) => ps.enable_connect_protocol,
+@@ -297,7 +321,11 @@
+ pub fn Connection.poll_transport(mut c: Connection, now_ns: u64) needs { quic.Native } fails { Error } {
+     let _ = now_ns
+     if c.state.is_protocol_closed() { c.apply_actions(); return }
+-    if c.qconn.is_handshake_completed() && !(c.qconn.negotiated_alpn() == .Some(ALPN)) {
++    if c.alpn is .Raw {
++        connection_poll_raw(mut c)
++        return
++    }
++    if c.qconn.is_handshake_completed() && !c.alpn_ok() {
+         c.fail_alpn_h3()
+         c.apply_actions()
+         return
+@@ -308,10 +336,15 @@
+     while c.qconn.next_event() is .Some(ev) {
+         match ev {
+             .HandshakeCompleted => {
+-                if !(c.qconn.negotiated_alpn() == .Some(ALPN)) {
++                if !c.alpn_ok() {
+                     c.fail_alpn_h3()
+                     break
+                 }
++                if c.alpn is .Raw {
++                    c.state.events.push(.RawReady)
++                    connection_poll_raw(mut c)
++                    return
++                }
+                 if !c.state.is_protocol_closed() {
+                     c.ensure_local_streams()?
+                 }
+@@ -368,6 +401,7 @@
+             .ConnectionClosed { is_application, code } => {
+                 c.state.events.push(.Closed { is_application, code })
+             }
++            .ScidsChanged => c.scids_dirty = true
+             _ => ()
+         }
+     }
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/endpoint.blood spikes/media-transport/vendor/h3/endpoint.blood
+--- ref/blood-0.0.20/pkg/http/h3/endpoint.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/h3/endpoint.blood	2026-12-23 17:06:10
+@@ -1032,7 +1032,7 @@
+             .GoAway { id } => s.events.push(.GoAway { conn_id, id })
+             .Datagram { stream_id, data } => s.events.push(.Datagram { conn_id, stream_id, data: move data })
+             .Closed { is_application, code } => s.events.push(.PeerClosed { conn_id, is_application, code })
+-            .InformationalHeaders { .. } => ()
++            .InformationalHeaders { .. } | .RawReady | .WebTransportStream { .. } | .WebTransportData { .. } => ()
+         }
+     }
+     let closed_now = false
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/frame.blood spikes/media-transport/vendor/h3/frame.blood
+--- ref/blood-0.0.20/pkg/http/h3/frame.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/h3/frame.blood	2026-12-23 17:05:58
+@@ -95,6 +95,10 @@
+     if s.enable_datagram {
+         payload_len += varint_size(SETTING_H3_DATAGRAM)? + 1u64
+     }
++    if s.webtransport {
++        payload_len += varint_size(SETTING_WEBTRANSPORT_DRAFT02)? + 1u64
++        payload_len += varint_size(SETTING_WEBTRANSPORT_MAX_SESSIONS_DRAFT07)? + 1u64
++    }
+     if send_grease {
+         // 0x21 + 0x1f * 3 = 0x7e (2-byte varint) with value 0
+         payload_len += varint_size(0x7eu64)? + 1u64
+@@ -122,6 +126,12 @@
+         let _ = varint_enc(SETTING_H3_DATAGRAM, mut out)?
+         let _ = varint_enc(1u64, mut out)?
+     }
++    if s.webtransport {
++        let _ = varint_enc(SETTING_WEBTRANSPORT_DRAFT02, mut out)?
++        let _ = varint_enc(1u64, mut out)?
++        let _ = varint_enc(SETTING_WEBTRANSPORT_MAX_SESSIONS_DRAFT07, mut out)?
++        let _ = varint_enc(1u64, mut out)?
++    }
+     if send_grease {
+         let _ = varint_enc(0x7eu64, mut out)?
+         let _ = varint_enc(0u64, mut out)?
+@@ -184,6 +194,11 @@
+                 fail Error.SettingsError { detail: "SETTINGS_H3_DATAGRAM must be 0 or 1" }
+             }
+             out.enable_datagram = val.value == 1u64
++        } else if id.value == SETTING_WEBTRANSPORT_DRAFT02
++            || id.value == SETTING_WEBTRANSPORT_MAX_SESSIONS_DRAFT07
++            || id.value == SETTING_WEBTRANSPORT_DRAFT17
++        {
++            if val.value > 0u64 { out.webtransport = true }
+         }
+     }
+     out
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/frame_tests.blood spikes/media-transport/vendor/h3/frame_tests.blood
+--- ref/blood-0.0.20/pkg/http/h3/frame_tests.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/h3/frame_tests.blood	2026-12-23 17:49:05
+@@ -717,17 +717,17 @@
+     }, [])?
+ }
+ 
+-test "validate header name and method match http.is_tchar across all bytes" {
++test "validate header name and method match is_tchar across all bytes" {
+     assert !is_valid_header_name([])
+     assert !is_valid_method("")
+     for i in 0u64..256u64 {
+         let b = i.to_u8()
+         let is_upper = b >= 65u8 && b <= 90u8
+-        assert is_valid_header_name([b]) == (http.is_tchar(b) && !is_upper)
++        assert is_valid_header_name([b]) == (is_tchar(b) && !is_upper)
+         if b < 128u8 {
+             let s = ""
+             std.text.push_byte(mut s, b)
+-            assert is_valid_method(s) == http.is_tchar(b)
++            assert is_valid_method(s) == is_tchar(b)
+         }
+     }
+     let long_valid = "X-CUSTOM-TOKEN-0123456789!#$%&'*+-.^_`|~"
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/package.blood spikes/media-transport/vendor/h3/package.blood
+--- ref/blood-0.0.20/pkg/http/h3/package.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/h3/package.blood	2026-12-23 17:49:09
+@@ -12,14 +12,14 @@
+ Package {
+     name: "http.h3"
+     src: "."
+-    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
++    caps: [.Net, .Clock]
+     test_caps: [.Fs, .Process, .Random, .Scheduler]
+     deps: [
+-        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+         Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+     ]
++    ffi: Ffi {}
+     batches: [
+-        Batch { name: "h3", include: ["pkg/http/h3/*.blood"], exclude: ["pkg/http/h3/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/http/h3/*_tests.blood"] }
++        Batch { name: "h3", include: ["vendor/h3/*.blood"], exclude: ["vendor/h3/*_tests.blood"] }
++        Batch { name: "tests", marks: [.Test, .Leaf], include: ["vendor/h3/*_tests.blood"] }
+     ]
+ }
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood spikes/media-transport/vendor/h3/state.blood
+--- ref/blood-0.0.20/pkg/http/h3/state.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/h3/state.blood	2026-12-23 17:48:41
+@@ -27,6 +27,8 @@
+     Push,
+     QpackEncoder,
+     QpackDecoder,
++    WebTransportPrefix,
++    WebTransport,
+     Ignored,
+ }
+ 
+@@ -49,6 +51,7 @@
+     InHeaders { rem: u64 },
+     InSkip { rem: u64 },
+     InPushPromiseHead { rem_payload: u64, rem_id: u64 },
++    InWebTransport,
+ }
+ 
+ priv struct ReqStream {
+@@ -597,8 +600,10 @@
+             s.events.push(.StreamReset { stream_id, error_code })
+         }
+         let _ = s.enforce_critical_tx_limit()
+-    } else {
+-        let _ = s.peer_unis.remove(raw)
++    } else if s.peer_unis.remove(raw) is .Some(u) {
++        if u.kind is .WebTransport {
++            s.events.push(.StreamReset { stream_id, error_code })
++        }
+     }
+ }
+ 
+@@ -610,9 +615,7 @@
+         s.fail_conn(ERR_CLOSED_CRITICAL_STREAM, "peer requested STOP_SENDING on critical stream")
+         return
+     }
+-    if stream_id.is_bidirectional() {
+-        let _ = s.pending_tx.remove(raw)
+-    }
++    let _ = s.pending_tx.remove(raw)
+     let _ = error_code
+ }
+ 
+@@ -762,6 +765,9 @@
+         }
+         return .Push
+     }
++    if stream_type == STREAM_WEBTRANSPORT_UNI && s.config.settings.webtransport {
++        return .WebTransportPrefix
++    }
+     // RFC 9114 §6.2.3: unknown/GREASE unidirectional stream types MUST be ignored
+     .Ignored
+ }
+@@ -812,6 +818,11 @@
+                 s.fail_conn(ERR_CLOSED_CRITICAL_STREAM, "peer closed QPACK decoder stream")
+             }
+         }
++        .WebTransportPrefix => s.on_webtransport_prefix(stream_id, data, fin)
++        .WebTransport => {
++            state_push_webtransport_data(mut s, stream_id, data, fin)
++            if fin { let _ = s.peer_unis.remove(stream_id.raw()) }
++        }
+         .Ignored => {
+             if fin {
+                 let _ = s.peer_unis.remove(stream_id.raw())
+@@ -821,6 +832,32 @@
+     }
+ }
+ 
++priv fn state_take_buf(mut s: State, min_cap: u64) -> std.bytes.Bytes { s.take_pooled_buf(min_cap) }
++
++priv fn state_push_webtransport_data(mut s: State, stream_id: quic.StreamId, data: [u8], fin: bool) {
++    if data.len() == 0u64 && !fin { return }
++    let out = s.take_pooled_buf(data.len())
++    out.push_bytes(data)
++    s.events.push(.WebTransportData { stream_id, data: move out, fin })
++}
++
++/// Reads the session ID that follows the stream type, across any split.
++priv fn State.on_webtransport_prefix(mut s: State, stream_id: quic.StreamId, data: [u8], fin: bool) {
++    let raw = stream_id.raw()
++    let .Some(uni) = s.peer_unis.remove(raw) else { return }
++    uni.id_buf.push_bytes(data)
++    match (try varint_dec(uni.id_buf.view_of(), 0u64)) {
++        .Ok(v) => {
++            s.events.push(.WebTransportStream { stream_id, session_id: v.value, bidi: false })
++            state_push_webtransport_data(mut s, stream_id, uni.id_buf.view_of()[v.len..uni.id_buf.len()], fin)
++            if !fin {
++                s.peer_unis.insert(raw, PeerUni { kind: .WebTransport, id_buf: std.bytes.Bytes.new() })
++            }
++        }
++        .Err(_) => if !fin { s.peer_unis.insert(raw, move uni) }
++    }
++}
++
+ // --------------------------------------------------------------------------
+ // Control stream frame parser (RFC 9114 §6.2.1 & §7.2)
+ // --------------------------------------------------------------------------
+@@ -905,7 +942,7 @@
+             .InData { .. } => {
+                 s.ctrl_mode = .NeedHeader
+             }
+-            .InPushPromiseHead { .. } => {
++            .InPushPromiseHead { .. } | .InWebTransport => {
+                 s.ctrl_mode = .NeedHeader
+             }
+         }
+@@ -1108,6 +1145,14 @@
+                     }
+                 }
+                 let .Some(fh) = hdr_opt else { break }
++                if fh.frame_type == SIGNAL_WEBTRANSPORT_BIDI && s.config.settings.webtransport
++                    && st.phase is .AwaitHeaders
++                {
++                    // The signal is followed by the session ID where a frame has its length.
++                    st.mode = .InWebTransport
++                    s.events.push(.WebTransportStream { stream_id, session_id: fh.payload_len, bidi: true })
++                    continue
++                }
+                 if is_reserved_h2_frame(fh.frame_type) {
+                     s.fail_conn(ERR_FRAME_UNEXPECTED, "reserved HTTP/2 frame on request stream")
+                     return
+@@ -1221,6 +1266,10 @@
+                 let left = rem - take
+                 st.mode = if left == 0u64 { .NeedHeader } else { .InSkip { rem: left } }
+             }
++            .InWebTransport => {
++                state_push_webtransport_data(mut s, stream_id, chunk[off..n], false)
++                off = n
++            }
+             .InPushPromiseHead { rem_payload, rem_id } => {
+                 let next_head = s.advance_push_promise_head(rem_payload, rem_id, chunk, off, n, fin)
+                 if next_head is .Some((rem_payload2, rem)) {
+@@ -1247,6 +1296,10 @@
+         st.rx_fin = true
+         if st.blocked_headers is .Some(_) {
+             s.streams.insert(raw, move st)
++            return
++        }
++        if st.mode is .InWebTransport {
++            state_push_webtransport_data(mut s, stream_id, b"", true)
+             return
+         }
+         if st.mode is .InPushPromiseHead { .. } {
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/types.blood spikes/media-transport/vendor/h3/types.blood
+--- ref/blood-0.0.20/pkg/http/h3/types.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/h3/types.blood	2026-12-23 17:05:58
+@@ -62,6 +62,15 @@
+ pub const SETTING_ENABLE_CONNECT_PROTOCOL: u64 = 0x08u64
+ pub const SETTING_H3_DATAGRAM: u64 = 0x33u64
+ 
++/// WebTransport settings: draft-02 (Chrome, Firefox), draft-07 (sessions) and draft-17.
++pub const SETTING_WEBTRANSPORT_DRAFT02: u64 = 0x2b603742u64
++pub const SETTING_WEBTRANSPORT_MAX_SESSIONS_DRAFT07: u64 = 0xc671706au64
++pub const SETTING_WEBTRANSPORT_DRAFT17: u64 = 0x20b8933bu64
++
++/// WebTransport stream type (unidirectional) and signal value (bidirectional).
++pub const STREAM_WEBTRANSPORT_UNI: u64 = 0x54u64
++pub const SIGNAL_WEBTRANSPORT_BIDI: u64 = 0x41u64
++
+ /// Local endpoint role in an HTTP/3 connection.
+ @derive(Copy, Eq, Hash, Show)
+ pub enum Role {
+@@ -118,6 +127,7 @@
+     pub qpack_blocked_streams: u64 = 0u64,
+     pub enable_connect_protocol: bool = false,
+     pub enable_datagram: bool = false,
++    pub webtransport: bool = false,
+ }
+ 
+ /// HTTP/3 connection configuration and defensive resource limits.
+@@ -141,6 +151,8 @@
+     pub send_grease: bool = false,
+     /// Maximum buffered outbound bytes per critical unidirectional stream (control, QPACK encoder/decoder) before closing with ERR_EXCESSIVE_LOAD.
+     pub max_control_tx_buf: u64 = 262_144u64,
++    /// ALPN of native clients that use the same streams and datagrams without HTTP/3 around them.
++    pub raw_alpn: str = "",
+ }
+ 
+ /// Single HTTP/3 header or pseudo-header field (`name` and `value` as UTF-8 `str`).
+@@ -312,6 +324,10 @@
+     StreamReset { stream_id: quic.StreamId, error_code: u64 },
+     GoAway { id: u64 },
+     Datagram { stream_id: quic.StreamId, data: std.bytes.Bytes },
++    /// A raw QUIC client (`Config.raw_alpn`) finished its handshake.
++    RawReady,
++    WebTransportStream { stream_id: quic.StreamId, session_id: u64, bidi: bool },
++    WebTransportData { stream_id: quic.StreamId, data: std.bytes.Bytes, fin: bool },
+     Closed { is_application: bool, code: u64 },
+ }
+ 
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/validate.blood spikes/media-transport/vendor/h3/validate.blood
+--- ref/blood-0.0.20/pkg/http/h3/validate.blood	2026-12-23 17:46:38
++++ spikes/media-transport/vendor/h3/validate.blood	2026-12-23 17:49:05
+@@ -19,7 +19,7 @@
+ /// Returns `true` if `b` is a valid lowercase HTTP/3 header name character (tchar minus A-Z).
+ @inline
+ priv fn is_valid_h3_name_byte(b: u8) -> bool {
+-    http.is_tchar(b) && !(b >= 65u8 && b <= 90u8)
++    is_tchar(b) && !(b >= 65u8 && b <= 90u8)
+ }
+ 
+ /// Validates a regular HTTP/3 header field name (non-empty lowercase `tchar`).
+@@ -91,7 +91,9 @@
+ priv fn is_valid_method(value: str) -> bool {
+     let bytes: [u8] = value
+     let n = bytes.len()
+-    n > 0u64 && http.token_end(bytes, 0u64, n) == n
++    if n == 0u64 { return false }
++    for b in bytes { if !is_tchar(b) { return false } }
++    true
+ }
+ 
+ /// RFC 3986 §3.1 scheme: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ).
+@@ -617,4 +619,13 @@
+         }
+         validate_regular_header(nb, vb, FieldContext.Trailer, mut cl)?
+     }
++}
++
++/// `http.is_tchar` of `pkg/http`, copied so that a media server needs no `http` package, whose
++/// manifest asks for files, processes and threads.
++priv fn is_tchar(b: u8) -> bool {
++    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
++        || b == 45u8 || b == 95u8 || b == 46u8 || b == 33u8 || b == 35u8 || b == 36u8
++        || b == 37u8 || b == 38u8 || b == 39u8 || b == 42u8 || b == 43u8
++        || b == 94u8 || b == 96u8 || b == 124u8 || b == 126u8
+ }
+diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/webtransport.blood spikes/media-transport/vendor/h3/webtransport.blood
+--- ref/blood-0.0.20/pkg/http/h3/webtransport.blood	1970-01-01 01:00:00
++++ spikes/media-transport/vendor/h3/webtransport.blood	2026-12-23 17:38:16
+@@ -0,0 +1,181 @@
++/// WebTransport over HTTP/3 (draft-ietf-webtrans-http3) on the sans-I/O `Connection`.
++///
++/// A client opens a session with an extended CONNECT (`:protocol: webtransport`), which arrives as
++/// `Event.Headers`; `accept_webtransport` answers it. Its streams then arrive as
++/// `Event.WebTransportStream` and `Event.WebTransportData`, its datagrams as `Event.Datagram`.
++/// A native client with `Config.raw_alpn` gets the same events without the HTTP/3 layer.
++namespace http.h3
++
++/// First HTTP/3 error code that carries a WebTransport application error (section 4.4).
++priv const WT_ERROR_FIRST: u64 = 0x52e4a40fa8dbu64
++
++/// Maps a 32-bit WebTransport error to its HTTP/3 code, stepping over the reserved ones.
++pub fn webtransport_error(code: u32) -> u64 {
++    let n = code.to_u64()
++    WT_ERROR_FIRST + n + n / 0x1eu64
++}
++
++/// `true` when `headers` open a WebTransport session.
++pub fn is_webtransport_connect(headers: Vec<Header>) -> bool {
++    let method = find_header(headers, ":method") ?? ""
++    let protocol = find_header(headers, ":protocol") ?? ""
++    method == "CONNECT" && (protocol == "webtransport" || protocol == "webtransport-h3")
++}
++
++/// Accepts the session of CONNECT stream `session`.
++pub fn Connection.accept_webtransport(mut c: Connection, session: quic.StreamId) needs { quic.Native } fails { Error } {
++    c.send_response_headers(
++        session,
++        [Header.new(":status", "200"), Header.new("sec-webtransport-http3-draft", "draft02")],
++        false,
++    )?
++}
++
++/// `true` for a native client without HTTP/3 framing.
++pub fn Connection.is_raw(c: Connection) -> bool { c.alpn is .Raw }
++
++/// Opens a unidirectional stream in `session`; its prefix is already written.
++pub fn Connection.open_webtransport_uni(
++    mut c: Connection,
++    session: quic.StreamId,
++) -> quic.StreamId needs { quic.Native } fails { Error } {
++    let sid = c.qconn.open_uni_stream() catch { e => fail map_quic_err(e) }
++    if !(c.alpn is .Raw) {
++        c.state.frame_scratch.clear()
++        let _ = varint_enc(STREAM_WEBTRANSPORT_UNI, mut c.state.frame_scratch)?
++        let _ = varint_enc(session.raw(), mut c.state.frame_scratch)?
++        let _ = c.qconn.stream_write(sid, c.state.frame_scratch.view_of(), false) catch { e => fail map_quic_err(e) }
++    }
++    sid
++}
++
++/// Queues `data` on a WebTransport stream. What QUIC does not take now waits inside `c`.
++pub fn Connection.write_webtransport(
++    mut c: Connection,
++    stream_id: quic.StreamId,
++    data: [u8],
++    fin: bool,
++) needs { quic.Native } fails { Error } {
++    write_stream_qconn(mut c.qconn, mut c.state, stream_id, data, fin)?
++}
++
++/// Gives up on a stream: the peer gets RESET_STREAM and drops what it has.
++pub fn Connection.reset_webtransport(mut c: Connection, stream_id: quic.StreamId, code: u32) needs { quic.Native } {
++    let _ = c.state.pending_tx.remove(stream_id.raw())
++    match (try c.qconn.stream_reset(stream_id, webtransport_error(code))) { .Ok(()) => (), .Err(_) => () }
++}
++
++/// Asks the peer to stop sending on a stream.
++pub fn Connection.refuse_webtransport(mut c: Connection, stream_id: quic.StreamId, code: u32) needs { quic.Native } {
++    match (try c.qconn.stream_stop_sending(stream_id, webtransport_error(code))) { .Ok(()) => (), .Err(_) => () }
++}
++
++/// Sends an unreliable datagram in `session`. Fails when it is larger than the path allows.
++pub fn Connection.send_webtransport_datagram(
++    mut c: Connection,
++    session: quic.StreamId,
++    data: [u8],
++) needs { quic.Native } fails { Error } {
++    if c.alpn is .Raw {
++        c.qconn.send_datagram(data) catch { e => fail map_quic_err(e) }
++    } else {
++        c.send_datagram(session, data)?
++    }
++}
++
++/// How far an outgoing stream is.
++@derive(Copy, Eq, Show)
++pub enum SendProgress {
++    /// Complete here, but some of it has never been sent: congestion or flow control holds it back.
++    Waiting,
++    /// Still being written, or sent and not yet acknowledged.
++    Underway,
++    /// Acknowledged, reset, or not wanted by the peer.
++    Done,
++}
++
++pub fn Connection.send_progress(c: Connection, stream_id: quic.StreamId) -> SendProgress needs { quic.Native } {
++    let held = c.state.pending_tx.get_view(stream_id.raw()) is .Some(_)
++    match (try c.qconn.stream_state(stream_id)) {
++        .Ok(st) => {
++            if st.closed || st.peer_stop_sending is .Some(_) { return .Done }
++            if held || (st.tx_fin_queued && !st.tx_fin_sent) { return .Waiting }
++            if st.tx_fin_sent && st.tx_queued_bytes == 0u64 { return .Done }
++            .Underway
++        }
++        .Err(_) => .Done,
++    }
++}
++
++/// Datagrams dropped before they left because newer ones needed the room.
++pub fn Connection.datagrams_dropped(c: Connection) -> u64 needs { quic.Native } { c.qconn.datagrams_dropped() }
++
++/// Active connection IDs, for routing incoming packets.
++pub fn Connection.local_scids(c: Connection) -> Vec<quic.ConnectionId> needs { quic.Native } { c.qconn.local_scids() }
++
++/// `true` once after the set of connection IDs changed.
++pub fn Connection.take_scids_changed(mut c: Connection) -> bool { std.mem.replace(mut c.scids_dirty, false) }
++
++/// Writes up to `max` packets back to back into the reused buffers `out` and `lens`.
++pub fn Connection.write_batch(
++    mut c: Connection,
++    mut out: std.bytes.Bytes,
++    mut lens: Vec<u32>,
++    max: u64,
++    now_ns: u64,
++) -> quic.PacketBatch needs { quic.Native } fails { Error } {
++    if c.state.closed_err is .Some((code, reason)) && !c.qconn.is_closed() {
++        let last = std.bytes.Bytes.new()
++        let n = c.qconn.close(code, reason, mut last, now_ns) catch { e => fail map_quic_err(e) }
++        out.copy_from_slice(0u64, last.view_of(), 0u64, n)
++        lens[0] = n.to_u32()
++        return quic.PacketBatch { packet_count: if n > 0u64 { 1u64 } else { 0u64 }, total_bytes: n }
++    }
++    c.qconn.write_into(mut out, mut lens, max, now_ns) catch { e => fail map_quic_err(e) }
++}
++
++/// Event pump of a native client: streams and datagrams without HTTP/3 framing.
++priv fn connection_poll_raw(mut c: Connection) needs { quic.Native } {
++    while c.qconn.next_event() is .Some(ev) {
++        match ev {
++            .StreamOpened { id } =>
++                c.state.events.push(.WebTransportStream { stream_id: id, session_id: 0u64, bidi: id.is_bidirectional() })
++            .StreamReadable { id, .. } => {
++                loop {
++                    c.rx_buf.clear()
++                    match (try c.qconn.stream_read(id, mut c.rx_buf, RX_CHUNK_BYTES)) {
++                        .Err(_) => break
++                        .Ok(r) => {
++                            state_push_webtransport_data(mut c.state, id, c.rx_buf.view_of(), r.fin)
++                            if r.fin || r.bytes_read < RX_CHUNK_BYTES { break }
++                        }
++                    }
++                }
++            }
++            .StreamWritable { id } => flush_one_pending_qconn(mut c.qconn, mut c.state, id)
++            .StreamReset { id, error_code } => c.state.events.push(.StreamReset { stream_id: id, error_code })
++            .StreamStopSending { id, .. } | .StreamClosed { id, .. } => {
++                let _ = c.state.pending_tx.remove(id.raw())
++            }
++            .DatagramReceived => {
++                loop {
++                    let buf = state_take_buf(mut c.state, 1500u64)
++                    if (try c.qconn.recv_datagram(mut buf)) is .Ok(.Some(_)) {
++                        c.state.events.push(.Datagram { stream_id: raw_session(), data: move buf })
++                    } else {
++                        c.state.recycle_buf(move buf)
++                        break
++                    }
++                }
++            }
++            .ConnectionClosed { is_application, code } => c.state.events.push(.Closed { is_application, code })
++            .ScidsChanged => c.scids_dirty = true
++            _ => ()
++        }
++    }
++}
++
++/// Session of a native client: it has exactly one, so the ID is only a placeholder.
++pub fn raw_session() -> quic.StreamId {
++    quic.StreamId.zero()
++}

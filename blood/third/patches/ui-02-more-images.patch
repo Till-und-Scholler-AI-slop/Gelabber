@@ -1,0 +1,36 @@
+diff -ru a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
+--- a/pkg/ui/linux/wgpu_linux.c	2026-12-23 17:48:11
++++ b/pkg/ui/linux/wgpu_linux.c	2026-12-23 17:48:11
+@@ -48,7 +48,7 @@
+ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
+ #define MAX_IMAGE_INSTS 1024u
+ // Image ids are 1..MAX_IMAGES; 0 names none.
+-#define MAX_IMAGES      256u
++#define MAX_IMAGES      2048u
+ #define MAX_IMAGE_DIM   16384u
+ 
+ // One uploaded image: its texture and the bind group image_fs reads it through. Releasing them
+diff -ru a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
+--- a/pkg/ui/mac/metal_mac.m	2026-12-23 17:48:10
++++ b/pkg/ui/mac/metal_mac.m	2026-12-23 17:48:11
+@@ -89,7 +89,7 @@
+ #define WIDTH_MAX_BYTES   96
+ #define CTFRAME_CACHE_SIZE 128
+ // Image ids are 1..MAX_IMAGES; 0 names none.
+-#define MAX_IMAGES       256
++#define MAX_IMAGES       2048
+ // TextRun.face slots 0..6 are the system faces; from FACE_USER on an app registers its own.
+ #define FACE_MONO         4
+ #define FACE_LIGHT        5
+diff -ru a/pkg/ui/win/d3d12_win.c b/pkg/ui/win/d3d12_win.c
+--- a/pkg/ui/win/d3d12_win.c	2026-12-23 17:48:10
++++ b/pkg/ui/win/d3d12_win.c	2026-12-23 17:48:11
+@@ -45,7 +45,7 @@
+ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
+ #define MAX_STROKES        4096u
+ #define MAX_IMAGE_INSTS    1024u
+-#define MAX_IMAGES         256u
++#define MAX_IMAGES         2048u
+ #define MAX_IMAGE_DIM      16384u
+ 
+ // Shader-visible SRV descriptor heap layout (340 slots total, 0 sampler heap):
