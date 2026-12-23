@@ -22,21 +22,72 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
         b.el(.List, "composer-files") { mut b => for f in d.files { attached(c, f, mut b) } }
         b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
     }
+    if s.formats || d.text.from != d.text.to { format_bar(c, .Draft, d.text, mut b) }
     b.el(.Row, "composer-row") { mut b =>
         let pick = b.on(.Files, Msg.Files { json: "" })
         b.enter(view.Node { kind: .FilePick, look: "icon-button", label: c.t(lang.messages.ATTACH), on: [pick] })
         kit.icon(mut b, "attach", 20)
         b.leave()
         let field: Vec<view.On> = [b.on(.Input, Msg.Write { text: "" })]
+        hears(s, c, .Draft, mut b, mut field)
         // Escape leaves what is being answered.
         if d.answers.is_some() { field.push(b.on(.Cancel, Msg.StopReply)) }
         if d.is_empty() { field.push(b.on(.Key, Msg.EditLast)) }
-        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: label.clone(), flags: if d.text.in_code() { view.BREAKS } else { 0 }, more: [.Mark { name: "composer" }], on: move field })
+        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: label.clone(), flags: if d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
+        kit.button(mut b, kit.Button { label: c.t(lang.messages.FORMATS), tone: .Bare, icon: "format", words: false, flags: if s.formats { view.SELECTED } else { 0 } }, Msg.Formats)
+        emoji_button(s, c, .Draft, mut b)
         kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND), tone: if go { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if go { 0 } else { view.DISABLED }) }, Msg.Send)
     }
     count(c, d.text, mut b)
+    if kit.count(d.text.source()) > model.MESSAGE_TEXT_MOST && c.may(room.id, .Write(rights.Letter { files: true })) { kit.button(mut b, kit.Button { label: c.t(lang.messages.AS_FILE), icon: "file", small: true }, Msg.AsFile) }
+    if command_note(c, d) is .Some(note) { b.words(.Status, "field-error", note) }
     if d.wrong is .Some(r) { b.words(.Alert, "field-error", c.why(r)) }
     b.leave()
+}
+
+/// What a field for messages hears besides its text.
+fn hears(s: State, c: app.base.Core, at: Where, mut b: view.Build<Msg>, mut on: Vec<view.On>) {
+    on.push(b.on(.Caret, Msg.Caret { at, text: "" }))
+    if s.at == at && offer(s, c).is_some() {
+        on.push(b.on(.Walk, Msg.Walk { text: "" }))
+        on.push(b.on(.Take, Msg.TakeMarked))
+    }
+}
+
+/// Its name, where its cursor stands and how its text looks.
+fn extras(c: app.base.Core, w: app.text.Written, name: str, crowd: bool) -> Vec<view.More> {
+    let (from, to) = w.caret()
+    let inks: Vec<(u32, u32)> = []
+    let plain = true
+    for (count, look) in w.strokes(crowd) {
+        let bits = (if look.strong { view.INK_STRONG } else { 0 }) | (if look.em { view.INK_EM } else { 0 }) | (if look.underline { view.INK_UNDER } else { 0 }) | (if look.strike { view.INK_STRIKE } else { 0 })
+            | (if look.spoiler { view.INK_SPOILER } else { 0 }) | (if look.code { view.INK_CODE } else { 0 }) | (if look.mark { view.INK_MARK } else { 0 }) | (if look.unit { view.INK_UNIT } else { 0 })
+        if bits != 0 { plain = false }
+        inks.push((count, bits))
+    }
+    let out: Vec<view.More> = [.Mark { name: name.clone() }, .Caret { from: from.to_u32(), to: to.to_u32() }]
+    if !plain { out.push(.Inks { of: move inks }) }
+    out
+}
+
+/// Every format with its icon, its name and its key.
+const FORMATS: [(mark.Format, str, lang.Text, str); 7] = [
+    (.Bold, "bold", lang.messages.BOLD, "b"), (.Italic, "italic", lang.messages.ITALIC, "i"), (.Underline, "underline", lang.messages.UNDERLINE, "u")
+    (.Strike, "strike", lang.messages.STRIKE, ""), (.Spoiler, "eye-off", lang.messages.SPOILER, ""), (.Code, "code", lang.messages.CODE, ""), (.Quote, "quote", lang.messages.QUOTE, "")
+]
+
+fn format_bar(c: app.base.Core, at: Where, w: app.text.Written, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Group, look: "formats", label: c.t(lang.messages.FORMATS) })
+    for f in FORMATS {
+        let keys = if f.3 == "" { "" } else { c.key_name(c.combo(f.3, false)) }
+        kit.button(mut b, kit.Button { label: c.t(f.2), tone: .Bare, icon: f.1.clone(), words: false, small: true, keys, flags: if w.has(f.0) { view.SELECTED } else { 0 } }, Msg.Format { at, format: f.0 })
+    }
+    b.leave()
+}
+
+fn emoji_button(s: State, c: app.base.Core, at: Where, mut b: view.Build<Msg>) {
+    let key = view.mix(match at { .Draft => 0, .Edit(id) => id.to_u64() }, 0xe300) | 1
+    kit.popover_button(mut b, kit.Button { label: c.t(lang.messages.EMOJI), tone: .Bare, icon: "react", words: false }, key) { mut b => app.text.picker(mut b, c, s.used, key) { x => Msg.AddEmoji { at, emoji: x.clone() } } }
 }
 
 /// How much still fits, near the limit.
@@ -80,7 +131,7 @@ fn attached(c: app.base.Core, f: Attached, mut b: view.Build<Msg>) {
 }
 
 /// The field in place of the message, with its files, each of which can go.
-fn editor(c: app.base.Core, m: model.Message, e: Editing, mut b: view.Build<Msg>) {
+fn editor(s: State, c: app.base.Core, m: model.Message, e: Editing, mut b: view.Build<Msg>) {
     let left: u64 = 0
     for f in m.files { if !e.without.contains(f.id) { left += 1 } }
     let gone = e.text.is_empty() && left == 0
@@ -88,8 +139,10 @@ fn editor(c: app.base.Core, m: model.Message, e: Editing, mut b: view.Build<Msg>
     let delete = view.mix(e.id.n.to_u64(), 0x93) | 1
     on.push(if gone { b.opens(.Submit, delete) } else { b.on(.Submit, Msg.Save(e.id)) })
     b.enter(view.Node { kind: .Form, look: "editor", key: view.mix(e.id.n.to_u64(), 0xed) | 1, label: c.t(lang.messages.EDITING), on: move on })
-    let input = b.on(.Input, Msg.EditText { id: e.id, text: "" })
-    b.leaf(view.Node { kind: .Area, look: "editor-text", flags: view.AUTOFOCUS | (if e.wrong.is_some() { view.INVALID } else { 0 }), text: e.text.text.clone(), label: c.t(lang.messages.EDITING), more: [.Mark { name: "edit.${e.id.n}" }], on: [input] })
+    let input: Vec<view.On> = [b.on(.Input, Msg.EditText { id: e.id, text: "" })]
+    hears(s, c, .Edit(e.id.n), mut b, mut input)
+    if s.formats || e.text.from != e.text.to { format_bar(c, .Edit(e.id.n), e.text, mut b) }
+    b.leaf(view.Node { kind: .Area, look: "editor-text", flags: view.AUTOFOCUS | (if e.wrong.is_some() { view.INVALID } else { 0 }), text: e.text.text.clone(), label: c.t(lang.messages.EDITING), more: extras(c, e.text, "edit.${e.id.n}", c.may(m.room, .MentionCrowd)), on: move input })
     count(c, e.text, mut b)
     if !m.files.is_empty() {
         b.el(.List, "composer-files") { mut b =>

@@ -83,6 +83,10 @@ pub fn Fake.add_server(mut f: Fake, name: str, people: Vec<model.Id<model.User>>
     id
 }
 
+pub fn Fake.add_member(mut f: Fake, server: model.Id<model.Server>, user: model.Id<model.User>) {
+    for m in mut f.members { if m.server == server { m.members.push(model.Member { user, joined_ms: f.now_ms }) } }
+}
+
 pub fn Fake.add_room(mut f: Fake, server: model.Id<model.Server>, kind: model.RoomKind, name: str) -> model.Id<model.Room> {
     let id = model.Id<model.Room> { n: f.id() }
     let r = model.Room { id, kind, name: name.clone(), server: .Some(server), place: f.rooms.len().to_i64() }

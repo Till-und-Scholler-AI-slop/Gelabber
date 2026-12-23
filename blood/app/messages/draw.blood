@@ -139,7 +139,7 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
             for e in s.edits {
                 if e.id != m.id { continue }
                 editing = true
-                editor(c, m, e, mut b)
+                editor(s, c, m, e, mut b)
             }
             if !editing {
                 body(c, m, mut b)

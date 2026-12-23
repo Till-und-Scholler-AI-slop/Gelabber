@@ -58,6 +58,8 @@ pub struct Client {
     turn: u64 = 0
     /// Where the files lie that wait to be sent, by the name the client knows them under.
     files: Map<str, str> = Map.new()
+    /// Texts that the client made files of.
+    notes: Map<str, str> = Map.new()
     named: u64 = 0
     /// Pictures that were asked for, and those that came, before they are brought to their size.
     asked: Set<str> = Set.new()
@@ -184,8 +186,13 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         }
         .Upload { tag, file, path } => {
             if c.files.lookup(file) is .Some(from) { c.orders.push(.Upload { tag: move tag, from, path: move path, token: c.token.clone() }) }
+            else if c.notes.lookup(file) is .Some(text) { c.orders.push(.Note { tag: move tag, text, path: move path, token: c.token.clone() }) }
         }
-        .Forget { file } => { let _ = c.files.remove(file) }
+        .Keep { file, text, .. } => { c.notes.insert(move file, move text) }
+        .Forget { file } => {
+            let _ = c.files.remove(file)
+            let _ = c.notes.remove(file)
+        }
         .Save { key, value } => {
             c.kept.saved.retain { s => s.key != key }
             c.kept.saved.push(app.base.Saved { key: move key, value: move value })

@@ -104,6 +104,15 @@ pub struct State {
     used: app.text.Used = app.text.Used {}
     /// The three beside a message. They stay in their places while a conversation is open.
     quick: Vec<str> = []
+    /// The field that somebody writes in, and whether it may suggest something. `row` is the marked row.
+    at: Where = .Draft
+    offers: bool = false
+    row: u64 = 0
+    /// The buttons for formats are open without a selection.
+    formats: bool = false
+    time: Option<TimeAsk> = .None
+    /// How many people `@everyone` in the draft would call, while the app asks about it.
+    calling: Option<Crowd> = .None
     /// Whose drafts and messages these are.
     owner: i64 = 0
 }
@@ -112,6 +121,26 @@ pub struct State {
 pub enum Msg {
     Write { text: str }
     Send
+    /// The cursor moved, in the field for a new message or in one that changes an old one.
+    Caret { at: Where, text: str }
+    /// Another row of the suggestions, and the marked one or another taken.
+    Walk { text: str }
+    TakeMarked
+    Take(u64)
+    Hush
+    Formats
+    Format { at: Where, format: mark.Format }
+    AddEmoji { at: Where, emoji: str }
+    TimeDate { text: str }
+    TimeClock { text: str }
+    TimeStyle(u64)
+    PutTime
+    NoTime
+    /// Sends although many people hear of it.
+    CallAll
+    DoNotCall
+    /// Sends what is too long as a file.
+    AsFile
     Files { json: str }
     RemoveFile { file: str }
     Older
@@ -172,6 +201,10 @@ impl view.Typed for Msg {
     fn with_text(move m: Msg, text: str) -> Msg {
         match m {
             .Write { .. } => .Write { text: text.clone() }
+            .Caret { at, .. } => .Caret { at, text: text.clone() }
+            .Walk { .. } => .Walk { text: text.clone() }
+            .TimeDate { .. } => .TimeDate { text: text.clone() }
+            .TimeClock { .. } => .TimeClock { text: text.clone() }
             .EditText { id, .. } => .EditText { id, text: text.clone() }
             .Files { .. } => .Files { json: text.clone() }
             .ForwardFind { .. } => .ForwardFind { text: text.clone() }

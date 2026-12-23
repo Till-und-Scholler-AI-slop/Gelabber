@@ -19,7 +19,7 @@ const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'al
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
-  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20
+  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, CARET = 21
 const DISABLED = 1, SELECTED = 2, EXPANDED = 4, SECRET = 8, AUTOFOCUS = 16, SENDS = 32, INVALID = 64, BUSY = 128,
   SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384, FOREIGN = 32768, BREAKS = 65536
 
@@ -144,6 +144,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   // Everything of `More`, anew each time.
   function more(el, u8, i32, str) {
     const tip = el._tip, had = el._typing
+    let inks
     el._tip = el._drag = el._takes = el._range = el._typing = undefined
     for (let n = u8(); n; n--) switch (u8()) {
       case 0: el._tip = [str(), str()]; break
@@ -152,6 +153,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       case 3: el._takes = [str().split(' '), !!u8()]; break
       case 4: break
       case 5: el._typing = str(); break
+      case 6: el._caret = [i32(), i32()]; break
+      case 7: inks = Array.from({ length: i32() }, () => [i32(), i32()]); break
     }
     if (tip || el._tip) {
       attr(el, 'aria-description', el._tip?.[0], el._tip?.[0].replaceAll('\n', '. '))
@@ -160,7 +163,39 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     }
     if (had !== el._typing) type(el)
     attr(el, 'data-drag', el._drag)
+    if (el._kind === AREA) colour(el, inks)
   }
+
+  // A text area draws all its text alike, so a copy of the text in colour lies behind it. Nothing in
+  // the copy may be wider than in the field, or the cursor would stand beside its letter.
+  const INKS = ['strong', 'em', 'under', 'strike', 'spoiler', 'code', 'mark', 'unit']
+  function colour(el, inks) {
+    if (!inks) { el._copy?.remove(); el._copy = undefined; attr(el, 'data-inked', false); return }
+    el._copy ??= Object.assign(document.createElement('div'), { className: 'inks', ariaHidden: 'true' })
+    el._inks = inks
+    puts.add(el)
+  }
+  function repaint(el) {
+    if (!el._copy) return
+    let at = 0
+    el._copy.replaceChildren(...el._inks.map(([count, look]) => {
+      const piece = document.createElement('span')
+      piece.textContent = el.value.slice(at, at += count)
+      piece.className = INKS.filter((_, i) => look >> i & 1).map(x => `ink-${x}`).join(' ')
+      return piece
+    }), '\u200b')
+    if (el.previousSibling !== el._copy) el.before(el._copy)
+    attr(el, 'data-inked', true)
+    follow(el)
+  }
+  function follow(el) {
+    const s = el._copy.style
+    s.left = `${el.offsetLeft}px`; s.top = `${el.offsetTop}px`; s.width = `${el.clientWidth}px`; s.height = `${el.clientHeight}px`
+    s.padding = getComputedStyle(el).padding
+    el._copy.scrollTop = el.scrollTop
+  }
+  root.addEventListener('scroll', e => { if (e.target._copy) follow(e.target) }, true)
+  addEventListener('resize', () => { for (const el of root.querySelectorAll('[data-inked]')) follow(el) })
   function ranged(el, [least, most, value, step]) {
     el._range = { least, most, value, step }
     if (el._kind === SLIDER) {
@@ -181,6 +216,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     attr(target, 'aria-label', s, s)
   }
 
+  const puts = new Set() // fields whose text or look this patch changed
   let wanted = null // takes the focus after this patch
   function apply(patch) {
     const data = new DataView(patch.buffer, patch.byteOffset, patch.byteLength)
@@ -212,7 +248,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
           else if (el._kind === SLIDER || el._kind === PROGRESS) attr(el, 'aria-valuetext', s, s)
           else if (el._kind === ICON) el.firstChild.setAttribute('href', `#i-${s}`)
           // Writing the same value again would move the cursor and break input methods.
-          else if (el.value !== s) { el.value = s; grow(el) }
+          else if (el.value !== s) { el.value = s; grow(el); puts.add(el); el._put = true }
           break
         }
         case 7: attr(el, 'class', 1, str()); break
@@ -233,6 +269,13 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         default: throw Error(`unknown patch operation ${op}`)
       }
     }
+    for (const el of puts) {
+      if (!el.isConnected) continue
+      if (el._put && el._caret && document.activeElement === el) el.setSelectionRange(...el._caret)
+      el._put = false
+      repaint(el)
+    }
+    puts.clear()
     for (const el of layers) if (el.isConnected) show(el)
     stops()
   }
@@ -255,12 +298,15 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function show(el) {
     el._opener = opener
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
+    const writing = document.activeElement
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
     if (el._kind === MENU) for (const b of el.querySelectorAll('button')) if (b.role !== 'radio') b.role = b.role === 'checkbox' || b.role === 'switch' ? 'menuitemcheckbox' : 'menuitem'; else b.role = 'menuitemradio'
     const sheet = innerWidth < 720 && !aside
     if (sheet) el.dataset.sheet = ''
     // Everything outside of a modal dialog is dead, so what opens over one has to be modal as well.
     if (root.querySelector('dialog:modal')) { el.removeAttribute('popover'); el.showModal() } else el.showPopover()
+    // A dialog takes the focus when it opens, but whoever reads suggestions goes on typing.
+    if (aside && writing) writing.focus({ preventScroll: true })
     if (!sheet) stand(el, by, aside)
     point = null
     if (!aside) wanted = el.querySelector('input,textarea') ?? el.querySelector('[aria-checked=true]') ?? el.querySelector(FOCUSABLE) ?? el
@@ -304,7 +350,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function refocus(was) {
     const goal = wanted
     wanted = null
-    if (usable(goal)) { goal.focus({ preventScroll: goal._kind !== AREA }); if (goal._kind === AREA) goal.setSelectionRange(goal.value.length, goal.value.length); return }
+    if (usable(goal)) { goal.focus({ preventScroll: goal._kind !== AREA }); if (goal._kind === AREA) goal.setSelectionRange(...goal._caret ?? [goal.value.length, goal.value.length]); return }
     if (!was || document.activeElement !== document.body && document.activeElement !== null && document.activeElement !== was.layer) return
     if (usable(was.el)) {
       was.el.focus({ preventScroll: true })
@@ -444,6 +490,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       r.setRequestHeader('content-type', f.type || 'application/octet-stream')
       r.send(f)
     },
+    Keep({ file, name, text }) { files.set(file, new File([text], name, { type: 'text/plain' })) },
     Forget({ file }) { const r = sending.get(file); if (r) { r.onload = r.onerror = null; r.abort(); sending.delete(file) } files.delete(file) },
     Save({ key, value }) { try { localStorage.setItem(`g.${key}`, value) } catch {} },
     async Copy({ text }) {
@@ -505,6 +552,13 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     act(el, PRESS)
   })
   root.addEventListener('submit', e => { e.preventDefault(); if (!e.submitter || !off(e.submitter)) use(e.target, SUBMIT) })
+  // The cursor moved by itself. After typing the client knows already where it is.
+  document.addEventListener('selectionchange', () => {
+    const el = document.activeElement
+    if (el?._kind !== AREA || !(el._on >> CARET & 1) || !root.contains(el)) return
+    const [from, to] = el._caret ?? [-1, -1]
+    if (el.selectionStart !== from || el.selectionEnd !== to) { el._caret = [el.selectionStart, el.selectionEnd]; act(el, CARET, el._caret.join(' ')) }
+  })
   root.addEventListener('input', e => { const el = e.target; if (el.type === 'file') return; if (el._kind === SLIDER) fill(el); grow(el); use(el, INPUT, el.value) })
 
   let named = 0

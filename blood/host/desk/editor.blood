@@ -36,6 +36,8 @@ pub struct Editor {
     undo: Vec<Snap> = []
     redo: Vec<Snap> = []
     typing: bool = false
+    /// The text that caret and selection belong to.
+    shown: str = ""
 }
 
 /// What an edit wants: a new text for the client, and a text for the clipboard.
@@ -65,10 +67,39 @@ fn Editor.real(e: Editor, text: str, at: u64) -> u64 {
 
 fn Editor.span(e: Editor) -> (u64, u64) { if e.caret < e.anchor { (e.caret, e.anchor) } else { (e.anchor, e.caret) } }
 
-/// The client may have changed the text, for example emptied it after sending.
-fn Editor.fit(mut e: Editor, text: str) {
+/// The client may have changed the text, for example emptied it after sending. `told` is where it
+/// wants the cursor then.
+fn Editor.fit(mut e: Editor, text: str, told: Option<(u64, u64)>) {
+    if e.shown != text {
+        if told is .Some(at) {
+            e.anchor = at.0
+            e.caret = at.1
+        }
+        e.shown = text.clone()
+    }
     e.caret = text.floor_char_boundary(std.num.min(e.caret, text.len()))
     e.anchor = text.floor_char_boundary(std.num.min(e.anchor, text.len()))
+}
+
+/// How many UTF-16 units a text has, as the client counts, and the way back.
+fn units(s: view str) -> u32 {
+    let n: u32 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        n += if b >= 0xF0 { 2 } else if b >= 0xC0 || b < 0x80 { 1 } else { 0 }
+    }
+    n
+}
+
+fn byte_at(s: str, count: u32) -> u64 {
+    let n: u32 = 0
+    let at: u64 = 0
+    while at < s.len() && n < count {
+        let b = s.byte(at)
+        n += if b >= 0xF0 { 2 } else { 1 }
+        at += if b < 0x80 { 1 } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 }
+    }
+    std.num.min(at, s.len())
 }
 
 fn blank(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' }
@@ -193,8 +224,24 @@ fn Editor.restore(mut e: Editor, s: Snap) -> Edited {
 }
 
 /// The paragraph of the field: its text, with what an input method shows at the caret.
-fn Editor.rich(e: Editor, text: str, env: Env, secret: bool) -> Rich {
+fn inked(look: u32) -> Mark {
+    Mark { bold: look & view.INK_STRONG != 0, italic: look & view.INK_EM != 0, strike: look & view.INK_STRIKE != 0, under: look & view.INK_UNDER != 0
+        tag: (if look & view.INK_CODE != 0 { T_CODE } else { 0 }) | (if look & view.INK_UNIT != 0 { T_MENTION } else { 0 }) | (if look & view.INK_SPOILER != 0 { T_FILL } else { 0 }) | (if look & view.INK_MARK != 0 { ink_tag(.Muted) } else { 0 }) }
+}
+
+/// `inks` are the pieces of `view.More.Inks`.
+fn Editor.rich(e: Editor, text: str, env: Env, secret: bool, inks: Vec<(u32, u32)>) -> Rich {
     let r = Rich.new(env)
+    if !inks.is_empty() && !secret && e.preedit.is_empty() {
+        let at: u64 = 0
+        for (count, look) in inks {
+            let to = at + byte_at(text[at..text.len()].clone(), count)
+            r.add(env, text[at..to], inked(look))
+            at = to
+        }
+        r.add(env, text[at..], Mark {})
+        return r
+    }
     let t = if secret { dots(text) } else { text.clone() }
     if e.preedit.is_empty() { r.add(env, t, Mark {}) } else {
         let at = e.drawn(text, e.caret)

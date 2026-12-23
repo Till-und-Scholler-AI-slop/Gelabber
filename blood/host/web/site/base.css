@@ -43,6 +43,17 @@ code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fo
 code { background: var(--lr-field); border-radius: 4px; padding: 1px 4px }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; width: fit-content }
 blockquote { display: flex; flex-direction: column; border-inline-start: 3px solid var(--lr-outline) }
+.inks { display: block; position: absolute; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere }
+[data-inked] { position: relative; color: transparent !important; caret-color: var(--lr-text) }
+[data-inked]::selection { color: transparent }
+.ink-strong { text-shadow: .35px 0, -.35px 0 }
+.ink-em { font-style: oblique 10deg }
+.ink-under { text-decoration: underline }
+.ink-strike { text-decoration: line-through }
+.ink-under.ink-strike { text-decoration: underline line-through }
+.ink-code, .ink-spoiler { background: var(--lr-raised); border-radius: 3px }
+.ink-mark { color: var(--lr-muted) }
+.ink-unit { color: var(--lr-accent-text); background: var(--lr-tint-accent); border-radius: 3px }
 .spoiler { background: var(--lr-field); border-radius: 4px }
 .spoiler:not([data-shown]) { background: var(--lr-muted); color: transparent; cursor: pointer }
 .spoiler:not([data-shown]) * { visibility: hidden }

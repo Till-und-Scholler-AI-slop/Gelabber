@@ -2,7 +2,14 @@
 /// as SVG symbols, the desktop as pictures of the same paths.
 namespace kit
 
-pub const ICONS: [(str, str); 55] = [
+pub const ICONS: [(str, str); 62] = [
+    ("bold", "M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z")
+    ("italic", "M10 5h8M6 19h8M14 5l-4 14")
+    ("underline", "M7 4v7a5 5 0 0 0 10 0V4M5 20h14")
+    ("strike", "M16.5 7.5A4 3 0 0 0 13 4h-2a4 3.5 0 0 0-3.5 5.5M4 12h16M7 16.5A4 3 0 0 0 11 20h2a4 3.5 0 0 0 3.5-5")
+    ("code", "m8 7-5 5 5 5M16 7l5 5-5 5")
+    ("quote", "M4 5v14M9 7h11M9 12h11M9 17h7")
+    ("format", "M3 19 9 5l6 14M5 14h8M18 10v9M15.5 10h5")
     ("plus", "M12 5v14M5 12h14")
     ("close", "M6 6l12 12M18 6 6 18")
     ("back", "M19 12H5M11 18l-6-6 6-6")

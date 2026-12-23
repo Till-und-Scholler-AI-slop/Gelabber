@@ -76,6 +76,8 @@ pub enum Fx {
     After { tag: str, ms: i64 }
     /// Sends the file that the host keeps under `file` to `path`; answers as `Input.Http`.
     Upload { tag: str, file: str, path: str }
+    /// Makes a file of a text and keeps it under `file`, as if somebody had picked it.
+    Keep { file: str, name: str, text: str }
     /// Forgets the file, and stops its upload.
     Forget { file: str }
     Save { key: str, value: str }

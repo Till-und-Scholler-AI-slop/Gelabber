@@ -248,3 +248,28 @@ test "a window that gets narrower keeps its text in it" {
         for n in t.seen() { assert n.at.x >= -1.0 && n.at.x + n.at.w <= w + 1.0 }
     }
 }
+
+/// The last inline node of the kind that has a name.
+fn last_named(n: view.Node, kind: view.Kind) -> Option<view.Node> {
+    let out: Option<view.Node> = if n.kind == kind && !n.label.is_empty() { .Some(n.clone()) } else { .None }
+    for k in n.kids { if last_named(k, kind) is .Some(x) { out = .Some(x.clone()) } }
+    out
+}
+
+test "MSG-044 the pointer on a time or an emoji in a message says what it is" {
+    let t = win("talk", 1280.0, 800.0)
+    t.click("field", BOX)
+    t.type("Um <t:1798131600:t> 🎉")
+    t.key(.Enter)
+    for x in [(view.Kind.Time, "2026"), (view.Kind.Span, ":")] {
+        let n = last_named(t.s.play.app.screen.root, x.0) ?? view.Node { kind: .Group }
+        assert n.label.contains(x.1)
+        let at = t.s.desk.rect_of(t.s.play.app.screen.root, n.id) ?? ui.Rect.zero()
+        assert at.w > 0.0
+        t.feed(.Move { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+        t.ring("desk.tip")
+        assert t.s.desk.tip == n.id && t.s.desk.tip_at.w > 0.0
+    }
+    t.feed(.Move { x: 5.0, y: 5.0 })
+    assert t.s.desk.tip == 0
+}

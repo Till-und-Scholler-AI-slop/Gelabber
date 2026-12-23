@@ -25,6 +25,21 @@ pub fn Moment.at(ms: i64, zone_min: i64) -> Moment {
     }
 }
 
+/// The other way round, for a day and a time that somebody chose on a clock `zone_min` ahead. Nothing if
+/// there is no such day.
+pub fn moment_ms(year: i64, month: i64, day: i64, hour: i64, minute: i64, zone_min: i64) -> Option<i64> {
+    if month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || year < 1970 || year > 9999 { return .None }
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = floor_div(y, 400)
+    let yoe = y - era * 400
+    let mp = if month > 2 { month - 3 } else { month + 9 }
+    let doy = (153 * mp + 2) / 5 + day - 1
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+    let ms = days * DAY_MS + (hour * 60 + minute - zone_min) * 60_000
+    if Moment.at(ms, zone_min).day != day { return .None }
+    .Some(ms)
+}
+
 fn floor_div(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { 0 - (b - 1 - a) / b } }
 
 const MONTHS_DE: [str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]

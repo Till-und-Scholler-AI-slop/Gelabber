@@ -122,6 +122,14 @@ pub fn Play.type_into(mut p: Play, label: str, text: str) {
     p.at(id, .Input, text)
 }
 
+/// Escape, which closes the topmost menu or dialog.
+pub fn Play.press_away(mut p: Play) {
+    let top: u32 = 0
+    for n in p.app.screen.root.kids { if n.kind.is_layer() { top = n.id } }
+    assert top != 0
+    p.at(top, .Dismiss, "")
+}
+
 /// Enter in a field sends its form.
 pub fn Play.submit(mut p: Play, label: str) {
     let id = p.control(label)

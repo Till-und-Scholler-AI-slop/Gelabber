@@ -140,6 +140,19 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
             }
             // Only `App` looks for marks.
             .Mark { .. } => s.out.push_byte(4)
+            .Caret { from, to } => {
+                s.out.push_byte(6)
+                s.out.push_u32_le(from)
+                s.out.push_u32_le(to)
+            }
+            .Inks { of } => {
+                s.out.push_byte(7)
+                s.out.push_u32_le(of.len().to_u32())
+                for (count, look) in of {
+                    s.out.push_u32_le(count)
+                    s.out.push_u32_le(look)
+                }
+            }
             .Typing { kind } => {
                 s.out.push_byte(5)
                 s.str(kind)

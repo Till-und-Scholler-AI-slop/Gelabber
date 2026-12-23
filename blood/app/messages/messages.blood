@@ -8,9 +8,49 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Write { text } => {
             change_draft(mut s, mut c) { mut d => d.text.typed(text) }
+            writes_in(mut s, .Draft)
             say_typing(mut s, mut c)
         }
-        .Send => send(mut s, mut c)
+        .Send => send(mut s, false, mut c)
+        .CallAll => {
+            s.calling = .None
+            send(mut s, true, mut c)
+        }
+        .DoNotCall => {
+            s.calling = .None
+            write_on(.Draft, mut c)
+        }
+        .AsFile => as_file(mut s, mut c)
+        .Caret { at, text } => {
+            change_text(mut s, mut c, at) { mut w => w.moved(text) }
+            writes_in(mut s, at)
+        }
+        .Walk { text } => walk(mut s, text, mut c)
+        .TakeMarked => take(mut s, s.row, mut c)
+        .Take(n) => take(mut s, n, mut c)
+        .Hush => s.offers = false
+        .Formats => {
+            s.formats = !s.formats
+            c.save("formats", if s.formats { "yes" } else { "no" })
+        }
+        .Format { at, format } => {
+            change_text(mut s, mut c, at) { mut w => w.toggle(format) }
+            write_on(at, mut c)
+        }
+        .AddEmoji { at, emoji } => {
+            use_emoji(mut s, mut c, emoji)
+            change_text(mut s, mut c, at) { mut w => w.add(emoji, "") }
+            write_on(at, mut c)
+        }
+        .TimeDate { text } => { if s.time is .Some(t) { s.time = .Some(TimeAsk { date: text.clone(), ..t.clone() }) } }
+        .TimeClock { text } => { if s.time is .Some(t) { s.time = .Some(TimeAsk { clock: text.clone(), ..t.clone() }) } }
+        .TimeStyle(n) => { if s.time is .Some(t) { s.time = .Some(TimeAsk { style: n, ..t.clone() }) } }
+        .PutTime => put_time(mut s, mut c)
+        .NoTime => {
+            let at = s.at
+            s.time = .None
+            write_on(at, mut c)
+        }
         .Files { json } => attach(mut s, json, mut c)
         .RemoveFile { file } => {
             change_draft(mut s, mut c) { mut d => d.drop_file(file) }
@@ -45,7 +85,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .EditLast => {
             if draft_of(s, c).is_empty() && last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) is .Some(m) { edit(mut s, m.id, mut c) }
         }
-        .EditText { id, text } => for e in mut s.edits { if e.id == id { e.text.typed(text); e.wrong = .None } }
+        .EditText { id, text } => {
+            change_text(mut s, mut c, .Edit(id.n)) { mut w => w.typed(text) }
+            writes_in(mut s, .Edit(id.n))
+        }
         .EditFile(id, file) => for e in mut s.edits { if e.id == id { e.flip(file) } }
         .Save(id) => save(mut s, id, mut c)
         .StopEdit(id) => {
@@ -97,6 +140,22 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Twice { id, by } => { if by == "touch" && message(c, id) is .Some(m) && may(c, m).react { react(mut s, id, FAVOURITE, mut c) } }
         .Key { id, key } => key_on(mut s, id, key, mut c)
     }
+}
+
+/// Somebody typed or moved the cursor there, so it may suggest something.
+fn writes_in(mut s: State, at: Where) {
+    s.at = at
+    s.offers = true
+    s.row = 0
+}
+
+/// The keys for formats, while somebody writes.
+pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    let .Some(w) = written(s, c, s.at) else { return [] }
+    if w.is_empty() { return [] }
+    let out: Vec<app.base.Short<Msg>> = []
+    for f in FORMATS { if f.3 != "" { out.push(app.base.Short<Msg> { key: c.combo(f.3, false), what: c.t(f.2), msg: .Format { at: s.at, format: f.0 } }) } }
+    out
 }
 
 /// A key on the message that has the focus.
@@ -247,6 +306,9 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.stuck = .None
             s.pins = .None
             s.quick = s.used.quick(c.now_ms, 3)
+            s.at = .Draft
+            s.offers = false
+            s.calling = .None
             let known = match c.histories.get_view(room) { .Some(h) => h.fresh, .None => false }
             if !known { read(mut s, room, .Newest, mut c) }
             c.fx.push(.Newest)

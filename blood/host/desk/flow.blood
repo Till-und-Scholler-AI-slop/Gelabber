@@ -225,11 +225,15 @@ fn Flow.typed(mut f: Flow, n: view.Node, s: kit.Style, up: Env, w: f32, h: f32) 
     let mine = ed.id == n.id
     if mine {
         ed.secret = n.has(view.SECRET)
-        ed.fit(n.text)
+        let told: Option<(u64, u64)> = .None
+        for m in n.more { if m is .Caret { from, to } { told = .Some((byte_at(n.text, from), byte_at(n.text, to))) } }
+        ed.fit(n.text, told)
     }
+    let inks: Vec<(u32, u32)> = []
+    for m in n.more { if m is .Inks { of } { inks = of.clone() } }
     let none = Editor {}
     let hint = n.text.is_empty() && says_hint(n) && !n.hint.is_empty() && !(mine && !ed.preedit.is_empty())
-    let r = if hint { Rich.words(n.hint, Env { ink: .Muted, line: true, cut: true, ..e }) } else if mine { ed.rich(n.text, e, n.has(view.SECRET)) } else { none.rich(n.text, e, n.has(view.SECRET)) }
+    let r = if hint { Rich.words(n.hint, Env { ink: .Muted, line: true, cut: true, ..e }) } else if mine { ed.rich(n.text, e, n.has(view.SECRET), inks) } else { none.rich(n.text, e, n.has(view.SECRET), inks) }
     r.turn = f.turn
     r.layout(if n.kind is .Field && !hint { 100_000.0 } else { w }, f.book)
     let (_, line, _) = e.text.font()

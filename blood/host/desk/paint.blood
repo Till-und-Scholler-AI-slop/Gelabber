@@ -248,6 +248,7 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
         let words = if n.kind is .Time && !n.label.is_empty() { n.label.clone() } else { n.words() }
         let g = place_at(mut v, n.id.to_u64(), x, y, none)
         v.text_box("t", words, .Fixed { pt: std.num.max<f32>(p.w, 1.0) }, .Fixed { pt: p.h() }, ghost(mut v))
+        if tells(n) { d.rests(n.id, std.num.max<f32>(p.w, 1.0), p.h(), mut v) }
         v.end(g)
     }
     let count: u64 = 0
@@ -264,12 +265,37 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
         if tag & T_EMOJI != 0 {
             v.icon("e", p.run(run), ui.Size { w: rw, h: rw }, ui.IconSpec { kind: .Emoji, pt_size: rw, tint: .Native {} })
             v.decorative()
-        } else {
+        }
+        if tag >> LIVE != 0 {
             let l: view Live = p.live[(tag >> LIVE).to_u64() - 1]
+            if l.tells {
+                d.rests(l.id, rw, rh, mut v)
+                v.end(g)
+                continue
+            }
             let over = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color { a: 0.14, ..d.ink(.AccentText) }), color: .Some(ui.Color.clear()), radius: 3.0, font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap })
             v.button_box("b", l.name, .Fixed { pt: rw }, .Fixed { pt: rh }, over, if l.href.is_empty() { Msg.Press { id: l.id } } else if l.foreign { Msg.Follow { href: l.href.clone() } } else { Msg.Open { href: l.href.clone() } })
+            let id = l.id
+            let resting = d.rest == id
+            v.on_input() { move e => rest_input(id, resting, move e) }
         }
         v.end(g)
+    }
+}
+
+/// An empty box over a word that has a tip.
+fn Desk.rests(d: Desk, id: u32, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let g = v.open_stack("r", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style {}) })
+    let resting = d.rest == id
+    v.end(g)
+    v.on_input() { move e => rest_input(id, resting, move e) }
+}
+
+fn rest_input(id: u32, resting: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Move => if resting { .Pass } else { .Send(.Rest { id }) }
+        .Leave => if resting { .Send(.Unrest { id }) } else { .Pass }
+        _ => .Pass
     }
 }
 

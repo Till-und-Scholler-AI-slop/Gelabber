@@ -132,6 +132,14 @@ pub fn Written.add(mut w: Written, shown: str, token: str) {
     w.put(from, w.to, shown, token)
 }
 
+/// The cursor goes behind a space: the one that is there, or a new one.
+pub fn Written.space(mut w: Written) {
+    if w.from < w.text.len() && w.text.byte(w.from) == ' ' {
+        w.from += 1
+        w.to = w.from
+    } else { w.put(w.from, w.to, " ", "") }
+}
+
 /// Switches a format of the selection on or off.
 pub fn Written.toggle(mut w: Written, f: mark.Format) {
     let new = mark.Selected { text: w.text.clone(), at: mark.Span { from: w.from, to: w.to } }.toggle(f)

@@ -488,11 +488,14 @@ fn Desk.edit(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, op: EditOp) n
     if fixed && op is .Type { .. } | .Cut | .Backspace | .Delete | .Undo | .Redo | .Preedit { .. } { return }
     d.begin_edit(a.screen.root, id)
     let ed = std.mem.replace(mut d.flow.editor, Editor {})
+    let was = ed.span()
     let done = Edited {}
     if d.flow.texts.get_view(id) is .Some(r) {
         done = if op is .Type { text: typed } && single { ed.edit(text, r, .Type { text: typed.replace("\n", " ") }) } else { ed.edit(text, r, op) }
     }
+    if done.text is .Some(t) { ed.shown = t.clone() }
+    let (from, to) = ed.span()
     d.flow.editor = move ed
     if done.copy is .Some(t) { d.asks.push(.Copy { text: t.clone() }) }
-    if done.text is .Some(t) { d.does(mut a, now, id, .Input, t) }
+    if done.text is .Some(t) { d.does(mut a, now, id, .Input, t) } else if was != (from, to) && to <= text.len() { d.does(mut a, now, id, .Caret, "${units(text[0..from])} ${units(text[0..to])}") }
 }

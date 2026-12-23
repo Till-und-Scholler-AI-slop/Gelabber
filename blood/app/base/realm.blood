@@ -93,6 +93,18 @@ pub fn Core.access(c: Core, room: model.Id<model.Room>) -> rights.Access fails {
     a
 }
 
+/// The members of its server who see this room.
+pub fn Core.readers(c: Core, room: model.Id<model.Room>) -> Vec<model.Id<model.User>> {
+    let .Some(r) = c.room_at(room) else { return [] }
+    let .Some(server) = r.server else { return [] }
+    let .Some(realm) = c.realms.get_view(server) else { return [] }
+    let forum: Option<model.Room> = if r.kind is .Post && r.parent is .Some(p) { c.room_at(p) } else { .None }
+    let rule = realm.law.room_of(forum ?? r)
+    let out: Vec<model.Id<model.User>> = []
+    realm.members.for_each() { id, m => if m.is.sees(rule) { out.push(id) } }
+    out
+}
+
 /// Whether to offer something in a room. `why_not` gives the reason to show instead.
 pub fn Core.may(c: Core, room: model.Id<model.Room>, action: rights.Action) -> bool { c.why_not(room, action) is .None }
 

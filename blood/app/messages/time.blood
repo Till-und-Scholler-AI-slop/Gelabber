@@ -1,0 +1,62 @@
+/// The dialog that puts a time into a text, which everybody then reads on their own clock.
+namespace app.messages
+
+const HOUR_MS: i64 = 3_600_000
+const STYLES: [mark.TimeStyle; 3] = [.Clock, .DateAndClock, .Relative]
+
+pub struct TimeAsk { at: Where, date: str, clock: str, style: u64 = 1 }
+
+fn ask_time(mut s: State, mut c: app.base.Core) {
+    let next = lang.Moment.at((c.now_ms / HOUR_MS + 1) * HOUR_MS, c.zone_min)
+    s.time = .Some(TimeAsk { at: s.at, date: "${next.year}-${two(next.month)}-${two(next.day)}", clock: next.clock() })
+}
+
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The chosen moment. A day is written `2026-12-24` or `24.12.2026`.
+fn TimeAsk.moment(t: TimeAsk, zone_min: i64) -> Option<i64> {
+    let day = numbers(t.date.replace(".", "-"))
+    let clock = numbers(t.clock.replace(":", "-"))
+    if day.len() != 3 || clock.len() < 2 { return .None }
+    let (y, d) = if day[0] > 31 { (day[0], day[2]) } else { (day[2], day[0]) }
+    lang.moment_ms(y, day[1], d, clock[0], clock[1], zone_min)
+}
+
+fn numbers(s: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for p in s.trim().split("-") { out.push(std.num.parse_i64(p.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => return [] }) }
+    out
+}
+
+fn put_time(mut s: State, mut c: app.base.Core) {
+    let .Some(t) = std.mem.replace(mut s.time, .None) else { return }
+    let .Some(ms) = t.moment(c.zone_min) else {
+        s.time = .Some(move t)
+        return
+    }
+    let style = STYLES[t.style]
+    let at_s = ms / 1000
+    let shown = mark.Names.time(c, at_s, style)
+    let sign = match style { .Clock => "t", .DateAndClock => "f", .Relative => "R" }
+    let at = t.at
+    change_text(mut s, mut c, at) { mut w =>
+        w.put(w.from, w.to, shown, "<t:$at_s:$sign>")
+        w.space()
+    }
+    write_on(at, mut c)
+}
+
+fn time_dialog(c: app.base.Core, t: TimeAsk, mut b: view.Build<Msg>) {
+    let ms = t.moment(c.zone_min)
+    kit.dialog(mut b, c.shape is .Phone, c.t(lang.messages.TIME_OFFER), Msg.NoTime) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.messages.TIME_HINT))
+        kit.field(mut b, kit.Field { label: c.t(lang.messages.TIME_DATE), value: t.date.clone(), kind: "date", key: 1, flags: view.AUTOFOCUS, error: if ms is .None { .Some(c.t(lang.messages.TIME_WRONG)) } else { .None } }, Msg.TimeDate { text: "" })
+        kit.field(mut b, kit.Field { label: c.t(lang.messages.TIME_CLOCK), value: t.clock.clone(), kind: "time", key: 2 }, Msg.TimeClock { text: "" })
+        let of: Vec<kit.Choice> = []
+        for i in 0..STYLES.len() {
+            of.push(kit.Choice { label: if ms is .Some(x) { mark.Names.time(c, x / 1000, STYLES[i]) } else { c.t([lang.messages.TIME_CLOCK, lang.messages.TIME_FULL, lang.messages.TIME_AGO][i]) } })
+        }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.messages.TIME_SHOWN), of: move of, at: .Some(t.style), key: 3 }) { i => Msg.TimeStyle(i) }
+        kit.dialog_end(mut b, c.shape is .Phone, c.t(lang.CANCEL), Msg.NoTime, kit.Button { label: c.t(lang.messages.INSERT), tone: .Main, flags: if ms is .None { view.DISABLED } else { 0 } }, Msg.PutTime)
+    }
+}
