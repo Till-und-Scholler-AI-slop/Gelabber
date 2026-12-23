@@ -230,6 +230,7 @@ describe("joining behind a content warning", () => {
     const detail: ServerDetail = {
       id: "s1",
       name: "Runde",
+      rail_folder: null,
       owner_id: "jonas",
       created_at: "2026-12-01T00:00:00Z",
       role: "member",
@@ -260,6 +261,7 @@ describe("joining behind a content warning", () => {
           server_id: "s1",
           category_id: null,
           kind: "voice",
+          topic: null,
           created_at: "2026-12-01T00:00:00Z",
           limited: false,
           role_ids: [],
