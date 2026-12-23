@@ -20,6 +20,7 @@ priv fn reach_of(mut w: srv.live.World, author: model.Id<model.User>, room: mode
     if text.contains("@") {
         let named = mark.parse(text).mentions()
         for who in named.people { call(w, mut out, author, room, who) }
+        for id in named.roles { call_role(w, mut out, author, room, id) }
         if named.left_out { notice = .Some(.LeftOut) }
         if named.everyone || named.here { crowd(mut w, mut out, author, room, named.everyone, named.here, old, mut notice)? }
     }
@@ -28,8 +29,53 @@ priv fn reach_of(mut w: srv.live.World, author: model.Id<model.User>, room: mode
 
 /// Oneself, and who cannot read it, are not called.
 priv fn call(w: srv.live.World, mut out: model.Message.Calls, author: model.Id<model.User>, room: model.Id<model.Room>, who: model.Id<model.User>) {
-    if who == author || out.people.contains(who) || !srv.live.may(w, who, .See, .Room(room)) { return }
+    if who == author || out.people.contains(who) || !srv.live.sees(w, who, room) { return }
     out.people.push(who)
+}
+
+priv fn may_call(w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, action: rights.Action) -> bool needs { std.sys.Clock } {
+    let a: Option<rights.Access> = try srv.live.access(w, author, room)
+    a is .Some(x) && x.may(action, srv.live.now_ms())
+}
+
+/// A role that this author may not mention stays plain text.
+priv fn call_role(w: srv.live.World, mut out: model.Message.Calls, author: model.Id<model.User>, room: model.Id<model.Room>, id: model.Id<model.Role>) needs { std.sys.Clock } {
+    if out.roles.contains(id) { return }
+    let .Some(c) = board_of(w, room) else { return }
+    for r in c.board.roles { if r.id == id && may_call(w, author, room, .MentionRole { mentionable: r.mentionable }) { out.roles.push(id) } }
+}
+
+priv fn board_of(w: srv.live.World, room: model.Id<model.Room>) -> Option<srv.live.Community> {
+    let .Some(r) = w.rooms.get_view(room) else { return .None }
+    let .Some(server) = r.server else { return .None }
+    w.servers.get_cloned(server)
+}
+
+/// Everybody whom a message calls, as the rights are now. Of a role it is the first `CROWD_MOST` who
+/// can read the room.
+pub fn called(w: srv.live.World, m: model.Message) -> Vec<model.Id<model.User>> {
+    let .Some(calls) = m.calls else { return [] }
+    let out: Set<model.Id<model.User>> = Set.new()
+    for who in calls.people { if srv.live.sees(w, who, m.room) { let _ = out.insert(who) } }
+    for who in calls.here { if srv.live.sees(w, who, m.room) { let _ = out.insert(who) } }
+    if calls.everyone || !calls.roles.is_empty() {
+        let readers = w.readers(m.room)
+        if calls.everyone { for who in readers { let _ = out.insert(who) } }
+        if board_of(w, m.room) is .Some(c) {
+            for id in calls.roles {
+                let reached: i64 = 0
+                for who in readers {
+                    if reached == model.CROWD_MOST.to_i64() { break }
+                    let .Some(seat) = c.members.get_view(who) else { continue }
+                    if !seat.member.roles.contains(id) { continue }
+                    reached += 1
+                    let _ = out.insert(who)
+                }
+            }
+        }
+    }
+    let _ = out.remove(m.author)
+    out.items_view().to_vec()
 }
 
 priv fn crowd(mut w: srv.live.World, mut out: model.Message.Calls, author: model.Id<model.User>, room: model.Id<model.Room>, everyone: bool, here: bool, old: Option<model.Message.Calls>, mut notice: Option<model.Message.Notice>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -44,7 +90,7 @@ priv fn crowd(mut w: srv.live.World, mut out: model.Message.Calls, author: model
     let kept_here = old is .Some(o) && !o.here.is_empty()
     let more = everyone && !kept_all || here && !kept_here
     if more {
-        if !srv.live.may(w, author, .CallCrowd, .Room(room)) { more = false } else if !crowd_allowed(server, author)? {
+        if !may_call(w, author, room, .MentionCrowd) { more = false } else if !crowd_allowed(server, author)? {
             more = false
             notice = .Some(.CrowdTooOften)
         }

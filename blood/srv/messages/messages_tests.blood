@@ -80,7 +80,7 @@ test "only the author edits, the author and the owner delete" {
         assert ask(mut s, rafi, .Edit { id: mine.id, text: "Hello " })? == done
         assert s.heard(rafi)?.is_empty()
         assert (try ask(mut s, till, .Edit { id: mine.id, text: "x" })) == .Err(.Denied(.NotYours))
-        assert (try ask(mut s, rafi, .Delete { id: his.id })) == .Err(.Forbidden)
+        assert (try ask(mut s, rafi, .Delete { id: his.id })) == .Err(.Denied(.Lacks(.ManageMessages)))
         assert ask(mut s, till, .Delete { id: mine.id })? == done
         let room = s.text
         assert s.heard(rafi)? == [.Message(.Deleted { room, id: mine.id })]
@@ -145,5 +145,30 @@ test "a room is read in pages in both directions and around a message" {
         assert (try ask(mut s, rafi, .Read { room, part: .Around(gone) })) == .Err(.Missing)
         // The page that starts there still works: a client may hold a message that is gone.
         assert page(mut s, rafi, .After(gone))?.texts[0] == "m61"
+    }
+}
+
+test "without the right to read the history a room begins when the person joined" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        std.sys.Clock.Test.advance(std.time.nanos(((model.EPOCH_MS + 10_000) * 1_000_000).to_u64()))
+        let till = s.till.clone()
+        let eva = s.eva.clone()
+        let old = post(mut s, till, "k1", "Before")?
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        let server = s.server
+        s.world.act<()>(.None) { mut w =>
+            w.put_member(server, eva.user, srv.live.now_ms())?
+            w.put_board(model.Board { server, base: model.Flags.of([.ViewChannels, .AddReactions]) })?
+        }?
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        let new = post(mut s, till, "k2", "After")?
+        let got = page(mut s, eva, .Newest)?
+        assert got.texts == ["After"] && !got.older
+        assert page(mut s, eva, .Before(new.id))?.texts.is_empty()
+        assert page(mut s, eva, .After(old.id))?.texts == ["After"]
+        assert (try page(mut s, eva, .Around(old.id))) is .Err(.Missing)
+        assert (try ask(mut s, eva, .Delete { id: old.id })) == .Err(.Missing)
+        assert page(mut s, till, .Newest)?.texts == ["Before", "After"]
     }
 }

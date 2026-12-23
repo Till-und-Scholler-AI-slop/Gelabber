@@ -9,10 +9,15 @@ pub struct Settings {
     web: str
     mail: Option<jobs.Office>
     mail_from: str
+    messages_per_minute: u64
+    typing_ms: i64
 }
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 6] = ["GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_MAIL", "GELABBER_MAIL_FROM"]
+pub const NAMES: [str; 8] = [
+    "GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_MAIL", "GELABBER_MAIL_FROM"
+    "GELABBER_MESSAGES_PER_MINUTE", "GELABBER_TYPING_MS"
+]
 
 /// A setting that cannot work, with what to do about it.
 @derive(Eq, Show)
@@ -33,7 +38,18 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let mail: Option<jobs.Office> = match set(vars, "GELABBER_MAIL") { .Some(m) => .Some(office(m, host)?), .None => .None }
     let from = set(vars, "GELABBER_MAIL_FROM") ?? "Gelabber <noreply@$host>"
     if !jobs.bare(from).contains("@") { fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
-    Settings { address: at, data: set(vars, "GELABBER_DATA") ?? "data", public: url, web: set(vars, "GELABBER_WEB") ?? "", mail, mail_from: from }
+    Settings {
+        address: at, data: set(vars, "GELABBER_DATA") ?? "data", public: url, web: set(vars, "GELABBER_WEB") ?? "", mail, mail_from: from
+        messages_per_minute: number(vars, "GELABBER_MESSAGES_PER_MINUTE", s.messages_per_minute, 1, 6000)?
+        typing_ms: number(vars, "GELABBER_TYPING_MS", s.typing_ms.to_u64(), 3000, 60_000)?.to_i64()
+    }
+}
+
+priv fn number(vars: Map<str, str>, name: str, usual: u64, least: u64, most: u64) -> u64 fails { Wrong } {
+    let .Some(text) = set(vars, name) else { return usual }
+    let n = std.num.parse_u64(text) catch { _ => most + 1 }
+    if n < least || n > most { fail Wrong { name: name.clone(), advice: "write a whole number from $least to $most" } }
+    n
 }
 
 priv fn set(vars: Map<str, str>, name: str) -> Option<str> { if vars.lookup(name) is .Some(v) && !v.trim().is_empty() { .Some(v.trim()) } else { .None } }

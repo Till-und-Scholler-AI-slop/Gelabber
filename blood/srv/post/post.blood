@@ -9,6 +9,20 @@ pub struct Letter {
     answers: Option<model.Message.Answer> = .None
 }
 
+/// What decides whether the letter may go out.
+pub fn weigh(l: Letter) -> rights.Letter {
+    let d = mark.parse(l.text)
+    let named = d.mentions()
+    let calls = named.everyone || named.here || !named.people.is_empty() || !named.roles.is_empty()
+    rights.Letter { files: !l.files.is_empty(), plain: l.files.is_empty() && !calls && !d.has_link() }
+}
+
+/// Counts one more message of this account, or says how long to wait. Everything that somebody
+/// writes counts, wherever it comes from.
+pub fn count(mut w: srv.live.World, who: model.Id<model.User>) needs { std.sys.Clock } fails { model.Refusal } {
+    w.limit("messages", "${who.n}", srv.live.Rate { most: w.settings.messages_per_minute, per_ms: srv.live.MINUTE_MS })?
+}
+
 /// Puts a letter into a room for its author. The caller has asked whether they may write there.
 /// `key` lets the device that sent it know its own.
 pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, letter: Letter, key: str) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {

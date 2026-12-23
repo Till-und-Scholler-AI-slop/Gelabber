@@ -15,7 +15,6 @@ pub const FORWARD_MOST: u64 = 5
 /// People that `@here` and the roles of one message reach, each.
 pub const CROWD_MOST: u64 = 250
 /// A person who stopped writing is no longer shown as writing after this.
-pub const TYPING_MS: i64 = 6000
 /// A client says at most this often that its person is writing.
 pub const TYPING_EVERY_MS: i64 = 3000
 

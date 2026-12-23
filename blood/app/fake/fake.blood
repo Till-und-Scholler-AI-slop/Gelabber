@@ -11,6 +11,7 @@ pub struct Fake {
     me: Option<model.Id<model.User>> = .None
     servers: Vec<model.Server> = []
     members: Vec<model.Server.Members> = []
+    boards: Vec<model.Board> = []
     rooms: Vec<model.Room> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
@@ -67,7 +68,10 @@ fn Fake.user(f: Fake, id: model.Id<model.User>) -> model.User {
 pub fn Fake.add_server(mut f: Fake, name: str, people: Vec<model.Id<model.User>>) -> model.Id<model.Server> {
     let id = model.Id<model.Server> { n: f.id() }
     f.servers.push(model.Server { id, name: name.clone(), owner: people[0] })
-    f.members.push(model.Server.Members { server: id, people: people.clone() })
+    let members: Vec<model.Member> = []
+    for user in people { members.push(model.Member { user, joined_ms: f.now_ms }) }
+    f.members.push(model.Server.Members { server: id, members: move members })
+    f.boards.push(model.Board { server: id, base: model.Flags.usual() })
     id
 }
 
@@ -77,6 +81,15 @@ pub fn Fake.add_room(mut f: Fake, server: model.Id<model.Server>, kind: model.Ro
     f.rooms.push(r.clone())
     f.tell(.Server(.Room(move r)))
     id
+}
+
+fn Fake.tell_joined(mut f: Fake, i: u64) {
+    let id = f.servers[i].id
+    let rooms: Vec<model.Room> = []
+    for r in f.rooms { if r.server == .Some(id) { rooms.push(r.clone()) } }
+    let people: Vec<model.User> = []
+    for m in f.members[i].members { people.push(f.user(m.user)) }
+    f.tell(.Server(.Joined { server: f.servers[i].clone(), board: f.boards[i].clone(), members: f.members[i].clone(), rooms: move rooms, people: move people }))
 }
 
 /// Somebody writes a message; the client hears of it if it is there.
@@ -335,17 +348,19 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     let me = f.me ?? model.Id<model.User> { n: 0 }
     let mine: Vec<model.Server> = []
     let members: Vec<model.Server.Members> = []
+    let boards: Vec<model.Board> = []
     let rooms: Vec<model.Room> = []
     let people: Vec<model.User> = [f.user(me)]
     for i in 0..f.servers.len() {
-        if !f.members[i].people.contains(me) { continue }
+        if !f.members[i].members.any({ m => m.user == me }) { continue }
         mine.push(f.servers[i].clone())
         members.push(f.members[i].clone())
+        boards.push(f.boards[i].clone())
         for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
-        for id in f.members[i].people { if id != me { people.push(f.user(id)) } }
+        for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, start: model.Start {
-        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, members: move members }
+        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members }
     } })
 }
 
@@ -378,7 +393,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             let id = f.add_server(name.trim(), [me])
             let room = model.Room { id: model.Id<model.Room> { n: f.id() }, kind: .Text, name: "allgemein", server: .Some(id) }
             f.rooms.push(room.clone())
-            f.tell(.Server(.Joined { server: f.servers[f.servers.len() - 1].clone(), rooms: [move room], people: [f.user(me)] }))
+            f.tell_joined(f.servers.len() - 1)
             .Server(.Created(id))
         }
         .Server(.AddRoom { server, kind, name, .. }) => {
@@ -389,12 +404,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Server(.Join { server }) => {
             for i in 0..f.servers.len() {
                 if f.servers[i].id != server { continue }
-                if !f.members[i].people.contains(me) { f.members[i].people.push(me) }
-                let rooms: Vec<model.Room> = []
-                for r in f.rooms { if r.server == .Some(server) { rooms.push(r.clone()) } }
-                let people: Vec<model.User> = []
-                for id in f.members[i].people { people.push(f.user(id)) }
-                f.tell(.Server(.Joined { server: f.servers[i].clone(), rooms: move rooms, people: move people }))
+                if !f.members[i].members.any({ m => m.user == me }) { f.members[i].members.push(model.Member { user: me, joined_ms: f.now_ms }) }
+                f.tell_joined(i)
                 return .Done
             }
             fail .Missing

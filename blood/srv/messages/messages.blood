@@ -8,7 +8,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
         .Read { room, part } => return .Yes(.Message(srv.post.read(w, who.user, room, part)?))
         .Pins { room } => return .Yes(.Message(srv.post.pins(mut w, who.user, room)?))
         .Crowd { room } => {
-            srv.live.need(w, who, .Write, .Room(room))?
+            let _ = srv.live.need_room(w, who, room, .Write(rights.Letter {}))?
             return .Yes(.Message(.Crowd(w.readers(room).len().to_i64() - 1)))
         }
         .Reactors { id, emoji } => {
@@ -17,53 +17,52 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
         }
         .Edit { id, text, files } => {
             let m = srv.post.seen(w, who.user, id)?
-            if m.author != who.user { fail .Denied(.NotYours) }
-            if m.is_fixed() { fail .Denied(.Fixed) }
-            srv.live.need(w, who, .Write, .Room(m.room))?
+            let _ = srv.live.need_room(w, who, m.room, .Edit { yours: m.author == who.user, fixed: m.is_fixed() })?
             srv.post.change(mut w, m, text, files)?
         }
         .Delete { id } => {
             let m = srv.post.seen(w, who.user, id)?
-            if m.author != who.user || m.line.is_some() { srv.live.need(w, who, .Moderate, .Room(m.room))? }
+            let _ = srv.live.need_room(w, who, m.room, .Delete { yours: m.author == who.user && m.line.is_none() })?
             srv.post.remove(mut w, m)?
         }
         .React { id, emoji } => {
             let m = srv.post.seen(w, who.user, id)?
-            srv.live.need(w, who, .React, .Room(m.room))?
+            let _ = srv.live.need_room(w, who, m.room, .React)?
             srv.post.react(mut w, who.user, m, emoji)?
         }
         .Unreact { id, emoji, user } => {
             let m = srv.post.seen(w, who.user, id)?
             let whose = user ?? who.user
-            if whose != who.user { srv.live.need(w, who, .Moderate, .Room(m.room))? }
+            let _ = srv.live.need_room(w, who, m.room, .TakeReaction { yours: whose == who.user })?
             srv.post.unreact(mut w, whose, m, emoji)?
         }
         .ClearReaction { id, emoji } => {
             let m = srv.post.seen(w, who.user, id)?
-            srv.live.need(w, who, .Moderate, .Room(m.room))?
+            let _ = srv.live.need_room(w, who, m.room, .TakeReaction { yours: false })?
             srv.post.clear_reaction(mut w, m, emoji)?
         }
         .Pin { id } => {
             let m = srv.post.seen(w, who.user, id)?
-            srv.live.need(w, who, .Pin, .Room(m.room))?
+            let _ = srv.live.need_room(w, who, m.room, .Pin)?
             srv.post.pin(mut w, who.user, m)?
         }
         .Unpin { id } => {
             let m = srv.post.seen(w, who.user, id)?
-            srv.live.need(w, who, .Pin, .Room(m.room))?
+            let _ = srv.live.need_room(w, who, m.room, .Pin)?
             srv.post.unpin(mut w, m)?
         }
         .Typing { room } => {
-            srv.live.need(w, who, .Write, .Room(room))?
-            w.tell_now(.Room(room), .Message(.Typing { room, user: who.user, for_ms: model.TYPING_MS }))
+            let _ = srv.live.need_room(w, who, room, .Write(rights.Letter {}))?
+            w.tell_now(.Room(room), .Message(.Typing { room, user: who.user, for_ms: w.settings.typing_ms }))
         }
     }
     .Yes(.Done)
 }
 
 priv fn send(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>, letter: srv.post.Letter) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    srv.live.need(w, who, .Write, .Room(room))?
     if sent_before(w, who, key, room)? is .Some(m) { return .Sent { message: m, notice: .None } }
+    let _ = srv.live.need_room(w, who, room, .Write(srv.post.weigh(letter)))?
+    srv.post.count(mut w, who.user)?
     let reply = srv.post.send(mut w, who.user, room, letter, key)?
     note(who, key, reply)?
     reply
@@ -71,8 +70,9 @@ priv fn send(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.I
 
 /// The message goes on as it was when its reader asked, with nobody called by it.
 priv fn forward(mut w: srv.live.World, who: srv.live.Actor, key: str, id: model.Id<model.Message>, room: model.Id<model.Room>) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    srv.live.need(w, who, .Write, .Room(room))?
     if sent_before(w, who, key, room)? is .Some(m) { return .Sent { message: m, notice: .None } }
+    let _ = srv.live.need_room(w, who, room, .Write(rights.Letter { files: false, plain: false }))?
+    srv.post.count(mut w, who.user)?
     let m = srv.post.seen(w, who.user, id)?
     let reply = srv.post.forward(mut w, who.user, m, room, key)?
     note(who, key, reply)?

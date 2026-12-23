@@ -92,6 +92,50 @@ test "@everyone calls with the right to it, three times in ten minutes, and an e
     }
 }
 
+test "a role calls who holds it and reads the room, if it may be mentioned" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let quiet = s.role("quiet", [], [till])?
+        let text = "<@&${quiet.n}> tonight"
+        assert post(mut s, rafi, "k1", text)?.calls is .None
+        let own = post(mut s, till, "k2", text)?
+        assert own.calls is .Some(c) && c.roles == [quiet]
+        assert srv.post.called(s.world, own).is_empty()
+        let server = s.server
+        s.world.act<()>(.None) { mut w =>
+            let .Some(c) = w.servers.get_view(server) else { return }
+            let board = c.board.clone()
+            for i in 0..board.roles.len() { board.roles[i].mentionable = true }
+            w.put_board(board)?
+        }?
+        let loud = post(mut s, rafi, "k3", text)?
+        assert loud.calls is .Some(c) && c.roles == [quiet] && srv.post.called(s.world, loud) == [till.user]
+        // A role of nowhere is only text.
+        assert post(mut s, till, "k4", "<@&77>")?.calls is .None
+    }
+}
+
+test "an account sends so many messages in a minute, then hears how long to wait" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        s.world.settings.messages_per_minute = 2
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let room = s.text
+        let voice = s.voice
+        let m = post(mut s, rafi, "k1", "one")?
+        // The same message again is no second one.
+        let _ = post(mut s, rafi, "k1", "one")?
+        let _ = ask(mut s, rafi, .Forward { key: "k2", id: m.id, room: voice })?
+        assert (try ask(mut s, rafi, .Send { key: "k3", room, text: "three" })) is .Err(.TooOften { wait_ms }) && wait_ms > 0 && wait_ms <= 60_000
+        let _ = post(mut s, till, "k1", "Till has his own count")?
+        std.sys.Clock.Test.advance(std.time.nanos(61_000_000_000))
+        let _ = post(mut s, rafi, "k3", "three")?
+    }
+}
+
 test "MSG-025 an edit takes files out for good, and a message keeps text or a file" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
@@ -220,7 +264,7 @@ test "who is writing is heard at once and never repeated" {
         let room = s.text
         let _ = s.heard(till)?
         let _ = ask(mut s, rafi, .Typing { room })?
-        assert s.heard(till)? == [.Message(.Typing { room, user: rafi.user, for_ms: model.TYPING_MS })]
+        assert s.heard(till)? == [.Message(.Typing { room, user: rafi.user, for_ms: 6000 })]
         let eva = s.eva.clone()
         assert s.heard(eva)?.is_empty()
         assert (try ask(mut s, eva, .Typing { room })) == .Err(.Missing)

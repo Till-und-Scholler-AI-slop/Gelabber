@@ -28,3 +28,13 @@ test "a mail server is one address with name and password in it" {
     assert with([("GELABBER_MAIL", "folder:/tmp/x")])?.mail == .Some(.Folder { path: "/tmp/x" })
     for bad in ["mail.example.org", "https://mail.example.org", "smtp://"] { assert (try with([("GELABBER_MAIL", bad.clone())])) is .Err(w) && w.name == "GELABBER_MAIL" }
 }
+
+test "how long a typing notice stays is a setting" {
+    assert with([])?.typing_ms == 6000 && with([("GELABBER_TYPING_MS", "9000")])?.typing_ms == 9000
+    for bad in ["6 s", "2999", "60001", "-1"] { assert (try with([("GELABBER_TYPING_MS", bad.clone())])) is .Err(w) && w.name == "GELABBER_TYPING_MS" }
+}
+
+test "how many messages an account sends in a minute is a setting" {
+    assert with([])?.messages_per_minute == 60 && with([("GELABBER_MESSAGES_PER_MINUTE", "5")])?.messages_per_minute == 5
+    assert (try with([("GELABBER_MESSAGES_PER_MINUTE", "0")])) is .Err(_)
+}

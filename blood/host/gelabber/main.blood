@@ -65,7 +65,7 @@ priv fn serve(s: Settings) -> u8 needs { Machine, std.tasks.Tasks } fails { sql.
 }
 
 priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, done: std.sync.Channel<(u64, jobs.Done)>) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, jobs.Outside, Machine, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError } {
-    let app = srv.app.App.open(srv.live.Settings { public: s.public.clone(), files: "${s.data}/files", mail: s.mail.clone(), mail_from: s.mail_from.clone() })?
+    let app = srv.app.App.open(srv.live.Settings { public: s.public.clone(), files: "${s.data}/files", mail: s.mail.clone(), mail_from: s.mail_from.clone(), messages_per_minute: s.messages_per_minute, typing_ms: s.typing_ms })?
     let web = if s.web.is_empty() { edge.Assets.none() } else { edge.Assets.load(s.web)? }
     let e = edge.Edge.open(move app, move web, edge.Options { address: s.address })?
     defer e.close()
