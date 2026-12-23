@@ -222,7 +222,7 @@ mod tests {
     fn server() -> ServerDetail {
         let member = |user: u128, role: &str, roles: &[u128]| {
             json!({
-                "user_id": id(user), "name": format!("m{user}"), "username": format!("m{user}"), "deactivated": false,
+                "user_id": id(user), "name": format!("m{user}"), "username": format!("m{user}"), "deactivated": false, "bot": false,
                 "avatar_url": null,
                 "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
                 "accent_color": null, "avatar_decoration": null, "role": role,
@@ -242,6 +242,7 @@ mod tests {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": [], "member_permissions": ["send_messages"], "blocked": false,
             "categories": [], "channels": [],
             "members": [

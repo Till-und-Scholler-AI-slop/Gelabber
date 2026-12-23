@@ -48,12 +48,6 @@ pub(super) struct Bots {
     secret: Option<Secret>,
 }
 
-/// Whether the server knows bots: each member row says whether it is one.
-/// A v0.31 server's do not (remove in v0.33).
-pub(super) fn known(detail: &ServerDetail) -> bool {
-    detail.members.iter().any(|m| m.bot.is_some())
-}
-
 /// Whether the actor may change a bot: one without roles, or one they
 /// outrank (web `mayChangeBot`).
 fn may_change(app: &AppCtx, detail: &ServerDetail, bot: &Member) -> bool {
@@ -530,7 +524,7 @@ mod tests {
 
     use crate::app::testkit::{
         FakeApi, HOME, LENA, Reply, click, click_last, click_node, id_of, launcher, wait_for,
-        wait_for_label, wait_for_text, workspace,
+        wait_for_label, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
@@ -597,7 +591,6 @@ mod tests {
             let mut reply = workspace(method, path)?;
             if (method, path) == ("GET", format!("/servers/{HOME}").as_str()) {
                 let members = reply.body["members"].as_array_mut()?;
-                members[0]["bot"] = false.into();
                 members.extend(bots.lock().iter().map(|b| {
                     json!({
                         "user_id": b["user_id"], "name": b["name"], "username": "bot",
@@ -805,16 +798,5 @@ mod tests {
         );
         let create = harness.get_by_label("Bot erstellen");
         assert!(create.accesskit_node().is_disabled());
-    }
-
-    /// Its member rows do not say who is a bot (remove in v0.33).
-    #[test]
-    fn a_v031_server_has_no_bots_section() {
-        let _config = TempConfig::new("server-bots-v031");
-        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, &settings());
-        wait_for_text(&mut harness, "von 50");
-        assert!(harness.query_by_label("Bots").is_none());
-        assert!(!api.saw(&format!("GET /servers/{HOME}/bots")));
     }
 }

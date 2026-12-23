@@ -47,7 +47,7 @@ fn with_mutes(method: &str, path: &str) -> Option<Reply> {
             "read_message_id": null, "read_at": null, "read_order": null,
             "membership_at": "2026-01-01T00:00:00Z", "latest_order": 1,
             "unread_count": 1, "mention_count": 1, "level": "all", "muted": true,
-            "muted_until": null, "suppress_everyone": false
+            "muted_until": null, "suppress_everyone": false, "content_hidden": false
         }]))),
         _ => workspace(method, path),
     }

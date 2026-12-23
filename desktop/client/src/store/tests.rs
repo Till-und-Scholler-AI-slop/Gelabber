@@ -228,7 +228,7 @@ fn a_deleted_message_does_not_come_back_with_a_page() {
 fn calls_state() -> State {
     let mut s = State::default();
     let member = |n: u128, name: &str| {
-        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
             "avatar_url": null,
             "joined_at": "2026-10-01T00:00:00Z", "role": "member", "role_ids": []})
     };
@@ -243,6 +243,7 @@ fn calls_state() -> State {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [voice(10, "Lounge"), voice(11, "Kino"), voice(12, "Werkstatt")],
@@ -347,7 +348,7 @@ fn a_calls_line_names_who_is_live_first() {
         serde_json::from_value(serde_json::json!({
             "id": id(2), "email": "bo@example.test", "name": "Bo", "username": "bo", "username_chosen": true,
             "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
-            "locale": "de",
+            "locale": "de", "time_format": "auto",
         }))
         .unwrap(),
     ));
@@ -459,6 +460,7 @@ fn every_channel_of_the_server_is_subscribed() {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [], "members": [],
         "channels": [channel(100, "text"), channel(200, "voice")], "emoji": [],
@@ -486,6 +488,7 @@ fn a_blocked_server_stays_listed_and_marked() {
             "default_notify_level": "all", "afk_timeout_s": 900,
             "description": "", "join_approval": false, "join_message_required": false,
             "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -885,7 +888,7 @@ fn frames_queue_only_new_lives_of_others() {
         serde_json::from_value(serde_json::json!({
             "id": me.id, "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
             "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
-            "locale": "de",
+            "locale": "de", "time_format": "auto",
         }))
         .unwrap(),
     ));
@@ -1183,7 +1186,7 @@ fn voice_server(permissions: &[&str], user_limit: Option<u8>) -> State {
             serde_json::from_value(serde_json::json!({
                 "id": me, "email": "lena@example.test", "name": "Lena", "username": "lena",
                 "username_chosen": true, "email_verified": true,
-                "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+                "created_at": "2026-10-01T00:00:00Z", "locale": "de", "time_format": "auto",
             }))
             .unwrap(),
         )),
@@ -1195,6 +1198,7 @@ fn voice_server(permissions: &[&str], user_limit: Option<u8>) -> State {
         "default_notify_level": "all", "afk_timeout_s": 900, "permissions": permissions,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "blocked": false, "member_permissions": [],
     });
     s.servers = vec![serde_json::from_value(server.clone()).unwrap()];
@@ -1271,7 +1275,7 @@ fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
         serde_json::from_value(serde_json::json!({
             "id": me, "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
             "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
-            "locale": "de",
+            "locale": "de", "time_format": "auto",
         }))
         .unwrap(),
     ));
@@ -1963,7 +1967,7 @@ pub(super) fn workspace() -> State {
     me.id = id(5);
     s.session = Session::Authenticated(Box::new(me));
     let member = |n: u128, name: &str| {
-        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
             "avatar_url": null,
             "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null, "role": "member"})
@@ -1974,6 +1978,7 @@ pub(super) fn workspace() -> State {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [{"id": id(100), "server_id": id(1), "limited": false, "role_ids": [], "category_id": null,
@@ -2092,7 +2097,7 @@ fn an_ownership_move_names_the_new_owner() {
 fn a_join_adds_the_member_once() {
     let mut s = workspace();
     let row = |n: u128, name: &str| {
-        serde_json::json!({"k": "j", "member": {"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+        serde_json::json!({"k": "j", "member": {"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
             "avatar_url": null, "joined_at": "2026-11-17T10:00:00Z",
             "status_text": "neu hier", "accent_color": null,
             "avatar_decoration": null, "role": "member", "role_ids": []}})
@@ -2173,7 +2178,7 @@ fn a_profile_change_carries_the_status_emoji() {
     let (jonas, kai) = (id(1), id(3));
     let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
         serde_json::from_value(serde_json::json!({
-            "id": id(n), "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+            "id": id(n), "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
             "peer": {"id": peer, "name": name, "avatar_url": null},
         }))
         .unwrap()
@@ -2245,7 +2250,7 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     });
     let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
         serde_json::from_value(serde_json::json!({
-            "id": id(n), "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+            "id": id(n), "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
             "peer": {"id": peer, "name": name, "avatar_url": null},
         }))
         .unwrap()
@@ -2462,7 +2467,7 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
     use crate::store::{MemberGroup, MemberHeading};
     let mut s = State::default();
     let member = |n: u128, name: &str, roles: &[u128]| {
-        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
             "avatar_url": null,
             "role_ids": roles.iter().map(|r| id(*r)).collect::<Vec<_>>(),
             "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
@@ -2481,6 +2486,7 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
         "default_notify_level": "all", "afk_timeout_s": 900,
         "description": "", "join_approval": false, "join_message_required": false,
         "role_choice": false, "needs_rules": false,
+        "adult": false, "adult_notice": false, "channel_notices": [],
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [
             role(50, "Stammgäste", 2, true),
@@ -2575,9 +2581,9 @@ fn pending_requests_count_outside_the_window() {
     );
     s.dm_requests = Some(
         serde_json::from_value(serde_json::json!([
-            {"id": id(10), "kind": "dm", "created_at": now, "peer": person(3),
+            {"id": id(10), "kind": "dm", "callable": false, "created_at": now, "peer": person(3),
              "request": {"incoming": true, "remaining": 0}},
-            {"id": id(11), "kind": "dm", "created_at": now, "peer": person(4),
+            {"id": id(11), "kind": "dm", "callable": false, "created_at": now, "peer": person(4),
              "request": {"incoming": true, "remaining": 0}},
         ]))
         .unwrap(),
@@ -2671,7 +2677,7 @@ fn a_ring_stays_until_it_is_over_or_the_account_is_there() {
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
             "id": id(1), "email": "ada@example.test", "name": "Ada", "username": "ada",
-            "username_chosen": true, "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+            "username_chosen": true, "created_at": "2026-10-01T00:00:00Z", "locale": "de", "time_format": "auto",
         }))
         .unwrap(),
     ));
@@ -2794,7 +2800,7 @@ fn two_servers_state() -> State {
         serde_json::from_value(serde_json::json!({
             "id": id(2), "email": "bo@example.test", "name": "Bo", "username": "bo", "username_chosen": true,
             "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
-            "locale": "de",
+            "locale": "de", "time_format": "auto",
         }))
         .unwrap(),
     ));

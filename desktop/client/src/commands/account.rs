@@ -350,7 +350,7 @@ impl Client {
         if let Ok(shown) = http.display_settings().await {
             self.write_in(epoch, |s| {
                 if self.newest_display_change(change) {
-                    s.display_settings = shown;
+                    s.display_settings = Some(shown);
                 }
             });
         }

@@ -12,7 +12,7 @@ const JOINED: Uuid = Uuid::from_u128(0x52);
 
 fn group(id: Uuid, name: &str) -> serde_json::Value {
     serde_json::json!({
-        "id": id, "kind": "group", "created_at": "2026-12-01T00:00:00Z", "name": name,
+        "id": id, "kind": "group", "callable": false, "created_at": "2026-12-01T00:00:00Z", "name": name,
         "members": [
             {"id": Uuid::from_u128(1), "name": "Ich", "avatar_url": null, "joined_at": "2026-12-01T00:00:00Z"},
             {"id": Uuid::from_u128(2), "name": "Anna", "avatar_url": null, "joined_at": "2026-12-01T00:00:00Z"},
@@ -45,7 +45,7 @@ fn a_group_frame_reads_the_group_and_a_gone_one_leaves_the_list_and_its_page() {
                 "channel_id": SHOWN, "server_id": null, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-12-01T00:00:00Z", "latest_order": 3,
-                "unread_count": 3, "mention_count": 0, "suppress_everyone": false,
+                "unread_count": 3, "mention_count": 0, "suppress_everyone": false, "content_hidden": false,
             }))
             .unwrap(),
         );

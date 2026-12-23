@@ -1147,7 +1147,7 @@ mod tests {
                     "incoming": [], "outgoing": []
                 }))),
                 ("GET", "/dms") => Some(Reply::json(serde_json::json!([{
-                    "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                    "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                     "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null}
                 }]))),
                 ("GET", "/me/friend-code") => {
@@ -1528,7 +1528,7 @@ mod tests {
     /// message at `at`, on four servers with Lena.
     fn request_from_mara(at: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
         serde_json::json!({
-            "id": REQUEST, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": REQUEST, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": "00000000-0000-4000-8000-00000000007d", "name": "Mara",
                      "avatar_url": null},
             "request": {"incoming": true, "remaining": 1},

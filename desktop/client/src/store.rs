@@ -519,7 +519,7 @@ pub struct State {
     pub(crate) bookmark_reads_sent: u64,
     pub(crate) bookmark_read_written: u64,
     /// The servers' events (GEL-280), read when a server's overview opens
-    /// and again while it shows; none from a server that knows no events.
+    /// and again while it shows.
     pub events: HashMap<Uuid, Vec<ServerEvent>>,
     /// Numbered reads of them, as for `scheduled`.
     pub(crate) event_reads_sent: u64,
@@ -539,7 +539,7 @@ pub struct State {
     pub notification_settings: Vec<NotificationSetting>,
     pub notification_privacy: Option<NotificationPrivacy>,
     /// How the account wants messages shown (GEL-244); `None`, which means
-    /// everything on, until read and from a v0.31 server (remove in v0.33).
+    /// everything on, until read.
     pub display_settings: Option<DisplaySettings>,
     /// How the account's typing looks to others; read when the settings
     /// show it.
@@ -899,7 +899,7 @@ impl State {
         let entry = detail
             .map(|d| &d.server)
             .or_else(|| self.raw_server(server))?;
-        if entry.adult == Some(true) && entry.adult_notice {
+        if entry.adult && entry.adult_notice {
             return Some(ContentNotice::Server);
         }
         // A post has its forum's notice (GEL-272).

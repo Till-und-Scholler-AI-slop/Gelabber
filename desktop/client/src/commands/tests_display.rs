@@ -112,18 +112,3 @@ fn a_change_that_fails_goes_back_to_what_the_server_has() {
     );
     assert_eq!(seen.lock().len(), 2);
 }
-
-/// Remove in v0.33.
-#[test]
-fn a_v0_31_server_has_no_switches() {
-    let (url, seen) = routes(|_| {
-        let body = r#"{"error":{"code":"not_found","message":"x"}}"#;
-        ("404 Not Found", body.into())
-    });
-    let client = client(&url);
-    client.write(|s| s.display_settings = Some(no_reactions()));
-    client.on_gateway(DS);
-    wait("the answer", || {
-        !seen.lock().is_empty() && shown(&client).is_none()
-    });
-}

@@ -719,7 +719,7 @@ mod tests {
         status: Option<&str>,
     ) -> gelabber_client::DirectMessage {
         let mut dm = json!({
-            "id": "00000000-0000-4000-8000-0000000000d1", "kind": "dm",
+            "id": "00000000-0000-4000-8000-0000000000d1", "kind": "dm", "callable": false,
             "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null},
         });
@@ -818,10 +818,10 @@ mod tests {
         let _config = TempConfig::new("dm-status-emoji");
         let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
             ("GET", "/dms") => Some(Reply::json(json!([
-                {"id": WITH_JONAS, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                {"id": WITH_JONAS, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                  "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null,
                           "status_text": "im Urlaub", "status_emoji": "🌴"}},
-                {"id": WITH_MARA, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                {"id": WITH_MARA, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                  "peer": {"id": MARA, "name": "Mara", "avatar_url": null,
                           "status_emoji": "🎧"}},
             ]))),
@@ -862,14 +862,14 @@ mod tests {
         let _config = TempConfig::new("dm-second-line");
         let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
             ("GET", "/dms") => Some(Reply::json(json!([
-                {"id": WITH_JONAS, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                {"id": WITH_JONAS, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                  "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null},
                  "last_message": {"id": LAST, "author_id": ME, "excerpt": "Bis **morgen**",
                                   "kind": "text", "created_at": "2026-01-02T10:00:00Z"}},
-                {"id": WITH_MARA, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                {"id": WITH_MARA, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                  "peer": {"id": MARA, "name": "Mara", "avatar_url": null,
                           "status_text": "im Urlaub"}},
-                {"id": WITH_KAI, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                {"id": WITH_KAI, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                  "peer": {"id": KAI, "name": "Kai", "avatar_url": null}},
             ]))),
             _ => workspace(method, path),
@@ -932,7 +932,7 @@ mod tests {
     /// A listed DM whose last message (`n`) came at `at`.
     fn listed(id: &str, peer: &str, name: &str, n: u8, at: &str) -> serde_json::Value {
         json!({
-            "id": id, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": id, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": peer, "name": name, "avatar_url": null},
             "last_message": {"id": format!("00000000-0000-4000-8000-0000000000e{n}"),
                              "author_id": peer, "excerpt": "Hallo", "kind": "text",
@@ -1102,7 +1102,7 @@ mod tests {
         let _config = TempConfig::new("dm-nav-rows");
         let api = FakeApi::start(true, |method, path, _| match (method, path) {
             ("GET", "/dms") => Some(Reply::json(json!([{
-                "id": "00000000-0000-4000-8000-0000000000d1", "kind": "dm",
+                "id": "00000000-0000-4000-8000-0000000000d1", "kind": "dm", "callable": false,
                 "created_at": "2026-01-01T00:00:00Z",
                 "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas",
                          "avatar_url": null}
@@ -1156,7 +1156,7 @@ mod tests {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let _config = TempConfig::new("dm-typing");
         let dm = |id: &str, peer: &str, name: &str| {
-            json!({"id": id, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            json!({"id": id, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                    "peer": {"id": peer, "name": name, "avatar_url": null}})
         };
         let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
@@ -1206,7 +1206,7 @@ mod tests {
         let _config = TempConfig::new("dm-nav-count");
         let api = FakeApi::start(true, |method, path, _| match (method, path) {
             ("GET", "/dms/requests") => Some(Reply::json(json!([{
-                "id": "00000000-0000-4000-8000-0000000000d2", "kind": "dm",
+                "id": "00000000-0000-4000-8000-0000000000d2", "kind": "dm", "callable": false,
                 "created_at": "2026-01-01T00:00:00Z",
                 "peer": {"id": "00000000-0000-4000-8000-00000000007d", "name": "Mara",
                          "avatar_url": null},

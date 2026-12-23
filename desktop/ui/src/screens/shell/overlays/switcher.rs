@@ -654,7 +654,7 @@ mod tests {
         let mut s = gelabber_client::State::default();
         s.dms.push(
             serde_json::from_value(serde_json::json!({
-                "id": dm, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "id": dm, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                 "peer": {"id": peer, "name": "Jonas", "avatar_url": null}
             }))
             .unwrap(),
@@ -784,7 +784,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "channel_id": channel, "server_id": HOME, "unread_count": 1,
                 "mention_count": 0, "level": "all", "muted": muted,
-                "membership_at": "2026-01-01T00:00:00Z", "suppress_everyone": false
+                "membership_at": "2026-01-01T00:00:00Z", "suppress_everyone": false, "content_hidden": false
             }))
             .expect("a read state")
         };
@@ -1014,7 +1014,7 @@ mod tests {
         );
         s.dms.push(
             serde_json::from_value(json!({
-                "id": id(20), "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "id": id(20), "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                 "peer": {"id": id(2), "name": "Ben", "avatar_url": null}
             }))
             .expect("a DM"),

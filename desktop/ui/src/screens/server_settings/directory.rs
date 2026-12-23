@@ -124,7 +124,7 @@ pub(super) struct Directory {
     settings_load: Load<ListingSettings>,
     /// The server's 18+ mark when the settings were read (GEL-264), and
     /// which read of the server it is from.
-    read_at: Option<(Option<bool>, u64)>,
+    read_at: Option<(bool, u64)>,
     /// The draft; `None` follows what the server holds.
     form: Option<Form>,
     /// The saved description last shown.
@@ -203,7 +203,7 @@ pub(super) fn poll_loads(
     }
     // It stays out when the mark goes: neither what was read before nor an
     // unsaved draft lists it again.
-    if detail.server.adult == Some(true) {
+    if detail.server.adult {
         if let Some(Ok(settings)) = &mut d.settings {
             settings.listed = false;
         }
@@ -329,7 +329,7 @@ fn listing(
         ui.add_space(space::S5);
     }
 
-    let adult = detail.server.adult == Some(true);
+    let adult = detail.server.adult;
     if adult {
         let (id, role) = ("directory-adult", egui::Role::Label);
         let note = texts::directory_adult();

@@ -20,6 +20,7 @@ fn list() -> serde_json::Value {
                 "default_notify_level": "all", "afk_timeout_s": 900,
                 "description": "", "join_approval": false, "join_message_required": false,
                 "role_choice": false, "needs_rules": false,
+                "adult": false, "adult_notice": false, "channel_notices": [],
                 "permissions": [], "blocked": false, "member_permissions": [],
                 "rail_folder": null,
             })

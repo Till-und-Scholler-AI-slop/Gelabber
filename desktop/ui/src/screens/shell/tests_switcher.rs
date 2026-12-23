@@ -57,7 +57,7 @@ fn enter_on_a_person_opens_their_dm() {
     let refusing = refuse.clone();
     let dm = || -> Value {
         json!({
-            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": BEN, "name": "Ben", "avatar_url": null}
         })
     };

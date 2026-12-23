@@ -24,7 +24,7 @@ fn history_message(n: u8, content: &str) -> serde_json::Value {
 
 fn dms(method: &str, path: &str) -> Option<Reply> {
     let dm = json!({
-        "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+        "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
         "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null}
     });
     match (method, path) {
@@ -247,7 +247,7 @@ fn a_gone_dm_says_why_and_opens_the_list() {
     let api = FakeApi::start(true, move |method, path, _| match (method, path) {
         ("GET", p) if p == format!("/dms/{DM}") && found.load(Ordering::SeqCst) => {
             Some(Reply::json(json!({
-                "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                 "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null}
             })))
         }
@@ -298,7 +298,7 @@ fn a_sent_request_message_counts_down_at_once() {
     let (count, held) = (sent.clone(), hold.clone());
     let dm = move |remaining: i64| {
         json!({
-            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null},
             "request": {"incoming": false, "remaining": remaining}
         })
@@ -375,7 +375,7 @@ fn a_request_composer_offers_text_alone_and_waits_after_the_last_message() {
     {
         let _config = TempConfig::new(&format!("dm-request-text-only-{n}"));
         let mut dm = json!({
-            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null},
         });
         if let Some(request) = &request {
@@ -427,7 +427,7 @@ fn a_lost_request_send_asks_the_server_what_counted() {
     let (count, tries, seen) = (saved.clone(), posts.clone(), nonces.clone());
     let dm = move |remaining: i64| {
         json!({
-            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null},
             "request": {"incoming": false, "remaining": remaining}
         })
@@ -732,7 +732,7 @@ fn the_editors_emoji_button_opens_the_picker() {
                 "channel_id": ALLGEMEIN, "server_id": HOME, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-11-01T00:00:00Z", "latest_order": null,
-                "suppress_everyone": false,
+                "suppress_everyone": false, "content_hidden": false,
                 "unread_count": 0, "mention_count": 0,
             })));
         }
@@ -798,7 +798,7 @@ fn mark_unread_holds_the_lists_own_mark_read() {
                 "read_message_id": format!("00000000-0000-4000-8000-0000000001{read:02}"),
                 "read_at": "2026-11-05T17:00:00Z", "read_order": read,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
-                "suppress_everyone": false,
+                "suppress_everyone": false, "content_hidden": false,
                 "unread_count": 3 - read, "mention_count": 0,
             }))
         };
@@ -1272,7 +1272,7 @@ fn long_history_routes(
             "channel_id": ALLGEMEIN, "server_id": HOME,
             "read_message_id": id(30), "read_at": time(30), "read_order": 30,
             "membership_at": "2026-01-01T00:00:00Z", "latest_order": 120,
-            "suppress_everyone": false,
+            "suppress_everyone": false, "content_hidden": false,
             "unread_count": 90, "mention_count": 0,
         }]))),
         _ => workspace(method, path),
@@ -2368,7 +2368,7 @@ fn a_dm_with_a_deleted_account_stays_readable() {
     const GONE: &str = "00000000-0000-4000-8000-00000000007c";
     let gone = json!({"id": GONE, "name": "", "avatar_url": null, "deleted": true});
     let dm = json!({
-        "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z", "peer": gone
+        "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z", "peer": gone
     });
     let messages = json!([
         {

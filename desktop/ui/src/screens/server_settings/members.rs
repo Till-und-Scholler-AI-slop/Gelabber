@@ -344,7 +344,7 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &Ser
     let rights = Rights::of(detail);
     let actor = me(app).map(|u| u.id);
     s.members.bulk.settle(detail, |m| {
-        rights.any() && !m.is_bot() && ranked_below(actor, m, detail)
+        rights.any() && !m.bot && ranked_below(actor, m, detail)
     });
     let joined = s.members.joined();
     let codes = joined
@@ -459,7 +459,7 @@ fn row(
     // avatars line up.
     let mut left = rect.left();
     if rights.any() {
-        if ranked_below && !m.is_bot() {
+        if ranked_below && !m.bot {
             let check = Rect::from_min_size(pos2(left, rect.top() + 17.5), vec2(20.0, 20.0));
             s.members.bulk.checkbox(ui, check, m);
         }
@@ -468,7 +468,7 @@ fn row(
     let av = Rect::from_min_size(pos2(left, rect.top() + 11.5), vec2(32.0, 32.0));
     Avatar::new(Some(m.user_id), &m.name)
         .image(m.server_avatar(), app.images)
-        .presence((!m.is_bot()).then(|| presence(status)))
+        .presence((!m.bot).then(|| presence(status)))
         .paint(ui, av);
     let owner = m.role == Role::Owner;
     let search_in = member_messages::channel(ui.ctx(), app, detail);
@@ -489,7 +489,7 @@ fn row(
             picks.push(Pick::Transfer);
         }
         // A bot (GEL-292) is deleted under Bots.
-        if !m.is_bot() {
+        if !m.bot {
             picks.extend([Pick::Kick, Pick::Ban]);
         }
     }
@@ -559,7 +559,7 @@ fn row(
     let width = (right - name_left).max(0.0);
     let line_h = controls::HINT.line_px();
     let y = rect.top() + (55.0 - (nb.height() + 2.0 + line_h)) / 2.0;
-    let bot = BotLabel::of(ui, m.is_bot());
+    let bot = BotLabel::of(ui, m.bot);
     let name_w = (width - bot_label::width(bot.as_ref())).max(0.0);
     let clip = Rect::from_min_max(
         pos2(name_left, rect.top()),
@@ -706,7 +706,7 @@ mod tests {
 
     fn member(n: u128, name: &str, joined: &str, roles: &[Uuid]) -> Member {
         serde_json::from_value(serde_json::json!({
-            "user_id": Uuid::from_u128(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "user_id": Uuid::from_u128(n), "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
             "avatar_url": null,
             "joined_at": joined, "status_text": null, "accent_color": null,
             "avatar_decoration": null, "role": if n == 1 { "owner" } else { "member" },

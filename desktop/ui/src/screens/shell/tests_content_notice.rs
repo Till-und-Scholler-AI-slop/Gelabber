@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_last, click_role, launcher, press_at,
-    wait_for, wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_last, click_role, launcher, press_at, wait_for,
+    wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -38,8 +38,6 @@ struct Held {
     adult: bool,
     adult_notice: bool,
     notices: Vec<&'static str>,
-    /// A v0.31 server, which knows none of it (remove in v0.33).
-    old: bool,
     sent: Vec<(String, Value)>,
 }
 
@@ -59,7 +57,6 @@ impl Held {
             adult: false,
             adult_notice: false,
             notices: Vec::new(),
-            old: false,
             sent: Vec::new(),
         }
     }
@@ -73,10 +70,6 @@ impl Held {
     }
 
     fn fill(&self, server: &mut Value) {
-        if self.old {
-            return;
-        }
-        server["whiteboard"] = json!(true);
         server["adult"] = json!(self.adult);
         server["adult_notice"] = json!(self.adult_notice);
         let Some(channels) = server.get_mut("channels").and_then(Value::as_array_mut) else {
@@ -530,8 +523,7 @@ fn the_channel_list_marks_the_channel() {
     assert!(marked, "{mark:?}");
 }
 
-/// The switch in the settings, and neither it nor the dialog's field on a
-/// v0.31 server (remove in v0.33).
+/// The switch in the settings.
 #[test]
 fn the_settings_make_an_18_server() {
     const SWITCH: &str = "18+-Server";
@@ -563,14 +555,4 @@ fn the_settings_make_an_18_server() {
         held.lock().sent,
         [(format!("PATCH /servers/{HOME}"), json!({"adult": true}))]
     );
-
-    held.lock().old = true;
-    let mut h = launcher(&api, &settings);
-    h.set_size(egui::vec2(1280.0, 3000.0));
-    wait_for_label(&mut h, "Servername");
-    wait_until_idle(&mut h);
-    assert!(!painted(&h, SWITCH));
-    dialog(&mut h, false);
-    assert!(h.query_by_label(WARNING).is_none());
-    click(&mut h, "Abbrechen");
 }

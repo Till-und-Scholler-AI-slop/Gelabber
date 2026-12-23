@@ -13,5 +13,6 @@
   "banner_color": null,
   "banner_url": null,
   "avatar_decoration": null,
-  "locale": "de"
+  "locale": "de",
+  "time_format": "auto"
 }

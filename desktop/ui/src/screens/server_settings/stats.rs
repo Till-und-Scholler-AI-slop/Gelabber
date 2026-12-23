@@ -284,7 +284,7 @@ mod tests {
 
     const ALLGEMEIN: &str = "00000000-0000-4000-8000-0000000000c1";
 
-    /// Wohnzimmer on a v0.32 server, counted since a Wednesday.
+    /// Wohnzimmer, counted since a Wednesday.
     fn counted(method: &str, path: &str, takes_requests: bool) -> Option<Reply> {
         let since = "2026-12-16T12:00:00Z";
         if (method, path) == ("GET", &format!("/servers/{HOME}/stats")) {
@@ -305,11 +305,7 @@ mod tests {
                 "voice_channels": [],
             })));
         }
-        let mut reply = workspace(method, path)?;
-        if path == format!("/servers/{HOME}") {
-            reply.body["stats_since"] = since.into();
-        }
-        Some(reply)
+        workspace(method, path)
     }
 
     #[test]
@@ -337,18 +333,14 @@ mod tests {
         }
     }
 
-    /// A v0.31 server counts nothing (remove in v0.33).
     #[test]
-    fn a_member_and_a_v031_server_have_no_section() {
+    fn a_member_has_no_section() {
         let _config = TempConfig::new("server-stats-hidden");
-        let member = FakeApi::start(true, |method, path, _| member_workspace(method, path));
-        let old = FakeApi::start(true, |method, path, _| workspace(method, path));
-        for api in [member, old] {
-            let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
-            wait_for_label(&mut h, "Gefahrenzone");
-            wait_until_idle(&mut h);
-            assert!(h.query_by_label("Statistik").is_none());
-            assert!(!api.saw(&format!("GET /servers/{HOME}/stats")));
-        }
+        let api = FakeApi::start(true, |method, path, _| member_workspace(method, path));
+        let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut h, "Gefahrenzone");
+        wait_until_idle(&mut h);
+        assert!(h.query_by_label("Statistik").is_none());
+        assert!(!api.saw(&format!("GET /servers/{HOME}/stats")));
     }
 }

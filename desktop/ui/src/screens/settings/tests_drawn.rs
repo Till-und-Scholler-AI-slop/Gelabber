@@ -55,7 +55,7 @@ pub fn harness(
         "banner_color": null,
         "banner_url": null,
         "avatar_decoration": null,
-        "locale": "de",
+        "locale": "de", "time_format": "auto",
     }}));
     let world = Rc::new(RefCell::new(World {
         nav: Nav::new(href),

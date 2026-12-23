@@ -52,7 +52,7 @@ pub(super) fn candidates(s: &State) -> Vec<Candidate> {
     for server in &s.servers {
         let members = s.detail(server.id).into_iter().flat_map(|d| &d.members);
         // A bot takes no direct message (GEL-292).
-        for m in members.filter(|m| Some(m.user_id) != me && !m.is_bot()) {
+        for m in members.filter(|m| Some(m.user_id) != me && !m.bot) {
             let person = people.add(m.user_id, &m.name, m.avatar_url.as_deref());
             person.servers.push(server.name.clone());
             person.other_names.push(m.username.clone());

@@ -41,7 +41,8 @@ pub(crate) fn detail() -> Value {
         "role": "owner", "permissions": [], "member_permissions": [],
         "description": "", "role_choice": false, "join_approval": false,
         "join_message_required": false, "needs_rules": false,
-        "categories": [], "members": [], "roles": [], "emoji": [], "forums": true,
+        "adult": false, "adult_notice": false, "channel_notices": [],
+        "categories": [], "members": [], "roles": [], "emoji": [],
         "channels": [channel(FORUM, "forum"), channel(TEXT, "text")],
     })
 }
@@ -52,7 +53,7 @@ pub(crate) fn followed(post: u128, unread: i64, latest: i64) -> ReadState {
         "channel_id": id(post), "server_id": SERVER, "forum_id": FORUM, "title": "Grüße",
         "following": true, "read_message_id": null, "read_at": null, "read_order": null,
         "membership_at": "2026-10-01T00:00:00Z", "latest_order": latest,
-        "unread_count": unread, "mention_count": unread, "suppress_everyone": false,
+        "unread_count": unread, "mention_count": unread, "suppress_everyone": false, "content_hidden": false,
     }))
     .unwrap()
 }

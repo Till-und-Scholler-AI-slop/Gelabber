@@ -280,7 +280,7 @@ pub(super) fn header(
     } else {
         rect.right() - 2.0
     };
-    if members && crate::screens::whiteboard::offered(app, server) {
+    if members {
         let at = Rect::from_min_size(pos2(end - 10.0 - 32.0, mid - 16.0), Vec2::splat(32.0));
         let label = gelabber_i18n::whiteboard::title();
         let button = IconButton::new(Icon::Whiteboard, label)

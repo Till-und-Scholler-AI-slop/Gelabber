@@ -699,11 +699,7 @@ mod tests {
                     _ => Reply::status(204, Value::Null),
                 });
             }
-            let mut reply = workspace(method, path)?;
-            if (method, path) == ("GET", format!("/servers/{HOME}").as_str()) {
-                reply.body["webhooks"] = true.into();
-            }
-            Some(reply)
+            workspace(method, path)
         })
     }
 
@@ -905,16 +901,5 @@ mod tests {
         harness.key_press(egui::Key::Enter);
         wait_for(&mut harness, "the address", shows_address);
         assert!(sent_to(&sent, &format!("POST /channels/{ALLGEMEIN}/webhooks")).is_some());
-    }
-
-    /// It has no webhooks (remove in v0.33).
-    #[test]
-    fn a_v031_server_has_no_integrations() {
-        let _config = TempConfig::new("server-webhooks-v031");
-        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, &settings());
-        wait_for_text(&mut harness, "von 50");
-        assert!(harness.query_by_label("Integrationen").is_none());
-        assert!(!api.saw(&format!("GET /servers/{HOME}/webhooks")));
     }
 }

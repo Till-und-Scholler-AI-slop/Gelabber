@@ -1425,10 +1425,9 @@ fn channel_dialog(
         access.talk = chosen.and_then(|x| List::Talk.of_category(x));
     }
     tags.takes_escape(&ctx);
-    // Whoever manages the server; a v0.31 one has none (remove in v0.33).
-    let mut webhooks = webhooks.filter(|_| {
-        detail.webhooks && detail.server.can(gelabber_client::Permission::ManageServer)
-    });
+    // Whoever manages the server.
+    let mut webhooks =
+        webhooks.filter(|_| detail.server.can(gelabber_client::Permission::ManageServer));
     if let Some(webhooks) = webhooks.as_deref_mut() {
         webhooks.poll(ui, app, server);
     }
@@ -1464,11 +1463,8 @@ fn channel_dialog(
                     ui.spacing_mut().item_spacing.y = 6.0;
                     text::label(ui, servers::channel_kind_legend(), text::UI, c.text);
                     kind_cards(ui, [ChannelKind::Text, ChannelKind::Voice], kind);
-                    // A v0.31 server has neither (remove in v0.33).
-                    if detail.forums {
-                        ui.add_space(2.0);
-                        kind_cards(ui, [ChannelKind::Forum, ChannelKind::Media], kind);
-                    }
+                    ui.add_space(2.0);
+                    kind_cards(ui, [ChannelKind::Forum, ChannelKind::Media], kind);
                 });
             }
             let voice = *kind == ChannelKind::Voice;
@@ -1517,9 +1513,7 @@ fn channel_dialog(
                     category,
                 )
             });
-            if detail.knows_warnings() {
-                warning_field(ui, warning_id, &mut warning.value);
-            }
+            warning_field(ui, warning_id, &mut warning.value);
             let mut submit = field.submitted;
             // A copy that is made another kind of channel has none of them.
             let mut voice_edit = voice_edit.filter(|_| voice);
@@ -2821,7 +2815,7 @@ mod tests {
             let person = |n: u8, name: &str| {
                 serde_json::json!({
                     "user_id": format!("00000000-0000-4000-8000-00000000007{n}"),
-                    "name": name, "username": name.to_lowercase(), "deactivated": false,
+                    "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
                     "avatar_url": null,
                     "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                     "accent_color": null, "avatar_decoration": null, "role": "member",
@@ -2830,7 +2824,7 @@ mod tests {
             };
             if (method, path) == ("POST", "/dms") || path == format!("/dms/{DM}") {
                 return Some(Reply::json(serde_json::json!({
-                    "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                    "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
                     "peer": {"id": "00000000-0000-4000-8000-000000000071",
                              "name": "Jonas", "avatar_url": null}
                 })));
@@ -3876,7 +3870,7 @@ mod tests {
                     (ADA, "Ada", serde_json::json!([])),
                 ] {
                     members.push(serde_json::json!({
-                        "user_id": user, "name": name, "username": name.to_lowercase(), "deactivated": false,
+                        "user_id": user, "name": name, "username": name.to_lowercase(), "deactivated": false, "bot": false,
                         "avatar_url": null,
                         "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null, "role": "member",
@@ -4003,7 +3997,7 @@ mod tests {
             if (method, path) == ("GET", &format!("/servers/{HOME}")) {
                 let members = reply.body["members"].as_array_mut().expect("members");
                 members.push(serde_json::json!({
-                    "user_id": user(0), "name": "Ada", "username": "ada", "deactivated": false,
+                    "user_id": user(0), "name": "Ada", "username": "ada", "deactivated": false, "bot": false,
                     "avatar_url": null, "joined_at": "2026-01-01T00:00:00Z",
                     "status_text": null, "accent_color": null, "avatar_decoration": null,
                     "role": "member", "role_ids": []

@@ -74,13 +74,12 @@ fn auth_and_account() {
     assert_eq!(me.locale, "de");
     let mut english = fixture("me");
     english["locale"] = "en".into();
-    let user: User = serde_json::from_value(english.clone()).unwrap();
-    assert_eq!(user.locale, "en");
-    assert_eq!(serde_json::to_value(&user).unwrap(), english);
-    assert_eq!(user.time_format, None, "a v0.31 server sends none");
     english["time_format"] = "h12".into();
     let user: User = serde_json::from_value(english.clone()).unwrap();
-    assert_eq!(user.time_format.as_deref(), Some("h12"));
+    assert_eq!(
+        (user.locale.as_str(), user.time_format.as_str()),
+        ("en", "h12")
+    );
     assert_eq!(serde_json::to_value(&user).unwrap(), english);
     let saved: LocaleBody = serde_json::from_value(serde_json::json!({"locale": "en"})).unwrap();
     assert_eq!(saved.locale.as_deref(), Some("en"));
@@ -159,24 +158,15 @@ fn servers_channels_members_invites() {
     assert_eq!(topic(&detail), None);
     detail["channels"][0]["topic"] = "Was **ansteht**".into();
     assert_eq!(topic(&detail).as_deref(), Some("Was **ansteht**"));
-    // What it warns of (GEL-264): a v0.31 server's channels have no such
-    // key (remove in v0.33), and one a newer server knows reads as none.
+    // What it warns of (GEL-264): one a newer server knows reads as none.
     let warning = |detail: &serde_json::Value| {
         let read: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
-        (read.knows_warnings(), read.channels[0].content_warning)
+        read.channels[0].content_warning
     };
-    for channel in detail["channels"].as_array_mut().unwrap() {
-        channel.as_object_mut().unwrap().remove("content_warning");
-    }
-    for field in ["adult", "adult_notice", "channel_notices"] {
-        detail.as_object_mut().unwrap().remove(field);
-    }
-    assert_eq!(warning(&detail), (false, None));
-    detail["adult"] = false.into();
     detail["channels"][0]["content_warning"] = "adult".into();
-    assert_eq!(warning(&detail), (true, Some(ContentWarning::Adult)));
+    assert_eq!(warning(&detail), Some(ContentWarning::Adult));
     detail["channels"][0]["content_warning"] = "gore".into();
-    assert_eq!(warning(&detail), (true, None));
+    assert_eq!(warning(&detail), None);
     // Likewise its rules (GEL-160).
     let rules = |detail: &serde_json::Value| -> Option<Rules> {
         let read: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
@@ -2664,31 +2654,6 @@ fn a_conversations_call_and_its_frames() {
     ));
 }
 
-/// GEL-322: a v0.31 server does not say `callable`: nobody is called there
-/// (remove in v0.33).
-#[test]
-fn a_conversation_is_callable_only_when_the_server_says_so() {
-    use serde_json::json;
-    let read = |callable: Option<bool>| {
-        let mut dm = json!({
-            "id": "00000000-0000-4000-8000-000000000001", "kind": "dm",
-            "created_at": "2026-12-01T00:00:00Z",
-            "peer": {"id": "00000000-0000-4000-8000-000000000004", "name": "Ada",
-                     "avatar_url": null},
-        });
-        if let Some(callable) = callable {
-            dm["callable"] = json!(callable);
-        }
-        serde_json::from_value::<DirectMessage>(dm)
-            .unwrap()
-            .callable
-    };
-    assert_eq!(
-        [read(None), read(Some(false)), read(Some(true))],
-        [false, false, true]
-    );
-}
-
 /// GEL-322: a call's line is new only to whom it rang and who missed it.
 #[test]
 fn a_calls_line_is_new_only_to_whoever_missed_it() {
@@ -2743,7 +2708,6 @@ fn forums_posts_and_their_frames() {
     use serde_json::json;
     let id = |n: u128| uuid::Uuid::from_u128(n);
     let mut detail = fixture("server_wohnzimmer");
-    detail["forums"] = json!(true);
     let mut forum = detail["channels"][0].clone();
     forum["id"] = json!(id(20));
     forum["kind"] = json!("forum");
@@ -2752,7 +2716,6 @@ fn forums_posts_and_their_frames() {
         {"id": id(22), "name": "Idee", "emoji": null}]);
     detail["channels"].as_array_mut().unwrap().push(forum);
     let read: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
-    assert!(read.forums);
     let forum = read.channels.last().unwrap();
     assert!(forum.kind == ChannelKind::Forum && forum.require_tag && forum.tags.len() == 2);
     assert_eq!(serde_json::to_value(&read).unwrap(), detail);

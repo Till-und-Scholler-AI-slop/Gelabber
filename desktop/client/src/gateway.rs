@@ -886,7 +886,7 @@ impl Failure {
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
         // This app knows server events (GEL-280) and forums (GEL-272): without
-        // that the server sends none (remove in v0.33).
+        // that a v0.32 server sends none (remove in v0.34).
         .ws_url("/ws?knows=events,forums")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;

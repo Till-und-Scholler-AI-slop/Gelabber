@@ -46,7 +46,7 @@ fn reply(n: u8, channel: &str, author: (&str, &str), content: &str) -> Value {
 fn api(blocked: Arc<AtomicBool>) -> FakeApi {
     FakeApi::with_gateway(true, move |method, path, _| {
         let dm = json!({
-            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "id": DM, "kind": "dm", "callable": false, "created_at": "2026-01-01T00:00:00Z",
             "blocked": blocked.load(Ordering::SeqCst),
             "peer": {"id": TROLL, "name": "Troll", "avatar_url": null},
         });
