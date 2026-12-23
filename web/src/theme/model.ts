@@ -700,6 +700,8 @@ export function fixContrast(
   floor = contrastFloors(theme),
 ): ThemeDefinition {
   let fixed = raiseContrast(theme, floor);
+  // With the accent as it is raised: the end of the way reads.
+  const { colors } = fixed;
   // The accent's ink is its own; the page and the sidebars share their text.
   for (const keys of [["accent"], ["background", "sidebar"]] as const) {
     if (!keys.some((key) => theme.gradients?.[key])) continue;
@@ -709,7 +711,7 @@ export function fixContrast(
       const pulled: Gradients = { ...start };
       for (const key of keys) {
         const gradient = start[key];
-        const from = theme.colors[GRADIENT_FROM[key]];
+        const from = colors[GRADIENT_FROM[key]];
         if (gradient)
           pulled[key] = {
             ...gradient,

@@ -1111,6 +1111,8 @@ const PULLS: u32 = 20;
 /// further than it has to (model.ts `fixContrast`).
 fn fix_contrast(definition: Definition, floors: Floors) -> Definition {
     let mut fixed = raise_contrast(definition.clone(), floors);
+    // With the accent as it is raised: the end of the way reads.
+    let c = fixed.colors;
     // The accent's ink is its own; the page and the sidebars share their text.
     let accent_only = Gradients {
         background: None,
@@ -1142,7 +1144,6 @@ fn fix_contrast(definition: Definition, floors: Floors) -> Definition {
                     ..g
                 })
             };
-            let c = definition.colors;
             let next = raise_contrast(
                 Definition {
                     gradients: Gradients {
@@ -1681,6 +1682,14 @@ mod tests {
         );
         assert!(!can_save(&between));
         assert!(can_save(&fixed(between)));
+        // No ink reads on this accent, so it moves too.
+        let mut grey = Definition::dark();
+        grey.colors.accent = hex(0x7a7a7a);
+        grey.gradients.accent = Some(Gradient {
+            to: hex(0x303030),
+            angle: Angle::Right,
+        });
+        assert!(!can_save(&grey) && can_save(&fixed(grey)));
         // A flat theme is only warned about.
         let mut pale = Definition::dark();
         pale.colors.text = hex(0x444444);
