@@ -46,3 +46,9 @@ pub fn forget_plans(now_ms: i64) needs { sql.Db } fails { sql.Error } {
         let _ = sql"DELETE FROM upload_plans WHERE id = $id".exec()?
     }
 }
+
+/// For an account that goes.
+pub fn forget_uploads(user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM upload_days WHERE user = $user".exec()?
+    for id in ids<model.File>(sql"SELECT id FROM upload_plans WHERE user = $user")? { let _ = sql"DELETE FROM upload_plans WHERE id = $id".exec()? }
+}

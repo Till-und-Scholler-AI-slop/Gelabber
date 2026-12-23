@@ -336,3 +336,19 @@ pub fn Town.found(mut t: Town, d: u64) needs { sql.Db, jobs.Jobs, std.sys.Clock,
     t.press(d, "Erstellen")
     t.press(d, "ideen")
 }
+
+/// Lets somebody with an account into the only server.
+pub fn Town.let_in(mut t: Town, name: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { sql.Error } {
+    let server = t.server.world.servers.keys_view()[0]
+    for u in t.server.world.people.values() { if u.name == name { t.server.world.act<()>(.None) { mut w => w.put_member(server, u.id, srv.live.now_ms())? }? } }
+    t.settle()
+}
+
+/// The clean-up that the edge asks for once a minute.
+pub fn Town.minute(mut t: Town) needs { std.sys.Clock.TestControl, sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    t.wait(60_000)
+    t.server.clear_up()
+    // A mail goes out in the first round and is known to have arrived in the second.
+    t.settle()
+    t.settle()
+}

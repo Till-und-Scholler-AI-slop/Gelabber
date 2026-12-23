@@ -190,7 +190,13 @@ pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: 
 /// The name under which people see somebody here: on a server the one they chose for it.
 pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
     if c.server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
-    match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+    let .Some(u) = c.people.get_view(id) else { return c.t(lang.SOMEBODY) }
+    if u.state == .Gone { c.t(lang.security.GONE_PERSON) } else { u.name.clone() }
+}
+
+/// The line under a name: the username, or that the account rests.
+pub fn Core.handle(c: Core, u: model.User) -> str {
+    match u.state { .Here => "@${u.username}", .Resting => c.t(lang.security.RESTING_PERSON), .Gone => "" }
 }
 
 pub fn Core.server_at(c: Core, id: model.Id<model.Server>) -> Option<model.Server> {
