@@ -187,6 +187,22 @@ pub struct NewPost {
     pub nonce: Uuid,
 }
 
+/// A new post on its way ([`crate::Client::create_post`]), held by the dialog
+/// that waits for it. However the dialog goes, dropping this ends the uploads
+/// and nothing is created; a request to create it that is out already is not
+/// taken back.
+#[must_use = "dropping it stops the post"]
+pub struct Publication {
+    /// Never sent: the task sees it go.
+    pub(crate) _held: tokio::sync::oneshot::Sender<()>,
+}
+
+/// The op key of [`crate::Client::create_post`]: a post its dialog left
+/// behind says nothing to the next one.
+pub fn new_post_op(nonce: Uuid) -> String {
+    format!("post_create:{nonce}")
+}
+
 /// The body of `POST /api/channels/{id}/posts`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PostBody {
@@ -424,6 +440,23 @@ impl State {
             }
         }
         self.posts.insert(id, card);
+    }
+
+    /// The files `nonce` uploaded are bound, or not wanted any more.
+    pub(crate) fn forget_post_uploads(&mut self, nonce: Uuid) {
+        self.post_uploads.take_if(|(of, _)| *of == nonce);
+    }
+
+    /// The followed posts as the server has them after a time offline: one
+    /// renamed meanwhile. Its card would keep the old title.
+    pub(crate) fn retitle_posts(&mut self, rows: &[crate::ReadState]) {
+        for row in rows {
+            if let Some(title) = &row.title
+                && let Some(card) = self.posts.get_mut(&row.channel_id)
+            {
+                card.title.clone_from(title);
+            }
+        }
     }
 
     /// The post was deleted, or the account no longer sees it.

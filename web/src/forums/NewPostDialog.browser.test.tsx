@@ -118,6 +118,28 @@ it("says so when the server refuses the files as a whole", async () => {
   await expect.element(title).toHaveValue("Eins");
 });
 
+it.each([
+  [{ size: "too_long" }, "Die Datei ist zu groß (max. 25 MB)."],
+  [{ filename: "invalid" }, "Dateiname: ungültige Angabe."],
+  [{ attachment_ids: "too_long" }, "Höchstens 10 Dateien pro Nachricht."],
+])("says what the server has against a file: %o", async (fields, said) => {
+  await open();
+  await title.fill("Eins");
+  await userEvent.upload(
+    dialog.getByLabelText("Datei anhängen"),
+    new File(["Karten"], "karten.txt", { type: "text/plain" }),
+  );
+  world.instead = ({ path }) =>
+    path.startsWith("/api/channels/hilfe/attachments")
+      ? {
+          status: 422,
+          body: { error: "validation_failed", message: "", fields },
+        }
+      : undefined;
+  await publish.click();
+  await expect.element(dialog.getByRole("alert")).toHaveTextContent(said);
+});
+
 it("makes one post when the answer was lost and it is sent again", async () => {
   const { at } = await open();
   await title.fill("Einmal");

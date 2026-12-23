@@ -623,6 +623,7 @@ impl Client {
                 s.show_dms(read, list);
             }
             if let Ok(rows) = unread {
+                s.retitle_posts(&rows);
                 s.replace_read_states(rows);
             }
         });

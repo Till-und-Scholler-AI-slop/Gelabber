@@ -246,6 +246,65 @@ fn following_or_not_reads_the_unread_rows_again() {
     });
 }
 
+/// Announcing a file and taking it.
+fn upload(line: &str) -> Option<(&'static str, String)> {
+    if line.starts_with(&format!("POST /api/channels/{FORUM}/attachments ")) {
+        let presigned = serde_json::json!({
+            "attachment": {
+                "id": Uuid::from_u128(80), "filename": "a.txt", "content_type": "text/plain",
+                "size": 2, "width": null, "height": null, "url": "/a", "spoiler": false,
+            },
+            "id": Uuid::from_u128(80), "expires_in": 60, "upload_url": "/upload", "headers": {},
+        });
+        return Some(("201 Created", presigned.to_string()));
+    }
+    let taken = line.starts_with("PUT /upload ");
+    taken.then(|| ("200 OK", String::new()))
+}
+
+fn with_file(nonce: Uuid) -> NewPost {
+    NewPost {
+        forum: FORUM,
+        title: "Eins".into(),
+        tag_ids: Vec::new(),
+        content: String::new(),
+        files: vec![crate::OutgoingFile {
+            filename: "a.txt".into(),
+            content_type: "text/plain".into(),
+            data: std::sync::Arc::new(b"ab".to_vec()),
+            ..crate::OutgoingFile::default()
+        }],
+        nonce,
+    }
+}
+
+/// Neither once its dialog went nor once the account did.
+#[test]
+fn a_post_that_is_not_wanted_any_more_is_not_created_after_its_upload() {
+    static UPLOADS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let (url, seen) = routes(|line| {
+        if line.starts_with("PUT /upload ") {
+            drop(UPLOADS.lock());
+        }
+        upload(line).unwrap_or_else(|| posts(line))
+    });
+    let client = client(&url);
+    for signs_out in [false, true] {
+        seen.lock().clear();
+        let held = UPLOADS.lock();
+        let mut post = Some(client.create_post(with_file(Uuid::new_v4())));
+        wait("the upload", || count(&seen, "PUT /upload ") == 1);
+        match signs_out {
+            true => client.write(|s| s.reset_account()),
+            false => drop(post.take()),
+        }
+        drop(held);
+        wait("the end", || !client.busy());
+        let asked = count(&seen, &format!("POST /api/channels/{FORUM}/posts "));
+        assert_eq!(asked, 0, "signs out: {signs_out}");
+    }
+}
+
 /// A new post that did not go through keeps its files: the retry with the
 /// same nonce uploads none of them a second time.
 #[test]
@@ -253,18 +312,8 @@ fn a_post_sent_again_does_not_upload_its_files_again() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static TRIES: AtomicUsize = AtomicUsize::new(0);
     let (url, seen) = routes(|line| {
-        if line.starts_with(&format!("POST /api/channels/{FORUM}/attachments ")) {
-            let presigned = serde_json::json!({
-                "attachment": {
-                    "id": Uuid::from_u128(80), "filename": "a.txt", "content_type": "text/plain",
-                    "size": 2, "width": null, "height": null, "url": "/a", "spoiler": false,
-                },
-                "id": Uuid::from_u128(80), "expires_in": 60, "upload_url": "/upload", "headers": {},
-            });
-            return ("201 Created", presigned.to_string());
-        }
-        if line.starts_with("PUT /upload ") {
-            return ("200 OK", String::new());
+        if let Some(answer) = upload(line) {
+            return answer;
         }
         if line.starts_with(&format!("POST /api/channels/{FORUM}/posts ")) {
             return match TRIES.fetch_add(1, Ordering::SeqCst) {
@@ -279,24 +328,13 @@ fn a_post_sent_again_does_not_upload_its_files_again() {
     });
     let client = client(&url);
     let nonce = Uuid::from_u128(77);
-    let new = NewPost {
-        forum: FORUM,
-        title: "Eins".into(),
-        tag_ids: Vec::new(),
-        content: String::new(),
-        files: vec![crate::OutgoingFile {
-            filename: "a.txt".into(),
-            content_type: "text/plain".into(),
-            data: std::sync::Arc::new(b"ab".to_vec()),
-            ..crate::OutgoingFile::default()
-        }],
-        nonce,
-    };
-    client.create_post(new.clone());
+    let new = with_file(nonce);
+    let key = crate::new_post_op(nonce);
+    let _first = client.create_post(new.clone());
     wait("the failure", || {
-        client.with_state(|s| matches!(s.op("post_create"), Some(OpState::Failed(_))))
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Failed(_))))
     });
-    client.create_post(new);
+    let _again = client.create_post(new);
     wait("the post", || {
         client.with_state(|s| s.created_post == Some((nonce, POST)))
     });
@@ -373,4 +411,63 @@ fn a_post_that_is_read_is_not_followed_by_it() {
                 .contains(&crate::models::Topic::channel(SERVER, POST))
         );
     });
+}
+
+/// GEL-272: the row of the unread counts brings the title of a post that was
+/// renamed while nobody told this client.
+#[test]
+fn a_followed_post_renamed_while_offline_has_its_new_title_after_the_reconnect() {
+    let (url, _) = routes(|line| {
+        if line.starts_with("GET /api/messages/unread ") {
+            let mut row = serde_json::to_value(followed(1, 0, 5)).unwrap();
+            row["title"] = "Umbenannt".into();
+            return ("200 OK", serde_json::json!([row]).to_string());
+        }
+        if line.starts_with(&format!("GET /api/servers/{SERVER} ")) {
+            return ("200 OK", detail().to_string());
+        }
+        posts(line)
+    });
+    let client = client(&url);
+    client.write(|s| s.take_post(serde_json::from_value(card(1, "Eins", 30)).unwrap()));
+    client.on_gateway(GatewayEvent::Ready);
+    wait("the new title", || {
+        client.with_state(|s| s.posts.get(&POST).is_some_and(|p| p.title == "Umbenannt"))
+    });
+}
+
+/// Someone else deleted both tags meanwhile: the rest is saved, and nothing
+/// failed.
+#[test]
+fn a_tag_that_is_gone_does_not_stop_the_other_changes() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with(&format!("POST /api/channels/{FORUM}/tags ")) {
+            let tag = serde_json::json!({"id": Uuid::from_u128(93), "name": "Neu", "emoji": null});
+            return ("201 Created", tag.to_string());
+        }
+        posts(line)
+    });
+    let client = client(&url);
+    let patch = crate::ForumTagPatch {
+        name: Some("Ton".into()),
+        emoji: None,
+    };
+    let changes = crate::ForumTagChanges {
+        remove: vec![Uuid::from_u128(91)],
+        update: vec![(Uuid::from_u128(92), patch)],
+        create: vec![("Neu".into(), None)],
+    };
+    client.save_forum_tags(SERVER, FORUM, changes);
+    let key = format!("forum_tags:{FORUM}");
+    wait("the changes", || {
+        client.with_state(|s| s.op(&key).is_some_and(|op| *op != OpState::Pending))
+    });
+    assert_eq!(
+        client.with_state(|s| s.op(&key).cloned()),
+        Some(OpState::Done)
+    );
+    assert_eq!(
+        count(&seen, &format!("POST /api/channels/{FORUM}/tags ")),
+        1
+    );
 }

@@ -6,11 +6,16 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::files;
 use super::tests_forums::{Board, HILFE, Harness, first_message, page_of, tag_id, three, wrote};
 use super::tests_uploads::Dropped;
-use crate::app::testkit::{Reply, click, wait_for, wait_for_label, wait_for_path, wait_until_idle};
+use crate::app::testkit::{
+    EPOCH, HOME, Reply, click, click_role_now, wait_for, wait_for_label, wait_for_path,
+    wait_until_idle,
+};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
+use crate::screens::shell::dialogs;
 
 const POST: &str = "Veröffentlichen";
 const TEXT_MISSING: &str = "Schreib einen Text oder hänge eine Datei an.";
@@ -196,4 +201,130 @@ fn a_dropped_file_goes_with_the_post() {
     let body = sent(&board).expect("the post");
     assert_eq!(body["content"], "");
     assert_eq!(body["attachment_ids"], json!([first_message(80)]));
+}
+
+/// The dialog with "liste.txt" attached.
+fn open_with_file(
+    board: Board,
+    config: &TempConfig,
+) -> (
+    std::sync::Arc<Mutex<Board>>,
+    crate::app::testkit::FakeApi,
+    Harness,
+) {
+    let (board, api, mut harness) = open(board);
+    let file = config.dir.join("liste.txt");
+    std::fs::write(&file, "Würfel").unwrap();
+    let dropped = std::sync::Arc::new(Dropped(file));
+    harness.input_mut().dropped_files.push(dropped);
+    wait_for_painted(&mut harness, "liste.txt");
+    write_title(&mut harness, "Meine Liste");
+    wait_until_idle(&mut harness);
+    (board, api, harness)
+}
+
+/// However the dialog goes while the files are on their way, the post it was
+/// for is not published behind the author's back.
+#[test]
+fn a_post_whose_dialog_goes_during_the_upload_is_not_published() {
+    type Leave = fn(&mut Harness, &Mutex<Board>, &crate::app::testkit::FakeApi);
+    let leave: [(&str, Leave); 3] = [
+        ("cancel", |h, _, _| {
+            click_role_now(h, Role::Button, "Abbrechen");
+        }),
+        ("discard", |h, _, _| {
+            h.key_press(Key::Escape);
+            wait_for_label(h, "Änderungen verwerfen?");
+            click_role_now(h, Role::Button, "Verwerfen");
+        }),
+        ("the forum is hidden", |_, board, api| {
+            board.lock().forum = Value::Null;
+            api.gateway.push(json!({
+                "op": "e", "t": "e", "s": HOME, "n": 1, "ep": EPOCH, "d": {"k": "a"},
+            }));
+        }),
+    ];
+    for (way, leave) in leave {
+        let config = TempConfig::new("new-post-stopped");
+        let board = three();
+        let uploads = board.uploads.clone();
+        let held = uploads.lock();
+        let (board, api, mut harness) = open_with_file(board, &config);
+        click(&mut harness, POST);
+        wait_for(&mut harness, "the upload", |_| {
+            api.asked_starting("PUT /upload/")
+        });
+        leave(&mut harness, &board, &api);
+        wait_for(&mut harness, "the dialog to close", |h| {
+            h.query_by_label("Titel").is_none()
+        });
+        drop(held);
+        wait_until_idle(&mut harness);
+        assert_eq!(sent(&board), None, "{way}");
+    }
+}
+
+/// A large file, or one on a slow disk.
+#[test]
+fn a_post_waits_for_a_file_that_is_still_read() {
+    let _config = TempConfig::new("new-post-reading");
+    let (board, _api, mut harness) = open(three());
+    let file = files::Loading::default();
+    let reading = file.clone();
+    dialogs::with_new_post(&harness.ctx, |draft| draft.reads(reading));
+    write_title(&mut harness, "Meine Liste");
+    write_text(&mut harness, "Hier ist sie");
+    assert!(harness.query_by_label(POST).is_none());
+    let busy = harness.get_by_role_and_label(Role::Button, "Wird geladen…");
+    assert!(busy.accesskit_node().is_disabled());
+    // Enter in the title publishes, too.
+    harness
+        .get_by_role_and_label(Role::TextInput, "Titel")
+        .focus();
+    harness.step();
+    harness.key_press(Key::Enter);
+    wait_until_idle(&mut harness);
+    assert_eq!(sent(&board), None);
+
+    *file.lock() = Some((vec![files::text_file("Würfel")], Vec::new()));
+    wait_for_label(&mut harness, POST);
+    click(&mut harness, POST);
+    wait_for_path(&mut harness, &page_of(90));
+    let body = sent(&board).expect("the post");
+    assert_eq!(body["attachment_ids"], json!([first_message(80)]));
+}
+
+/// The dialog has no field for the files, so the line over the buttons says
+/// what the server has against them.
+#[test]
+fn what_the_server_has_against_the_files_is_said() {
+    for (fields, said) in [
+        (
+            json!({"size": "too_long"}),
+            "Die Datei ist zu groß (max. 25 MB).",
+        ),
+        (
+            json!({"filename": "invalid"}),
+            "Dateiname: ungültige Angabe.",
+        ),
+        (
+            json!({"attachment_ids": "invalid"}),
+            "Dateiübertragung fehlgeschlagen.",
+        ),
+        (json!({"attachment_ids.0": "mismatch"}), "liste.txt: "),
+    ] {
+        let config = TempConfig::new("new-post-files-refused");
+        let mut board = three();
+        board.refuse = Some(Reply::status(
+            422,
+            json!({"error": "validation_failed", "message": "", "fields": fields}),
+        ));
+        let (_board, _api, mut harness) = open_with_file(board, &config);
+        click(&mut harness, POST);
+        wait_for(&mut harness, said, |h| {
+            h.query_all_by_role(Role::Alert)
+                .any(|n| n.accesskit_node().label().is_some_and(|l| l.contains(said)))
+        });
+        harness.get_by_label(POST);
+    }
 }

@@ -8,6 +8,7 @@ import {
   type FormEvent,
 } from "react";
 
+import { ApiError } from "../api/client.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { useUserId } from "../auth/scope.ts";
@@ -42,7 +43,7 @@ import {
 import type { Reach } from "../messages/massMention.ts";
 import { emojiForDraft } from "../messages/emojiCodes.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
-import { CONTENT_MAX } from "../messages/rules.ts";
+import { CONTENT_MAX, type AttachmentLimits } from "../messages/rules.ts";
 import { can } from "../servers/permissions.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { TagToggles } from "./TagChips.tsx";
@@ -67,6 +68,18 @@ export function NewPostDialog({ open, ...props }: Props & { open: boolean }) {
       {open ? <NewPostForm {...props} onDirty={setDirty} /> : null}
     </Modal>
   );
+}
+
+/** What the server has against the files, which have no field that could say
+ * it; `null` for any other error. */
+function refusedFiles(error: unknown, limits: AttachmentLimits): string | null {
+  if (!(error instanceof ApiError)) return null;
+  const { title, content, tag_ids, ...files } = error.fields;
+  if (title || content || tag_ids) return null;
+  const said = Object.entries(files).flatMap(([field, code]) =>
+    code ? [fieldMessage(field, code, limits)] : [],
+  );
+  return said.join(" ") || null;
 }
 
 function NewPostForm({
@@ -171,7 +184,11 @@ function NewPostForm({
           params: { serverId: server.id, channelId: done.post.id },
         });
       },
-      (error: unknown) => fromError(error),
+      (error: unknown) => {
+        const refused = refusedFiles(error, limits);
+        if (refused) setForm(refused);
+        else fromError(error);
+      },
     );
   };
   const submit = useWhenTextReady(text, () => send(false));

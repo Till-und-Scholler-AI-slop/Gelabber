@@ -362,6 +362,15 @@ export function useCreatePost(forumId: string) {
   };
 }
 
+/** A tag someone else deleted meanwhile needs no change any more. */
+async function unlessGone(change: Promise<unknown>): Promise<void> {
+  try {
+    await change;
+  } catch (error) {
+    if (!(error instanceof ApiError && error.code === "not_found")) throw error;
+  }
+}
+
 /** Sends what changed of a forum's tags, one after the other. The dialog is
  * closed by then: a failure shows its own toast. */
 export function useSaveTags() {
@@ -373,8 +382,9 @@ export function useSaveTags() {
   ) => {
     const stamp = takeStamp();
     try {
-      for (const id of remove) await remote.deleteTag(id);
-      for (const { id, patch } of update) await remote.updateTag(id, patch);
+      for (const id of remove) await unlessGone(remote.deleteTag(id));
+      for (const { id, patch } of update)
+        await unlessGone(remote.updateTag(id, patch));
       for (const tag of create) await remote.createTag(forumId, tag);
     } catch (error) {
       if (stampHolds(stamp)) {
