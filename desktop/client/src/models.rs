@@ -969,6 +969,10 @@ pub struct Server {
         skip_serializing_if = "Option::is_none"
     )]
     pub rail_folder: Option<Option<RailFolder>>,
+    /// Since when the statistics count (GEL-288). `None` from a v0.31
+    /// server, which has none (remove in v0.33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats_since: Option<Timestamp>,
 }
 
 /// A folder of servers on the account's rail (GEL-192).
@@ -1729,6 +1733,37 @@ pub struct TemplatePreview {
 pub struct ServerTemplate {
     pub code: String,
     pub updated_at: Timestamp,
+}
+
+/// `GET /api/servers/{id}/stats`, for `manage_server` (GEL-288). A count of
+/// `None` stands for 1 or 2, which the server does not tell apart.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ServerStats {
+    pub since: Timestamp,
+    /// Up to twelve, oldest first; the last one still runs.
+    pub weeks: Vec<StatsWeek>,
+    /// Whether the join requests say anything about this server.
+    pub takes_requests: bool,
+    /// Of the last four weeks, busiest first.
+    pub text_channels: Vec<BusyChannel>,
+    pub voice_channels: Vec<BusyChannel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct StatsWeek {
+    /// Its Monday in UTC.
+    pub week: chrono::NaiveDate,
+    pub joins: Option<u64>,
+    pub leaves: Option<u64>,
+    pub requests: Option<u64>,
+    pub active_members: Option<u64>,
+}
+
+/// One of the busiest channels, with its messages or voice minutes.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct BusyChannel {
+    pub channel_id: Uuid,
+    pub count: Option<u64>,
 }
 
 /// `GET /api/servers/{id}/template`, for the owner.

@@ -99,6 +99,9 @@ export type Server = {
    * `null` in none; the list comes in the rail's order. Absent from a v0.30
    * server, which takes no arrangement from here (remove in v0.32). */
   rail_folder?: RailFolder | null;
+  /** Since when the statistics count (GEL-288). Absent from a v0.31 server,
+   * which has none (remove in v0.33). */
+  stats_since?: string;
 };
 
 /** A folder of servers on the account's rail. */
@@ -644,6 +647,33 @@ export type TemplateLink = {
   code: string;
   created_at: string;
   updated_at: string;
+};
+
+/** A number of the statistics; `null` stands for 1 or 2, which the server
+ * does not tell apart (GEL-288). */
+export type StatsCount = number | null;
+
+export type StatsWeek = {
+  /** Its Monday in UTC, "2026-12-21". */
+  week: string;
+  joins: StatsCount;
+  leaves: StatsCount;
+  requests: StatsCount;
+  active_members: StatsCount;
+};
+
+/** One of the busiest channels, with its messages or voice minutes. */
+export type BusyChannel = { channel_id: string; count: StatsCount };
+
+export type ServerStats = {
+  since: string;
+  /** Up to twelve, oldest first; the last one still runs. */
+  weeks: StatsWeek[];
+  /** Whether the join requests say anything about this server. */
+  takes_requests: boolean;
+  /** Of the last four weeks, busiest first. */
+  text_channels: BusyChannel[];
+  voice_channels: BusyChannel[];
 };
 
 export type OwnTemplate = {

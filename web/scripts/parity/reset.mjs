@@ -13,7 +13,8 @@
 // no server has an event (say.mjs event).
 // Feedback goes back to the seeded entries and threads: anything a scene
 // added is deleted, and Tom's reply is unread again. The seeded running
-// poll has its time again.
+// poll has its time again. Wohnzimmer's statistics (GEL-288) are twelve
+// made-up weeks, whatever the scenes before did.
 // Run in web/: node scripts/parity/reset.mjs
 // GELABBER_PARITY_PSQL is the psql command line (default: the gnative-pg
 // container of the local stack).
@@ -36,6 +37,11 @@ const tom = uuid(fixture.users.tom.id);
 const kai = uuid(fixture.users.kai.id);
 const jonas = uuid(fixture.users.jonas.id);
 const allgemein = uuid(fixture.servers.home.channels.allgemein);
+const musik = uuid(fixture.servers.home.channels.musik);
+const spiele = uuid(fixture.servers.home.channels.spiele);
+const sofa = uuid(fixture.servers.home.channels.Sofa);
+const kino = uuid(fixture.servers.home.channels.Kino);
+const home = uuid(fixture.servers.home.id);
 const polls = uuid(fixture.servers.evening.polls);
 const poll = uuid(fixture.servers.evening.poll);
 const people = Object.values(fixture.users)
@@ -120,5 +126,21 @@ where user_id in (${tom}, ${jonas});
 update feedback set status = 'done', done_at = coalesce(done_at, last_activity_at),
   done_by = coalesce(done_by, ${lena}), person_unread_since = null
 where user_id = ${mira};
+-- The statistics of Wohnzimmer: twelve weeks, the last one running.
+update servers set stats_since = date_trunc('week', now() at time zone 'utc') at time zone 'utc'
+  - interval '11 weeks' + interval '12 hours'
+where id = ${home};
+delete from server_stats_weekly where server_id = ${home};
+insert into server_stats_weekly (server_id, week, joins, leaves, requests, active_members)
+select ${home}, (date_trunc('week', now() at time zone 'utc') - (12 - n) * interval '1 week')::date,
+  joins, leaves, requests, active
+from unnest(array[4, 7, 3, 0, 5, 9, 12, 6, 2, 8, 5, 3], array[0, 1, 3, 0, 0, 4, 3, 2, 5, 0, 3, 0],
+  array[5, 8, 4, 0, 6, 11, 14, 7, 1, 9, 6, 4], array[12, 18, 21, 17, 22, 28, 36, 38, 35, 41, 43, 19])
+  with ordinality as w (joins, leaves, requests, active, n);
+delete from channel_stats_weekly where channel_id in (${allgemein}, ${spiele}, ${musik}, ${sofa}, ${kino});
+insert into channel_stats_weekly (channel_id, week, messages, voice_ms)
+select id::uuid, date_trunc('week', now() at time zone 'utc')::date, messages, minutes * 60000
+from (values (${allgemein}, 1284, 0), (${spiele}, 412, 0), (${musik}, 2, 0),
+  (${sofa}, 0, 2350), (${kino}, 0, 640)) as c (id, messages, minutes);
 `;
 execFileSync(psql[0], psql.slice(1), { input: sql, stdio: ["pipe", "inherit", "inherit"] });

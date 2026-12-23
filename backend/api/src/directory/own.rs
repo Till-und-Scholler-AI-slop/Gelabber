@@ -28,6 +28,7 @@ use crate::gateway::protocol::{JoinDecline, UserFrame};
 use crate::path::Id;
 use crate::servers::invite::Invite;
 use crate::servers::safety::Safety;
+use crate::servers::stats::{self, Tally};
 use crate::servers::{self, membership};
 use crate::state::AppState;
 
@@ -170,6 +171,7 @@ pub(crate) async fn file(
     .bind(invite.map(|invite| invite.created_by))
     .execute(&mut *tx)
     .await?;
+    stats::count(&mut tx, server_id, Tally::Request, 1).await?;
     tx.commit().await?;
     info!(%server_id, user_id = %user.id, invited = invite.is_some(), "join requested");
     requests::arrived(state, server_id).await;

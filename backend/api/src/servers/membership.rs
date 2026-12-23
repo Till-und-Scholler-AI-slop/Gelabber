@@ -588,6 +588,7 @@ mod tests {
                 join_approval: false,
                 join_request_prompt: None,
                 join_message_required: false,
+                stats_since: Utc::now(),
             },
             user,
         )

@@ -29,6 +29,7 @@ import type {
   Server,
   ServerDetail,
   ServerRole,
+  ServerStats,
   StarterLayout,
   TemplateLink,
   TemplatePreview,
@@ -159,7 +160,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   absentOr(
     value.rail_folder,
     (folder) => folder === null || isRailFolder(folder),
-  );
+  ) &&
+  absentOr(value.stats_since, text);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -327,6 +329,28 @@ export const isOwnTemplate: Check<OwnTemplate> = (
   record(value) &&
   (value.template === null || isTemplateLink(value.template)) &&
   isLayout(value.layout);
+
+const isBusyChannel = (value: unknown) =>
+  record(value) && text(value.channel_id) && countOrNull(value.count);
+
+export const isServerStats: Check<ServerStats> = (
+  value,
+): value is ServerStats =>
+  record(value) &&
+  text(value.since) &&
+  listOf(
+    value.weeks,
+    (week) =>
+      record(week) &&
+      text(week.week) &&
+      countOrNull(week.joins) &&
+      countOrNull(week.leaves) &&
+      countOrNull(week.requests) &&
+      countOrNull(week.active_members),
+  ) &&
+  flag(value.takes_requests) &&
+  listOf(value.text_channels, isBusyChannel) &&
+  listOf(value.voice_channels, isBusyChannel);
 
 export const isTemplatePreview: Check<TemplatePreview> = (
   value,

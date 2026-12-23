@@ -463,6 +463,31 @@ crate::strings! {
     // Sicherheit (web serverSettings safety.*, GEL-154).
     section_safety = "Sicherheit" | "Safety";
     // Vorlagen (GEL-142).
+    // Statistik (GEL-288).
+    section_stats = "Statistik" | "Statistics";
+    stats_hint = "Zahlen je Woche, Montag bis Sonntag (UTC). Gelabber zählt nur, wie viele es sind, und zeigt keine Namen."
+        | "Numbers per week, Monday to Sunday (UTC). Gelabber only counts how many there are and shows no names.";
+    stats_loading = "Lade die Statistik…" | "Loading the statistics…";
+    stats_load_failed = "Die Statistik konnte nicht geladen werden."
+        | "The statistics couldn’t be loaded.";
+    stats_active = "Aktive Mitglieder" | "Active members";
+    stats_active_hint = "Haben in der Woche geschrieben oder waren in einem Sprachkanal."
+        | "Wrote or were in a voice channel that week.";
+    stats_joins = "Neue Mitglieder" | "New members";
+    stats_leaves = "Austritte" | "Members who left";
+    stats_leaves_hint = "Auch entfernte und gesperrte Mitglieder."
+        | "Removed and banned members too.";
+    stats_requests = "Beitrittsanfragen" | "Join requests";
+    stats_fewer = "weniger als 3" | "fewer than 3";
+    stats_text_channels = "Aktivste Textkanäle der letzten 4 Wochen"
+        | "Busiest text channels of the last 4 weeks";
+    stats_voice_channels = "Aktivste Sprachkanäle der letzten 4 Wochen"
+        | "Busiest voice channels of the last 4 weeks";
+    stats_no_messages = "Noch keine Nachrichten." | "No messages yet.";
+    stats_no_voice = "Noch keine Gespräche." | "No calls yet.";
+    stats_few_messages = "weniger als 3 Nachrichten" | "fewer than 3 messages";
+    stats_few_minutes = "weniger als 3 Minuten" | "fewer than 3 minutes";
+
     section_template = "Vorlagen" | "Templates";
     template_hint = "Speichere Kanäle und Rollen dieses Servers als Link. Wer ihn öffnet, kann daraus einen eigenen Server erstellen."
         | "Save this server’s channels and roles as a link. Whoever opens it can create a server of their own from it.";
@@ -908,6 +933,44 @@ pub fn danger_leave_title(name: &str) -> String {
     match get() {
         Locale::De => format!("Server „{name}“ verlassen?"),
         Locale::En => format!("Leave server “{name}”?"),
+    }
+}
+
+/// Since when the statistics count, and how to read them (GEL-288).
+pub fn stats_since(date: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Gezählt wird seit dem {date}. Die letzte Woche läuft noch. „<3“ heißt weniger als 3: So kleine Zahlen könnten auf einzelne Personen hinweisen."
+        ),
+        Locale::En => format!(
+            "Counted since {date}. The last week is still running. “<3” means fewer than 3: numbers that small could point to individual people."
+        ),
+    }
+}
+
+/// One bar of the statistics for screen readers.
+pub fn stats_week(measure: &str, week: &str, count: &str) -> String {
+    match get() {
+        Locale::De => format!("{measure}, Woche ab {week}: {count}"),
+        Locale::En => format!("{measure}, week from {week}: {count}"),
+    }
+}
+
+/// "{count} Nachrichten" of a busy text channel.
+pub fn stats_messages(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => format!("{n} {}", plural(count, "Nachricht", "Nachrichten")),
+        Locale::En => format!("{n} {}", plural(count, "message", "messages")),
+    }
+}
+
+/// "{count} Minuten" of a busy voice channel.
+pub fn stats_minutes(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => format!("{n} {}", plural(count, "Minute", "Minuten")),
+        Locale::En => format!("{n} {}", plural(count, "minute", "minutes")),
     }
 }
 

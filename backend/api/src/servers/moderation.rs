@@ -39,6 +39,7 @@ use crate::servers::access;
 use crate::servers::audit::{self, Action, Changes, Entry};
 use crate::servers::membership::{self, Membership, Rank};
 use crate::servers::permissions::Permission;
+use crate::servers::stats::{self, Tally};
 use crate::servers::validate;
 use crate::state::AppState;
 
@@ -441,11 +442,14 @@ async fn kick(
         return Ok(());
     }
     let server_id = actor.server.id;
-    sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = ANY($2)")
-        .bind(server_id)
-        .bind(targets)
-        .execute(&mut *tx)
-        .await?;
+    let removed =
+        sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = ANY($2)")
+            .bind(server_id)
+            .bind(targets)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+    stats::count(&mut tx, server_id, Tally::Leave, removed as usize).await?;
     audit::record_each(
         &mut tx,
         server_id,
@@ -481,11 +485,14 @@ async fn ban(
         return Ok(());
     }
     let server_id = actor.server.id;
-    sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = ANY($2)")
-        .bind(server_id)
-        .bind(targets)
-        .execute(&mut *tx)
-        .await?;
+    let removed =
+        sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = ANY($2)")
+            .bind(server_id)
+            .bind(targets)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+    stats::count(&mut tx, server_id, Tally::Leave, removed as usize).await?;
     // A repeated ban keeps the first one's time, author and reason.
     sqlx::query(
         "INSERT INTO server_bans (server_id, user_id, banned_by, reason) \
@@ -592,6 +599,7 @@ async fn prune_members(
     .bind(params.days)
     .fetch_all(&mut *tx)
     .await?;
+    stats::count(&mut tx, server_id, Tally::Leave, removed.len()).await?;
     audit::record_each(
         &mut tx,
         server_id,

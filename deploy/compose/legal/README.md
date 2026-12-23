@@ -171,6 +171,14 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   does not record the choice. The data export contains a person's roles on
   each server, also those someone gave them, and says which of them members
   can pick.
+- **Server statistics:** the owner of a server and members who may manage it
+  see how many people joined, left, asked to join and were active per week,
+  and the channels with the most messages and voice minutes. They see
+  numbers only, never names, and a 1 or 2 only as "fewer than 3". To count
+  each person once, the server stores for each member in which weeks they
+  wrote a message or joined a voice channel, not what, where or how long.
+  Nobody is shown this. It is deleted after 13 weeks and with the account,
+  and the data export contains it. The numbers stay for 53 weeks.
 - **What an invite link shows:** everyone who has a working invite link sees
   the server's name, picture, banner, description and number of members,
   also without an account. It names no members and not who made the link.

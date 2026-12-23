@@ -656,6 +656,16 @@ struct NicknameRow {
     updated_at: DateTime<Utc>,
 }
 
+/// One of `active_weeks` in `account.json` (GEL-288): the weeks, by their
+/// Monday, in which the person wrote or joined voice on a server, also one
+/// they left.
+#[derive(Serialize, FromRow)]
+struct ActiveWeeksRow {
+    server_id: Uuid,
+    server_name: String,
+    weeks: Vec<chrono::NaiveDate>,
+}
+
 #[derive(Serialize, FromRow)]
 struct InviteRow {
     code: String,
@@ -956,6 +966,16 @@ impl Archive {
             .bind(user_id)
             .fetch_all(&db),
         )?;
+        let active_weeks: Vec<ActiveWeeksRow> = self.wait(
+            sqlx::query_as(
+                "SELECT s.id AS server_id, s.name AS server_name, \
+                        array_agg(a.week ORDER BY a.week) AS weeks \
+                 FROM server_member_activity a JOIN servers s ON s.id = a.server_id \
+                 WHERE a.user_id = $1 GROUP BY s.id ORDER BY s.name, s.id",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
         // Whom the person blocks (#565).
         let blocks = self
             .handle
@@ -1065,6 +1085,7 @@ impl Archive {
                 "notification_settings": notification_settings,
                 "sessions": sessions,
                 "servers": servers,
+                "active_weeks": active_weeks,
                 "invites": invites,
                 "blocks": blocks,
                 "friend_code": friend_code,

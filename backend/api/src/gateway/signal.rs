@@ -20,6 +20,7 @@ use crate::servers::channel::{Channel, ChannelKind};
 use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
 use crate::servers::rules;
+use crate::servers::stats;
 use crate::servers::validate;
 use crate::servers::voice_moderation;
 use crate::state::AppState;
@@ -160,6 +161,7 @@ async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
         Err(err @ ApiError::ChannelFull) => return reject(call, err).await,
         Err(err) => return Err(err),
     };
+    stats::active(&mut *call.db, server, user).await?;
     membership::touch(&mut *call.db, server, user).await?;
     // Nobody there, not even this user on another device or a socket from
     // before a reconnect: a call begins, and those who asked hear of it by

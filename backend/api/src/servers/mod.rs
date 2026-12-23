@@ -32,6 +32,7 @@ pub mod ring;
 pub mod roles;
 pub mod rules;
 pub mod safety;
+pub mod stats;
 pub mod template;
 pub mod validate;
 pub mod voice_moderation;
@@ -68,6 +69,7 @@ use self::joins::JoinedVia;
 use self::membership::{Membership, Role};
 use self::permissions::{Permission, Permissions};
 use self::rules::Rules;
+use self::stats::Tally;
 use self::welcome::Welcome;
 
 pub fn router() -> Router<AppState> {
@@ -96,6 +98,7 @@ pub fn router() -> Router<AppState> {
         .merge(roles::router())
         .merge(rules::router())
         .merge(safety::router())
+        .merge(stats::router())
         .merge(template::router())
         .merge(voice_moderation::router())
 }
@@ -106,7 +109,7 @@ macro_rules! server_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.banner_url, \
          s.description, s.created_at, s.default_notify_level, s.afk_channel_id, s.afk_timeout_s, s.system_channel_id, \
-         s.join_approval, s.join_request_prompt, s.join_message_required"
+         s.join_approval, s.join_request_prompt, s.join_message_required, s.stats_since"
     };
 }
 pub(crate) use server_columns;
@@ -144,6 +147,8 @@ pub struct ServerRow {
     /// write something (GEL-150).
     pub join_request_prompt: Option<String>,
     pub join_message_required: bool,
+    /// Since when its statistics count (GEL-288, [`stats`]).
+    pub stats_since: DateTime<Utc>,
 }
 
 /// The notification level of a member without a setting of their own for
@@ -209,6 +214,9 @@ pub struct ServerView {
     /// The server's active pause of joins (GEL-157), for callers holding
     /// `manage_server` or `moderate_members`; `None` for everyone else.
     pub joins_pause: Option<safety::JoinsPause>,
+    /// Since when the server's statistics count (GEL-288, [`stats`]). A
+    /// server of v0.31 lacks the field and has none (remove in v0.33).
+    pub stats_since: DateTime<Utc>,
     /// The folder the caller put the server in on their rail (GEL-192,
     /// [`rail`]). The list is in the caller's order (GEL-189), a folder's
     /// servers one after another. A server of v0.30 lacks the field and
@@ -247,6 +255,7 @@ impl From<Membership> for ServerView {
             role_choice: m.role_choice,
             needs_rules: m.needs_rules,
             joins_pause,
+            stats_since: m.server.stats_since,
             rail_folder: m.rail_folder.map(|sqlx::types::Json(folder)| folder),
         }
     }
@@ -1031,6 +1040,7 @@ async fn leave_server(
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
+    stats::count(&mut tx, server_id, Tally::Leave, 1).await?;
     moderation::after_removal(&state, &mut tx, server_id, user.id, "not_found").await?;
     publish_left(&state, server_id, user.id).await;
     tx.commit().await?;

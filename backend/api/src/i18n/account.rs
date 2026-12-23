@@ -335,8 +335,9 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                 "Konto und Profil",
                 "\x20 account.json            dein Konto und Profil, deine Einstellungen,\n\
                  \x20                         deine angemeldeten Geräte, deine Server mit\n\
-                 \x20                         deinen Rollen dort und die Einladungen, die\n\
-                 \x20                         du erstellt hast\n\
+                 \x20                         deinen Rollen dort und den Wochen, in denen\n\
+                 \x20                         du aktiv warst, und die Einladungen, die du\n\
+                 \x20                         erstellt hast\n\
                  \x20 profile/                dein Profilbild und Banner, wenn du welche\n\
                  \x20                         hochgeladen hast, in recent-avatars/ deine\n\
                  \x20                         letzten Profilbilder und in profile/servers/\n\
@@ -384,7 +385,8 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                 "Account and profile",
                 "\x20 account.json            your account and profile, your settings, your\n\
                  \x20                         signed-in devices, your servers with your roles\n\
-                 \x20                         there, and the invites you created\n\
+                 \x20                         there and the weeks you were active, and the\n\
+                 \x20                         invites you created\n\
                  \x20 profile/                your profile picture and banner, if you uploaded\n\
                  \x20                         them, in recent-avatars/ your earlier profile\n\
                  \x20                         pictures, and in profile/servers/ the picture\n\
