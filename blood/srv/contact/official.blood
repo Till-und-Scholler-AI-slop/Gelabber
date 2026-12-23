@@ -1,0 +1,37 @@
+/// Messages to one person in the name of the server.
+namespace srv.contact
+
+@derive(sql.Row)
+priv struct Row { id: model.Id<model.Official>, text: str, sent_by: Option<str>, made_ms: i64, seen_ms: Option<i64> }
+
+priv fn message(r: Row) -> model.Official { model.Official { id: r.id, text: r.text.clone(), made_ms: r.made_ms } }
+
+/// The newest ones, from old to new.
+priv fn officials(user: model.Id<model.User>) -> Vec<Row> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT id, text, sent_by, made_ms, seen_ms FROM officials WHERE user = $user ORDER BY id DESC LIMIT ${model.OFFICIAL_PAGE}".query_as<Row>()?
+    rows.reverse()
+    rows
+}
+
+/// `sent_by` is the address of the operator, or none if the server writes by itself.
+pub fn write(mut w: srv.live.World, to: model.Id<model.User>, text: str, sent_by: Option<str>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !w.people.contains(to) { fail .Missing }
+    let o = model.Official { id: w.new_id(), text: model.Official.clean(text)?, made_ms: srv.live.now_ms() }
+    let _ = sql"INSERT INTO officials(id, user, text, sent_by, made_ms) VALUES(${o.id}, $to, ${o.text}, $sent_by, ${o.made_ms})".exec()?
+    w.tell(.User(to), .Contact(.Official(o)))
+}
+
+/// For the operators, who see who wrote each of them.
+pub fn written(w: srv.live.World, to: model.Id<model.User>) -> Vec<model.Operator.Written> needs { sql.Db } fails { sql.Error, model.Refusal } {
+    if !w.people.contains(to) { fail .Missing }
+    let out: Vec<model.Operator.Written> = []
+    for r in officials(to)? { out.push(model.Operator.Written { message: message(r), by: r.sent_by.clone(), seen_ms: r.seen_ms }) }
+    out
+}
+
+priv fn see(mut w: srv.live.World, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let new = store.ids<model.Official>(sql"SELECT id FROM officials WHERE user = $user AND seen_ms IS NULL")?
+    if new.is_empty() { return }
+    for id in new { let _ = sql"UPDATE officials SET seen_ms = ${srv.live.now_ms()} WHERE id = $id".exec()? }
+    w.tell(.User(user), .Contact(.OfficialSeen))
+}

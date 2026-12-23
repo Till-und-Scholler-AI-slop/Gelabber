@@ -190,6 +190,29 @@ test "a live connection without a session says so and ends" {
     }
 }
 
+test "a client that asks too fast gets every answer, only later" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let till = edge.client.Person.new(PORT, register(mut e, "till")?)
+            defer till.close()
+            settle_down(mut e, mut till)?
+            e.app.world.set(.FramesPerMinute, "120")?
+            e.app.world.set(.FramesBurst, "2")?
+            let from = std.sys.Clock.now()
+            for n in 0u64..8 { let _ = till.ask(.Account(.Rename { name: "Till $n" })) }
+            settle_down(mut e, mut till)?
+            assert till.answers.len() == 8 && till.faults.is_empty() && till.welcomes == 1
+            // Two at once at most, then one every half second.
+            let took = (std.sys.Clock.now() - from) / MS
+            assert took >= 2500 && took < 6000
+            assert e.app.world.meters.text([]).contains("gelabber_rate_limited_total{bucket=\"frames\"}")
+        }
+    }
+}
+
 test "signing out ends the live connection of that sign-in" {
     provide { Sims } {
         std.sim.Env.seed(1)
@@ -243,7 +266,7 @@ test "a client that stops reading is cut off, the others hear everything, and it
             let till = edge.client.Person.new(PORT, register(mut e, "till")?)
             defer till.close()
             let (server, room) = found(mut e, mut till)?
-            let _ = slow.ask(.Server(.Join { server }))
+            let _ = slow.ask(.Invite(.Take { code: invite(mut e, mut till, server)? }))
             slow.step()
             let long = "x".repeat(1900)
             for n in 0..60 { let _ = done(mut e, mut till, send("k$n", room, "$n $long"))? }

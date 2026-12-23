@@ -3,7 +3,7 @@ namespace app.servers
 const TILE: kit.Style = kit.Style { row: true, w: .Px(44), h: .Px(44), align: .Center, justify: .Center, radius: .Lg, text: .Label, strong: true, bg: .Field, ink: .Text, hover: kit.Paint { bg: .Pressed }, pressed: kit.Paint { bg: .Selected } }
 const MARK: kit.Style = kit.Style { w: .Px(4), h: .Px(24), radius: .Sm }
 const ROOM: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(32), pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, text: .Body, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN }
-const CHOICE: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(36), pad: kit.sides(12, 0), align: .Center, justify: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
+const CHOICE: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(36), pad: kit.sides(4, 0), align: .Center, justify: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
 
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "rail", is: kit.Style { w: .Px(64), h: .Fill, pad: kit.sides(0, 12), gap: 8, bg: .Rail } }
@@ -33,4 +33,9 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "choices", is: kit.Style { row: true, w: .Fill, gap: 8 } }
     kit.Look { name: "choice", is: CHOICE }
     kit.Look { name: "choice-on", is: kit.Style { bg: .Selected, line: .AccentText, strong: true, hover: kit.Paint {}, ..CHOICE } }
+    kit.Look { name: "link-row", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "link-box", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Text, cut: true } }
+    kit.Look { name: "invite-card", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "open-there", is: kit.Style { text: .Body, ink: .AccentText } }
+    kit.Look { name: "invite-name", is: kit.Style { w: .Fill, text: .Head, ink: .Text, cut: true } }
 ] }

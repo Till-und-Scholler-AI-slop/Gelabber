@@ -9,7 +9,7 @@ pub const KEYS_KEPT_MS: i64 = 604_800_000
 priv const MAILS_AT_ONCE: i64 = 4
 
 /// `who` is there from the greeting on.
-priv struct Conn { who: srv.live.Actor, greeted: bool }
+priv struct Conn { who: srv.live.Actor, greeted: bool, frames: srv.live.Flow = srv.live.Flow.new() }
 
 /// Who waits for a job, with all it takes to run them again.
 priv enum Waiting {
@@ -63,29 +63,40 @@ pub fn App.take_out(mut a: App) -> Vec<srv.live.Out> { a.world.take_out() }
 /// Requests that are answered. Every request gets one answer, some of them later.
 pub fn App.take_answers(mut a: App) -> Vec<(u64, srv.live.Response)> { std.mem.replace(mut a.answers, []) }
 
-/// A text from a client. One that breaks the protocol loses its connection.
-pub fn App.hear(mut a: App, conn: u64, text: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
-    let .Some(c) = a.conns.get_view(conn) else { return }
+/// A text from a client. One that breaks the protocol loses its connection. 0 when the text is taken.
+/// Otherwise the client was too fast, and the same text has to come again after that many milliseconds.
+pub fn App.hear(mut a: App, conn: u64, text: str) -> u64 needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    let .Some(c) = a.conns.get_cloned(conn) else { return 0 }
+    let wait = c.frames.pass(srv.live.Pace { per_minute: a.world.number(.FramesPerMinute), burst: a.world.number(.FramesBurst) })
+    if wait > 0 { return wait }
     let who = c.who.clone()
     let greeted = c.greeted
+    a.conns.insert(conn, c)
     let got = try std.json.decode<model.FromClient>(text)
     match move got {
         .Ok(.Hello { version, after }) if !greeted => a.greet(conn, who, version, after)
         .Ok(.Ask { id, command }) if greeted => a.command(conn, who, id, command.clone(), .None)
         _ => a.world.close(conn)
     }
+    0
 }
 
-priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, after: Option<model.Seen>) needs { std.sys.Random } {
+priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, after: Option<model.Seen>) needs { sql.Db, std.sys.Clock, std.sys.Random } {
     if version != model.VERSION {
         a.world.send(conn, .Outdated { version: model.VERSION })
         a.world.close(conn)
         return
     }
-    a.conns.insert(conn, Conn { who: who.clone(), greeted: true })
+    let _ = a.conns.modify(conn, { mut c => c.greeted = true })
     if after is .Some(seen) && a.world.come_back(conn, who, seen) { return }
+    let first = try start(mut a.world, who)
+    // The client comes again.
+    let .Ok(start) = move first else {
+        a.world.close(conn)
+        return
+    }
     let session = a.world.enter(conn, who.clone())
-    a.world.send(conn, .Welcome { session, seq: 0, release: model.RELEASE.clone(), start: start(mut a.world, who) })
+    a.world.send(conn, .Welcome { session, seq: 0, release: model.RELEASE.clone(), start })
 }
 
 priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move command: model.Command, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
@@ -139,7 +150,10 @@ priv fn App.answer(mut a: App, conn: u64, move r: srv.live.Request, done: Option
 }
 
 priv fn App.do_command(mut a: App, who: srv.live.Actor, command: model.Command, done: Option<jobs.Done>) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
-    a.world.act<srv.live.Answer>(done) { mut w => handle(mut w, who, command.clone())? } catch {
+    a.world.act<srv.live.Answer>(done) { mut w =>
+        if !only_reads(command) { w.limit("changes", "${who.user.n}", w.per_minute(.ChangesPerMinute))? }
+        handle(mut w, who, command.clone())?
+    } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
         | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken

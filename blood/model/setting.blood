@@ -1,0 +1,102 @@
+/// What an operator can change while the server runs. A new setting is a line in `Setting`, in `SETTINGS`
+/// and in `Setting.kind`, and its words in `lang.setting`. It then stands on the operator's page, and
+/// the server reads it with `w.number(…)`, `w.is_on(…)` or `w.line(…)`.
+namespace model
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Setting {
+    Contact
+    ChangesPerMinute, FramesPerMinute, FramesBurst
+}
+
+/// In the order of the page.
+pub const SETTINGS: [Setting; 4] = [.Contact, .ChangesPerMinute, .FramesPerMinute, .FramesBurst]
+
+@derive(Eq, Show, std.Json)
+pub struct Setting.Value { of: Setting, value: str }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Setting.Group { People, Limits }
+
+@derive(Copy, Eq, Show)
+pub enum Setting.Shape {
+    Any
+    Email
+    Link
+    /// An address or a link.
+    Contact
+}
+
+@derive(Copy, Eq, Show)
+pub enum Setting.Kind {
+    Switch { usual: bool }
+    Number { least: i64, usual: i64, most: i64 }
+    /// Empty means that there is none.
+    Line { most: u64, shape: Setting.Shape }
+}
+
+pub fn Setting.group(s: Setting) -> Setting.Group {
+    match s {
+        .Contact => .People
+        .ChangesPerMinute | .FramesPerMinute | .FramesBurst => .Limits
+    }
+}
+
+pub fn Setting.kind(s: Setting) -> Setting.Kind {
+    match s {
+        .Contact => .Line { most: 300, shape: .Contact }
+        .ChangesPerMinute => .Number { least: 1, usual: 180, most: 100_000 }
+        .FramesPerMinute => .Number { least: 0, usual: 1200, most: 100_000 }
+        .FramesBurst => .Number { least: 1, usual: 300, most: 10_000 }
+    }
+}
+
+/// What holds as long as nobody chose something else. A switch is `yes` or `no`.
+pub fn Setting.usual(s: Setting) -> str {
+    match s.kind() {
+        .Switch { usual } => if usual { "yes" } else { "no" }
+        .Number { usual, .. } => "$usual"
+        .Line { .. } => ""
+    }
+}
+
+/// The value as it is stored, or why it cannot be one.
+pub fn Setting.clean(s: Setting, typed: str) -> str fails { Refusal } {
+    let field = Field.Setting(s)
+    let value = typed.trim()
+    match s.kind() {
+        .Switch { .. } => { if value != "yes" && value != "no" { fail .Bad { field, why: .Wrong } } }
+        .Number { least, most, .. } => {
+            let n = std.num.parse_i64(value) catch { _ => fail .Bad { field, why: if value.is_empty() { .Empty } else { .Letters } } }
+            if n < least { fail .Bad { field, why: .Short } }
+            if n > most { fail .Bad { field, why: .Long } }
+            return "$n"
+        }
+        .Line { most, shape } => {
+            if value.is_empty() { return "" }
+            check_line(field, value, most)?
+            let fits = match shape {
+                .Any => true
+                .Email => is_email(value)
+                .Link => is_link(value)
+                .Contact => is_link(value) || is_email(value)
+            }
+            if !fits { fail .Bad { field, why: .Wrong } }
+        }
+    }
+    value.clone()
+}
+
+priv fn is_email(s: str) -> bool { (try Account.check_email(s)).is_ok() }
+
+/// Nothing in it can end the attribute or the header that it is written into.
+priv fn is_link(s: str) -> bool {
+    if !s.starts_with("https://") && !s.starts_with("http://") { return false }
+    let host = s.split("://")[1].clone()
+    if host.is_empty() || host.starts_with("/") { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c <= 32 || c >= 127 || c == '"' || c == '\'' || c == '<' || c == '>' || c == '\\' || c == '`' { return false }
+    }
+    true
+}

@@ -1,0 +1,43 @@
+/// What the operator chose while the server ran, in a table and in memory. `model.Setting` says what there is.
+namespace srv.live
+
+pub fn setup_tables() -> store.Tables {
+    store.Tables { subject: "setup", steps: ["CREATE TABLE setup(name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;"] }
+}
+
+@derive(sql.Row)
+priv struct Chosen { name: str, value: str }
+
+/// A value that no longer fits its limits counts as not chosen.
+priv fn load_setup(mut w: World) needs { sql.Db } fails { sql.Error } {
+    w.setup = Map.new()
+    for c in sql"SELECT name, value FROM setup".query_as<Chosen>()? {
+        for s in model.SETTINGS {
+            if setting_name(s) != c.name { continue }
+            let fits = try s.clean(c.value)
+            if fits is .Ok(value) { w.setup.insert(s, value.clone()) }
+        }
+    }
+}
+
+priv fn setting_name(s: model.Setting) -> str { std.json.encode(s).replace("\"", "") }
+
+/// The value as `Setting.clean` made it.
+pub fn World.set(mut w: World, s: model.Setting, value: str) needs { sql.Db } fails { sql.Error } {
+    w.touched = true
+    let name = setting_name(s)
+    if value == s.usual() {
+        let _ = sql"DELETE FROM setup WHERE name = $name".exec()?
+        let _ = w.setup.remove(s)
+        return
+    }
+    let _ = sql"INSERT INTO setup(name, value) VALUES($name, $value) ON CONFLICT(name) DO UPDATE SET value = excluded.value".exec()?
+    w.setup.insert(s, value.clone())
+}
+
+pub fn World.line(w: World, s: model.Setting) -> str { w.setup.get_cloned(s) ?? s.usual() }
+pub fn World.is_on(w: World, s: model.Setting) -> bool { w.line(s) == "yes" }
+pub fn World.number(w: World, s: model.Setting) -> i64 { std.num.parse_i64(w.line(s)) ?? 0 }
+
+/// At most this many changes in a minute.
+pub fn World.per_minute(w: World, s: model.Setting) -> Rate { Rate { most: w.number(s).to_u64(), per_ms: MINUTE_MS } }

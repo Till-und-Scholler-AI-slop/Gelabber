@@ -1,0 +1,46 @@
+namespace srv.contact
+
+test "a person reads official messages without learning who wrote them, operators see that" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        assert start(s.world, s.rafi)?.official is .None
+        let to = s.rafi.user
+        let rafi = s.rafi.clone()
+        s.world.act<()>(.None) { mut w =>
+            write(mut w, to, " First ", .Some("till@example.org"))?
+            write(mut w, to, "Second", .None)?
+        }?
+        let got = s.heard(s.rafi.clone())?
+        assert got.len() == 2 && !std.json.encode(got[0]).contains("till@")
+        assert s.heard(s.eva.clone())?.is_empty()
+        let first = start(s.world, s.rafi)?
+        assert first.unread == 2 && first.official is .Some(o) && o.text == "Second" && first.instance == "localhost:8080"
+        let .Yes(.Contact(.Official(all))) = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, rafi, .Official)? }? else { assert false }
+        assert all.len() == 2 && all[0].text == "First"
+        let rows = written(s.world, to)?
+        assert rows[0].by == .Some("till@example.org") && rows[1].by is .None && rows[0].seen_ms is .None
+        for wrong in ["", "x".repeat(2001)] {
+            let got: Option<()> = try s.world.act<()>(.None) { mut w => write(mut w, to, wrong, .None)? }
+            assert got is .None
+        }
+        let _ = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, rafi, .OfficialSeen)? }?
+        assert start(s.world, s.rafi)?.unread == 0 && s.heard(s.rafi.clone())? == [model.Event.Contact(.OfficialSeen)]
+        assert written(s.world, to)?[0].seen_ms is .Some(_)
+    }
+}
+
+test "OPS-041 the server's name in official messages is its host" {
+    assert srv.live.Settings { public: "https://chat.example.org" }.instance() == "chat.example.org"
+}
+
+test "a notice is gone when its end has passed" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        s.world.act<()>(.None) { mut w => let _ = put_notice(mut w, model.Notice { id: model.Id<model.Notice> { n: 0 }, kind: .Outage, german: "a", english: "b", ends_ms: .Some(1000) })? }?
+        let _ = s.heard(s.eva.clone())?
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        assert start(s.world, s.eva)?.notice is .None
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert s.heard(s.eva.clone())? == [model.Event.Contact(.Notice(.None))]
+    }
+}

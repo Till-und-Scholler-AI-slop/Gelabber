@@ -17,6 +17,8 @@ pub struct Settings {
     operators: Vec<str> = []
     /// None: this server sends no mail.
     mail: Option<jobs.Office> = .None
+    /// What the start fixed, for the operator's page.
+    fixed: Vec<model.Operator.Fixed> = []
     /// `Name <address>`
     mail_from: str = "Gelabber <noreply@localhost>"
     accounts: Rules = Rules {}
@@ -44,6 +46,7 @@ pub enum Audience {
     Server(model.Id<model.Server>)
     /// This person and everybody who shares a server with them.
     Near(model.Id<model.User>)
+    Everyone
 }
 
 priv struct Told { audience: Audience, event: model.Event }
@@ -56,6 +59,10 @@ pub struct World {
     servers: Map<model.Id<model.Server>, Community>
     rooms: Map<model.Id<model.Room>, model.Room>
     meters: Meters
+    /// What the operator chose while the server ran. `number`, `is_on` and `line` read it.
+    priv setup: Map<model.Setting, str>
+    /// Requests come through a proxy that does not say from whom.
+    proxy_silent: bool
     priv notes: Vec<str>
     priv sessions: Vec<Session>
     priv texts: Tail<str>
@@ -81,7 +88,7 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), meters: Meters.new(), notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), meters: Meters.new(), setup: Map.new(), proxy_silent: false, notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
         limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
@@ -98,6 +105,9 @@ pub fn World.new_id<K>(mut w: World) -> model.Id<K> needs { std.sys.Clock } {
     w.last_id = std.num.max(w.last_id + 1, (now_ms() - EPOCH_MS) * 1000)
     model.Id<K> { n: w.last_id }
 }
+
+/// Ids from here on were made at this time or later.
+pub fn first_id(ms: i64) -> i64 { (ms - EPOCH_MS) * 1000 }
 
 /// When something was made, by its id. That is exact to a second, unless the clock was wrong.
 pub fn made_ms<K>(id: model.Id<K>) -> i64 { id.n / 1000 + EPOCH_MS }

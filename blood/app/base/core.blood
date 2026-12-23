@@ -72,6 +72,8 @@ pub struct Core {
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
     members: Map<model.Id<model.Server>, Vec<model.Id<model.User>>> = Map.new()
+    /// The address of the installation. Links to its servers and channels start with it.
+    public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
 
     server: Option<model.Id<model.Server>> = .None
@@ -274,6 +276,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.save("signed-in", "yes")
     c.rev += 1
     c.me = s.accounts.me
+    c.public = s.public.clone()
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
@@ -325,6 +328,11 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if !ids.contains(user.id) { ids.push(user.id) }
             c.members.insert(server, move ids)
         }
+        .Server(.Gone { server, user }) => {
+            let ids = c.members.remove(server) ?? []
+            ids.retain { id => id != user }
+            c.members.insert(server, move ids)
+        }
         .Message(.New { message, .. } | .Edited(message)) => {
             let isnew = e is .Message(.New { .. })
             if c.histories.remove(message.room) is .Some(h) {
@@ -349,6 +357,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
+        .Contact(_) | .Operator(_) => {}
     }
 }
 
