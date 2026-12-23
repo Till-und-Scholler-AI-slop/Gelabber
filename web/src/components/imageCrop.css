@@ -39,6 +39,111 @@
 .image-crop__mask[data-shape="rounded"] {
   border-radius: calc(var(--lr-radius-lg) * 2.2 * var(--image-crop-scale));
 }
+/* The edges of a free crop (PictureEditor.tsx): each is taken along its whole
+   length, a corner over the ends of its two. */
+.image-crop__edge,
+.image-crop__corner {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+}
+.image-crop__edge[data-edge="left"],
+.image-crop__edge[data-edge="right"] {
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  cursor: ew-resize;
+}
+.image-crop__edge[data-edge="top"],
+.image-crop__edge[data-edge="bottom"] {
+  left: 0;
+  right: 0;
+  height: 28px;
+  cursor: ns-resize;
+}
+.image-crop__edge[data-edge="left"] {
+  left: -14px;
+}
+.image-crop__edge[data-edge="right"] {
+  right: -14px;
+}
+.image-crop__edge[data-edge="top"] {
+  top: -14px;
+}
+.image-crop__edge[data-edge="bottom"] {
+  bottom: -14px;
+}
+.image-crop__edge::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 24px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255);
+}
+.image-crop__edge[data-edge="left"]::before,
+.image-crop__edge[data-edge="right"]::before {
+  width: 4px;
+  height: 24px;
+}
+/* Its bar shows the focus: the edge itself reaches off the stage. */
+.image-crop__edge:focus-visible {
+  outline: none;
+}
+.image-crop__edge:focus-visible::before {
+  outline: 2px solid rgb(0 0 0);
+  box-shadow: 0 0 0 4px rgb(255 255 255);
+}
+.image-crop__corner {
+  width: 40px;
+  height: 40px;
+}
+.image-crop__corner::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: rgb(255 255 255);
+}
+.image-crop__corner[data-x="-1"] {
+  left: -20px;
+}
+.image-crop__corner[data-x="1"] {
+  right: -20px;
+}
+.image-crop__corner[data-y="-1"] {
+  top: -20px;
+}
+.image-crop__corner[data-y="1"] {
+  bottom: -20px;
+}
+.image-crop__corner[data-x="-1"][data-y="-1"],
+.image-crop__corner[data-x="1"][data-y="1"] {
+  cursor: nwse-resize;
+}
+.image-crop__corner[data-x="1"][data-y="-1"],
+.image-crop__corner[data-x="-1"][data-y="1"] {
+  cursor: nesw-resize;
+}
+/* A picture in a message: mostly upright photos, on a phone. */
+.image-crop--picture .image-crop__stage {
+  aspect-ratio: 1;
+  max-height: 50vh;
+}
+.image-crop__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lr-space-2);
+}
+.image-crop__tools > :last-child {
+  margin-left: auto;
+}
 .image-crop__zoom {
   display: flex;
   align-items: center;
