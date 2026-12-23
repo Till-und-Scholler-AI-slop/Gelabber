@@ -235,7 +235,7 @@ test "a client that stops reading is cut off, the others hear everything, and it
             let till = edge.client.Person.new(PORT, register(mut e, "till")?)
             defer till.close()
             let (server, room) = found(mut e, mut till)?
-            let _ = slow.ask(.Server(.Join { server }))
+            let _ = slow.ask(.Invite(.Take { code: invite(mut e, mut till, server)? }))
             slow.step()
             let long = "x".repeat(1900)
             for n in 0..60 { let _ = done(mut e, mut till, send("k$n", room, "$n $long"))? }

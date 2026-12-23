@@ -37,6 +37,7 @@ pub enum FromServer {
 pub enum Command {
     Account(Account.Command)
     Server(Server.Command)
+    Invite(Invite.Command)
     Message(Message.Command)
 }
 
@@ -44,6 +45,7 @@ pub enum Command {
 pub enum Reply {
     Done
     Server(Server.Reply)
+    Invite(Invite.Reply)
     Message(Message.Reply)
 }
 
@@ -57,6 +59,8 @@ pub enum Event {
 /// What a client needs before it can draw its first screen.
 @derive(Eq, Show, std.Json)
 pub struct Start {
+    /// The address of this installation, without a slash at the end. Links to it start with it.
+    public: str = ""
     accounts: Account.Start
     servers: Server.Start
 }
@@ -80,7 +84,7 @@ pub enum Refusal {
 
 /// The input a refusal is about.
 @derive(Copy, Eq, Show, std.Json)
-pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key }
+pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key, Hours, Uses, Roles }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Why { Empty, Short, Long, Letters, Taken, Common, Wrong }
