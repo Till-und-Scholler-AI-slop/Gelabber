@@ -26,7 +26,7 @@ const SERVER_SURFACES: ReadonlySet<PersonSurface> = new Set([
 ]);
 
 export type PersonMenuContext = {
-  person: { id: string; name: string; deleted: boolean };
+  person: { id: string; name: string; deleted: boolean; bot: boolean };
   /** The person is the viewer. */
   self: boolean;
   /** Unknown until the friend list is in: no friendship entry then. */
@@ -68,6 +68,8 @@ export type PersonMenuActions = {
  * The person menu's entries, in order: profile, message, mention,
  * friendship, nickname, block, report, then moderation after a separator.
  * The viewer's own person has only "Profil"; a deleted account has no menu.
+ * A bot (GEL-292) takes no messages or friend requests, its server answers
+ * for it, and it is deleted in the settings, not kicked or banned.
  */
 export function personMenuEntries(
   context: PersonMenuContext,
@@ -81,11 +83,11 @@ export function personMenuEntries(
     item(translate(people, "menu.profile"), actions.profile),
   ];
   if (context.self) return entries;
-  if (!blocked)
+  if (!blocked && !person.bot)
     entries.push(item(translate(friends, "action.message"), actions.message));
   if (surface === "server-channel" && context.canWrite)
     entries.push(item(translate(people, "menu.mention"), actions.mention));
-  if (!blocked && relation !== undefined)
+  if (!blocked && !person.bot && relation !== undefined)
     entries.push(
       relation === "none"
         ? item(translate(friends, "card.add"), actions.addFriend)
@@ -111,8 +113,9 @@ export function personMenuEntries(
     blocked
       ? item(translate(blocks, "action.unblock"), actions.unblock)
       : item(translate(blocks, "action.block"), actions.block, true),
-    item(translate(reports, "action.report"), actions.report),
   );
+  if (!person.bot)
+    entries.push(item(translate(reports, "action.report"), actions.report));
   const moderation = SERVER_SURFACES.has(surface) ? context.moderation : null;
   if (moderation) {
     entries.push({ kind: "separator" });
@@ -122,6 +125,9 @@ export function personMenuEntries(
       );
     entries.push(
       item(translate(members, "moderation.timeout"), actions.timeout, true),
+    );
+    if (person.bot) return entries;
+    entries.push(
       item(translate(members, "moderation.kick"), actions.kick, true),
       item(translate(members, "moderation.ban"), actions.ban, true),
     );

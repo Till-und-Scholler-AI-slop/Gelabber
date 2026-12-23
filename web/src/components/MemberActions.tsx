@@ -6,7 +6,8 @@
 // the server (GEL-118). Lifting a running timeout (GEL-113) and resetting
 // the member's nickname in the server (GEL-91) take nobody's rights away,
 // so they do not ask. The owner can also hand the server to the member
-// (GEL-134). The same ban question bans several members at once,
+// (GEL-134). A bot (GEL-292) is deleted in the server settings, not kicked
+// or banned. The same ban question bans several members at once,
 // or an account that is no member (GEL-121).
 
 import {
@@ -110,8 +111,8 @@ function useModeration(
       timeoutMember.isPending ||
       liftTimeout.isPending ||
       resetNickname.isPending,
-    kick: () => setAsking("kick"),
-    ban: () => setAsking("ban"),
+    kick: member.bot ? null : () => setAsking("kick"),
+    ban: member.bot ? null : () => setAsking("ban"),
     timeout: () => setAsking("timeout"),
     lift: timedOut ? () => liftTimeout.mutate(memberId) : null,
     resetNickname: member.nickname
@@ -503,17 +504,21 @@ export function MemberActions(props: ModerationProps) {
           >
             {t("moderation.timeout")}
           </Button>
-          <Button
-            variant="danger-outline"
-            size="sm"
-            onClick={kick}
-            disabled={busy}
-          >
-            {t("moderation.kick")}
-          </Button>
-          <Button variant="danger" size="sm" onClick={ban} disabled={busy}>
-            {t("moderation.ban")}
-          </Button>
+          {kick ? (
+            <Button
+              variant="danger-outline"
+              size="sm"
+              onClick={kick}
+              disabled={busy}
+            >
+              {t("moderation.kick")}
+            </Button>
+          ) : null}
+          {ban ? (
+            <Button variant="danger" size="sm" onClick={ban} disabled={busy}>
+              {t("moderation.ban")}
+            </Button>
+          ) : null}
         </div>
       </details>
       {dialog}
@@ -618,20 +623,24 @@ export function MemberActionsMenu({
               >
                 {t("moderation.timeout")}
               </button>
-              <button
-                type="button"
-                className="member-menu__item"
-                onClick={choose(kick)}
-              >
-                {t("moderation.kick")}
-              </button>
-              <button
-                type="button"
-                className="member-menu__item member-menu__item--danger"
-                onClick={choose(ban)}
-              >
-                {t("moderation.ban")}
-              </button>
+              {kick ? (
+                <button
+                  type="button"
+                  className="member-menu__item"
+                  onClick={choose(kick)}
+                >
+                  {t("moderation.kick")}
+                </button>
+              ) : null}
+              {ban ? (
+                <button
+                  type="button"
+                  className="member-menu__item member-menu__item--danger"
+                  onClick={choose(ban)}
+                >
+                  {t("moderation.ban")}
+                </button>
+              ) : null}
             </>
           ) : null}
         </div>

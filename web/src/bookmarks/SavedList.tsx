@@ -9,6 +9,7 @@ import { ApiError } from "../api/client.ts";
 import { apiErrorMessage } from "../auth/rules.ts";
 import { stampHolds, takeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
+import { BotLabel } from "../components/BotLabel.tsx";
 import { ClockIcon, PaperclipIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { formatFull, formatWhen } from "../components/messageTime.ts";
@@ -243,7 +244,10 @@ function SavedMessage({
   return (
     <>
       <p className="saved-author">
-        <strong>{personName(message.author)}</strong>
+        <strong>
+          {personName(message.author)}
+          <BotLabel of={message.author} />
+        </strong>
         <time
           dateTime={message.created_at}
           title={formatFull(message.created_at)}

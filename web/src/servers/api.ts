@@ -44,6 +44,7 @@ import type {
   ServerDetail,
   ServerRole,
   ServerEmoji,
+  Bot,
   ServerSafety,
   ServerSafetyInput,
   ServerStats,
@@ -152,6 +153,42 @@ export const renameServerEmoji = (id: string, emojiId: string, name: string) =>
 
 export const deleteServerEmoji = (id: string, emojiId: string) =>
   api<null>(`/servers/${id}/emoji/${emojiId}`, { method: "DELETE" });
+
+/** The bots of a server (GEL-292); all of these need `manage_server`. */
+export const listBots = (serverId: string, signal?: AbortSignal) =>
+  api<Bot[]>(`/servers/${serverId}/bots`, { signal });
+
+/** The answer alone carries the token. */
+export const createBot = (serverId: string, name: string) =>
+  api<Bot & { token: string }>(`/servers/${serverId}/bots`, {
+    method: "POST",
+    body: { name },
+  });
+
+export const renameBot = (serverId: string, botId: string, name: string) =>
+  api<Bot>(`/servers/${serverId}/bots/${botId}`, {
+    method: "PATCH",
+    body: { name },
+  });
+
+/** Ends the bot's token and answers its new one. */
+export const newBotToken = (serverId: string, botId: string) =>
+  api<{ token: string }>(`/servers/${serverId}/bots/${botId}/token`, {
+    method: "POST",
+  });
+
+/** An image rendered at `AVATAR_TARGET`; `null` removes the picture. */
+export const setBotPicture = (
+  serverId: string,
+  botId: string,
+  image: Blob | null,
+) =>
+  api<Bot>(`/servers/${serverId}/bots/${botId}/avatar`, {
+    ...(image ? { method: "PUT", body: image } : { method: "DELETE" }),
+  });
+
+export const deleteBot = (serverId: string, botId: string) =>
+  api<null>(`/servers/${serverId}/bots/${botId}`, { method: "DELETE" });
 
 export const deleteServer = (id: string) =>
   api<null>(`/servers/${id}`, { method: "DELETE" });

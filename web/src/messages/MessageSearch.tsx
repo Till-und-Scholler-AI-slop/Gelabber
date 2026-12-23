@@ -25,6 +25,7 @@ import { useKnownChannels } from "../servers/knownChannels.ts";
 import { readableMentions, type MentionMember } from "./mentions.ts";
 import { plainText } from "./markdown.ts";
 import { plainLine } from "./system.ts";
+import { BotLabel } from "../components/BotLabel.tsx";
 import { formatWhen } from "../components/messageTime.ts";
 import {
   mentionRenderer,
@@ -287,7 +288,10 @@ export function MessageSearch({
                 className="lr-search-hit"
               >
                 <p>
-                  <strong>{name}</strong>
+                  <strong>
+                    {name}
+                    <BotLabel of={message.author} />
+                  </strong>
                   {place ? (
                     <span className="lr-search-place">{place}</span>
                   ) : null}

@@ -199,12 +199,28 @@ export type Member = Pick<
   timeout_until?: string | null;
   /** The member deactivated their account (GEL-287). */
   deactivated: boolean;
+  /** A bot of this server (GEL-292). Absent from a v0.31 server, which has
+   * none (remove in v0.33). */
+  bot?: boolean;
   /** The name the member gave themselves in this server (GEL-91); null
    * for none. */
   nickname: string | null;
   /** The picture the member uploaded for this server (GEL-94); null for
    * none, which shows `avatar_url`. `memberPicture` reads both. */
   server_avatar_url: string | null;
+};
+
+/** A bot as the server settings list it (GEL-292); its roles are its member
+ * row's. */
+export type Bot = {
+  user_id: string;
+  name: string;
+  avatar_url: string | null;
+  /** `null` once the account of whoever created it is deleted. */
+  created_by: { id: string; name: string } | null;
+  created_at: string;
+  /** To a few minutes; `null` before its token's first use. */
+  last_used_at: string | null;
 };
 
 /** What a member shows in one server in place of their account's values

@@ -2417,7 +2417,8 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
 .member-profile-button:hover {
   background: var(--lr-hover);
 }
-.member-presence-avatar .gel-avatar {
+.member-presence-avatar .gel-avatar,
+.member-presence-avatar.gel-avatar {
   --avatar-size: 32px;
   font-size: 13px;
 }

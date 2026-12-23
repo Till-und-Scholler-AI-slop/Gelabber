@@ -86,6 +86,19 @@
       "actions": [{ "link": "Emoji" }, { "wait": 300 }]
     },
     {
+      "name": "server-settings-bots",
+      "path": "/s/{home}/settings",
+      "user": "lena",
+      "before": "bot lena home Wetterfrosch Morgen wird es sonnig.",
+      "actions": [{ "link": "Bots" }, { "wait": 300 }]
+    },
+    {
+      "name": "message-bot",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena",
+      "before": "bot lena home Wetterfrosch Morgen wird es sonnig."
+    },
+    {
       "name": "message-formatted",
       "path": "/s/{home}/c/{spiele}",
       "user": "lena",

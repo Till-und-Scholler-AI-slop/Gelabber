@@ -318,6 +318,7 @@ function TextChat({
         name: m.name,
         username: m.username,
         avatar_url: memberPicture(m),
+        bot: m.bot,
       })),
     [server.members],
   );
@@ -330,6 +331,7 @@ function TextChat({
         name: m.name,
         username: m.username,
         avatar_url: memberPicture(m),
+        bot: m.bot,
       })),
     [server, channel],
   );

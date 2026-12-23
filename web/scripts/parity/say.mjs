@@ -16,6 +16,8 @@
 //   node scripts/parity/say.mjs badges <user>   (operator badge, a five-year-old account; reset.mjs undoes it)
 //   node scripts/parity/say.mjs emoji <user> <server-key> <name>   (files/<name>.png becomes
 //                                                  the server's own emoji; reset.mjs undoes it)
+//   node scripts/parity/say.mjs bot <user> <server-key> <name> <text>   (a bot with a fixed date that
+//                                                  says the text in #musik; reset.mjs undoes it)
 //   node scripts/parity/say.mjs profile <user> <JSON>   (PATCH /me, e.g. a frame and an accent
 //                                                  colour; reset.mjs undoes the card's look)
 //   node scripts/parity/say.mjs folder <user> <server-key,…> <colour> <name>   (a folder on the
@@ -25,7 +27,7 @@
 // <channel-key> is "dm" or a channel name of fixture.json; "{lena}" (any
 // user key) in the text becomes that user's mention token, and ":party:" (any
 // of Wohnzimmer's own emoji) its emoji token.
-/* global process, console, fetch, URL, setTimeout */
+/* global process, console, crypto, fetch, URL, setTimeout */
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -155,6 +157,7 @@ const COMMANDS = [
   "unmute",
   "invite-code",
   "emoji",
+  "bot",
   "folder",
   "event",
 ];
@@ -294,6 +297,30 @@ if (command === "post") {
   const [name] = words;
   const picture = await readFile(join(here, "files", `${name}.png`));
   await call("POST", `/servers/${server}/emoji?name=${name}`, new Uint8Array(picture));
+} else if (command === "bot") {
+  const server = fixture.servers[target]?.id;
+  if (!server) throw new Error(`unknown server ${target}`);
+  const [name, ...text] = words;
+  const bot = await call("POST", `/servers/${server}/bots`, { name });
+  const said = await fetch(
+    `${fixture.base}/api/channels/${fixture.servers.home.channels.musik}/messages`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bot ${bot.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ content: text.join(" "), nonce: crypto.randomUUID() }),
+    },
+  );
+  if (!said.ok) throw new Error(`the bot's message → ${said.status} ${await said.text()}`);
+  if (!/^[0-9a-f-]{36}$/.test(bot.user_id)) throw new Error(`not a uuid: ${bot.user_id}`);
+  const psql = (process.env.GELABBER_PARITY_PSQL ??
+    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
+  execFileSync(psql[0], psql.slice(1), {
+    input: `
+update users set created_at = '2026-11-01 12:00:00+00' where id = '${bot.user_id}';
+update bot_tokens set last_used_at = '2026-11-02 12:00:00+00' where bot_id = '${bot.user_id}';
+`,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
 } else if (command === "theme") {
   // A built-in id, or a whole custom theme (theme/model.ts ThemeDefinition)
   // that becomes the active one.

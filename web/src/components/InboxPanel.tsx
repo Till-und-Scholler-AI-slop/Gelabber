@@ -3,6 +3,7 @@
 // into the conversation. Opened from the rail, with Strg/⌘+I and from the
 // overview's "{n} weitere Kanäle" (inboxView.ts).
 
+import { BotLabel } from "./BotLabel.tsx";
 import { NO_SERVER_EMOJI, ServerEmojiContext } from "./serverEmojiContext.ts";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef } from "react";
@@ -300,6 +301,7 @@ function MentionRow({
           <span className="inbox-mention__top">
             <span className="inbox-mention__author">
               {personName(message.author)}
+              <BotLabel of={message.author} />
             </span>
             <time
               dateTime={message.created_at}

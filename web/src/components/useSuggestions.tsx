@@ -42,6 +42,7 @@ import {
 import { replaceTyped, type Typed } from "../messages/typed.ts";
 import { useMissingEmoji } from "./emojiSupport.ts";
 import { Avatar } from "./Avatar.tsx";
+import { BotLabel } from "./BotLabel.tsx";
 import { ClockIcon, HashIcon, SpeakerIcon } from "./Icons.tsx";
 import { useMentions } from "./mentionContext.ts";
 import { useServerEmoji } from "./serverEmojiContext.ts";
@@ -178,7 +179,12 @@ function useMentionTrigger(
                   decorative
                 />
               )}
-              <span>@{name}</span>
+              <span>
+                @{name}
+                {suggestion.kind === "user" ? (
+                  <BotLabel of={suggestion} />
+                ) : null}
+              </span>
               {suggestion.kind === "user" && suggestion.nickname ? (
                 <small>{suggestion.nickname}</small>
               ) : null}

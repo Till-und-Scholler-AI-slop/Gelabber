@@ -319,7 +319,7 @@ const switches = (html: string) =>
 describe("server settings sections", () => {
   const sections = (permissions: Permission[], owner = false) =>
     serverSettingsSections(
-      { role: owner ? "owner" : "member", permissions },
+      { role: owner ? "owner" : "member", permissions, members: [] },
       undefined,
     );
 
@@ -367,7 +367,12 @@ describe("server settings sections", () => {
     // (GEL-288, remove in v0.33): the lists above.
     const stats = (permissions: Permission[]) =>
       serverSettingsSections(
-        { role: "member", permissions, stats_since: "2026-12-21T00:00:00Z" },
+        {
+          role: "member",
+          permissions,
+          members: [],
+          stats_since: "2026-12-21T00:00:00Z",
+        },
         undefined,
       );
     expect(stats(["manage_server"]).slice(-4)).toEqual([
@@ -377,6 +382,24 @@ describe("server settings sections", () => {
       "gefahrenzone",
     ]);
     expect(stats(["moderate_members"])).not.toContain("statistik");
+    // The bots need manage_server and a server whose members say whether
+    // they are one: a v0.31 server's do not (GEL-292).
+    const bots = (permissions: Permission[], bot?: boolean) =>
+      serverSettingsSections(
+        {
+          role: "member",
+          permissions,
+          members: [{ user_id: "a", bot } as Member],
+        },
+        undefined,
+      );
+    expect(bots(["manage_server"], false).slice(3, 6)).toEqual([
+      "rollen",
+      "bots",
+      "einladungen",
+    ]);
+    expect(bots(["manage_server"])).not.toContain("bots");
+    expect(bots(["moderate_members"], false)).not.toContain("bots");
     // The template link is the owner's alone (GEL-142).
     expect(sections([], true)).toEqual([
       "allgemein",
@@ -1366,7 +1389,7 @@ describe("server settings Verzeichnis", () => {
   it("is a section after Einladungen for the owner and moderate_members, once the instance answered", () => {
     const sections = (permissions: Permission[], owner = false, on = true) =>
       serverSettingsSections(
-        { role: owner ? "owner" : "member", permissions },
+        { role: owner ? "owner" : "member", permissions, members: [] },
         on,
       );
     expect(sections([], true)).toEqual([
@@ -1405,7 +1428,10 @@ describe("server settings Verzeichnis", () => {
       "verzeichnis",
     );
     expect(
-      serverSettingsSections({ role: "owner", permissions: [] }, undefined),
+      serverSettingsSections(
+        { role: "owner", permissions: [], members: [] },
+        undefined,
+      ),
     ).not.toContain("verzeichnis");
   });
 

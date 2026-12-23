@@ -98,6 +98,7 @@ import {
   type MissedCard,
 } from "../servers/overview.ts";
 import { can } from "../servers/permissions.ts";
+import { peopleCount } from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
 import { RulesLink } from "../servers/Rules.tsx";
@@ -228,7 +229,7 @@ export function Greeting({
       {allRead &&
       !steps &&
       !hidden &&
-      server.members.length === 1 &&
+      peopleCount(server) === 1 &&
       can(server, "create_invites") ? (
         <Alone server={server} />
       ) : null}
