@@ -1,0 +1,45 @@
+/// The samples come out of a passkey in software; the keys are thrown away.
+namespace srv.passkeys
+
+priv struct Sample { name: str, id: str, client: str, note: str, client2: str, data: str, signature: str }
+
+priv fn samples() -> Vec<Sample> { [
+    Sample { name: "p256", id: "7985ebd3da40d5187d6d3ef3d626abf3", client: "{\"type\":\"webauthn.create\",\"challenge\":\"Y2hhbGxlbmdlLTE\",\"origin\":\"https://chat.example.org\",\"crossOrigin\":false}", note: "a363666d74646e6f6e656761747453746d74a06861757468446174615894c82e1d8514fd672c796459a8ae22aec223b7602950dafe31b603db851b6e1bfb45000000010000000000000000000000000000000000107985ebd3da40d5187d6d3ef3d626abf3a50102032620012158206ceea2c784cc9c2ad308fb7f8feaf1164b998f15a6e0ab9c696c60febfd9268922582089a9b4531ae317db9253681760eea5d7d647d8a8934bc0c0a89f4f25e2ef5616", client2: "{\"type\":\"webauthn.get\",\"challenge\":\"Y2hhbGxlbmdlLTI\",\"origin\":\"https://chat.example.org\",\"crossOrigin\":false}", data: "c82e1d8514fd672c796459a8ae22aec223b7602950dafe31b603db851b6e1bfb0500000002", signature: "304402206a8fee2506319ade700f98ad923ec79be9d99cff0e62758d1718b7fc1c2b13d002200392176aed47afba8567d9ed8747a75442b25e6e534d43ac6bf5c41468d52b51" }
+    Sample { name: "ed25519", id: "3d5f4f95cdb1cdfc71014efa1a669fd4", client: "{\"type\":\"webauthn.create\",\"challenge\":\"Y2hhbGxlbmdlLTE\",\"origin\":\"https://chat.example.org\",\"crossOrigin\":false}", note: "a363666d74646e6f6e656761747453746d74a06861757468446174615871c82e1d8514fd672c796459a8ae22aec223b7602950dafe31b603db851b6e1bfb45000000010000000000000000000000000000000000103d5f4f95cdb1cdfc71014efa1a669fd4a4010103272006215820dca6c71ab411c7762045803728e72930bb5af8561fb3f0662e9f416815873374", client2: "{\"type\":\"webauthn.get\",\"challenge\":\"Y2hhbGxlbmdlLTI\",\"origin\":\"https://chat.example.org\",\"crossOrigin\":false}", data: "c82e1d8514fd672c796459a8ae22aec223b7602950dafe31b603db851b6e1bfb0500000002", signature: "563cd766c1a94d680da9bc1a172ecd023dfc0e53520e7544c812531f994bc8df86d2ba51f2939d8f78a86537c0c3bea87b2ef898041a986f1edaf173f848f603" }
+    Sample { name: "rsa", id: "f5f69168bba3cfa1e2a80dff839b48db", client: "{\"type\":\"webauthn.create\",\"challenge\":\"Y2hhbGxlbmdlLTE\",\"origin\":\"https://chat.example.org\",\"crossOrigin\":false}", note: "a363666d74646e6f6e656761747453746d74a0686175746844617461590157c82e1d8514fd672c796459a8ae22aec223b7602950dafe31b603db851b6e1bfb4500000001000000000000000000000000000000000010f5f69168bba3cfa1e2a80dff839b48dba401030339010020590100969ac81bd5d6e8eba9f1a6d907b65437c2f6bf0887bfce0ce824e754430780cada54c08d2f91e4071d3af63650a3961fa5122b9448e65b52bf2bd114bd353143086aa282de0be358e718c3632026698d63cfaf8f604bb23401548d6181d4d87288518ff8ff9a444a840929be92ec00dc0b4d969c86280f5a4aa181574c053a65bfcd49f161cb64b2e1e17942989a54b29d613618b6267227ef8afd8d2a55fec1334cdb98e7f3584f3a67a0a9185dcc26600b11c063a2ba9f2455e768119077e717a6bb2b06a3ebe53fd9ee230e871f0c199ebe7db2f618b8f4457c3df2a395bdc6ad94189c576a7059e1b3aad42daee715cea0ea01eaf32108a8d8d80f02fa2b2143010001", client2: "{\"type\":\"webauthn.get\",\"challenge\":\"Y2hhbGxlbmdlLTI\",\"origin\":\"https://chat.example.org\",\"crossOrigin\":false}", data: "c82e1d8514fd672c796459a8ae22aec223b7602950dafe31b603db851b6e1bfb0500000002", signature: "28d385be224e0cba4b307343e2f7d3d26744d62ed3258f6456dbe030e2426f537cfa8db994f363338cd31226310aed754f0e73303bd7655adb191cec4c7a3ca6746d7a93d1b5b3f4c84df1139a3b46223168af13ca1d2e0cd2fe28ab030eb248c6312d92021b2a9cbf7ff175b7d61f8930f61eeafe7c470b35279c91f34b1b6a88f8d1d52ebfa0a5affc7ecd0096e3bbadc2b199c9dd4a79b47e9f4b79eeca9fb5a39f151eff482879c24183453d2d667fd7cac7636a71ec2c6536c11506734675da06f68dcb696969fd6333ed9c973b65ea78fe4867d2e3d8d7fd2c14fa1cd5d450b808163f2f54d22e0eb8b4afe3aef94e091a2be623107bdd4955b3b96b9c" }
+].to_vec() }
+
+priv fn asked(challenge: str) -> Asked { Asked { origin: "https://chat.example.org", host: "chat.example.org", challenge: challenge.clone() } }
+priv const FIRST: str = "Y2hhbGxlbmdlLTE"
+priv const SECOND: str = "Y2hhbGxlbmdlLTI"
+priv fn raw(hex: str) -> Vec<u8> fails { std.Malformed } { std.enc.hex_decode_vec(hex)? }
+priv fn changed(b: Vec<u8>, at: u64) -> Vec<u8> {
+    let out = b.clone()
+    out[at] = out[at] ^ 1
+    out
+}
+
+test "a key of each kind is taken and used" {
+    for s in samples() {
+        let key = made(asked(FIRST), s.client, raw(s.note)?)?
+        assert std.enc.hex_str(key.id) == s.id && key.count == 1
+        assert used(asked(SECOND), key, s.client2, raw(s.data)?, raw(s.signature)?)? == Used { count: 2, seen: true }
+    }
+}
+
+test "nothing that is changed, old or meant for somebody else is taken" {
+    for s in samples() {
+        let note = raw(s.note)?
+        let data = raw(s.data)?
+        let signature = raw(s.signature)?
+        let key = made(asked(FIRST), s.client, note)?
+        for other in [asked(SECOND), Asked { origin: "https://evil.example", ..asked(FIRST) }, Asked { host: "example.org", ..asked(FIRST) }] { assert (try made(other, s.client, note)).is_err() }
+        assert (try made(asked(SECOND), s.client2, note)).is_err()
+        for other in [asked(FIRST), Asked { origin: "https://evil.example", ..asked(SECOND) }, Asked { host: "example.org", ..asked(SECOND) }] { assert (try used(other, key, s.client2, data, signature)).is_err() }
+        for at in 0..data.len() { assert (try used(asked(SECOND), key, s.client2, changed(data, at), signature)).is_err() }
+        assert (try used(asked(SECOND), key, s.client2, data, changed(signature, signature.len() - 1))).is_err()
+        // A second use of the same signature does not count higher.
+        assert (try used(asked(SECOND), Key { count: 2, ..key.clone() }, s.client2, data, signature)).is_err()
+        for cut in 0..note.len() { assert (try made(asked(FIRST), s.client, note[..cut])).is_err() }
+    }
+}
