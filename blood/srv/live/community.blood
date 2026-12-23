@@ -1,8 +1,26 @@
 /// People, servers, rooms and members: the tables every subject refers to, and their copy in memory.
+///
+/// Whoever changes something through a `put_…` or `drop_…` tells nobody of it. `sync` compares what
+/// each client knows with what is there, and sends the difference.
 namespace srv.live
 
-/// A server with its members and since when each of them is one.
-pub struct Community { server: model.Server, members: Map<model.Id<model.User>, i64> }
+/// A server with everything that decides about its members.
+pub struct Community {
+    server: model.Server
+    board: model.Board
+    /// `server` and `board` as `pkg rights` reads them.
+    law: rights.Server
+    members: Map<model.Id<model.User>, Seat>
+    /// Also of people who left, so that nobody gets rid of a timeout by coming back.
+    timeouts: Map<model.Id<model.User>, i64>
+}
+
+pub struct Seat {
+    member: model.Member
+    accepted_rules: bool
+    /// What they may do, worked out once.
+    is: rights.Member
+}
 
 pub fn tables() -> store.Tables {
     store.Tables {
@@ -30,12 +48,79 @@ pub fn tables() -> store.Tables {
             );
             CREATE INDEX mails_next ON mails(next_ms);
             """
+            """
+            ALTER TABLE people ADD COLUMN bot INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE rooms ADD COLUMN seen_by TEXT;
+            ALTER TABLE rooms ADD COLUMN used_by TEXT;
+            ALTER TABLE members ADD COLUMN roles TEXT NOT NULL DEFAULT '[]';
+            ALTER TABLE members ADD COLUMN name TEXT;
+            ALTER TABLE members ADD COLUMN picture INTEGER;
+            ALTER TABLE members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE members ADD COLUMN deafened INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE members ADD COLUMN accepted_rules INTEGER NOT NULL DEFAULT 0;
+            CREATE TABLE boards(
+                server INTEGER PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE, base INTEGER NOT NULL, wait_ms INTEGER NOT NULL, account_age_ms INTEGER NOT NULL,
+                mentions_most INTEGER NOT NULL, paused_until_ms INTEGER NOT NULL, talks_paused INTEGER NOT NULL, has_rules INTEGER NOT NULL, closed INTEGER NOT NULL
+            );
+            CREATE TABLE roles(
+                id INTEGER PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, place INTEGER NOT NULL, name TEXT NOT NULL,
+                flags INTEGER NOT NULL, about TEXT NOT NULL, colour INTEGER NOT NULL, second INTEGER NOT NULL, icon TEXT NOT NULL,
+                apart INTEGER NOT NULL, self_assignable INTEGER NOT NULL, mentionable INTEGER NOT NULL
+            );
+            CREATE INDEX roles_server ON roles(server);
+            CREATE TABLE timeouts(
+                server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                until_ms INTEGER NOT NULL, PRIMARY KEY(server, user)
+            ) WITHOUT ROWID;
+            CREATE INDEX timeouts_user ON timeouts(user);
+            """
         ]
     }
 }
 
 @derive(sql.Row)
-priv struct Member { server: model.Id<model.Server>, user: model.Id<model.User>, joined_ms: i64 }
+priv struct MemberRow {
+    server: model.Id<model.Server>
+    user: model.Id<model.User>
+    joined_ms: i64
+    roles: str
+    name: Option<str>
+    picture: Option<model.Id<model.File>>
+    muted: bool
+    deafened: bool
+    accepted_rules: bool
+}
+
+@derive(sql.Row)
+priv struct RoleRow {
+    id: model.Id<model.Role>
+    server: model.Id<model.Server>
+    name: str
+    flags: model.Flags
+    about: str
+    colour: u32
+    second: u32
+    icon: str
+    apart: bool
+    self_assignable: bool
+    mentionable: bool
+}
+
+@derive(sql.Row)
+priv struct BoardRow {
+    server: model.Id<model.Server>
+    base: model.Flags
+    wait_ms: i64
+    account_age_ms: i64
+    mentions_most: i64
+    paused_until_ms: i64
+    talks_paused: bool
+    has_rules: bool
+    closed: bool
+}
+
+@derive(sql.Row)
+priv struct Timeout { server: model.Id<model.Server>, user: model.Id<model.User>, until_ms: i64 }
 
 /// Reads all of it. This happens at the start and after a command that failed halfway.
 priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
@@ -44,22 +129,74 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     w.people = Map.new()
     w.servers = Map.new()
     w.rooms = Map.new()
-    for u in move sql"SELECT id, name, username, picture FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
-    for s in move sql"SELECT id, name, owner, picture FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, Community { server: move s, members: Map.new() }) }
-    for r in move sql"SELECT id, kind, name, server, parent, place FROM rooms".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
-    for m in sql"SELECT server, user, joined_ms FROM members".query_as<Member>()? { note_member(mut w, m) }
+    w.rules = Map.new()
+    for u in move sql"SELECT id, name, username, picture, bot FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
+    for s in move sql"SELECT id, name, owner, picture FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, empty(s)) }
+    for b in sql"SELECT server, base, wait_ms, account_age_ms, mentions_most, paused_until_ms, talks_paused, has_rules, closed FROM boards".query_as<BoardRow>()? {
+        let safety = model.Safety {
+            wait_ms: b.wait_ms, account_age_ms: b.account_age_ms, mentions_most: b.mentions_most, paused_until_ms: b.paused_until_ms
+            talks_paused: b.talks_paused, has_rules: b.has_rules, closed: b.closed
+        }
+        let _ = w.servers.modify(b.server, { mut c =>
+            c.board.base = b.base
+            c.board.safety = safety.clone()
+        })
+    }
+    for r in sql"SELECT id, server, name, flags, about, colour, second, icon, apart, self_assignable, mentionable FROM roles ORDER BY place".query_as<RoleRow>()? {
+        let role = model.Role {
+            id: r.id, server: r.server, name: r.name.clone(), flags: r.flags, about: r.about.clone(), colour: r.colour, second: r.second, icon: r.icon.clone()
+            apart: r.apart, self_assignable: r.self_assignable, mentionable: r.mentionable
+        }
+        let _ = w.servers.modify(r.server, { mut c => c.board.roles.push(role.clone()) })
+    }
+    for t in sql"SELECT server, user, until_ms FROM timeouts".query_as<Timeout>()? { let _ = w.servers.modify(t.server, { mut c => c.timeouts.insert(t.user, t.until_ms) }) }
+    for m in sql"SELECT server, user, joined_ms, roles, name, picture, muted, deafened, accepted_rules FROM members".query_as<MemberRow>()? {
+        let roles = std.json.decode<Vec<model.Id<model.Role>>>(m.roles) catch { std.json.Bad { .. } => fail sql.Error.Decode }
+        let member = model.Member { user: m.user, joined_ms: m.joined_ms, roles, name: m.name.clone(), picture: m.picture, muted: m.muted, deafened: m.deafened }
+        let _ = w.servers.modify(m.server, { mut c => seat(mut c, member, m.accepted_rules, false) })
+    }
+    for r in move sql"SELECT id, kind, name, server, parent, place, seen_by, used_by FROM rooms".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
+    for id in w.servers.keys() { w.judge(id) }
     load_bonds(mut w)?
     w.touched = false
 }
 
-priv fn note_member(mut w: World, m: Member) {
-    let .Some(i) = w.servers.index_of_opt(m.server) else { return }
-    w.servers.with_value_mut(i, { mut c => c.members.insert(m.user, m.joined_ms) })
+priv fn empty(s: model.Server) -> Community {
+    let board = model.Board { server: s.id, base: model.Flags.usual() }
+    Community { server: s.clone(), law: rights.Server.of(s, board), board, members: Map.new(), timeouts: Map.new() }
+}
+
+/// Puts a member into memory with what the law of the server gives them.
+priv fn seat(mut c: Community, member: model.Member, accepted_rules: bool, bot: bool) {
+    let hold = model.Hold { user: member.user, timeout_until_ms: c.timeouts.lookup(member.user) ?? 0, rules_open: !accepted_rules }
+    let is = c.law.member_of(member, hold, bot)
+    c.members.insert(member.user, Seat { member: member.clone(), accepted_rules, is })
+}
+
+/// Works out all rights of a server again, after its owner, its roles or its safety changed.
+priv fn World.judge(mut w: World, server: model.Id<model.Server>) {
+    let bots: Set<model.Id<model.User>> = Set.new()
+    if w.servers.get_view(server) is .Some(c) {
+        for id in c.members.keys_view() { if w.is_bot(id) { let _ = bots.insert(id) } }
+    }
+    let _ = w.servers.modify(server, { mut c =>
+        c.law = rights.Server.of(c.server, c.board)
+        for s in c.members.values() { seat(mut c, s.member, s.accepted_rules, bots.contains(s.member.user)) }
+    })
+    for r in w.rooms_of(server) { w.judge_room(r) }
+}
+
+priv fn World.judge_room(mut w: World, r: model.Room) {
+    if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) { w.rules.insert(r.id, c.law.room_of(r)) }
+}
+
+priv fn World.is_bot(w: World, user: model.Id<model.User>) -> bool {
+    match w.people.get_view(user) { .Some(u) => u.bot, .None => false }
 }
 
 /// Adds a person or changes what others see of them. A username in use fails with `UniqueViolation`.
 pub fn World.put_person(mut w: World, u: model.User) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO people(id, name, username, picture) VALUES(${u.id}, ${u.name}, ${u.username}, ${u.picture}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture".exec()?
+    let _ = sql"INSERT INTO people(id, name, username, picture, bot) VALUES(${u.id}, ${u.name}, ${u.username}, ${u.picture}, ${u.bot}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture".exec()?
     w.touched = true
     w.people.insert(u.id, u.clone())
 }
@@ -67,28 +204,156 @@ pub fn World.put_person(mut w: World, u: model.User) needs { sql.Db } fails { sq
 pub fn World.put_server(mut w: World, s: model.Server) needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT INTO servers(id, name, owner, picture) VALUES(${s.id}, ${s.name}, ${s.owner}, ${s.picture}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, owner = excluded.owner, picture = excluded.picture".exec()?
     w.touched = true
-    match w.servers.index_of_opt(s.id) {
-        .Some(i) => w.servers.with_value_mut(i, { mut c => c.server = s.clone() })
-        .None => w.servers.insert(s.id, Community { server: s.clone(), members: Map.new() })
+    let owner = match w.servers.get_view(s.id) { .Some(c) => c.server.owner, .None => s.owner }
+    if !w.servers.modify(s.id, { mut c => c.server = s.clone() }) { w.servers.insert(s.id, empty(s)) }
+    mark(mut w, s.id, .Record)
+    if owner != s.owner {
+        w.judge(s.id)
+        mark(mut w, s.id, .Board)
     }
 }
 
-pub fn World.put_room(mut w: World, r: model.Room) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO rooms(id, kind, name, server, parent, place) VALUES(${r.id}, ${r.kind}, ${r.name}, ${r.server}, ${r.parent}, ${r.place}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, parent = excluded.parent, place = excluded.place".exec()?
+/// Ends a server with everything in it.
+pub fn World.drop_server(mut w: World, id: model.Id<model.Server>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM servers WHERE id = $id".exec()?
     w.touched = true
-    w.rooms.insert(r.id, r.clone())
+    mark(mut w, id, .Record)
+    let _ = w.servers.remove(id)
+    for r in w.rooms.values() {
+        if r.server != .Some(id) { continue }
+        let _ = w.rooms.remove(r.id)
+        let _ = w.rules.remove(r.id)
+    }
 }
 
+/// Changes the base role, the roles with their order, and the safety of a server.
+pub fn World.put_board(mut w: World, b: model.Board) needs { sql.Db } fails { sql.Error } {
+    let .Some(c) = w.servers.get_view(b.server) else { return }
+    let old = c.board.clone()
+    if old == b { return }
+    let s = b.safety.clone()
+    let _ = sql"INSERT INTO boards(server, base, wait_ms, account_age_ms, mentions_most, paused_until_ms, talks_paused, has_rules, closed) VALUES(${b.server}, ${b.base}, ${s.wait_ms}, ${s.account_age_ms}, ${s.mentions_most}, ${s.paused_until_ms}, ${s.talks_paused}, ${s.has_rules}, ${s.closed}) ON CONFLICT(server) DO UPDATE SET base = excluded.base, wait_ms = excluded.wait_ms, account_age_ms = excluded.account_age_ms, mentions_most = excluded.mentions_most, paused_until_ms = excluded.paused_until_ms, talks_paused = excluded.talks_paused, has_rules = excluded.has_rules, closed = excluded.closed".exec()?
+    w.touched = true
+    for i in 0..b.roles.len() { if old.roles.get_view(i) != .Some(b.roles[i]) { put_role(b.roles[i], i.to_i64())? } }
+    let kept: Set<model.Id<model.Role>> = Set.new()
+    for r in b.roles { let _ = kept.insert(r.id) }
+    for r in old.roles { if !kept.contains(r.id) { w.drop_role(b.server, r.id)? } }
+    let _ = w.servers.modify(b.server, { mut c => c.board = b.clone() })
+    w.judge(b.server)
+    mark(mut w, b.server, .Board)
+}
+
+priv fn put_role(r: model.Role, place: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO roles(id, server, place, name, flags, about, colour, second, icon, apart, self_assignable, mentionable) VALUES(${r.id}, ${r.server}, $place, ${r.name}, ${r.flags}, ${r.about}, ${r.colour}, ${r.second}, ${r.icon}, ${r.apart}, ${r.self_assignable}, ${r.mentionable}) ON CONFLICT(id) DO UPDATE SET place = excluded.place, name = excluded.name, flags = excluded.flags, about = excluded.about, colour = excluded.colour, second = excluded.second, icon = excluded.icon, apart = excluded.apart, self_assignable = excluded.self_assignable, mentionable = excluded.mentionable".exec()?
+}
+
+/// Takes the role from its members and from the lists of channels. A channel that was only for it
+/// stays closed to everyone else.
+priv fn World.drop_role(mut w: World, server: model.Id<model.Server>, id: model.Id<model.Role>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM roles WHERE id = $id".exec()?
+    let .Some(c) = w.servers.get_view(server) else { return }
+    let holders: Vec<model.Member> = []
+    for s in c.members.values_view() { if s.member.roles.contains(id) { holders.push(s.member.clone()) } }
+    for m in holders { w.change_member(server, model.Member { roles: without(m.roles, id), ..m.clone() })? }
+    for r in w.rooms_of(server) {
+        let seen_by = r.seen_by.clone().map({ move a => model.Admits { roles: without(a.roles, id), people: a.people.clone() } })
+        let used_by = r.used_by.clone().map({ move a => model.Admits { roles: without(a.roles, id), people: a.people.clone() } })
+        if seen_by != r.seen_by || used_by != r.used_by { w.put_room(model.Room { seen_by, used_by, ..r.clone() })? }
+    }
+}
+
+priv fn without<T: std.Eq + std.Clone>(list: Vec<T>, x: T) -> Vec<T> { list.filter({ y => y != x }) }
+
+pub fn World.put_room(mut w: World, r: model.Room) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO rooms(id, kind, name, server, parent, place, seen_by, used_by) VALUES(${r.id}, ${r.kind}, ${r.name}, ${r.server}, ${r.parent}, ${r.place}, ${r.seen_by}, ${r.used_by}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, parent = excluded.parent, place = excluded.place, seen_by = excluded.seen_by, used_by = excluded.used_by".exec()?
+    w.touched = true
+    w.rooms.insert(r.id, r.clone())
+    w.judge_room(r)
+    if r.server is .Some(s) && r.kind != .Post { mark(mut w, s, .Room(r.id)) }
+}
+
+/// Deletes a room with what was written in it. What stood in a category stands without one.
+pub fn World.drop_room(mut w: World, id: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = w.rooms.get_cloned(id) else { return }
+    for x in w.rooms.values() {
+        if x.parent != .Some(id) { continue }
+        if x.kind == .Post { w.drop_room(x.id)? } else { w.put_room(model.Room { parent: .None, ..x.clone() })? }
+    }
+    let _ = sql"DELETE FROM rooms WHERE id = $id".exec()?
+    w.touched = true
+    let _ = w.rooms.remove(id)
+    let _ = w.rules.remove(id)
+    if r.server is .Some(s) && r.kind != .Post { mark(mut w, s, .Room(id)) }
+}
+
+/// Somebody comes in. Their clients get the whole server, everybody else there gets them.
 pub fn World.put_member(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>, now_ms: i64) needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT INTO members(server, user, joined_ms) VALUES($server, $user, $now_ms)".exec()?
     w.touched = true
-    note_member(mut w, Member { server, user, joined_ms: now_ms })
+    let bot = w.is_bot(user)
+    let _ = w.servers.modify(server, { mut c => seat(mut c, model.Member { user, joined_ms: now_ms }, false, bot) })
+    mark(mut w, server, .Member { user, was: false })
 }
 
-/// The rooms of a server, in the order of their place.
+/// Changes the roles, the name or anything else of somebody who is a member.
+pub fn World.change_member(mut w: World, server: model.Id<model.Server>, m: model.Member) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE members SET roles = ${std.json.encode(m.roles)}, name = ${m.name}, picture = ${m.picture}, muted = ${m.muted}, deafened = ${m.deafened} WHERE server = $server AND user = ${m.user}".exec()?
+    w.touched = true
+    let bot = w.is_bot(m.user)
+    let _ = w.servers.modify(server, { mut c =>
+        let accepted = match c.members.get_view(m.user) { .Some(s) => s.accepted_rules, .None => false }
+        seat(mut c, m, accepted, bot)
+    })
+    mark(mut w, server, .Member { user: m.user, was: true })
+}
+
+pub fn World.put_accepted(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>, accepted: bool) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE members SET accepted_rules = $accepted WHERE server = $server AND user = $user".exec()?
+    w.touched = true
+    let .Some(m) = w.member(server, user) else { return }
+    let bot = w.is_bot(user)
+    let _ = w.servers.modify(server, { mut c => seat(mut c, m, accepted, bot) })
+    mark(mut w, server, .Holds)
+}
+
+/// Zero ends a timeout.
+pub fn World.put_timeout(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>, until_ms: i64) needs { sql.Db } fails { sql.Error } {
+    if until_ms == 0 {
+        let _ = sql"DELETE FROM timeouts WHERE server = $server AND user = $user".exec()?
+    } else {
+        let _ = sql"INSERT INTO timeouts(server, user, until_ms) VALUES($server, $user, $until_ms) ON CONFLICT(server, user) DO UPDATE SET until_ms = excluded.until_ms".exec()?
+    }
+    w.touched = true
+    let bot = w.is_bot(user)
+    let _ = w.servers.modify(server, { mut c =>
+        if until_ms == 0 { let _ = c.timeouts.remove(user) } else { c.timeouts.insert(user, until_ms) }
+        if c.members.get_cloned(user) is .Some(s) { seat(mut c, s.member, s.accepted_rules, bot) }
+    })
+    mark(mut w, server, .Holds)
+}
+
+/// Somebody leaves or is made to. Channels that named them forget them.
+pub fn World.drop_member(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM members WHERE server = $server AND user = $user".exec()?
+    w.touched = true
+    let _ = w.servers.modify(server, { mut c => let _ = c.members.shift_remove(user) })
+    mark(mut w, server, .Member { user, was: true })
+    for r in w.rooms_of(server) {
+        let .Some(a) = r.seen_by.clone() else { continue }
+        if a.people.contains(user) { w.put_room(model.Room { seen_by: .Some(model.Admits { roles: a.roles.clone(), people: without(a.people, user) }), ..r.clone() })? }
+    }
+}
+
+pub fn World.member(w: World, server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<model.Member> {
+    let .Some(c) = w.servers.get_view(server) else { return .None }
+    let .Some(s) = c.members.get_view(user) else { return .None }
+    .Some(s.member.clone())
+}
+
+/// The channels and categories of a server, in the order of their place. Posts are not among them.
 pub fn World.rooms_of(w: World, server: model.Id<model.Server>) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
-    for r in w.rooms.values_view() { if r.server == .Some(server) { out.push(r.clone()) } }
+    for r in w.rooms.values_view() { if r.server == .Some(server) && r.kind != .Post { out.push(r.clone()) } }
     out.sort_by { a, b => a.place.cmp(b.place).then(a.id.cmp(b.id)) }
     out
 }
@@ -96,7 +361,7 @@ pub fn World.rooms_of(w: World, server: model.Id<model.Server>) -> Vec<model.Roo
 /// The servers this person is in, the first joined first.
 pub fn World.servers_of(w: World, user: model.Id<model.User>) -> Vec<model.Server> {
     let found: Vec<(i64, model.Server)> = []
-    for c in w.servers.values_view() { if c.members.get_view(user) is .Some(since) { found.push((since.to_owned(), c.server.clone())) } }
+    for c in w.servers.values_view() { if c.members.get_view(user) is .Some(s) { found.push((s.member.joined_ms, c.server.clone())) } }
     found.sort_by { a, b => a.0.cmp(b.0).then(a.1.id.cmp(b.1.id)) }
     let out: Vec<model.Server> = []
     for (_, s) in found { out.push(s.clone()) }

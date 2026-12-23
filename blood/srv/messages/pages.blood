@@ -10,9 +10,9 @@ priv fn find(id: model.Id<model.Message>) -> Option<model.Message> needs { sql.D
     .Some(with_files(rows[0].room, rows)?[0].clone())
 }
 
-/// The newest `most` messages below `pos`, from old to new.
-priv fn before(room: model.Id<model.Room>, pos: i64, most: i64) -> Vec<Row> needs { sql.Db } fails { sql.Error } {
-    let rows = sql"SELECT id, room, author, text, made_ms, edited_ms FROM messages WHERE room = $room AND pos < $pos ORDER BY pos DESC LIMIT $most".query_as<Row>()?
+/// The newest `most` messages below `pos` and from `floor` on, from old to new.
+priv fn before(room: model.Id<model.Room>, floor: i64, pos: i64, most: i64) -> Vec<Row> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT id, room, author, text, made_ms, edited_ms FROM messages WHERE room = $room AND pos >= $floor AND pos < $pos ORDER BY pos DESC LIMIT $most".query_as<Row>()?
     rows.reverse()
     rows
 }
@@ -23,16 +23,16 @@ priv fn since(room: model.Id<model.Room>, pos: i64, most: i64) -> Vec<Row> needs
 }
 
 priv fn read(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, part: model.Message.Part) -> model.Message.Reply needs { sql.Db } fails { sql.Error, model.Refusal } {
-    srv.live.need(w, who, .See, .Room(room))?
+    let floor = srv.live.first_seen(srv.live.access(w, who.user, room)?)
     let rows = match part {
-        .Newest => before(room, std.i64.MAX, model.MESSAGE_PAGE)?
-        .Before(id) => before(room, id.n, model.MESSAGE_PAGE)?
-        .After(id) => since(room, id.n + 1, model.MESSAGE_PAGE)?
+        .Newest => before(room, floor, std.i64.MAX, model.MESSAGE_PAGE)?
+        .Before(id) => before(room, floor, id.n, model.MESSAGE_PAGE)?
+        .After(id) => since(room, std.num.max(floor, id.n + 1), model.MESSAGE_PAGE)?
         .Around(id) => {
             let found = find(id)?
-            if !(found is .Some(m) && m.room == room) { fail .Missing }
+            if !(found is .Some(m) && m.room == room && id.n >= floor) { fail .Missing }
             let half = model.MESSAGE_PAGE / 2
-            let out = before(room, id.n, half)?
+            let out = before(room, floor, id.n, half)?
             out.append_move(move since(room, id.n, half)?)
             out
         }
@@ -41,7 +41,7 @@ priv fn read(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>,
     let (first, last): (i64, i64) = if rows.is_empty() {
         match part { .Newest | .Around(_) => (0, std.i64.MAX), .Before(id) => (id.n, id.n - 1), .After(id) => (id.n + 1, id.n) }
     } else { (rows[0].id.n, rows[rows.len() - 1].id.n) }
-    let older = !before(room, first, 1)?.is_empty()
+    let older = !before(room, floor, first, 1)?.is_empty()
     let newer = last < std.i64.MAX && !since(room, last + 1, 1)?.is_empty()
     let authors: Vec<model.Id<model.User>> = []
     for r in rows { authors.push(r.author) }

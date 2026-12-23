@@ -25,9 +25,9 @@ test "a new server has a text and a voice room, and its maker owns it" {
         let rooms = s.world.rooms_of(id)
         assert names(rooms) == ["Text channels", "general", "Voice channels", "Living room"]
         assert rooms[1].kind is .Text && rooms[1].parent == .Some(rooms[0].id) && rooms[3].kind is .Voice && rooms[3].parent == .Some(rooms[2].id)
-        assert srv.live.may(s.world, eva.user, .Manage, .Server(id))
+        assert (try srv.live.need_server(s.world, eva, id, .Manage)).is_ok()
         let server = model.Server { id, name: "Book club", owner: eva.user }
-        assert s.heard(eva)? == [.Server(.Joined { server, rooms, people: s.world.people_of([eva.user]) })]
+        assert s.heard(eva)? == [.Server(.Joined { server, board: model.Board { server: id, base: model.Flags.usual() }, members: s.world.members_seen(eva.user, id), rooms, people: s.world.people_of([eva.user]) })]
         // Sent again, it answers the same and makes nothing.
         assert ask(mut s, eva, .Create { key: "k", name: "Book club" })? == got
         assert s.world.servers.len() == 2 && s.heard(eva)?.is_empty()
@@ -45,15 +45,16 @@ test "who joins gets the whole server, the others get the new member" {
         let server = s.server
         assert ask(mut s, eva, .Join { server })? == .Yes(.Done)
         let me = s.world.people_of([eva.user])[0].clone()
-        let arrived = model.Event.Server(.Arrived { server, user: me })
+        let .Some(member) = s.world.member(server, eva.user) else { assert false }
+        let arrived = model.Event.Server(.Arrived { server, member, user: me })
         let told = s.heard(till)?
         assert told.len() == 2 && told[0] == arrived && told[1] is .People(.Shown(x)) && x.user == eva.user
         // Then come the two others who are online.
         let heard = s.heard(eva)?
-        assert heard.len() == 4 && heard[1] == arrived
+        assert heard.len() == 3
         assert heard[0] is .Server(.Joined { rooms, people, .. }) && rooms == s.world.rooms_of(server) && people.len() == 3
         let first = start(s.world, eva)
-        assert first.members.len() == 1 && first.members[0].server == server && first.members[0].people.len() == 3 && first.members[0].people.contains(eva.user)
+        assert first.members.len() == 1 && first.members[0].server == server && first.members[0].members.len() == 3 && first.members[0].members.any({ m => m.user == eva.user })
         assert ask(mut s, eva, .Join { server })? == .Yes(.Done)
         assert s.heard(till)?.is_empty()
         assert (try ask(mut s, eva, .Join { server: model.Id<model.Server> { n: 5 } })) == .Err(.Missing)
@@ -76,7 +77,7 @@ test "the owner adds rooms, once per key and only where they fit" {
         for (kind, parent) in [(model.RoomKind.Text, Option<model.Id<model.Room>>.Some(text)), (.Category, .Some(category)), (.Direct, .None), (.Forum, .None)] {
             assert (try ask(mut s, till, .AddRoom { key: "c", server, kind, name: "x", parent })) == .Err(.Bad { field: .Room, why: .Wrong })
         }
-        assert (try ask(mut s, rafi, .AddRoom { key: "c", server, kind: .Text, name: "x", parent: .None })) == .Err(.Forbidden)
+        assert (try ask(mut s, rafi, .AddRoom { key: "c", server, kind: .Text, name: "x", parent: .None })) == .Err(.Denied(.Lacks(.ManageChannels)))
         let eva = s.eva.clone()
         assert (try ask(mut s, eva, .AddRoom { key: "c", server, kind: .Text, name: "x", parent: .None })) == .Err(.Missing)
         // The key of a server is no key of a room.

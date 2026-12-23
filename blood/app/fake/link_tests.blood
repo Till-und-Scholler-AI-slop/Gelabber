@@ -41,7 +41,7 @@ test "the first connection fills the cache" {
     assert c.session == .In
     assert c.link.phase == .Live
     assert c.person(p.other) == "Mira"
-    assert c.members.lookup(p.server) == .Some([p.me, p.other])
+    assert c.members_of(p.server) == [p.me, p.other]
     assert c.news == [.Started]
 }
 
@@ -143,4 +143,29 @@ test "tape: on any bad line nothing is lost, doubled or out of order" (_seed: u6
     assert c.link.asked.is_empty()
     assert f.messages.len() == sent
     assert texts(c, p.room) == stored(f)
+}
+
+test "the client decides with what the server told it, and follows every change of roles" {
+    let f = Fake.new(begin().now_ms)
+    let p = place(mut f)
+    f.me = .Some(p.other)
+    let c = app.base.Core.new(begin())
+    c.link.open(f.now_ms, mut c.fx)
+    f.settle(mut c)
+    let write = rights.Action.Write(rights.Letter {})
+    assert c.may(p.room, write) && !c.may(p.room, .Pin) && !c.can(p.server, .Manage)
+    let id = model.Id<model.Role> { n: 7 }
+    let role = model.Role { id, server: p.server, name: "Team", flags: model.Flags.of([.ManageServer, .PinMessages]) }
+    let base = model.Flags.usual().minus(model.Flags.of([.SendMessages]))
+    f.tell(.Server(.Board(model.Board { server: p.server, base, roles: [role] })))
+    f.settle(mut c)
+    assert c.why_not(p.room, write) == .Some(.Denied(.Lacks(.SendMessages)))
+    f.tell(.Server(.Member { server: p.server, member: model.Member { user: p.other, joined_ms: 0, roles: [id], name: .Some("Mimi") } }))
+    f.settle(mut c)
+    assert c.may(p.room, .Pin) && c.can(p.server, .Manage)
+    c.server = .Some(p.server)
+    assert c.person(p.other) == "Mimi"
+    f.tell(.Server(.Holds { server: p.server, holds: [model.Hold { user: p.other, timeout_until_ms: f.now_ms + 1 }] }))
+    f.settle(mut c)
+    assert c.why_not(p.room, .React) == .Some(.Denied(.TimedOut { until_ms: f.now_ms + 1 }))
 }

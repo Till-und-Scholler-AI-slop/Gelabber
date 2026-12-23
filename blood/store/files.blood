@@ -10,7 +10,7 @@ priv const DROPPED: i64 = 2
 
 /// `room` is where the file can be seen; without one only its owner sees it.
 @derive(Eq, Show)
-pub struct Held { file: model.File, owner: model.Id<model.User>, room: Option<model.Id<model.Room>> }
+pub struct Held { file: model.File, owner: model.Id<model.User>, room: Option<model.Id<model.Room>>, message: Option<model.Id<model.Message>> }
 
 @derive(sql.Row)
 priv struct FileRow { id: model.Id<model.File>, name: str, mime: str, size: i64, width: i64, height: i64, owner: model.Id<model.User>, room: Option<model.Id<model.Room>>, message: Option<model.Id<model.Message>> }
@@ -26,7 +26,7 @@ pub fn add_file(f: model.File, owner: model.Id<model.User>, now_ms: i64) needs {
 pub fn find_file(id: model.Id<model.File>) -> Option<Held> needs { sql.Db } fails { sql.Error } {
     let got = sql"SELECT id, name, mime, size, width, height, owner, room, message FROM files WHERE id = $id AND state <> $DROPPED".query_opt<FileRow>()?
     let .Some(r) = got else { return .None }
-    .Some(Held { file: file_of(r), owner: r.owner, room: r.room })
+    .Some(Held { file: file_of(r), owner: r.owner, room: r.room, message: r.message })
 }
 
 /// Makes files a part of a message, in the order given. Only its owner can send a file, and only once.
