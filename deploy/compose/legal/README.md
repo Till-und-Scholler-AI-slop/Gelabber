@@ -72,6 +72,13 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   browser tab this is off until the person turns it on; the switch is under
   Settings › Privacy, and turning it off deletes everything at once. The
   server stores nothing for this, and the data export does not change.
+- **What is shared to the installed web app:** when a person shares a text,
+  a link or files from another app to Gelabber, these wait in the browser's
+  storage (IndexedDB) on their own device until the person has picked a
+  conversation. The app deletes them then, when the person cancels, signs
+  out or changes the account, and after ten minutes; if the app is closed by
+  then, when it next opens. The server gets them only when the person sends
+  the message.
 - **Nicknames for friends:** a person can store a name of their own for a
   friend. Only they see it; the friend is not told. The server stores it
   until the person removes it, also after the friendship ends, and deletes

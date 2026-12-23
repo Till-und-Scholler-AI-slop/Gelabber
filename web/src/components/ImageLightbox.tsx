@@ -21,11 +21,18 @@ import {
   DownloadIcon,
   ExternalIcon,
   LinkIcon,
+  ShareIcon,
 } from "./Icons.tsx";
-import { hasTabs, imageActions, type Copied } from "./imageActions.ts";
+import {
+  hasTabs,
+  imageActions,
+  type Copied,
+  type Share,
+} from "./imageActions.ts";
 import { formatFull, formatWhen } from "./messageTime.ts";
 import { personName } from "./personName.ts";
 import { ERROR_MS, INFO_MS } from "./toasts.ts";
+import { useSharing } from "./useSharing.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 
 export type LightboxImage = {
@@ -110,7 +117,7 @@ export function ImageLightbox({
   const [gesturing, setGesturing] = useState(false);
   // The stage's size, for the box a picture of known size fills.
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>();
-  // What copying came to, for as long as a toast: those are under the
+  // What copying or sharing came to, for as long as a toast: those are under the
   // viewer, where nobody sees or hears them.
   const [copied, setCopied] = useState<Copied | null>(null);
   useEffect(() => {
@@ -629,6 +636,13 @@ export function ImageLightbox({
               filename={current.filename}
             />
           ) : null}
+          {current.download && actions.share ? (
+            <BarShare
+              key={`share-${current.id}`}
+              share={actions.share}
+              onSaid={setCopied}
+            />
+          ) : null}
         </div>
         <button
           ref={closeButton}
@@ -658,6 +672,37 @@ function BarButton({
   return (
     <button type="button" aria-label={label} title={label} onClick={onClick}>
       {children}
+    </button>
+  );
+}
+
+/** "Teilen…" as a button of the bar; what is to be read goes to `onSaid`. */
+function BarShare({
+  share,
+  onSaid,
+}: {
+  share: Share;
+  onSaid: (said: Copied) => void;
+}) {
+  const t = useT(chat);
+  // The first one, which keeps the file it loaded for a second tap.
+  const [kept] = useState(() => share);
+  const { state, run } = useSharing(kept, (ended) => {
+    if (ended === "again")
+      onSaid({ text: t("image.shareAgain"), failed: false });
+    if (ended === "failed")
+      onSaid({ text: t("image.shareFailed"), failed: true });
+  });
+  const label = t(state === "loading" ? "image.shareLoading" : "image.share");
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-disabled={state === "loading" || undefined}
+      onClick={() => void run()}
+    >
+      <ShareIcon size={18} />
     </button>
   );
 }

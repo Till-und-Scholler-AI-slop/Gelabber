@@ -2,31 +2,20 @@
 // writes in, with a comment that follows the message as one of its own.
 
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { fieldMessage } from "../auth/rules.ts";
-import { takeStamp, useUserId } from "../auth/scope.ts";
-import { useDms } from "../dms/queries.ts";
+import { takeStamp } from "../auth/scope.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import {
   deliver,
-  forwardConversations,
   MAX_FORWARD_TARGETS,
   newDelivery,
   type Conversation,
   type Delivery,
 } from "../messages/forward.ts";
-import { useReadState } from "../messages/readState.ts";
 import { normaliseContent, validateContent } from "../messages/rules.ts";
-import { useServerDetails, useServers } from "../servers/queries.ts";
 import { copyLink } from "./copyLink.ts";
 import {
   closeForward,
@@ -40,6 +29,7 @@ import { EntryIcon } from "./QuickSwitcher.tsx";
 import { rankEntries } from "./quickSwitch.ts";
 import { SubmitButton } from "./SubmitButton.tsx";
 import { notify, notifyError } from "./toasts.ts";
+import { useWritableConversations } from "./useWritableConversations.ts";
 import { Button } from "./ui/Button.tsx";
 import { fieldDescription } from "./ui/fieldDescription.ts";
 import { FormField } from "./ui/FormField.tsx";
@@ -87,7 +77,7 @@ function ForwardForm({
   const t = useT(chat);
   const client = useQueryClient();
   const commentId = useId();
-  const conversations = useConversations(target);
+  const conversations = useWritableConversations(target);
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<Chosen[]>([]);
   const [comment, setComment] = useState("");
@@ -243,30 +233,5 @@ function ForwardForm({
         </SubmitButton>
       </div>
     </form>
-  );
-}
-
-/** Where the message can go, the conversation with the newest message
- * first. */
-function useConversations({ files, textOnly }: ForwardTarget): Conversation[] {
-  const userId = useUserId();
-  const { data: servers } = useServers();
-  const details = useServerDetails((servers ?? []).map((server) => server.id));
-  const { data: dms } = useDms();
-  const { data: read } = useReadState();
-  return useMemo(
-    () =>
-      forwardConversations({
-        servers: servers ?? [],
-        details,
-        dms: dms ?? [],
-        latest: new Map(
-          read?.map((row) => [row.channel_id, row.latest_order ?? -1]),
-        ),
-        userId,
-        files,
-        textOnly,
-      }),
-    [servers, details, dms, read, userId, files, textOnly],
   );
 }

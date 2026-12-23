@@ -9,6 +9,7 @@
 // nothing is kept and nobody is told.
 
 import type { Conversation } from "../dms/types.ts";
+import { answer, deviceDatabase } from "../lib/database.ts";
 import type { Message } from "../messages/types.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 
@@ -17,10 +18,10 @@ export const SAVED_MESSAGES_MAX = 50;
 /** An account not used on this device for this long is deleted from it. */
 export const SAVED_FOR_MS = 30 * 24 * 60 * 60 * 1000;
 
-const NAME = "gelabber-saved";
-/** Raise it when what is stored changes shape: another version's data is
- * deleted, never converted. */
-const VERSION = 1;
+const inStore = deviceDatabase("gelabber-saved", 1, {
+  accounts: { keyPath: "id" },
+  records: undefined,
+});
 
 /** The newest messages of a conversation, oldest first. */
 export type SavedMessages = { messages: Message[]; has_more: boolean };
@@ -175,79 +176,3 @@ export async function saveAccount(
 }
 
 const ofAccount = (userId: string) => IDBKeyRange.bound([userId], [userId, []]);
-
-type Stores = { accounts: IDBObjectStore; records: IDBObjectStore };
-
-/** Runs `work` in one transaction: all of it is stored, or nothing. `null`
- * where the database does not work. */
-async function inStore<T>(
-  work: (stores: Stores) => T | Promise<T>,
-): Promise<T | null> {
-  try {
-    const transaction = (await database()).transaction(
-      ["accounts", "records"],
-      "readwrite",
-    );
-    const stored = new Promise<void>((resolve, reject) => {
-      transaction.oncomplete = () => resolve();
-      transaction.onabort = () => reject(transaction.error);
-    });
-    const [result] = await Promise.all([
-      work({
-        accounts: transaction.objectStore("accounts"),
-        records: transaction.objectStore("records"),
-      }),
-      stored,
-    ]);
-    return result;
-  } catch {
-    return null;
-  }
-}
-
-function answer<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-let connection: Promise<IDBDatabase> | null = null;
-
-function database(): Promise<IDBDatabase> {
-  connection ??= connect().catch((error: unknown) => {
-    connection = null;
-    throw error;
-  });
-  return connection;
-}
-
-async function connect(): Promise<IDBDatabase> {
-  const db = await open().catch(async (error: unknown) => {
-    // A newer version of the app was here.
-    if (!(error instanceof DOMException && error.name === "VersionError"))
-      throw error;
-    await answer(indexedDB.deleteDatabase(NAME));
-    return open();
-  });
-  const gone = () => {
-    connection = null;
-  };
-  db.onversionchange = () => {
-    db.close();
-    gone();
-  };
-  db.onclose = gone;
-  return db;
-}
-
-function open(): Promise<IDBDatabase> {
-  const request = indexedDB.open(NAME, VERSION);
-  request.onupgradeneeded = () => {
-    const db = request.result;
-    for (const name of [...db.objectStoreNames]) db.deleteObjectStore(name);
-    db.createObjectStore("accounts", { keyPath: "id" });
-    db.createObjectStore("records");
-  };
-  return answer(request);
-}

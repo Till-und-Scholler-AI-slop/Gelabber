@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useId, type ReactNode, type RefObject } from "react";
 
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -37,6 +30,7 @@ import type { Copied, ImageActions, Share } from "./imageActions.ts";
 import { moveFocus } from "./menuKeys.ts";
 import { notify, notifyError } from "./toasts.ts";
 import { Popover } from "./ui/Popover.tsx";
+import { useSharing } from "./useSharing.ts";
 
 /** The quick row of the sheet, in this order. */
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"] as const;
@@ -89,23 +83,12 @@ const toast = ({ text, failed }: Copied) =>
  * and that the browser wants another tap. Closing it calls the sharing off. */
 function ShareEntry({ share, onDone }: { share: Share; onDone: () => void }) {
   const t = useT(chat);
-  const [state, setState] = useState<"ready" | "loading" | "again">("ready");
-  const sharing = useRef<AbortController | null>(null);
-  useEffect(() => {
-    const running = sharing;
-    return () => running.current?.abort();
-  }, []);
-  const run = async () => {
-    if (state === "loading") return;
-    const { signal } = (sharing.current = new AbortController());
-    setState("loading");
-    const shared = await share(signal);
-    if (signal.aborted) return;
-    if (shared === "again") return setState("again");
+  const { state, run } = useSharing(share, (ended) => {
+    if (ended === "again") return;
     onDone();
-    if (shared === "failed")
+    if (ended === "failed")
       notifyError(new Error(translate(chat, "image.shareFailed")));
-  };
+  });
   const label = {
     ready: "image.share",
     loading: "image.shareLoading",

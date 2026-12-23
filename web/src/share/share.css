@@ -1,0 +1,39 @@
+.share-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-3);
+}
+/* What was shared stays in view above the list. */
+.share-picker .shell-picker-list {
+  max-height: min(300px, calc(var(--lr-100dvh) * 0.4));
+}
+.share-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+/* No scrolling of their own: the dialog would open with the focus on them. */
+.share-files,
+.share-refused {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.share-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--lr-space-3);
+}
+.share-files li {
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+}
+.share-files span {
+  color: var(--lr-text);
+}

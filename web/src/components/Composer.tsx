@@ -42,6 +42,7 @@ import {
 import { massMentionReach, type Reach } from "../messages/massMention.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
+import { fitFiles } from "../messages/attachmentFit.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
 import { fileNameOf } from "../messages/fileName.ts";
 import { moveMarks, shrinkPicture } from "../messages/pictures.ts";
@@ -55,7 +56,6 @@ import {
 import {
   CONTENT_MAX,
   formatSize,
-  validateAttachment,
   validateAttachmentSet,
   validateContent,
 } from "../messages/rules.ts";
@@ -116,6 +116,7 @@ import { useFileNote } from "./useFileNote.ts";
 import type { TextCommands } from "./useTextCommands.ts";
 import { usePresenceStore } from "../ws/live.ts";
 import { useScheduling } from "../scheduled/schedule.ts";
+import { holdLongText, takeShare, useLanding } from "../share/landing.ts";
 import { ScheduleSend } from "../scheduled/ScheduleSend.tsx";
 import { TimeDialog as ScheduleDialog } from "../scheduled/TimeDialog.tsx";
 import { SchedulingProgress } from "../scheduled/SchedulingProgress.tsx";
@@ -320,7 +321,18 @@ export function Composer({
     channelId: string;
     text: string;
   } | null>(null);
-  const longPaste = pasted?.channelId === channelId ? pasted.text : null;
+  // A shared text over the limit (GEL-348) waits the same way, but only the
+  // answer ends its wait.
+  const longShare = useLanding(({ long }) =>
+    long?.channelId === channelId && long.userId === author?.id
+      ? long.text
+      : null,
+  );
+  const longPaste = pasted?.channelId === channelId ? pasted.text : longShare;
+  const settleLongPaste = () => {
+    if (pasted?.channelId === channelId) setPasted(null);
+    else holdLongText(null);
+  };
   // The message that waits for "Senden" or "Planen" in the question whether
   // it should notify so many people; the next edit drops it.
   const [asked, setAsked] = useState<{
@@ -407,10 +419,9 @@ export function Composer({
   // Only a message can wait, not what a command does.
   const unschedulable = disabled || plan.kind !== "send";
 
-  /** Add files to the composer's files: empty and invalid ones are left
-   *  out, and so is whatever would go over the message's limits. One note
-   *  names every file left out, and the `folders` a drop brought along.
-   *  Returns the files the draft holds now. */
+  /** Add files to the composer's files, as far as they fit. One note names
+   *  every file left out, and the `folders` a drop brought along. Returns
+   *  the files the draft holds now. */
   const addFiles = (next: File[], folders = 0): File[] => {
     fileNote.close();
     // As the draft is now: pictures made smaller first come later.
@@ -420,39 +431,8 @@ export function Composer({
         fileNote.show(t("composer.filesWithGif"));
       return files;
     }
-    let kept = [...files];
-    const notes: string[] = folders > 0 ? [t("composer.folder")] : [];
-    const over = new Map<string, string[]>();
-    for (const candidate of next) {
-      const name = fileNameOf(candidate);
-      // Before any upload: the server would refuse it as a missing size.
-      if (candidate.size === 0) {
-        notes.push(t("composer.empty", { name }));
-        continue;
-      }
-      const invalid = validateAttachment(
-        { name, size: candidate.size },
-        limits,
-      );
-      if (invalid) {
-        notes.push(
-          `${name}: ${fieldMessage(invalid.field, invalid.code, limits)}`,
-        );
-        continue;
-      }
-      // A smaller file further on may still fit under the size limit.
-      const limit = validateAttachmentSet([...kept, candidate], limits);
-      if (limit) {
-        const reason = fieldMessage(limit.field, limit.code, limits);
-        over.set(reason, [...(over.get(reason) ?? []), name]);
-        continue;
-      }
-      kept = [...kept, candidate];
-    }
-    for (const [reason, names] of over)
-      notes.push(
-        t("composer.notAttached", { names: names.join(", "), reason }),
-      );
+    const { kept, notes } = fitFiles(files, next, limits);
+    if (folders > 0) notes.unshift(t("composer.folder"));
     if (notes.length > 0) fileNote.show(notes.join(" "));
     setFiles(kept);
     return kept;
@@ -791,15 +771,43 @@ export function Composer({
 
   const pasteToFile = () => {
     if (longPaste === null) return;
-    addFiles([textFile(longPaste)]);
-    // A file has no room beside a GIF: the offer stays.
-    if (attachedGif) return;
-    setPasted(null);
+    const file = textFile(longPaste);
+    // Without room for it, as beside a GIF, the offer stays.
+    if (!addFiles([file]).includes(file)) return;
+    settleLongPaste();
     composerInput.current?.focus();
   };
   const insertPaste = () => {
-    if (longPaste !== null) insertText(longPaste);
+    if (longPaste === null) return;
+    insertText(longPaste);
+    settleLongPaste();
   };
+
+  // What another app shared for this conversation (GEL-348) goes behind the
+  // draft. Nothing is sent.
+  const given = useLanding((state) => state.given);
+  const landShare = useEffectEvent(() => {
+    const share = author && takeShare(author.id, channelId);
+    if (!share) return;
+    if (canSendFiles) {
+      if (share.files.length > 0) addFiles(share.files);
+    } else if (share.files.length > 0)
+      fileNote.show(
+        t("composer.notAttached", {
+          names: share.files.map(fileNameOf).join(", "),
+          reason: t("composer.noFilesHere"),
+        }),
+      );
+    if (!share.text) return;
+    const behind = draft.trim() ? `\n${share.text}` : literalDraft(share.text);
+    const tooLong = pasteTooLong(draft, draft.length, draft.length, behind);
+    if (tooLong && canSendFiles && !attachedGif)
+      holdLongText({ userId: author.id, channelId, text: share.text });
+    else setDraft(draft.trim() ? draft + behind : behind);
+  });
+  useEffect(() => {
+    if (given && canSend) landShare();
+  }, [given, canSend]);
 
   const formatting = useFormatting(composerInput);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -967,7 +975,9 @@ export function Composer({
               <FileIcon size={14} />
               <p role="status">
                 {offer === "paste"
-                  ? t("composer.pasteTooLong")
+                  ? longPaste === longShare
+                    ? t("composer.shareTooLong")
+                    : t("composer.pasteTooLong")
                   : t("composer.draftTooLong")}
               </p>
               <div className="lr-composer-offer-actions">

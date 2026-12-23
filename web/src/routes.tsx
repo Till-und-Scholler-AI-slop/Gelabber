@@ -72,6 +72,7 @@ import { validateConversationSearch } from "./messages/appLinks.ts";
 import { requestMessageJump } from "./messages/messageJump.ts";
 import { queryClient } from "./queryClient.ts";
 import { placeFromPath, useLastPlace } from "./servers/lastPlace.ts";
+import { SharePage } from "./share/SharePage.tsx";
 import {
   conversationFromPath,
   useRecentPlaces,
@@ -610,6 +611,18 @@ const ownRequestsRoute = createRoute({
   component: OwnRequestsPage,
 });
 
+/** What another app shared to the installed app; the service worker leads
+ * here (public/sw.js). */
+const shareRoute = createRoute({
+  getParentRoute: () => workspaceLayout,
+  path: "/share",
+  validateSearch: ({ failed }: Record<string, unknown>): { failed?: true } =>
+    failed === true ? { failed } : {},
+  component: function ShareRoute() {
+    return <SharePage {...shareRoute.useSearch()} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   profileRoute,
   approveDeviceRoute,
@@ -645,6 +658,7 @@ const routeTree = rootRoute.addChildren([
     oldOperatorPageRoute,
     discoverRoute,
     ownRequestsRoute,
+    shareRoute,
   ]),
 ]);
 
