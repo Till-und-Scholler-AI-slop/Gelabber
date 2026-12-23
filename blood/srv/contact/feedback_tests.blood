@@ -1,0 +1,206 @@
+namespace srv.contact
+
+bundle Test = { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random }
+
+/// Till is the operator. There is mail, and visitors see the public pages.
+priv fn stage() -> srv.live.Stage needs { Test } fails { sql.Error, store.Mismatch } {
+    let s = srv.live.Stage.open([srv.accounts.tables(), tables()])?
+    s.world.settings.operators = ["till@example.org"]
+    s.world.settings.mail = .Some(.Folder { path: "/mail" })
+    s.world.set(.PublicPages, "yes")?
+    for (who, email, language) in [(s.till.user, "till@example.org", "de"), (s.rafi.user, "rafi@example.org", "en")] {
+        let _ = sql"INSERT INTO accounts(user, email, password, language) VALUES($who, $email, '', $language)".exec()?
+    }
+    s
+}
+
+priv fn does(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Feedback.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    s.world.act<model.Reply>(.None) { mut w => handle_feedback(mut w, who, cmd.clone())? }?
+}
+
+/// Whether the server turns it down.
+priv fn refuses(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Feedback.Command) -> bool needs { sql.Db, std.sys.Clock } {
+    let got: Option<model.Reply> = try does(mut s, who, cmd)
+    got is .None
+}
+
+priv fn works(mut s: srv.live.Stage, cmd: model.Feedback.Work) -> model.Operator.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    s.world.act<model.Operator.Reply>(.None) { mut w => work(mut w, "till@example.org", cmd.clone())? }?
+}
+
+priv fn refuses_work(mut s: srv.live.Stage, cmd: model.Feedback.Work) -> bool needs { sql.Db, std.sys.Clock } {
+    let got: Option<model.Operator.Reply> = try works(mut s, cmd)
+    got is .None
+}
+
+priv fn send(mut s: srv.live.Stage, who: srv.live.Actor, key: str, text: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = does(mut s, who, .Send { key: key.clone(), kind: .Idea, text: text.clone(), about: model.Feedback.About { program: "web", page: "/servers/1?q=secret" } })?
+}
+
+/// The entries that wait, or those that are done.
+priv fn listed(mut s: srv.live.Stage, done: bool) -> Vec<model.Feedback> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Feedback(page) = works(mut s, .List { done })? else { return [] }
+    page.entries.clone()
+}
+
+@derive(sql.Row)
+priv struct Mail { address: str, user: Option<model.Id<model.User>>, title_en: str, body_en: str, body_de: str }
+
+/// The mails that wait to be sent, oldest first. They go, so that each is seen once.
+priv fn mails() -> Vec<Mail> needs { sql.Db } fails { sql.Error } {
+    let all = sql"SELECT address, user, title_en, body_en, body_de FROM mails ORDER BY id".query_as<Mail>()?
+    for id in store.ids<Mail>(sql"SELECT id FROM mails")? { let _ = sql"DELETE FROM mails WHERE id = $id".exec()? }
+    all
+}
+
+test "a person tells the operators something, once for each key and five times an hour" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
+        send(mut s, rafi, "1", " More colours ")?
+        send(mut s, rafi, "1", " More colours ")?
+        let all = listed(mut s, false)?
+        assert all.len() == 1 && all[0].text == "More colours" && all[0].kind == .Idea
+        // What the address asked for may be a secret.
+        assert all[0].inside is .Some(i) && i.email == "rafi@example.org" && i.about.page == "/servers/1" && i.author is .Some(u) && u.username == "rafi"
+        for n in 2..6 { send(mut s, rafi, "$n", "a")? }
+        assert refuses(mut s, rafi, .Send { key: "6", kind: .Idea, text: "a", about: model.Feedback.About {} })
+        for wrong in ["", " \n", "x".repeat(4001)] { assert refuses(mut s, eva, .Send { key: "wrong", kind: .Idea, text: wrong.clone(), about: model.Feedback.About {} }) }
+        s.world.settings.operators = []
+        assert start(s.world, rafi)?.feedback is .None && refuses(mut s, rafi, .Mine {})
+    }
+}
+
+test "OPS-059 operators get a mail about feedback and replies, with the first lines and at most thirty an hour" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        send(mut s, rafi, "1", "one\ntwo\nthree\nfour")?
+        let got = mails()?
+        let id = listed(mut s, false)?[0].id
+        assert got.len() == 1 && got[0].user == .Some(s.till.user) && got[0].body_en.contains("> three …") && !got[0].body_en.contains("four")
+        assert got[0].body_en.contains("From: rafi (rafi@example.org)") && got[0].body_en.contains("/operator/feedback?entry=${id.n}")
+        let _ = does(mut s, rafi, .Answer { id, text: "y".repeat(400) })?
+        let got = mails()?
+        assert got.len() == 1 && got[0].title_en.starts_with("New reply") && got[0].body_en.contains("> ${"y".repeat(300)} …\n")
+        for _ in 0..29 { let _ = does(mut s, rafi, .Answer { id, text: "more" })? }
+        assert mails()?.len() == 28
+    }
+}
+
+test "a person sees the answers, is told once by mail, and opens a finished entry by writing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
+        send(mut s, rafi, "1", "first")?
+        std.sys.Clock.Test.advance(std.time.nanos(5_000_000))
+        send(mut s, rafi, "2", "second")?
+        let id = listed(mut s, false)?[1].id
+        let _ = mails()?
+        let _ = s.heard(rafi)?
+        std.sys.Clock.Test.advance(std.time.nanos(5_000_000))
+        let _ = works(mut s, .Answer { id, text: "Good idea" })?
+        let _ = works(mut s, .Answer { id, text: "Done." })?
+        // OPS-052: one mail until they have read it, and the answer is not in it.
+        let got = mails()?
+        assert got.len() == 1 && got[0].user == .Some(rafi.user) && !got[0].body_en.contains("Good idea")
+        assert s.heard(rafi)? == [model.Event.Contact(.Feedback { unread: 1 }), .Contact(.Feedback { unread: 1 })]
+        let .Contact(.Feedback(page)) = does(mut s, rafi, .Mine {})? else { assert false }
+        assert page.all == 2 && page.entries[0].id == id && page.entries[0].fresh && page.entries[0].answers.len() == 2 && page.entries[0].inside is .None
+        // Who answered is for the operators alone.
+        assert page.entries[0].answers[0].operator && page.entries[0].answers[0].by.is_empty()
+        let _ = does(mut s, rafi, .Seen { id })?
+        assert start(s.world, rafi)?.feedback == .Some(0)
+        let _ = works(mut s, .Finish { id, done: true })?
+        assert listed(mut s, true)?.len() == 1
+        let _ = does(mut s, rafi, .Answer { id, text: "One more thing" })?
+        assert listed(mut s, true)?.is_empty() && listed(mut s, false)?.len() == 2
+        for cmd in [model.Feedback.Command.Seen { id }, .Answer { id, text: "me too" }] { assert refuses(mut s, eva, cmd) }
+    }
+}
+
+test "an operator finishes, opens and deletes an entry, and every operator sees how much waits" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        send(mut s, rafi, "1", "first")?
+        assert s.heard(till)? == [model.Event.Operator(.Feedback(1))]
+        let id = listed(mut s, false)?[0].id
+        let _ = works(mut s, .Finish { id, done: true })?
+        assert listed(mut s, false)?.is_empty() && s.heard(till)? == [model.Event.Operator(.Feedback(0))]
+        let _ = works(mut s, .Finish { id, done: false })?
+        let _ = works(mut s, .Delete { id })?
+        assert listed(mut s, false)?.is_empty() && listed(mut s, true)?.is_empty() && refuses_work(mut s, .Open { id })
+    }
+}
+
+priv fn form(mut s: srv.live.Stage, from: str, body: str) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let r = srv.live.Request { method: .Post, path: FORM, body: body.clone(), from: from.clone() }
+    let got = s.world.act<Option<srv.live.Response>>(.None) { mut w => request(mut w, r)? }?
+    if got is .Some(.Page(p)) { p.location.clone() } else { "" }
+}
+
+priv fn open(mut s: srv.live.Stage, token: str) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let r = srv.live.Request { method: .Get, path: CONFIRM, query: "token=$token" }
+    let got = s.world.act<Option<srv.live.Response>>(.None) { mut w => request(mut w, r)? }?
+    if got is .Some(.Page(p)) { p.location.clone() } else { "" }
+}
+
+priv fn token_in(m: Mail) -> str { m.body_en.split("token=")[1].split("\n")[0].clone() }
+
+test "OPS-053 a visitor's feedback counts once the link in the mail was opened within a day" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        assert form(mut s, "203.0.113.1", "lang=en&kind=praise&email=Bert%40Example.org&text=Nice+%26+fast&website=")? == "/en/feedback/sent"
+        let got = mails()?
+        assert got.len() == 1 && got[0].address == "bert@example.org" && !got[0].body_en.contains("Nice") && listed(mut s, false)?.is_empty()
+        assert open(mut s, "wrong")? == "/de/feedback/abgelaufen"
+        for _ in 0..2 { assert open(mut s, token_in(got[0]))? == "/en/feedback/thanks" }
+        let all = listed(mut s, false)?
+        assert all.len() == 1 && all[0].text == "Nice & fast" && all[0].kind == .Praise && all[0].inside is .Some(i) && i.visitor && i.email == "bert@example.org"
+        assert mails()?.len() == 1
+        let _ = form(mut s, "203.0.113.1", "lang=de&kind=idea&email=a%40example.org&text=b")?
+        let late = token_in(mails()?[0])
+        std.sys.Clock.Test.advance(std.time.nanos(86_400_000_000_000))
+        assert open(mut s, late)? == "/de/feedback/abgelaufen"
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert sql"SELECT COUNT(*) FROM feedback".scalar<i64>()? == 1
+        s.world.settings.mail = .None
+        let refused: Option<str> = try form(mut s, "203.0.113.1", "text=a&email=b%40example.org")
+        assert refused is .None
+    }
+}
+
+test "OPS-054 the form takes five an hour from one network and twenty from all, and does not say what it drops" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        // A program fills in the field that people do not see.
+        assert form(mut s, "203.0.113.1", "text=a&email=b%40example.org&website=x")? == "/de/feedback/gesendet" && mails()?.is_empty()
+        for body in ["text=&email=b%40example.org", "text=a&email=nobody"] { assert form(mut s, "203.0.113.1", body)? == "/de/feedback/fehler" }
+        for n in 0..5 { assert form(mut s, "203.0.113.1", "text=a&email=b$n%40example.org")? == "/de/feedback/gesendet" }
+        assert form(mut s, "203.0.113.1", "text=a&email=c%40example.org")? == "/de/feedback/fehler" && mails()?.len() == 5
+        for n in 0..30 { assert form(mut s, "198.51.${n}.1", "text=a&email=d$n%40example.org")? == "/de/feedback/gesendet" }
+        assert mails()?.len() == 15
+    }
+}
+
+test "the answer to a visitor goes by mail, and its state is there to see" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let _ = form(mut s, "203.0.113.1", "lang=en&kind=problem&email=bert%40example.org&text=It+breaks")?
+        let _ = open(mut s, token_in(mails()?[0]))?
+        let _ = mails()?
+        let id = listed(mut s, false)?[0].id
+        let .Entry(e) = works(mut s, .Answer { id, text: "Fixed\nnow" })? else { assert false }
+        assert e.answers[0].mail == .Some(.Pending) && e.answers[0].by == "till@example.org"
+        let link = sql"SELECT link FROM mails".scalar<i64>()?
+        let got = mails()?
+        assert got[0].address == "bert@example.org" && got[0].body_en.contains("> Fixed\n> now")
+        for (ok, state) in [(true, model.Feedback.Mail.Sent), (false, .Sent)] {
+            arrived(link, ok)?
+            assert works(mut s, .Open { id })? is .Entry(now) && now.answers[0].mail == .Some(state)
+        }
+        s.world.settings.mail = .None
+        assert refuses_work(mut s, .Answer { id, text: "x" })
+    }
+}

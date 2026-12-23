@@ -1,0 +1,61 @@
+namespace gelabber
+
+priv const HOUR_NS: u64 = 3_600_000_000_000
+
+/// Lets the server work until there is nothing left to copy.
+priv fn all_of(mut d: Desk) needs { sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Stdio } { while work(mut d) {} }
+
+priv fn databases() -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.list("/backups")?.filter({ f => f.name.ends_with(".db") }).len() }
+
+test "OPS-169 the server backs itself up once a day, makes up for a missed one, and keeps as many as it should" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Null, sql.sqlite.Open("/data/gelabber.db", trusted: true), store.Single } {
+        std.sys.Fs.make_dir_all("/data/files")?
+        std.sys.write_text("/data/files/1", "one")?
+        store.prepare()?
+        let s = from(["GELABBER_DATA=/data", "GELABBER_BACKUPS=/backups", "GELABBER_BACKUPS_KEEP=2"])?
+        let d = new_desk(s)?
+        defer close_desk(move d)
+        std.sys.Clock.Test.advance(std.time.nanos(1_798_032_000_000_000_000))
+        all_of(mut d)
+        assert databases()? == 1 && std.sys.Fs.read_text("/backups/files/1")? == "one" && d.news == ["ok: /backups"]
+        std.sys.Clock.Test.advance(std.time.nanos(23 * HOUR_NS))
+        all_of(mut d)
+        assert databases()? == 1
+        for _ in 0..3 {
+            std.sys.Clock.Test.advance(std.time.nanos(24 * HOUR_NS))
+            all_of(mut d)
+        }
+        assert databases()? == 2 && d.news.len() == 4
+        // After a restart the day of the last backup still counts.
+        let again = new_desk(s)?
+        defer close_desk(move again)
+        assert again.due_ms == d.due_ms
+    }
+}
+
+test "OPS-171 a failed backup is told and tried again an hour later, and the old ones stay" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Null, sql.sqlite.Open("/data/gelabber.db", trusted: true), store.Single, srv.live.Dice } {
+        std.sys.Fs.make_dir_all("/data/files")?
+        store.prepare()?
+        store.bring_up([store.tables(), srv.live.setup_tables(), srv.live.tables()])?
+        let w = srv.live.World.open(srv.live.Settings {})?
+        // A file stands where the folder should be.
+        std.sys.write_text("/backups", "x")?
+        let d = new_desk(from(["GELABBER_DATA=/data"])?)?
+        defer close_desk(move d)
+        d.daily = .Some(Daily { folder: "/backups", keep: 2 })
+        std.sys.Clock.Test.advance(std.time.nanos(1_798_032_000_000_000_000))
+        all_of(mut d)
+        report(mut d, mut w)
+        assert w.backup_broke_ms is .Some(_) && w.meters.of("gelabber_backups_total{ok=\"no\"}") == 1
+        std.sys.Fs.remove("/backups")?
+        std.sys.Clock.Test.advance(std.time.nanos(HOUR_NS / 2))
+        all_of(mut d)
+        assert !std.sys.Fs.exists("/backups")?
+        std.sys.Clock.Test.advance(std.time.nanos(HOUR_NS))
+        all_of(mut d)
+        report(mut d, mut w)
+        assert databases()? == 1 && w.backup_broke_ms is .None
+        assert w.take_notes().any({ line => line.contains("\"error\"") && line.contains("failed") })
+    }
+}

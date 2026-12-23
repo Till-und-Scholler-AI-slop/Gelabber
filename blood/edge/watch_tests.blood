@@ -49,7 +49,7 @@ test "OPS-069 OPS-070 the server says that it runs, and whether the database and
     }
 }
 
-test "OPS-073 OPS-074 every request has a line in the log under the number the client got, and no secret in it" {
+test "OPS-073 every request has a line in the log under the number the client got, and no secret in it" {
     provide { Sims } {
         std.sim.Env.seed(1)
         provide { Host, sql.sqlite.Memory } {
@@ -124,6 +124,20 @@ test "OPS-100 OPS-101 OPS-102 answers forbid what the app never needs, and HTTPS
             let w = edge.client.Wire.connect(PORT)?
             defer w.close()
             assert ask(mut e, mut w, "GET", "/health", "", "", [])?.field("Strict-Transport-Security") == ""
+        }
+    }
+}
+
+test "OPS-104 search engines list no invitation and no template" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = with_web(srv.live.Settings { public: "https://chat.example.org", files: "/data/files" })?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            for path in ["/invite/abc", "/template/abc"] { assert ask(mut e, mut w, "GET", path, "", "", [])?.field("X-Robots-Tag") == "noindex" }
+            assert ask(mut e, mut w, "GET", "/", "", "", [])?.field("X-Robots-Tag") == ""
         }
     }
 }

@@ -1,0 +1,178 @@
+namespace app.operator
+
+pub struct State {
+    /// What the open section could not load.
+    wrong: Option<model.Refusal> = .None
+    overview: Option<model.Operator.Overview> = .None
+    /// When `overview` came.
+    seen_ms: i64 = 0
+    notice: Notice = Notice {}
+    config: Config = Config {}
+    work: Work = Work {}
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Again
+    Kind(model.Notice.Kind)
+    Notice { of: Line, text: str }
+    Publish
+    Drop
+    Set { of: model.Setting, text: str }
+    Flip(model.Setting)
+    Done(bool)
+    Filter(Option<model.Feedback.Kind>)
+    Skip(i64)
+    Open(model.Id<model.Feedback>)
+    /// Back to the list.
+    List
+    Reply { text: str }
+    Answer
+    Finish(bool)
+    Delete
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match move m {
+            .Notice { of, .. } => .Notice { of, text: text.clone() }
+            .Set { of, .. } => .Set { of, text: text.clone() }
+            .Reply { .. } => .Reply { text: text.clone() }
+            other => other
+        }
+    }
+}
+
+/// The section of the operator area that is open, and its entry. Empty elsewhere.
+fn at(c: app.base.Core) -> (str, i64) {
+    let .Settings { of: .Operator, section } = c.place else { return ("", 0) }
+    let (name, entry) = app.base.part_of(section)
+    (if name.is_empty() { "overview" } else { name }, entry)
+}
+
+fn ask(mut c: app.base.Core, move cmd: model.Operator.Command) { c.ask(.Operator(move cmd)) }
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Again => load(mut s, mut c)
+        .Kind(k) => s.notice.kind = k
+        .Notice { of, text } => s.notice.put(of, text)
+        .Publish => publish(mut s.notice, mut c)
+        .Drop => ask(mut c, .DropNotice)
+        .Set { of, text } => s.config.put(of, text)
+        .Flip(of) => s.config.put(of, if s.config.now(of) == "yes" { "no" } else { "yes" })
+        .Done(done) => {
+            s.work.done = done
+            s.work.skip = 0
+            load(mut s, mut c)
+        }
+        .Filter(kind) => {
+            s.work.kind = kind
+            s.work.skip = 0
+            load(mut s, mut c)
+        }
+        .Skip(skip) => {
+            s.work.skip = skip
+            load(mut s, mut c)
+        }
+        .Open(id) => c.go(.Settings { of: .Operator, section: "feedback-${id.n}" })
+        .List => c.back_to(.Settings { of: .Operator, section: "feedback" })
+        .Reply { text } => {
+            s.work.reply = move text
+            s.work.wrong = .None
+        }
+        .Answer => answer(mut s.work, mut c)
+        .Finish(done) => { if s.work.entry is .Some(e) { ask(mut c, .Feedback(.Finish { id: e.id, done })) } }
+        .Delete => { if s.work.entry is .Some(e) { ask(mut c, .Feedback(.Delete { id: e.id })) } }
+    }
+}
+
+/// Asks for what the open section shows.
+fn load(mut s: State, mut c: app.base.Core) {
+    if c.operator is .None { return }
+    s.wrong = .None
+    let (name, entry) = at(c)
+    match name {
+        "overview" => ask(mut c, .Overview)
+        "config" => ask(mut c, .Settings)
+        "feedback" => {
+            if entry == 0 {
+                ask(mut c, .Feedback(.List { done: s.work.done, kind: s.work.kind, skip: s.work.skip }))
+                return
+            }
+            let id = model.Id<model.Feedback> { n: entry }
+            if s.work.entry is .Some(e) && e.id != id { s.work.leave() }
+            ask(mut c, .Feedback(.Open { id }))
+        }
+        _ => {}
+    }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started | .Went => load(mut s, mut c)
+        .Event(.Operator(.Feedback(_))) => { if at(c).0 == "feedback" { load(mut s, mut c) } }
+        .Store => { if at(c).0 == "config" { s.config.store(mut c) } }
+        .Discard => s.config.forget()
+        .Yes { command: .Operator(cmd), reply } => answered(mut s, cmd, reply, mut c)
+        .No { command: .Operator(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+fn answered(mut s: State, cmd: model.Operator.Command, reply: model.Reply, mut c: app.base.Core) {
+    match cmd {
+        .Overview => {
+            if reply is .Operator(.Overview(o)) { s.overview = .Some(o.clone()) }
+            s.seen_ms = c.now_ms
+        }
+        .Settings | .Set { .. } => {
+            if reply is .Operator(.Settings { values, fixed }) { s.config.fill(values, fixed) }
+            if cmd is .Set { .. } {
+                s.config.forget()
+                c.say(c.t(lang.operator.STORED))
+            }
+        }
+        .PutNotice(_) => {
+            s.notice = Notice {}
+            c.say(c.t(lang.operator.PUBLISHED))
+        }
+        .Feedback(w) => worked(mut s.work, w, reply, mut c)
+        _ => {}
+    }
+}
+
+fn refused(mut s: State, cmd: model.Operator.Command, no: model.Refusal, mut c: app.base.Core) {
+    match cmd {
+        .Overview | .Settings | .Feedback(.List { .. } | .Open { .. }) => s.wrong = .Some(no.clone())
+        .Set { .. } => s.config.refused(no, mut c)
+        .PutNotice(_) => {
+            s.notice.busy = false
+            s.notice.wrong = .Some(no.clone())
+        }
+        .Feedback(.Answer { .. }) => {
+            s.work.busy = false
+            s.work.wrong = .Some(no.clone())
+        }
+        _ => c.fault(lang.refusal(c.language, no))
+    }
+}
+
+pub fn draft(s: State, c: app.base.Core) -> app.base.Draft {
+    if at(c).0 != "config" || s.config.typed.is_empty() { return .None }
+    if s.config.storing { .Storing } else { .Changed }
+}
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if !(of is .Operator) { return [] }
+    let .Some(o) = c.operator else { return [] }
+    let holds: Vec<lang.Text> = []
+    for x in model.SETTINGS { holds.push(lang.setting(x).name.clone()) }
+    [
+        app.base.Section { key: "overview", title: lang.operator.OVERVIEW, icon: "info", group: lang.operator.INSTANCE, rank: 100, holds: [lang.operator.ACCOUNTS, lang.operator.SERVERS, lang.operator.FILES] }
+        app.base.Section { key: "notice", title: lang.operator.NOTICE, icon: "bell", group: lang.operator.INSTANCE, rank: 110 }
+        app.base.Section { key: "config", title: lang.operator.CONFIG, icon: "settings", group: lang.operator.INSTANCE, rank: 120, holds: move holds }
+        app.base.Section { key: "feedback", title: lang.contact.FEEDBACK, icon: "chat", group: lang.operator.PEOPLE, rank: 240, count: o.waiting.feedback }
+    ]
+}

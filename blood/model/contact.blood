@@ -37,6 +37,8 @@ pub struct Contact.Start {
     official: Option<Official> = .None
     /// How many of them this person has not seen.
     unread: i64 = 0
+    /// Entries with an answer that is not read. None: nobody here reads feedback.
+    feedback: Option<i64> = .None
 }
 
 @derive(Eq, Show, std.Json)
@@ -44,10 +46,11 @@ pub enum Contact.Command {
     /// All official messages, oldest first.
     Official
     OfficialSeen
+    Feedback(Feedback.Command)
 }
 
 @derive(Eq, Show, std.Json)
-pub enum Contact.Reply { Official(Vec<Official>) }
+pub enum Contact.Reply { Official(Vec<Official>), Feedback(Feedback.Page) }
 
 @derive(Eq, Show, std.Json)
 pub enum Contact.Event {
@@ -57,6 +60,8 @@ pub enum Contact.Event {
     /// On another device of the same person.
     OfficialSeen
     Reach(str)
+    /// So many entries of this person have an answer they have not read.
+    Feedback { unread: i64 }
 }
 
 pub fn Notice.over(n: Notice, now_ms: i64) -> bool { match n.ends_ms { .Some(end) => end <= now_ms, .None => false } }

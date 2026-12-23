@@ -1,0 +1,51 @@
+/// The mails about feedback and about what operators do to an account or a server. `base` is the address
+/// of the server, `instance` its name.
+namespace lang.mail
+
+pub fn feedback_kind(k: model.Feedback.Kind) -> lang.Text {
+    match k {
+        .Idea => lang.Text { de: "Idee", en: "Idea" }
+        .Problem => lang.Text { de: "Problem", en: "Problem" }
+        .Praise => lang.Text { de: "Lob", en: "Praise" }
+    }
+}
+
+priv fn quote(text: str) -> str {
+    let out: Vec<str> = []
+    for line in text.lines() { out.push("> $line") }
+    std.text.join(out, "\n")
+}
+
+/// To a visitor, before anybody sees what they wrote.
+pub fn feedback_confirm(instance: str, link: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Bestätige dein Feedback an Gelabber", en: "Confirm your feedback to Gelabber" }
+        "über das Feedback-Formular auf $instance wurde mit dieser Adresse Feedback an die Betreiber geschickt. Öffne diesen Link, damit es ankommt:\n\n$link\n\nDer Link gilt 24 Stunden. Ohne Bestätigung wird das Feedback danach gelöscht.\n\nWarst du das nicht? Dann ignoriere diese Mail."
+        "Someone sent feedback to the operators of $instance through its feedback form, giving this address. Open this link so that it arrives:\n\n$link\n\nThe link is valid for 24 hours. Without confirmation the feedback is deleted after that.\n\nWasn't you? Then ignore this email.")
+}
+
+/// To an operator. The excerpt comes from a person, so it stands as a quotation.
+pub fn feedback_arrived(instance: str, kind: model.Feedback.Kind, reply: bool, sender: str, excerpt: str, link: str) -> lang.Letter {
+    let k = feedback_kind(kind)
+    let text = quote(excerpt)
+    let (title_de, title_en) = if reply { ("Neue Antwort auf Feedback: ${k.de}", "New reply to feedback: ${k.en}") } else { ("Neues Feedback: ${k.de}", "New feedback: ${k.en}") }
+    let (de, en) = if reply { ("auf $instance gibt es eine neue Antwort auf ein Feedback.", "There is a new reply to feedback on $instance.") } else { ("auf $instance ist neues Feedback angekommen.", "New feedback has arrived on $instance.") }
+    lang.Letter.named(title_de, title_en
+        "$de\n\nArt: ${k.de}\nVon: $sender\n\n$text\n\nAnsehen und antworten:\n$link"
+        "$en\n\nKind: ${k.en}\nFrom: $sender\n\n$text\n\nView and reply:\n$link")
+}
+
+/// Says that there is an answer, not what it says.
+pub fn feedback_answered(base: str, instance: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Antwort auf dein Feedback", en: "Reply to your feedback" }
+        "die Betreiber von $instance haben auf dein Feedback geantwortet. Du liest die Antwort in Gelabber unter Einstellungen → Feedback:\n\n$base/settings/feedback\n\nDort kannst du auch antworten. Bis du sie gelesen hast, schicken wir zu weiteren Antworten keine Mail."
+        "The operators of $instance have replied to your feedback. You can read the reply in Gelabber under Settings → Feedback:\n\n$base/settings/feedback\n\nYou can reply there too. Until you have read it, we send no email about further replies.")
+}
+
+pub fn feedback_reply(base: str, instance: str, kind: model.Feedback.Kind, sent_ms: i64, answer: str) -> lang.Letter {
+    let k = feedback_kind(kind)
+    let at = lang.Moment.at(sent_ms, 0)
+    let text = quote(answer)
+    lang.Letter.new(lang.Text { de: "Antwort auf dein Feedback an Gelabber", en: "Reply to your feedback to Gelabber" }
+        "die Betreiber von $instance haben auf dein Feedback vom ${at.date(.German)} (${k.de}) geantwortet:\n\n$text\n\nAuf diese Mail kannst du nicht antworten: Mails an diese Adresse kommen nicht an. Wenn du noch etwas sagen möchtest, schick neues Feedback über das Formular:\n\n$base/de/feedback"
+        "The operators of $instance have replied to your feedback of ${at.date(.English)} (${k.en}):\n\n$text\n\nYou cannot reply to this email: mail sent to this address does not arrive. If you want to add something, send new feedback through the form:\n\n$base/en/feedback")
+}

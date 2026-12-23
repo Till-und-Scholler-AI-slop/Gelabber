@@ -1,7 +1,7 @@
 #!/bin/sh
 # usage: tools/all.sh : every test of ours. Agents do not run it: tools/land.py does, for everybody who waits.
 # Its parts run at the same time on the same files, each with a database of its own, because two `blood` commands in one
-# database cancel each other. The databases stay in .blood/ and keep the next run short. They take about 10 GB.
+# database cancel each other. The databases stay in .blood/ and keep the next run short. They take about 12 GB.
 # media/mac and host/calls_mac stay out: they reach the system's sound service (see docs/ARCHITECTURE.md).
 set -eu
 cd "$(dirname "$0")/.."
@@ -9,8 +9,7 @@ cd "$(dirname "$0")/.."
 free=$(df -Pk . | awk 'NR==2 {print int($4/1048576)}')
 [ "$free" -ge 15 ] || { echo "only $free GB free on this disk, tools/all.sh needs 15: tell the lead"; exit 3; }
 calls="sfu call opus dsp media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood"
-server="store jobs edge edge/client srv host/gelabber model rights mark notice"
-town="sim"
+edge="store jobs edge edge/client host/gelabber model rights mark notice"
 client="lang view kit app host/net host/dbus host/outside host/system host/window host/stage tools/progress tools/shot tools/site tools/ride tools/demo tools/testkit"
 mkdir -p .out/all; rm -f .out/all/*
 python3 tools/deps.py; tools/native.sh
@@ -25,9 +24,11 @@ client_part() { blood --db .blood/client check && blood --db .blood/client test 
 part calls blood --db .blood/calls test --timeout 120 $calls
 part sim-a blood --db .blood/sim-a test media/sim/long_tests.blood --seeds 0:4
 part sim-b blood --db .blood/sim-b test media/sim/long_tests.blood --seeds 4:4
-part town blood --db .blood/town test --timeout 120 $town
-part server blood --db .blood/server test --timeout 120 $server
+part server blood --db .blood/server test --timeout 120 srv
+part edge blood --db .blood/edge test --timeout 120 $edge
 part client client_part
+# Whole towns of people, a server and their devices.
+part town blood --db .blood/town test --timeout 120 sim
 wait
 bad=0
 for l in .out/all/*.log; do

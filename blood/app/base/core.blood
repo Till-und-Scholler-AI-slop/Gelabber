@@ -84,6 +84,10 @@ pub struct Core {
     session: Session = .Unknown
     me: model.Id<model.User> = model.Id<model.User> { n: 0 }
     people: Map<model.Id<model.User>, model.User> = Map.new()
+    /// What the operators say, and how many answers of theirs nobody has read.
+    contact: model.Contact.Start = model.Contact.Start {}
+    /// Only for somebody who runs this instance.
+    operator: Option<model.Operator.Start> = .None
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
@@ -319,6 +323,8 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.save("signed-in", "yes")
     c.rev += 1
     c.me = s.accounts.me
+    c.contact = s.contact.clone()
+    c.operator = s.operator.clone()
     c.public = s.public.clone()
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
@@ -396,8 +402,26 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
+        .Contact(x) => match x {
+            .Notice(n) => c.contact.notice = n.clone()
+            .Reach(r) => c.contact.reach = r.clone()
+            .Official(o) => {
+                c.contact.official = .Some(o.clone())
+                c.contact.unread += 1
+            }
+            .OfficialSeen => c.contact.unread = 0
+            .Feedback { unread } => c.contact.feedback = .Some(unread)
+        }
+        .Operator(x) => if c.operator is .Some(o) {
+            let now = o.clone()
+            match x {
+                .Reports(n) => now.waiting.reports = n
+                .Feedback(n) => now.waiting.feedback = n
+                .Choices(y) => now.choices = y
+            }
+            c.operator = .Some(move now)
+        }
         .Notify(_) => {}
-        .Contact(_) | .Operator(_) => {}
     }
 }
 

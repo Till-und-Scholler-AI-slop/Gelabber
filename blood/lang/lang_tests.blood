@@ -33,3 +33,12 @@ test "a refused field says what it wants" {
     assert refusal(.German, .Bad { field: .Password, why: .Short }) == "Das Passwort braucht mindestens 8 Zeichen."
     assert refusal(.English, .TooOften { wait_ms: 1200 }) == "That was too often. Wait 2 s."
 }
+
+test "a typed day and time become the moment they name, and nothing else is one" {
+    assert Moment.read("24.12.2026", "18:30", 60) == .Some(1_798_133_400_000)
+    assert Moment.read("2026-12-24", " 18:30 ", 60) == .Some(1_798_133_400_000)
+    assert read_day("29.2.2024") is .Some(d) && Moment.at(d * 86_400_000, 0).date(.English) == "29 February 2024"
+    for bad in ["", "29.2.2026", "31.4.2026", "1.13.2026", "24.12.", "x.y.z", "-1-2-3"] { assert read_day(bad) is .None }
+    for bad in ["", "24:00", "12:60", "12", "1a:00"] { assert read_clock(bad) is .None }
+    assert number(.German, 1_234_567) == "1.234.567" && number(.English, 999) == "999" && number(.English, -1000) == "-1,000"
+}

@@ -1,0 +1,110 @@
+/// The operator area.
+namespace lang.operator
+
+pub const PEOPLE: lang.Text = lang.Text { de: "Leute", en: "People" }
+pub const INSTANCE: lang.Text = lang.Text { de: "Instanz", en: "Instance" }
+
+pub const OVERVIEW: lang.Text = lang.Text { de: "Übersicht", en: "Overview" }
+pub const NOTICE: lang.Text = lang.Text { de: "Hinweis an alle", en: "Notice to everyone" }
+pub const CONFIG: lang.Text = lang.Text { de: "Konfiguration", en: "Configuration" }
+
+pub const NO_MAIL: lang.Text = lang.Text { de: "Es ist kein Mailserver eingerichtet. Gelabber verschickt keine Mails: Adressen werden nicht bestätigt, und niemand kann ein vergessenes Passwort zurücksetzen.", en: "No mail server is set up. Gelabber sends no emails: addresses are not confirmed, and nobody can reset a forgotten password." }
+pub const PROXY_SILENT: lang.Text = lang.Text { de: "Der Proxy davor teilt nicht mit, wer anfragt. Alle Besucher teilen sich deshalb dieselben Grenzen.", en: "The proxy in front does not say who is asking. All visitors therefore share the same limits." }
+pub fn backup_broke(l: model.Language, when: str) -> str {
+    match l { .German => "Die Sicherung vom $when hat nicht geklappt. Den Grund nennt das Protokoll des Servers.", .English => "The backup of $when did not work. The server's log says why." }
+}
+pub fn mail_broke(l: model.Language, when: str) -> str {
+    match l { .German => "Am $when ließ sich eine Mail nicht verschicken. Seitdem ging keine hinaus.", .English => "On $when an email could not be sent. None has gone out since." }
+}
+pub const WHAT_TO_DO: lang.Text = lang.Text { de: "Anleitung", en: "Guide" }
+
+pub const NOW: lang.Text = lang.Text { de: "Gerade", en: "Right now" }
+pub const CONNECTIONS: lang.Text = lang.Text { de: "Offene Verbindungen", en: "Open connections" }
+pub const IN_VOICE: lang.Text = lang.Text { de: "Leute in Anrufen", en: "People in calls" }
+pub const LIVE: lang.Text = lang.Text { de: "Übertragungen", en: "Streams" }
+pub const ACCOUNTS: lang.Text = lang.Text { de: "Konten", en: "Accounts" }
+pub const ALL: lang.Text = lang.Text { de: "Insgesamt", en: "Total" }
+pub const SIGNED_IN: lang.Text = lang.Text { de: "Angemeldet", en: "Signed in" }
+pub const NEW_WEEK: lang.Text = lang.Text { de: "Neu in 7 Tagen", en: "New in 7 days" }
+pub const NEW_MONTH: lang.Text = lang.Text { de: "Neu in 30 Tagen", en: "New in 30 days" }
+pub const PENDING: lang.Text = lang.Text { de: "Adresse nicht bestätigt", en: "Address not confirmed" }
+pub const DISABLED: lang.Text = lang.Text { de: "Gesperrt", en: "Disabled" }
+pub const SERVERS: lang.Text = lang.Text { de: "Server", en: "Servers" }
+pub const BLOCKED: lang.Text = lang.Text { de: "Gesperrt", en: "Blocked" }
+pub const UNLISTED: lang.Text = lang.Text { de: "Aus dem Verzeichnis genommen", en: "Taken out of the directory" }
+pub const MESSAGES: lang.Text = lang.Text { de: "Nachrichten", en: "Messages" }
+pub const DAY: lang.Text = lang.Text { de: "Auf Servern in 24 Stunden", en: "On servers in 24 hours" }
+pub const WEEK: lang.Text = lang.Text { de: "Auf Servern in 7 Tagen", en: "On servers in 7 days" }
+pub const DIRECT_WEEK: lang.Text = lang.Text { de: "Direkt in 7 Tagen", en: "Direct in 7 days" }
+pub const FILES: lang.Text = lang.Text { de: "Dateien", en: "Files" }
+pub const COUNT: lang.Text = lang.Text { de: "Anzahl", en: "Number" }
+pub const BYTES: lang.Text = lang.Text { de: "Größe", en: "Size" }
+pub const TODAY: lang.Text = lang.Text { de: "Heute hochgeladen", en: "Uploaded today" }
+pub const REFRESH: lang.Text = lang.Text { de: "Aktualisieren", en: "Refresh" }
+
+pub const NOTICE_NOW: lang.Text = lang.Text { de: "Zu sehen", en: "Shown now" }
+pub const NOTICE_NONE: lang.Text = lang.Text { de: "Zurzeit steht kein Hinweis über der App.", en: "There is no notice above the app at the moment." }
+pub const NOTICE_NEW: lang.Text = lang.Text { de: "Neuer Hinweis", en: "New notice" }
+pub const NOTICE_NEW_TEXT: lang.Text = lang.Text { de: "Er steht bei allen über der App, bis er endet oder jemand ihn schließt. Ein neuer ersetzt den alten.", en: "It stands above the app for everyone until it ends or somebody closes it. A new one replaces the old one." }
+pub const KIND: lang.Text = lang.Text { de: "Art", en: "Kind" }
+pub const GERMAN: lang.Text = lang.Text { de: "Text auf Deutsch", en: "Text in German" }
+pub const ENGLISH: lang.Text = lang.Text { de: "Text auf Englisch", en: "Text in English" }
+pub const NEEDS_TEXT: lang.Text = lang.Text { de: "Schreib den Text in beiden Sprachen.", en: "Write the text in both languages." }
+pub const START_DAY: lang.Text = lang.Text { de: "Beginn, Tag", en: "Start, day" }
+pub const START_TIME: lang.Text = lang.Text { de: "Beginn, Uhrzeit", en: "Start, time" }
+pub const END_DAY: lang.Text = lang.Text { de: "Ende, Tag", en: "End, day" }
+pub const END_TIME: lang.Text = lang.Text { de: "Ende, Uhrzeit", en: "End, time" }
+pub const DAY_HINT: lang.Text = lang.Text { de: "Zum Beispiel 31.12.2026", en: "For example 2026-12-31" }
+pub const TIME_HINT: lang.Text = lang.Text { de: "Zum Beispiel 18:30", en: "For example 18:30" }
+pub const DAY_BAD: lang.Text = lang.Text { de: "Gib einen Tag wie 31.12.2026 ein.", en: "Enter a day such as 2026-12-31." }
+pub const TIME_BAD: lang.Text = lang.Text { de: "Gib eine Uhrzeit wie 18:30 ein.", en: "Enter a time such as 18:30." }
+pub const END_BAD: lang.Text = lang.Text { de: "Das Ende muss in der Zukunft und nach dem Beginn liegen.", en: "The end has to be in the future and after the start." }
+pub const OPTIONAL: lang.Text = lang.Text { de: "Beginn und Ende kannst du weglassen.", en: "You can leave out the start and the end." }
+pub const PREVIEW: lang.Text = lang.Text { de: "Vorschau", en: "Preview" }
+pub const PUBLISH: lang.Text = lang.Text { de: "Veröffentlichen", en: "Publish" }
+pub const PUBLISHED: lang.Text = lang.Text { de: "Der Hinweis ist jetzt bei allen zu sehen.", en: "Everyone can see the notice now." }
+pub const DROP: lang.Text = lang.Text { de: "Hinweis entfernen", en: "Remove notice" }
+pub const DROP_ASK: lang.Text = lang.Text { de: "Hinweis entfernen?", en: "Remove the notice?" }
+pub const DROP_TEXT: lang.Text = lang.Text { de: "Er verschwindet sofort bei allen.", en: "It disappears for everyone at once." }
+pub const REMOVE: lang.Text = lang.Text { de: "Entfernen", en: "Remove" }
+
+pub const EVERY_KIND: lang.Text = lang.Text { de: "Alle Arten", en: "All kinds" }
+pub const STATE: lang.Text = lang.Text { de: "Stand", en: "State" }
+pub const NO_OPEN: lang.Text = lang.Text { de: "Kein offenes Feedback", en: "No open feedback" }
+pub const NO_DONE: lang.Text = lang.Text { de: "Noch nichts erledigt", en: "Nothing done yet" }
+pub const NO_FEEDBACK_TEXT: lang.Text = lang.Text { de: "Hier steht, was Leute aus der App oder über das Formular schreiben.", en: "This is where you find what people write from the app or through the form." }
+pub const ALL_ENTRIES: lang.Text = lang.Text { de: "Alle Einträge", en: "All entries" }
+pub const EARLIER: lang.Text = lang.Text { de: "Vorige Seite", en: "Previous page" }
+pub const LATER: lang.Text = lang.Text { de: "Nächste Seite", en: "Next page" }
+/// `1–50 von 73`, or without the number when nobody counted.
+pub fn range(l: model.Language, from: i64, to: i64, all: i64, more: bool) -> str {
+    let part = "${lang.number(l, from)}–${lang.number(l, to)}"
+    if more { return match l { .German => "$part von mehr", .English => "$part of more" } }
+    match l { .German => "$part von ${lang.number(l, all)}", .English => "$part of ${lang.number(l, all)}" }
+}
+pub const FROM: lang.Text = lang.Text { de: "Von", en: "From" }
+pub const VISITOR: lang.Text = lang.Text { de: "Besucher ohne Konto", en: "Visitor without an account" }
+pub const ACCOUNT_GONE: lang.Text = lang.Text { de: "Gelöschtes Konto", en: "Deleted account" }
+pub const EMAIL: lang.Text = lang.Text { de: "E-Mail", en: "Email" }
+pub const SENT: lang.Text = lang.Text { de: "Geschickt", en: "Sent" }
+pub const DETAILS: lang.Text = lang.Text { de: "Technische Details herunterladen", en: "Download technical details" }
+pub const ANSWER: lang.Text = lang.Text { de: "Antwort", en: "Answer" }
+pub const ANSWER_APP: lang.Text = lang.Text { de: "Die Person liest sie in der App. Dein Name steht nicht dabei.", en: "The person reads it in the app. Your name is not shown." }
+pub const ANSWER_MAIL: lang.Text = lang.Text { de: "Geht als Mail an die Adresse. Dein Name steht nicht dabei.", en: "Goes to the address by email. Your name is not shown." }
+pub const NO_ANSWER: lang.Text = lang.Text { de: "Ohne Mailserver kannst du Besuchern nicht antworten.", en: "Without a mail server you cannot answer visitors." }
+pub const FINISH: lang.Text = lang.Text { de: "Als erledigt markieren", en: "Mark as done" }
+pub const REOPEN: lang.Text = lang.Text { de: "Wieder öffnen", en: "Open again" }
+pub const DELETE_ASK: lang.Text = lang.Text { de: "Feedback löschen?", en: "Delete the feedback?" }
+pub const DELETE_TEXT: lang.Text = lang.Text { de: "Der Eintrag verschwindet mit Bild und Antworten, auch für die Person. Das lässt sich nicht rückgängig machen.", en: "The entry disappears with its picture and answers, for the person too. This cannot be undone." }
+pub const DELETED: lang.Text = lang.Text { de: "Das Feedback ist gelöscht.", en: "The feedback is deleted." }
+pub const MAIL_PENDING: lang.Text = lang.Text { de: "Mail wird verschickt", en: "Email is being sent" }
+pub const MAIL_SENT: lang.Text = lang.Text { de: "Mail verschickt", en: "Email sent" }
+pub const MAIL_FAILED: lang.Text = lang.Text { de: "Mail ließ sich nicht verschicken", en: "Email could not be sent" }
+
+pub const FIXED: lang.Text = lang.Text { de: "Beim Start festgelegt", en: "Set at the start" }
+pub const FIXED_TEXT: lang.Text = lang.Text { de: "Diese Werte kommen aus Umgebungsvariablen. Um einen zu ändern, startest du den Server mit einem anderen Wert neu.", en: "These values come from environment variables. To change one, restart the server with another value." }
+pub const HIDDEN: lang.Text = lang.Text { de: "gesetzt, wird nicht angezeigt", en: "set, not shown" }
+pub const EMPTY: lang.Text = lang.Text { de: "nicht gesetzt", en: "not set" }
+pub const USUAL: lang.Text = lang.Text { de: "Vorgabe", en: "Default" }
+pub const STORED: lang.Text = lang.Text { de: "Gespeichert.", en: "Saved." }
+pub fn usual_is(l: model.Language, value: str) -> str { match l { .German => "Üblich: $value.", .English => "Usual: $value." } }

@@ -1,0 +1,22 @@
+namespace store
+
+test "a deleted upload leaves the backups together with the last one that knew it" {
+    provide { std.sys.MemFs } {
+        for d in ["/files", "/backup/files"] { std.sys.Fs.make_dir_all(d)? }
+        assert last_backup_ms("/nowhere")? is .None && last_backup_ms("/backup")? is .None
+        for f in ["/files/1", "/files/2", "/backup/files/1", "/backup/files/2", "/backup/files/9.part", "/backup/gelabber-2026-12-01T000000.db.part"] { std.sys.write_text(f, "x")? }
+        let day: i64 = 1_798_032_000_000
+        for n in 0u64..5 {
+            let at = day + n.to_i64() * 86_400_000
+            if n == 1 { std.sys.Fs.remove("/files/2")? }
+            std.sys.write_text("/backup/${backup_name(at)}", "x")?
+            assert last_backup_ms("/backup")? == .Some(at)
+            tidy_backups("/backup", "/files", 2)?
+            assert backups_in("/backup")?.len() == std.num.min(n + 1, 2)
+            // The backup of day 0 is the last that knows upload 2, and day 2 is the first with only later ones.
+            assert std.sys.Fs.exists("/backup/files/1")? && std.sys.Fs.exists("/backup/files/2")? == (n < 2)
+            assert !std.sys.Fs.exists("/backup/files/9.part")?
+        }
+        assert std.sys.Fs.list("/backup")?.len() == 4
+    }
+}
